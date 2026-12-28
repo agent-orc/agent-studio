@@ -31,6 +31,12 @@ public sealed class TeamPortraitTests
         Assert.False(validator.Matches("workspaces/ws-default/team/team.json"));
     }
 
+    /// <summary>The drawing style Pixel, as the page "Look and voice" sends it (AGT-5550).</summary>
+    [Fact]
+    public void A_picture_of_sharp_squares_is_accepted() => Assert.Null(TeamPortrait.Error("""
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><path d="M0 0h200v8h-200z" fill="#cdd7f6" shape-rendering="crispEdges"/></svg>
+        """));
+
     [Theory]
     [InlineData("""<script>alert(1)</script>""")]
     [InlineData("""<style>path{fill:red}</style>""")]

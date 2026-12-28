@@ -1,3 +1,5 @@
+import type { CardStep, CardStepId } from '../../../models/card-steps';
+
 /** Wire shape of `GET /api/operator/now`; the contract is in `docs/operations/operator-api.md`. */
 export interface NowResponse {
   readonly at: string;
@@ -41,13 +43,8 @@ export interface NowDay {
   readonly finished: number;
 }
 
-export type NowStepId = 'coding' | 'review' | 'merge';
-
-export interface NowStep {
-  readonly step: NowStepId;
-  readonly startedAt: string | null;
-  readonly endedAt: string | null;
-}
+/** Running work is never finished. */
+type NowStepId = Exclude<CardStepId, 'finished'>;
 
 export interface NowRunningCard {
   readonly key: string;
@@ -55,7 +52,7 @@ export interface NowRunningCard {
   readonly project: string;
   readonly step: NowStepId;
   readonly minutes: number | null;
-  readonly steps: readonly NowStep[];
+  readonly steps: readonly CardStep[];
   readonly summary?: string;
 }
 

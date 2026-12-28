@@ -1,10 +1,10 @@
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import type { RoundBoardMember, RoundWidget } from '../../../report-widgets';
 import { portraitOf as rolePortrait } from '../../../../domain/morning-round/round-roles';
-import { entryOf, headlineOf, type RoundDay, type RoundRun } from './round-day';
+import { entryOf, headlineOf, isOfToday, type RoundDay, type RoundRun } from './round-day';
 import type { RoundRole } from './round-role';
 import { notStaffed, portraitOf, ready, type RoundSeat } from './round-seat';
-import { daysBetween, dayOf, reportDay } from './round-text';
+import { dayOf, reportDay } from './round-text';
 
 /** What one tile of the round shows. */
 export interface RoundTile {
@@ -59,8 +59,7 @@ export function roundTile(seat: RoundSeat, { day, run, board, deadline, now }: R
   const { role } = seat;
   const member = ready(seat.member);
   const written = day ? entryOf(day.members, role.id, member?.id ?? null) : null;
-  const ofToday = !!day?.date && daysBetween(dayOf(day.date), now) === 0;
-  const today = ofToday ? written : null;
+  const today = isOfToday(day, now) ? written : null;
   const absent = today ? today.state === 'not-staffed' : notStaffed(seat);
   const turn = run ? entryOf(run.members, role.id, member?.id ?? null)?.state : today?.state;
   const chosen = board ? entryOf(board, role.id, member?.id ?? null) : null;

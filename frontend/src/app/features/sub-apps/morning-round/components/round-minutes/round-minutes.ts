@@ -46,6 +46,10 @@ export class RoundMinutesComponent {
     || this.rows().length > 0 && this.rows().every(entry => entry.row.result === null));
   /** The answer the next confirmation covers. */
   protected readonly confirming = computed(() => this.answers.sending() ? null : this.answers.toConfirm()[0] ?? null);
+  protected readonly confirmTarget = computed(() => {
+    const result = this.confirming()?.result;
+    return result?.kind === 'waits' ? result.target : null;
+  });
   protected readonly confirmTitle = computed(() => {
     const count = this.answers.toConfirm().length;
     return count === 1 ? 'One answer needs your second factor.' : `${count} answers need your second factor, one after the other.`;

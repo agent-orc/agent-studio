@@ -200,6 +200,12 @@
           </section>
         }
       }
+      @if (owner() ? looks().get(member.id) : undefined; as look) {
+        <a class="look" data-testid="team-member-look" [href]="look.href">
+          <span><strong>Look and voice</strong><small>{{ look.summary }}</small></span>
+          <app-studio-icon name="chevronRight" [size]="14" aria-hidden="true" />
+        </a>
+      }
     </aside>
   }
 </div>

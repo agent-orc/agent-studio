@@ -79,6 +79,9 @@ AgentStudio.Concept.ConceptDeliveryPostSteps | Singleton | AgentStudio.Concept.C
 AgentStudio.Concept.ConceptPromotionService | Singleton | AgentStudio.Concept.ConceptPromotionService
 AgentStudio.Configuration.OrchestratorConfigService | Singleton | AgentStudio.Configuration.OrchestratorConfigService
 AgentStudio.Configuration.WorkspaceManagementService | Singleton | AgentStudio.Configuration.WorkspaceManagementService
+AgentStudio.DailyUpdate.DailyUpdateService | Singleton | AgentStudio.DailyUpdate.DailyUpdateService
+AgentStudio.DailyUpdate.EpisodeFactReader | Singleton | AgentStudio.DailyUpdate.EpisodeFactReader
+AgentStudio.DailyUpdate.EpisodeStore | Singleton | AgentStudio.DailyUpdate.EpisodeStore
 AgentStudio.DecisionRecords.StudioDecisionCostService | Singleton | AgentStudio.DecisionRecords.StudioDecisionCostService
 AgentStudio.DecisionRecords.StudioDecisionStore | Singleton | AgentStudio.DecisionRecords.StudioDecisionStore
 AgentStudio.DecisionRecords.StudioVersionCapture | Singleton | AgentStudio.DecisionRecords.StudioVersionCapture
@@ -463,6 +466,7 @@ AgentStudio.Operator.OperatorAdmissionJournal | Singleton | AgentStudio.Operator
 AgentStudio.Operator.OperatorAdmissionService | Singleton | AgentStudio.Operator.OperatorAdmissionService
 AgentStudio.Operator.OperatorAttentionDismissals | Singleton | AgentStudio.Operator.OperatorAttentionDismissals
 AgentStudio.Operator.OperatorAttentionReadModel | Singleton | AgentStudio.Operator.OperatorAttentionReadModel
+AgentStudio.Operator.OperatorCardBriefReader | Singleton | AgentStudio.Operator.OperatorCardBriefReader
 AgentStudio.Operator.OperatorCoordinationStore | Singleton | AgentStudio.Operator.OperatorCoordinationStore
 AgentStudio.Operator.OperatorDecisionLog | Singleton | factory -> AgentStudio.Operator.OperatorDecisionLog
 AgentStudio.Operator.OperatorDecisionOptions | Singleton | factory -> AgentStudio.Operator.OperatorDecisionOptions
@@ -478,6 +482,10 @@ AgentStudio.Operator.ProjectBriefReader | Singleton | AgentStudio.Operator.Proje
 AgentStudio.Operator.ProjectBriefStore | Singleton | AgentStudio.Operator.ProjectBriefStore
 AgentStudio.Operator.PushDeviceStore | Singleton | AgentStudio.Operator.PushDeviceStore
 AgentStudio.Operator.QuotaChangeAdapter | Singleton | AgentStudio.Operator.QuotaChangeAdapter
+AgentStudio.Operator.ServerBackupSource | Singleton | AgentStudio.Operator.ServerBackupSource
+AgentStudio.Operator.ServerHistoryCollector | Singleton | AgentStudio.Operator.ServerHistoryCollector
+AgentStudio.Operator.ServerHistoryStore | Singleton | AgentStudio.Operator.ServerHistoryStore
+AgentStudio.Operator.ServersBriefReader | Singleton | AgentStudio.Operator.ServersBriefReader
 AgentStudio.Operator.VapidKeyStore | Singleton | AgentStudio.Operator.VapidKeyStore
 AgentStudio.Operator.WatcherLeaseService | Singleton | factory -> AgentStudio.Operator.WatcherLeaseService
 AgentStudio.Operator.WebPushSender | Singleton | AgentStudio.Operator.WebPushSender
@@ -989,6 +997,7 @@ AgentStudio.TeamMembers.OrganisationChangeWatch | Singleton | AgentStudio.TeamMe
 AgentStudio.TeamMembers.OrganisationDepartment | Singleton | AgentStudio.TeamMembers.OrganisationDepartment
 AgentStudio.TeamMembers.PeoplePartner | Singleton | AgentStudio.TeamMembers.PeoplePartner
 AgentStudio.TeamMembers.PeoplePartnerReviews | Singleton | AgentStudio.TeamMembers.PeoplePartnerReviews
+AgentStudio.TeamMembers.PerformanceEngineerSources | Singleton | factory -> AgentStudio.TeamMembers.PerformanceEngineerSources
 AgentStudio.TeamMembers.ProjectSkillPinService | Singleton | AgentStudio.TeamMembers.ProjectSkillPinService
 AgentStudio.TeamMembers.ProjectSkillPinStore | Singleton | AgentStudio.TeamMembers.ProjectSkillPinStore
 AgentStudio.TeamMembers.QuotaStewardRounds | Singleton | factory -> AgentStudio.TeamMembers.QuotaStewardRounds

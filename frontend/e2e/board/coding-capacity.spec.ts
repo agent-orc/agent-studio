@@ -15,7 +15,7 @@ test('capacity header and Needs you explain blocked chains in both themes at thr
     cardKey: 'AGT-4011', cards: ['AGT-4011', 'AGT-4015'], reason, observedAt: '2026-11-26T12:00:00Z',
     suggestedOperations: ['capacity.read', 'card.inspect'], evidence: [],
   }] } }));
-  await page.route('**/api/workbenches', route => route.fulfill({ json: { items: [] } }));
+  await page.route('**/api/workbenches*', route => route.fulfill({ json: { items: [] } }));
   await page.route('**/api/v1/management/credential-inventory', route => route.fulfill({ json: {
     generatedAt: '2026-11-26T12:00:00Z', items: [],
   } }));

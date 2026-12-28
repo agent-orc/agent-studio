@@ -695,7 +695,10 @@ for a missing setting or omitted fields are enabled and width 2. Width 1 or
 an explicit `enabled: false` keeps the serial lane. Values 2 through 64 remain
 readable and writable for existing callers and all run at depth two.
 `GET /api/projects/settings` exposes the recorded setting, or the defaults
-when unset.
+when unset. `?project=<name or id>` answers only that project's entry, and
+`?view=board` only `pickupMode` and `laneSortStrategies` of each project
+(AGT-5641). Both keep the project access of the full answer.
+Any other `view` value answers 400.
 
 Lane events record queue wait from delivery to dequeue and gate duration.
 `speculative-gate-settled` reports `used`, `discarded` or `cancelled`. Only a

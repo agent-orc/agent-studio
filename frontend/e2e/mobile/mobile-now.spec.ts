@@ -4,6 +4,7 @@ import * as path from 'path';
 import type { NowResponse } from '../../src/app/features/mobile/pages/now/models/now.model';
 import { emptyCopy } from '../helpers/mobile-phone';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
+import { CODING_SERVER, NO_BACKUP, STUDIO_SERVER, TEST_SERVER, serversOf } from '../../src/app/features/mobile/testing/server-fixtures';
 
 /**
  * AGT-5398, AGT-5588: Operations `#/m/now` at 390x844. The backend is mocked; the
@@ -104,6 +105,7 @@ async function open(page: Page, answer: NowResponse | null, theme: 'light' | 'da
     backend.reads++;
     return backend.answer ? json(route, backend.answer) : route.fulfill({ status: 503, body: '' });
   });
+  await page.route('**/api/operator/servers/brief', route => json(route, serversOf([NO_BACKUP, CODING_SERVER, STUDIO_SERVER, TEST_SERVER])));
   await page.route('**/api/operator/attention/brief', route => json(route, { counts: {}, unread: 0, items: [
     { occurrenceId: 'q1', subjectKind: 'card', subjectKey: 'ALPHA-1', group: 'questions', title: 'Which region?', shortText: '',
       waitingSince: '2026-12-26T09:00:00Z', heldCards: 7 },
@@ -134,7 +136,7 @@ test('healthy: the technology, then the work, then the days, and the usage behin
   await expect(page.getByTestId('mobile-now-state')).toHaveText('Updated just now.');
   await expect(page.getByTestId('mobile-page-title')).toHaveText('The technology works');
   await expect(page.getByTestId('mobile-now-technology').locator('.m-row')).toHaveText([
-    /Websites\s*Not measured/, /Studio\s*Version 0\.42\.0, live since Saturday, 18:20/, /Test server\s*Not measured/,
+    /Websites\s*Not measured/, /Studio\s*Version 0\.42\.0, live since Saturday, 18:20/, /Servers\s*One of four servers needs a look\./,
     /Connection to the providers\s*Claude and Codex answer/,
   ]);
   await expect(page.getByTestId('mobile-now-waiting')).toHaveText(

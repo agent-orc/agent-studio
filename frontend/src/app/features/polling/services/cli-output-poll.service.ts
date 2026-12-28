@@ -1,5 +1,5 @@
 import { Injectable, OnDestroy, computed, signal, inject } from '@angular/core';
-import { CliExecution, CliOutputLine } from '../../../models/task.model';
+import { CliExecution, CliOutputDelta, CliOutputLine } from '../../../models/task.model';
 import { TaskService } from '../../../services/task.service';
 import { TaskSectionAccessService } from '../../../services/task-section-access.service';
 
@@ -41,7 +41,7 @@ function capLines(lines: CliOutputLine[]): CliOutputLine[] {
 }
 
 const POLL_INTERVAL_MS = 2000;
-/** The endpoint returns the whole log, so a long one is read less often. */
+/** New lines make the page prepare its whole log again, so a long one is read less often. */
 const LONG_LOG_POLL_INTERVAL_MS = 5000;
 const LONG_LOG_LINES = 500;
 
@@ -65,13 +65,15 @@ export class CliOutputPollService implements OnDestroy {
     return this.sectionAccess.canRead('output');
   }
 
-  // The polled buffer is what GET /api/tasks/{id}/output returns — it's the
-  // authoritative server state. We keep it separate from the optimistic
+  // The polled buffer is what GET /api/tasks/{id}/output returned so far — it's
+  // the authoritative server state. We keep it separate from the optimistic
   // echo buffer so a poll round-trip never wipes the user's just-typed
   // follow-up off the screen.
   // An answer with the same lines keeps the current array, so nothing that
   // derives from the log runs again while no new line arrives.
   private readonly polledOutput = signal<CliOutputLine[]>([], { equal: sameLines });
+  /** The server's name for the end of `polledOutput`; null asks for the whole output. */
+  private outputPosition: string | null = null;
   private readonly pendingUserLines = signal<CliOutputLine[]>([]);
 
   readonly output = computed<CliOutputLine[]>(() => {
@@ -102,7 +104,7 @@ export class CliOutputPollService implements OnDestroy {
 
   /** Reset all per-job state — call when switching to a different job. */
   resetForJobSwitch(): void {
-    this.polledOutput.set([]);
+    this.clearPolledOutput();
     this.pendingUserLines.set([]);
     this.isRunning.set(false);
     this.startedAt.set(null);
@@ -129,7 +131,7 @@ export class CliOutputPollService implements OnDestroy {
   beginRun(startedAt: Date): void {
     this.isRunning.set(true);
     this.startedAt.set(startedAt);
-    this.polledOutput.set([]);
+    this.clearPolledOutput();
     this.pendingUserLines.set([]);
     this.clearPollTimer();
     this.startElapsedTimer();
@@ -195,12 +197,16 @@ export class CliOutputPollService implements OnDestroy {
       // The run ended since the last read: read once more for the lines it
       // wrote in between, then let the loop end.
       const lastRead = !this.isRunning();
-      this.jobService.getJobOutput(job.id, job.watchPath).subscribe({
-        next: (output) => {
+      const position = this.outputPosition;
+      this.jobService.getJobOutputAfter(job.id, job.watchPath, position).subscribe({
+        next: (answer) => {
           if (generation !== this.pollGeneration) return;
-          this.polledOutput.set(capLines(output));
-          const interval = output.length >= LONG_LOG_LINES ? LONG_LOG_POLL_INTERVAL_MS : POLL_INTERVAL_MS;
-          this.pollTimeout = lastRead && !this.isRunning() ? null : setTimeout(poll, interval);
+          // Another answer moved the buffer on while this one travelled, so its
+          // lines no longer follow the buffer; the next poll asks again.
+          const overtaken = position !== this.outputPosition;
+          if (!overtaken) this.applyOutput(answer);
+          const interval = this.polledOutput().length >= LONG_LOG_LINES ? LONG_LOG_POLL_INTERVAL_MS : POLL_INTERVAL_MS;
+          this.pollTimeout = lastRead && !overtaken && !this.isRunning() ? null : setTimeout(poll, interval);
         },
         error: () => {
           if (generation !== this.pollGeneration) return;
@@ -217,15 +223,27 @@ export class CliOutputPollService implements OnDestroy {
   }
 
   /** Hydrate the buffer from a prior run's logs (called by detail-effect). */
-  hydrateOutput(output: CliOutputLine[], execStartedAt?: string | null): void {
-    if (output.length === 0) return;
-    this.polledOutput.set(capLines(output));
+  hydrateOutput(output: CliOutputDelta, execStartedAt?: string | null): void {
+    if (output.lines.length === 0) return;
+    this.applyOutput(output);
     if (!this.startedAt() && execStartedAt) {
       this.startedAt.set(new Date(execStartedAt));
     }
     if (!this.elapsedTimer && this.isRunning()) {
       this.startElapsedTimer();
     }
+  }
+
+  private applyOutput({ startOver, position, lines }: CliOutputDelta): void {
+    this.outputPosition = position;
+    // An empty answer must not notify the readers of the buffer.
+    if (lines.length === 0 && (!startOver || this.polledOutput().length === 0)) return;
+    this.polledOutput.update((current) => capLines(startOver ? lines : [...current, ...lines]));
+  }
+
+  private clearPolledOutput(): void {
+    this.polledOutput.set([]);
+    this.outputPosition = null;
   }
 
   private startElapsedTimer(): void {

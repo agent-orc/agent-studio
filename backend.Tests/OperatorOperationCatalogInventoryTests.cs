@@ -295,6 +295,8 @@ public sealed class OperatorOperationCatalogInventoryTests : IDisposable
         "POST /api/auth/operator-sign-in",
         "POST /api/auth/operator-sign-in/poll",
         "POST /api/operator/deploy/plan",
+        // Only a person confirms with a second factor (AGT-5464): `member create --code` runs in the Owner's session.
+        "POST /api/auth/step-up",
         // Missing when this guard was added (AGT-5509); an operator session is refused.
         "DELETE /api/operator/watcher/lease/{}",
         "DELETE /api/tasks/{}/dispatch-rejection",

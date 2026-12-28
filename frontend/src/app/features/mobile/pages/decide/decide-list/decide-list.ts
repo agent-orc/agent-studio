@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, afterNextRender, computed, inject, signal } from '@angular/core';
 import {
-  DecideListService, SHOWN_FIRST, decideLead, decideOrder, effortText, kindName, orderedItems, type DecideItem, type DecideOrderGroup,
+  DecideListService, SHOWN_FIRST, cardKeyOf, decideLead, decideOrder, effortText, kindName, orderedItems, type DecideItem, type DecideOrderGroup,
 } from '../../../../decide';
 import { MobileLinkDirective } from '../../../kit/mobile-link/mobile-link';
 import { MobileNotSentComponent } from '../../../kit/mobile-not-sent/mobile-not-sent';
@@ -9,6 +9,7 @@ import { MobileStateComponent } from '../../../kit/mobile-state/mobile-state';
 import { DecideOutboxService } from '../../../services/decide-outbox.service';
 import { MobileConnectionService } from '../../../services/mobile-connection.service';
 import { MobileRouteService } from '../../../services/mobile-route.service';
+import { DecideCardLinkComponent } from '../decide-card-link/decide-card-link';
 import { DecideRowComponent } from '../decide-row/decide-row';
 import { RESULTS_PATH } from '../models/decide-path';
 import { KIND_ICONS, dueText, rowText } from '../models/decide-text';
@@ -16,12 +17,13 @@ import { KIND_ICONS, dueText, rowText } from '../models/decide-text';
 /** Everything that waits for the person in one list, the most urgent first (AGT-5592). */
 @Component({
   selector: 'app-mobile-decide-list',
-  imports: [DecideRowComponent, MobileLinkDirective, MobileNotSentComponent, MobilePageComponent, MobileStateComponent],
+  imports: [DecideCardLinkComponent, DecideRowComponent, MobileLinkDirective, MobileNotSentComponent, MobilePageComponent, MobileStateComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './decide-list.html',
   styleUrl: './decide-list.scss',
 })
 export class DecideListComponent {
+  protected readonly cardKeyOf = cardKeyOf;
   protected readonly list = inject(DecideListService);
   protected readonly outbox = inject(DecideOutboxService);
   private readonly route = inject(MobileRouteService);
@@ -73,6 +75,6 @@ export class DecideListComponent {
   protected showMore(group: DecideOrderGroup): void {
     this.opened.update(opened => new Set(opened).add(group.id));
     afterNextRender(() => this.host.nativeElement
-      .querySelectorAll<HTMLElement>(`[data-group="${group.id}"] [data-testid="decide-item"] a`)[SHOWN_FIRST]?.focus(), { injector: this.injector });
+      .querySelectorAll<HTMLElement>(`[data-group="${group.id}"] [data-testid="decide-item"] :is(h2, h3) a`)[SHOWN_FIRST]?.focus(), { injector: this.injector });
   }
 }

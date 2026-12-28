@@ -5,7 +5,7 @@ import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/lo
 import type { Subscription } from 'rxjs';
 import { JobsHubClient } from '../../../services/jobs-hub-client.service';
 import { clearVisibleInterval, setVisibleInterval } from '../../../utils/visible-interval';
-import type { TeamGrantRenewal } from '../team-manage/team-manage';
+import type { TeamGrantRenewal, TeamManageVerification } from '../team-manage/team-manage';
 import type { TeamRightsDuration } from '../../../models/team-standstill.model';
 import { ActivityListComponent } from './activity-list/activity-list';
 import { GoalListComponent } from './goal-list/goal-list';
@@ -37,7 +37,7 @@ export class TeamWorkComponent {
   readonly portraits = input<ReadonlyMap<string, string>>(new Map());
   readonly busy = input(false);
   readonly renewing = input(false);
-  readonly verifying = input(false);
+  readonly verifying = input<TeamManageVerification | null>(null);
   readonly renewal = input<TeamGrantRenewal | null>(null);
   readonly renew = output<void>();
 

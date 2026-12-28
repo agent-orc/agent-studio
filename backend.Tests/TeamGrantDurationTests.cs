@@ -224,8 +224,7 @@ public sealed class TeamGrantDurationTests : TeamMemberEndpointsTests
         var security = factory.Services.GetRequiredService<AccessSecurityStore>();
         var owner = security.AuthenticateSession(
             security.Login("first.owner", Password, "team-grant-tests", CurrentCode()).SessionToken)!;
-        security.VerifyStepUp(owner, CurrentCode());
-        return owner;
+        return security.ConfirmStepUp(owner, StepUpActions.TeamMemberChange, CurrentCode());
     }
 
     private async Task SetDurationAsync(WebApplicationFactory<Program> factory, Team team, string duration)

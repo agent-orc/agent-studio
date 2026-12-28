@@ -1,7 +1,8 @@
-import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import { sessionSecurityInterceptor } from '../../../services/session-security.interceptor';
 import { CHANGE_PREVIEW_URL, type ChangePreview } from '../../change-impact/change-impact.model';
 import { TeamMonthlyReviewsComponent, type ReviewLine } from './team-monthly-reviews';
 
@@ -32,7 +33,7 @@ const preview = (successors: { id: string; label: string }[] = []): ChangePrevie
 
 describe('TeamMonthlyReviewsComponent', () => {
   function setup() {
-    TestBed.configureTestingModule({ providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting()] });
+    TestBed.configureTestingModule({ providers: [provideZonelessChangeDetection(), provideHttpClient(withInterceptors([sessionSecurityInterceptor])), provideHttpClientTesting()] });
     const fixture = TestBed.createComponent(TeamMonthlyReviewsComponent);
     fixture.componentRef.setInput('workspaceId', 'ws-default');
     fixture.componentRef.setInput('members', [
@@ -71,6 +72,12 @@ describe('TeamMonthlyReviewsComponent', () => {
     await fixture.whenStable();
     host.querySelector<HTMLButtonElement>('[data-testid="change-preview-confirm"]')!.click();
 
+    http.expectOne('/api/projects/AGT/team/proposals/DEC-AGT-7/accept')
+      .flush({ error: 'step-up-required' }, { status: 403, statusText: 'Forbidden' });
+    await fixture.whenStable();
+    expect(host.querySelector('[data-testid="proposal-DEC-AGT-7"] [data-testid="step-up-action"]')?.textContent)
+      .toContain('You confirm: accept the proposal “Trim the sources Quinn reads” for Quinn (Quality).');
+    host.querySelector<HTMLButtonElement>('[data-testid="change-preview-confirm"]')!.click();
     const accept = http.expectOne('/api/projects/AGT/team/proposals/DEC-AGT-7/accept');
     expect(accept.request.headers.get('X-Change-Preview')).toBe('a'.repeat(32));
     accept.flush({});

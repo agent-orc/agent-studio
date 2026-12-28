@@ -92,7 +92,7 @@ async function bootBoard(page: Page, viewport: { width: number; height: number }
   await page.route('**/api/v1/management/credential-inventory', route => json(route, { items: [] }));
   await page.route('**/api/operator/attention', route => json(route, { items: [] }));
   await page.route('**/api/operator/backups', route => json(route, { state: 'ok', warnings: [], offHost: {} }));
-  await page.route('**/api/workbenches', route => json(route, { items: [], count: 0 }));
+  await page.route('**/api/workbenches*', route => json(route, { items: [], count: 0 }));
   const project = {
     sourceType: 'local', id: 'PROJ-0390', displayName: PROJECT, shortCode: 'NB', workspaceId: 'ws-default',
     color: null, cliDefault: null, modelDefault: null, sortOrder: 0, storageLocation: WATCH_PATH,

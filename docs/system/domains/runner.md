@@ -605,8 +605,8 @@ All three causes use the same runner admission and weekly allowance checks.
 
 [Owner decisions E24, E26 and E27](../../persona-team/index.html#department-owner-decisions)
 apply to reports that use `department-v1`. The built-in Cost, Quality,
-Reliability, Security, Design, Documentation, Product, Production and Review
-roles select this template and allow a project place. Existing instances keep
+Reliability, Security, Design, Performance, Documentation, Product, Production
+and Review roles select this template and allow a project place. Existing instances keep
 their descriptor revision until the Owner adopts a new one. Project instances
 on the earlier topic templates already use `department-v1`.
 
@@ -643,10 +643,16 @@ Escalated. Where evidence exists, they include mean rounds per reviewed card
 in the window and median elapsed time from the last matched remote claim to
 its verdict. These measurements do not grant any review decision authority.
 
+Performance engineer grounds use the last ten measured deploys of
+[page speed](../../operations/page-speed.md), one source per page. A finished
+deploy of Studio itself, taken from the deploy records, is the alarm of this
+role. See [Performance engineer](../contracts/team-definition.md#performance-engineer).
+
 For these roles, when the lease grounds include `measuredFigures`, the
 completion handler publishes that saved figure set in place of figures in
 the model response. When grounds include `departmentWatchReason`, the
-handler uses it with status `watch`. The model can use the grounds,
+handler uses it with status `watch`; `departmentGoodReason` does the same with
+status `good`. The model can use the grounds,
 published history and goals to explain the report in its own words.
 
 Published reports and their figures share one atomic occurrence write.
@@ -817,8 +823,8 @@ fields beside it. A successful request resets the sequence.
    setup block below, then run the activation block in the same console.
    The confirmation asks for a fresh authenticator code to authorize the
    installation Cost controller in shadow. If you just used a code to sign
-   in, wait for the next code. The step-up is valid for five minutes and
-   activation consumes it once. A successful activation returns
+   in, wait for the next code. The step-up names the activation it confirms,
+   is valid for five minutes, and activation consumes it once. A successful activation returns
    `state: "shadow"` and an activation revision.
 
    ```js
@@ -839,13 +845,18 @@ fields beside it. A successful request resets the sequence.
      if (!response.ok) throw new Error(`${response.status} ${await response.text()}`);
      return response.status === 204 ? undefined : response.json();
    }
+   async function confirmTeamMemberRequest(code, path, body = {}) {
+     await modelWatchRequest('/api/auth/step-up', { code, purpose: {
+       action: 'team-member.change', method: 'POST', path, query: '', body: JSON.stringify(body)
+     } });
+   }
    ```
 
    ```js
    {
      const code = window.prompt('Enter your current authenticator code to activate the installation Cost controller in shadow.');
      if (code?.trim()) {
-       await modelWatchRequest('/api/auth/step-up', { code: code.trim() });
+       await confirmTeamMemberRequest(code.trim(), modelWatchPath + '/activate');
        console.log(await modelWatchRequest(modelWatchPath + '/activate'));
      }
    }
@@ -895,8 +906,10 @@ The remaining work belongs to the following cards or slices.
 
 The installation Owner reads Quality lead receipts with
 `GET /api/team-members/installation/duties/integration-tests`. Use the
-signed-in console helper above with a fresh step-up to send
-`POST /api/team-members/installation/duties/integration-tests/activate`.
+signed-in console helpers above: confirm the path
+`/api/team-members/installation/duties/integration-tests/activate` with
+`confirmTeamMemberRequest(code, path)`, then send it with
+`modelWatchRequest(path)`.
 
 To stop the duty, run
 `await modelWatchRequest('/api/team-members/installation/duties/integration-tests/stop')`.

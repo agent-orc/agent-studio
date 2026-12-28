@@ -9,11 +9,17 @@ using AgentStudio.TaskServer.Contracts;
 namespace AgentStudio.TeamMembers;
 
 internal sealed record DepartmentMeasurements(TeamMemberGroundsSourceV1 Source,
-    IReadOnlyList<TeamMemberFigureDraft> Figures, string? WatchReason = null);
+    IReadOnlyList<TeamMemberFigureDraft> Figures, string? WatchReason = null)
+{
+    /// <summary>More sources behind the figures, most important first.</summary>
+    internal IReadOnlyList<TeamMemberGroundsSourceV1> Details { get; init; } = [];
+    /// <summary>The first sentence of a good report, when the platform writes it.</summary>
+    internal string? GoodReason { get; init; }
+}
 
 /// <summary>Project evidence shared by the department prompt and report publisher.</summary>
 public sealed class DepartmentSources(EnvironmentHealthService environmentHealth, HealthCheckStore health,
-    ProjectBugsService bugs, TaskScannerService cards, TimelineLog timeline)
+    ProjectBugsService bugs, TaskScannerService cards, TimelineLog timeline, PerformanceEngineerSources pageSpeed)
 {
     internal const string ProductionRole = "production-lead";
     internal const string ReviewRole = "review-lead";
@@ -31,6 +37,8 @@ public sealed class DepartmentSources(EnvironmentHealthService environmentHealth
         var role = activation.RoleId ?? activation.Descriptor.Id;
         if (role == "quality-lead" && TeamMemberGroundsPolicy.AllowsArea(activation, BugsArea))
             return Quality(projects, to);
+        if (role == PerformanceEngineerRole.Id && TeamMemberGroundsPolicy.AllowsArea(activation, PerformanceEngineerRole.Area))
+            return pageSpeed.Read(projects);
         if (projects.Count != 1) return null;
         var project = projects[0];
         return role switch
@@ -40,6 +48,12 @@ public sealed class DepartmentSources(EnvironmentHealthService environmentHealth
             _ => null,
         };
     }
+
+    /// <summary>The deploy of Studio that wakes the Performance engineer, once its pages are measured.</summary>
+    internal TeamMemberTrigger? PageDeploy(TeamMemberActivationV1 activation, IReadOnlyList<ProjectRecord> projects, DateTime now)
+        => TeamMemberGroundsPolicy.AllowsArea(activation, PerformanceEngineerRole.Area)
+            ? pageSpeed.DeployTrigger(projects.Where(project => activation.Place is not { Kind: TeamMemberPlaces.Project } place
+                || project.Id == place.Id).ToArray(), now) : null;
 
     internal IEnumerable<TeamMemberTrigger> Alarms(TeamMemberActivationV1 activation, ProjectRecord project)
     {

@@ -41,7 +41,7 @@ async function settingsWithoutCheckout(project: RegistryProjectSummary, section 
   const workspaces = [{ id: 'ws-default', displayName: 'Default', sortOrder: 0, isDefault: true, color: null,
     createdAt: project.createdAt, projects: [project] }];
   for (const request of http.match(req => req.url.split('?')[0] === '/api/v1/workspaces')) request.flush(workspaces);
-  for (const request of http.match(req => req.url.endsWith('/projects/settings'))) request.flush({});
+  for (const request of http.match(req => req.url === '/api/projects/settings')) request.flush({});
   await fixture.whenStable();
   fixture.detectChanges();
   const host = fixture.nativeElement as HTMLElement;
@@ -99,6 +99,29 @@ describe('ProjectSettingsPanelComponent (smoke)', () => {
     http.expectOne('/api/projects/Library/build-profile').flush({ gateApplicable: true,
       verifyDefinition: { state: 'ready' } });
     expect(fixture.componentInstance.buildProfileGate()?.verifyDefinition?.state).toBe('ready');
+  });
+
+  it('reads the branch names only when General opens, and the settings of this project once (AGT-5641)', async () => {
+    await TestBed.configureTestingModule({
+      imports: [ProjectSettingsPanelComponent],
+      providers: [WORKSPACE_DIRECTORY_PROVIDER, provideZonelessChangeDetection(), provideHttpClient(),
+        provideHttpClientTesting(), provideRouter([])],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(ProjectSettingsPanelComponent);
+    fixture.componentRef.setInput('projectName', 'Library');
+    fixture.componentRef.setInput('section', 'settings/execution');
+    fixture.detectChanges();
+    const http = TestBed.inject(HttpTestingController);
+    expect(http.match(request => request.url === '/api/projects/settings').map(({ request }) => request.urlWithParams))
+      .toEqual(['/api/projects/settings?project=Library']);
+    expect(http.match(request => request.url.startsWith('/api/git/inventory'))).toHaveLength(0);
+
+    fixture.componentRef.setInput('section', 'settings/general');
+    fixture.detectChanges();
+    http.expectOne('/api/git/inventory?project=Library&view=branches')
+      .flush({ branches: [{ name: 'develop', upstream: 'origin/develop' }, { name: 'alpha', upstream: null }] });
+    fixture.componentInstance.wikiSourceBranch.set('origin/gone');
+    expect(fixture.componentInstance.wikiBranchOptions()).toEqual(['alpha', 'develop', 'origin/develop', 'origin/gone']);
   });
 
   it.each(['settings', 'settings/general', 'settings/repository', 'settings/execution'])(

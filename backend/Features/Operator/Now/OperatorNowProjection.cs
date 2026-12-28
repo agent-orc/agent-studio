@@ -21,6 +21,8 @@ internal static class NowSteps
     public const string Coding = "coding";
     public const string Review = "review";
     public const string Merge = "merge";
+    /// <summary>Only on the card page (AGT-5587); running work never has it.</summary>
+    public const string Finished = "finished";
 }
 
 /// <summary>The active card with the facts that tell its step.</summary>

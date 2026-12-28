@@ -17,6 +17,12 @@
   app-studio-icon { display: flex; }
 }
 
+.row + .row {
+  border-top: 1px solid var(--studio-border);
+  border-start-start-radius: 0;
+  border-start-end-radius: 0;
+}
+
 .row__name {
   color: var(--studio-fg-strong);
   font-weight: 500;

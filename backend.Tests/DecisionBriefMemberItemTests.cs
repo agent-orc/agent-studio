@@ -25,6 +25,8 @@ public sealed class DecisionBriefMemberItemTests
         var known = DecisionBriefList.MemberItem("ws-1", Request("Harbor"), Member(TeamMemberStates.Active, "Jordan"), Harbor)!;
         Assert.Equal(("PROJ-1", "Harbor", "Jordan", "TMI-4"), (known.Project, known.ProjectName, known.Member!.Name, known.Member.InstanceId));
         Assert.Equal((2, "A"), (known.Choices, known.Recommended));
+        // The daily update reads these out; without them it would offer "Approve" and "Reject" (AGT-5594).
+        Assert.Equal(["A", "B"], known.ChoiceLabels);
         Assert.Equal((Now.AddDays(1), "The question asks for an answer by then."), (known.DueAt, known.DueReason));
 
         var unknown = DecisionBriefList.MemberItem("ws-1", Request("Gone") with { Options = null, RecommendedOption = null }, null, null)!;

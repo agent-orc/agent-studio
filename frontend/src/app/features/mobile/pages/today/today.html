@@ -38,6 +38,8 @@
     <p class="m-meta" data-testid="today-unread">Some documents could not be read yet, so questions may be missing here.</p>
   }
 
+  @if (update(); as update) { <app-today-listen [episode]="update" /> }
+
   <h2 class="m-section">What has changed</h2>
   @if (visit.before() === null) {
     <p class="m-card" data-testid="today-first-visit">This is your first visit on this device. Next time you see here what is new.</p>
@@ -96,21 +98,27 @@
                    [state]="goals() ? 'ready' : team.state() === 'loading' ? 'loading' : 'failed'"
                    [oldAge]="oldAge(team.pageState())" (retry)="team.load()" />
 
-  @if (projects.state() !== 'absent') {
+  @if (projects.state() !== 'absent' || serversTile()) {
     <h2 class="m-section">Your studio in numbers</h2>
-    @if (tiles(); as tiles) {
+    @if (tiles() || serversTile()) {
       <div class="m-tiles m-tiles--two">
-        @for (tile of tiles; track tile.id) {
+        @for (tile of tiles(); track tile.id) {
           <a class="m-tile" appMobileLink="projects" [subPath]="[tile.id]" [attr.data-testid]="'today-tile-' + tile.id">
             <span>{{ tile.name }}</span>
             @if (tile.total.value; as value) { <b>{{ value }}</b> {{ tile.total.long }} } @else { <b class="m-tile__none">Not measured</b> }
+          </a>
+        }
+        @if (serversTile(); as tile) {
+          <a class="m-tile m-tile--wide" [appMobileLink]="serversRoute.page" [subPath]="serversRoute.subPath" data-testid="today-tile-servers">
+            <span>Servers</span>
+            @if (tile.value; as value) { <b>{{ value }}</b> {{ tile.text }} } @else { <b class="m-tile__none">{{ tile.text }}</b> }
           </a>
         }
       </div>
     }
     @if (miss(); as project) { <app-project-miss [project]="project" /> }
     <app-today-block failure="The numbers of the projects could not be loaded." data-testid="today-projects-state"
-                     [state]="tiles() ? 'ready' : projects.state() === 'loading' ? 'loading' : 'failed'"
+                     [state]="tiles() || projects.state() === 'absent' ? 'ready' : projects.state() === 'loading' ? 'loading' : 'failed'"
                      [oldAge]="oldAge(projects.pageState())" (retry)="projects.load()" />
   }
 

@@ -8,7 +8,7 @@ import { TeamSettingsCardComponent } from './team-settings-card';
 const SETTINGS = { enabled: true, days: 'working', start: '07:00', tokenLimit: 200_000, tokensUsedToday: 0, nextRunUtc: null as string | null };
 
 /** The row with one answer of the server; a number is a status without a body. */
-async function row(answer: object | number): Promise<HTMLAnchorElement> {
+async function row(answer: object | number, page = 'morning-round'): Promise<HTMLAnchorElement> {
   TestBed.configureTestingModule({ providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting()] });
   const fixture = TestBed.createComponent(TeamSettingsCardComponent);
   fixture.componentRef.setInput('projectName', 'Agent Studio');
@@ -19,7 +19,7 @@ async function row(answer: object | number): Promise<HTMLAnchorElement> {
   else request.flush(answer);
   await fixture.whenStable();
   fixture.detectChanges();
-  return (fixture.nativeElement as HTMLElement).querySelector('a')!;
+  return (fixture.nativeElement as HTMLElement).querySelector<HTMLAnchorElement>(`[data-testid="project-settings-${page}"]`)!;
 }
 
 describe('TeamSettingsCardComponent', () => {
@@ -30,6 +30,12 @@ describe('TeamSettingsCardComponent', () => {
     const link = await row({ ...SETTINGS, nextRunUtc: tomorrow.toISOString() });
     expect(link.textContent).toContain('On, next run tomorrow, 07:00');
     expect(link.getAttribute('href')).toContain('/apps/morning-round/P-1/setup');
+  });
+
+  it('leads to look and voice of this project', async () => {
+    const link = await row(SETTINGS, 'look-and-voice');
+    expect(link.textContent).toContain('Look and voice');
+    expect(link.getAttribute('href')).toContain('/apps/look-and-voice/P-1');
   });
 
   it.each([

@@ -1,10 +1,8 @@
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
-import type { NowDay, NowResponse, NowRunningCard, NowStep, NowStepId, NowSubscription, NowSureness, NowVersion } from './now.model';
+import { STEP_NAMES } from '../../../models/card-steps';
+import { count, duration, moment } from '../../../models/moment';
+import type { NowDay, NowResponse, NowRunningCard, NowSubscription, NowSureness, NowVersion } from './now.model';
 
-/** The steps of a card in their order; the fourth segment of the strip is the finished card. */
-export const NOW_STEPS: readonly NowStepId[] = ['coding', 'review', 'merge'];
-
-const STEP_NAMES: Readonly<Record<NowStepId, string>> = { coding: 'Coding', review: 'Review', merge: 'Merge' };
 const PROVIDER_NAMES: Readonly<Record<string, string>> = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini' };
 
 export interface NowDayView {
@@ -18,29 +16,6 @@ export interface NowDayView {
   readonly finished: number;
   /** "today" or "on Saturday", beside the number. */
   readonly when: string;
-}
-
-export interface NowStepView {
-  readonly name: string;
-  readonly text: string;
-}
-
-function count(value: number, unit: string): string {
-  return `${value} ${unit}${value === 1 ? '' : 's'}`;
-}
-
-/** "24 minutes", "3 hours", "2 days". */
-export function duration(minutes: number): string {
-  if (minutes < 1) return 'less than a minute';
-  if (minutes < 120) return count(minutes, 'minute');
-  const hours = Math.floor(minutes / 60);
-  return hours < 48 ? count(hours, 'hour') : count(Math.floor(hours / 24), 'day');
-}
-
-/** How old the data is: "just now" or "3 minutes ago". */
-export function age(milliseconds: number): string {
-  const minutes = Math.floor(milliseconds / 60_000);
-  return minutes < 1 ? 'just now' : `${duration(minutes)} ago`;
 }
 
 export function providerName(provider: string): string {
@@ -82,28 +57,6 @@ export function dayViews(days: readonly NowDay[]): NowDayView[] {
   });
 }
 
-function parts(at: Date, timeZone: string, options: Intl.DateTimeFormatOptions): string {
-  return new Intl.DateTimeFormat('en-GB', { timeZone, ...options }).format(at);
-}
-
-function time(at: Date, timeZone: string): string {
-  return parts(at, timeZone, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
-}
-
-function sameDay(left: Date, right: Date, timeZone: string): boolean {
-  const day = (at: Date) => parts(at, timeZone, { year: 'numeric', month: '2-digit', day: '2-digit' });
-  return day(left) === day(right);
-}
-
-/** "13:00" today, "Tuesday, 13:00" within a week, otherwise "3 December, 13:00". */
-export function moment(value: string, now: Date, timeZone: string): string {
-  const at = new Date(value);
-  if (sameDay(at, now, timeZone)) return time(at, timeZone);
-  const near = Math.abs(at.getTime() - now.getTime()) < 6.5 * 86_400_000;
-  const day = parts(at, timeZone, near ? { weekday: 'long' } : { day: 'numeric', month: 'long' });
-  return `${day}, ${time(at, timeZone)}`;
-}
-
 export function resetLine(subscription: NowSubscription, now: Date, timeZone: string): string | null {
   if (!subscription.resetsAt) return null;
   const at = moment(subscription.resetsAt, now, timeZone);
@@ -130,21 +83,6 @@ export function openChangesLine(row: NowSureness, now: Date, timeZone: string): 
   return `${open}. Last full check ${at.includes(',') ? `on ${at}` : `today at ${at}`}.`;
 }
 
-function stepText(step: NowStep, now: Date, timeZone: string): string {
-  const start = step.startedAt ? moment(step.startedAt, now, timeZone) : null;
-  if (!step.endedAt) return start ? `Runs since ${start}` : 'Runs now';
-  const end = moment(step.endedAt, now, timeZone);
-  return start ? `${start} to ${end}` : `Done at ${end}`;
-}
-
-/** Every step of the card: the past ones with their times, the running one, and the ones that follow. */
-export function stepViews(card: NowRunningCard, now: Date, timeZone: string): NowStepView[] {
-  return NOW_STEPS.map(id => {
-    const step = card.steps.find(candidate => candidate.step === id);
-    return { name: STEP_NAMES[id], text: step ? stepText(step, now, timeZone) : 'Comes next' };
-  });
-}
-
 /** The heading of Operations. `stale` is true when the answer could not be refreshed. */
 export function technologyTitle(now: NowResponse, stale: boolean): string {
   const state = now.health?.state;
@@ -158,6 +96,8 @@ export interface TechnologyRow {
   readonly name: string;
   readonly tone: StatusTone;
   readonly text: string;
+  /** The row is about something that runs on a server, so it leads to the servers. */
+  readonly servers?: true;
 }
 
 function studioRow(now: NowResponse, clock: Date): TechnologyRow {
@@ -176,12 +116,14 @@ function providersRow(now: NowResponse): TechnologyRow {
   return { name, tone: 'success', text: `${names.join(' and ')} ${names.length === 1 ? 'answers' : 'answer'}` };
 }
 
-/** What the technology is made of. The server counts neither websites nor the free space, so both rows say that. */
-export function technologyRows(now: NowResponse, clock: Date): readonly TechnologyRow[] {
-  return [
-    { name: 'Websites', tone: 'neutral', text: 'Not measured' }, studioRow(now, clock),
-    { name: 'Test server', tone: 'neutral', text: 'Not measured' }, providersRow(now),
-  ];
+/**
+ * What the technology is made of. The server counts no websites, so that row says it. `servers` is the state of
+ * all servers in one sentence; null for a person who may not see them, who then reads that the test server is not measured.
+ */
+export function technologyRows(now: NowResponse, clock: Date, servers: Pick<TechnologyRow, 'tone' | 'text'> | null): readonly TechnologyRow[] {
+  const websites: TechnologyRow = { name: 'Websites', tone: 'neutral', text: 'Not measured' };
+  if (!servers) return [websites, studioRow(now, clock), { ...websites, name: 'Test server' }, providersRow(now)];
+  return [{ ...websites, servers: true }, { ...studioRow(now, clock), servers: true }, { name: 'Servers', ...servers, servers: true }, providersRow(now)];
 }
 
 /** Below the three numbers of the work. `held` counts the cards that wait for an open decision; null while nobody knows. */
