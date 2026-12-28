@@ -1851,7 +1851,9 @@ test('the People chart shows the picture of the team file, and the monogram with
   const looks: Record<string, string> = { mara: portraits.first, noa: portraits.second, avery: portraits.missing };
   const roles = chartRoles().map(role => ({ ...role, activation: { ...role.activation,
     ...(looks[role.id] ? { presentation: { line: 'A line of the round.', portraitUrl: looks[role.id] } } : {}) } }));
-  await page.route('**/api/workspaces/ws-demo/team/load', route => route.fulfill({ json: teamState(roles, chartShapes.levels) }));
+  const team = teamState(roles, chartShapes.levels);
+  await page.route('**/api/workspaces/ws-demo/team/load', route => route.fulfill({ json: { ...team, definition: { ...team.definition,
+    presentationStyle: { set: 'flowers' }, memberSettings: { mara: { presentation: { answerLength: { chat: 2, alert: 2 } } } } } } }));
   await page.route('**/api/projects/PROJ-002/team/load', route => route.fulfill({ json: teamState([], []) }));
   await page.route('**/api/workspaces/ws-demo/team-members', route => route.fulfill({
     json: { teamMembers: roles, instances: roles.map(role => role.activation) } }));
@@ -1868,6 +1870,11 @@ test('the People chart shows the picture of the team file, and the monogram with
   await expect(inspector.locator('.initials')).toHaveText('QU');
   await chart.getByTestId('team-node-mara').click();
   await expect(inspector.getByTestId('member-picture')).toHaveAttribute('src', portraits.first);
+  // AGT-5550: the last row of the panel leads to the page "Look and voice" of this member.
+  const look = inspector.getByTestId('team-member-look');
+  await expect(look).toHaveText('Look and voiceFlowers · Short');
+  await expect(look).toHaveAttribute('href', /#\/apps\/look-and-voice\/ws-demo\/mara$/);
+  expect(await look.evaluate(row => row === row.closest('aside')!.lastElementChild)).toBe(true);
   mkdirSync(resultDir, { recursive: true });
   for (const [width, height] of [[1440, 900], [390, 844]]) {
     await page.setViewportSize({ width, height });
@@ -1876,6 +1883,10 @@ test('the People chart shows the picture of the team file, and the monogram with
     for (const theme of ['light', 'dark'] as const) {
       await setTheme(page, theme);
       await page.screenshot({ path: join(resultDir, `team-look-${width}-${theme}.png`) });
+      // The whole panel of a member, also below the fold.
+      await page.setViewportSize({ width, height: 2400 });
+      await inspector.screenshot({ path: join(resultDir, `team-look-panel-${width}-${theme}.png`) });
+      await page.setViewportSize({ width, height });
     }
   }
 });

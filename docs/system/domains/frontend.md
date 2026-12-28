@@ -755,6 +755,26 @@ conversation (below) starts lookups. "Schedule and skills" saves at once.
 - A suggestion becomes a card through `POST /api/tasks`, in the backlog of the project.
   `frontend/e2e/sub-apps/morning-round-setup.spec.ts` covers the page.
 
+#### Look and voice (AGT-5550)
+
+`features/sub-apps/look-and-voice/` is the second sub-app, for the Owner only:
+`#/apps/look-and-voice/<project or workspace id>/<member id>`. It edits the
+[look and voice](../contracts/team-definition.md#look-and-voice) of one team file.
+The last row in the panel of a member on the Team page and the card "Team" in the
+general settings of a project link to it (`domain/team/team-presentation.ts`).
+
+- `LookService` holds the draft in memory. Only `save` writes: first the pictures the
+  team file does not name yet, then `POST .../team/publish` once. It keeps every field
+  the page does not show.
+- `models/` holds the rules as pure functions: `look-draft.ts` (start, change of set,
+  earlier version, published file), `member-picture-choice.ts` (suggestions, colours,
+  pictures that are hard to tell apart), `role-suggestions.ts` and `style-text.ts`.
+- A member keeps its picture of every set until the page closes. A stored picture whose
+  recipe this version cannot draw is shown and kept.
+- After a change by somebody else the draft stays and the page offers to load the new
+  version. While the installation does not write look and voice, only Save is off.
+- `frontend/e2e/sub-apps/look-and-voice.spec.ts` covers the page.
+
 ### Round player (AGT-5607)
 
 `features/round-player/` speaks the texts of the morning round. A page places

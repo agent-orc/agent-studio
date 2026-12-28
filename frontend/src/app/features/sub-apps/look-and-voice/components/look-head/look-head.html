@@ -1,0 +1,24 @@
+<section class="card" aria-labelledby="look-head-title">
+  <div class="top">
+    <div class="sets">
+      <h2 id="look-head-title">One style for the whole team</h2>
+      <app-segmented-control [options]="sets" [value]="set()" ariaLabel="Picture set of the team" (valueChange)="look.chooseSet($event)" />
+    </div>
+    <div class="more">
+      <button type="button" class="btn" data-testid="look-all-roles" aria-haspopup="dialog" (click)="rolesOpened.emit()">All roles</button>
+      <button type="button" class="btn" data-testid="look-versions-open" aria-haspopup="dialog" (click)="versionsOpened.emit()">Earlier versions</button>
+    </div>
+  </div>
+  @if (people(); as people) {
+    <div class="people" data-testid="look-people">
+      @for (field of people.fields; track field.key) {
+        <label class="field">{{ field.label }}
+          <select [attr.data-testid]="'look-people-' + field.key" (change)="choose(field.key, $event)">
+            @for (option of field.options; track option) { <option [value]="option" [selected]="option === field.value">{{ option }}</option> }
+          </select>
+        </label>
+      }
+      <p class="quiet">{{ people.about }}</p>
+    </div>
+  }
+</section>

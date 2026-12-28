@@ -75,7 +75,7 @@ public sealed class TeamPresentationTests
         static string Long(int length) => JsonSerializer.Serialize(new string('x', length));
         var data = new TheoryData<string, string, string>
         {
-            { "presentationStyle.set", "\"animals\"", "flowers, toys, patterns or people" },
+            { "presentationStyle.set", "\"robots\"", "flowers, birds, animals, toys, patterns or people" },
             { "m.line", Long(91), "90 characters as line" },
             { "m.line", "\"  \"", "90 characters as line" },
             { "m.habit", Long(161), "160 characters as habit" },
@@ -195,6 +195,44 @@ public sealed class TeamPresentationTests
         Assert.False(TeamPresentationPolicy.Keeps(active, bare));
         // A member that leaves takes its look along.
         Assert.True(TeamPresentationPolicy.Keeps(active, active with { Members = ["lead"], MemberSettings = null }));
+    }
+
+    [Theory]
+    [InlineData("flowers")]
+    [InlineData("birds")]
+    [InlineData("animals")]
+    [InlineData("toys")]
+    [InlineData("patterns")]
+    [InlineData("people")]
+    public void Each_picture_set_of_the_page_is_accepted(string set) =>
+        Assert.Empty(Check(With("presentationStyle.set", $"\"{set}\"")));
+
+    [Fact]
+    public void The_history_lists_only_the_changes_of_look_and_voice()
+    {
+        var first = Parse(Valid());
+        var toys = Parse(With("presentationStyle.set", "\"toys\""));
+        var rows = new (string Sha, TeamDefinition? Team)[]
+        {
+            ("7-budget", toys with { WeeklyBudgetUsd = 5 }),
+            ("6-again", toys),
+            ("5-removed", Parse(JsonNode.Parse(Plain)!)),
+            ("4-refused", null),
+            ("3-toys", toys with { Members = ["cost"] }),
+            ("2-member-left", first with { Members = ["cost"] }),
+            ("1-first", first),
+            ("0-bare", Parse(JsonNode.Parse(Plain)!)),
+        };
+        var at = new DateTime(2026, 12, 28, 8, 0, 0, DateTimeKind.Utc);
+        var versions = TeamPresentationHistory.Changes(rows.Select(row =>
+            (new TeamPresentationHistory.Commit(row.Sha, at, "Alex"), row.Team))).ToArray();
+
+        // A removed look is nothing to return to; the change stands at the commit that made it.
+        Assert.Equal(["6-again", "3-toys", "1-first"], versions.Select(version => version.Version));
+        Assert.Equal(["toys", "toys", "people"], versions.Select(version => version.Style!.Set));
+        Assert.Equal("Says what is measured.", versions[2].Members["cost"].Line);
+        Assert.Empty(TeamPresentationHistory.Changes(rows[^1..].Select(row =>
+            (new TeamPresentationHistory.Commit(row.Sha, at, "Alex"), row.Team))));
     }
 
     [Fact]

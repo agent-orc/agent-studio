@@ -1,0 +1,71 @@
+<ng-template #subject>
+  @if (options().length) {
+    <span class="team">
+      <select class="team__select" data-testid="look-team" aria-label="Team" [disabled]="look.saving()" (change)="chooseTeam($event)">
+        @if (!team()) { <option value="" selected disabled>Choose a team</option> }
+        @for (option of options(); track option.id) {
+          <option [value]="option.id" [selected]="option.id === team()?.id">{{ option.name }}</option>
+        }
+      </select>
+      <app-studio-icon class="team__arrow" name="chevronDown" [size]="14" aria-hidden="true" />
+    </span>
+  }
+</ng-template>
+
+@if (closed()) {
+  <app-empty-state title="Only the Owner can open this page" testid="look-owner-only" />
+} @else if (teams.status() === 'error') {
+  <app-empty-state title="The teams could not be read" testid="look-teams-error" role="alert">
+    <button type="button" class="btn" (click)="teams.reload()">Try again</button>
+  </app-empty-state>
+} @else if (unknown()) {
+  <app-empty-state title="This team does not exist" testid="look-unknown" body="Choose a team at the top of the page." />
+} @else if (look.status() === 'failed') {
+  <app-empty-state title="The team could not be read" testid="look-error" role="alert">
+    <button type="button" class="btn" data-testid="look-reload" (click)="loadNewVersion()">Try again</button>
+  </app-empty-state>
+} @else if (look.status() === 'loading') {
+  <app-loading-surface kind="list" label="Loading look and voice" />
+} @else if (member(); as chosen) {
+  <div class="look" data-testid="look-and-voice">
+    <app-look-head (versionsOpened)="dialogOpen.set('versions')" (rolesOpened)="dialogOpen.set('roles')" />
+    <app-look-members [chosen]="chosen.id" (memberChosen)="chooseMember($event)" />
+    <div class="cards">
+      <app-look-picture [member]="chosen" />
+      <app-look-voice [member]="chosen" />
+    </div>
+  </div>
+  <section class="save" aria-label="Save" data-testid="look-save-bar">
+    <div class="save__state">
+      @if (look.savesOff()) {
+        <p data-testid="look-saves-off">Saving look and voice is switched off for this installation. You can try everything out here.</p>
+      }
+      @if (look.conflict()) {
+        <p role="alert" data-testid="look-conflict">Somebody else changed this team. Your draft is still here. Loading the new version replaces it.
+          <button type="button" class="btn" data-testid="look-load-new" [disabled]="look.saving()" (click)="loadNewVersion()">Load the new version</button></p>
+      } @else if (look.problem(); as problem) {
+        <p class="problem" role="alert" data-testid="look-problem">{{ problem }}</p>
+      } @else if (!look.savesOff()) {
+        <p role="status" data-testid="look-state">
+          @if (look.changed()) { Not saved yet. }
+          @else if (look.saved()) { Saved for the whole team. }
+          @else if (look.unsaved()) { These are suggestions. Save them to use them. }
+          @else { No changes. }
+        </p>
+      }
+    </div>
+    <div class="save__buttons">
+      <button type="button" class="btn" data-testid="look-discard" [disabled]="!look.changed() || look.saving()" (click)="look.discard()">Discard</button>
+      <button type="button" class="btn btn--primary" data-testid="look-save" [appPendingButton]="look.saving()" pendingLabel="Saving"
+              [disabled]="!look.unsaved() || look.savesOff() || look.conflict()" (click)="look.save()">Save</button>
+    </div>
+  </section>
+  @switch (dialogOpen()) {
+    @case ('versions') { <app-look-versions (closeRequest)="dialogOpen.set(null)" /> }
+    @case ('roles') { <app-look-roles (closeRequest)="dialogOpen.set(null)" /> }
+  }
+} @else {
+  <app-empty-state title="This team has no members yet" testid="look-empty" body="Add members to it on the Team page, or choose another team.">
+    @if (workspaceTeam(); as other) { <a class="btn" [href]="other.href">Open {{ other.name }}</a> }
+  </app-empty-state>
+}
