@@ -1,0 +1,37 @@
+<ol class="progress__steps" [attr.aria-label]="'Progress of ' + title()">
+  @for (step of steps; track step.id; let index = $index) {
+    <li class="progress__step" [class.progress__step--reached]="index <= reached()" [class.progress__step--current]="index === reached()"
+        [attr.aria-current]="index === reached() ? 'step' : null">{{ step.label }}</li>
+  }
+</ol>
+<div class="progress__row">
+  <span class="progress__reached" data-testid="decision-progress-step">Step {{ reached() + 1 }} of {{ steps.length }}: {{ steps[reached()].label }}</span>
+  @if (progress().cards.length; as count) {
+    <button type="button" class="progress__toggle" data-testid="decision-progress-toggle" [attr.aria-expanded]="open()"
+            [attr.aria-label]="'Cards of ' + title() + ', ' + count" (click)="open.set(!open())">
+      <app-disclosure-marker [open]="open()" [size]="10" />Cards ({{ count }})</button>
+  } @else {
+    <span class="progress__none" data-testid="decision-progress-no-card">No card yet.@if (plannedBy(); as name) { {{ name }} plans it.}</span>
+  }
+</div>
+@if (held(); as text) {
+  <app-status-indicator tone="warning" [label]="text" testId="decision-progress-held" [compact]="true" [wrap]="true" />
+}
+@if (open() && progress().cards.length) {
+  <ul class="progress__cards" [attr.aria-label]="'Cards of ' + title()">
+    @for (card of progress().cards; track card.key) {
+      <li class="progress__card" data-testid="decision-progress-card" [attr.data-card-key]="card.key">
+        @if (card.lane) {
+          <a class="progress__link" [href]="href(card)"><span class="progress__key">{{ card.key }}</span> {{ card.title }}</a>
+          <span class="progress__lane">{{ laneName(card.lane) }}</span>
+          @if (live(card); as state) {
+            <app-status-indicator [tone]="state.tone" [label]="state.label" testId="decision-progress-live" [compact]="true" />
+          }
+        } @else {
+          <span class="progress__key">{{ card.key }}</span>
+          <app-status-indicator tone="warning" label="No such card" testId="decision-progress-missing" [compact]="true" />
+        }
+      </li>
+    }
+  </ul>
+}

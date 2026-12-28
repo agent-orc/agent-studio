@@ -2,6 +2,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using AgentStudio.DecisionRecords;
+using AgentStudio.Docs;
 using AgentStudio.Goals;
 using AgentStudio.Registry;
 using AgentStudio.Security;
@@ -63,8 +64,16 @@ internal sealed record DecisionBriefOwnerReason(string Sentence, bool Selectable
 
 internal sealed record DecisionBriefCounts(int Questions, int Accept, int Stuck);
 
-/// <summary><see cref="Unread"/> counts the project document catalogues and Dossiers that could not be read.</summary>
-internal sealed record DecisionBriefAnswer(DecisionBriefCounts Counts, IReadOnlyList<DecisionBriefItem> Items, int Unread);
+/// <summary>An answer of the last seven days in a document, with the step its cards have reached (AGT-5557).</summary>
+internal sealed record DecisionBriefAnswered(string Id, string Project, string ProjectName, string Title, string Answer,
+    DateTime AnsweredAt, string Step);
+
+/// <summary>
+/// <see cref="Unread"/> counts the project document catalogues and Dossiers that could not be read.
+/// <see cref="Answers"/> wait for nobody and are in no count.
+/// </summary>
+internal sealed record DecisionBriefAnswer(DecisionBriefCounts Counts, IReadOnlyList<DecisionBriefItem> Items, int Unread,
+    IReadOnlyList<DecisionBriefAnswered> Answers);
 
 /// <summary>
 /// What waits for one person, longest wait first. <see cref="UnreadProjects"/> are the projects whose
@@ -81,8 +90,11 @@ internal sealed record WaitingDecisions(IReadOnlyList<DecisionBriefItem> Items, 
 internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, DecisionDeskReadModel desk,
     StudioDecisionStore records, ProjectRegistry projects, TaskScannerService scanner, AccessSecurityStore security,
     DecisionDeskPersonSteps personSteps, WorkspaceRegistry workspaces, TeamMemberItemStore memberItems,
-    TeamMemberActivationStore activations, GoalService goals)
+    TeamMemberActivationStore activations, GoalService goals,
+    DecisionProgressService progress, TimeProvider clock)
 {
+    private static readonly TimeSpan RecentAnswers = TimeSpan.FromDays(7);
+
     /// <summary>The answer shortens its titles and texts together until it fits; the detail has the full text.</summary>
     internal const int MaxBytes = 58_000;
     internal const string MemberRequest = "team-member-item";
@@ -103,7 +115,22 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
     internal async Task<byte[]> Read(HttpContext context, CancellationToken ct)
     {
         var waiting = await Waiting(context, ct);
-        return Write(waiting.Items, waiting.Unread);
+        return Write(waiting.Items, waiting.Unread, Answered(context));
+    }
+
+    /// <summary>
+    /// What became of the last answers, newest first, from the projects this person may read. A project whose
+    /// cards or documents cannot be read shows none, so its answers never hide what waits.
+    /// </summary>
+    private DecisionBriefAnswered[] Answered(AccessViewer viewer)
+    {
+        if (personSteps.UsesStandalone) return [];
+        var since = clock.GetUtcNow().UtcDateTime - RecentAnswers;
+        return projects.List().Where(project => !project.Archived && desk.CanRead(viewer, project))
+            .SelectMany(project => (DecisionDeskBrief.ReadOptional(() => progress.Recent(project, since)) ?? []).Select(answer => new DecisionBriefAnswered(
+                $"{project.Id}|{answer.Document.Id}|{answer.DecisionId}", project.Id, project.DisplayName,
+                Title(answer.Title), Title(answer.Answer), answer.AnsweredAtUtc, answer.Step)))
+            .OrderByDescending(answer => answer.AnsweredAt).ToArray();
     }
 
     /// <summary>The same list for a reader on the server that needs the items and not the answer (AGT-5599).</summary>
@@ -158,7 +185,14 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
             unread, unreadProjects);
     }
 
-    internal static byte[] Write(IReadOnlyList<DecisionBriefItem> items, int unread = 0)
+    internal static byte[] Write(IReadOnlyList<DecisionBriefItem> items, int unread = 0, IReadOnlyList<DecisionBriefAnswered>? answers = null)
+    {
+        // What waits comes before what is answered: the answers take at most what the items leave.
+        for (var recent = answers ?? []; ; recent = recent.Take(recent.Count / 2).ToArray())
+            if (Shorten(items, unread, recent) is var written && (written.Length <= MaxBytes || recent.Count == 0)) return written;
+    }
+
+    private static byte[] Shorten(IReadOnlyList<DecisionBriefItem> items, int unread, IReadOnlyList<DecisionBriefAnswered> answers)
     {
         int Count(string group) => items.Count(item => item.Group == group);
         var counts = new DecisionBriefCounts(Count(DecisionBriefGroups.Questions), Count(DecisionBriefGroups.Accept),
@@ -177,7 +211,9 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
                     OwnerReason = item.OwnerReason is { } reason
                         ? reason with { Sentence = DecisionShortText.Cut(reason.Sentence, Math.Max(text, OwnerSentenceMinimum)) } : null,
                     WaitingSince = item.WaitingSince.AddTicks(-(item.WaitingSince.Ticks % TimeSpan.TicksPerSecond)),
-                }).ToArray(), unread), Wire);
+                }).ToArray(), unread,
+                answers.Select(item => item with { Title = DecisionShortText.Cut(item.Title, title), Answer = DecisionShortText.Cut(item.Answer, title) })
+                    .ToArray()), Wire);
             if (answer.Length <= MaxBytes) break;
         }
         return answer;

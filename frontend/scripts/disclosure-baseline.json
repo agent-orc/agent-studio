@@ -10,6 +10,7 @@
   ],
   "enforced": [
     "src/app/components/more-options/more-options.component.html",
+    "src/app/features/dossier-reader/components/dossier-decision-progress/dossier-decision-progress.html",
     "src/app/features/dossier-reader/components/dossier-decision-rail/dossier-decision-rail.html",
     "src/app/features/run-area/components/run-studio-version/run-studio-version.html",
     "src/app/features/sub-apps/look-and-voice/components/look-voices/look-voices.html",

@@ -858,8 +858,14 @@ public sealed partial class DeployService
     }
 
     private DeploySettingsResponse WithNote(string project, DeploySettingsResponse settings)
-        => settings with { QuickChangesNote = QuickChangeModes.Note(settings.QuickChanges,
-            Declared(project, QuickMarkTargets.Beta), Declared(project, QuickMarkTargets.Master)) };
+        => settings with
+        {
+            // No deploy job switches the Master of the running Studio; the program studio-quick does (AGT-5570).
+            QuickChangesNote = _instance?.IsSource(project) != true
+                ? QuickChangeModes.Note(settings.QuickChanges,
+                    Declared(project, QuickMarkTargets.Beta), Declared(project, QuickMarkTargets.Master))
+                : settings.QuickChanges == QuickChangeModes.Off || _instance.QuickProgramAsks ? null : QuickMasterPolicy.NoProgram,
+        };
 
     private DeploySettingsResponse SettingsFor(string project)
         => _store.ReadSettings(ResolveDeploySettingsProject(project) ?? project);

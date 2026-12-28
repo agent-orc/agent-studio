@@ -16,7 +16,11 @@
           <dd data-testid="studio-live-expected">{{ expectedVersion() }}</dd>
         }
         <dt>Commit</dt>
-        <dd class="live-state__mono" data-testid="studio-live-commit" [attr.title]="live()?.commit">{{ live()?.commit?.slice(0, 12) || 'Not reported' }}</dd>
+        @if (quickInterface(); as quick) {
+          <dd data-testid="studio-live-commit" [attr.title]="'Interface ' + live()?.interfaceCommit + ', server ' + live()?.commit"><span>Interface <span class="live-state__mono">{{ quick.interface }}</span>, server <span class="live-state__mono">{{ quick.server }}</span></span></dd>
+        } @else {
+          <dd class="live-state__mono" data-testid="studio-live-commit" [attr.title]="live()?.commit">{{ live()?.commit?.slice(0, 12) || 'Not reported' }}</dd>
+        }
         <dt>Last switch</dt>
         <dd data-testid="studio-live-switched">{{ live()?.deployedAt ? (live()?.deployedAt | date:'medium':undefined:'en-US') : 'Not reported' }}</dd>
         <dt>Develop</dt>

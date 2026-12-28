@@ -1,6 +1,6 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
-import { take } from 'rxjs';
+import { catchError, of, take } from 'rxjs';
 import { NotificationService } from '@studio/ui/services/notification.service';
 import { BUILD_SHA } from './build-identity';
 
@@ -14,6 +14,9 @@ export class BuildUpdateNoticeService {
   private noticeId: number | null = null;
   private dismissedForSha: string | null = null;
   private serverSha: string | null = null;
+  /** The server this quick interface change runs with (AGT-5570): the two commits differ and no reload helps. */
+  private ownServerSha: string | null = null;
+  private askedSha: string | null = null;
 
   /** Called by the API response interceptor. Missing identities are dev mode. */
   observe(serverSha: string | null): void {
@@ -32,8 +35,22 @@ export class BuildUpdateNoticeService {
       this.noticeId = null;
       this.dismissedForSha = serverSha;
     }
-    if (this.dismissedForSha === serverSha) return;
-    this.noticeId = this.notifications.notify({
+    if (this.dismissedForSha === serverSha || this.ownServerSha === serverSha) return;
+    if (this.askedSha === serverSha) return;
+    this.askedSha = serverSha;
+    this.http.get<{ commit?: string | null; interfaceCommit?: string | null } | null>('/api/system/version')
+      .pipe(take(1), catchError(() => of(null)))
+      .subscribe(version => {
+        this.askedSha = null;
+        // The server can change again while the answer is on its way.
+        if (this.serverSha !== serverSha) return;
+        if (version?.commit === serverSha && version.interfaceCommit === this.frontendSha) this.ownServerSha = serverSha;
+        else this.show();
+      });
+  }
+
+  private show(): void {
+    this.noticeId ??= this.notifications.notify({
       kind: 'info',
       message: 'Agent Studio was updated – reload to continue',
       durationMs: 0,
