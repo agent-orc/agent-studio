@@ -125,6 +125,7 @@ public sealed class QuotaServiceGracefulDegradationTests : IDisposable
 
     [Fact]
     [Trait("Category", "MachineBound")]
+    [Trait("Measurement", "true")]
     public async Task GetWithBackgroundRefresh_DoesNotWaitForSynchronousProbeStartup()
     {
         using var entered = new ManualResetEventSlim();

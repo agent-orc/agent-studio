@@ -277,8 +277,10 @@ public sealed partial class RemoteReviewWorkspaceExecutionTests : RemoteReviewWo
                 printf '%s\n' '{{{failure}}}' >&2
                 exit 1
             fi
-            [ "$1" = exec ] || exit 64
-            case " $* " in *" --sandbox read-only "*) ;; *) exit 64 ;; esac
+            unexpected() { echo "unexpected codex arguments: $*" >&2; exit 64; }
+            while [ "$1" = -c ]; do shift 2; done
+            [ "$1" = exec ] || unexpected "$@"
+            case " $* " in *" --sandbox read-only "*) ;; *) unexpected "$@" ;; esac
             printf '%s\n' '{"type":"item.completed","item":{"type":"command_execution","command":"cat README.md","exit_code":1,"aggregated_output":"{{{failure}}}"}}'
             printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"[[ASPECT_VERDICT: status=pass; summary=Reviewed README.md; evidence_checked=README.md; missing=none]]"}}'
             """);
@@ -446,7 +448,7 @@ public sealed partial class RemoteReviewWorkspaceExecutionTests : RemoteReviewWo
         var promptCapture = Path.Combine(_root, "aspect-prompt.txt");
         var fakeCodex = Path.Combine(_root, "capture-codex.sh");
         var verdict = blocking
-            ? "[[ASPECT_VERDICT: status=block; summary=Missing response field.; evidence_checked=docs/system/domains/review.md:1; missing=Document the response field]]"
+            ? "[[ASPECT_VERDICT: status=block; summary=Missing response field.; evidence_checked=docs/system/domains/review.md:1; missing=Document the response field; classification=missing-content; expected=[\\\"response field\\\"]; expected_in=docs/system/domains/review.md]]"
             : "[[ASPECT_VERDICT: status=pass; summary=Verified the delivery.]]";
         ExecutableScript.Write(
             fakeCodex,

@@ -1194,6 +1194,12 @@ public sealed partial class TaskServerStore
                     "review-step-digest-mismatch",
                     "Review command evidence does not match the leased library step digest.",
                     mismatch);
+            // After the idempotency check: the payload hash binds the submission, and
+            // a replay returns the stored result without reading the brief again.
+            request = ReviewContentClaimPolicy.CheckReport(request,
+                await CurrentBriefTextAsync(connection, transaction, subject.TaskId, ct) is { } brief
+                    ? ReviewFindingRoundPrompt.WithoutAppendedFindings(brief) : null,
+                (aspect, _) => ReviewContentClaimPolicy.AttachedFile(request, aspect));
             var classified = ClassifyReviewReport(subject, request, attempt, missingRange);
             var settledReport = request;
             if (ConceptRemoteReviewPolicy.AppliesTo(subject.Plan))
@@ -1226,7 +1232,7 @@ public sealed partial class TaskServerStore
                     && command.Aspect == aspect && command.Phase == "verification" && command.WorkspaceRole == "candidate"
                     && command.ExitCode is not null && command.VerifyReusedFromAttemptId is null
                     && string.Equals(command.CliType ?? command.FileName, assignment.Route.CliType, StringComparison.OrdinalIgnoreCase));
-                return evidence?.ExitCode is { } exitCode ? exitCode != 0 : null;
+                return evidence is null ? null : ProviderOutagePolicy.ForReview(evidence);
             }, ct);
             await RecordUnprovenFlakeFailuresAsync(
                 connection, transaction, request, attemptId, subject.TaskId, received, ct);
@@ -1969,6 +1975,15 @@ public sealed partial class TaskServerStore
                 if (!string.IsNullOrWhiteSpace(version)) return version;
             }
         }
+        return await CurrentBriefTextAsync(connection, transaction, taskId, ct) is { } brief ? Hash(brief) : null;
+    }
+
+    private async Task<string?> CurrentBriefTextAsync(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        string taskId,
+        CancellationToken ct)
+    {
         string? encoded = null;
         var objectStored = false;
         string? sha256 = null;
@@ -1988,8 +2003,8 @@ public sealed partial class TaskServerStore
         if (string.IsNullOrWhiteSpace(encoded) && !objectStored) return null;
         try
         {
-            return Hash(Encoding.UTF8.GetString(ReadTaskContent(encoded ?? string.Empty, objectStored, sha256))
-                .TrimStart('\uFEFF'));
+            return Encoding.UTF8.GetString(ReadTaskContent(encoded ?? string.Empty, objectStored, sha256))
+                .TrimStart('\uFEFF');
         }
         catch (FormatException)
         {

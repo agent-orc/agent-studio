@@ -1,0 +1,173 @@
+@use '../../../../styles/mixins' as m;
+@use '../../../../styles/work-panel' as work;
+
+:host { display: block; min-width: 0; }
+
+.workspaces { @include work.view; }
+
+.workspaces__sum {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--studio-spacing-1) var(--studio-spacing-4);
+  color: var(--studio-fg-muted);
+  font-variant-numeric: tabular-nums;
+
+  strong { color: var(--studio-fg-strong); }
+  app-first-load { display: contents; }
+}
+
+.workspaces__sum-label { color: var(--studio-fg-strong); font-weight: 600; }
+
+.workspaces__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr));
+  align-items: start;
+  gap: var(--studio-spacing-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.workspace { @include work.panel; }
+
+.workspace__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-1) var(--studio-spacing-3);
+}
+
+.workspace__title {
+  @include work.panel-title;
+  min-width: 0;
+}
+
+.workspace__open {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+
+  &:hover { color: var(--studio-accent); text-decoration: underline; }
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
+}
+
+.workspace__count {
+  @include work.panel-sub;
+  margin-inline-start: auto;
+}
+
+// The height of the figures, so an answer does not move the rows below.
+.workspace__figures { min-height: 3.5rem; }
+
+.figures {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(92px, 1fr));
+  gap: var(--studio-spacing-3);
+  margin: 0;
+}
+
+.figures__item {
+  display: flex;
+  flex-direction: column-reverse;
+  justify-content: flex-end;
+
+  dt { color: var(--studio-fg-muted); font-size: var(--studio-font-size-sm); }
+
+  dd {
+    margin: 0;
+    color: var(--studio-fg-strong);
+    font-size: var(--studio-font-size-2xl);
+    font-variant-numeric: tabular-nums;
+    font-weight: 700;
+  }
+
+  .figures__acute { color: var(--studio-state-danger); }
+}
+
+.figures__link {
+  min-width: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  text-decoration: underline;
+  text-decoration-color: var(--studio-border-strong);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 4px;
+  cursor: pointer;
+
+  &:hover { color: var(--studio-accent); text-decoration-color: currentcolor; }
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
+}
+
+.workspace__goals {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-2);
+  min-height: 28px;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.workspace__goals-label { color: var(--studio-fg-strong); font-weight: 600; }
+.workspace__muted { color: var(--studio-fg-muted); }
+.workspace__none { margin: 0; }
+.workspace__retry { @include work.button; }
+
+.workspace__pending {
+  width: 14ch;
+  height: 1lh;
+  border-radius: var(--studio-compat-radius-6);
+  background: color-mix(in srgb, var(--studio-text-muted) 16%, transparent);
+}
+
+.workspace__pending--count { display: block; width: 8ch; }
+
+.workspace__projects {
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--studio-border-muted);
+  list-style: none;
+
+  li { border-bottom: 1px solid var(--studio-border-muted); }
+}
+
+.workspace__project {
+  display: grid;
+  grid-template-columns: 5ch minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: var(--studio-spacing-3);
+  width: 100%;
+  padding: var(--studio-spacing-2);
+  border: 0;
+  background: none;
+  color: var(--studio-fg-strong);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+
+  &:hover { background: var(--studio-bg-hover); }
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: -2px; }
+
+  @media (pointer: coarse) { min-height: var(--studio-target-coarse-min); align-items: center; }
+}
+
+.workspace__code { color: var(--studio-fg-muted); font-size: var(--studio-font-size-sm); font-weight: 600; }
+.workspace__project-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workspace__running { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+.workspace__more {
+  @include m.disclosure-control;
+  font-weight: 600;
+
+  @media (prefers-reduced-motion: reduce) { transition: none; }
+}

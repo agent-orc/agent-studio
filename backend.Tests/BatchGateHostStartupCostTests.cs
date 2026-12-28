@@ -17,6 +17,7 @@ public sealed class BatchGateHostStartupCostTests(ITestOutputHelper output)
     [InlineData(50_000)]
     [InlineData(200_000)]
     [Trait("Category", "MachineBound")]
+    [Trait("Measurement", "true")]
     public async Task Host_start_cost_is_independent_of_sibling_count(int count)
     {
         using var temp = new TempWorkspace("instance-host-cost");

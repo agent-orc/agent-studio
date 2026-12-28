@@ -381,6 +381,22 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
         }
     }
 
+    /// <summary>
+    /// The person of a session that may still act: null after sign-out, revocation, expiry or when
+    /// the person is disabled. It proves no credential and does not extend the session.
+    /// </summary>
+    internal HumanPrincipal? FindActiveSession(string userId, string sessionId)
+    {
+        lock (_gate)
+        {
+            var state = StateLocked();
+            var session = state.Sessions.FirstOrDefault(x => x.Id == sessionId && x.UserId == userId
+                && x.ExpiresAt > Now && x.AbsoluteExpiresAt > Now);
+            var user = session is null ? null : state.Users.FirstOrDefault(x => x.Id == userId && !x.Disabled);
+            return user is null ? null : new HumanPrincipal(user, session!);
+        }
+    }
+
     public bool ValidateCsrf(StudioSession session, string? csrfToken)
         => !string.IsNullOrWhiteSpace(csrfToken) && PasswordSecretHasher.VerifySecret(csrfToken, session.CsrfHash);
 

@@ -47,9 +47,53 @@ public sealed class PostMergeRunTests
     public void ReservationYieldsAfterTheBoundAndReservesAgainOneBoundLater(int heldMinutes, bool overdue)
     {
         Assert.Equal(TimeSpan.FromMinutes(50), AgentStudio.OrchestrationDecisions.PostMergeSchedulingPolicy.CodingReservationBound);
-        Assert.Equal(overdue, AgentStudio.OrchestrationDecisions.PostMergeSchedulingPolicy.ReservationOverdue(
-            Now.AddMinutes(-heldMinutes), Now));
+        Assert.Equal(overdue ? TimeSpan.FromMinutes(50) : (TimeSpan?)null,
+            AgentStudio.OrchestrationDecisions.PostMergeSchedulingPolicy.ReservationBoundReached(Now.AddMinutes(-heldMinutes), null, Now));
         Assert.Equal(Now.AddMinutes(50), AgentStudio.OrchestrationDecisions.PostMergeSchedulingPolicy.YieldEnds(Now));
+    }
+
+    /// <summary>AGT-5532: the bound that is reached first ends the reservation.</summary>
+    [Theory]
+    [InlineData(9, 9, null)]
+    [InlineData(10, 10, 10)]
+    [InlineData(39, 9, null)]
+    [InlineData(40, 10, 10)]
+    [InlineData(50, 5, 50)]
+    [InlineData(50, 10, 50)]
+    public void ReservationWaitingForTheLoadAloneEndsAtTheFirstBound(int heldMinutes, int loadMinutes, int? boundMinutes)
+    {
+        Assert.Equal(TimeSpan.FromMinutes(10), AgentStudio.OrchestrationDecisions.PostMergeSchedulingPolicy.LoadReservationBound);
+        Assert.Equal(boundMinutes is { } minutes ? TimeSpan.FromMinutes(minutes) : (TimeSpan?)null,
+            AgentStudio.OrchestrationDecisions.PostMergeSchedulingPolicy.ReservationBoundReached(
+                Now.AddMinutes(-heldMinutes), Now.AddMinutes(-loadMinutes), Now));
+    }
+
+    /// <summary>AGT-5532: which condition refuses, also for a count or load that cannot be trusted.</summary>
+    [Theory]
+    [InlineData(2, 0.72, false, false, true)]
+    [InlineData(2, 0.5, false, false, false)]
+    [InlineData(2, null, false, false, false)]
+    [InlineData(2, double.NaN, false, false, true)]
+    [InlineData(3, 0.72, false, true, true)]
+    [InlineData(5, 0.1, false, true, false)]
+    [InlineData(-1, 0.72, false, true, true)]
+    [InlineData(2, 0.72, true, true, true)]
+    public void CapacityWaitSeparatesTheLoadFromTheOtherConditions(
+        int occupied, double? load, bool memoryRefuses, bool otherRefuses, bool loadRefuses)
+        => Assert.Equal(new PostMergeCapacityWait("condition", otherRefuses, loadRefuses),
+            PostMergeCodingAdmission.Wait("condition", new(load, 9) { CodingSlots = occupied }, 5, memoryRefuses));
+
+    [Fact]
+    public void LoadWaitStartsWithTheLoadAloneAndOnlyAnotherConditionClearsIt()
+    {
+        var since = Now.AddMinutes(-4);
+        DateTimeOffset? Next(DateTimeOffset? current, bool other, bool load)
+            => AgentStudio.OrchestrationDecisions.PostMergeSchedulingPolicy.LoadWaitSince(current, other, load, Now);
+        Assert.Equal(Now, Next(null, other: false, load: true));
+        Assert.Equal(since, Next(since, other: false, load: true));
+        Assert.Equal(since, Next(since, other: false, load: false));
+        Assert.Null(Next(null, other: false, load: false));
+        Assert.Null(Next(since, other: true, load: true));
     }
 
     [Fact]

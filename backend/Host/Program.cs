@@ -399,6 +399,7 @@ builder.Services.AddConfiguration();
 builder.Services.AddDeploy(builder.Environment, publicDemoExecutionProfile, registrationOrder);
 builder.Services.AddDesign();
 AgentStudio.Milestones.MilestonesRegistration.AddMilestones(builder.Services);
+AgentStudio.MorningRound.MorningRoundEndpoints.AddMorningRound(builder.Services);
 AgentStudio.Benchmarks.BenchRunRegistration.AddBenchRuns(builder.Services, publicDemoExecutionProfile, registrationOrder);
 builder.Services.AddDiagnostics(registrationOrder);
 builder.Services.AddDocs(underTestHost, publicDemoExecutionProfile, registrationOrder);

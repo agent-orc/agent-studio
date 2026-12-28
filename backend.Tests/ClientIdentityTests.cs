@@ -180,6 +180,7 @@ public class ClientIdentityTests : IDisposable
 
     [Fact]
     [Trait("Category", "MachineBound")]
+    [Trait("Measurement", "true")]
     public async Task PublishedIdentityRead_ReturnsCommittedValueWhileDiskWriteHoldsStoreLock()
     {
         var config = BuildConfig();
@@ -208,9 +209,10 @@ public class ClientIdentityTests : IDisposable
             Assert.True(entered.Wait(TimeSpan.FromSeconds(10)), "Identity write did not enter persistence.");
             var timer = System.Diagnostics.Stopwatch.StartNew();
             var published = store.FindPublished(runner.Id);
+            store.RecordSeenDeferred(runner.Id);
             timer.Stop();
             Assert.Equal(runner, published);
-            Assert.True(timer.Elapsed < TimeSpan.FromSeconds(2), "Published lookup waited for identity persistence.");
+            Assert.True(timer.Elapsed < TimeSpan.FromSeconds(2), "A board read's identity steps waited for identity persistence.");
         }
         finally
         {

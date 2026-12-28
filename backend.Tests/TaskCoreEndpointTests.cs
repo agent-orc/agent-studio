@@ -1088,13 +1088,14 @@ public sealed class TaskCoreEndpointTests : IDisposable
         }
     }
 
-    [Fact]
+    [SkippableFact]
     [Trait("Category", "MachineBound")]
+    [Trait("Measurement", "true")]
     public async Task WarmCore_HandlerP95_OnProductionShapedSnapshot()
     {
         var source = Environment.GetEnvironmentVariable("TASK_CORE_BENCH_FIXTURE");
-        Assert.True(!string.IsNullOrWhiteSpace(source) && Directory.Exists(source),
-            "TASK_CORE_BENCH_FIXTURE must name a directory of captured task folders.");
+        Skip.IfNot(!string.IsNullOrWhiteSpace(source) && Directory.Exists(source),
+            "Missing requirement: TASK_CORE_BENCH_FIXTURE must name a directory of captured task folders.");
         Directory.CreateDirectory(Jobs);
         var sources = Directory.GetFiles(source!, "task.json", SearchOption.AllDirectories)
             .Select(Path.GetDirectoryName).Where(path => path is not null).Cast<string>().ToArray();

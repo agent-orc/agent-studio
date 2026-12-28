@@ -4,6 +4,12 @@ namespace AgentStudio.TeamMembers;
 
 public sealed record TeamMemberWake(DateTime AtUtc, string Cause);
 
+/// <summary>
+/// One session the scheduler will start. <see cref="Retry"/> marks a session that was due and could not start;
+/// <see cref="Target"/> is the goal reference of a goal session.
+/// </summary>
+internal sealed record TeamMemberPlannedSession(DateTime AtUtc, string Cause, string? Target, bool Retry);
+
 public sealed partial class TeamMemberSchedulingService
 {
     private const string BaseWake = "base-rhythm";
@@ -21,15 +27,10 @@ public sealed partial class TeamMemberSchedulingService
     internal static TeamMemberWake? NextWake(string workspaceId, TeamMemberActivationV1 activation,
         IReadOnlyList<TeamMemberOccurrenceReceipt> receipts, DateTime now, TimeZoneInfo zone)
     {
-        if (activation.State is not (TeamMemberStates.Active or TeamMemberStates.Shadow) ||
-            activation.Hiring is { Onboarded: false } || activation.Steering is not null || FleetOperatorPolicy.Is(activation) || CardStewardRole.Is(activation)
-            || ChroniclerRole.Is(activation))
-            return null;
+        if (!KeepsRhythm(activation)) return null;
 
         var history = receipts.Where(r => Owns(activation, r)).ToArray();
-        var outstanding = history.Where(r => IsCurrentWake(activation, r) &&
-                (r.State == TeamMemberOccurrenceStates.Waiting && r.WindowEndUtc.AddDays(7) > now ||
-                 r.State == TeamMemberOccurrenceStates.Admitted && CanClaimBefore(r, now)))
+        var outstanding = history.Where(r => IsCurrentWake(activation, r) && IsOutstanding(r, now))
             .Select(r => new TeamMemberWake(r.WindowEndUtc, Cause(r)!));
         var upcoming = Due(workspaceId, activation, now, [], history, zone)
             .Where(w => !history.Any(r => r.Key == w.Key ||
@@ -43,6 +44,48 @@ public sealed partial class TeamMemberSchedulingService
             return new(selfAt.Value, SelfWake);
         return baseAt is { } at ? new(at, BaseWake) : null;
     }
+
+    /// <summary>Whether the member starts at times that can be known before; the others wait for an event.</summary>
+    internal static bool KeepsRhythm(TeamMemberActivationV1 activation)
+        => activation.State is TeamMemberStates.Active or TeamMemberStates.Shadow
+            && activation.Hiring is not { Onboarded: false } && activation.Steering is null
+            && !FleetOperatorPolicy.Is(activation) && !CardStewardRole.Is(activation) && !ChroniclerRole.Is(activation);
+
+    private static bool IsOutstanding(TeamMemberOccurrenceReceipt receipt, DateTime now)
+        => receipt.State == TeamMemberOccurrenceStates.Waiting && receipt.WindowEndUtc.AddDays(7) > now
+            || receipt.State == TeamMemberOccurrenceStates.Admitted && CanClaimBefore(receipt, now);
+
+    /// <summary>Why a session started or starts; a request by a person is <see cref="ManualRunTrigger"/>.</summary>
+    internal static string? SessionCause(TeamMemberOccurrenceReceipt receipt)
+        => receipt.WakeCause == ManualRunTrigger || receipt.TriggerKinds.Contains(ManualRunTrigger) ? ManualRunTrigger : Cause(receipt);
+
+    /// <summary>
+    /// The sessions of one member until <paramref name="until"/> on its own rhythm, and the ones that are due
+    /// and have not started. The daily goal sessions come from the goals and are not listed here.
+    /// </summary>
+    internal static IReadOnlyList<TeamMemberPlannedSession> PlannedSessions(TeamMemberActivationV1 activation,
+        IReadOnlyList<TeamMemberOccurrenceReceipt> receipts, DateTime now, DateTime until, TimeZoneInfo zone)
+    {
+        if (!KeepsRhythm(activation)) return [];
+        var history = receipts.Where(r => Owns(activation, r)).ToArray();
+        // A member that could not start for days has one waiting session a day; the next start answers them all.
+        var planned = history.Where(r => r.DescriptorRevision == activation.DescriptorRevision
+                && SessionCause(r) is not null && IsOutstanding(r, now))
+            .GroupBy(r => (Cause: SessionCause(r)!, Target: GoalOccurrence.Target(r)))
+            .Select(group => (group.Key, Latest: group.MaxBy(r => r.WindowEndUtc)!))
+            .Select(row => new TeamMemberPlannedSession(row.Latest.WindowEndUtc, row.Key.Cause, row.Key.Target,
+                row.Latest.State == TeamMemberOccurrenceStates.Waiting)).ToList();
+        var next = NextBase(activation, now, zone);
+        if (RequestedWake(activation, history, zone) is { } requested && requested > now && requested <= until
+            && (next is null || requested < next))
+            planned.Add(new(requested, SelfWake, null, false));
+        for (; next is { } at && at <= until; next = NextBase(activation, at, zone))
+            planned.Add(new(at, BaseWake, null, false));
+        return planned;
+    }
+
+    /// <summary>Whether this cause is the member's own report rhythm.</summary>
+    internal static bool IsBaseRhythm(string? cause) => cause == BaseWake;
 
     private static IEnumerable<WakeCandidate> WaitingWakes(TeamMemberActivationV1 activation,
         IReadOnlyList<TeamMemberOccurrenceReceipt> history, DateTime now, bool retryWaitingOnly,

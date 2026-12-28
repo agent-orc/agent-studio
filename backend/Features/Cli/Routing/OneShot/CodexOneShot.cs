@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using AgentStudio.CliHosting;
+using AgentStudio.TaskServer.Contracts;
 using CodingAgentRunner;
 using CodingAgentRunner.Abstractions;
 using CodingAgentRunner.Execution;
@@ -68,7 +69,7 @@ public sealed class CodexOneShot : ICliOneShot
             timeoutCts.CancelAfter(timeout);
             var imagePaths = MaterializeInlineImages(request.InlineImages, out imageDirectory);
             var psi = BuildStartInfo(executable, request, imagePaths);
-            if (admission.SourceHome is { } sourceHome)
+            if ((request.Lookup?.CodexHome ?? admission.SourceHome) is { } sourceHome)
             {
                 if (request.RequiresHeavyProcess)
                 {
@@ -118,12 +119,14 @@ public sealed class CodexOneShot : ICliOneShot
         catch (OperationCanceledException)
         {
             capture?.Finish(ct.IsCancellationRequested ? "cancelled" : "failed");
-            var reason = !ct.IsCancellationRequested && timeoutCts.IsCancellationRequested
+            var timedOut = !ct.IsCancellationRequested && timeoutCts.IsCancellationRequested;
+            var reason = timedOut
                 ? $"timeout after {timeout.TotalSeconds:F0}s"
                 : "cancelled";
             AgentStudio.Diagnostics.CliKillAudit.Trace(process, "CodexOneShot timeout/cancel (entireProcessTree)");
             try { process?.Kill(entireProcessTree: true); } catch (Exception ex) { SilentCatch.Note(ex, "CodexOneShot: best-effort kill"); }
-            return Record(request, CliOneShotResult.SpawnFailure(reason, requestedAt, DateTime.UtcNow));
+            return Record(request, CliOneShotResult.SpawnFailure(reason, requestedAt, DateTime.UtcNow) with
+                { Cause = timedOut ? ProviderCallCauses.TimedOut : ProviderCallCauses.Stopped });
         }
         catch (Exception ex)
         {

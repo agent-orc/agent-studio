@@ -148,6 +148,55 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
         }
     }
 
+    // AGT-5515: a refused card gets another route and the next claim of the same host takes it.
+    [Theory]
+    [InlineData("route", "preference", CliTypes.Codex, ModelIds.Gpt6Sol)]
+    [InlineData("model", "preference", CliTypes.Claude, ModelIds.ClaudeOpus5)]
+    [InlineData("cli-type", "preference", CliTypes.Codex, ModelIds.Gpt62Sol)]
+    // The planner turns the same refusal of a hard pin into a wait of the provider.
+    [InlineData("model", "hard", CliTypes.Claude, ModelIds.ClaudeOpus5)]
+    public async Task Route_change_clears_the_model_refusal_and_the_next_claim_takes_the_card(
+        string endpoint, string pinMode, string expectedCli, string expectedModel)
+    {
+        const string taskKey = "AGT-REFUSED-ROUTE";
+        SeedTask(TaskStates.Ready, taskKey, "Refused route", "Do the configured thing.",
+            cliType: CliTypes.Claude, model: ModelIds.ClaudeHaiku55, thinkingLevel: "low", pinMode: pinMode);
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId);
+        await RegisterCodingRunnerAsync(client, http, advertiseStandardCodex: true);
+        await AssignRemoteAsync(http);
+        await AddRepositoryUrlAsync(http, "https://github.com/example/refused-route.git");
+        var scanner = factory.Services.GetRequiredService<TaskScannerService>();
+
+        var refused = await client.ClaimAsync(new RClaim(RunnerId, ProjectName, "host", 1, "remote-runner",
+            IdempotencyKey: "refused-route"), CancellationToken.None);
+        Assert.Equal(RClaimStatus.Empty, refused.Status);
+        var refusal = scanner.FindJob(taskKey, _watchPath)!.RemoteDispatchRejection;
+        if (pinMode == "hard")
+            Assert.Equal((RemoteDispatchRejection.QuotaAdmissionCode, CliTypes.Claude), (refusal?.Code, refusal?.QuotaCliType));
+        else
+            Assert.Equal(("host-model-unavailable", Contract.CapabilityProtocol.ModelAcceptance(CliTypes.Claude, ModelIds.ClaudeHaiku55)),
+                (refusal?.Code, refusal?.Capability));
+
+        object body = endpoint switch
+        {
+            "model" => new { model = expectedModel },
+            "cli-type" => new { cliType = expectedCli },
+            _ => new { cliType = expectedCli, model = expectedModel, thinkingLevel = "medium" },
+        };
+        using var changed = await http.PutAsJsonAsync($"/api/tasks/{taskKey}/{endpoint}", body);
+        changed.EnsureSuccessStatusCode();
+        Assert.Null(scanner.FindJob(taskKey, _watchPath)!.RemoteDispatchRejection);
+        Assert.Null(RemoteDispatchRejectionStore.Read(Path.Combine(_watchPath, TaskStates.Ready, taskKey)));
+
+        var claim = await ClaimWithSuccessfulPreflightAsync(client, new RClaim(
+            RunnerId, ProjectName, "host", 1, "remote-runner", IdempotencyKey: $"rerouted-{endpoint}"));
+        Assert.Equal(RClaimStatus.Claimed, claim.Status);
+        Assert.Equal(expectedCli, claim.RunSpec?.CliType);
+        Assert.Equal(expectedModel, claim.RunSpec?.Model);
+    }
+
     private const string ProjectName = "quota-fallback-cross-path";
     private const string RunnerId = "quota-fallback-runner";
 
@@ -333,6 +382,29 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
     public async Task Remote_claim_reports_a_missing_model_capability_even_when_quota_evidence_is_missing()
     {
         await AssertMissingQuotaClaim(advertiseModel: false);
+    }
+
+    [Fact]
+    public async Task Remote_claim_skips_a_card_without_a_model_when_the_host_provider_is_not_ready()
+    {
+        const string taskKey = "AGT-NO-MODEL";
+        SeedTask(TaskStates.Ready, taskKey, "Claude card without a model", "Do the configured thing.",
+            cliType: CliTypes.Claude);
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId);
+        await RegisterCodingRunnerAsync(client, http, claudeAuthentication: "unavailable");
+        await AssignRemoteAsync(http);
+        await AddRepositoryUrlAsync(http, "https://github.com/example/no-model.git");
+
+        var claim = await client.ClaimAsync(new RClaim(
+            RunnerId, ProjectName, "host", 1, "remote-runner", IdempotencyKey: "no-model",
+            CapabilityInstanceId: factory.Services.GetRequiredService<V1ReviewExecutorRegistry>()
+                .CurrentInstanceId(RunnerId)), CancellationToken.None);
+
+        Assert.Equal(RClaimStatus.Empty, claim.Status);
+        var rejection = RemoteDispatchRejectionStore.Read(Path.Combine(_watchPath, TaskStates.Ready, taskKey));
+        Assert.Equal(Contract.CapabilityProtocol.ProviderAuthentication(CliTypes.Claude), rejection?.Capability);
     }
 
     private async Task AssertMissingQuotaClaim(bool advertiseModel)
@@ -741,7 +813,7 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
 
     private static async Task<string> RegisterCodingRunnerAsync(
         RClient client, HttpClient http, bool advertiseStandardCodex = false, DateTime? observedAt = null,
-        string? claudeVersion = null)
+        string? claudeVersion = null, string claudeAuthentication = "ready")
     {
         var observationTime = observedAt ?? DateTime.UtcNow;
         var clientId = await client.RegisterAsync(ProjectName, "service", CancellationToken.None);
@@ -768,7 +840,8 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
                 Contract.CapabilityProtocol.CliExecution(cliType), "cli-execution", "ready",
                 Version: cliType == CliTypes.Claude ? claudeVersion : null));
             capabilities.Add(new Contract.AdvertisedCapabilityDto(
-                Contract.CapabilityProtocol.ProviderAuthentication(cliType), "provider-auth", "ready"));
+                Contract.CapabilityProtocol.ProviderAuthentication(cliType), "provider-auth",
+                cliType == CliTypes.Claude ? claudeAuthentication : "ready"));
         }
         foreach (var (provider, model) in new[]
                  {

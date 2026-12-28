@@ -425,7 +425,7 @@ public sealed class AutoTaggingTests(ITestOutputHelper output)
 
         public Task<CliOneShotResult> RunAsync(CliOneShotRequest request, CancellationToken ct = default)
         {
-            Assert.Equal(512, request.ClaudeMaxOutputTokens);
+            Assert.Equal(4096, request.ClaudeMaxOutputTokens);
             var item = _items.Dequeue();
             Assert.Contains(item.Id, request.Prompt);
             var text = TagMaintenancePolicy.Encode(new TagClassificationPrediction

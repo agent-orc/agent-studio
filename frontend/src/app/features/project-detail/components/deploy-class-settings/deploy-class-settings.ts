@@ -5,9 +5,13 @@ import { ChangeDetectionStrategy, Component, DestroyRef, effect, inject, input, 
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import type { DeployClass } from '../../state/deploy-area.model';
 
+type QuickChanges = 'off' | 'beta' | 'beta-and-master';
+
 interface DeploySettings {
   deployClass: DeployClass;
   holdAutomatic: boolean;
+  quickChanges: QuickChanges;
+  quickChangesNote: string | null;
   canEdit: boolean;
 }
 
@@ -43,14 +47,14 @@ export class DeployClassSettingsComponent {
     });
   }
 
-  save(deployClass: DeployClass, holdAutomatic: boolean): void {
+  save(deployClass: DeployClass, holdAutomatic: boolean, quickChanges: QuickChanges): void {
     const current = this.settings();
     if (!current?.canEdit || this.saving()) return;
     const project = this.projectName();
     this.saving.set(true);
     this.error.set('');
     this.message.set('');
-    this.http.put<Omit<DeploySettings, 'canEdit'>>(this.url(project), { deployClass, holdAutomatic })
+    this.http.put<Omit<DeploySettings, 'canEdit'>>(this.url(project), { deployClass, holdAutomatic, quickChanges })
       .pipe(takeUntilDestroyed(this.destroy)).subscribe({
         next: value => {
           if (this.projectName() !== project) return;

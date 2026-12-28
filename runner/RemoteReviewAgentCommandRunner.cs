@@ -182,7 +182,14 @@ internal sealed class RemoteReviewAgentCommandRunner : IReviewAgentCommandRunner
                 ? (await CodexReviewSandboxProbe.RunAsync(_options, ct, log: _log)).NamespaceFailure
                 : null;
             return new CommandExecution(
-                raw with { StdOut = response ?? string.Empty },
+                raw with
+                {
+                    StdOut = response ?? string.Empty,
+                    ProviderCause = timedOut
+                        ? ProviderOutagePolicy.Classify(invocation.CliType, raw.ExitCode, raw.StdOut, raw.StdErr, timedOut: true)
+                        : ProviderOutagePolicy.ForCall(raw.Success && !provider.ProviderReportedFailure, provider.FinalAssistantOutput,
+                            invocation.CliType, raw.ExitCode, raw.StdOut, raw.StdErr),
+                },
                 started,
                 finished,
                 timedOut ? "timeout" : null,

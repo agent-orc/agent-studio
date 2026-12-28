@@ -34,8 +34,13 @@ public static class DeployClassPolicy
     }
 }
 
-public sealed record DeploySettingsResponse(string DeployClass, bool HoldAutomatic);
-public sealed record DeploySettingsRequest(string? DeployClass, bool? HoldAutomatic);
+public sealed record DeploySettingsResponse(string DeployClass, bool HoldAutomatic, string QuickChanges)
+{
+    public string? QuickChangesNote => QuickChangeModes.Note(QuickChanges);
+}
+
+/// <summary>An omitted hold or quick changes value keeps the stored one.</summary>
+public sealed record DeploySettingsRequest(string? DeployClass, bool? HoldAutomatic, string? QuickChanges = null);
 
 public sealed record DeployApprovalEvidence(string GreenCheck, string? StageRunId, IReadOnlyList<string> BackupIds);
 public sealed record DeployApprovalDetails(string CommitSha, IReadOnlyList<string> CardKeys, DeployApprovalEvidence Evidence);

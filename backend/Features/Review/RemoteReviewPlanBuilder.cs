@@ -623,6 +623,13 @@ public sealed partial class RemoteReviewPlanBuilder
                 concept: task is not null && TaskModes.IsConcept(task.Mode));
         var deferBuildTest = deferralDisabledReason is null;
         var noChange = IsNoChangeResult(changedPaths, resultSha, resultRef);
+        // The base checkout cannot answer for a document this delivery adds or
+        // deletes. Without a delivery base the paths can miss earlier rounds.
+        var buildScope = fastCoding && !docsOnly && deliveryBase is not null && !string.IsNullOrWhiteSpace(repositoryPath)
+            ? BuildCommandScope.TrySelect(repositoryPath,
+                snapshotPlan ?? VerifyCommandPlanner.Plan(repositoryPath, projectSettings!.BuildProfile), changedPaths,
+                path => _git!.FileExistsAtCommit(repositoryPath, resultSha!, path))
+            : null;
         string? testLevel = null;
         string? selectionDigest = null;
         if (deferBuildTest)
@@ -678,7 +685,9 @@ public sealed partial class RemoteReviewPlanBuilder
                     {
                         toolPlan = V1ReviewPlaneEndpoints.FallbackPlan(selectionRepo,
                             projectSettings.BuildProfile, integrationRef, changedPaths,
-                            verify with { Commands = selected }, DotNetReviewReasons(selection), snapshotPlan) with
+                            verify with { Commands = selected }, DotNetReviewReasons(selection), snapshotPlan,
+                            // The batch gate, not the scoped integration step, follows this review.
+                            buildScope, integrationRunsReleaseCheck: false) with
                         {
                             BuildTestDeferredToBatch = true,
                         };
@@ -699,6 +708,14 @@ public sealed partial class RemoteReviewPlanBuilder
                     }
             }
         }
+        // A repeated delivery can be contained already, so no merge is certain to
+        // follow. Before the merge, a shared selection map picks the integration
+        // builds itself; only the post-merge compile check uses the build scope.
+        var integrationRunsReleaseCheck = buildScope is not null && !reverify
+            && (!usesSharedSelection
+                || PostMergeModeService.Effective(_postMergeMode, task!.ProjectName, projectSettings!)
+                    == IntegrationTestModes.PostMerge)
+            && PreDevelopBuildGate.AppliesTo(projectSettings!.BuildProfile, changedPaths, repositoryPath);
         // AGT-3310: testing.perCard: affected runs tier T1 per card. Full keeps
         // the plan above byte for byte; so does a T1 scope that falls back.
         // AGT-3965: perCard is derived from testing.strategy; only strict is full.
@@ -749,7 +766,7 @@ public sealed partial class RemoteReviewPlanBuilder
                 selection = KeepRoutineTests(repositoryPath, verify, selection);
                 toolPlan = V1ReviewPlaneEndpoints.FallbackPlan(repositoryPath, projectSettings.BuildProfile,
                     integrationRef, changedPaths, verify with { Commands = selection.Commands }, DotNetReviewReasons(selection),
-                    snapshotPlan) with
+                    snapshotPlan, buildScope, integrationRunsReleaseCheck) with
                 {
                     RequireDifferentHostFailureDomain = projectSettings.RequireDifferentReviewHost == true,
                 };
@@ -776,7 +793,7 @@ public sealed partial class RemoteReviewPlanBuilder
                 selection = KeepRoutineTests(repositoryPath, verify, selection);
                 toolPlan = V1ReviewPlaneEndpoints.FallbackPlan(repositoryPath, projectSettings.BuildProfile,
                     integrationRef, changedPaths, verify with { Commands = selection.Commands }, DotNetReviewReasons(selection),
-                    snapshotPlan) with
+                    snapshotPlan, buildScope, integrationRunsReleaseCheck) with
                 {
                     RequireDifferentHostFailureDomain = projectSettings.RequireDifferentReviewHost == true,
                 };
@@ -1001,7 +1018,10 @@ public sealed partial class RemoteReviewPlanBuilder
                 perCardApplied = true;
             }
             else
+            {
                 commands = ordinaryToolPlan.Commands.ToList();
+                toolPlan = toolPlan with { SuiteSelection = ordinaryToolPlan.SuiteSelection };
+            }
             deferralDisabledReason = "No model review is planned for this delivery.";
         }
         // A disabled concept-fit leaves a Dossier plan without commands; the

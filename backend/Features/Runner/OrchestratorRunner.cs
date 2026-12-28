@@ -120,6 +120,7 @@ public class OrchestratorRunner
             ArtifactScratch = artifactScratch,
             Timeout = DefaultTimeout,
             Source = "orchestrator-session",
+            Lookup = OrchestratorChatTurnStream.Current?.Lookup?.Posture,
             Project = ProjectNameFromWorkingDirectory(workingDirectory),
             RecordUsage = false,
         }, ct).ConfigureAwait(false);
@@ -206,6 +207,7 @@ public class OrchestratorRunner
             ArtifactScratch = artifactScratch,
             Timeout = DefaultTimeout,
             Source = "orchestrator-chat",
+            Lookup = OrchestratorChatTurnStream.Current?.Lookup?.Posture,
             Project = string.IsNullOrWhiteSpace(projectName)
                 ? ProjectNameFromWorkingDirectory(workingDirectory)
                 : projectName,
@@ -432,6 +434,7 @@ public class OrchestratorRunner
                 ExtraArgs = extras,
                 InlineImages = inlineImages,
                 Source = "orchestrator-decision",
+                Lookup = OrchestratorChatTurnStream.Current?.Lookup?.Posture,
                 Project = ProjectNameFromWorkingDirectory(workingDirectory),
                 RecordUsage = false, // The orchestrator path has its own bookkeeping
             }, ct).ConfigureAwait(false);
