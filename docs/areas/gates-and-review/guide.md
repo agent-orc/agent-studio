@@ -56,6 +56,29 @@ The guard filter `FullyQualifiedName~.Architecture.|Category=Guard` runs with ev
 
 `ArchitectureTestSelectionGuardTests` checks the five .NET test projects of the review plan and names each test that reads the repository without one of the two traits. A new private helper that climbs to the repository root is recognized; the scan itself is in [RepositoryReadingTestScanner.cs](../../../backend.Tests/Architecture/RepositoryReadingTestScanner.cs).
 
+### Why a card's tests did not find a fault
+
+When the full check on develop confirms a regression, the incident stores one
+reason why the tests of the causing card did not find it (AGT-5584). Studio
+compares the red test with the selection audit of the last settled review of
+that card before the red run ([MissedFaultPolicy.cs](../../../backend/Features/Integration/PostMerge/MissedFaults/MissedFaultPolicy.cs)).
+A local auto review stores this audit; for a remote review the commands of its
+sealed plan are the audit.
+
+| Reason | Meaning | What it points to |
+|---|---|---|
+| `not-selected-rule-test` | The review did not select the test, and the test is a rule test: it has the trait `Category=Guard` or lies in a folder `Architecture`. | The guards that every review must run. |
+| `not-selected` | The review did not select the test, and it is any other test. | The mapping from changed files to tests. |
+| `selected-and-green` | The review ran the test and passed. The fault needs the merged code of several cards, or the test does not fail every time. | The merge or the test, not the selection. |
+| `unknown` | The incident has no attributed merge, no card or no selection audit, the review ran the test without passing, or the audit does not decide the question. Faults of frontend tests are often here. | The evidence, not the selection. |
+
+An environment fault and a flaky test get no reason. The reason is computed
+once. When a later run attributes the fault to another merge, Studio computes
+it again and writes the old value to the incident log. After the first start
+with this function, stored incidents of the last 60 days get their reason.
+Insights shows the numbers on the page
+[Improvements](../../operations/improvements.md#faults-that-the-tests-of-a-card-did-not-find).
+
 ### Acceptance
 
 | Part | What it does |
@@ -99,7 +122,8 @@ Review and gates produce evidence; the acceptance check reads only Git ancestry 
 | Acceptance readiness bar | Human Review lane header | Which cards would be accepted now and why others are refused. |
 | Card Review pane (Evidence and Code Review tabs) | `#/tasks/:key/review`; the old `?view=evidence` and `?view=code-review` open it | Review attempts, aspects, grade, gate results; the batch detail on the card. |
 | Batch settings | Project Settings rail entry (`#/projects/:p/settings`), section "Batch verification" | Enable, scope (documentation or code), planner (threshold or look-ahead), sizes. |
-| After-merge runs | Deploy area, Operations view | Post-merge runs of the project. |
+| After-merge runs | Deploy area, Operations view | Post-merge runs of the project. A link with `run=<run id>` marks one run. |
+| Missed faults | Insights, Improvements (`#/projects/:p/improvements`) | Faults of the full check per reason, with card and run. |
 
 ## Commands
 

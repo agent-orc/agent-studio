@@ -97,4 +97,55 @@
       </ul>
     </section>
   }
+
+  <section class="improvements__section" aria-labelledby="improvements-missed-title" data-testid="improvements-missed">
+    <h2 class="improvements__title" id="improvements-missed-title">Faults that the tests of a card did not find</h2>
+    @if (missed.error()) {
+      <div class="improvements__error" role="alert" data-testid="improvements-missed-error">
+        <span>Could not load the missed faults.</span>
+        <button type="button" class="studio-button studio-button--secondary" (click)="missed.reload()">Try again</button>
+      </div>
+    } @else if (missed.isLoading()) {
+      <p class="improvements__note" role="status">Loading the missed faults…</p>
+    } @else if (missedList(); as current) {
+      @if (current.total) {
+        <p class="improvements__note">Faults of the full check in the last {{ current.days }} days, by the reason why the last review of the causing card did not find them.</p>
+        <ul class="improvements__list">
+          @for (row of reasons(); track row.key) {
+            @let open = openKeys().has(row.key);
+            <li class="improvements__item" [attr.data-reason]="row.reason">
+              @if (row.count) {
+                <button type="button" class="reason reason--control" [attr.aria-expanded]="open" (click)="toggle(row.key)">
+                  <app-disclosure-marker [open]="open" />
+                  <span class="reason__label">{{ row.label }}</span>
+                  <span class="reason__count">{{ row.count }}</span>
+                </button>
+              } @else {
+                <p class="reason">
+                  <span class="reason__label">{{ row.label }}</span>
+                  <span class="reason__count">0</span>
+                </p>
+              }
+              @if (open) {
+                <ul class="faults" data-testid="improvements-faults">
+                  @for (fault of row.faults; track fault.id) {
+                    <li class="fault">
+                      <span class="fault__test">{{ fault.test }}</span>
+                      <span class="fault__facts">
+                        <span>{{ fault.red }}</span>
+                        @if (fault.cardKey; as key) { <a class="improvements__key" [href]="href(key)">{{ key }}</a> } @else { <span>No card</span> }
+                        <a class="fault__run" [href]="runHref(fault.runId)">Open the run</a>
+                      </span>
+                    </li>
+                  }
+                </ul>
+              }
+            </li>
+          }
+        </ul>
+      } @else {
+        <p class="improvements__note" data-testid="improvements-no-missed">The full check confirmed no fault of a card in the last {{ current.days }} days.</p>
+      }
+    }
+  </section>
 </app-workspace-view>

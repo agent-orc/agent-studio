@@ -6,17 +6,18 @@ import { FilterSelectComponent } from '../../../../components/filter-select/filt
 import { IconComponent } from '../../../../components/icon/icon.component';
 import { WorkspaceViewComponent } from '../../../../components/workspace-view/workspace-view.component';
 import { StudioTabStateService } from '../../../../core/navigation/studio-tab-state.service';
+import { studioProjectSlug } from '../../../../core/navigation/studio-project-slug.util';
 import { WorkspaceScopeService } from '../../../../services/workspace-scope.service';
 import { ImprovementsService } from '../../services/improvements.service';
-import { changeText, dayLabel, figure, outcomeBadge, resultText, targetText, waitText } from './improvements-format';
+import { changeText, dayLabel, figure, outcomeBadge, reasonLabel, redText, resultText, targetText, waitText } from './improvements-format';
 
 const FIRST_ROWS = 8;
 const CLOSED_CHECKS = 10;
 
 /**
  * Improvements of one project (AGT-5423): where the time goes, which cards
- * change it, and what helped. Read-only; each request is sent once per project
- * and fails and retries on its own.
+ * change it, what helped, and why the tests of a card missed a fault (AGT-5584).
+ * Read-only; each request is sent once per project and fails and retries on its own.
  */
 @Component({
   selector: 'app-improvements-page',
@@ -34,6 +35,7 @@ export class ImprovementsPageComponent {
 
   protected readonly losses = rxResource({ params: this.projectName, stream: ({ params }) => this.api.losses(params) });
   protected readonly cards = rxResource({ params: this.projectName, stream: ({ params }) => this.api.cards(params) });
+  protected readonly missed = rxResource({ params: this.projectName, stream: ({ params }) => this.api.missedFaults(params) });
 
   /** The projects of the header workspace, and the shown project should it be elsewhere. */
   protected readonly projects = computed(() => {
@@ -76,6 +78,16 @@ export class ImprovementsPageComponent {
   protected readonly closed = computed(() => this.allCards().filter(card => card.state === 'closed').slice(0, CLOSED_CHECKS)
     .map(card => ({ card, figures: resultText(card), badge: outcomeBadge(card.outcome) })));
 
+  protected readonly missedList = computed(() => this.missed.hasValue() ? this.missed.value() : null);
+  protected readonly reasons = computed(() => (this.missedList()?.reasons ?? []).map(({ reason, count, faults }) => ({
+    key: `missed.${reason}`,
+    reason,
+    count,
+    label: reasonLabel(reason),
+    // A test has one incident per first red run.
+    faults: faults.map(fault => ({ ...fault, id: `${fault.runId}:${fault.test}`, red: redText(fault) })),
+  })));
+
   protected toggle(key: string): void {
     this.openKeys.update(open => {
       const next = new Set(open);
@@ -86,6 +98,11 @@ export class ImprovementsPageComponent {
 
   protected href(key: string): string {
     return `#/tasks/${encodeURIComponent(key)}`;
+  }
+
+  /** The run in the list "After-merge runs" of the project's Operations view. */
+  protected runHref(runId: string): string {
+    return `#/projects/${studioProjectSlug(this.projectName())}/deploy?view=operations&run=${encodeURIComponent(runId)}`;
   }
 
   protected openProject(projectName: string): void {

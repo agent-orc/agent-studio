@@ -1540,9 +1540,11 @@ occur. It is not a claim about tunnel transfer time.
   [concepts/cycle-time-stage-model.md](../../concepts/cycle-time-stage-model.md).
 - `frontend/src/app/features/improvements/`: the view Improvements of Insights
   (AGT-5423), `#/projects/<project>/improvements`. It reads
-  `GET /api/projects/{projectName}/improvements/losses` and
-  `GET /api/projects/{projectName}/improvements` once when it opens, without
-  polling, and shows where the time goes, the cards in work and what helped.
+  `GET /api/projects/{projectName}/improvements/losses`,
+  `GET /api/projects/{projectName}/improvements` and
+  `GET /api/projects/{projectName}/improvements/missed-faults` (AGT-5584) once
+  when it opens, without polling, and shows where the time goes, the cards in
+  work, what helped, and the faults that the tests of a card did not find.
   Each request fails and retries on its own. The sidebar item Insights still
   opens Cycle time (`startView` in `studio-nav.model.ts`). See
   [improvements](../../operations/improvements.md#page).
