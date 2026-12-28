@@ -85,6 +85,10 @@ internal static class TeamPresentationPolicy
     /// <summary>The configuration key of the installation setting that lets Studio write these fields.</summary>
     internal const string WriteSetting = "TeamPresentation:Write";
 
+    /// <summary>One line of 1 to <paramref name="limit"/> characters. A control character could break out of the line the text stands on, also in the member instructions.</summary>
+    internal static bool IsLine(string value, int limit) =>
+        !string.IsNullOrWhiteSpace(value) && value.Length <= limit && !value.Any(character => char.IsControl(character) || character is '\u2028' or '\u2029');
+
     /// <summary>Limits as errors, fields this version does not know as warnings.</summary>
     internal static IReadOnlyList<TeamDefinitionIssue> CheckLimits(TeamDefinition team)
     {
@@ -189,10 +193,9 @@ internal static class TeamPresentationPolicy
     {
         internal void Refuse(string rule) => Issues.Add(new("error", Code, $"{Subject} {rule}", Members));
 
-        // A control character could break out of the line the text stands on, also in the member instructions.
         internal void Text(string field, string? value, int limit)
         {
-            if (value is not null && (string.IsNullOrWhiteSpace(value) || value.Length > limit || value.Any(IsBreak)))
+            if (value is not null && !IsLine(value, limit))
                 Refuse($"needs one line of 1 to {limit} characters as {field}.");
         }
 
@@ -210,8 +213,6 @@ internal static class TeamPresentationPolicy
                 Issues.Add(new("warning", "presentation-unknown-field",
                     $"{Subject} has the field '{Root}.{prefix}{name}', which this Studio version does not know. It is kept.", Members));
         }
-
-        private static bool IsBreak(char character) => char.IsControl(character) || character is '\u2028' or '\u2029';
     }
 }
 

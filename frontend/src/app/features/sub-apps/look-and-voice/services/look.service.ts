@@ -1,16 +1,17 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, computed, inject, signal } from '@angular/core';
-import { firstValueFrom } from 'rxjs';
+import { firstValueFrom, type Observable } from 'rxjs';
 import { PICTURE_SETS } from '../../../../domain/team/team-presentation';
 import { loadPeople, type PeopleStyle } from '../../../member-pictures/lazy';
 import { draftKey, hasSuggestions, publishedTeam, setOf, startDraft, withSet, withVersion, type LookDefinition, type LookDraft, type MemberDraft } from '../models/look-draft';
+import type { SampleResult } from '../models/look-samples';
 import { lookMembers, type LookTeam, type LookTeamState, type LookVersion } from '../models/look-team';
 import { alikePairs, drawPicture, isStored, pictureKey, type People, type Picture, type PictureRecipe } from '../models/member-picture-choice';
 
 interface Issue { readonly severity: string; readonly code: string; readonly message: string }
 
 /** Reads what a refusal says; the server names the reason as a code. */
-function refusalOf(error: unknown): { readonly code: string | null; readonly message: string | null; readonly issues: readonly Issue[] } {
+export function refusalOf(error: unknown): { readonly code: string | null; readonly message: string | null; readonly issues: readonly Issue[] } {
   const body = error instanceof HttpErrorResponse ? error.error as { error?: unknown; message?: unknown; issues?: unknown } | null : null;
   return {
     code: typeof body?.error === 'string' ? body.error : null,
@@ -149,6 +150,18 @@ export class LookService {
     const answer = await firstValueFrom(this.http.post<{ versions: LookVersion[] }>(`${this.team()!.root}/presentation/versions`, null));
     if (!Array.isArray(answer?.versions)) throw new Error('The answer holds no versions.');
     return answer.versions;
+  }
+
+  /** The style text the team file has for a member; empty without one. */
+  storedVoice(member: string): string {
+    return this.state()?.definition.memberSettings?.[member]?.presentation?.voice ?? '';
+  }
+
+  /** Six example answers of a member: in the stored tone and with this style text. It writes nothing. */
+  samples(member: string, voice: string): Observable<SampleResult> {
+    const { id, workspaceId } = this.team()!;
+    return this.http.post<SampleResult>(`/api/workspaces/${encodeURIComponent(workspaceId)}/team-members/${encodeURIComponent(member)}/presentation/samples`,
+      { voice, ...(id === workspaceId ? {} : { projectId: id }) });
   }
 
   async save(): Promise<void> {

@@ -40,6 +40,7 @@ public static class TeamMemberEndpoints
         OperatorBriefEndpoints.Map(teamMembers);
         TeamBriefEndpoints.Map(teamMembers);
         TeamMemberOperatorEndpoints.Map(teamMembers);
+        PresentationSampleEndpoints.Map(teamMembers);
 
         teamMembers.MapGet("/items", (string id, TeamMemberItemStore items) => Results.Ok(items.List(id)))
             .RequirePermission(IamPermissions.WorkspaceRead);

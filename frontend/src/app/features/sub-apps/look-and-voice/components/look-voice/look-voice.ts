@@ -3,6 +3,7 @@ import { ANSWER_LENGTHS, type MemberAnswerLength, type MemberTone } from '../../
 import { voiceOf, type LookMember } from '../../models/look-draft';
 import { TONE_SLIDERS, toneWord } from '../../models/style-text';
 import { LookService } from '../../services/look.service';
+import { LookSamplesComponent } from '../look-samples/look-samples';
 
 /** Limits of the team file. */
 const MAX_LINE = 90;
@@ -16,6 +17,7 @@ const PLACES = [
 /** How the chosen member writes: line, tone, habit and answer length, with the text that comes out of it. */
 @Component({
   selector: 'app-look-voice',
+  imports: [LookSamplesComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './look-voice.html',
   styleUrl: './look-voice.scss',

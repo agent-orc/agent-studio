@@ -253,11 +253,44 @@ lists. The first file with a `presentation` for the member counts as a whole.
 | Team page (Work, People) | Picture | Monogram |
 | Chat (answers, recipient, mentions, second opinions) | Picture | Monogram |
 
-**Style note.** The instructions of a member in the chat get one line from
+**Style note.** The instructions of a member in the chat and in every session of
+the [morning round](filesystem.md#runs-of-the-morning-round-agt-5544) get one line from
 `TeamMemberStyleNote.For`: the `voice`, the answer length of the place, and
 "This note is about wording only. It changes no fact, number, right or mark."
 A member with neither value gets no line. The rest of the instructions, the
-rights and the tools are the same with and without it.
+rights and the tools are the same with and without it. In the round the line
+also says that the language, the format, the fields and the limits come first.
+
+**Try a tone (AGT-5579).** `POST
+/api/workspaces/{id}/team-members/{memberId}/presentation/samples` asks a member
+three fixed questions with fixed example facts, each once in the stored and once
+in a draft tone. Only the Owner may call it. It writes neither the team file nor
+a chat.
+
+- Request: `{ "voice": "<style text>", "projectId": "PROJ-001" }`. An empty or
+  missing `voice` is a member without a style text. `projectId` names the project
+  whose team file counts, without it the project the member is placed in. The
+  stored answer length of the chat applies to all answers.
+- Answer: `tokens`, the sum of all calls that reported their usage, and three
+  `samples`. Each has `question`, `facts`, `current` and `draft` with `text` or
+  `error` (`time-limit`, `no-quota`, `no-host`, `model-failed`), and `comparison`
+  with `sameFacts`, `missingInCurrent` and `missingInDraft`. `comparison` is null
+  when one of the two answers is missing.
+- The comparison (`SampleFacts`) is a pure function. Every number, time and state
+  word (red, green, blocked, nothing to do) of the facts must be in both answers.
+  It knows other forms, such as `2:20 pm` or "three", but not the meaning of a
+  sentence. It is a hint and blocks no save.
+- The answers come from the chat model of the member, as one-shot calls in an
+  empty folder. Claude gets no tools. Codex has no switch for that: it keeps the
+  read-only sandbox of the chat, and the instructions forbid tools.
+- Limits: six answers, 60 seconds for all of them together, one try at a time per
+  person. A host that takes one call after another may leave the last answers with
+  `time-limit`; such a call can still end on the host and use tokens that the
+  answer does not count. The usage of the workspace has the calls under the
+  source `tone-sample`.
+- Refusals: 400 `invalid-voice`; 404 `workspace-not-found`, `project-not-found` or
+  `team-member-instance-not-found`; 409 `team-member-retired`, `samples-running`
+  or `sample-model-unsupported`, when the chat model cannot answer without a chat.
 
 ## Naming strategy
 

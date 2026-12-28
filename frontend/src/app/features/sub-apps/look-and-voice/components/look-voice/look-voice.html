@@ -24,7 +24,7 @@
   <div class="text">
     <h3>Style text</h3>
     <p data-testid="look-style-text">{{ text() || 'None. The member writes as before.' }}</p>
-    <p class="quiet">{{ member().name }} gets this text with every question in the chat. It changes the wording only, never facts or rights.</p>
+    <p class="quiet">{{ member().name }} gets this text with every question in the chat and for the morning round. It changes the wording only, never facts or rights.</p>
   </div>
   <fieldset>
     <legend>Length of an answer</legend>
@@ -39,4 +39,5 @@
       }
     </div>
   </fieldset>
+  <app-look-samples [member]="member()" [voice]="text()" />
 </section>

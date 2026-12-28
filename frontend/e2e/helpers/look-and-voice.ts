@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import type { Page, Route } from '@playwright/test';
 import type { MemberPresentation, TeamPresentationStyle } from '../../src/app/domain/team/team-presentation';
 import { SUB_APPS } from '../../src/app/features/sub-apps/sub-app.registry';
+import type { Sample, SampleResult } from '../../src/app/features/sub-apps/look-and-voice/models/look-samples';
 import { json, mockBackend } from './mobile-phone';
 import type { Traffic } from './morning-round';
 
@@ -40,6 +41,29 @@ export const STORED: MemberPresentation = {
   recipe: { set: 'birds', picture: 'Owl', colour: 'Blue' },
 };
 
+const FACTS = {
+  red: 'The deploy of 14:20 is red. 3 of 212 tests fail.',
+  green: 'The deploy of 09:30 is green. 212 of 212 tests pass. The Owner has nothing to do.',
+  decide: 'The Owner has to decide by 17:00 whether release 2.9 goes out. 4 cards are blocked until then.',
+};
+const sample = (question: string, facts: string, current: string, draft: string, missingInDraft: readonly string[] = []): Sample => ({
+  question, facts, current: { text: current, error: null }, draft: { text: draft, error: null },
+  comparison: { sameFacts: !missingInDraft.length, missingInCurrent: [], missingInDraft },
+});
+
+/** What the server answers to "Try it"; the new tone leaves out a number in the first answer. */
+export const SAMPLES: SampleResult = {
+  tokens: 4_380,
+  samples: [
+    sample('How is the deploy?', FACTS.red, 'The deploy of 14:20 is red. 3 of 212 tests fail.',
+      'I am sorry to say that the deploy of 14:20 is red. A few of the 212 tests fail, and I am on it with you.', ['3']),
+    sample('Is there anything I have to do?', FACTS.green, 'Nothing to do. The deploy of 09:30 is green, 212 of 212 tests pass.',
+      'You have nothing to do, enjoy your morning. The deploy of 09:30 is green and all 212 tests pass.'),
+    sample('What do you need from me?', FACTS.decide, 'Decide by 17:00 whether release 2.9 goes out. 4 cards are blocked until then.',
+      'I need one decision from you, please: does release 2.9 go out? By 17:00 would be great, because 4 cards stay blocked until then.'),
+  ],
+};
+
 export interface Definition {
   presentationStyle?: TeamPresentationStyle;
   memberSettings?: Record<string, { presentation?: MemberPresentation; attributes?: unknown }>;
@@ -51,6 +75,8 @@ export interface LookBackend {
   /** The writing requests in their order; a stored picture has no body here. */
   readonly writes: { method: string; path: string; body: { definition: Definition; baseVersion: string; reason: string } | null }[];
   readonly pictures: Map<string, string>;
+  /** The tries of a tone in their order. */
+  readonly tries: { path: string; body: { voice: string; projectId?: string } }[];
   definition: Definition;
   version: string;
   /** Whether this installation writes look and voice, as `load` and as a publish say. */
@@ -72,7 +98,7 @@ export async function mockLook(page: Page, start: Definition = {}): Promise<Look
   const boot = await mockBackend(page);
   const sent: Traffic['sent'] = [];
   const backend: LookBackend = {
-    traffic: { ...boot, sent }, writes: [], version: 'a'.repeat(40), saves: { load: true, publish: true }, pictures: new Map(EARLIER.map(svg => [nameOf(svg), svg])),
+    traffic: { ...boot, sent }, writes: [], tries: [], version: 'a'.repeat(40), saves: { load: true, publish: true }, pictures: new Map(EARLIER.map(svg => [nameOf(svg), svg])),
     definition: { schemaVersion: 1, members: MEMBERS.map(member => member.id), relations: [{ kind: 'reports-to', from: 'TMI-2', to: 'owner' }],
       rights: [{ decisionKind: 'review.release', right: 'alone', holder: '@casey', team: { workspaceId: 'ws-default', projectId: 'PROJ-001' } }], weeklyBudgetUsd: 40,
       memberSettings: { 'TMI-2': { attributes: { autonomy: 'A1' } } }, ...start },
@@ -101,6 +127,10 @@ export async function mockLook(page: Page, start: Definition = {}): Promise<Look
     }
     const body = backend.pictures.get(name);
     return body ? route.fulfill({ contentType: 'image/svg+xml', body }) : refuse(route, 404, { error: 'portrait-not-found' });
+  });
+  await page.route('**/presentation/samples', route => {
+    backend.tries.push({ path: new URL(route.request().url()).pathname, body: route.request().postDataJSON() });
+    return json(route, SAMPLES);
   });
   await page.route('**/team/publish', route => {
     const body = route.request().postDataJSON() as { definition: Definition; baseVersion: string; reason: string };

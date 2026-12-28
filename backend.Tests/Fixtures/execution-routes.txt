@@ -211,6 +211,7 @@ POST /api/v1/reviews/attempts/{attemptId}/report | Review
 POST /api/v1/reviews/attempts/{attemptId}/verify-receipts | Continue
 POST /api/v1/reviews/attempts/{attemptId}/verify-receipts/lookup | Continue
 POST /api/v1/runners/{runnerId}/review-claims | Claim
+POST /api/workspaces/{id}/team-members/{memberId}/presentation/samples | Chat
 POST /api/workspaces/{id}/team-members/{teamMemberId}/research-card | Start
 POST /api/workspaces/{workspaceId}/decision-rules/versions | Continue
 POST /api/workspaces/{workspaceId}/decision-rules/versions/{versionId}/activate | Continue

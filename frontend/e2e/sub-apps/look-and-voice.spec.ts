@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { LOOK, PROJECT, STORED, mockLook, type LookBackend } from '../helpers/look-and-voice';
+import { LOOK, PROJECT, SAMPLES, STORED, mockLook, type LookBackend } from '../helpers/look-and-voice';
 import { PHONES, boardTraffic, chooseFullStudio, expectNoHorizontalOverflow, json, phoneCapture, setTheme } from '../helpers/mobile-phone';
 import { expectTouchTargets, unlisted } from '../helpers/morning-round';
 import { mockSetup } from '../helpers/morning-round-setup';
@@ -261,6 +261,79 @@ test.describe('desktop at 1440 px', () => {
     expectListed(backend);
   });
 
+  test('"Try it" shows six answers next to each other and what the new tone leaves out', async ({ page }) => {
+    const backend = await mockLook(page, { memberSettings: { 'TMI-4': { presentation: STORED } } });
+    await open(page, '/#/apps/look-and-voice/PROJ-001/TMI-4');
+    const tryIt = page.getByTestId('look-try');
+    // The saved tone has nothing to compare with.
+    await expect(tryIt).toBeDisabled();
+    await expect(page.getByTestId('look-samples-same')).toBeVisible();
+    await setSlider(page, 'warmth', 90);
+    await expect(page.getByTestId('look-samples-same')).toHaveCount(0);
+
+    let answer!: () => void;
+    const answered = new Promise<void>(resolve => { answer = resolve; });
+    await page.route('**/presentation/samples', async route => { await answered; await route.fallback(); }, { times: 1 });
+    await tryIt.click();
+    await expect(page.getByTestId('look-samples-asking')).toHaveText('Jordan is answering. This takes up to 60 seconds.');
+    await tryIt.click({ force: true });
+    answer();
+
+    const rows = page.locator('[data-testid="look-samples"] article');
+    await expect(rows).toHaveCount(3);
+    for (const [at, sample] of SAMPLES.samples.entries()) {
+      const row = page.getByTestId(`look-sample-${at}`);
+      await expect(row.getByRole('heading', { name: sample.question })).toBeVisible();
+      await expect(row.getByTestId('look-sample-current')).toContainText(`As today${sample.current.text}`);
+      await expect(row.getByTestId('look-sample-draft')).toContainText(`New tone${sample.draft.text}`);
+      await expect(row.getByTestId('look-sample-facts')).toHaveText(at === 0 ? /Check the facts\s*New tone leaves out: 3\./ : /^\s*Same facts\s*$/);
+    }
+    await expect(page.getByTestId('look-samples-tokens')).toHaveText('This try used 4,380 tokens.');
+    expect(backend.tries, 'one request with the style text of the draft').toEqual([{
+      path: '/api/workspaces/ws-default/team-members/TMI-4/presentation/samples',
+      body: { voice: await page.getByTestId('look-style-text').textContent(), projectId: 'PROJ-001' },
+    }]);
+    expect(backend.writes, 'a try saves nothing').toEqual([]);
+
+    // Another tone keeps the answers and says that they are older; another member does not show them.
+    await setSlider(page, 'warmth', 10);
+    await expect(page.getByTestId('look-samples-changed')).toHaveText('The style text has changed since this try.');
+    await page.getByTestId('look-member-TMI-1').click();
+    await expect(page.getByRole('heading', { name: 'How Rowan writes' })).toBeVisible();
+    await expect(rows).toHaveCount(0);
+
+    // A difference does not keep the Owner from saving.
+    await page.getByTestId('look-save').click();
+    await expect(page.getByTestId('look-state')).toHaveText('Saved for the whole team.');
+    expectListed(backend);
+  });
+
+  test('a try that is refused or has no answer says why, and the next one goes on', async ({ page }) => {
+    const backend = await mockLook(page);
+    await open(page);
+    const samples = page.getByTestId('look-samples');
+    await page.route('**/presentation/samples', route => route.fulfill({ status: 409, contentType: 'application/json',
+      body: JSON.stringify({ error: 'samples-running', message: 'Your last try is still running. Wait until it has ended.' }) }), { times: 1 });
+    await page.getByTestId('look-try').click();
+    await expect(page.getByTestId('look-samples-problem')).toHaveText('There are no answers. Your last try is still running. Wait until it has ended.');
+    await expect(samples.locator('article')).toHaveCount(0);
+
+    await page.route('**/presentation/samples', route => json(route, { tokens: 900, samples: SAMPLES.samples.map((sample, at) => at === 0 ? sample
+      : { ...sample, draft: { text: null, error: at === 1 ? 'time-limit' : 'model-failed' }, comparison: null }) }), { times: 1 });
+    await page.getByTestId('look-try').click();
+    await expect(page.getByTestId('look-samples-problem')).toHaveCount(0);
+    await expect(page.getByTestId('look-sample-1').getByTestId('look-sample-draft')).toContainText('No answer within 60 seconds.');
+    await expect(page.getByTestId('look-sample-2').getByTestId('look-sample-draft')).toContainText('No answer. The model failed.');
+    await expect(page.getByTestId('look-sample-2').getByTestId('look-sample-current')).toContainText('release 2.9');
+    await expect(page.getByTestId('look-sample-2').getByTestId('look-sample-facts')).toHaveText(/Not compared/);
+    await captureWhole(page, 'samples-failed-1440--light');
+
+    await page.getByTestId('look-try').click();
+    await expect(samples.getByText('Same facts')).toHaveCount(2);
+    await expect(page.getByTestId('look-save')).toBeEnabled();
+    expectListed(backend);
+  });
+
   test('People has its own choices, and "All roles" shows the set for the whole catalogue', async ({ page }) => {
     const backend = await mockLook(page);
     await open(page);
@@ -373,6 +446,29 @@ for (const theme of ['light', 'dark'] as const) {
         await store(page, `${dialog}-${width}--${theme}`);
         await page.keyboard.press('Escape');
       }
+      expectListed(backend);
+      await context.close();
+    });
+
+    test(`the answers of a try at ${width} px, ${theme}`, async ({ browser }) => {
+      const context = await browser.newContext({ timezoneId: 'Europe/Berlin', locale: 'en-GB', reducedMotion: 'reduce',
+        ...(width === 390 ? { viewport: PHONES[0], hasTouch: true, isMobile: true } : { viewport: { width, height: 900 } }) });
+      const page = await context.newPage();
+      await setTheme(page, theme);
+      const backend = await mockLook(page);
+      await open(page);
+      let answer!: () => void;
+      const answered = new Promise<void>(resolve => { answer = resolve; });
+      await page.route('**/presentation/samples', async route => { await answered; await route.fallback(); }, { times: 1 });
+      await page.getByTestId('look-try').click();
+      await expect(page.getByTestId('look-samples-asking')).toBeVisible();
+      await expectNoHorizontalOverflow(page, `a running try at ${width} px`, MEMBERS);
+      await captureWhole(page, `samples-asking-${width}--${theme}`);
+      answer();
+      await expect(page.getByTestId('look-samples').locator('article')).toHaveCount(3);
+      await expectNoHorizontalOverflow(page, `answers at ${width} px`, MEMBERS);
+      if (width === 390) await expectTouchTargets(page, 'answers');
+      await captureWhole(page, `samples-${width}--${theme}`);
       expectListed(backend);
       await context.close();
     });

@@ -32,6 +32,7 @@ internal static partial class TeamMembersRegistration
         registrations.AddSingleton<TeamDefinitionReader>();
         registrations.AddSingleton<ITeamMemberChatModels, TeamMemberChatModels>();
         registrations.AddSingleton<ITeamMemberPresentations, TeamMemberPresentations>();
+        registrations.AddSingleton<PresentationSamples>();
         registrations.AddTeamDecisions();
         registrations.AddChronicler(publicDemoExecutionProfile, registrationOrder);
         registrations.AddSingleton<TeamChangeLog>();
