@@ -136,6 +136,9 @@
     "studio-releases": [
       "features/studio-releases/index.ts"
     ],
+    "member-menu": [
+      "features/member-menu/index.ts"
+    ],
     "member-pictures": [
       "features/member-pictures/lazy.ts"
     ],

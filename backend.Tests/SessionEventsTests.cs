@@ -51,6 +51,29 @@ public class SessionEventsTests : IDisposable
         return (scanner, sessions);
     }
 
+    [Fact]
+    public void A_run_recorded_before_the_web_access_level_still_opens()
+    {
+        WriteJob(TaskStates.Progress, "old-run");
+        var (_, sessions) = BuildServices();
+        var logs = Directory.CreateDirectory(Path.Combine(_watchPath, TaskStates.Progress, "old-run", "logs")).FullName;
+        File.WriteAllText(Path.Combine(logs, "session-events.jsonl"),
+            """{"ts":"2026-11-01T10:00:00Z","kind":"start","cli":"claude","model":"claude-opus-5","resumed":false}""" + "\n");
+        sessions.AppendSessionEvent("old-run", new SessionEvent
+        {
+            Ts = new DateTime(2026, 12, 28, 10, 0, 0, DateTimeKind.Utc), Kind = "continue", Cli = "claude",
+            WebAccess = AgentStudio.TaskServer.Contracts.RunWebAccess.NoWeb,
+        }, _watchPath);
+
+        var runs = RunTimelineBuilder.Build(sessions.ReadSessionEvents("old-run", _watchPath), [],
+            new DateTime(2026, 12, 28, 11, 0, 0, DateTimeKind.Utc)).Runs;
+
+        Assert.Equal(2, runs.Count);
+        Assert.Equal("claude-opus-5", runs[0].Model);
+        Assert.Null(runs[0].WebAccess);
+        Assert.Equal("no web", runs[1].WebAccess);
+    }
+
     private void WriteJob(string state, string slug, string? sessionName = null, string[]? sessionChain = null)
     {
         var dir = Path.Combine(_watchPath, state, slug);

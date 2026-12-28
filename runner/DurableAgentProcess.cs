@@ -42,7 +42,9 @@ internal sealed record DetachedJobSpec(
     string? CompilationId = null,
     // AGT-5481: set on the first worker of a run only. A later worker of the
     // same run holds work in its worktree and waits without a limit.
-    int? SignInWaitLimitSeconds = null);
+    int? SignInWaitLimitSeconds = null,
+    // AGT-5655: one of RunWebAccess. Null in a spec written before the field existed.
+    string? WebAccess = null);
 
 internal sealed record DetachedMechanicalResume(string Prompt, int TimeoutSeconds);
 
@@ -266,6 +268,7 @@ internal sealed class DurableAgentProcess
         DetachedMechanicalResume? mechanicalResume = null)
     {
         var invocation = CliSelection.Resolve(options, runSpec);
+        var webAccess = WebAccessLevel(options, runSpec, invocation.CliType, cleanContextKey);
         return new DetachedJobSpec(
             invocation.FileName,
             [],
@@ -287,10 +290,21 @@ internal sealed class DurableAgentProcess
             TokenBaseline: tokenBaseline,
             MechanicalResume: mechanicalResume,
             CodexImageEnabled: IncludesTask(options.CodexImageTasks, cleanContextKey),
-            CodexWebEnabled: runSpec?.AllowWebAccess == true || IncludesTask(options.CodexWebTasks, cleanContextKey),
+            CodexWebEnabled: webAccess != RunWebAccess.NoWeb,
             StatusCommandIntervalSeconds: runSpec?.StatusCommandIntervalSeconds
-                ?? AgentStudio.TaskServer.Contracts.StatusCommandInterval.DefaultSeconds);
+                ?? AgentStudio.TaskServer.Contracts.StatusCommandInterval.DefaultSeconds,
+            WebAccess: webAccess);
     }
+
+    /// <summary>
+    /// The web access level of a run (AGT-5655). The card's decision travels with
+    /// the claim and wins. Only a claim that carries none falls back to the host's
+    /// Codex task list.
+    /// </summary>
+    internal static string WebAccessLevel(RunnerOptions options, RunSpecDto? runSpec, string? cliType, string? taskKey)
+        => runSpec?.WebAccess ?? RunWebAccess.Decide(cliType, runSpec?.CardMode,
+            runSpec?.AllowWebAccess == true
+            || cliType == CliSelection.CodexCli && IncludesTask(options.CodexWebTasks, taskKey));
 
     private static bool IncludesTask(IReadOnlySet<string> taskKeys, string? taskKey)
         => taskKeys.Contains("*") || (taskKey is not null && taskKeys.Contains(taskKey));

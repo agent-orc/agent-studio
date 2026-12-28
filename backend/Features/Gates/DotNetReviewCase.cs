@@ -10,7 +10,8 @@ internal sealed record DotNetReviewCase(string Class, string Method, int Rows, i
 {
     internal string Name { get; } = Class + "." + Method;
 
-    internal sealed record ClassCases(string? PartialType, string?[] Categories, List<DotNetReviewCase> Cases);
+    internal sealed record ClassCases(string Name, string? PartialType, string?[] Categories,
+        List<DotNetReviewCase> Cases, string[] Bases, bool Abstract, bool StartsHost);
 
     internal static IReadOnlyList<DotNetReviewCase> ReadProject(IEnumerable<ClassCases> declarations)
     {
@@ -20,7 +21,7 @@ internal sealed record DotNetReviewCase(string Class, string Method, int Rows, i
         var cases = new List<DotNetReviewCase>();
         foreach (var type in classes)
         {
-            if (type.Cases.Count == 0) continue;
+            if (type.Cases.Count == 0 || type.Abstract) continue;
             var categories = type.PartialType is { } key
                 ? partialCategories[key].SelectMany(part => part.Categories).Distinct().ToArray()
                 : type.Categories;
@@ -38,10 +39,9 @@ internal sealed record DotNetReviewCase(string Class, string Method, int Rows, i
         {
             var categories = ReadCategories(type.AttributeLists).ToArray();
             var partial = type.Modifiers.Any(SyntaxKind.PartialKeyword);
-            var methods = type.Modifiers.Any(SyntaxKind.AbstractKeyword) ? [] : type.Members.OfType<MethodDeclarationSyntax>()
+            var methods = type.Members.OfType<MethodDeclarationSyntax>()
                 .Where(method => method.Modifiers.Any(SyntaxKind.PublicKeyword) && method.AttributeLists.Count > 0)
                 .ToArray();
-            if (methods.Length == 0 && (!partial || categories.Length == 0)) continue;
 
             var owners = type.AncestorsAndSelf().Reverse().ToArray();
             var className = string.Join('.', owners.Select(node => node switch
@@ -61,9 +61,17 @@ internal sealed record DotNetReviewCase(string Class, string Method, int Rows, i
                 cases.Add(new(className, method.Identifier.ValueText, Math.Max(1, inline + dynamic),
                     dynamic, ReadCategories(method.AttributeLists).ToArray()));
             }
-            // A partial declaration can supply traits without declaring any tests.
-            if (cases.Count > 0 || partial && categories.Length > 0)
-                declarations.Add(new(partial ? PartialTypeKey(owners) : null, categories, cases));
+            var bases = type.BaseList?.Types.Select(item => item.Type switch
+            {
+                QualifiedNameSyntax qualified => qualified.Right.Identifier.ValueText,
+                SimpleNameSyntax simple => simple.Identifier.ValueText,
+                _ => item.Type.GetLastToken().ValueText,
+            }).ToArray() ?? [];
+            var startsHost = type.DescendantTokens().Any(token => token.ValueText is
+                "WebApplicationFactory" or "TestHostFactory" or "TestServer" or "WithWebHostBuilder"
+                or "UseTestServer" or "CreateDefaultBuilder" or "UseKestrel");
+            declarations.Add(new(type.Identifier.ValueText, partial ? PartialTypeKey(owners) : null, categories, cases,
+                bases, type.Modifiers.Any(SyntaxKind.AbstractKeyword), startsHost));
         }
         return declarations;
     }

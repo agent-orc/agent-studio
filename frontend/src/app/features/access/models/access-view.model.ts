@@ -1,5 +1,5 @@
 import {
-  ALL_RUNNER_PROJECTS, RUN_HOST_SCOPE, formatAccessTime, repositoryAccess, scopeLabel,
+  ALL_RUNNER_PROJECTS, RUN_HOST_SCOPE, formatAccessTime, repositoryAccess, roleName, scopeLabel,
   type AccessOverview, type AccessProject, type EnrolledRunner, type IamPrincipalKind, type RoleBinding, type RunnerEnrollment,
   type RepositoryAccess, type RunnerCredential, type ServiceAccount, type ServiceAccountToken,
 } from './access.model';
@@ -34,10 +34,6 @@ export interface GrantView {
   /** The break-glass role, shown with emphasis. */
   owner: boolean;
   binding: RoleBinding;
-}
-
-export function roleName(overview: AccessOverview | null, id: string): string {
-  return overview?.roles.find(role => role.id === id)?.displayName ?? id;
 }
 
 /** Each scope the principal holds a role in; a person also holds the roles of their groups. */
@@ -115,14 +111,6 @@ export function runnerRepositoryAccess(runner: EnrolledRunner, now: number): Rep
   return repositoryAccess(runner.credentials
     .filter(credential => runnerCredentialActive(credential, now))
     .flatMap(credential => credential.scopes));
-}
-
-export function projectNames(projects: readonly string[] | null | undefined, known: readonly AccessProject[]): string {
-  const list = projects ?? [];
-  if (list.includes(ALL_RUNNER_PROJECTS)) return 'All projects';
-  if (list.length === 0) return 'No project';
-  const names = new Map(known.map(project => [project.id.toLowerCase(), project.displayName]));
-  return list.map(project => names.get(project.toLowerCase()) ?? project).join(', ');
 }
 
 export type PersonStatus = 'Disabled' | 'Invited' | 'Active' | 'No access';

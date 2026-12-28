@@ -492,8 +492,20 @@ async function scenarioProject(ctx) {
 
 async function ownerSignIn(ctx) {
   const { credentials } = ctx;
+  if (credentials.totpSecret) ctx.owner.session.nextCode = authenticator(ctx.clock, credentials.totpSecret);
   return ctx.owner.signIn({ login: credentials.login, password: credentials.password,
-    ...(credentials.totpSecret ? { totpCode: totp(credentials.totpSecret, ctx.clock.now().getTime()) } : {}) });
+    ...(credentials.totpSecret ? { totpCode: await ctx.owner.session.nextCode() } : {}) });
+}
+
+/** Studio accepts a code once, so each call waits for a 30-second window that gave none yet. */
+function authenticator(clock, secret) {
+  let used = -1;
+  return async () => {
+    const window = () => Math.floor(clock.now().getTime() / 30_000);
+    if (window() <= used) await clock.sleep((used + 1) * 30_000 - clock.now().getTime());
+    used = window();
+    return totp(secret, clock.now().getTime());
+  };
 }
 
 async function ensureOwner(ctx) {

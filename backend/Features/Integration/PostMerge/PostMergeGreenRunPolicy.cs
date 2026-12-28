@@ -14,6 +14,6 @@ internal static class PostMergeGreenRunPolicy
     /// is older than suite selection and ran every suite.
     /// </summary>
     internal static IReadOnlyList<TaskFullCheck> FullChecks(IReadOnlyList<PostMergeRunRecord> runs)
-        => GreenRuns(runs).Where(run => run.SuiteSelection is not { OmittedSuites.Count: > 0 })
+        => GreenRuns(runs).Where(FaultRatePolicy.IsFull)
             .Select(run => new TaskFullCheck(run.Id, run.TipSha, run.FinishedAtUtc!.Value)).ToArray();
 }

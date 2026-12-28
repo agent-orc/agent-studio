@@ -34,6 +34,7 @@
 
   <ItemGroup>
     <Compile Include="../backend.Tests/Architecture/CliInvocationCentralizationGuardTests.cs" Link="CliInvocationCentralizationGuardTests.cs" />
+    <Compile Include="../backend.Tests/TestSupport/ConfirmedAccessChanges.cs" Link="ConfirmedAccessChanges.cs" />
   </ItemGroup>
 
   <ItemGroup>

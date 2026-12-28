@@ -3,7 +3,10 @@ namespace AgentStudio.Deploy;
 /// <summary>How far one quick change came.</summary>
 public static class QuickChangeStates
 {
-    /// <summary>All places at the target are taken (AGT-5568). Studio starts the change when one is free.</summary>
+    /// <summary>
+    /// The live version would not be sure enough with this change (AGT-5585).
+    /// Studio starts the change when a full check has closed enough others.
+    /// </summary>
     public const string Waiting = "waiting";
 
     /// <summary>The quick commit exists on top of the live version; nothing is live yet.</summary>
@@ -97,6 +100,14 @@ public sealed record QuickChangeRecord(string Project, string CardKey, string Ta
 
     /// <summary>Null until the change went live and in records written before AGT-5567.</summary>
     public QuickChangeLive? Live { get; init; }
+
+    /// <summary>
+    /// AGT-5585: when Studio saw a green full check that contains a change to
+    /// the Master of Studio itself before that change went live. It stays
+    /// <c>check-green</c> while a condition holds it back, but no fault of it is
+    /// open any more. Null for every other change.
+    /// </summary>
+    public DateTime? TestedAtUtc { get; init; }
 
     /// <summary>Null before the first job and for every change that does not go to the Master of Studio itself.</summary>
     public QuickMasterJob? Job { get; init; }

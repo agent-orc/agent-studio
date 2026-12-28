@@ -60,8 +60,20 @@ public sealed class QuickMasterService(DeployService deploy, DeployStore store, 
             foreach (var record in view.Records.Where(record => QuickRollback.Pending(record)
                          && !IsSwitching(record) && !view.Live.Contains(record)))
                 Save(record, QuickChangeStates.TakenBack, record.Reason);
-            foreach (var record in Waiting(view))
+            foreach (var waiting in Waiting(view))
             {
+                var record = waiting;
+                // AGT-5585: a result closes the change also while another condition holds it back,
+                // so that it does not lower the figure of the target for good.
+                switch (QuickChangeWatchPolicy.Decide(evidence.Read(record, cards[record.CardKey].FirstOrDefault())))
+                {
+                    case { State: QuickChangeStates.TakenBack } red:
+                        Refuse(record, new(red.Reason!, true));
+                        continue;
+                    case { State: QuickChangeStates.Tested } when record.TestedAtUtc is null:
+                        record = Save(record with { TestedAtUtc = Now }, record.State, record.Reason);
+                        break;
+                }
                 var refusal = Refusal(view, record, cards)
                     ?? (instance.QuickProgramAsks ? null : new(QuickMasterPolicy.NoProgram, false));
                 if (refusal is not null) Refuse(record, refusal);
@@ -262,7 +274,8 @@ public sealed class QuickMasterService(DeployService deploy, DeployStore store, 
         };
         // The reason a change waits for is decided every round and seldom changes.
         if (store.ReadQuickChanges(record.Project).FirstOrDefault(item => item.CardKey == record.CardKey) is { } stored
-            && (stored.State, stored.Reason, stored.Job, stored.Live) == (state, reason, saved.Job, saved.Live)) return saved;
+            && (stored.State, stored.Reason, stored.Job, stored.Live, stored.TestedAtUtc)
+                == (state, reason, saved.Job, saved.Live, saved.TestedAtUtc)) return saved;
         store.SaveQuickChange(saved);
         logger.LogInformation("quick-change card={CardKey} target=master state={State} job={Kind}:{JobState} reason={Reason}",
             saved.CardKey, state, saved.Job?.Kind, saved.Job?.State, reason);

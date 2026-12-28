@@ -41,6 +41,7 @@ import {
 import { SidesheetComponent } from '@studio/ui/components/sidesheet/sidesheet.component';
 import { OrchestratorContextHeaderComponent } from '../orchestrator-context-header/orchestrator-context-header.component';
 import { OrchestratorPanelHeaderComponent } from '../orchestrator-panel-header/orchestrator-panel-header.component';
+import { ChatMemberMenuComponent } from '../chat-member-menu/chat-member-menu';
 import { OrchestratorJumpLatestComponent } from '../orchestrator-jump-latest/orchestrator-jump-latest.component';
 import { OrchestratorChatModelSourceComponent } from '../orchestrator-chat-model-source/orchestrator-chat-model-source.component';
 import { OrchestratorArtifactWorkspaceComponent } from '../orchestrator-artifact-workspace/orchestrator-artifact-workspace.component';
@@ -103,11 +104,9 @@ import { ConversationScrollFocusDirective } from '../../../../directives/convers
     OrchestratorContextPickerComponent,
     OrchestratorChatWaitingComponent,
     OrchestratorChatUsageHeaderComponent, OrchestratorChatProposalsComponent, OrchestratorChatOpinionsComponent, OrchestratorChatOpinionAskComponent,
-    OrchestratorPanelHeaderComponent,
-    OrchestratorJumpLatestComponent,
+    OrchestratorPanelHeaderComponent, ChatMemberMenuComponent, OrchestratorJumpLatestComponent,
     OrchestratorChatModelSourceComponent, OrchestratorArtifactWorkspaceComponent,
-    PlanStripComponent,
-    StatusIndicatorComponent,
+    PlanStripComponent, StatusIndicatorComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './orchestrator-side-sheet.component.html',

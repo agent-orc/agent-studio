@@ -1,4 +1,5 @@
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { seatHolder } from '../../../../domain/morning-round/round-roles';
 import type { RoundProject } from './round-project';
 import type { RoundRole } from './round-role';
 import { DAY_MS, counted, momentText } from './round-text';
@@ -41,8 +42,6 @@ export interface RoundReport {
   readonly status: { readonly label: string; readonly tone: StatusTone } | null;
 }
 
-/** A member in its first report period (`shadow`) already works and reports. */
-const WORKING = new Set(['active', 'shadow']);
 /** A stub stands for a session that did not run. */
 const COMPLETED = new Set(['published', 'shadow']);
 const REPORT_STATUS: Readonly<Record<string, { label: string; tone: StatusTone }>> = {
@@ -51,9 +50,7 @@ const REPORT_STATUS: Readonly<Record<string, { label: string; tone: StatusTone }
 
 /** The working instance of a role that is placed in the project, else the one placed in the workspace. */
 export function memberOf(role: RoundRole, project: RoundProject, instances: readonly RoundInstance[]): RoundInstance | null {
-  const working = instances.filter(instance => (instance.roleId ?? instance.teamMemberId) === role.id && WORKING.has(instance.state));
-  return working.find(instance => instance.place?.kind === 'project' && instance.place.id === project.id)
-    ?? working.find(instance => !instance.place || instance.place.kind === 'workspace') ?? null;
+  return seatHolder(role.id, project.id, instances);
 }
 
 /** Stable identity of a member; an older record has only its member id. */

@@ -199,6 +199,7 @@ public sealed class RoutePermissionInventoryTests : IDisposable
     [InlineData("POST", "/api/projects/{projectName}/deploy/beta-release", IamPermissions.EnvironmentProductionDeployApprove)]
     [InlineData("GET", "/api/projects/{projectName}/deploy/quick-changes/{cardKey}", IamPermissions.ProjectRead)]
     [InlineData("GET", "/api/projects/{projectName}/deploy/quick-changes/missing", IamPermissions.ProjectRead)]
+    [InlineData("GET", "/api/projects/{projectName}/deploy/quick-changes/figure", IamPermissions.ProjectRead)]
     [InlineData("GET", "/api/projects/{projectName}/deploy/quick-changes/{cardKey}/pictures/{name}", IamPermissions.ProjectRead)]
     [InlineData("POST", "/api/tasks/{jobId}/move", IamPermissions.ProjectCardsWrite)]
     [InlineData("POST", "/api/tasks/{jobId}/preview-comments", IamPermissions.ProjectCardsWrite)]

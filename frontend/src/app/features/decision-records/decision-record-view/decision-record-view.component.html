@@ -45,7 +45,7 @@
         }
       </section>
     }
-    @if (presentation(); as proposal) { <section aria-labelledby="presentation-proposal"><h2 id="presentation-proposal">Proposed look and voice</h2><app-member-presentation-approval [recordId]="value.id" [args]="proposal.args" [canDecide]="!!context()?.canOverride && value.status === 'open'" (decided)="reload()" /></section> } @if (revertProposal(); as proposal) { <app-revert-proposal [recordId]="value.id" [proposal]="proposal" [canDecide]="!!context()?.canOverride && value.status === 'open'" (decided)="record.set($event)" /> } @if (team(); as flow) { <app-team-decision-flow [flow]="flow" /> }
+    @if (presentation(); as proposal) { <section aria-labelledby="presentation-proposal"><h2 id="presentation-proposal">Proposed look and voice</h2><app-member-presentation-approval [recordId]="value.id" [args]="proposal.args" [canDecide]="!!context()?.canOverride && value.status === 'open'" (decided)="reload()" /></section> } @if (revertProposal(); as proposal) { <app-revert-proposal [recordId]="value.id" [proposal]="proposal" [canDecide]="!!context()?.canOverride && value.status === 'open'" (decided)="record.set($event)" /> } @if (team(); as flow) { <app-team-decision-flow [flow]="flow" [workspaceId]="context()?.workspace" [project]="value.project" /> }
     <div class="decision-evidence">
       <section aria-labelledby="decision-flow">
         <h2 id="decision-flow">Decision flow</h2>
@@ -59,7 +59,7 @@
                 @if (step.reasons ?? (step.kind ? null : value.reasons); as reasons) { <p class="prose">{{ reasons }}</p> } @if (step.expectedEffect || step.verdict) { <app-change-watch-step [expected]="step.expectedEffect" [verdict]="step.verdict" /> }
                 @for (person of (step.deciders ?? ($last ? value.deciders : [])); track $index) {
                   <div class="decider">
-                    <span>{{ person.identity }} · {{ person.kind === 'team-member' ? 'Team member' : (person.kind | titlecase) }} · {{ choice(value, person.verdict) }}
+                    <span>@if (person.kind === 'team-member') { <app-member-button [id]="person.identity" [name]="person.identity" [workspaceId]="context()?.workspace" [project]="value.project">{{ person.identity }}</app-member-button> } @else { {{ person.identity }} } · {{ person.kind === 'team-member' ? 'Team member' : (person.kind | titlecase) }} · {{ choice(value, person.verdict) }}
                       @if (person.model) { · {{ person.model }} }
                       @if (person.thinkingLevel) { · {{ person.thinkingLevel }} }
                       @if (person.shadow) { · Shadow }

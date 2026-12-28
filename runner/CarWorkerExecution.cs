@@ -204,8 +204,10 @@ internal static class CarWorkerExecution
                 spec.CodexImageEnabled, spec.CodexWebEnabled, statusGuard,
                 capture is null ? null : start => capture.Register(
                     start.FileName, start.WorkingDirectory, start.Environment, captureResume), spec.ProviderFederation, spec.CompilationId,
-                codexCleanContext: CliContextModes.Normalize(spec.ContextMode) == CliContextModes.Clean),
+                codexCleanContext: CliContextModes.Normalize(spec.ContextMode) == CliContextModes.Clean,
+                webAccess: spec.WebAccess, resultsDirectory: spec.ResultsDirectory),
         };
+        if (spec.WebAccess is not null) append("system", $"[runner] web access: {spec.WebAccess}");
         var runner = new CliRunner(options, logger, new WorkerRunLogPathProvider(workerDirectory));
         var driver = runner.Get(cliType == CliSelection.GeminiCli ? "agy" : cliType);
 
@@ -403,13 +405,14 @@ internal static class CarWorkerExecution
             {
                 RunId = runId,
                 Prompt = spec.Prompt,
-                WorkingDirectory = spec.WorkingDirectory,
+                WorkingDirectory = RunWebAccess.WorkingDirectory(
+                    spec.WebAccess, cliType, spec.WorkingDirectory, spec.ResultsDirectory),
                 Model = spec.Model,
                 ThinkingLevel = spec.ThinkingLevel,
                 ResumeSessionId = cleanContext is { Reused: false } ? null : spec.ResumeSessionId,
                 // Null normalizes to YOLO — documented T1 behaviour jump: remote
                 // runs used to inject no flag and let the host config decide.
-                PermissionMode = spec.PermissionMode,
+                PermissionMode = spec.WebAccess == RunWebAccess.ReadOnly ? CliPermissionModes.ReadOnly : spec.PermissionMode,
                 // Null normalizes to clean — the second documented jump; safe
                 // since CAR-B links the credential seed instead of copying it.
                 // The host owns a task-stable lease and injects its home. CAR
@@ -604,7 +607,8 @@ internal static class CarWorkerExecution
         StatusCommandGuard? statusGuard = null,
         Action<ProcessStartInfo>? beforeSpawn = null,
         FederatedProviderLaunch? providerFederation = null, string? compilationId = null,
-        bool codexCleanContext = false) : ICliProcessSpawner
+        bool codexCleanContext = false,
+        string? webAccess = null, string? resultsDirectory = null) : ICliProcessSpawner
     {
         internal static readonly IReadOnlyList<string> CodexCleanContextOverrides =
             ["features.plugins=false", "features.apps=false"];
@@ -644,6 +648,9 @@ internal static class CarWorkerExecution
                 ProviderAuthEnvironment.ConfigureFederation(startInfo.Environment, startInfo.ArgumentList, providerFederation);
             if (cliType == CliSelection.GeminiCli)
                 startInfo.Environment[AgySandboxProbe.DisableAutoUpdate] = "true";
+            // Last, so the check covers every argument added above.
+            if (webAccess is not null)
+                RunWebAccess.Narrow(webAccess, cliType, startInfo.ArgumentList, resultsDirectory!, startInfo.WorkingDirectory);
             beforeSpawn?.Invoke(startInfo);
             if (inner is not null) return inner.Spawn(startInfo);
             if (OperatingSystem.IsWindows())

@@ -1,7 +1,7 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { stubMockedStudioSession } from '../helpers/mocked-shell';
+import { mockConnectedHub, stubMockedStudioSession } from '../helpers/mocked-shell';
 import { expectNoHorizontalOverflow } from '../helpers/mobile-phone';
 import { mockPortraits } from '../helpers/member-portraits';
 import { setTheme } from '../helpers/theme';
@@ -86,20 +86,7 @@ async function open(page: Page, values: Partial<Backend> = {}): Promise<Backend>
   const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, json: body });
   await page.clock.setFixedTime(NOW);
   await page.route(url => url.pathname.startsWith('/api/'), route => json(route, []));
-  // A connected hub: without one the app blocks every write after a few seconds.
-  await page.route('**/hubs/v1/studio/negotiate**', route => route.fulfill({ json: {
-    negotiateVersion: 1, connectionId: 'team-mock', connectionToken: 'team-mock',
-    availableTransports: [{ transport: 'WebSockets', transferFormats: ['Text', 'Binary'] }] } }));
-  await page.routeWebSocket('**/hubs/v1/studio**', socket => {
-    let keepAlive: ReturnType<typeof setInterval> | undefined;
-    socket.onMessage(message => {
-      if (typeof message === 'string' && message.includes('"protocol":"json"')) {
-        socket.send('{}\u001e');
-        keepAlive ??= setInterval(() => socket.send('{"type":6}\u001e'), 5000);
-      }
-    });
-    socket.onClose(() => clearInterval(keepAlive));
-  });
+  await mockConnectedHub(page);
   await page.route('**/api/**/runner/status', route => json(route, { projects: {} }));
   await stubMockedStudioSession(page, { workspaces: true });
   await page.route(url => url.pathname.startsWith(TEAM), async route => {
@@ -212,7 +199,11 @@ for (const size of SIZES) {
       await expect(rows.nth(0).getByRole('link').first()).toHaveAttribute('href', /#\/goals\/.+\/FIX-G2$/);
       await expect(rows.nth(2).getByRole('link').first()).toHaveAttribute('href', '#/tasks/FIX-9');
       await expect(rows.nth(3).getByRole('link').first()).toHaveAttribute('href', '#/projects/PROJ-001/workbenches/team-page');
-      await expect(rows.nth(3).getByRole('link').nth(1)).toHaveAttribute('href', /#\/workspace\/team\/prs_iris/);
+      // The name opens the menu of the member; `member-menu.spec.ts` follows its rows.
+      await rows.nth(3).getByTestId('member-button').click();
+      await expect(page.getByTestId('member-menu-item-team')).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(page.getByTestId('member-menu-panel')).toHaveCount(0);
       const result = rows.nth(1).getByTestId('work-activity-result');
       if (size.width === 390) {
         // Time and state share one line below the text.

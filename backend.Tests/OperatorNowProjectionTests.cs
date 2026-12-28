@@ -239,7 +239,10 @@ public sealed class OperatorNowProjectionTests
         var card = new NowRunningCard("ALPHA-12345", string.Concat(Enumerable.Repeat("🚀ä", 200)), new string('ü', 200), "merge", 12,
             [new("coding", Now, Now), new("review", Now, Now), new("merge", Now, null)]) { Summary = new string('ß', 2000) };
         var response = new OperatorNowResponse(Now, "Europe/Berlin", new("good", []), new(20, 0, 0, 0), [],
-            Enumerable.Repeat(card, 20).ToArray(), null, [], []);
+            Enumerable.Repeat(card, 20).ToArray(), null, [], [])
+        {
+            QuickChanges = Enumerable.Repeat(new NowSureness(new string('ü', 60), "Master", 90, 10, true, Now), 10).ToArray(),
+        };
 
         var fitted = OperatorNowProjection.Fit(response, json);
         Assert.Equal(20, fitted.Running!.Count);

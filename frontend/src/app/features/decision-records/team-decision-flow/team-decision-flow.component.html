@@ -13,7 +13,7 @@
         <strong>{{ row.label }}</strong>
         <div class="team-flow__body">
           <div class="team-flow__line">
-            @if (row.member) { <span>{{ row.member }}</span> }
+            @if (row.member; as member) { <app-member-button [id]="member" [name]="member" [workspaceId]="workspaceId()" [project]="project()">{{ member }}</app-member-button> }
             @if (row.choice) { <span>{{ row.choice }}</span> }
             @if (row.status) { <app-status-indicator [tone]="row.tone" [label]="row.status" /> }
           </div>

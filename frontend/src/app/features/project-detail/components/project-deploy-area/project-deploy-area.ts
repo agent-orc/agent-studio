@@ -7,6 +7,7 @@ import { ProjectDeployReleasesComponent } from '../project-deploy-releases/proje
 import { ProjectDeployPipelineComponent } from '../project-deploy-pipeline/project-deploy-pipeline';
 import { ProjectInstanceDeploySectionComponent } from '../project-instance-deploy-section/project-instance-deploy-section';
 import { ProjectBetaReleaseComponent } from '../project-beta-release/project-beta-release';
+import { ProjectQuickChangeFigureComponent } from '../project-quick-change-figure/project-quick-change-figure';
 import { ProjectDeployHistoryComponent } from '../project-deploy-history/project-deploy-history';
 import { DeployRunDrawerComponent, type DeployRunActionState } from '../deploy-run-drawer/deploy-run-drawer';
 import { ProjectPipelinePanelComponent } from '../project-pipeline-panel/project-pipeline-panel.component';
@@ -35,9 +36,7 @@ import { serverCheckoutMissing } from '../../../server-checkout/server-checkout.
 import type { ProjectEnvironments } from '../../../../models/project-overview.model';
 import {
   DEPLOY_CLOCK, artifactReleaseLookups, buildDeployRuns, buildEnvironmentCards,
-  environmentNames,
-  ready,
-  ALL_DEPLOY_RUNS,
+  environmentNames, ready, ALL_DEPLOY_RUNS,
   type DeployPanel, type DeployRunAction,
   type Deployment,
   type DeploymentLogLine, type EnvironmentStatus,
@@ -61,6 +60,7 @@ const IDLE: DeployRunActionState = { busy: null, error: null };
     ProjectPipelinePanelComponent, EnvironmentHealthPanelComponent, ProjectEnvironmentOverviewComponent, ProjectInstanceDeploySectionComponent,
     ProjectOperationsComponent, HostedDataPanelComponent, ManagedDatabasesPanelComponent, ProjectSecretsPageComponent, LoadingSurfaceComponent,
     ProjectTelemetryTokensComponent, FlowHealthPageComponent, LocalOwnerDialogComponent, PendingButtonDirective, ProjectBetaReleaseComponent,
+    ProjectQuickChangeFigureComponent,
   ],
   templateUrl: './project-deploy-area.html',
   styleUrl: './project-deploy-area.scss',

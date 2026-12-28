@@ -3545,6 +3545,9 @@ public static class V1ReviewPlaneEndpoints
             };
         else if (suiteAudit is not null && dotNetReviewReasons is { Count: > 0 })
             suiteAudit = suiteAudit with { Reasons = [.. suiteAudit.Reasons, .. dotNetReviewReasons] };
+        // An unmapped review can still have a time-budgeted class selection to report.
+        var budgeted = dotNetReviewReasons?.Any(reason =>
+            reason.StartsWith(DotNetReviewBudget.SummaryPrefix, StringComparison.Ordinal)) == true;
         return new Contract.ReviewPlanDto(
             commands,
             commands.Select(command => command.Aspect)
@@ -3560,8 +3563,11 @@ public static class V1ReviewPlaneEndpoints
             LibraryVersion: Contract.ReviewLibraryStepPolicy.Version) with
         {
             SuiteSelection = suiteAudit is null
-                ? omittedBuilds.Count == 0 ? null
-                    : new Contract.ReviewSuiteSelectionDto([], [], []) { OmittedBuilds = omittedBuilds }
+                ? omittedBuilds.Count == 0 && !budgeted ? null
+                    : new Contract.ReviewSuiteSelectionDto([], [], budgeted ? dotNetReviewReasons! : [])
+                    {
+                        OmittedBuilds = omittedBuilds.Count == 0 ? null : omittedBuilds,
+                    }
                 : new Contract.ReviewSuiteSelectionDto(
                 suiteAudit.SelectedSuites, suiteAudit.OmittedSuites, suiteAudit.Reasons)
                 {

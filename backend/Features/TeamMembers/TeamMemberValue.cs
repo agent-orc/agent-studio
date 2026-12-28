@@ -101,7 +101,7 @@ public static class TeamMemberValueProjection
                 "#/tasks/" + Uri.EscapeDataString(key));
         }).ToArray();
         var ownRatings = ratings.Where(r => activation.OwnsRecord(r.TeamMemberId, null) && InPeriod(r.AtUtc)).ToArray();
-        var lastRevision = activation.History.Where(h => h.Action is "attributes" or "adopt")
+        var lastRevision = activation.History.Where(h => h.Action is "attributes" or "adopt" or TeamMemberActivationEventV1.Adopted)
             .OrderByDescending(h => h.At).FirstOrDefault();
         double? MedianForMonth(DateTime month) => Median(team
             .Where(a => a.State is TeamMemberStates.Active or TeamMemberStates.Shadow or TeamMemberStates.Paused)

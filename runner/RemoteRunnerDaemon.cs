@@ -1044,7 +1044,8 @@ public sealed class RemoteRunnerDaemon
                             ActiveSlots: active.Count + teamMemberSlots,
                             IdempotencyKey: $"claim:{_options.RunnerId}:{Guid.NewGuid():N}",
                             ActiveTaskKeys: activeTaskKeys,
-                            Inventory: inventorySnapshot);
+                            Inventory: inventorySnapshot,
+                            EnforcesWebAccess: true);
                         // Give an in-flight authority mutation a grace period to return its fence.
                         var claim = admission.Admitted
                             ? await ClaimWithProjectPreflightAsync(claimRequest,

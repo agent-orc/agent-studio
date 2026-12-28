@@ -89,6 +89,7 @@ describe('WorkbenchOverviewComponent', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    history.replaceState(null, '', '/');
     document.querySelectorAll('.app-tooltip-overlay').forEach(element => element.remove());
   });
 

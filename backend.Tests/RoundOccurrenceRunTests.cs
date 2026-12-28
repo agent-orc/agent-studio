@@ -7,6 +7,7 @@ using AgentStudio.Quota;
 using AgentStudio.Registry;
 using AgentStudio.Runner;
 using AgentStudio.Security;
+using AgentStudio.StudioData;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.TeamMembers;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -86,6 +87,35 @@ public sealed class RoundOccurrenceRunTests : TeamMemberEndpointsTests
         At(Start.AddDays(1));
         await round.Runs.StepAsync(default);
         Assert.Equal(6, round.Sessions().Count);
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task A_daily_session_writes_in_the_stored_tone_and_keeps_its_format()
+    {
+        using var factory = BuildFactory();
+        using var round = await RoundAsync(factory, "quality-lead");
+        var member = round.Member("quality-lead");
+        var data = factory.Services.GetRequiredService<StudioDataRepository>();
+        var path = new TeamScope(round.Project.WorkspaceId, round.Project.Id).Path;
+        data.Read(path);
+        WriteDataByHand(data.Root, path, JsonSerializer.Serialize(new TeamDefinition(1, [member], [], [], MemberSettings: new Dictionary<string, TeamMemberSettings>
+        {
+            [member] = new(Presentation: new(Voice: "Tone: dry.", AnswerLength: new(4, 4, 1))),
+        }), TeamDefinition.Json));
+        data.ReadSnapshot(refreshRemote: false);
+        await round.Put(new { enabled = true, days = "working", start = "07:00" });
+        At(Start);
+        await round.Runs.StepAsync(default);
+
+        var lease = await round.Claim();
+        Assert.Equal(RoundOccurrence.Daily, Assert.Single(round.Sessions()).WakeCause);
+        Assert.Contains("Wording: Tone: dry. Answer in one line. " + TeamMemberStyleNote.Limits, lease.Prompt);
+        // The validator takes the same answer as without a tone.
+        await round.Complete(lease, Answer("{f:bugs.open} Fehler sind offen."));
+        At(Start.AddMinutes(1));
+        await round.Runs.StepAsync(default);
+        Assert.Equal(["written"], await round.States());
     }
 
     [Fact]

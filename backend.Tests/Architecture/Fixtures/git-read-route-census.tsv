@@ -204,7 +204,7 @@
 /api/operator/decisions/stream	free	-	-	-
 /api/operator/hosts	free	-	-	-
 /api/operator/log	free	-	-	-
-/api/operator/now	free	-	-	-
+/api/operator/now	reachable	measured-zero	-	-
 /api/operator/preflight/deploy	free	-	-	-
 /api/operator/preflight/restart	free	-	-	-
 /api/operator/projects/brief	free	-	-	-
@@ -322,6 +322,7 @@
 /api/projects/{projectName}/deploy/operations	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/deploy/operations/logs	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/deploy/quick-changes	free	-	-	-
+/api/projects/{projectName}/deploy/quick-changes/figure	reachable	measured-zero	-	-
 /api/projects/{projectName}/deploy/quick-changes/missing	reachable	gap	Deploy and environments	Containment of live quick changes in a commit
 /api/projects/{projectName}/deploy/quick-changes/{cardKey}	free	-	-	-
 /api/projects/{projectName}/deploy/quick-changes/{cardKey}/pictures/{name}	free	-	-	-
@@ -512,8 +513,8 @@
 /api/runner/orchestrator-chat/model-allow-list	free	-	-	-
 /api/runner/orchestrator-feed	reachable	measured-zero	-	-
 /api/runner/orchestrator-feed/entry	reachable	measured-zero	-	-
-/api/runner/post-merge/projects	free	-	-	-
-/api/runner/post-merge/projects/{project}	free	-	-	-
+/api/runner/post-merge/projects	reachable	measured-zero	-	-
+/api/runner/post-merge/projects/{project}	reachable	measured-zero	-	-
 /api/runner/release-candidates/{project}/{commit}	reachable	gap	Deploy and environments	Release candidate plan from Task Server source facts
 /api/runner/project-chat/status	free	-	-	-
 /api/runner/project-chat/usage	free	-	-	-

@@ -103,17 +103,91 @@ public sealed class DotNetReferenceSelectionTests : IDisposable
         Write("backend.Tests/Probe.Extra.cs", "public partial class Probe { [Fact] public void Extra() { } }");
         var broad = FastScope([production, part]);
         // A changed helper-only part makes its runnable class mandatory and
-        // frees both parts from the optional source-file budget.
+        // keeps both parts outside the optional time budget.
         Assert.Equal(narrow.Audit.SelectedTestClasses, broad.Audit.SelectedTestClasses);
-        var clipped = FastScope([production]);
-        Assert.Empty(clipped.Audit.SelectedTestClasses);
-        Assert.Contains(clipped.Audit.Reasons, reason => reason.Contains("33 test-source files", StringComparison.Ordinal)
-            && reason.Contains("backend.Tests/Probe.Extra.cs", StringComparison.Ordinal));
+        var expanded = FastScope([production]);
+        Assert.Equal(narrow.Audit.SelectedTestClasses, expanded.Audit.SelectedTestClasses);
+        Assert.Contains(expanded.Audit.Reasons, reason => reason.Contains("backend.Tests/Probe.Extra.cs", StringComparison.Ordinal));
 
         Write("backend.Tests/Probe.cs", "public partial class Probe { [Fact] public void Runs() => _ = typeof(ChangedStore); }");
         var oneDirectPart = FastScope([production]);
         Assert.Equal(narrow.Audit.SelectedTestClasses, oneDirectPart.Audit.SelectedTestClasses);
     }
+
+    [Fact, Trait("Category", "Guard")]
+    public void AGT_5639_selects_the_operator_decision_policy_from_the_contracts_diff()
+    {
+        BackendRepository();
+        var root = AgentStudio.TestSupport.RepositoryRoot.Find();
+        const string contracts = "backend/Features/Operator/Decisions/OperatorDecisionContracts.cs";
+        const string policy = "backend.Tests/OperatorDecisionPolicyTests.cs";
+        Write(contracts, File.ReadAllText(Path.Combine(root, contracts)));
+        Write(policy, File.ReadAllText(Path.Combine(root, policy)));
+        for (var index = 0; index < 41; index++)
+            Write($"backend.Tests/Caller{index}.cs", TheorySource($"Caller{index}", "OperatorDecisionTypes", 100));
+
+        var plan = FastScope([contracts]);
+
+        Assert.Contains("OperatorDecisionPolicyTests", plan.Audit.SelectedTestClasses);
+        Assert.Contains(plan.Commands, command => command.Command.Contains(
+            "FullyQualifiedName~OperatorDecisionPolicyTests", StringComparison.Ordinal));
+        Assert.Contains(plan.Audit.Reasons, reason => reason.Contains("selected " + policy, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Fast_review_ranks_42_sources_by_specificity_and_cost_and_replays_the_same_digest()
+    {
+        BackendRepository();
+        const string path = "backend/DecisionContracts.cs";
+        Write(path, "public class CommonType { }\npublic class RareType { }");
+        Write("backend.Tests/SpecificTests.cs", TheorySource("SpecificTests", "RareType", 1));
+        for (var index = 0; index < 41; index++)
+            Write($"backend.Tests/Caller{index:D2}.cs",
+                TheorySource($"Caller{index:D2}", "CommonType", index == 0 ? 200 : 100));
+
+        var plan = FastScope([path]);
+        var replay = FastScope([path]);
+
+        Assert.Equal(30, plan.Audit.SelectedTestClasses.Count);
+        Assert.Contains("SpecificTests", plan.Audit.SelectedTestClasses);
+        Assert.Contains("Caller29", plan.Audit.SelectedTestClasses);
+        Assert.DoesNotContain("Caller00", plan.Audit.SelectedTestClasses);
+        Assert.DoesNotContain("Caller30", plan.Audit.SelectedTestClasses);
+        Assert.Contains(plan.Audit.Reasons, reason => reason.Contains("30 optional files", StringComparison.Ordinal)
+            && reason.Contains("12 deferred", StringComparison.Ordinal) && reason.Contains("580.2", StringComparison.Ordinal));
+        for (var index = 0; index < 41; index++)
+            Assert.Contains(plan.Audit.Reasons, reason => reason.Contains($"backend.Tests/Caller{index:D2}.cs", StringComparison.Ordinal)
+                && reason.Contains(index is > 0 and <= 29 ? "selected" : "deferred", StringComparison.Ordinal));
+        Assert.Equal(plan.Commands.Select(command => command.Command), replay.Commands.Select(command => command.Command));
+        Assert.Equal(plan.Audit.Reasons, replay.Audit.Reasons);
+        Assert.Equal(plan.Audit.Digest, replay.Audit.Digest);
+    }
+
+    [Fact]
+    public void Fast_review_skips_an_oversized_inherited_host_and_continues_to_an_exact_fit()
+    {
+        BackendRepository();
+        const string path = "backend/Change.cs";
+        Write(path, "public class Rare { }\npublic class Common { }");
+        Write("backend.Tests/ServerBase.cs", "public abstract class ServerBase { private TestHostFactory _host = new(); }");
+        Write("backend.Tests/Heavy.cs", TheorySource("Heavy", "Rare", 251, " : ServerBase"));
+        for (var index = 0; index < 15; index++)
+            Write($"backend.Tests/Small{index}.cs", TheorySource($"Small{index}", "Common", 200));
+        Write("backend.Tests/CommonTests.cs", TheorySource("CommonTests", "Common", 10));
+
+        var plan = FastScope([path]);
+
+        Assert.DoesNotContain("Heavy", plan.Audit.SelectedTestClasses);
+        Assert.Contains("CommonTests", plan.Audit.SelectedTestClasses);
+        Assert.Equal(16, plan.Audit.SelectedTestClasses.Count);
+        Assert.Contains(plan.Audit.Reasons, reason => reason.Contains("deferred", StringComparison.Ordinal)
+            && reason.Contains("backend.Tests/Heavy.cs", StringComparison.Ordinal) && reason.Contains("602.4", StringComparison.Ordinal));
+        Assert.Contains(plan.Audit.Reasons, reason => reason.Contains("600.0", StringComparison.Ordinal));
+    }
+
+    private static string TheorySource(string name, string reference, int rows, string bases = "")
+        => $"public class {name}{bases}\n{{\n[Theory]{string.Concat(Enumerable.Repeat("[InlineData(0)]", rows))}\n"
+            + $"public void Runs(int value) => _ = typeof({reference});\n}}";
 
     private StagedVerifyPlan FastScope(IReadOnlyList<string> paths, DotNetReferenceSelection? reference = null)
     {

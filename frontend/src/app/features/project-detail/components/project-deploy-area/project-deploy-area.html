@@ -51,6 +51,7 @@
         @case ('overview') {
           <app-quick-wish [project]="projectName()" />
           <app-project-beta-release [project]="projectName()" [now]="now()" (released)="refresh()" />
+          <app-project-quick-change-figure [project]="projectName()" [now]="now()" />
           <app-project-deploy-overview [panel]="overviewPanel()" [cards]="cards()" [now]="now()" [busy]="environmentActionBusy()"
             [projectName]="projectName()" [definition]="pipelineDefinition()"
             [actions]="deployActions.cards()" [actionState]="deployActions.state()"

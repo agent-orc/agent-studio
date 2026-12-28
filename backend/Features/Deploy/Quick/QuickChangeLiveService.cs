@@ -178,9 +178,14 @@ public sealed class QuickChangeLiveService(DeployService deploy, DeployStore sto
             Save(record, QuickChangeStates.Refused, outcome.Error);
     }
 
+    /// <summary>
+    /// A change that is live without a release was switched by studio-quick. It stays out also when
+    /// the project is no longer known as the source of Studio: there is no release to take back.
+    /// </summary>
     private IEnumerable<QuickChangeRecord> Records(string project)
         => store.ReadQuickChanges(project).Where(record => record.QuickCommit is not null
-            && (record.Target == QuickMarkTargets.Beta || !live.IsStudio(project)));
+            && (record.Target == QuickMarkTargets.Beta || !live.IsStudio(project))
+            && (record.State is not (QuickChangeStates.Live or QuickChangeStates.Tested) || record.Live?.ReleaseId is not null));
 
     private void Save(QuickChangeRecord record, string state, string? reason)
     {
