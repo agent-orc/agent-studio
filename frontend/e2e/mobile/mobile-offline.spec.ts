@@ -11,7 +11,7 @@ import { BRIEF, NOTES_ID, PROJECT, SERVERS_ID, SERVERS_TITLE } from './fixtures/
  * the real IndexedDB; `OfflineStudio` breaks, holds or slows the network.
  *
  * Screenshots go to `JOB_RESULTS_DIR/mobile-offline/`, the measured times to
- * `JOB_RESULTS_DIR/mobile-offline/first-load.json`.
+ * `JOB_RESULTS_DIR/mobile-offline/first-load-<page>.json`.
  */
 
 const RESULTS = path.join(process.env.JOB_RESULTS_DIR?.trim() ? path.resolve(process.env.JOB_RESULTS_DIR) : path.resolve('test-results'), 'mobile-offline');
@@ -65,13 +65,20 @@ async function appStored(page: Page): Promise<void> {
   }).catch(() => false), { timeout: 45_000, intervals: [250] }).toBe(true);
 }
 
+/** Operations has no tab; its line stands on Today. */
+async function openOperations(page: Page): Promise<void> {
+  await page.getByTestId('mobile-tab-today').tap();
+  await page.getByTestId('today-operations').getByRole('link').tap();
+  await expect(page.getByTestId('mobile-now-counts')).toBeVisible();
+}
+
 /** Signs Anna in and opens every page and one document once, so the copy is filled. */
 async function fillCopy(page: Page, context: BrowserContext): Promise<void> {
   await context.addCookies(studio.signIn(ANNA));
   await open(page);
   await expect(items(page)).toHaveCount(8);
-  await page.getByTestId('mobile-tab-now').tap();
-  await expect(page.getByTestId('mobile-now-counts')).toBeVisible();
+  await openOperations(page);
+  await page.getByTestId('mobile-page-back').tap();
   await page.getByTestId('mobile-tab-read').tap();
   await page.getByTestId('read-row').filter({ hasText: SERVERS_TITLE }).tap();
   await expect(page.getByTestId('mobile-page-title')).toHaveText(SERVERS_TITLE);
@@ -79,7 +86,7 @@ async function fillCopy(page: Page, context: BrowserContext): Promise<void> {
   await page.getByTestId('mobile-tab-team').tap();
   await expect(page.getByTestId('team-member')).toHaveCount(4);
   await page.getByTestId('mobile-tab-decide').tap();
-  await expect.poll(async () => (await storedKeys(page)).length).toBe(6);
+  await expect.poll(async () => (await storedKeys(page)).length).toBe(7);
   await appStored(page);
 }
 
@@ -109,7 +116,11 @@ test('starts without a connection, reads from the copy and says what it cannot d
   await fillCopy(page, context);
   studio.offline = true;
   await open(page, '/m');
-  await expect(page).toHaveURL(`${studio.origin}/#/m/decide`);
+  await expect(page).toHaveURL(`${studio.origin}/#/m/today`);
+  await expect(page.getByTestId('today-goal')).toHaveCount(2);
+  await expect(page.getByText('Everything runs')).toHaveCount(0);
+  await expect(line(page)).toHaveText(OFFLINE);
+  await page.getByTestId('mobile-tab-decide').tap();
   await expect(items(page)).toHaveCount(8);
   await expect(line(page)).toHaveText(OFFLINE);
   await expect(page.getByTestId('mobile-tab-decide').locator('app-count-badge')).toHaveText('8');
@@ -118,10 +129,11 @@ test('starts without a connection, reads from the copy and says what it cannot d
   await expect(page.getByTestId('mobile-state-offline')).toBeVisible();
   await page.getByTestId('mobile-page-back').tap();
 
-  await page.getByTestId('mobile-tab-now').tap();
+  await openOperations(page);
   await expect(page.getByTestId('mobile-now-counts')).toContainText('7');
-  await expect(page.getByText('Everything runs.')).toHaveCount(0);
+  await expect(page.getByTestId('mobile-page-title')).toHaveText('The technology worked at the last check');
   await expect(line(page)).toHaveText(OFFLINE);
+  await page.getByTestId('mobile-page-back').tap();
   await page.getByTestId('mobile-tab-read').tap();
   await page.getByTestId('read-row').filter({ hasText: SERVERS_TITLE }).tap();
   await expect(page.getByTestId('mobile-page-title')).toHaveText(SERVERS_TITLE);
@@ -184,7 +196,7 @@ test('signing out empties the storage, and the next person never sees the copy',
   await page.getByTestId('mobile-page-back').tap();
   // An answer on its way during the sign-out must not write the copy again.
   studio.hold = /operator\/now/;
-  await page.getByTestId('mobile-tab-now').tap();
+  await page.getByTestId('mobile-tab-today').tap();
   await page.getByTestId('mobile-menu-button').tap();
   await page.getByTestId('mobile-sign-out').tap();
   await expect(page.getByTestId('auth-gate')).toBeVisible();
@@ -206,6 +218,8 @@ test('signing out empties the storage, and the next person never sees the copy',
 });
 
 test('a refused session deletes the copy, and a changed person starts without it', async ({ page, context }) => {
+  // The copy is filled twice, and each time the service worker may take 45 seconds to store the app.
+  test.setTimeout(150_000);
   await fillCopy(page, context);
   studio.endSessions();
   await open(page);
@@ -228,7 +242,7 @@ const REPLACED = [{
   name: 'the questions', address: '/#/m/decide', route: /attention\/brief/, item: 'decide-item', text: 'Who may start a release?', added: 'A new question at the top',
   change: () => { studio.questions = [question(20, 'A new question at the top'), ...studio.questions]; },
 }, {
-  name: 'the Now page', address: '/#/m/now', route: /operator\/now/, item: 'mobile-now-version', text: 'Version 2.4', added: 'The queue is slow.',
+  name: 'the Now page', address: '/#/m/now', route: /operator\/now/, item: 'mobile-now-days', text: 'Finished cards', added: 'The queue is slow.',
   change: () => { studio.now = { ...studio.now, health: { state: 'slow', problems: [{ level: 'slow', text: 'The queue is slow.', target: '#/board' }] } }; },
 }, {
   name: 'the Read list', address: '/#/m/read', route: /workbenches\?view=brief/, item: 'read-row', text: 'The landing lane', added: 'A new document at the top',
@@ -302,6 +316,8 @@ test('Team opens from its copy while the server does not answer, says its age an
 });
 
 test('offers a new version in one line, but not while an answer is open', async ({ page, context }) => {
+  // The service worker stores the app twice.
+  test.setTimeout(150_000);
   await fillCopy(page, context);
   await items(page).first().getByRole('link').tap();
   await expect(answer(page)).toBeEnabled();
@@ -318,7 +334,7 @@ test('offers a new version in one line, but not while an answer is open', async 
   await expect(update).toHaveCount(0);
   await page.getByTestId('mobile-undo-button').tap();
   await page.getByTestId('mobile-page-back').tap();
-  await expect(update).toHaveText(/New version\.\s*Reload/);
+  await expect(update).toHaveText(/New version\.\s*Reload/, { timeout: 45_000 });
   await expect(page.getByTestId('mobile-root')).toBeVisible();
   const loaded = page.waitForEvent('load');
   await page.getByTestId('mobile-update-reload').tap();
@@ -342,16 +358,18 @@ test('the menu shows how to add the app to the home screen', async ({ page, cont
   await expect(page.getByTestId('mobile-install')).toHaveCount(0);
 });
 
-test('shows its first content in under one second from the copy on Fast 3G', async ({ page, context }) => {
+for (const { name, address, item } of [
+  { name: 'Today', address: '/#/m/today', item: 'today-goal' }, { name: 'Decide', address: '/#/m/decide', item: 'decide-item' },
+]) test(`${name} shows its first content in under one second from the copy on Fast 3G`, async ({ page, context }) => {
   test.setTimeout(150_000);
-  await page.addInitScript(() => {
+  await page.addInitScript(wanted => {
     const observer = new MutationObserver(() => {
-      if (!document.querySelector('[data-testid="decide-item"]')) return;
+      if (!document.querySelector(`[data-testid="${wanted}"]`)) return;
       observer.disconnect();
       requestAnimationFrame(() => { (window as unknown as { firstContent: number }).firstContent = performance.now(); });
     });
     observer.observe(document, { childList: true, subtree: true });
-  });
+  }, item);
   const firstContent = async () => {
     await page.waitForFunction(() => 'firstContent' in window, undefined, { timeout: 60_000 });
     return Math.round(await page.evaluate(() => (window as unknown as { firstContent: number }).firstContent));
@@ -359,11 +377,11 @@ test('shows its first content in under one second from the copy on Fast 3G', asy
   await context.addCookies(studio.signIn(ANNA));
   studio.slow = true;
   studio.resetTraffic();
-  await page.goto(studio.origin + '/#/m/decide', { timeout: 60_000 });
+  await page.goto(studio.origin + address, { timeout: 60_000 });
   const nothingStored = await firstContent();
   const firstLoad = { ...studio.traffic };
   studio.slow = false;
-  await open(page);
+  await open(page, address);
   await appStored(page);
 
   const runs = async (prepare: () => Promise<void>) => {
@@ -371,7 +389,7 @@ test('shows its first content in under one second from the copy on Fast 3G', asy
     for (let run = 0; run < 5; run++) {
       await prepare();
       studio.slow = true;
-      await open(page);
+      await open(page, address);
       times.push(await firstContent());
       await expect(line(page)).toHaveText('', { timeout: 15_000 });
       studio.slow = false;
@@ -381,8 +399,8 @@ test('shows its first content in under one second from the copy on Fast 3G', asy
   const filled = await runs(async () => undefined);
   const empty = await runs(() => emptyCopy(page));
   mkdirSync(RESULTS, { recursive: true });
-  writeFileSync(path.join(RESULTS, 'first-load.json'), JSON.stringify({
-    network: 'Fast 3G: 562.5 ms latency, 1.44 Mbit/s', address: '#/m/decide',
+  writeFileSync(path.join(RESULTS, `first-load-${name.toLowerCase()}.json`), JSON.stringify({
+    network: 'Fast 3G: 562.5 ms latency, 1.44 Mbit/s', address: address.slice(1),
     firstLoadUntilContent: { compressedBytesOfFiles: firstLoad.files, compressedBytesOfData: firstLoad.data, requests: firstLoad.requests },
     millisecondsToFirstContent: { nothingStored, appStoredCopyEmpty: empty, appStoredCopyFilled: filled },
     blankStartsRepeated: blankStarts,
@@ -432,9 +450,11 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(page.getByTestId('mobile-state-offline')).toBeVisible();
     await shot('07-question-offline');
     await page.getByTestId('mobile-page-back').tap();
-    await page.getByTestId('mobile-tab-now').tap();
-    await expect(page.getByTestId('mobile-now-counts')).toBeVisible();
+    await openOperations(page);
     await shot('08-now-offline');
+    await page.getByTestId('mobile-page-back').tap();
+    await expect(page.getByTestId('today-goal')).toHaveCount(2);
+    await shot('15-today-offline');
     await page.getByTestId('mobile-tab-read').tap();
     await expect(page.getByTestId('read-row').first()).toBeVisible();
     await shot('09-read-offline');
