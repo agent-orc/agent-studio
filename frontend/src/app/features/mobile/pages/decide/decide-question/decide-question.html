@@ -28,7 +28,7 @@
             @if (words.warning) { <p>{{ words.warning }}</p> }
           </div>
         }
-        <app-mobile-decide-context [question]="question" />
+        <app-mobile-decide-context [question]="question" [locked]="locked()" />
         @if (question.kind === 'delivery' || question.item.ownerReason) { <app-mobile-decide-delivery [checks]="question.checks" [pictures]="question.pictures" /> }
         @if (blocked(); as blocked) { <p class="m-card m-card--warning" data-testid="decide-blocked">{{ blocked }}</p> }
         @if (question.kind !== 'elsewhere') { <app-mobile-decide-options [question]="question" [locked]="locked()" [(draft)]="draft" /> }

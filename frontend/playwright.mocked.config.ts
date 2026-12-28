@@ -88,6 +88,7 @@ export default defineConfig({
       '**/mobile/mobile-offline.spec.ts',
       '**/mobile/mobile-team.spec.ts',
       '**/mobile/mobile-messages.spec.ts',
+      '**/mobile/mobile-talk.spec.ts',
       '**/sub-apps/sub-apps.spec.ts',
       '**/sub-apps/morning-round-setup.spec.ts',
       '**/sub-apps/morning-round-board.spec.ts',

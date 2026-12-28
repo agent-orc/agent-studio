@@ -359,14 +359,14 @@ other controls, and Shift+F10 opens its task actions menu.
 ### Phone view (AGT-5394)
 
 `#/m/<page>` is a separate phone view with the pages Today, Decide, Projects, Read and
-Team, Operations at `#/m/now` and the journal at `#/m/journal` below Today, one project at `#/m/project/<id>` below Projects, and the page of one card without a tab; the design is the [phone Dossier](../../mobile-app/index.html). The code
+Team, Operations at `#/m/now`, the journal at `#/m/journal` and a conversation at `#/m/talk` below Today, one project at `#/m/project/<id>` below Projects, and the page of one card without a tab; the design is the [phone Dossier](../../mobile-app/index.html). The code
 lives in `features/mobile/`:
 
 - `MobileRouteService` (`index.ts`) reads the hash: `active`, `page` and
   `subPath`. `#/m` and an unknown page rewrite to `#/m/today`; `open()` pushes
   a history entry and notes the page it came from. `up()` goes back to that
   page, or to `parentRoute()` when the browser opened the address directly:
-  one segment up, Today for Operations, the journal and a card, and Projects for one project. A plain
+  one segment up, Today for Operations, the journal, a conversation and a card, and Projects for one project. A plain
   `#/m/...` link inside the phone view goes through `open()`. The service is created before the app
   root, after `SubAppRouteService`, so what the Studio opens is decided before
   any desktop service reads the hash or sends a request.
@@ -523,6 +523,15 @@ lives in `features/mobile/`:
   `ChatComposerHandoffService.address()` and opens the member's project in the
   full Studio; `OrchestratorPanelStateService.closeOnNavigation()` keeps the chat
   dock open until its composer took the text.
+- Talk to a member (AGT-5595): `app-mobile-talk-button` (`kit/`) takes a `TalkTopic`, whom to talk to
+  and what the page shows. The pure builders are `models/talk-topic.ts` and `today-topic.ts`. The
+  button reads `GET /api/projects/{p}/voice-conversation` through `MobileTalkService` and says
+  "Talk to" or "Write to". `MobileTalkService.start()` runs inside the tap, because Safari grants
+  the wake lock only there, closes the podcast player, and then opens `#/m/talk` (`pages/talk/`). It ends the
+  conversation when another page opens, after five seconds on a hidden page and when a call
+  keeps the microphone for two seconds. The conversation has no copy on the device: after a
+  reload the page says that none is open. `frontend/e2e/mobile/mobile-talk.spec.ts` covers it with a fake provider and a
+  fake `navigator.wakeLock`.
 - `a[appMobileLink]` links to another phone page. `.m-open`, which Decide and Team
   share, lets the link of a card or row cover all of it.
 - Cards that only the Owner may accept (AGT-5490) carry `ownerReason` in the
@@ -760,10 +769,11 @@ conversation (below) starts lookups. "Schedule and skills" saves at once.
   `morning-round-board.spec.ts`, `morning-round-objections.spec.ts`, `morning-round-decisions.spec.ts`,
   `morning-round-ask.spec.ts`, `morning-round-team.spec.ts` and `morning-round-voice.spec.ts` fail for a
   request that is not listed.
-- Voice conversation (AGT-5520, `components/round-talk/`): `VoiceConversation` holds one
+- Voice conversation (AGT-5520, `components/round-talk/`): the client lives in
+  `features/voice-conversation/` and is shared with the phone view. `VoiceConversation` holds one
   conversation with its limits, `VoiceAudio` microphone and playback, `VoiceLookups` the
   lookups; `models/voice-wire.ts` and `models/voice-pcm.ts` are the pure message and sample
-  formats. The page connects to Google only after the click on Talk, with a token that
+  formats. `ScreenLock` keeps the screen on from the tap to every end (AGT-5595). The page connects to Google only after the click on Talk, with a token that
   works once. Its start stops the player, and a player that starts ends it, so only one of them
   plays sound or listens. `VoiceLookups` polls the events, because a sub-app opens no hub. The
   microphone's worklet is the static file `public/voice/microphone-worklet.js`, because the

@@ -2,8 +2,8 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { RoundPlayerService } from '../../../round-player';
-import { VoiceAudio } from './voice-audio';
+import { RoundPlayerService } from '../../round-player';
+import { VoiceAudio, type VoiceAudioEvents } from './voice-audio';
 import { VoiceConversation, type VoiceSubject } from './voice-conversation';
 import { VoiceLookups } from './voice-lookups';
 
@@ -36,7 +36,8 @@ describe('VoiceConversation', () => {
   let http: HttpTestingController;
   let talk: VoiceConversation;
   let speech: (base64: string) => void;
-  let refuse: string | null;
+  let events: VoiceAudioEvents;
+  let refuse: string | Error | null;
   let playing: boolean;
   const line = { mute: vi.fn(), play: vi.fn(), clear: vi.fn(), close: vi.fn(), playing: () => playing };
   const flush = () => vi.advanceTimersByTimeAsync(0);
@@ -61,9 +62,10 @@ describe('VoiceConversation', () => {
     playing = false;
     TestBed.configureTestingModule({ providers: [
       provideHttpClient(), provideHttpClientTesting(), VoiceConversation, VoiceLookups,
-      { provide: VoiceAudio, useValue: { open: (send: typeof speech) => {
+      { provide: VoiceAudio, useValue: { open: (send: typeof speech, on: VoiceAudioEvents) => {
         speech = send;
-        return refuse ? Promise.reject(new Error(refuse)) : Promise.resolve(line);
+        events = on;
+        return refuse ? Promise.reject(refuse instanceof Error ? refuse : new Error(refuse)) : Promise.resolve(line);
       } } },
     ] });
     http = TestBed.inject(HttpTestingController);
@@ -250,5 +252,80 @@ describe('VoiceConversation', () => {
     await starting;
     expect(line.close).toHaveBeenCalledOnce();
     http.verify();
+  });
+
+  it('sends the place of a phone page and shows a proposal only for a question of that page', async () => {
+    void talk.start({ ...SUBJECT, place: 'question', pageTitle: 'When do we move?', questions: [{ id: 'q|1', title: 'When do we move?' }] });
+    await flush();
+    const request = http.expectOne(SESSION);
+    expect(request.request.body).toEqual({ instanceId: 'TMI-4', pageText: 'The page.', place: 'question', pageTitle: 'When do we move?' });
+    request.flush({ token: 't', setup: SETUP });
+    await flush();
+    const socket = FakeSocket.last;
+    socket.says({ setupComplete: {} });
+    const propose = (id: string, question: unknown, answer: string) =>
+      socket.says({ toolCall: { functionCalls: [{ id, name: 'propose_answer', args: { question, answer } }] } });
+    propose('a', 1, 'On Friday');
+    propose('b', 1, 'On Monday');
+    propose('c', 2, 'Yes');
+    expect(talk.proposals()).toMatchObject([{ question: { id: 'q|1' }, answer: 'On Monday' }]);
+    expect(socket.sent.slice(-3)).toMatchObject([
+      { toolResponse: { functionResponses: [{ id: 'a', response: { result: 'The page shows the proposal. Nothing is decided.' } }] } },
+      { toolResponse: { functionResponses: [{ id: 'b' }] } },
+      { toolResponse: { functionResponses: [{ id: 'c', response: { error: 'This call is not possible.' } }] } },
+    ]);
+    http.verify();
+  });
+
+  it('knows when the member thinks and speaks', async () => {
+    const socket = await live();
+    socket.says({ serverContent: { inputTranscription: { text: 'Is it ready?' } } });
+    expect(talk.thinking(), 'the person may still speak').toBe(false);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(talk.thinking()).toBe(true);
+    playing = true;
+    socket.says({ serverContent: { modelTurn: { parts: [{ inlineData: { data: 'AAA=' } }] } } });
+    expect([talk.thinking(), talk.speaking()]).toEqual([false, true]);
+    playing = false;
+    events.played();
+    expect(talk.speaking()).toBe(false);
+  });
+
+  it('tells a refused microphone from another failure, and a call from a lost microphone', async () => {
+    refuse = new Error('Not allowed.', { cause: new DOMException('No.', 'NotAllowedError') });
+    await talk.start(SUBJECT);
+    expect(talk.denied()).toBe(true);
+    refuse = 'No microphone was found.';
+    await talk.start(SUBJECT);
+    expect(talk.denied()).toBe(false);
+    refuse = null;
+    await live();
+    events.interrupted(true);
+    expect([talk.interrupted(), talk.phase()]).toEqual([true, 'live']);
+    events.lost();
+    expect(talk.problem()).toBe('The microphone was disconnected.');
+  });
+
+  it('holds the screen from the tap to every end', async () => {
+    const release = vi.fn(() => Promise.resolve());
+    const request = vi.fn(() => Promise.resolve(Object.assign(new EventTarget(), { release })));
+    Object.defineProperty(navigator, 'wakeLock', { configurable: true, value: { request } });
+    try {
+      void talk.start(SUBJECT);
+      expect(request, 'before the microphone and the token').toHaveBeenCalledExactlyOnceWith('screen');
+      http.expectNone(SESSION);
+      await flush();
+      http.expectOne(SESSION).flush({ error: 'No.' }, { status: 502, statusText: 'Bad gateway' });
+      await flush();
+      expect(release).toHaveBeenCalledTimes(1);
+      const socket = await live();
+      socket.onclose();
+      expect([request.mock.calls.length, release.mock.calls.length]).toEqual([2, 2]);
+      await live();
+      talk.reset();
+      expect(release).toHaveBeenCalledTimes(3);
+    } finally {
+      Reflect.deleteProperty(navigator, 'wakeLock');
+    }
   });
 });

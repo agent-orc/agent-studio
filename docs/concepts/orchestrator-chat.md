@@ -1476,7 +1476,8 @@ A lookup sends one self-contained question to one team member's chat model and
 returns a checked result. It runs beside the conversation: it reads and writes
 no transcript, so earlier turns load unchanged and the next chat turn does not
 know the lookup. The first consumer is the
-[voice conversation of the morning round](../operations/setup/voice-conversation.md) (AGT-5520).
+[voice conversation](../operations/setup/voice-conversation.md) of the morning round (AGT-5520) and of
+the phone view (AGT-5595).
 
 **Routes.** For `project:<PROJ>`, under
 `/api/runner/project:<PROJ>/orchestrator-chat`:

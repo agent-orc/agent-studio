@@ -12,6 +12,16 @@ export interface VoiceAudioLine {
   close(): void;
 }
 
+/** What happens to an open line without the person's doing. */
+export interface VoiceAudioEvents {
+  /** The microphone is gone for good. */
+  lost(): void;
+  /** The system takes the microphone away for a while, as a phone call does, or gives it back. */
+  interrupted(now: boolean): void;
+  /** Everything that was spoken has been played. */
+  played(): void;
+}
+
 function refusal(error: unknown): string {
   const name = error instanceof DOMException ? error.name : '';
   if (name === 'NotAllowedError' || name === 'SecurityError') return 'The microphone is not allowed. Allow it for this page in the browser, then talk again.';
@@ -23,7 +33,7 @@ function refusal(error: unknown): string {
 @Injectable()
 export class VoiceAudio {
   /** Call it from a click: browsers start a sound output only for a gesture. */
-  async open(speech: (base64: string) => void, lost: () => void): Promise<VoiceAudioLine> {
+  async open(speech: (base64: string) => void, events: VoiceAudioEvents): Promise<VoiceAudioLine> {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error('The microphone needs an HTTPS address.');
     const context = new AudioContext();
     let microphone: MediaStream | null = null;
@@ -33,7 +43,7 @@ export class VoiceAudio {
       });
       await context.audioWorklet.addModule('voice/microphone-worklet.js');
       await context.resume();
-      return this.line(context, microphone, speech, lost);
+      return this.line(context, microphone, speech, events);
     } catch (error) {
       microphone?.getTracks().forEach(track => track.stop());
       void context.close();
@@ -41,14 +51,17 @@ export class VoiceAudio {
     }
   }
 
-  private line(context: AudioContext, microphone: MediaStream, speech: (base64: string) => void, lost: () => void): VoiceAudioLine {
+  private line(context: AudioContext, microphone: MediaStream, speech: (base64: string) => void, events: VoiceAudioEvents): VoiceAudioLine {
     const encode = speechEncoder(context.sampleRate);
     const worklet = new AudioWorkletNode(context, 'microphone');
     worklet.port.onmessage = (event: MessageEvent<Float32Array>) => speech(encode(event.data));
     // The worklet writes no output; the connection only makes the browser run it.
     context.createMediaStreamSource(microphone).connect(worklet).connect(context.destination);
     const [track] = microphone.getAudioTracks();
-    track.onended = lost;
+    track.onended = () => events.lost();
+    // `enabled` below is the person's own mute and sends neither of the two.
+    track.onmute = () => events.interrupted(true);
+    track.onunmute = () => events.interrupted(false);
     const queue = new Set<AudioBufferSourceNode>();
     let end = 0;
     return {
@@ -62,7 +75,7 @@ export class VoiceAudio {
         const part = context.createBufferSource();
         part.buffer = buffer;
         part.connect(context.destination);
-        part.onended = () => queue.delete(part);
+        part.onended = () => { if (queue.delete(part) && !queue.size) events.played(); };
         end = Math.max(end, context.currentTime + 0.05);
         part.start(end);
         end += buffer.duration;
@@ -75,7 +88,7 @@ export class VoiceAudio {
       },
       playing: () => queue.size > 0,
       close: () => {
-        track.onended = null;
+        track.onended = track.onmute = track.onunmute = null;
         worklet.port.onmessage = null;
         track.stop();
         void context.close();
