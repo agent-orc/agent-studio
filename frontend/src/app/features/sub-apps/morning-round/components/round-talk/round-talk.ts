@@ -10,6 +10,7 @@ import { VOICE_KEY_NAME, voiceConversationUrl, type VoiceConversationState } fro
 import { copyTextToClipboard } from '../../../../../services/clipboard.util';
 import { copyFeedback, type CopyState } from '../../../../../services/copy-feedback.util';
 import type { RoundProject } from '../../models/round-project';
+import type { RoundPageText } from '../../models/round-page';
 import { pageText } from '../../models/round-page-text';
 import { seatLabel, type RoundMember, type RoundSeat } from '../../models/round-seat';
 import { VoiceAudio } from '../../services/voice-audio';
@@ -37,6 +38,8 @@ export class RoundTalkComponent {
   readonly seat = input.required<RoundSeat>();
   readonly member = input.required<RoundMember>();
   readonly project = input.required<RoundProject>();
+  /** The written report on the page; null while the page shows the latest team report instead. */
+  readonly text = input.required<RoundPageText | null>();
 
   private readonly transcript = viewChild<ElementRef<HTMLElement>>('transcript');
   /** The button that starts or ends, whichever the page has. */
@@ -92,7 +95,7 @@ export class RoundTalkComponent {
   protected start(): void {
     void this.talk.start({
       project: this.projectName(), memberId: this.member().id, pageTitle: `Morning round, ${seatLabel(this.seat())}`,
-      pageText: () => pageText(this.seat(), this.project(), new Date()),
+      pageText: () => pageText(this.seat(), this.project(), this.text(), new Date()),
     });
   }
 

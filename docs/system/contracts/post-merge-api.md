@@ -216,6 +216,27 @@ rule. The live state panel shows the first failed command, the run time and
 the commit. Servers before AGT-5562 omit the field, and the panel then shows
 only the label and the effect on releases.
 
+## Missed-fault reason
+
+An incident of the state read (`incidents[]`) that was classified as a
+regression has the optional object `missedFault` (AGT-5584). Older incidents
+and all other incidents leave it out.
+
+| Field | Meaning |
+|---|---|
+| `reason` | `not-selected-rule-test`, `not-selected`, `selected-and-green` or `unknown`. |
+| `test`, `runId` | The red test and the run that first showed it. |
+| `cardKey`, `attributedMerge` | The attribution that the reason was computed from, or `null`. |
+| `reviewId` | The review whose selection audit was compared, or `null`. |
+| `hoursToRed` | Hours between the integration and the end of that run, or `null`. |
+| `computedAtUtc` | When the reason was computed. |
+
+Studio computes the reason once. When a later receipt confirms another merge as
+the cause, the incident takes the new `attributedMerge` and card, the old reason
+goes to the incident log as a row of class `MissedFault`, and a new reason is
+stored. The [gates and review guide](../../areas/gates-and-review/guide.md#why-a-cards-tests-did-not-find-a-fault)
+explains the reasons.
+
 ## Bounded coding execution
 
 The checkout owner reports its run, step and elapsed age in the admission

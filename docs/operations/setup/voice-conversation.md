@@ -49,7 +49,7 @@ the new values over with its next deploy.
 | Data | Way |
 |---|---|
 | Speech of the Owner, typed messages | Browser to Google, during the conversation |
-| Text of the member's page: figure, entries, goals, latest report, project name, name and role of the member | Studio server to Google, as part of the instructions |
+| Text of the member: live figure with its entries, the written report of the round with its prepared questions or else the latest report, project name, name and role of the member | Studio server to Google, as part of the instructions |
 | Spoken form of a looked-up answer, one or two sentences | Browser to Google |
 | Notes the model wrote | They come from Google; Studio sends nothing back but "written" |
 

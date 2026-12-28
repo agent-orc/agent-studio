@@ -1,7 +1,7 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { improvementCardsFixture, lossListFixture } from '../../src/app/features/improvements/components/improvements-page/improvements-fixtures';
+import { improvementCardsFixture, lossListFixture, missedFaultsFixture } from '../../src/app/features/improvements/components/improvements-page/improvements-fixtures';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
 import { setTheme } from '../helpers/theme';
 
@@ -44,6 +44,7 @@ test.beforeEach(async ({ page }) => {
   }));
   await page.route(/\/api\/v1\/studio\/runner\/status(?:\?|$)/, route => json(route, { projects: {} }));
   await page.route(/\/api\/projects\/[^/]+\/improvements\/losses$/, route => json(route, lossListFixture()));
+  await page.route(/\/api\/projects\/[^/]+\/improvements\/missed-faults$/, route => json(route, missedFaultsFixture()));
   await page.route(/\/api\/projects\/[^/]+\/improvements$/, route => json(route, improvementCardsFixture()));
 });
 
@@ -64,6 +65,14 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await lane.getByRole('button').click();
     await expect(lane.getByRole('link', { name: 'AGT-5410' })).toHaveAttribute('href', '#/tasks/AGT-5410');
 
+    const missed = view.locator('[data-reason="not-selected-rule-test"]');
+    await missed.getByRole('button').click();
+    await expect(missed.getByRole('link', { name: 'AGT-5402' })).toHaveAttribute('href', '#/tasks/AGT-5402');
+    await expect(missed.getByRole('link', { name: 'Open the run' }).first()).toHaveAttribute('href', /view=operations&run=pm-window-20261224-1$/);
+
+    const links = await Promise.all((await missed.locator('.fault').first().getByRole('link').all()).map(link => link.boundingBox()));
+    expect(new Set(links.map(box => Math.round(box!.y + box!.height / 2))).size).toBe(1);
+
     if (viewport.width < 700) {
       for (const target of await view.locator('button, a, select').all()) {
         const box = (await target.boundingBox())!;
@@ -82,13 +91,16 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       const file = path.join(RESULTS_DIR, `${name}.png`);
       await page.screenshot({ path: file, animations: 'disabled' });
       await testInfo.attach(name, { path: file, contentType: 'image/png' });
+      await page.getByTestId('improvements-missed').evaluate(section => section.scrollIntoView({ block: 'end' }));
+      await page.screenshot({ path: file.replace('--mocked', '--missed-faults--mocked'), animations: 'disabled' });
+      await view.evaluate(element => element.scrollIntoView({ block: 'start' }));
       if (viewport.width < 700) {
         await page.getByTestId('improvements-closed').evaluate(section => section.scrollIntoView({ block: 'end' }));
         await page.screenshot({ path: file.replace('--mocked', '--cards--mocked'), animations: 'disabled' });
         await view.evaluate(element => element.scrollIntoView({ block: 'start' }));
       }
     }
-    expect(reads).toHaveLength(2);
+    expect(reads).toHaveLength(3);
     expect(problems).toEqual([]);
   });
 }

@@ -44,7 +44,7 @@
                 @for (state of lane.states; track state[0]) {
                   <h3 class="goals__state-heading">{{ goalStateLabel(state[0]) }} <span class="goals__count">{{ state[1].length }}</span></h3>
                   @for (goal of state[1]; track goal.key) {
-                    <app-goal-card [goal]="goal" [showOpenGoal]="true" (openGoal)="openGoal($event)" (openDocument)="openDocument($event)" (showInGraph)="showInGraph($event)">
+                    <app-goal-card [goal]="goal" [projectId]="projectId()" (chosen)="replaceGoal($event)" [showOpenGoal]="true" (openGoal)="openGoal($event)" (openDocument)="openDocument($event)" (showInGraph)="showInGraph($event)">
                       @if (links().get(goal.key); as related) {
                         <div goalRelations class="goals__meta goals__board-links">
                           {{ related.decisions.length }}@if (related.partial) {+} {{ related.decisions.length === 1 ? 'decision' : 'decisions' }}
@@ -71,7 +71,7 @@
                   <thead>
                     <tr>
                       <th scope="col">Goal</th>
-                      <th scope="col">Team owner</th>
+                      <th scope="col">Responsible</th>
                       <th scope="col" class="goals__number">Decisions</th>
                       <th scope="col" class="goals__number">Cards</th>
                       <th scope="col">Measured trend</th>
@@ -91,13 +91,15 @@
                           <a class="goals__page-link" [href]="goalPageHref(goal.key)" (click)="openGoalPage($event, goal.key)"
                             [attr.data-testid]="'goal-page-link-' + goal.key" [attr.aria-label]="'Open page of ' + goal.key">Open page</a>
                         </th>
-                        <td>{{ goal.ownerName || teamMemberLabel(goal.owner) }}</td>
-                        <td class="goals__number"><ng-container *ngTemplateOutlet="count; context: { $implicit: related?.decisions?.length, partial: related?.partial }" /></td>
-                        <td class="goals__number"><ng-container *ngTemplateOutlet="count; context: { $implicit: related?.cards?.length, partial: related?.partial }" /></td>
-                        <td class="goals__meta">
+                        <td class="goals__responsible" data-label="Responsible">
+                          <app-goal-responsible [responsible]="goal.responsible" [projectId]="projectId()" [goalKey]="goal.key" [goal]="goal" (chosen)="replaceGoal($event)" />
+                        </td>
+                        <td class="goals__number" data-label="Decisions"><ng-container *ngTemplateOutlet="count; context: { $implicit: related?.decisions?.length, partial: related?.partial }" /></td>
+                        <td class="goals__number" data-label="Cards"><ng-container *ngTemplateOutlet="count; context: { $implicit: related?.cards?.length, partial: related?.partial }" /></td>
+                        <td class="goals__meta" data-label="Measured trend">
                           @if (goal.lastReport; as report) { {{ goalStateLabel(report.trend) }} } @else { No report }
                         </td>
-                        <td>
+                        <td data-label="Status">
                           @if (goal.state === 'active' && goal.health; as health) {
                             <sui-status-indicator [tone]="healthTone(health)" [label]="healthLabel(health)" [compact]="true" />
                           } @else {

@@ -1,6 +1,6 @@
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import type { IconName } from '../../../../models/icon-name';
-import type { ImprovementCard, ImprovementOutcome } from '../../models/improvements.model';
+import type { ImprovementCard, ImprovementOutcome, MissedFault, MissedFaultReasonKey } from '../../models/improvements.model';
 
 /** A check compares with the list of the deploy day plus eight. */
 const DAYS_TO_RESULT = 8;
@@ -50,6 +50,22 @@ export function resultText({ beforeMinutesPerCard: before, afterMinutesPerCard: 
 export function waitText(card: ImprovementCard): string {
   return card.state === 'measuring' && card.liveSince
     ? `Result on ${dayLabel(card.liveSince, DAYS_TO_RESULT)}` : 'Waits for its deploy';
+}
+
+const REASONS: Readonly<Record<MissedFaultReasonKey, string>> = {
+  'not-selected-rule-test': 'A rule test was not selected',
+  'not-selected': 'The test was not selected',
+  'selected-and-green': 'The test was selected and green',
+  unknown: 'The reason is unknown',
+};
+
+export function reasonLabel(reason: MissedFaultReasonKey): string {
+  return REASONS[reason] ?? reason;
+}
+
+/** "Red on 24 Dec, 3.5 h after the integration". */
+export function redText({ redAtUtc, hoursToRed }: MissedFault): string {
+  return `Red on ${dayLabel(redAtUtc)}` + (hoursToRed === null ? '' : `, ${figure(hoursToRed)} h after the integration`);
 }
 
 const OUTCOMES: Readonly<Record<ImprovementOutcome, { readonly label: string; readonly tone: StatusTone }>> = {

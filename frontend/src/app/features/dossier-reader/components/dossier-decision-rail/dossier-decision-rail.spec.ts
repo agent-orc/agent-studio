@@ -80,6 +80,21 @@ describe('DossierDecisionRailComponent', () => {
     expect(text(row.querySelector('[data-testid="dossier-rail-provenance"]'))).toBe('Own choice · confirmed was A. Receipt');
   });
 
+  it('names the cards an option starts before the person confirms it', async () => {
+    const [entry, second] = DOCUMENT.workbench.decisionEntries!;
+    const { host } = await mount(decisionStates({ ...DOCUMENT, workbench: { ...DOCUMENT.workbench, decisionEntries: [
+      { ...entry, optionCards: { 'window-30': [{ key: 'AGT-12', title: 'Keep 30 days', lane: '0-backlog' }, { key: 'AGT-99' }] } },
+      { ...second, optionCards: { B: [{ key: 'AGT-13', title: 'Skip the receipt', lane: '3-progress' }] } },
+    ] } } as WorkbenchDocument));
+    const starts = [...host.querySelectorAll('[data-testid="dossier-rail-starts"]')];
+
+    expect(starts.map(text)).toEqual([
+      'Starts: AGT-12 Keep 30 days · Backlog AGT-99 No such card', 'Starts: AGT-13 Skip the receipt · In Progress']);
+    const option = host.querySelector('[data-testid="dossier-rail-option"][data-option-id="window-30"] input')!;
+    expect(option.getAttribute('aria-describedby')).toBe(starts[0].id);
+    expect(host.querySelector('[data-option-id="window-7"] input')!.hasAttribute('aria-describedby')).toBe(false);
+  });
+
   it('offers Confirm remaining for every unconfirmed question and takes nothing while locked', async () => {
     const open = decisionStates({ ...DOCUMENT, workbench: { ...DOCUMENT.workbench, recordedResponses: [] } } as WorkbenchDocument);
     const { host, events } = await mount(open);

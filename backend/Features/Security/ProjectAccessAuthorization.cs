@@ -144,9 +144,12 @@ public static class ProjectAccessAuthorization
     /// and the local profile without a principal is the local operator.
     /// </summary>
     public static bool HasOperatorAuthority(HttpContext context)
-        => context.Items[AccessSecurityMiddleware.RequestAccessItem] is RequestAccess access
+        => HasOperatorAuthority((AccessViewer)context);
+
+    private static bool HasOperatorAuthority(AccessViewer viewer)
+        => viewer.Access is { } access
             ? access.HasOperatorAuthority
-            : context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is not HumanPrincipal human
+            : viewer.Human is not { } human
               || human.User.Role is StudioRoles.Owner or StudioRoles.Operator;
 
     /// <summary>
@@ -159,9 +162,12 @@ public static class ProjectAccessAuthorization
     /// profile) the operator authority fallback decides.
     /// </summary>
     public static bool HoldsCardOverride(HttpContext context, string? project)
-        => context.Items[AccessSecurityMiddleware.RequestAccessItem] is RequestAccess access
+        => HoldsCardOverride((AccessViewer)context, project);
+
+    internal static bool HoldsCardOverride(AccessViewer viewer, string? project)
+        => viewer.Access is { } access
             ? access.HoldsInProject(IamPermissions.ProjectCardsOverride, project)
-            : HasOperatorAuthority(context);
+            : HasOperatorAuthority(viewer);
 
     /// <summary>
     /// The role a decision card's <c>role:</c> or <c>owner</c> decider is

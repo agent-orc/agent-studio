@@ -24,6 +24,15 @@ public static class DeployEndpoints
         project.MapGet("/quick-changes", (string projectName, QuickChangeService quick) =>
             quick.Records(projectName) is { } value ? Results.Ok(value) : UnknownProject(projectName));
 
+        // AGT-5566: the quick change of one card, 204 while there is none, and the pictures of its short check.
+        project.MapGet("/quick-changes/{cardKey}", (string projectName, string cardKey, QuickChangeService quick) =>
+            quick.Record(projectName, cardKey) is { } value ? Results.Ok(value) : Results.NoContent());
+        project.MapGet("/quick-changes/{cardKey}/pictures/{name}", (string projectName, string cardKey, string name,
+            QuickChangeService quick, QuickCheckOutputStore outputs) =>
+            quick.Record(projectName, cardKey)?.Check is { RunId: { } runId } check
+                && check.Pictures.Any(picture => picture.Name == name) && outputs.Open(runId, name) is { } path
+                ? Results.File(path, "image/png") : Results.NotFound());
+
         project.MapGet("/environments", (string projectName, DeployService deploy) =>
             deploy.Environments(projectName) is { } value ? Results.Ok(value) : UnknownProject(projectName));
 

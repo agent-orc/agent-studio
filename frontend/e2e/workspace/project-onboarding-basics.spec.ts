@@ -165,6 +165,7 @@ async function mockBootApis(page: Page, currentProject: () => ProjectFixture): P
   });
   await page.route('**/api/projects/*/green-deploy-release', route => fulfillJson(route, { enabled: false, canEdit: true }));
   await page.route('**/api/projects/*/voice-conversation', route => fulfillJson(route, { enabled: false, keyStored: false, canEdit: true }));
+  await page.route('**/api/projects/*/morning-round/speech/setting', route => fulfillJson(route, { enabled: false, canEdit: false }));
   await page.route('**/api/projects/*/workload-identity/targets', route => fulfillJson(route, []));
   await page.route('**/api/projects/*/cli-modes', (route) => fulfillJson(route, {
     resolved: {}, overrides: {}, available: ['yolo', 'workspace-write'],

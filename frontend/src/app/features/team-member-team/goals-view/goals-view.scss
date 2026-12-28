@@ -71,9 +71,12 @@ thead th {
 }
 
 tbody tr:last-child > * { border-block-end: 0; }
+// An open member choice makes its row tall; the other cells stay on the first line.
+tbody th, tbody td { vertical-align: baseline; }
 .goals__row--selected { background: var(--studio-bg-selected); }
 .goals__number { text-align: end; font-variant-numeric: tabular-nums; }
 .goals__meta { color: var(--studio-text-muted); }
+.goals__responsible { min-width: 11rem; }
 .goals__key { font-family: var(--font-mono); }
 
 .goals__select {
@@ -132,4 +135,31 @@ tbody tr:last-child > * { border-block-end: 0; }
 
 @media (max-width: 1120px) {
   .goals__lineage { grid-template-columns: minmax(0, 1fr); }
+}
+
+// On a phone every goal is a block with labelled lines, so no column hides behind a sideways scroll.
+@media (width < 720px) {
+  thead { display: none; }
+
+  tr {
+    display: grid;
+    gap: var(--studio-spacing-2);
+    padding: var(--studio-spacing-3) var(--studio-spacing-2);
+    border-block-end: 1px solid var(--studio-border);
+  }
+
+  tbody tr:last-child { border-block-end: 0; }
+  th, td { padding: 0; border: 0; }
+
+  td {
+    display: grid;
+    grid-template-columns: 7.5rem minmax(0, 1fr);
+    align-items: start;
+    gap: var(--studio-spacing-2);
+    padding-inline: var(--studio-spacing-1);
+    text-align: start;
+  }
+
+  .goals__number { text-align: start; }
+  td::before { content: attr(data-label); color: var(--studio-text-muted); }
 }

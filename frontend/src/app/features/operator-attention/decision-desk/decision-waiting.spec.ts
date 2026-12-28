@@ -35,6 +35,27 @@ describe('decision waiting groups', () => {
     expect(escalated.groups[1].rows[0]).toMatchObject({ project: 'beta', action: 'requeue' });
   });
 
+  it('lists the finished cards of the Owner once, in their own group, longest waiting first (AGT-5490)', () => {
+    const waiting = (key: string, observedAt: string, patch: object = {}) => ({
+      id: `human-review.ready|alpha|${key}`, cardKey: key, project: 'alpha', cards: [key], title: key, type: 'human-review.ready',
+      observedAt, reason: 'Needs review.', suggestedOperations: [], ...patch,
+    });
+    const ownerAcceptance = { codes: ['evidence-missing'], sentence: 'There is no proof.', selectable: true };
+    const queue = decisionQueue([
+      waiting('AGT-1', '2026-12-10T09:00:00Z'), // fixed-date: test fixture
+      waiting('AGT-2', '2026-12-12T09:00:00Z', { ownerAcceptance }), // fixed-date: test fixture
+      waiting('AGT-3', '2026-12-11T09:00:00Z', { ownerAcceptance: { ...ownerAcceptance, selectable: false } }), // fixed-date: test fixture
+      waiting('AGT-4', '2026-12-09T09:00:00Z', { conceptReview: true }), // fixed-date: test fixture
+    ]);
+    const review = decisionWaitingGroups(queue, lanes()).find(panel => panel.key === 'human-review')!;
+    expect(review.count).toBe(4);
+    expect(review.groups.map(group => [group.title, group.owner ?? false, group.rows.map(row => row.key)])).toEqual([
+      ['Finished, only you can accept', true, ['AGT-3', 'AGT-2']],
+      ['Other deliveries', false, ['AGT-1']],
+      ['Concept review', false, ['AGT-4']],
+    ]);
+  });
+
   it('uses the specific review retry for watchdog parks and keeps unknown recovery unavailable', () => {
     const [escalated] = decisionWaitingGroups([], lanes(
       park('alpha', 'AGT-1', 'environmental', 'auto-review-stranded'),

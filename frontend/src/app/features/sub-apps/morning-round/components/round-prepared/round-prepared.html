@@ -1,0 +1,18 @@
+<section class="prepared" aria-labelledby="round-prepared-title" data-testid="morning-round-prepared">
+  <h2 id="round-prepared-title">Questions to {{ name() }}</h2>
+  <ul>
+    @for (row of text().questions; track $index) {
+      <li>
+        <button type="button" class="prepared__question" data-testid="morning-round-prepared-question" [attr.aria-expanded]="open().has($index)" (click)="toggle($index)">
+          <app-disclosure-marker [open]="open().has($index)" />{{ row.question }}
+        </button>
+        @if (open().has($index)) {
+          <div class="prepared__answer" data-testid="morning-round-prepared-answer">
+            <p>{{ row.answer }}</p>
+            <app-round-text-marks [mark]="row.mark" [sources]="row.sources" [context]="context()" />
+          </div>
+        }
+      </li>
+    }
+  </ul>
+</section>

@@ -1,12 +1,16 @@
 import { PICTURE_COLOURS } from './drawing/colours';
 import { shapeToSvg } from './drawing/shapes';
 import type { MemberPicture, MemberPictureRecipe } from './models/member-picture.model';
+import { ANIMALS } from './sets/animals';
+import { BIRDS } from './sets/birds';
 import { FLOWERS } from './sets/flowers';
 import { PATTERNS } from './sets/patterns';
 import { TOYS } from './sets/toys';
 
 const SETS: readonly { readonly name: string; readonly pictures: readonly MemberPicture[] }[] = [
   { name: 'flowers', pictures: FLOWERS },
+  { name: 'birds', pictures: BIRDS },
+  { name: 'animals', pictures: ANIMALS },
   { name: 'toys', pictures: TOYS },
   { name: 'patterns', pictures: PATTERNS },
 ];

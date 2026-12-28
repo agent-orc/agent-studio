@@ -3,12 +3,13 @@
     <button type="button" class="studio-button studio-button--secondary pause__toggle" [attr.aria-expanded]="open()"
       aria-controls="goal-pause-form" [attr.data-testid]="'goal-page-' + action + '-toggle'" (click)="toggle()">
       <app-disclosure-marker [open]="open()" />
-      {{ action === 'pause' ? 'Pause goal' : 'Resume goal' }}
+      {{ label() }}
     </button>
     @if (open()) {
-      <form id="goal-pause-form" class="pause__form" (submit)="submit($event)" [attr.aria-label]="action === 'pause' ? 'Pause goal' : 'Resume goal'">
+      <form id="goal-pause-form" class="pause__form" (submit)="submit($event)" [attr.aria-label]="label()">
         <p class="pause__hint">
-          @if (action === 'pause') { A paused goal holds its Ready cards from pickup until it is resumed. }
+          @if (action === 'start') { Starting makes the goal active: its team works on it from now on. }
+          @else if (action === 'pause') { A paused goal holds its Ready cards from pickup until it is resumed. }
           @else { Resuming lets the goal's Ready cards be picked up again. }
         </p>
         <label class="pause__field">Reason
@@ -22,12 +23,15 @@
         @if (error()) { <p class="pause__error" role="alert" data-testid="goal-page-move-error">{{ error() }}</p> }
         <div class="pause__actions">
           <button type="submit" class="studio-button studio-button--primary" [appPendingButton]="saving()"
-            [pendingLabel]="action === 'pause' ? 'Pausing…' : 'Resuming…'" data-testid="goal-page-move-submit">
-            {{ action === 'pause' ? 'Pause goal' : 'Resume goal' }}
+            [pendingLabel]="pendingLabel()" data-testid="goal-page-move-submit">
+            {{ label() }}
           </button>
           <button type="button" class="studio-button studio-button--ghost" [disabled]="saving()" (click)="toggle()">Cancel</button>
         </div>
       </form>
+      @if (memberMissing()) {
+        <app-goal-choose class="pause__choose" [projectId]="projectId()" [goalKey]="goal().key" [goal]="goal()" (chosen)="onChosen($event)" />
+      }
     }
   </div>
 }

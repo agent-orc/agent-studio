@@ -7,7 +7,7 @@ import type { RoundMember } from '../../models/round-seat';
 import { RoundTalkComponent } from './round-talk';
 
 const PROJECT = { id: 'P-1', name: 'Website', shortCode: 'WEB', workspaceId: 'ws', workspaceName: 'W', segment: 'website' };
-const member = (id: string, name: string): RoundMember => ({ id, name, report: { state: 'loading' }, goals: { state: 'loading' } });
+const member = (id: string, name: string): RoundMember => ({ id, name, report: { state: 'loading' } });
 
 describe('RoundTalkComponent', () => {
   async function setup(answer: object | null) {
@@ -17,6 +17,7 @@ describe('RoundTalkComponent', () => {
       fixture.componentRef.setInput('seat', { role: ROUND_ROLES[3], figure: { state: 'loading' }, member: { state: 'ready', value: person } });
       fixture.componentRef.setInput('member', person);
       fixture.componentRef.setInput('project', PROJECT);
+      fixture.componentRef.setInput('text', null);
     };
     show(member('TMI-4', 'Jordan'));
     fixture.detectChanges();
