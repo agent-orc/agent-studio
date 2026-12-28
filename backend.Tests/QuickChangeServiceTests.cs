@@ -4,6 +4,7 @@ using System.Text.Json;
 using AgentStudio.Clients;
 using AgentStudio.Deploy;
 using AgentStudio.Git;
+using AgentStudio.Integration;
 using AgentStudio.Projects;
 using AgentStudio.Review;
 using AgentStudio.Tasks;
@@ -271,6 +272,8 @@ public sealed partial class QuickChangeServiceTests : IDisposable
                 TestHostFactory.RemoveBackgroundHostedServices(services);
                 services.RemoveAll<TimeProvider>();
                 services.AddSingleton<TimeProvider>(_clock);
+                services.RemoveAll<PostMergeRunStore>();
+                services.AddSingleton(new PostMergeRunStore(Path.Combine(_root, "post-merge")));
                 if (!changeLiveVersion) return;
                 services.RemoveAll<QuickChangeLiveVersion>();
                 services.AddSingleton<QuickChangeLiveVersion>(provider => new DeployAfterFirstRead(provider, this));

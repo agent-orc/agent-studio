@@ -11,18 +11,24 @@ export class TeamMemberControlsComponent {
   readonly person = input.required<TeamMemberEntry>();
   readonly workspaceId = input.required<string>();
   readonly busy = input(false);
+  /** Why the last of these actions failed; empty without a failure. */
+  readonly error = input('');
   /** The Owner's identity check, shown before a reactivation. */
   readonly verification = input.required<TemplateRef<unknown>>();
   readonly asked = output<void>();
   readonly changed = output<'resume' | 'activate' | 'pause' | 'deactivate'>();
   readonly retired = output<void>();
+  readonly runRequested = output<void>();
   readonly runFailed = output<unknown>();
 
-  /** The Steering role only runs on cases; a retired member is read-only. */
+  /** A deactivated member has nothing to run, pause or deactivate. */
+  readonly inactive = computed(() => this.person().activation?.state === 'inactive');
+
+  /** The Steering role only runs on cases; a retired member is read-only and a deactivated one is off. */
   readonly canRunNow = computed(() => (this.person().id !== 'steering' || this.person().source !== 'catalogue')
-    && this.person().activation?.state !== 'retired');
+    && this.person().activation?.state !== 'retired' && !this.inactive());
   readonly reactivatable = computed(() => {
     const member = this.person().activation;
-    return member?.state === 'inactive' && member.place?.kind === 'project' && member.roleId !== 'steering';
+    return this.inactive() && member?.place?.kind === 'project' && member.roleId !== 'steering';
   });
 }
