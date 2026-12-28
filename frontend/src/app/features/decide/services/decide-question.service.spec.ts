@@ -96,16 +96,25 @@ describe('DecideQuestionService', () => {
   it('keeps the other recorded answers of a document', async () => {
     const other = { decisionId: 'host', kind: 'single' as const, selectedOptionIds: ['one'], comment: null };
     const sending = service.send(question('dossier', { subjectKey: 'plan', decisionId: 'restore', decisionKind: 'single',
-      dossierFingerprint: 'f1', dossierResponses: [other] }), { optionIds: ['cold'], instruction: '' });
+      dossierFingerprint: 'f1', dossierResponses: [other] }), { optionIds: ['cold'], instruction: '', comment: ' One hour is enough. ' });
     const url = '/api/projects/PROJ-1/workbenches/plan/decisions/';
     const prepare = await next(url + 'prepare');
-    const { responses } = prepare.request.body as { responses: { decisionId: string }[] };
-    expect(responses.map(response => response.decisionId)).toEqual(['host', 'restore']);
+    const { responses } = prepare.request.body as { responses: { decisionId: string; comment: string | null }[] };
+    expect(responses.map(response => [response.decisionId, response.comment])).toEqual([['host', null], ['restore', 'One hour is enough.']]);
     prepare.flush({ success: true, revision: 'v2', fingerprint: 'f2', responses: [] });
     const confirm = await next(url + 'confirm');
     expect(confirm.request.body).toMatchObject({ expectedFingerprint: 'f2', confirmed: true, outcome: 'record-only' });
     confirm.flush({ success: true, decisionStage: 'succeeded', responses });
     expect(await sending).toEqual({ kind: 'sent' });
+  });
+
+  it('records no invented comment in a document', async () => {
+    const sending = service.send(question('dossier', { subjectKey: 'plan', decisionId: 'restore', decisionKind: 'single',
+      dossierFingerprint: 'f1', dossierResponses: [] }), { optionIds: ['cold'], instruction: '' });
+    const prepare = await next('/api/projects/PROJ-1/workbenches/plan/decisions/prepare');
+    expect(prepare.request.body).toMatchObject({ responses: [{ decisionId: 'restore', comment: null }] });
+    prepare.flush({ success: false, error: 'stop' });
+    expect((await sending).kind).toBe('failed');
   });
 
   it('reads an item that does not wait any more as no question', async () => {

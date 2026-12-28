@@ -964,7 +964,9 @@ and rationale to `POST /api/tasks/{jobId}/decision`. That endpoint also accepts
 older clients that omit the header. A mismatched revision is refused before
 the choice is recorded. Dossier choices use the existing `record-only`
 prepare/confirm flow with the Dossier revision or fingerprint, preserving
-other responses in the document.
+other responses in the document. The comment of a recorded response can be
+extended and not changed; a request that changes the earlier text is refused
+with `400` and the code `validation`.
 
 ### Protected steps in the Decision Desk
 

@@ -4,6 +4,7 @@ import {
 } from '@angular/core';
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import { RovingFocusDirective } from '@studio/ui/directives/roving-focus.directive';
+import { CommentFieldComponent } from '../../../../../components/comment-field/comment-field';
 import { OwnerStepUpComponent } from '../../../../../components/owner-step-up/owner-step-up';
 import { connectionLost } from '../../../../../services/server-connection.service';
 import { PublicDemoModeService } from '../../../../../services/public-demo-mode.service';
@@ -13,7 +14,7 @@ import { MobileSheetComponent } from '../../../../../components/mobile-sheet/mob
 import { MobileStateComponent } from '../../../kit/mobile-state/mobile-state';
 import { MobileUndoComponent } from '../../../kit/mobile-undo/mobile-undo';
 import {
-  DecideListService, DecideQuestionService, heldText, proofText, sentenceStart, waitingText, type DecideOption, type DecideQuestion, type DecideReply,
+  DecideListService, DecideQuestionService, commentLimit, heldText, proofText, sentenceStart, waitingText, type DecideOption, type DecideQuestion, type DecideReply,
 } from '../../../../decide';
 import { OFFLINE_REASON } from '../../../models/state-line';
 import { ANSWER_CHANGED, ANSWER_NEEDS_FACTOR, DecideOutboxService, type UnsentAnswer } from '../../../services/decide-outbox.service';
@@ -52,7 +53,7 @@ function historySettled(): Promise<void> {
 @Component({
   selector: 'app-mobile-decide-question',
   imports: [
-    DecideDeliveryComponent, MobileNotSentComponent, MobileSheetComponent, MobileStateComponent, MobileUndoComponent, OwnerStepUpComponent, PendingButtonDirective,
+    CommentFieldComponent, DecideDeliveryComponent, MobileNotSentComponent, MobileSheetComponent, MobileStateComponent, MobileUndoComponent, OwnerStepUpComponent, PendingButtonDirective,
     RovingFocusDirective,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -83,6 +84,7 @@ export class DecideQuestionComponent {
   protected readonly question = signal<DecideQuestion | null>(null);
   protected readonly selected = signal<readonly string[]>([]);
   protected readonly instruction = signal('');
+  protected readonly comment = signal('');
   protected readonly notice = signal<string | null>(null);
   protected readonly undo = signal<{ message: string; send: () => void } | null>(null);
   protected readonly busy = signal(false);
@@ -107,6 +109,8 @@ export class DecideQuestionComponent {
       .filter(Boolean).join(' · '));
   });
   protected readonly blocked = computed(() => this.readOnly() ? 'This is the public demo. You cannot answer here.' : this.question()?.blocked ?? null);
+  /** How long the comment may be; null when this answer takes none. */
+  protected readonly commentLimit = computed(() => { const question = this.question(); return question && !this.blocked() ? commentLimit(question) : null; });
   private readonly choices = computed(() => (this.question()?.options ?? []).filter(option => this.selected().includes(option.id)));
   protected readonly asksInstruction = computed(() => {
     const question = this.question();
@@ -158,7 +162,10 @@ export class DecideQuestionComponent {
     const question = this.question();
     if (!question || !this.canAnswer()) return;
     const answer: Answer = {
-      question, reply: { optionIds: [...this.selected()], instruction: this.asksInstruction() ? this.instruction().trim() : '' },
+      question, reply: {
+        optionIds: [...this.selected()], instruction: this.asksInstruction() ? this.instruction().trim() : '',
+        ...(this.commentLimit() && this.comment().trim() ? { comment: this.comment().trim() } : {}),
+      },
     };
     const label = this.choices().length > 1 ? `${this.choices().length} answers` : this.choices()[0]?.label ?? 'Your instruction';
     this.notice.set(null);
@@ -200,6 +207,7 @@ export class DecideQuestionComponent {
     this.proofOpen.set(false);
     this.notice.set(null);
     this.instruction.set('');
+    this.comment.set('');
     this.state.set('loading');
     try {
       const id = this.occurrenceId();

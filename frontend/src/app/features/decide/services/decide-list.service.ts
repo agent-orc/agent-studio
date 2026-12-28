@@ -66,6 +66,11 @@ export class DecideListService {
     return this.items().filter(item => item.group === group);
   }
 
+  /** The questions of one document that wait for the person. */
+  ofDocument(project: string, documentId: string): readonly DecideItem[] {
+    return this.items().filter(item => item.subjectKind === 'dossier' && item.project === project && item.subjectKey === documentId);
+  }
+
   find(occurrenceId: string): DecideItem | null {
     return this.answer()?.items.find(item => item.occurrenceId === occurrenceId) ?? null;
   }
@@ -82,6 +87,11 @@ export class DecideListService {
     const items = this.of(group);
     this.walk.set(items.map(item => item.occurrenceId));
     return items;
+  }
+
+  /** Walk through the questions of one document only (AGT-5555). */
+  startDocumentWalk(project: string, documentId: string): void {
+    this.walk.set(this.ofDocument(project, documentId).map(item => item.occurrenceId));
   }
 
   /** The next item of the walk that still waits, or null at its end. */

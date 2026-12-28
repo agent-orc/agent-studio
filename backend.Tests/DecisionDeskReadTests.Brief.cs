@@ -220,6 +220,32 @@ public sealed partial class DecisionDeskReadTests
         TaskJsonFile.UpdateFieldOrThrow(card, "enteredLaneAt", entered);
     }
 
+    [Fact]
+    public async Task Brief_list_leaves_out_a_dossier_question_whose_answer_is_recorded()
+    {
+        using var factory = Build();
+        WriteDossier(factory);
+        using var http = LocalClient(factory);
+        Assert.Contains((await Body(await http.GetAsync(BriefRoute)))["items"]!.AsArray(),
+            item => Value(item!, "subjectKind") == "dossier");
+
+        var document = factory.Services.GetRequiredService<ProjectDocsService>().ReadDecisionWorkbench(
+            factory.Services.GetRequiredService<ProjectRegistry>().FindByIdOrDisplayName(Project)!, "restore-plan")!;
+        http.DefaultRequestHeaders.Add("X-Client-Id", "local-default");
+        using var saved = await http.PostAsJsonAsync($"/api/projects/{Project}/workbenches/restore-plan/decisions/confirm",
+            new ConfirmWorkbenchDecisionRequest
+            {
+                OperationId = "answer-restore", Outcome = "record-only", Actor = "Owner", Confirmed = true,
+                ExpectedFingerprint = document.Fingerprint,
+                Responses = [new() { DecisionId = "restore", Kind = "single", SelectedOptionIds = ["warm"], Comment = "Faster." }],
+            });
+        Assert.True(saved.IsSuccessStatusCode, await saved.Content.ReadAsStringAsync());
+        Assert.NotNull(factory.Services.GetRequiredService<ProjectDocsService>().ListWikiWorkbenchPreviews(Project, "restore-plan"));
+
+        Assert.DoesNotContain((await Body(await http.GetAsync(BriefRoute)))["items"]!.AsArray(),
+            item => Value(item!, "subjectKind") == "dossier");
+    }
+
     private void WriteDossier(WebApplicationFactory<Program> factory)
     {
         var dossier = Path.Combine(Repository, "docs", "restore-plan");

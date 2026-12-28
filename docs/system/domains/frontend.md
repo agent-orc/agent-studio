@@ -31,7 +31,8 @@ above the reading and operations columns and holds the shared Report and
 Decisions workspace from `features/dossier-reader`: the delivered report in a
 sandboxed reader beside a hideable decision rail (reading mode), one decision
 state per Dossier shared by the report's inline controls, the rail and
-Documents (`DossierDecisionStateStore`; recommended is not confirmed), section
+Documents (`DossierDecisionStateStore`; recommended is not confirmed) and used
+by the goal page through `dossierDecisionSession` (AGT-5555), section
 comments for one follow-up round, and the approval that creates the
 implementation cards. Decisions lists such a card in the Concept review group under Human review. The rules and routes are in
 [tasks.md](tasks.md); `e2e/task-detail/concept-review-on-card.spec.ts` covers
@@ -414,14 +415,18 @@ lives in `features/mobile/`:
   desktop's calls: `decideCard`, `WorkbenchDecisionStore`,
   `DecisionActionService`, the operator approval and decision record routes,
   and `continueJob` for a stuck card. A repeat after a lost connection reuses
-  the idempotency key.
+  the idempotency key. A question of a document or a card takes a comment in
+  `app-comment-field` (`components/comment-field/`, four rows that grow to
+  twelve), which the decision rail uses, too.
 - The Team page (AGT-5397) lives in `pages/team/`: `team.ts` chooses between the
   list, `#/m/team/goal/<project>/<key>` and `#/m/team/member/<instance>`.
   `TeamBriefService` reads `GET /api/workspaces/{id}/team-members/brief` and its
   two details for the workspace selected on this device, else the first one with
   members, and sends `POST .../renew-grants` after `app-owner-step-up`. The words
   for every state are in `models/team-brief.ts`, and those of the renewal follow
-  `team.permissionDuration`. "Write to" hands `@handle` to
+  `team.permissionDuration`. A goal names the decisions of its document that wait
+  for the person; `DecideListService.startDocumentWalk()` opens Decide with these
+  only (AGT-5555). "Write to" hands `@handle` to
   `ChatComposerHandoffService.address()` and opens the member's project in the
   full Studio; `OrchestratorPanelStateService.closeOnNavigation()` keeps the chat
   dock open until its composer took the text.

@@ -116,6 +116,7 @@ public sealed class WorkbenchDecisionService
     private readonly WorkbenchChangeNotifier? _notifier;
     private readonly IWorkbenchSpawnedCardCleanup? _spawnedCards;
     private readonly StudioDecisionStore? _decisions;
+    private readonly TimeProvider _time;
 
     public WorkbenchDecisionService(
         WorkbenchCatalogueService catalogue,
@@ -123,11 +124,13 @@ public sealed class WorkbenchDecisionService
         IAtomicJsonFileWriter? fileWriter = null,
         WorkbenchChangeNotifier? notifier = null,
         ManagedRepositoryMutationService? repositoryMutations = null,
-        IWorkbenchSpawnedCardCleanup? spawnedCards = null, StudioDecisionStore? decisions = null)
+        IWorkbenchSpawnedCardCleanup? spawnedCards = null, StudioDecisionStore? decisions = null,
+        TimeProvider? time = null)
     {
         _catalogue = catalogue;
         _spawnedCards = spawnedCards;
         _decisions = decisions;
+        _time = time ?? TimeProvider.System;
         _fileWriter = fileWriter ?? new AtomicJsonFileWriter();
         _notifier = notifier;
         _repositoryMutations = repositoryMutations
@@ -152,7 +155,7 @@ public sealed class WorkbenchDecisionService
             Revision = snapshot.Revision,
             Fingerprint = snapshot.Fingerprint,
             TaskDraft = gate.Draft,
-            Responses = body.Responses,
+            Responses = gate.Responses!,
         };
     }
 
@@ -299,8 +302,8 @@ public sealed class WorkbenchDecisionService
         var recordOnly = body.Outcome == "record-only";
         var archive = body.Outcome == "archive";
         var rework = body.Outcome == "rework";
-        var at = DateTime.UtcNow;
-        var now = at.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'");
+        var at = gate.At;
+        var now = UtcText(at);
         var actor = body.Actor.Trim();
         var note = rework
             ? string.IsNullOrWhiteSpace(revisionTaskKey)
@@ -329,7 +332,7 @@ public sealed class WorkbenchDecisionService
             Actor = actor,
             DecidedAt = rework ? null : now,
             SpawnedTaskKeys = spawned,
-            Responses = body.Responses,
+            Responses = gate.Responses!,
             CliType = body.CliType?.Trim(),
             Model = body.Model?.Trim(),
             ThinkingLevel = body.ThinkingLevel?.Trim(),
@@ -457,7 +460,7 @@ public sealed class WorkbenchDecisionService
             Fingerprint = WorkbenchCatalogueService.ComputeWorkbenchFingerprint(
                 snapshot.DescriptorPath, snapshot.EntryPath),
             SpawnedTaskKeys = spawned,
-            Responses = body.Responses,
+            Responses = gate.Responses!,
             TaskDraft = gate.Draft,
         };
     }
@@ -489,7 +492,11 @@ public sealed class WorkbenchDecisionService
     private sealed record GateResult(
         WorkbenchDecisionResult? Failure,
         WorkbenchMutationSnapshot? Snapshot = null,
-        WorkbenchTaskDraft? Draft = null);
+        WorkbenchTaskDraft? Draft = null,
+        List<WorkbenchDecisionResponse>? Responses = null,
+        DateTime At = default);
+
+    private static string UtcText(DateTime at) => at.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'");
 
     /// <summary>
     /// The shared admission check of both phases: payload shape, canonical
@@ -614,7 +621,15 @@ public sealed class WorkbenchDecisionService
         if (staleness != null)
             return new(Failure(id, operationId, "stale-revision", staleness));
 
-        return new(null, snapshot, draft);
+        var at = _time.GetUtcNow().UtcDateTime;
+        var (written, commentError) = WorkbenchDecisionContracts.KeepComments(snapshot.Item.RecordedResponses,
+            responses, actor.Trim(), UtcText(at), keepOmitted: outcome == "record-only");
+        // The added paragraph may pass the length limit only together with the earlier text.
+        commentError ??= WorkbenchDecisionContracts.ValidateResponses(written, allowPartial: true);
+        if (commentError != null)
+            return new(Failure(id, operationId, "validation", commentError));
+
+        return new(null, snapshot, draft, written, at);
     }
 
     private static string? TryReadDescriptorText(string descriptorPath)

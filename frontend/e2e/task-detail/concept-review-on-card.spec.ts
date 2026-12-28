@@ -69,7 +69,8 @@ test('report and rail share one decision state; confirmed decisions approve the 
   await capture(page, 'concept-review-marked-light-1440');
   await windowRow.locator('[data-option-id="window-30"] input').check();
   await expect(report.locator('[data-option-id="window-30"] input')).toBeChecked();
-  await expect(windowRow).toHaveAttribute('data-status', 'open');
+  // The chosen recommendation is an own answer now, still unconfirmed.
+  await expect(windowRow).toHaveAttribute('data-status', 'marked');
 
   // The decision desk lists it under Concept review, not under Escalated.
   await captureDesk(page, concept, 'light', VIEWPORTS[0]);
@@ -237,7 +238,7 @@ async function confirm(page: Page, questionId: string): Promise<void> {
   const answer = await confirmed;
   expect(answer.status(), await answer.text()).toBe(200);
   await expect(row).toHaveAttribute('data-status', 'confirmed', { timeout: 30_000 });
-  await expect(row.getByTestId('dossier-rail-provenance')).toContainText('Confirmed by Owner');
+  await expect(row.getByTestId('dossier-rail-choice')).toBeVisible();
 }
 
 async function captureDesk(page: Page, concept: Planted, theme: Theme,

@@ -30,7 +30,7 @@ import {
  * timeline (AGT-5288); U3, the goal's cards by milestone, and U4, its
  * problems and decisions with hard-limit escalations first (AGT-5289); U5,
  * the journal, U6, the team, and U7, the costs (AGT-5290). The goal's own
- * document stands below the header (AGT-5554).
+ * document stands below the header (AGT-5554), its decisions first (AGT-5555).
  */
 @Component({
   selector: 'app-goal-page',
@@ -117,6 +117,12 @@ export class GoalPageComponent {
     if (goal.key !== this.goal()?.key) return;
     this.goal.set(goal);
     this.loadStatus(this.projectId(), goal.key, this.request);
+  }
+
+  /** An answer in the goal's document may let the goal continue, so its state and decisions are read again. */
+  onAnswered(): void {
+    this.loadStatus(this.projectId(), this.goalKey(), this.request);
+    this.reloadDecisions();
   }
 
   openList(event: MouseEvent): void {

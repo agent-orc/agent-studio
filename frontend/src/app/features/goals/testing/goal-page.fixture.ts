@@ -50,6 +50,26 @@ export function examplePageDocument(): WorkbenchDocument {
   } as WorkbenchDocument;
 }
 
+/** The goal's document with three questions: two open, one answered with a comment. */
+export function exampleDecisionDocument(responses?: WorkbenchDocument['workbench']['recordedResponses']): WorkbenchDocument {
+  const base = examplePageDocument();
+  const question = (id: string, title: string, options: readonly (readonly [string, string])[], recommended: string) =>
+    `<section data-decision-id="${id}" data-decision-kind="single" data-decision-label="${title}"><h3>${title}</h3>${options.map(([key, label]) =>
+      `<label data-option-id="${key}"><input type="radio" name="${id}"${key === recommended ? ' checked' : ''}>${label}</label><br>`).join('')}</section>`;
+  return {
+    ...base,
+    workbench: { ...base.workbench, status: 'decision-pending', state: 'proposed', openDecisionCount: 3,
+      recordedResponses: responses ?? [{ decisionId: 'backup', kind: 'single', selectedOptionIds: ['nightly'],
+        comment: 'One day of edits is a loss we can explain.',
+        commentEntries: [{ text: 'One day of edits is a loss we can explain.', by: 'Ada Owner', at: '2027-01-19T08:00:00Z' }] }] },
+    html: base.html.replace('</body>', `<h2>Decisions</h2>${[
+      question('backup', 'How often is a backup made?', [['nightly', 'Every night'], ['hourly', 'Every hour']], 'nightly'),
+      question('window', 'When do the wikis move?', [['weekend', 'On a weekend'], ['weekday', 'On a weekday evening']], 'weekend'),
+      question('old-server', 'What happens to the old server?', [['keep', 'It stays for four weeks'], ['stop', 'It stops after the move']], 'keep'),
+    ].join('')}</body>`),
+  } as WorkbenchDocument;
+}
+
 export function exampleStatus(overrides: Partial<GoalStatus> = {}): GoalStatus {
   return {
     key: 'MEMO-G10', state: 'at-risk', rule: 'at-risk',
