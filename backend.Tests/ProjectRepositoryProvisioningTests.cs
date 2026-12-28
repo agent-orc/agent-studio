@@ -352,6 +352,8 @@ public sealed class ProjectRepositoryProvisioningTests : IDisposable
             }
             Assert.Equal(1, handler.Deletes);
             Assert.Empty(await client.GetFromJsonAsync<List<ProjectSummary>>("/api/projects") ?? []);
+            Assert.Equal("off", factory.Services.GetRequiredService<AgentStudio.Deploy.DeployStore>()
+                .ReadSettings("Rollback Project").QuickChanges);
             Assert.False(Directory.Exists(Path.Combine(repositoryRoot, "me", "new-app")));
             var projectsRoot = Path.Combine(root, "projects");
             if (Directory.Exists(projectsRoot))

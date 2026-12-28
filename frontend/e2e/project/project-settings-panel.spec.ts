@@ -220,29 +220,37 @@ test('owner can configure and test a production incident webhook', async ({ page
 });
 
 
-test('Owner changes the deploy class and automatic hold', async ({ page }) => {
-  let settings = { deployClass: 'K2', holdAutomatic: false };
+test('Owner changes the deploy class, automatic hold and quick changes', async ({ page }) => {
+  let settings = { deployClass: 'K2', holdAutomatic: false, quickChanges: 'off' };
+  const note = 'Quick changes are not available yet. Studio stores your choice.';
+  const response = () => ({ ...settings, quickChangesNote: settings.quickChanges === 'off' ? null : note });
   await page.route(/\/api\/projects\/[^/]+\/deploy\/settings$/, async route => {
     if (route.request().method() === 'PUT') {
       settings = route.request().postDataJSON() as typeof settings;
-      return route.fulfill({ json: settings });
+      return route.fulfill({ json: response() });
     }
-    await route.fulfill({ json: { ...settings, canEdit: true } });
+    await route.fulfill({ json: { ...response(), canEdit: true } });
   });
   await page.goto(`/#/projects/${slug}/settings/deploy`);
   const section = page.getByTestId('deploy-class-settings');
   await expect(section.getByLabel('Deploy class')).toHaveValue('K2');
   await section.getByLabel('Deploy class').selectOption('K1');
   await section.getByLabel('Hold automatic K1 deployment').check();
+  await expect(section.getByLabel('Quick changes')).toHaveValue('off');
+  await expect(section.getByTestId('quick-changes-note')).toHaveCount(0);
+  await section.getByLabel('Quick changes').selectOption({ label: 'Beta only' });
   await section.getByRole('button', { name: 'Save deploy settings' }).click();
   await expect(section.getByRole('status')).toHaveText('Deploy settings saved.');
-  expect(settings).toEqual({ deployClass: 'K1', holdAutomatic: true });
+  expect(settings).toEqual({ deployClass: 'K1', holdAutomatic: true, quickChanges: 'beta' });
+  await expect(section.getByTestId('quick-changes-note')).toHaveText(note);
   const dir = process.env.JOB_RESULTS_DIR ?? results;
   fs.mkdirSync(dir, { recursive: true });
-  for (const [width, height] of [[1280, 900], [390, 844]]) {
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
     await page.setViewportSize({ width, height });
     for (const theme of ['light', 'dark'] as const) {
       await setTheme(page, theme);
+      expect(await section.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
       await section.screenshot({ path: path.join(dir, `deploy-class-settings-${width}-${theme}.png`) });
     }
   }
