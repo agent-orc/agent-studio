@@ -4,7 +4,7 @@ import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator
 import { OwnerStepUpComponent } from '../../../../../components/owner-step-up/owner-step-up';
 import type { RoundProject } from '../../models/round-project';
 import { chosenText, consequenceText, minutesTitle, resultState, titleOf, type RoundRow } from '../../models/round-question';
-import { portraitOf } from '../../models/round-role';
+import { portraitOf } from '../../../../../domain/morning-round/round-roles';
 import { seatLabel, type RoundStop } from '../../models/round-seat';
 import { counted } from '../../models/round-text';
 import { MorningRoundService } from '../../services/morning-round.service';

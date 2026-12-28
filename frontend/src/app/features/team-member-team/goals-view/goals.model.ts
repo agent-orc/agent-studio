@@ -15,15 +15,20 @@ export function goalsProjectOf(teamMemberId: string | null | undefined): string 
   return teamMemberId?.startsWith('goals:') ? teamMemberId.slice('goals:'.length) || null : null;
 }
 
-/** Guardrails by rank (unranked last), ties and the rest by key number. */
-export function sortGuardrails(goals: readonly GoalView[]): GoalView[] {
-  return goals.filter(goal => goal.type === 'guardrail')
-    .sort((a, b) => (a.rank ?? Number.MAX_SAFE_INTEGER) - (b.rank ?? Number.MAX_SAFE_INTEGER) || compareGoalKeys(a.key, b.key));
+/** Goals without a responsible member stand first in their group (AGT-5559). */
+function compareFilled(a: GoalView, b: GoalView): number {
+  return Number(a.responsible.filled) - Number(b.responsible.filled);
 }
 
-/** Outcomes by key number. */
+/** Unfilled first, then Guardrails by rank (unranked last), ties and the rest by key number. */
+export function sortGuardrails(goals: readonly GoalView[]): GoalView[] {
+  return goals.filter(goal => goal.type === 'guardrail')
+    .sort((a, b) => compareFilled(a, b) || (a.rank ?? Number.MAX_SAFE_INTEGER) - (b.rank ?? Number.MAX_SAFE_INTEGER) || compareGoalKeys(a.key, b.key));
+}
+
+/** Unfilled first, then Outcomes by key number. */
 export function sortOutcomes(goals: readonly GoalView[]): GoalView[] {
-  return goals.filter(goal => goal.type === 'outcome').sort((a, b) => compareGoalKeys(a.key, b.key));
+  return goals.filter(goal => goal.type === 'outcome').sort((a, b) => compareFilled(a, b) || compareGoalKeys(a.key, b.key));
 }
 
 /** Keep the existing rank or key order within each lifecycle state. */

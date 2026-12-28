@@ -23,10 +23,11 @@ export const eye = (x: number, y: number, radius = 6): PictureShape[] => [
   fill(circle(x + radius * 0.3, y - radius * 0.35, radius * 0.34), '#ffffff'),
 ];
 
-export function shapeToSvg({ path, fill, stroke, strokeWidth, opacity }: PictureShape): string {
-  const outline = stroke
-    ? ` stroke="${stroke}" stroke-width="${strokeWidth}" stroke-linecap="round" stroke-linejoin="round"`
-    : '';
+export function shapeToSvg(shape: PictureShape): string {
+  const { path, fill, stroke, strokeWidth, opacity, flatEnds, sharpEdges } = shape;
+  const ends = flatEnds ? '' : ' stroke-linecap="round" stroke-linejoin="round"';
+  const outline = stroke ? ` stroke="${stroke}" stroke-width="${strokeWidth}"${ends}` : '';
   const transparency = opacity ? ` opacity="${opacity}"` : '';
-  return `<path d="${path}" fill="${fill ?? 'none'}"${outline}${transparency}/>`;
+  const edges = sharpEdges ? ' shape-rendering="crispEdges"' : '';
+  return `<path d="${path}" fill="${fill ?? 'none'}"${outline}${transparency}${edges}/>`;
 }

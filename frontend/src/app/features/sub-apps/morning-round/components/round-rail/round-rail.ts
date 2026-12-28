@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, input } from '@angular/core';
 import { CountBadgeComponent } from '@studio/ui/components/count-badge/count-badge.component';
 import { StudioIconComponent } from '@studio/ui/components/studio-icon/studio-icon.component';
-import { portraitOf } from '../../models/round-role';
+import { portraitOf } from '../../../../../domain/morning-round/round-roles';
 import { notStaffed, ready, seatLabel, type RoundSeat, type RoundStop } from '../../models/round-seat';
 import { counted } from '../../models/round-text';
 

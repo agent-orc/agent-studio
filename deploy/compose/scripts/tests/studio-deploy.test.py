@@ -437,6 +437,171 @@ class StackComparisonTests(unittest.TestCase):
         self.assertNotIn(self.secret, stdout.getvalue())
 
 
+def version_facts(stores=None, roles="1" * 64, sign_in="2" * 64):
+    """The answer of `OrchestratorApi.dll --version-facts`, checked by VersionFactsTests.cs."""
+    return json.dumps({"stores": stores or {"AttemptAuthorityService": 7, "TaskServerStore": 48},
+                       "roleCatalogue": roles, "signInSources": sign_in}).encode()
+
+
+class OwnerFactTests(unittest.TestCase):
+    """Compare two versions in a real Git repository. Only `docker compose config` is replaced."""
+    STACK = "deploy/compose/monolith-networked"
+    COMPOSE = "services:\n  api:\n    environment:\n      OLD: old\n"
+
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+        self.source, self.stack = self.root / "source", self.root / "stack"
+        self.stack.mkdir()
+        subprocess.run(["git", "init", "-q", self.source], check=True)
+        self.namespace = runpy.run_path(str(SCRIPTS / "studio-deploy"))["execute"].__globals__
+        self.live = self.version({"compose.yaml": self.COMPOSE, "Caddyfile.frontend": "@api path /api/*\n"})
+
+    def git(self, *args):
+        return subprocess.run(["git", "-C", self.source, "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+                              check=True, text=True, capture_output=True).stdout.strip()
+
+    def version(self, stack=(), files=()):
+        for name, content in {**{f"{self.STACK}/{name}": text for name, text in dict(stack).items()}, **dict(files)}.items():
+            path = self.source / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content)
+        self.git("add", "-A")
+        self.git("commit", "-q", "--allow-empty", "-m", "version")
+        return self.git("rev-parse", "HEAD")
+
+    def compare(self, candidate, before=None, after=None, *, live=None, installed=None, effective=None):
+        """Run the check of a preparation. The installed stack and service are those of the live version."""
+        import yaml
+
+        live = live or self.live
+        driver = self.namespace["Preparation"].__new__(self.namespace["Preparation"])
+        driver.stack, driver.previous, driver.commit = self.stack, live, candidate
+        driver.base_images, driver.ids = {"api": "live-image"}, {"api": "new-image"}
+        driver.version_facts = {"live-image": version_facts() if before is None else before,
+                                "new-image": version_facts() if after is None else after}
+        with patch.dict(self.namespace, SOURCE=self.source, ROOT=self.root / (installed or live)):
+            for name, content in self.namespace["release_stack"](live).items():
+                (self.stack / name).write_text(content + "\n")
+            if effective is None:
+                services = {}
+                for service, kind, name in self.namespace["release_compose_fields"](
+                        live, yaml.safe_load((self.stack / "compose.yaml").read_text())):
+                    entry = services.setdefault(service, {"environment": {}, "volumes": []})
+                    if kind == "setting":
+                        entry["environment"][name] = "value"
+                    elif kind == "volume":
+                        entry["volumes"].append({"target": name})
+                effective = {"services": services}
+            config = self.root / "effective.json"
+            config.write_text(json.dumps(effective))
+            driver.compose_call = lambda _stack, *_args: (["cat", config], {})
+            self.report = driver.stack_check()
+        return driver
+
+    def facts(self, *args, **kwargs):
+        return self.compare(*args, **kwargs).owner_facts
+
+    def test_no_change(self):
+        driver = self.compare(self.version())
+        self.assertEqual((driver.owner_facts, driver.service_update), ([], False))
+        self.assertIn("Owner facts: none\nDeploy service: no change", self.report)
+
+    def test_stored_data(self):
+        for store in ("TaskServerStore", "AttemptAuthorityService"):
+            with self.subTest(store=store):
+                stores = {"AttemptAuthorityService": 7, "TaskServerStore": 48}
+                facts = self.facts(self.live, after=version_facts({**stores, store: stores[store] + 1}))
+                self.assertEqual(facts, [{"rule": "stored-data", "subject": store,
+                                          "old": stores[store], "new": stores[store] + 1}])
+        self.assertIn("Owner facts: stored-data (AttemptAuthorityService): 7 -> 8", self.report)
+        self.assertEqual(self.facts(self.live, after=version_facts(stores)), [])
+
+    def test_new_and_removed_store(self):
+        stores = {"AttemptAuthorityService": 7, "TaskServerStore": 48, "NextStore": 1}
+        new = {"rule": "stored-data", "subject": "NextStore"}
+        self.assertEqual(self.facts(self.live, after=version_facts(stores)), [{**new, "old": None, "new": 1}])
+        self.assertEqual(self.facts(self.live, before=version_facts(stores)), [{**new, "old": 1, "new": None}])
+
+    def test_roles(self):
+        facts = self.facts(self.live, after=version_facts(roles="3" * 64))
+        self.assertEqual(facts, [{"rule": "roles", "subject": "role catalogue", "old": "1" * 64, "new": "3" * 64}])
+        self.assertEqual(self.facts(self.live, after=version_facts(roles="1" * 64)), [])
+
+    def test_sign_in(self):
+        facts = self.facts(self.live, after=version_facts(sign_in="3" * 64))
+        self.assertEqual(facts, [{"rule": "sign-in", "subject": "sign-in sources", "old": "2" * 64, "new": "3" * 64}])
+        self.assertEqual(self.facts(self.live, after=version_facts(sign_in="2" * 64)), [])
+
+    def test_server_setup_without_values(self):
+        secret = os.urandom(20).hex()
+        effective = {"services": {"api": {"environment": {"OLD": secret, "PRIVATE": secret}}}}
+        changed = self.version({"compose.yaml": self.COMPOSE + "      ADDED: release-value\n"})
+        driver = self.compare(changed, effective=effective)
+        self.assertEqual(driver.owner_facts, [{"rule": "server-setup", "subject": "installed stack", "old": [],
+                                               "new": ["compose.yaml api setting ADDED", "compose.yaml"]}])
+        for value in (secret, "release-value"):
+            self.assertNotIn(value, self.report + json.dumps(driver.owner_facts))
+        # A stack that differs from both versions in the same way is not a change of this version.
+        same = self.version({"compose.yaml": self.COMPOSE})
+        self.assertEqual(self.facts(same, effective={"services": {"api": {}}}), [])
+        self.assertIn("Older differences: compose.yaml api setting OLD", self.report)
+
+    def test_unreadable_values_count_as_changed(self):
+        unreadable = {("stored-data", "AttemptAuthorityService"), ("stored-data", "TaskServerStore"),
+                      ("roles", "role catalogue"), ("sign-in", "sign-in sources")}
+        wrong = json.dumps({"stores": {"TaskServerStore": "48", "AttemptAuthorityService": True},
+                            "roleCatalogue": "", "signInSources": None}).encode()
+        for content in (b"", b"{", b"\xff", b"[]", b'{"stores": 1}', wrong):
+            for side in ({"before": content}, {"after": content}, {"before": content, "after": content}):
+                with self.subTest(**side):
+                    facts = self.namespace["owner_facts"](side.get("before", version_facts()),
+                                                          side.get("after", version_facts()), [])
+                    self.assertEqual({(fact["rule"], fact["subject"]) for fact in facts}, unreadable)
+                    self.assertTrue(all(fact["old" if "before" in side else "new"] is None for fact in facts))
+        self.compare(self.live, b"", b"")
+        self.assertIn("sign-in (sign-in sources): not readable -> not readable", self.report)
+
+    def test_unchecked_stack_counts_as_changed(self):
+        facts = self.facts(self.live, effective={})
+        self.assertEqual(facts, [{"rule": "server-setup", "subject": "installed stack", "old": [], "new": None}])
+        self.assertIn("Stack comparison: not checked", self.report)
+        self.assertIn("server-setup (installed stack): none -> not readable", self.report)
+
+    def test_service_update(self):
+        script = "deploy/compose/scripts/studio-deploy"
+        tests = self.version(files={"deploy/compose/scripts/tests/studio-deploy.test.py": "new"})
+        self.assertFalse(self.compare(tests).service_update)
+        changed = self.version(files={script: "new"})
+        driver = self.compare(changed)
+        self.assertEqual((driver.owner_facts, driver.service_update), ([], True))
+        self.assertIn("Deploy service: this version brings a new one", self.report)
+        # The installed service is already newer than an older candidate.
+        self.assertFalse(self.compare(tests, installed=changed).service_update)
+        self.assertTrue(self.compare(changed, installed="unknown").service_update)
+
+    def test_live_versions_of_deploys_78_to_82(self):
+        extracts = json.loads(Path(__file__).with_name("owner-facts.deploys-78-82.json").read_text())
+        roles = hashlib.sha256("\n".join(extracts["roleCatalogue"]).encode()).hexdigest()
+        found, previous = {}, None
+        for version in extracts["versions"]:
+            commit = self.version({name: "\n".join(extracts["files"][blob]) + "\n"
+                                   for name, blob in version["stack"].items()})
+            answer = version_facts(version["stores"], roles)
+            if previous:
+                found[version["deploy"]] = self.facts(commit, previous[1], answer, live=previous[0])
+            previous = commit, answer
+        setup = {deploy: {entry.split()[0] for entry in fact["new"]} for deploy, facts in found.items()
+                 for fact in facts if fact["rule"] == "server-setup"}
+        self.assertEqual(setup, {79: {"compose.yaml", "Caddyfile.cloudflare", "Caddyfile.private", "Caddyfile.public"},
+                                 82: {"compose.yaml"}})
+        self.assertEqual({deploy: [fact for fact in facts if fact["rule"] != "server-setup"]
+                          for deploy, facts in found.items()},
+                         {79: [{"rule": "stored-data", "subject": "TaskServerStore", "old": 48, "new": 49}],
+                          80: [], 81: [], 82: []})
+
+
 class ServerTransactionFixture(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -834,6 +999,8 @@ class PreparedFixtureTests(DryRunFixture):
         self.assertEqual(sorted(entry.name for entry in (self.root / "journal").iterdir() if entry.is_file()), ["lock"])
         prepared = json.loads(next((self.root / "journal").glob("prepare-*/prepared.json")).read_text())
         assert_complete(self, prepared, self.facts["commit"], self.facts["fromCommit"])
+        self.assertEqual(prepared["ownerFacts"], self.facts["artifacts"]["ownerFacts"])
+        self.assertIs(prepared["serviceUpdate"], False)
 
     def test_dry_run_plans_five_steps(self):
         result = self.invoke("--dry-run", "--prepare-only")
@@ -853,7 +1020,8 @@ def assert_complete(case, prepared, commit, live):
         case.assertTrue(image["ref"] and image["id"])
     case.assertRegex(prepared["agentHostReleaseId"], r"^\d{8}T\d{6}Z-v0\.9\.5-" + commit[:9] + "$")
     case.assertEqual(prepared["verification"], {"result": "green", "repeatedTests": []})
-    case.assertEqual((prepared["reverseStart"], prepared["ownerFacts"]), ({"result": "healthy", "seconds": 41}, []))
+    case.assertEqual(prepared["reverseStart"], {"result": "healthy", "seconds": 41})
+    case.assertNotIn("no-way-back", [fact["rule"] for fact in prepared["ownerFacts"]])
     case.assertEqual([step["name"] for step in prepared["steps"]], PREPARED_STEPS)
     for step in prepared["steps"]:
         case.assertEqual(step["outcome"], "succeeded")
@@ -904,8 +1072,12 @@ case "$*" in
         while [ "$1" != --tag ]; do shift; done
         [ "$last" != - ] || cat > /dev/null
         echo "id-$2 $TARGET" > "$(image "$2")" ;;
-    create*) echo created ;;
-    "cp created:/app -") release app OrchestratorApi.dll ;;
+    create*) echo "$last" > "$STUB/created"; echo created ;;
+    "cp created:/app -")
+        rm -rf "$STUB/tar/app"; mkdir -p "$STUB/tar/app"
+        facts="$STUB/facts/$(cut -d: -f1 "$STUB/created")"
+        [ ! -e "$facts" ] || cp "$facts" "$STUB/tar/app/version-facts.json"
+        release app OrchestratorApi.dll ;;
     "cp c-review:/opt/agent-host -") release agent-host agent-host.dll ;;
     "rm created") ;;
     *) echo "unexpected docker $*" >&2; exit 64 ;;
@@ -1062,7 +1234,11 @@ class PreparationTests(HostFixture):
                 code, prepared, stderr = self.prepare()
                 self.assertEqual((code, prepared["outcome"]), (0, "prepared"), stderr)
                 self.assertEqual(prepared["reverseStart"], reverse)
-                self.assertEqual(prepared["ownerFacts"], [{"rule": "no-way-back", "old": LIVE, "new": self.commit}])
+                # The comparison of the two versions stays in the list.
+                self.assertEqual([fact["rule"] for fact in prepared["ownerFacts"]],
+                                 ["stored-data", "stored-data", "roles", "sign-in", "server-setup", "no-way-back"])
+                self.assertEqual(prepared["ownerFacts"][-1], {"rule": "no-way-back", "subject": "live version",
+                                                              "old": LIVE, "new": self.commit})
                 self.assertIn(f"Way back not proven: {reverse['result']}. Owner fact no-way-back",
                               prepared["steps"][-1]["note"])
 
@@ -1070,9 +1246,30 @@ class PreparationTests(HostFixture):
         sudo = self.root / "bin/sudo"
         sudo.write_text(SUDO_STUB + '[ "$2" != /stack/preflight-start.sh ] || exit 1\n')
         code, prepared, _ = self.prepare()
-        self.assertEqual((code, prepared["outcome"], prepared["reverseStart"], prepared["ownerFacts"]),
-                         (1, "failed", None, []))
+        self.assertEqual((code, prepared["outcome"], prepared["reverseStart"]), (1, "failed", None))
+        self.assertEqual([fact["rule"] for fact in prepared["ownerFacts"]],
+                         ["stored-data", "stored-data", "roles", "sign-in", "server-setup"])
         self.assertIn("preflight failed, not switched", prepared["steps"][-1]["note"])
+
+    def test_owner_facts_come_from_the_two_images_and_stop_nothing(self):
+        # Images from before the answer existed, and a stack that cannot be read.
+        code, prepared, stderr = self.prepare()
+        self.assertEqual((code, prepared["outcome"]), (0, "prepared"), stderr)
+        self.assertEqual([(fact["rule"], fact["old"], fact["new"]) for fact in prepared["ownerFacts"]],
+                         [("stored-data", None, None)] * 2 + [("roles", None, None), ("sign-in", None, None),
+                                                              ("server-setup", [], None)])
+        self.assertIs(prepared["serviceUpdate"], True)
+        (self.root / "facts").mkdir()
+        (self.root / "facts/live-image").write_bytes(version_facts())
+        (self.root / "facts/id-api").write_bytes(version_facts({"AttemptAuthorityService": 7, "TaskServerStore": 49}))
+        code, prepared, stderr = self.prepare()
+        self.assertEqual((code, prepared["outcome"]), (0, "prepared"), stderr)
+        self.assertEqual(prepared["ownerFacts"], [
+            {"rule": "stored-data", "subject": "TaskServerStore", "old": 48, "new": 49},
+            {"rule": "server-setup", "subject": "installed stack", "old": [], "new": None}])
+        line = "Owner facts: stored-data (TaskServerStore): 48 -> 49; server-setup (installed stack): none -> not readable"
+        self.assertIn(line, prepared["note"])
+        self.assertIn(line, prepared["steps"][-1]["note"])
 
     def test_second_preparation_reuses_the_builds(self):
         self.assertEqual(self.prepare()[0], 0)

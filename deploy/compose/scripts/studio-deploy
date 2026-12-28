@@ -76,6 +76,14 @@ NO_WAY_BACK = "no-way-back"
 LIVE_MOUNT = "/srv/live"
 NOT_LIVE = "Quick interface changes are not possible: "
 APPROVER = "/usr/local/sbin/studio-deploy-approve"
+# Stores whose schema number every version reports. A further store in an answer is compared too.
+STORES = ("AttemptAuthorityService", "TaskServerStore")
+# What "Install or update the unit" in studio-deploy.md installs.
+SERVICE_PATHS = ("deploy/compose/scripts", "deploy/networked/remote_host.py", "scripts/operator/verify_full_reports.py",
+                 "deploy/systemd/studio-deploy-prepare@.service", "deploy/systemd/studio-deploy-switch@.service",
+                 "deploy/systemd/studio-deploy-resume.service", "deploy/systemd/studio-deploy-load.service",
+                 "deploy/systemd/studio-deploy-load.timer", "deploy/systemd/studio-deploy-prepare.sudoers",
+                 ":(exclude)deploy/compose/scripts/tests")
 RETRY_SECONDS = 600
 SWITCH_WINDOW = "/api/operator/deploy/integration-switch-window"
 # Each look during the wait closes admission for this time. It opens by itself if nobody can open it.
@@ -362,11 +370,11 @@ def reverse_start_note(reverse):
     return f"Way back not proven: {reverse['result']}. Owner fact {NO_WAY_BACK}"
 
 
-def owner_facts(reverse, live, commit):
-    """Reasons why this version waits for the Owner. The rule for waiting is not part of this service."""
+def way_back_facts(reverse, live, commit):
+    """The Owner fact of a second start that failed. The rule for waiting is not part of this service."""
     if reverse is None or reverse["result"] == "healthy":
         return []
-    return [{"rule": NO_WAY_BACK, "old": live, "new": commit}]
+    return [{"rule": NO_WAY_BACK, "subject": "live version", "old": live, "new": commit}]
 
 
 def release_stack(commit):
@@ -492,8 +500,63 @@ def stack_comparison(stack, live, target, effective):
             continue
         entry = " ".join(part for part in ("compose.yaml", service, kind, name) if part)
         (introduced if (service, kind, name) not in old_fields else older).insert(0, entry)
+    return introduced, older
+
+
+def stack_report(comparison):
+    if comparison is None:
+        return "Stack comparison: not checked"
+    introduced, older = comparison
     return ("Stack comparison\nIntroduced by this release: " + ("; ".join(introduced) or "none")
             + "\nOlder differences: " + ("; ".join(older) or "none"))
+
+
+def version_values(content):
+    """The compared values of one image by rule and subject. None stands for a value that cannot be read."""
+    try:
+        facts = json.loads(content or b"null")
+    except ValueError:
+        facts = None
+    facts = facts if isinstance(facts, dict) else {}
+    stores = facts.get("stores")
+    stores = stores if isinstance(stores, dict) else {}
+
+    def digest(name):
+        value = facts.get(name)
+        return value if isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) else None
+
+    return {
+        **{("stored-data", name): value if type(value) is int else None
+           for name, value in sorted({**dict.fromkeys(STORES), **stores}.items())},
+        ("roles", "role catalogue"): digest("roleCatalogue"),
+        ("sign-in", "sign-in sources"): digest("signInSources"),
+    }
+
+
+def owner_facts(live, candidate, introduced):
+    """The changes that need the Owner. A value that cannot be read counts as changed.
+
+    live and candidate are the version-facts.json of the two images, introduced is the
+    list of stack differences this version brings, or None if the stack was not checked.
+    """
+    before, after = version_values(live), version_values(candidate)
+    facts = [{"rule": rule, "subject": subject, "old": before.get((rule, subject)), "new": after.get((rule, subject))}
+             for rule, subject in {**before, **after}]
+    facts = [fact for fact in facts if fact["old"] is None or fact["old"] != fact["new"]]
+    if introduced != []:
+        facts.append({"rule": "server-setup", "subject": "installed stack", "old": [], "new": introduced})
+    return facts
+
+
+def owner_report(facts):
+    def text(value):
+        if isinstance(value, list):
+            return ", ".join(value) or "none"
+        # Twelve characters of a digest are enough to tell two versions apart.
+        return "not readable" if value is None else str(value)[:12]
+
+    return "Owner facts: " + ("; ".join(
+        f"{fact['rule']} ({fact['subject']}): {text(fact['old'])} -> {text(fact['new'])}" for fact in facts) or "none")
 
 
 def compose_command(stack, env_file, *args):
@@ -609,7 +672,8 @@ def read_prepared(journal_root, attempt):
     return json.loads((journal_root / attempt / "prepared.json").read_text())
 
 
-def check_stack(stack, live, target, compose_call):
+def compare_stack(stack, live, target, compose_call):
+    """Introduced and older differences of the installed stack, or None if it cannot be checked."""
     try:
         argv, options = compose_call(stack, "--profile", "*", "config", "--format", "json")
         # Compose resolves secrets. Never include command diagnostics or configuration values in the report.
@@ -618,7 +682,7 @@ def check_stack(stack, live, target, compose_call):
     except Abort:
         raise
     except Exception:
-        return "Stack comparison: not checked"
+        return None
 
 
 class DryRun:
@@ -828,6 +892,8 @@ class Installation:
         self.refs = {role: self.studio["images"][role] + ":" + tag
                      for role, tag in (("api", self.tag), ("web", self.tag), ("engine", commit[:9]))}
         self.ids = {}
+        # version-facts.json by API image, collected while the catalog reads the images.
+        self.version_facts = {}
         self.web_root = None
         self.web_releases = []
         self.previous = None
@@ -1061,7 +1127,10 @@ class Installation:
         return ids[0]
 
     def stack_check(self):
-        return check_stack(self.stack, self.previous, self.commit, self.compose_call)
+        return stack_report(self.compare_stack())
+
+    def compare_stack(self):
+        return compare_stack(self.stack, self.previous, self.commit, self.compose_call)
 
     def perform(self, action, reason):
         try:
@@ -1396,6 +1465,7 @@ class Installation:
             for image in dict.fromkeys(api_images):
                 source = studio_release(image, scratch)
                 files = self.package(source, "studio", "app/", readers)
+                self.version_facts[image] = files.get("version-facts.json")
                 live_revision = revision(docker("image", "inspect", "-f", IMAGE_REVISION, image))
                 release, commit, integrity = studio_identity(files, live_revision)
                 if revision(commit) != live_revision:
@@ -2885,6 +2955,7 @@ class Preparation(PreparedResult, Builder):
         super().__init__(config, commit, skip_review)
         self.outcome = PreparedResult.outcome
         self.release_id = self.worker_commit = self.review_id = None
+        self.owner_facts = self.service_update = None
 
     def artifacts(self):
         return {
@@ -2893,8 +2964,32 @@ class Preparation(PreparedResult, Builder):
             "reviewImage": {"ref": self.review_ref, "id": self.review_id} if self.review_id else None,
             "verification": self.check and {key: self.check[key] for key in ("result", "repeatedTests")},
             "reverseStart": self.reverse_start,
-            "ownerFacts": owner_facts(self.reverse_start, self.previous, self.commit),
+            "ownerFacts": None if self.owner_facts is None else [
+                *self.owner_facts, *way_back_facts(self.reverse_start, self.previous, self.commit)],
+            "serviceUpdate": self.service_update,
         }
+
+    def stack_check(self):
+        """Name what the Owner and the operator should know about this version. Never stops the attempt."""
+        comparison = self.compare_stack()
+        self.owner_facts = owner_facts(self.version_facts.get(self.base_images["api"]),
+                                       self.version_facts.get(self.ids["api"]),
+                                       None if comparison is None else comparison[0])
+        self.service_update = self.brings_service()
+        return "\n".join((stack_report(comparison), owner_report(self.owner_facts), "Deploy service: " + (
+            "this version brings a new one. The installed one stays until a person updates it."
+            if self.service_update else "no change")))
+
+    def brings_service(self):
+        """Whether the commit changes the deploy service since the installed one. True if that cannot be read."""
+        try:
+            installed = "HEAD" if SOURCE == ROOT else revision(ROOT.name)
+            return bool(run(["git", "-C", SOURCE, "diff", "--name-only", f"{installed}...{self.commit}",
+                             "--", *SERVICE_PATHS]))
+        except Abort:
+            raise
+        except ERRORS:
+            return True
 
     def builds(self):
         self.observe_live()
@@ -3188,8 +3283,9 @@ def main():
             SOURCE = Installation.absolute(config["studio"]["sourceRepository"])
         if args.check_stack:
             stack = Installation.absolute(config["studio"]["stack"])
-            print(check_stack(stack, revision(args.live_commit), commit,
-                              lambda path, *options: compose_command(path, path / ".env", *options)))
+            print(stack_report(compare_stack(
+                stack, revision(args.live_commit), commit,
+                lambda path, *options: compose_command(path, path / ".env", *options))))
             return 0
         record = {"id": record_id, "startedAtUtc": started, "toCommit": commit, "steps": []}
         if args.dry_run:

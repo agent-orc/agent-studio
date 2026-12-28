@@ -30,7 +30,7 @@
         <ng-template appGridCell="project" [appGridCellOf]="rows()" let-row>
           <span data-testid="workspace-goal-project">{{ row.project }}</span>
         </ng-template>
-        <ng-template appGridCell="owner" [appGridCellOf]="rows()" let-row>{{ row.goal.ownerName ?? teamMemberLabel(row.goal.owner) }}</ng-template>
+        <ng-template appGridCell="owner" [appGridCellOf]="rows()" let-row><app-goal-responsible [responsible]="row.goal.responsible" /></ng-template>
         <ng-template appGridCell="health" [appGridCellOf]="rows()" let-row>
           @if (row.goal.health; as health) {
             <app-status-indicator [tone]="healthTone(health)" [label]="healthLabel(health)" [compact]="true" />
@@ -47,7 +47,7 @@
       @if (selected(); as row) {
         <aside class="workspace-goals__inspector" aria-label="Goal inspector" data-testid="workspace-goal-inspector">
           <p class="workspace-goals__inspector-project">{{ row.project }}</p>
-          <app-goal-card [goal]="row.goal" [inspector]="true" />
+          <app-goal-card [goal]="row.goal" [inspector]="true" [projectId]="row.projectId" (chosen)="replaceGoal(row.projectId, $event)" />
           <button type="button" class="studio-button studio-button--secondary" data-testid="workspace-goal-open"
                   (click)="openInProject(row)">Open in {{ row.project }} goals</button>
         </aside>

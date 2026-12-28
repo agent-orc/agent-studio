@@ -1,24 +1,2 @@
-// Shared by the pages of the round; use it after `m.action-buttons`.
-
-/// The one action that goes on, and its neighbours, in the size of the agreed example.
-@mixin large-buttons {
-  .btn {
-    min-height: var(--studio-mobile-tap);
-    padding-inline: var(--studio-spacing-4);
-    font-family: inherit;
-    font-size: var(--studio-font-size-lg);
-    text-align: center;
-    text-decoration: none;
-  }
-
-  // The plain accent is below 4.5 : 1 against white text in the light theme.
-  .btn--primary {
-    padding-inline: var(--studio-spacing-5);
-    border-color: var(--studio-accent-strong);
-    background: var(--studio-accent-strong);
-    font-size: var(--studio-mobile-body);
-    font-weight: 650;
-
-    &:hover:not(:disabled) { background: color-mix(in srgb, var(--studio-accent-strong) 90%, var(--studio-fg)); }
-  }
-}
+// Kept so that stylesheets written against the old place still compile; the mixin lives in the shared file.
+@forward '../../../../../styles/large-buttons';
