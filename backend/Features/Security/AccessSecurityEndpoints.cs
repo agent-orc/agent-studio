@@ -244,7 +244,7 @@ public static class AccessSecurityEndpoints
             Execute(() =>
             {
                 var owner = RequireOwner(context, store);
-                var result = store.CreateUser(request, owner.User.Id);
+                var result = store.CreateUser(request, owner);
                 return Results.Ok(new { user = ToResponse(result.User), temporaryPassword = result.TemporaryPassword, mustChangePassword = true });
             }));
 
@@ -252,7 +252,7 @@ public static class AccessSecurityEndpoints
             Execute(() =>
             {
                 var owner = RequireOwner(context, store);
-                var invitation = store.InviteUser(request, owner.User.Id);
+                var invitation = store.InviteUser(request, owner);
                 return Results.Ok(new
                 {
                     user = ToResponse(invitation.User),
@@ -266,7 +266,7 @@ public static class AccessSecurityEndpoints
             Execute(() =>
             {
                 var owner = RequireOwner(context, store);
-                var updated = store.UpdateUser(id, request, owner.User.Id);
+                var updated = store.UpdateUser(id, request, owner);
                 revokes.EnqueueSub(id);
                 return Results.Ok(ToResponse(updated));
             }));
@@ -276,7 +276,7 @@ public static class AccessSecurityEndpoints
             Execute(() =>
             {
                 var owner = RequireOwner(context, store);
-                var reset = store.ResetPassword(id, request, owner.User.Id);
+                var reset = store.ResetPassword(id, request, owner);
                 revokes.EnqueueSub(id);
                 return Results.Ok(new PasswordResetResponse(reset.User.Id, reset.TemporaryPassword, true));
             }));
@@ -285,9 +285,9 @@ public static class AccessSecurityEndpoints
             AgentStudio.Registry.ProjectRegistry projects) =>
             Execute(() =>
             {
-                RequireOwner(context, store);
+                var owner = RequireOwner(context, store);
                 RequireKnownProjects(request.Projects, projects);
-                var created = store.CreateEnrollment(request);
+                var created = store.CreateEnrollment(request, owner);
                 context.Response.Headers.CacheControl = "no-store";
                 return Results.Ok(new OneTimeEnrollmentResponse(created.Code, created.Enrollment.Name, created.Enrollment.Scopes,
                     created.Enrollment.ExpiresAt, created.Enrollment.Projects));
@@ -320,7 +320,7 @@ public static class AccessSecurityEndpoints
             Execute(() =>
             {
                 var owner = RequireOwner(context, store);
-                var created = store.CreateApiToken(request, owner.User.Id);
+                var created = store.CreateApiToken(request, owner);
                 return Results.Ok(new CreatedApiTokenResponse(ToApiTokenResponse(created.Token), created.Secret));
             }));
 
@@ -381,17 +381,17 @@ public static class AccessSecurityEndpoints
         auth.MapPut("/runners/{id}/renewal", (string id, RunnerRenewalPolicyRequest request,
             HttpContext context, AccessSecurityStore store) => Execute(() =>
         {
-            RequireOwner(context, store);
+            var owner = RequireOwner(context, store);
             var enabled = request.Enabled
                 ?? throw new SecurityOperationException(400, "renewal-policy-required", "Set automatic renewal to on or off.");
-            return Results.Ok(ToRunnerResponse(store.SetRunnerRenewal(id, enabled), store));
+            return Results.Ok(ToRunnerResponse(store.SetRunnerRenewal(id, enabled, owner), store));
         }));
 
         auth.MapPost("/runners/{id}/credentials", (string id, RunnerRotateRequest request, HttpContext context, AccessSecurityStore store) =>
             Execute(() =>
             {
-                RequireOwner(context, store);
-                var rotated = store.RotateRunner(id, request);
+                var owner = RequireOwner(context, store);
+                var rotated = store.RotateRunner(id, request, owner);
                 context.Response.Headers.CacheControl = "no-store";
                 return Results.Ok(new OneTimeSecretResponse(rotated.Runner.Id, rotated.Runner.Name, rotated.Credential.Id,
                     rotated.Secret, rotated.Credential.Scopes, rotated.Credential.ExpiresAt));
@@ -401,9 +401,9 @@ public static class AccessSecurityEndpoints
             AgentStudio.Registry.ProjectRegistry projects) =>
             Execute(() =>
             {
-                RequireOwner(context, store);
+                var owner = RequireOwner(context, store);
                 RequireKnownProjects(request.Projects, projects);
-                return Results.Ok(ToRunnerResponse(store.UpdateRunnerProjects(id, request.Projects), store));
+                return Results.Ok(ToRunnerResponse(store.UpdateRunnerProjects(id, request.Projects, owner), store));
             }));
 
         auth.MapDelete("/runners/{id}/credentials/{credentialId}", (string id, string credentialId, HttpContext context, AccessSecurityStore store) =>

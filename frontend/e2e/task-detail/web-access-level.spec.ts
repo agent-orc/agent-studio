@@ -44,6 +44,8 @@ async function installRoutes(page: Page, mode: string, allowWebAccess: boolean):
   await page.clock.setFixedTime(new Date(NOW));
   await page.route('**:5039/update/status', (route) => json(route, { isRunning: false, behindBy: 0 }));
   await page.route('**/api/**', (route) => json(route, []));
+  await page.route('**/healthz', (route) => route.fulfill({ status: 200, contentType: 'text/plain', body: 'ok' }));
+  await page.route('**/workbenches**', (route) => json(route, { items: [] }));
   await stubMockedStudioSession(page);
   await page.route('**/hubs/v1/studio/negotiate**', (route) => json(route, {
     connectionId: 'web-access', connectionToken: 'web-access', negotiateVersion: 1,
@@ -119,12 +121,13 @@ async function expectFits(page: Page, text: Locator): Promise<void> {
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
 }
 
-let pageErrors: string[];
+let errors: string[];
 test.beforeEach(({ page }) => {
-  pageErrors = [];
-  page.on('pageerror', (error) => pageErrors.push(error.message));
+  errors = [];
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()); });
 });
-test.afterEach(() => expect(pageErrors).toEqual([]));
+test.afterEach(() => expect(errors).toEqual([]));
 
 for (const [width, height] of [[1440, 900], [390, 844]] as const) {
   test(`a coding card with web access says what its run may do at ${width}px`, async ({ page }) => {

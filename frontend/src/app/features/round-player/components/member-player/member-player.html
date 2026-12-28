@@ -5,7 +5,7 @@
       @if (host.playing()) { Stop } @else { Play {{ name() ?? 'this member' }} <span class="time">{{ time() }}</span> }
     </button>
     @if (host.problem(); as problem) { <p class="problem" role="alert" data-testid="round-problem">{{ problem }}</p> }
-    @if (host.speaker()) { <app-round-speaker [names]="names()" /> }
+    @if (host.speaker()) { <app-round-speaker [names]="names()" [portraits]="portraits()" /> }
   } @else {
     <app-round-notice [read]="host.read()" [project]="project()" [members]="member() ? [member()!] : []" [names]="names()" (retry)="host.retry()" />
   }

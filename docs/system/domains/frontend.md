@@ -695,7 +695,9 @@ conversation (below) starts lookups. "Schedule and skills" saves at once.
   layout. Who speaks stands below the tiles for the round, and in the tile for one member. The
   tile takes its progress and "Heard" from `RoundPlayerService`; "Heard" lasts while the page is
   open, and a member passed with "Next" counts as heard. Only the head shows the notice of the
-  player. During a run the players leave the page, and read the spoken round again after it.
+  player. During a run the players leave the page. They come back as soon as every member has finished
+  (`finishedMembers` in the run), and read the new sound once. Below 600 px the speaker of the
+  round stands directly below the controls. The board gives both players the `portrait` of the tile.
 - `domain/morning-round/round-roles.ts` holds the six roles with their order, title
   and portrait (`src/assets/portraits/<role>.svg`, served as
   `assets/portraits/`, only through `<img>`). `models/round-role.ts` adds the line
@@ -817,16 +819,39 @@ general settings of a project link to it (`domain/team/team-presentation.ts`).
   recipe this version cannot draw is shown and kept.
 - After a change by somebody else the draft stays and the page offers to load the new
   version. While the installation does not write look and voice, only Save is off.
-- `frontend/e2e/sub-apps/look-and-voice.spec.ts` covers the page.
+- The card "Voice and length" (`components/look-speech/`) sets the voice, the speed and the
+  length per place in the same draft. "Play" speaks the text of today with the player below, in
+  the stored voice; for another voice, or without a text of today, it plays a sample
+  (`services/look-sound.ts`). Lengths show the time of the parts of today. Without a key, with the
+  setting off or at the limit everything can be chosen, and the card says why nothing sounds.
+- `models/voices.ts` holds the 30 voices in five groups and three suggestions per member.
+  `testdata/speech-voices.json` holds both sides to the same names.
+- `frontend/e2e/sub-apps/look-and-voice.spec.ts` covers the page, `look-and-voice-speech.spec.ts` the card.
+
+#### Menu of a member (AGT-5611)
+
+`features/member-menu/` opens a menu from the picture or the name of a member: "Listen" (the text
+of today in a window), "Report", "Team" and, for the Owner, "Look and voice". "Listen" is disabled
+for everybody else, because only the Owner reads the spoken round.
+
+- `<app-member-button>` makes a name or a picture in a text the trigger. The tab Work and the panel
+  of a member on the Team page, decision records and the phone page Decide use it. In the chart
+  and the lists of the tab People a click still selects the member.
+- The conversation library has no event for its authors. `chat-member-menu` in
+  `features/orchestrator/` follows the clicks in the conversation and makes the names of members buttons.
+- `MemberPlaceService` finds role and project when the menu opens. "Report" leads to the page of
+  the morning round for its six roles, and to the member on the Team page for all others.
+- `frontend/e2e/member-menu/member-menu.spec.ts` covers the chat and the Team page.
 
 ### Round player (AGT-5607)
 
 `features/round-player/` speaks the texts of the morning round. A page places
 `<app-round-player [project] [names]>` for the whole round or
 `<app-member-player [project] [instanceId] [name]>` for one member; `project` is the
-project name, `names` maps an instance id to a name. The board of the
-morning round places both (AGT-5629). The report page of a member in the
-morning round places the member player (AGT-5619).
+project name, `names` maps an instance id to a name and `portraits` (`portrait` for one member) to
+a picture; without one, or when it does not load, the role drawing shows. The board of the morning
+round places both (AGT-5629). The report page of a member in the morning round places the member
+player (AGT-5619).
 
 - `RoundSpeechService` reads `GET /api/projects/{project}/morning-round/speech` once
   per project, however many players show it, and again every ten seconds while its

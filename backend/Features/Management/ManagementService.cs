@@ -150,7 +150,7 @@ public sealed class ManagementService
     }
 
     public ManagementCommandResult Execute(
-        ManagementCommandRequest request, string actor, string role, string headerKey)
+        ManagementCommandRequest request, string actor, string role, string headerKey, HumanPrincipal? person = null)
     {
         var kind = (request.Kind ?? "").Trim().ToLowerInvariant();
         if (OwnerCommands.Contains(kind) && role != StudioRoles.Owner)
@@ -192,8 +192,8 @@ public sealed class ManagementService
                     "maintenance-read-only" => SetMaintenance(request.DryRun, actor, key, "read-only", request.Reason),
                     "maintenance-exit" => SetMaintenance(request.DryRun, actor, key, "normal", request.Reason),
                     "shutdown-prepare" => PrepareShutdown(request.DryRun, actor, key, request.Reason),
-                    "runner-enrollment-create" => CreateRunnerEnrollment(request, actor, key),
-                    "runner-credential-rotate" => RotateRunnerCredential(request, actor, key),
+                    "runner-enrollment-create" => CreateRunnerEnrollment(request, actor, key, person),
+                    "runner-credential-rotate" => RotateRunnerCredential(request, actor, key, person),
                     "runner-credential-revoke" => RevokeRunnerCredential(request, actor, key),
                     "runner-revoke" => RevokeRunner(request, actor, key),
                     "runner-drain" => DrainRunner(request, actor, key, retire: false),
@@ -556,7 +556,11 @@ public sealed class ManagementService
             dry ? "Server would drain and prepare for service-manager shutdown." : "Server drained and is prepared for service-manager shutdown.", actor, key);
     }
 
-    private ManagementCommandResult CreateRunnerEnrollment(ManagementCommandRequest request, string actor, string key)
+    /// <summary>A new credential needs the second factor of a signed-in person; an attributed client has none.</summary>
+    private static HumanPrincipal RequirePerson(HumanPrincipal? person)
+        => person ?? throw new SecurityOperationException(403, "human-session-required", "Sign in as the Owner to issue a runner credential.");
+
+    private ManagementCommandResult CreateRunnerEnrollment(ManagementCommandRequest request, string actor, string key, HumanPrincipal? person)
     {
         if (string.IsNullOrWhiteSpace(request.RunnerName))
             throw new ManagementException(400, "runner-name-required");
@@ -564,7 +568,7 @@ public sealed class ManagementService
             return Result("runner-enrollment-create", true, 1, 0,
                 $"A one-time enrollment would be created for {request.RunnerName.Trim()}.", actor, key);
         var created = _security.CreateEnrollment(new RunnerEnrollmentRequest(
-            request.RunnerName.Trim(), request.Scopes, request.ExpiresAt, null));
+            request.RunnerName.Trim(), request.Scopes, request.ExpiresAt, null), RequirePerson(person));
         return Result("runner-enrollment-create", false, 1, 1,
             $"Created one-time Runner enrollment for {created.Enrollment.Name}.", actor, key,
             new
@@ -576,14 +580,14 @@ public sealed class ManagementService
             });
     }
 
-    private ManagementCommandResult RotateRunnerCredential(ManagementCommandRequest request, string actor, string key)
+    private ManagementCommandResult RotateRunnerCredential(ManagementCommandRequest request, string actor, string key, HumanPrincipal? person)
     {
         var runner = RequireRunner(request.RunnerId);
         if (request.DryRun)
             return Result("runner-credential-rotate", true, 1, 0,
                 $"A new credential would be issued for {runner.Name}; existing credentials would remain valid until revoked.", actor, key,
                 new { runnerId = runner.Id });
-        var rotated = _security.RotateRunner(runner.Id, new RunnerRotateRequest(request.Scopes, request.ExpiresAt));
+        var rotated = _security.RotateRunner(runner.Id, new RunnerRotateRequest(request.Scopes, request.ExpiresAt), RequirePerson(person));
         return Result("runner-credential-rotate", false, 1, 1,
             $"Issued a new one-time credential for {rotated.Runner.Name}.", actor, key,
             new
@@ -706,6 +710,7 @@ public sealed class ManagementService
     {
         if (!File.Exists(AuditPath)) return null;
         ManagementAuditEvent? started = null;
+        var unconfirmed = new HashSet<string>(StringComparer.Ordinal);
         foreach (var line in File.ReadLines(AuditPath).Reverse())
         {
             try
@@ -715,6 +720,10 @@ public sealed class ManagementService
                 if (row.Kind != kind || row.DryRun != dryRun || row.Actor != actor
                     || !string.Equals(row.RequestFingerprint, requestFingerprint, StringComparison.Ordinal))
                     throw new ManagementException(409, "idempotency-key-conflict");
+                // Refused before any effect for want of a second factor: the confirmed
+                // request comes back with the same key and runs for the first time.
+                if (row.Outcome == "failed" && row.Summary is "step-up-required" or "step-up-other-action") unconfirmed.Add(row.CommandId);
+                if (unconfirmed.Contains(row.CommandId)) continue;
                 if (row.Outcome == "started")
                 {
                     started ??= row;

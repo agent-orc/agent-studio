@@ -74,6 +74,8 @@ export class MenuComponent implements OnDestroy {
   /** Viewport-relative coordinate for right-click context menus. */
   readonly position = input<{ x: number; y: number } | null>(null);
   readonly placement = input<MenuPlacement>('below');
+  /** `start` keeps the panel under the first letter of a trigger that stands inside a text. */
+  readonly alignment = input<'auto' | 'start'>('auto');
   readonly testIdPrefix = input<string>('menu');
   readonly minWidth = input<number | null>(null);
   readonly ariaLabel = input<string | null>(null);
@@ -368,7 +370,7 @@ export class MenuComponent implements OnDestroy {
     const anchorRect = anchor.getBoundingClientRect();
     const pos = this.overlayPortal.positionConnected(anchor, panel, {
       preferredPlacement: this.placement(),
-      alignment: this.placement() === 'below' && panelRect.width > anchorRect.width ? 'end' : 'start',
+      alignment: this.alignment() === 'auto' && this.placement() === 'below' && panelRect.width > anchorRect.width ? 'end' : 'start',
       gap: 6,
       viewportPadding: 4,
       minWidth: this.minWidth(),

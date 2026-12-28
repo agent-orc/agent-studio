@@ -4,6 +4,7 @@ using System.Text.Json;
 using AgentStudio.Security;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Mvc.Testing.Handlers;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace AgentStudio.Tests;
 
@@ -41,8 +42,36 @@ internal static class StepUpTestSupport
     }
 
     /// <summary>A browser client whose user answers the step-up dialog; see <see cref="StepUpDialogHandler"/>.</summary>
-    internal static HttpClient CreateStepUpClient(this WebApplicationFactory<Program> factory, string baseAddress = "https://studio.test")
-        => factory.CreateDefaultClient(new Uri(baseAddress), new StepUpDialogHandler(), new RedirectHandler(), new CookieContainerHandler());
+    /// <param name="arrangeAccess">
+    /// Creates users, tokens, roles and operator sessions as if each were confirmed, for a test that is about something else.
+    /// </param>
+    internal static HttpClient CreateStepUpClient(this WebApplicationFactory<Program> factory, string baseAddress = "https://studio.test",
+        bool arrangeAccess = false)
+        => factory.CreateDefaultClient(new Uri(baseAddress), arrangeAccess
+            ? [new StepUpDialogHandler(), new ArrangedAccessHandler(factory.Services.GetRequiredService<AccessSecurityStore>()), new RedirectHandler(), new CookieContainerHandler()]
+            : [new StepUpDialogHandler(), new RedirectHandler(), new CookieContainerHandler()]);
+
+    private static readonly HashSet<string> AccessActions = new(StringComparer.Ordinal)
+    {
+        StepUpActions.ApiTokenCreate, StepUpActions.ServiceAccountCreate, StepUpActions.ServiceAccountTokenCreate, StepUpActions.RoleBindingAdd,
+        StepUpActions.GroupMembersAdd, StepUpActions.OperatorAgentCreate, StepUpActions.OperatorSessionStart, StepUpActions.OperatorSessionRenew,
+        StepUpActions.UserCreate, StepUpActions.UserInvite, StepUpActions.UserAccessWiden, StepUpActions.UserPasswordReset,
+        StepUpActions.RunnerEnrollmentCreate, StepUpActions.RunnerCredentialIssue, StepUpActions.RunnerProjectsAdd, StepUpActions.RunnerRenewalEnable,
+    };
+
+    /// <summary>Confirms each change of access right before it is sent; every other request keeps its own confirmation.</summary>
+    private sealed class ArrangedAccessHandler(AccessSecurityStore store) : DelegatingHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.Method != HttpMethod.Get && request.Method != HttpMethod.Delete)
+            {
+                var purpose = await PurposeOf(request);
+                if (AccessActions.Contains(purpose.Action!)) store.Admit(await StepUpPurposeRequest.ResolveAsync(purpose, cancellationToken));
+            }
+            return await base.SendAsync(request, cancellationToken);
+        }
+    }
 
     private static string ActionOf(HttpMethod method, string path)
     {
@@ -51,7 +80,21 @@ internal static class StepUpTestSupport
         bool Ends(string suffix) => path.EndsWith(suffix, StringComparison.Ordinal);
         return path switch
         {
-            _ when Under("/api/auth/users/") => StepUpActions.SessionRevoke,
+            "/api/auth/api-tokens" => StepUpActions.ApiTokenCreate,
+            "/api/auth/users" => StepUpActions.UserCreate,
+            "/api/auth/invitations" => StepUpActions.UserInvite,
+            "/api/auth/runner-enrollments" => StepUpActions.RunnerEnrollmentCreate,
+            _ when Under("/api/auth/users/") => Ends("/reset-password") ? StepUpActions.UserPasswordReset
+                : method == HttpMethod.Put ? StepUpActions.UserAccessWiden : StepUpActions.SessionRevoke,
+            _ when Under("/api/auth/runners/") => Ends("/credentials") ? StepUpActions.RunnerCredentialIssue
+                : Ends("/projects") ? StepUpActions.RunnerProjectsAdd : StepUpActions.RunnerRenewalEnable,
+            iam + "bindings" => StepUpActions.RoleBindingAdd,
+            iam + "service-accounts" => StepUpActions.ServiceAccountCreate,
+            iam + "operator-agents" => StepUpActions.OperatorAgentCreate,
+            _ when Under(iam + "groups/") => StepUpActions.GroupMembersAdd,
+            _ when Under(iam + "service-accounts/") => StepUpActions.ServiceAccountTokenCreate,
+            _ when Under(iam + "operator-agents/") && Ends("/sessions") => StepUpActions.OperatorSessionStart,
+            _ when Under(iam + "operator-agents/") && Ends("/renew") => StepUpActions.OperatorSessionRenew,
             _ when Under("/api/auth/runner-enrollment-requests/") => StepUpActions.HostEnrollmentApprove,
             _ when Under(iam + "standing-grants") => Ends("/renew") ? StepUpActions.StandingGrantRenew : StepUpActions.StandingGrantIssue,
             _ when Under(iam + "operator-sign-ins/") => StepUpActions.OperatorSignInConfirm,

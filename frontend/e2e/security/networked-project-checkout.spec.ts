@@ -10,7 +10,7 @@ import { openSidebarItem, openWorkspaceManagement } from '../helpers/studio-nav'
 const results = join(process.env.JOB_RESULTS_DIR ?? 'test-results', 'networked-project-checkout');
 const originUrl = 'https://github.com/agent-studio/first-run-e2e.git';
 
-async function enroll(page: Page, workspace: string, role: 'coding' | 'review'): Promise<ChildProcess> {
+async function enroll(page: Page, workspace: string, role: 'coding' | 'review', recoveryCode: string): Promise<ChildProcess> {
   await page.goto('/#/workspace/settings/access');
   const access = page.getByTestId('access-area');
   await expect(access.getByTestId('access-runners')).toBeVisible();
@@ -19,8 +19,11 @@ async function enroll(page: Page, workspace: string, role: 'coding' | 'review'):
   await access.getByTestId('access-enrollment-kind').selectOption(role);
   await access.getByTestId('access-enrollment-projects').getByLabel('All projects').check();
   const created = page.waitForResponse(response => response.url().endsWith('/api/auth/runner-enrollments')
-    && response.request().method() === 'POST');
+    && response.request().method() === 'POST' && response.ok());
   await access.getByTestId('access-enrollment-create').click();
+  const stepUp = page.getByRole('dialog', { name: 'Confirm this change' });
+  await stepUp.getByLabel('Authenticator or recovery code').fill(recoveryCode);
+  await stepUp.getByRole('button', { name: 'Confirm', exact: true }).click();
   const payload = await (await created).json() as { enrollmentCode: string; repositoryAccess: string };
   expect(payload.repositoryAccess).toBe(role === 'coding' ? 'write' : 'read');
   const code = payload.enrollmentCode;
@@ -98,11 +101,12 @@ test('URL project creates a server checkout and its first coding card integrates
     const secret = (await gate.getByTestId('totp-secret').textContent())!.trim();
     await gate.getByLabel('Authenticator code').fill(totp(secret));
     await gate.getByRole('button', { name: 'Verify authenticator' }).click();
+    const recoveryCodes = (await gate.getByTestId('factor-recovery-codes').innerText()).trim().split(/\s+/);
     await gate.getByRole('button', { name: 'I stored the codes' }).click();
     await expect(gate).toHaveCount(0);
 
-    children.push(await enroll(page, workspace!, 'coding'));
-    children.push(await enroll(page, workspace!, 'review'));
+    children.push(await enroll(page, workspace!, 'coding', recoveryCodes[0]));
+    children.push(await enroll(page, workspace!, 'review', recoveryCodes[1]));
     await page.waitForTimeout(12_000);
 
     await page.goto('/');
