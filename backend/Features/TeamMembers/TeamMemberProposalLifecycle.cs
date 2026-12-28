@@ -45,10 +45,12 @@ public sealed class TeamMemberProposalLifecycle
     private readonly TeamMemberActivationStore? _activations;
     private readonly ImprovementEffectService? _improvements;
     private readonly ProjectRegistry? _projects;
+    private readonly ImprovementLessonService? _lessons;
 
     public TeamMemberProposalLifecycle(TeamMemberItemStore items, WatcherSuppressionStore suppressions,
         TaskScannerService scanner, ConceptPromotionService promotion, IConfiguration configuration,
-        TeamMemberActivationStore? activations = null, ImprovementEffectService? improvements = null, ProjectRegistry? projects = null)
+        TeamMemberActivationStore? activations = null, ImprovementEffectService? improvements = null, ProjectRegistry? projects = null,
+        ImprovementLessonService? lessons = null)
     {
         _items = items;
         _suppressions = suppressions;
@@ -58,6 +60,7 @@ public sealed class TeamMemberProposalLifecycle
         _activations = activations;
         _improvements = improvements;
         _projects = projects;
+        _lessons = lessons;
     }
 
     public TeamMemberItemV1 Decide(string workspaceId, string itemId, TeamMemberItemDecision request, DateTime now, string? actor = null, string? managerId = null, IReadOnlyList<StudioDecisionSource>? managerSources = null,
@@ -98,6 +101,9 @@ public sealed class TeamMemberProposalLifecycle
         string? promoted = null;
         switch (outcome)
         {
+            case Accepted when item.Lesson is { } lesson:
+                promoted = AcceptLesson(item, lesson, TimelineActors.Human(actor ?? ""));
+                break;
             case Accepted:
                 // A recut is a coordination proposal over existing cards. Acceptance
                 // records the owner's choice; applying it still needs the recut API's
@@ -120,6 +126,38 @@ public sealed class TeamMemberProposalLifecycle
                 string.IsNullOrWhiteSpace(request.MeasuredResult) ? null : request.MeasuredResult.Trim(), managerId, managerSources, managerCitations, managerRun)
             ?? throw new TeamMemberDecisionConflictException("team-member-item-already-decided", "The team member item is already decided.");
     }
+
+    /// <summary>
+    /// Writes the lesson the team accepted (AGT-5598). The card that takes a change back is created first and
+    /// becomes the follow-up card; a repeated decision finds that card and the stored lesson.
+    /// </summary>
+    private string? AcceptLesson(TeamMemberItemV1 item, ImprovementLessonProposal lesson, string author)
+    {
+        var card = _lessons?.FindCard(item.Project, lesson.Card ?? "")
+            ?? throw new TeamMemberDecisionConflictException("improvement-lesson-card-missing", "The card of this lesson was not found.");
+        Require(_lessons.Check(card, lesson.Request(), replace: false));
+        var promoted = item.DraftCard ? Promote(item) : null;
+        Require(_lessons.Save(card, lesson.Request(promoted), author, replace: false));
+        return promoted;
+
+        static void Require(ImprovementLessonOutcome outcome)
+        {
+            if (outcome.Status == ImprovementLessonStatus.Saved) return;
+            var (code, message) = outcome.Status switch
+            {
+                ImprovementLessonStatus.Refused => ("improvement-lesson-invalid", outcome.Error!),
+                ImprovementLessonStatus.Exists => ("improvement-lesson-exists", "The card already has another lesson."),
+                ImprovementLessonStatus.NotClosed => ("improvement-not-closed", "The check of the card is not closed."),
+                _ => ("improvement-lesson-not-written", "The lesson could not be stored. Try again."),
+            };
+            throw new TeamMemberDecisionConflictException(code, message);
+        }
+    }
+
+    /// <summary>Removes the lesson of an accepted proposal. False when the card has another lesson by now.</summary>
+    internal bool UndoLesson(TeamMemberItemV1 item, string actor)
+        => item.Lesson is not { } lesson || _lessons?.FindCard(item.Project, lesson.Card ?? "") is not { } card
+            || _lessons.Remove(card, lesson.Request(), actor);
 
     private string Promote(TeamMemberItemV1 item)
     {

@@ -29,7 +29,7 @@ public sealed record GitHubAppInfo(
 public sealed record GitHubUserInstallation(long Id, long AppId, string Account, string AccountType);
 
 /// <summary>One repository an installation's selection covers, with GitHub's own visibility.</summary>
-public sealed record GitHubInstallationRepository(string Owner, string Name, bool Private)
+public sealed record GitHubInstallationRepository(string Owner, string Name, bool Private, string? DefaultBranch = null)
 {
     public string Canonical => new GitHubRepositoryName(Owner, Name).Canonical;
 }
@@ -211,7 +211,9 @@ public sealed class GitHubAppClient(HttpClient http, TimeProvider clock)
                     if (string.IsNullOrEmpty(owner) || string.IsNullOrEmpty(name)) continue;
                     // A repository whose flag is missing counts as private: it can never turn public by omission.
                     var isPrivate = !item.TryGetProperty("private", out var flag) || flag.ValueKind != JsonValueKind.False;
-                    found.Add(new GitHubInstallationRepository(owner, name, isPrivate));
+                    var defaultBranch = item.TryGetProperty("default_branch", out var branch) && branch.ValueKind == JsonValueKind.String
+                        ? branch.GetString() : null;
+                    found.Add(new GitHubInstallationRepository(owner, name, isPrivate, defaultBranch));
                 }
                 if (repositories.GetArrayLength() < 100) break;
             }

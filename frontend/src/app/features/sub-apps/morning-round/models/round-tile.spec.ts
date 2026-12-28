@@ -11,10 +11,10 @@ const ROLE = ROUND_ROLES[3];
 const report = (daysAgo: number): RoundReport => ({
   id: 'r', sentence: 'From the report', date: '', publishedAtUtc: new Date(2026, 11, 28 - daysAgo, 7).toISOString(), age: null, status: null,
 });
-const seat = (latest: RoundReport | null = report(0), staffed = true): RoundSeat => ({
+const seat = (latest: RoundReport | null = report(0), staffed = true, portraitUrl: string | null = null): RoundSeat => ({
   role: ROLE,
   figure: { state: 'ready', value: { value: '4', unit: '', note: '2 new', tone: 'danger', rowsTitle: '', rows: [], more: { label: '', route: '' }, facts: {}, readAt: NOW.getTime() } },
-  member: { state: 'ready', value: staffed ? { id: 'I1', name: 'Jordan', report: { state: 'ready', value: latest } } : null },
+  member: { state: 'ready', value: staffed ? { id: 'I1', name: 'Jordan', line: null, portraitUrl, report: { state: 'ready', value: latest } } : null },
 });
 const day = (change: Partial<RoundDayMember>, date = '2026-12-28'): RoundDay => ({ date, members: [{ roleId: ROLE.id, instanceId: 'I1', state: 'written', ...change }] });
 const text = { writtenAtUtc: '2026-12-28T06:00:00Z', say: 'Now {f:bugs} bugs are open', mark: 'proven' as const, sources: [], facts: [{ id: 'bugs', value: '4', form: 'number' }] };
@@ -60,6 +60,15 @@ describe('roundTile', () => {
       expect(absent).toMatchObject({ name: 'Quality lead', headline: null, line: { label: 'Not staffed' } });
       expect(absent.widget?.headline).toMatchObject({ value: '4', compare: '2 new', judgement: 'worse' });
     }
+  });
+
+  it('shows the picture of the member, and the drawing of the role without one or while nobody holds it', () => {
+    const picture = '/api/workspaces/ws/portraits/abc';
+    const drawing = 'assets/portraits/quality-lead.svg';
+    expect(tile({}, seat(report(0), true, picture)).portrait).toBe(picture);
+    expect(tile({}).portrait).toBe(drawing);
+    expect(tile({}, seat(null, false)).portrait).toBe(drawing);
+    expect(tile({ day: day({ state: 'not-staffed', instanceId: null }) }, seat(report(0), true, picture)).portrait).toBe(drawing);
   });
 
   it('shows the chosen widget of the board', () => {

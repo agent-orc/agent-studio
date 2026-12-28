@@ -2,10 +2,12 @@ import { expect, test, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  exampleBoard, exampleCostAccount, exampleDecisions, exampleGoal, exampleJournal, examplePage,
+  exampleBoard, exampleCostAccount, exampleDecisionDocument, exampleDecisions, exampleGoal, exampleJournal, examplePage,
   examplePageDocument, exampleStatus,
 } from '../../src/app/features/goals/testing/goal-page.fixture';
 import { fixtureMilestoneList } from '../../src/app/features/progress-story/testing/milestone-fixtures';
+import type { WorkbenchDecisionResponse } from '../../src/app/models/project-docs.model';
+import { checkAccessibility } from '../helpers/accessibility';
 import { setTheme } from '../helpers/theme';
 
 // AGT-5288: the goal page U1 (header) and U2 (milestone timeline), and Goals in the Work group (U9).
@@ -32,10 +34,11 @@ const journalFirst = exampleJournal(50);
 const journalOlder = exampleJournal(4, undefined, 50);
 const journalCursor = `${journalFirst[49].at}|${journalFirst[49].id}`;
 
-interface MockOptions { pageDocument?: boolean; moves?: unknown[]; costAccount?: boolean; achieved?: boolean; journalBefore?: (string | null)[] }
+interface MockOptions { pageDocument?: boolean; decisions?: boolean; demo?: boolean; confirms?: { responses: WorkbenchDecisionResponse[]; actor: string }[]; moves?: unknown[]; costAccount?: boolean; achieved?: boolean; journalBefore?: (string | null)[] }
 
 async function mockStudio(page: Page, role: 'owner' | 'operator', options: MockOptions = {}) {
-  const { moves = [], costAccount = true, journalBefore = [], pageDocument = false, achieved = false } = options;
+  const { moves = [], costAccount = true, journalBefore = [], decisions = false, demo = false, pageDocument = decisions, achieved = false, confirms = [] } = options;
+  let recorded: WorkbenchDecisionResponse[] | undefined;
   await page.route('**/hubs/v1/studio/negotiate**', route => route.fulfill({ json: {
     negotiateVersion: 1, connectionId: 'goal-mock', connectionToken: 'goal-mock',
     availableTransports: [{ transport: 'WebSockets', transferFormats: ['Text', 'Binary'] }] } }));
@@ -55,6 +58,7 @@ async function mockStudio(page: Page, role: 'owner' | 'operator', options: MockO
     const json = (payload: unknown) => route.fulfill({ json: payload });
     if (path === '/api/v1/studio/auth/status' || path === '/api/auth/status') return json({
       profile: 'local', bootstrapRequired: false, authenticated: true, user: { id: role, role, displayName: `Studio ${role}` } });
+    if (path === '/api/environment') return json({ isDev: false, devTools: {}, publicDemo: { active: demo, profile: null } });
     if (path === '/api/operator/attention') return json({ items: [], count: 0 });
     if (path.endsWith('/milestones')) return json(fixtureMilestoneList([]));
     if (path === `/api/workspaces/${workspace.id}/team-members`) return json({ teamMembers: [] });
@@ -71,7 +75,21 @@ async function mockStudio(page: Page, role: 'owner' | 'operator', options: MockO
     if (path === `${goalUrl}/status`) return json(current.state === 'achieved' ? exampleStatus({ state: null, rule: null, forecast: null, continuesWhen: null })
       : current.state === 'paused'
       ? exampleStatus({ state: 'paused', continuesWhen: 'The Owner resumes the goal.', problems }) : exampleStatus({ problems }));
-    if (path === `/api/projects/${project.id}/workbenches/${examplePage.id}`) return json(examplePageDocument());
+    if (path === `/api/projects/${project.id}/workbenches/${examplePage.id}`) return json(decisions ? exampleDecisionDocument(recorded) : examplePageDocument());
+    if (path.startsWith(`/api/projects/`) && path.endsWith('/decisions/prepare'))
+      return json({ success: true, revision: null, fingerprint: 'f2', responses: route.request().postDataJSON().responses });
+    if (path.startsWith(`/api/projects/`) && path.endsWith('/decisions/confirm')) {
+      const body = route.request().postDataJSON();
+      confirms.push(body);
+      // As the server stores it: a comment is only extended, and each part has its name and time.
+      const before = recorded ?? exampleDecisionDocument().workbench.recordedResponses!;
+      recorded = (body.responses as WorkbenchDecisionResponse[]).map(response => {
+        const earlier = before.find(candidate => candidate.decisionId === response.decisionId);
+        const added = (response.comment ?? '').slice(earlier?.comment?.length ?? 0).trim();
+        return { ...response, commentEntries: [...earlier?.commentEntries ?? [], ...(added ? [{ text: added, by: body.actor, at: stamp }] : [])] };
+      });
+      return json({ success: true, decisionStage: 'succeeded', responses: recorded });
+    }
     if (path === `${goalUrl}/decisions`) return json(exampleDecisions());
     if (path === `${goalUrl}/journal`) {
       const before = url.searchParams.get('before');
@@ -259,6 +277,138 @@ for (const [device, viewport] of [
 for (const [device, viewport] of [
   ['1440', { width: 1440, height: 900 }], ['390', { width: 390, height: 844 }],
 ] as const) {
+  test(`the Owner answers the decisions of the goal at ${device} px with the keyboard only`, async ({ page }, testInfo) => {
+    await page.setViewportSize(viewport);
+    await page.clock.setFixedTime(new Date(stamp));
+    const confirms: NonNullable<MockOptions['confirms']> = [];
+    await mockStudio(page, 'owner', { decisions: true, confirms });
+    await page.goto(`/#/goals/${project.id}/${goal.key}`, { waitUntil: 'domcontentloaded' });
+    const view = page.getByTestId('goal-page');
+    const rail = view.getByTestId('goal-decisions');
+    const row = (id: string) => rail.locator(`[data-question-id="${id}"]`);
+    const rows = rail.getByTestId('dossier-rail-item');
+    const report = view.frameLocator('[data-testid="dossier-report-frame"]');
+    await expect(rows).toHaveCount(3);
+    const header = (await view.getByTestId('goal-page-header').boundingBox())!;
+    const box = (await rail.boundingBox())!;
+    expect(box.y - header.y - header.height).toBeLessThan(40);
+    expect(box.y + box.height).toBeLessThanOrEqual((await view.getByTestId('goal-document').boundingBox())!.y);
+    expect(await rows.evaluateAll(items => items.map(item => (item as HTMLElement).dataset['questionId']))).toEqual(['window', 'old-server', 'backup']);
+
+    // The document marks the rail at once.
+    await report.locator('[data-option-id="weekday"] input').check();
+    await expect(row('window')).toHaveAttribute('data-status', 'marked');
+    await expect(rail.getByTestId('dossier-rail-confirm-all')).toHaveCount(0);
+
+    // From here on only the keyboard: the comment, the next question, then both answers together.
+    await view.getByTestId('goal-page-title').click();
+    await row('window').locator('input:checked').focus();
+    await page.keyboard.press('Tab');
+    const comment = row('window').getByTestId('dossier-rail-note');
+    await expect(comment).toBeFocused();
+    await expect(comment).toHaveAttribute('rows', '4');
+    const fourRows = (await comment.boundingBox())!.height;
+    expect(fourRows).toBeGreaterThan(80);
+    await page.keyboard.type('A weekday evening has fewer readers.');
+    for (const line of ['Tell the readers one week before.', 'Then:', '1. Make a backup.', '2. Move the smallest wiki first.', '3. Read ten pages in each wiki.',
+      '4. Move the other wikis.', '5. Keep the old address for a month.']) {
+      await page.keyboard.press('Enter');
+      await page.keyboard.type(line);
+    }
+    await expect(comment).toHaveValue(/^A weekday evening has fewer readers\.\nTell the readers one week before\.\nThen:/);
+    await expect(comment).toHaveAttribute('rows', '8');
+    expect((await comment.boundingBox())!.height).toBeGreaterThan(fourRows * 1.7);
+    await page.keyboard.press('Tab');
+    await expect(row('window').getByTestId('dossier-rail-confirm')).toBeFocused();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
+    await expect(row('old-server').locator('[data-option-id="keep"] input')).toBeFocused();
+    await expect(row('old-server')).toHaveAttribute('data-status', 'open');
+    await page.keyboard.press('Space');
+    await expect(row('old-server')).toHaveAttribute('data-status', 'marked');
+    await page.keyboard.press('ArrowDown');
+    await expect(report.locator('[data-option-id="stop"] input')).toBeChecked();
+    await expect(rail.getByTestId('dossier-rail-confirm-all')).toHaveText('Confirm 2 answers');
+
+    expect(await view.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(false);
+    mkdirSync(resultDir, { recursive: true });
+    // Tall enough to show the whole rail in one picture.
+    await page.setViewportSize({ ...viewport, height: 1500 });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await rail.screenshot({ animations: 'disabled', path: join(resultDir, `goal-decisions-open-${device}-${theme}.png`) });
+      await checkAccessibility(page, testInfo, `goal-decisions-open-${device}-${theme}`, '[data-testid="goal-decisions"]');
+    }
+
+    await rail.getByTestId('dossier-rail-confirm-all').focus();
+    await page.keyboard.press('Enter');
+    await expect(rail.getByTestId('dossier-rail-progress')).toContainText('3 of 3 confirmed');
+    expect(confirms[0].actor).toBe('Studio owner');
+    expect(confirms[0].responses.map(response => [response.decisionId, response.selectedOptionIds[0]]))
+      .toEqual([['backup', 'nightly'], ['window', 'weekday'], ['old-server', 'stop']]);
+    await expect(row('window').getByTestId('dossier-rail-choice')).toHaveText('On a weekday evening');
+    await expect(row('window').getByTestId('dossier-rail-comment')).toContainText('Studio owner');
+
+    // A paragraph more; the earlier text has no field.
+    await row('backup').getByTestId('dossier-rail-add').focus();
+    await page.keyboard.press('Enter');
+    await expect(row('backup').getByTestId('dossier-rail-add-text')).toBeFocused();
+    await expect(row('backup').locator('textarea')).toHaveCount(1);
+    await page.keyboard.type('Every hour once the shop is open.');
+    await rail.screenshot({ animations: 'disabled', path: join(resultDir, `goal-decisions-add-${device}-dark.png`) });
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Enter');
+    await expect(row('backup').getByTestId('dossier-rail-comment')).toHaveCount(2);
+    await expect(row('backup').getByTestId('dossier-rail-add')).toBeFocused();
+    expect(confirms[1].responses[0].comment).toBe('One day of edits is a loss we can explain.\n\nEvery hour once the shop is open.');
+
+    // A confirmed answer can change; it waits as marked, and the focus stays on the choice.
+    await row('backup').getByTestId('dossier-rail-toggle').focus();
+    await page.keyboard.press('Enter');
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('ArrowDown');
+    await expect(row('backup')).toHaveAttribute('data-status', 'marked');
+    await expect(row('backup').locator('[data-option-id="hourly"] input')).toBeFocused();
+    await page.keyboard.press('ArrowUp');
+    await expect(row('backup')).toHaveAttribute('data-status', 'confirmed');
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Enter');
+
+    expect(await view.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(false);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)).toBe(false);
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await rail.screenshot({ animations: 'disabled', path: join(resultDir, `goal-decisions-confirmed-${device}-${theme}.png`) });
+    }
+    await page.setViewportSize(viewport);
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await view.getByTestId('goal-page-header').scrollIntoViewIfNeeded();
+      await page.screenshot({ animations: 'disabled', path: join(resultDir, `goal-decisions-page-${device}-${theme}.png`) });
+      await checkAccessibility(page, testInfo, `goal-decisions-confirmed-${device}-${theme}`, '[data-testid="goal-decisions"]');
+    }
+  });
+
+  test(`a person who may not decide reads the decisions at ${device} px`, async ({ page }, testInfo) => {
+    await page.setViewportSize(viewport);
+    await page.clock.setFixedTime(new Date(stamp));
+    // The server keeps a networked viewer away from goals altogether; the public demo reads them.
+    await mockStudio(page, 'operator', { decisions: true, demo: true });
+    await page.goto(`/#/goals/${project.id}/${goal.key}`, { waitUntil: 'domcontentloaded' });
+    const rail = page.getByTestId('goal-decisions');
+    await expect(rail.getByTestId('dossier-rail-item')).toHaveCount(3);
+    await expect(rail.locator('button, input, textarea')).toHaveCount(0);
+    await expect(rail.locator('[data-question-id="backup"]').getByTestId('dossier-rail-comment')).toContainText('One day of edits');
+    await expect(page.frameLocator('[data-testid="dossier-report-frame"]').locator('[data-option-id="weekend"] input')).toBeDisabled();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)).toBe(false);
+    mkdirSync(resultDir, { recursive: true });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await rail.screenshot({ animations: 'disabled', path: join(resultDir, `goal-decisions-read-only-${device}-${theme}.png`) });
+    }
+    await checkAccessibility(page, testInfo, `goal-decisions-read-only-${device}`, '[data-testid="goal-decisions"]');
+  });
+
   test(`an achieved goal says so and the Owner brings it back at ${device} px`, async ({ page }) => {
     await page.setViewportSize(viewport);
     const pageErrors: string[] = [];

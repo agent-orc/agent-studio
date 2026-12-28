@@ -1,0 +1,26 @@
+@use '../../../styles/mixins' as m;
+
+:host { display: block; min-width: 0; }
+
+.more-options__head {
+  @include m.disclosure-control;
+
+  min-height: var(--studio-row-min-h-interactive);
+  padding-inline: 0;
+}
+
+.more-options__name {
+  flex: none;
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-font-size-md);
+  font-weight: 500;
+}
+
+.more-options__summary {
+  min-width: 0;
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-sm);
+  overflow-wrap: anywhere;
+}
+
+.more-options__body { padding-top: var(--studio-spacing-3); }

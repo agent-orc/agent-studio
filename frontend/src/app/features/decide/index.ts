@@ -3,10 +3,15 @@
  * Decide and the morning round share it, so both send the same requests.
  */
 export {
-  DECIDE_GROUPS, OWNER_CHECK_TEXT, countText, heldText, sentenceStart, waitingText, type DecideAnswer, type DecideGroup, type DecideItem,
+  OWNER_CHECK_TEXT, countText, heldText, sentenceStart, waitingText, type DecideAnswer, type DecideItem,
 } from './models/decide-item';
 export {
-  proofText, type DecideCheck, type DecideFile, type DecideOption, type DecideQuestion, type DecideReply,
+  SHOWN_FIRST, decideLead, decideOrder, dueOf, effortText, kindName, orderedItems,
+  type DecideKindName, type DecideOrderGroup,
+} from './models/decide-order';
+export { waitingCards, type DecideEffect } from './models/decide-effect';
+export {
+  commentLimit, proofText, type DecideCheck, type DecideKind, type DecideFile, type DecideOption, type DecideQuestion, type DecideReply,
 } from './models/decide-question';
 export { DECIDE_LIST_HOST, type DecideListHost } from './services/decide-list-host';
 export { DecideListService } from './services/decide-list.service';

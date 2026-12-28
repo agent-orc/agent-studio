@@ -31,6 +31,8 @@ public sealed class TransitionDecisionBoundaryTests
         "BriefCheckRoutingPolicy",
         // AGT-5469: release of a finished card after a green production deploy.
         "GreenDeployReleasePolicy",
+        // AGT-5537: start of a prepared version of Studio itself.
+        "StudioVersionStartPolicy",
         // AGT-3207: interventions on operational stall events.
         "StallInterventionPolicy",
         // AGT-5480: confirmation, grouping and closing of a lost provider sign-in.

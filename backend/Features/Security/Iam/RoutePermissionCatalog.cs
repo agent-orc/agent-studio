@@ -314,6 +314,15 @@ public static class RoutePermissionCatalog
         foreach (var path in new[] { records, records + "/import" })
             rules.Add(new Rule("POST", Split(path), new RequiredPermissionMetadata(
                 IamPermissions.WorkspaceSettingsWrite, OperatorTokenReport: true)));
+        // AGT-5537: the handlers require the installation Owner. The deploy service may only ask and turn the hold on.
+        const string studioVersion = AgentStudio.Deploy.StudioVersionStartEndpoints.Path;
+        Add("GET", IamPermissions.WorkspaceRead, studioVersion);
+        foreach (var (method, path) in new[] { ("POST", studioVersion + "/question"), ("PUT", studioVersion + "/hold") })
+            rules.Add(new Rule(method, Split(path), new RequiredPermissionMetadata(
+                IamPermissions.WorkspaceOperate, OperatorTokenReport: true)));
+        Add("PUT", IamPermissions.WorkspaceAdminister, studioVersion + "/refused/{}");
+        Add("DELETE", IamPermissions.WorkspaceAdminister, studioVersion + "/refused/{}");
+        Add("POST", IamPermissions.WorkspaceAdminister, studioVersion + "/start");
         // Instance deploy records (AGT-3879): the report routes check their own
         // deploy reporter token; issuing or revoking one is an Owner action.
         Add("POST", IamPermissions.Anonymous, "/api/instance/deploy/runs", "/api/instance/deploy/runs/{}/finish");
@@ -342,7 +351,7 @@ public static class RoutePermissionCatalog
             "/api/projects/{}/deploy/runbooks/runs/{}", "/api/projects/{}/deploy/runbooks/runs/{}/log",
             "/api/projects/{}/deploy/release-knowledge", "/api/projects/{}/deploy/settings",
             "/api/projects/{}/deploy/quick-changes", "/api/projects/{}/deploy/quick-changes/{}",
-            "/api/projects/{}/deploy/quick-changes/{}/pictures/{}");
+            "/api/projects/{}/deploy/quick-changes/{}/pictures/{}", "/api/projects/{}/deploy/beta-release");
         Add("PUT", IamPermissions.WorkspaceAdminister, "/api/projects/{}/deploy/settings", "/api/projects/{}/acceptance-rail",
             "/api/projects/{}/green-deploy-release");
         // Release notes are product copy, written like project documentation.
@@ -359,6 +368,9 @@ public static class RoutePermissionCatalog
             "/api/projects/{}/deploy/releases/{}/deployments", "environmentId");
         Environment("POST", IamPermissions.EnvironmentProductionDeployApprove,
             "/api/projects/{}/deploy/deployments/{}/approve", IamEnvironments.Production);
+        // AGT-5572: releasing the Beta to Master is the same approval in one step.
+        Environment("POST", IamPermissions.EnvironmentProductionDeployApprove,
+            "/api/projects/{}/deploy/beta-release", IamEnvironments.Production);
         Environment("POST", IamPermissions.EnvironmentProductionDeployApprove,
             "/api/projects/{}/deploy/deployments/{}/reject", IamEnvironments.Production);
         Environment("POST", IamPermissions.EnvironmentProductionDeploy,
@@ -583,8 +595,8 @@ public static class RoutePermissionCatalog
             "exclusive",
             // AGT-5565: the quick mark; the handler also requires the deploy right for the target.
             "quick",
-            // AGT-5422: the loss a card should reduce and its target.
-            "improvement");
+            // AGT-5422: the loss a card should reduce and its target. AGT-5598: the lesson of its check.
+            "improvement", "improvement/lesson");
         Under("POST", IamPermissions.ProjectRunsOperate, "/api/tasks/{}",
             "review-observations", "review-observations/{}/later-evidence", "review-observations/{}/finding-outcomes");
         Under("W", IamPermissions.ProjectCardsWrite, "/api/projects/{}", "auto-tag/backfill", "auto-tag/backfill-jobs", "tag-maintenance/**");

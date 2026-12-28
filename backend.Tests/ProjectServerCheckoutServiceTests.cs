@@ -26,10 +26,7 @@ public sealed class ProjectServerCheckoutServiceTests : IDisposable
     {
         Directory.CreateDirectory(_root);
         _origin = Path.Combine(_root, "origin.git");
-        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
-        {
-            ["TaskRepository"] = _root,
-        }).Build();
+        var config = Configuration();
         _projects = new ProjectRegistry(config, NullLogger<ProjectRegistry>.Instance);
         _settings = new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, config);
     }
@@ -96,7 +93,8 @@ public sealed class ProjectServerCheckoutServiceTests : IDisposable
     }
 
     [Fact]
-    public async Task Foreign_folder_at_the_checkout_path_is_never_overwritten()
+    [Trait("Category", "MachineBound")]
+    public async Task A_taken_folder_leads_to_a_free_one_and_stays_untouched()
     {
         SeedOrigin(publishDevelop: false);
         var project = AddUrlProject("Occupied");
@@ -104,11 +102,69 @@ public sealed class ProjectServerCheckoutServiceTests : IDisposable
         Directory.CreateDirectory(occupied);
         File.WriteAllText(Path.Combine(occupied, "notes.txt"), "keep me");
 
-        var failed = await Service().RunAsync(project.Id, CancellationToken.None);
+        File.WriteAllText(occupied + "-2", "a file, not a folder");
 
-        Assert.Equal("failed", failed.State);
-        Assert.Contains("already exists", failed.Error);
+        var finished = await Service().RunAsync(project.Id, CancellationToken.None);
+
+        Assert.Equal("ready", finished.State);
+        Assert.Equal(occupied + "-3", finished.RepositoryPath);
+        Assert.True(File.Exists(Path.Combine(occupied + "-3", "README.md")));
+        Assert.Equal("keep me", File.ReadAllText(Assert.Single(Directory.GetFileSystemEntries(occupied))));
+        Assert.Equal("a file, not a folder", File.ReadAllText(occupied + "-2"));
+
+        // Deleting the project removes Studio's own copy only.
+        NetworkedRepositoryCheckout.RemoveIfOwned(_projects.FindById(project.Id)!);
+        Assert.False(Directory.Exists(occupied + "-3"));
         Assert.Equal("keep me", File.ReadAllText(Path.Combine(occupied, "notes.txt")));
+    }
+
+    [Theory]
+    [InlineData("PROJ-7-old")]
+    [InlineData("PROJ-71")]
+    [InlineData("PROJ-7-")]
+    public void Deleting_a_project_keeps_a_folder_studio_did_not_name(string folder)
+    {
+        var path = Path.Combine(_root, "repository-checkouts", folder);
+        Directory.CreateDirectory(path);
+
+        NetworkedRepositoryCheckout.RemoveIfOwned(new ProjectRecord
+        {
+            Id = "PROJ-7", RepositoryPath = path, StorageLocation = Path.Combine(_root, "projects", "PROJ-7", "tasks"),
+        });
+
+        Assert.True(Directory.Exists(path));
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task A_subfolder_chosen_before_the_copy_becomes_the_working_directory()
+    {
+        SeedOrigin(publishDevelop: false, "apps/web/index.html");
+        var workspaces = new WorkspaceRegistry(Configuration(), NullLogger<WorkspaceRegistry>.Instance);
+        var project = AddUrlProject("Monorepo");
+        _projects.Update(project.Id, new UpdateProjectRequest { RepositorySubfolder = "apps/missing" }, workspaces);
+        var service = Service();
+
+        var failed = await service.RunAsync(project.Id, CancellationToken.None);
+        Assert.Equal("failed", failed.State);
+        Assert.Contains("'apps/missing' does not exist in the repository", failed.Error);
+        Assert.Null(_projects.FindById(project.Id)!.RepositoryPath);
+        Assert.Empty(Directory.GetDirectories(Path.Combine(_root, "repository-checkouts")));
+
+        _projects.Update(project.Id, new UpdateProjectRequest { RepositorySubfolder = @"apps\web/" }, workspaces);
+        Assert.Equal("apps/web", ProjectSummary.From(_projects.FindById(project.Id)!).RepositorySubfolder);
+        var ready = await service.RunAsync(project.Id, CancellationToken.None);
+
+        Assert.Equal("ready", ready.State);
+        var registered = _projects.FindById(project.Id)!;
+        Assert.Equal(Path.Combine(ready.RepositoryPath!, "apps", "web"), registered.RootPath);
+        Assert.Equal("apps/web", ProjectSummary.From(registered).RepositorySubfolder);
+
+        var cleared = _projects.Update(project.Id, new UpdateProjectRequest { ClearRepositorySubfolder = true }, workspaces);
+        Assert.Equal(cleared.RepositoryPath, cleared.RootPath);
+        foreach (var outside in new[] { "../other", "/etc", "C:/other", "apps/.git" })
+            Assert.Throws<ArgumentException>(() => _projects.Update(project.Id,
+                new UpdateProjectRequest { RepositorySubfolder = outside }, workspaces));
     }
 
     [Fact, Trait("Category", "MachineBound")]
@@ -122,11 +178,6 @@ public sealed class ProjectServerCheckoutServiceTests : IDisposable
         Git(target, "remote", "set-url", "origin", Url);
         File.WriteAllText(Path.Combine(target, "README.md"), "owner edit");
         var service = Service(networked: true);
-
-        var failed = await service.RunAsync(project.Id, CancellationToken.None);
-        Assert.Equal("failed", failed.State);
-        Assert.Contains("already exists", failed.Error);
-        Assert.Equal("owner edit", File.ReadAllText(Path.Combine(target, "README.md")));
 
         _projects.SetRepositoryPath(project.Id, target);
         Assert.Equal("present", service.Get(project.Id)?.State);
@@ -150,6 +201,11 @@ public sealed class ProjectServerCheckoutServiceTests : IDisposable
     {
         if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);
     }
+
+    private IConfiguration Configuration() => new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+    {
+        ["TaskRepository"] = _root,
+    }).Build();
 
     private ProjectServerCheckoutService Service(bool networked = false)
     {
@@ -192,7 +248,7 @@ public sealed class ProjectServerCheckoutServiceTests : IDisposable
         });
     }
 
-    private void SeedOrigin(bool publishDevelop)
+    private void SeedOrigin(bool publishDevelop, string? extraFile = null)
     {
         var seed = Path.Combine(_root, "seed");
         Directory.CreateDirectory(seed);
@@ -201,7 +257,12 @@ public sealed class ProjectServerCheckoutServiceTests : IDisposable
         Git(seed, "config", "user.name", "Fixture");
         Git(seed, "config", "user.email", "fixture@example.invalid");
         File.WriteAllText(Path.Combine(seed, "README.md"), "fixture\n");
-        Git(seed, "add", "README.md");
+        if (extraFile is not null)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(seed, extraFile))!);
+            File.WriteAllText(Path.Combine(seed, extraFile), "extra\n");
+        }
+        Git(seed, "add", ".");
         Git(seed, "commit", "-m", "initial");
         Git(seed, "remote", "add", "origin", _origin);
         Git(seed, "push", "origin", "main");

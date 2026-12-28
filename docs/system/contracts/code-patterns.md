@@ -65,7 +65,7 @@ description: >
 filePattern: frontend/src/app/.*\.(html|ts)$
 excludeFilePattern: frontend/src/app/components/tooltip/
 candidateMarker: title=|\[title\]|\[attr\.title\]|appTip|titleAttr|selector:\s*['"][^'"]*tooltip|class\s+\w*Tooltip
-badVariant: (?i)<(?!app-|ng-|mat-|cdk-)[a-z][\w-]*(?=[^>]*(?:\s(?:title|\[title\]|\[attr\.title\])\s*=))|` title="|titleAttr\s*=|\[appTip\]|selector:\s*['"][^'"]*tooltip|class\s+\w*Tooltip
+badVariant: (?i)<(?!app-|sui-|ng-|mat-|cdk-)[a-z][\w-]*(?=[^>]*(?:\s(?:title|\[title\]|\[attr\.title\])\s*=))|` title="|titleAttr\s*=|\[appTip\]|selector:\s*['"][^'"]*tooltip|class\s+\w*Tooltip
 severityIfBad: Warn
 ```
 

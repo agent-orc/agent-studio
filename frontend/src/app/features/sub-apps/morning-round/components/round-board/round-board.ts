@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, linkedSignal } fr
 import { NowTickService } from '../../../../../services/now-tick.service';
 import { DecideListService } from '../../../../decide';
 import { RoundPlayerComponent, RoundPlayerService } from '../../../../round-player';
-import { finishedMembers, writtenAt } from '../../models/round-day';
+import { finishedMembers, objectionNote, writtenAt } from '../../models/round-day';
 import { roundHref } from '../../models/round-project';
 import { isRoundQuestion, roleOfQuestion } from '../../models/round-question';
 import { ready } from '../../models/round-seat';
@@ -53,6 +53,7 @@ export class RoundBoardComponent {
   protected readonly times = computed(() => {
     const now = new Date(this.now());
     const [day, run, settings] = [this.board.day(), this.board.run(), this.board.settings()];
+    if (run && finishedMembers(run) === run.members.length) return 'Written, the members read each other';
     if (run) return `Writing, ${finishedMembers(run)} of ${run.members.length} done`;
     const written = day && writtenAt(day);
     const next = settings?.enabled && settings.nextRunUtc ? shortMoment(new Date(settings.nextRunUtc), now).replace(/^Today/, 'today') : null;
@@ -61,6 +62,8 @@ export class RoundBoardComponent {
       next ? `next ${next}` : settings && !settings.enabled ? 'schedule off' : null,
     ].filter(Boolean).join(' · ');
   });
+
+  protected readonly objections = computed(() => this.board.run() ? null : objectionNote(this.board.day(), new Date(this.now())));
 
   /**
    * The project whose round can be played. A run replaces the texts, so the players leave

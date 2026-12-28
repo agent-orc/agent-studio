@@ -1,0 +1,27 @@
+@if (comments().length > 0) {
+  <ol class="comments" [attr.aria-label]="'Comment on ' + title()" data-testid="dossier-rail-comments">
+    @for (comment of comments(); track $index) {
+      <li class="comments__entry" data-testid="dossier-rail-comment">
+        <p class="comments__text">{{ comment.text }}</p>
+        <p class="comments__meta">{{ comment.by }}@if (comment.at) {, <time [attr.datetime]="comment.at">{{ comment.at | date: 'd MMM y, HH:mm' }}</time> }</p>
+      </li>
+    }
+  </ol>
+}
+@if (canAdd()) {
+  @if (writing()) {
+    <app-comment-field label="Add to comment" help="Your text goes below the comment. The earlier text stays as it is."
+      testId="dossier-rail-add-text" [value]="text()" [maxLength]="room()" [disabled]="disabled()" (valueChange)="text.set($event)" />
+    <div class="comments__actions">
+      <button type="button" class="btn btn--primary" data-testid="dossier-rail-add-save" [appPendingButton]="busy()" pendingLabel="Saving…"
+              [disabled]="disabled() || !text().trim()" (click)="save()">Save comment</button>
+      <button type="button" class="btn btn--ghost" data-testid="dossier-rail-add-cancel" [disabled]="busy()" (click)="close()">Cancel</button>
+    </div>
+  } @else {
+    <div class="comments__actions">
+      <button #toggle type="button" class="btn btn--ghost" data-testid="dossier-rail-add" [disabled]="disabled() || room() === 0"
+              [attr.aria-label]="'Add to comment: ' + title()" (click)="open()">Add to comment</button>
+      <ng-content />
+    </div>
+  }
+}

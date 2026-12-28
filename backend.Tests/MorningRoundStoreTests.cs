@@ -65,6 +65,43 @@ public sealed class MorningRoundStoreTests : IDisposable
         Assert.Equal(3, States(store).Length);
     }
 
+    [Fact]
+    public void An_objection_is_added_to_a_text_and_ends_with_the_text_it_is_about()
+    {
+        var store = Store();
+        var quality = MorningRoundTextValidatorTests.Valid() with { Objection = null };
+        var release = quality with { InstanceId = "release-manager-agt", RoleId = "release-manager", OccurrenceKey = "round-2" };
+        Assert.Empty(Write(quality));
+        Assert.Empty(Write(release));
+        var objection = MorningRoundTextValidatorTests.Valid().Objection! with { Text = "{f:deploy.version} has no proof." };
+        IReadOnlyList<RoundTextRefusal> Object(RoundObjection? value) => store.WriteObjection(Workspace, Project, Today, quality.InstanceId, value,
+            MorningRoundTextValidatorTests.Facts, Today);
+        RoundTextV1 Stored(string role) => store.Read(Workspace, Project, Today, Today)!.Members.Single(member => member.RoleId == role).Text!;
+
+        Assert.Equal(RoundTextRefusals.UnknownMember, Assert.Single(Object(objection with { ToInstanceId = "nobody" })).Code);
+        Assert.Null(Stored("quality-lead").Objection);
+        Assert.Empty(Object(objection));
+        Assert.Equal("3.2", Assert.Single(Stored("quality-lead").Objection!.Facts).Value);
+        Assert.Equal("{f:bugs.open} bugs are open.", Stored("quality-lead").Say);
+        // An objection of the day counts, whatever a later run led to.
+        store.WriteObjections(Workspace, Project, Today, new(RoundObjectionStates.None), Today);
+        Assert.Equal(new(RoundObjectionStates.Raised), store.Read(Workspace, Project, Today, Today)!.Objections);
+
+        // A new text of the author and a repeated write of the addressed one keep it; a new text of the addressed one ends it.
+        Assert.Empty(Write(quality with { OccurrenceKey = "round-3" }));
+        Assert.Empty(Write(release));
+        Assert.NotNull(Stored("quality-lead").Objection);
+        Assert.Empty(Write(release with { OccurrenceKey = "round-4" }));
+        Assert.Null(Stored("quality-lead").Objection);
+        Assert.Null(store.Read(Workspace, Project, Today, Today)!.Objections);
+
+        store.WriteObjections(Workspace, Project, Today, new(RoundObjectionStates.Skipped, "over-limit"), Today);
+        Assert.Equal(new(RoundObjectionStates.Skipped, "over-limit"), store.Read(Workspace, Project, Today, Today)!.Objections);
+        Assert.Empty(Object(objection));
+        Assert.Empty(Object(null));
+        Assert.Null(Stored("quality-lead").Objection);
+    }
+
     [Theory]
     [InlineData("quality-lead", "quality-lead-agt", "failed", " ")]
     [InlineData("quality-lead", null, "running", null)]

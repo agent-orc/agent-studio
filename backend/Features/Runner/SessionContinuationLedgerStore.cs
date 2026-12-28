@@ -10,6 +10,8 @@ public static class SessionContinuationLedgerStore
     public const string LedgerFileName = "session-continuation-ledger.jsonl";
     public const string DeltaFileName = "mechanical-round-delta.json";
     public const string FreshReasonFileName = "session-continuation-fresh-reason.txt";
+    /// <summary>The card's route was set to another provider than the one of its last session.</summary>
+    public const string RouteProviderChangedReason = "route-provider-changed";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     public static SessionContinuationLedgerEntry WithReceiptFallback(

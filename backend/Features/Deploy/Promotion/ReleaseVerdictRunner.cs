@@ -9,8 +9,14 @@ using AgentStudio.TeamMembers;
 
 namespace AgentStudio.Deploy;
 
-/// <summary>A read-only model verdict. The coordinator owns decision rights and settlement.</summary>
-internal sealed class ProdPromotionVerdictRunner(CliOneShotRegistry calls, TeamMemberActivationStore activations,
+/// <summary>What the release manager is asked about; <c>Project</c> is the display name of the released project.</summary>
+public interface IReleaseVerdictGrounds
+{
+    string Project { get; }
+}
+
+/// <summary>A read-only model verdict on one release question. The coordinator owns decision rights and settlement.</summary>
+internal sealed class ReleaseVerdictRunner(CliOneShotRegistry calls, TeamMemberActivationStore activations,
     AccessSecurityStore security, TimeProvider clock, RuntimePromptService prompts) : ITeamVerdictRunner
 {
     public TeamVerdictRun Start(TeamVerdictInput input, CancellationToken ct)
@@ -29,15 +35,16 @@ internal sealed class ProdPromotionVerdictRunner(CliOneShotRegistry calls, TeamM
             throw new InvalidOperationException("The deciding team member is unavailable.");
         var oneShot = calls.Get(CliTypes.Claude) ?? throw new InvalidOperationException("The team decision CLI is unavailable.");
         var model = ModelFamilyResolver.Resolve(ModelFamilies.ClaudeSonnet);
-        var grounds = (ProdPromotionRequest)input.Request.Grounds!;
-        var prompt = prompts.Render("prod-promotion-verdict.md", new Dictionary<string, string?>
+        var grounds = (IReleaseVerdictGrounds)input.Request.Grounds!;
+        var template = input.Request.DecisionKind == BetaReleasePolicy.Kind ? "beta-release-verdict.md" : "prod-promotion-verdict.md";
+        var prompt = prompts.Render(template, new Dictionary<string, string?>
         {
             ["title"] = member.Descriptor.Title,
             ["charter"] = member.Descriptor.Charter,
             ["evidence_json"] = JsonSerializer.Serialize(new { input.Request.Grounds, input.Verdicts }),
         }, new PromptCallContext(Project: grounds.Project, Step: input.Request.DecisionKind, Model: model));
         var timeout = TimeSpan.FromMinutes(2);
-        var directory = Directory.CreateTempSubdirectory("studio-prod-promotion-");
+        var directory = Directory.CreateTempSubdirectory("studio-release-verdict-");
         try
         {
             using var attribution = ModelInvocationPublisher.Attribute(new("team-member", workspace, grounds.Project,
@@ -62,8 +69,8 @@ internal sealed class ProdPromotionVerdictRunner(CliOneShotRegistry calls, TeamM
             if (text.StartsWith("```", StringComparison.Ordinal) && text.EndsWith("```", StringComparison.Ordinal))
                 text = text[(text.IndexOf('\n') + 1)..^3].Trim();
             var reply = JsonSerializer.Deserialize<Reply>(text, new JsonSerializerOptions(JsonSerializerDefaults.Web));
-            if (reply is not { Outcome: ProdPromotionPolicy.Approve or ProdPromotionPolicy.Hold,
-                    Sensitivity: "sensitive" or "not-sensitive" } || string.IsNullOrWhiteSpace(reply.Reason))
+            if (reply is not { Sensitivity: "sensitive" or "not-sensitive" } || string.IsNullOrWhiteSpace(reply.Reason)
+                || !input.Request.Outcomes.Contains(reply.Outcome, StringComparer.Ordinal))
                 throw new InvalidOperationException("The release decision did not supply a valid verdict.");
             return new(input.MemberId, reply.Outcome, CredentialRedactor.Redact(reply.Reason), reply.Sensitivity)
             {

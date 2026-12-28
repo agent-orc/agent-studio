@@ -49,7 +49,7 @@
       }
       @if (saveError()) { <p class="setting-row__error" role="alert">{{ saveError() }}</p> }
       @if (saveConfirmation()) {
-        <small class="setting-row__source" role="status" data-testid="project-execution-save-confirmation">{{ saveConfirmation() }}</small>
+        <small class="setting-row__source" role="status" data-testid="project-execution-save-confirmation">{{ saveConfirmation() }}{{ nextStep() ? ' Next step: ' + nextStep() + '.' : '' }}</small>
       }
     </sui-setting-row>
     @if (!managedPlacement() && pickupMode() === 'auto' && selectedHostId() === 'local' && !localCodingAdmitted()) {

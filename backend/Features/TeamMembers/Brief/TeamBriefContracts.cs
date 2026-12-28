@@ -51,7 +51,11 @@ internal sealed record TeamBriefGoal(string Project, string ProjectName, string 
 }
 
 /// <summary>Somebody who works on a goal: a member or a person.</summary>
-internal sealed record TeamBriefPerson(string Name);
+internal sealed record TeamBriefPerson(string Name)
+{
+    /// <summary>The instance id of the lead of a goal, by which the page finds the picture (AGT-5549).</summary>
+    public string? Member { get; init; }
+}
 
 /// <summary>The last report of a goal in one sentence.</summary>
 internal sealed record TeamBriefGoalReport(DateTime At, string By, string Text);

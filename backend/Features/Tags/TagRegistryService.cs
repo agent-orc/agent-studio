@@ -32,6 +32,8 @@ public sealed class TagRegistryService
 {
     private const string FileName = "tags.json";
     private const string DeletedSeedsFileName = "tags.deleted-seeds.json";
+    /// <summary>AGT-5537: a Studio version with a card that has this tag waits for the Owner. Only a person sets it.</summary>
+    public const string WaitForOwner = "wait-for-owner";
     private static readonly Regex IdPattern = new("^[a-z0-9-]{1,32}$", RegexOptions.Compiled);
 
     /// <summary>
@@ -69,7 +71,8 @@ public sealed class TagRegistryService
         new() { Id = "docs",          Label = "Docs",          Color = "#94e2d5", Description = "README / AGENTS / ADR / skill files / lookup index updates." },
         new() { Id = "observability", Label = "Observability", Color = "#f9e2af", Description = "Logs, metrics, drift reports, token aggregates, supervisor signals." },
         new() { Id = "orchestrator-moved", Label = "Orchestrator: moved", Color = "#b4befe", Description = "The orchestrator advanced this task toward Completed (accept-as-done), as opposed to a human accepting it." },
-        new() { Id = "outcome-silent-finish", Label = "Outcome: silent finish", Color = "#f9e2af", Description = "Codex stopped after its final tool call without a closing sentinel; the runner detected the silent-completion shape and finalized the run. The work is likely complete but the sign-off is missing - double-check before promoting." }
+        new() { Id = "outcome-silent-finish", Label = "Outcome: silent finish", Color = "#f9e2af", Description = "Codex stopped after its final tool call without a closing sentinel; the runner detected the silent-completion shape and finalized the run. The work is likely complete but the sign-off is missing - double-check before promoting." },
+        new() { Id = WaitForOwner, Label = "Wait for the Owner", Color = "#f38ba8", Description = "A new version of Studio that brings this card starts only after the Owner has started it." }
     ];
 
     /// <summary>

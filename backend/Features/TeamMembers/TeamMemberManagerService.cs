@@ -153,14 +153,23 @@ public sealed class TeamMemberManagerService
                 break;
             case "team-member.proposal.accept":
             {
-                var card = _cards.FindJob(original.PromotedTaskKey ?? "")
-                    ?? throw new TeamMemberManagerRefusal("promoted-card-not-found");
-                if (card.State != TaskStates.Preparation)
+                var accepted = _items.Find(workspaceId, original.ItemId ?? "");
+                // A lesson that keeps or replaces a change creates no card.
+                var card = accepted is { Lesson: not null, DraftCard: false } ? null
+                    : _cards.FindJob(original.PromotedTaskKey ?? "")
+                        ?? throw new TeamMemberManagerRefusal("promoted-card-not-found");
+                if (card is not null && card.State != TaskStates.Preparation)
                     throw new TeamMemberManagerRefusal("promoted-card-started");
-                var moved = await _transitions.MoveAsync(card.Id, TaskStates.Archive,
-                    card.WatchPath, ct, cause: actor, reason: "Owner undid manager promotion");
-                if (moved.Status != MoveJobStatus.Success)
-                    throw new TeamMemberManagerRefusal("promotion-undo-refused");
+                // The lesson goes first: a repeated undo accepts that it is gone, but not an archived card.
+                if (accepted is { Lesson: not null } && !_proposals.UndoLesson(accepted, actor))
+                    throw new TeamMemberManagerRefusal("undo-state-changed");
+                if (card is not null)
+                {
+                    var moved = await _transitions.MoveAsync(card.Id, TaskStates.Archive,
+                        card.WatchPath, ct, cause: actor, reason: "Owner undid manager promotion");
+                    if (moved.Status != MoveJobStatus.Success)
+                        throw new TeamMemberManagerRefusal("promotion-undo-refused");
+                }
                 _items.UndoManagerItem(workspaceId, original.ItemId!, null, null, true, actor, now);
                 break;
             }

@@ -52,6 +52,12 @@ internal static class CodingSelectionCalls
         if (info.PinMode == "hard" || info.PendingIntent?.ModelFallback is not null
             || SessionContinuationLedgerStore.PeekFreshReason(info.FolderPath) is not null)
             return null;
+        return LastSessionRoute(info);
+    }
+
+    /// <summary>The route of the card's last session, whether or not its next run may continue it.</summary>
+    internal static SelectionContinuation? LastSessionRoute(TaskInfo info)
+    {
         var session = SessionContinuationLedgerStore.Latest(info.FolderPath);
         if (session is { CapturedSessionId.Length: > 0, Model.Length: > 0 })
             return new(session.Provider, session.Model, session.ThinkingLevel);
