@@ -1,0 +1,13 @@
+:host { display: block; }
+
+.approval {
+  display: grid;
+  justify-items: start;
+  gap: var(--studio-spacing-3);
+
+  > * { max-inline-size: 100%; }
+  > app-member-presentation-changes, > app-change-preview, > app-loading-surface { justify-self: stretch; }
+}
+
+p { margin: 0; overflow-wrap: anywhere; }
+.muted { color: var(--studio-text-muted); }

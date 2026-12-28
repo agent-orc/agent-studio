@@ -99,7 +99,7 @@ test('a server lists its running cards by title and links to them', async ({ pag
   await load(page, '/#/m/server/coding');
   const cards = page.getByTestId('server-cards').getByRole('link');
   await expect(cards).toHaveText(['See every server on the phone', 'Find a document by its title', 'Send a message when a backup fails']);
-  await expect(cards.first()).toHaveAttribute('href', '#/tasks/FIX-1');
+  await expect(cards.first()).toHaveAttribute('href', '#/m/card/FIX-1');
   await expect(page.getByTestId('server-places')).toHaveText('And 3 more. There is room for four more.');
   await expect(page.getByTestId('server-backup')).toContainText('Not needed.');
   await expect(page.getByTestId('mobile-page-server')).not.toContainText('FIX-');

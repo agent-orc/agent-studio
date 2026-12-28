@@ -1,6 +1,7 @@
 import { signal } from '@angular/core';
 import { vi } from 'vitest';
 import type { OperatorCatalogue, StandingGrant } from '../models/standing-grant.model';
+import { StandingGrantsService } from '../services/standing-grants.service';
 
 export function operatorCatalogue(): OperatorCatalogue {
   return {
@@ -53,6 +54,8 @@ export function fakeStandingGrantsService(grants: StandingGrant[] = [standingGra
     state: signal<'idle' | 'loading' | 'ready' | 'denied' | 'error'>('ready'),
     busy: signal(false),
     error: signal<string | null>(null),
+    issueRequest: StandingGrantsService.prototype.issueRequest,
+    renewRequest: StandingGrantsService.prototype.renewRequest,
     load: vi.fn(() => Promise.resolve()),
     issue: vi.fn(() => Promise.resolve(standingGrant({ id: 'sgr_new' }))),
     renew: vi.fn(() => Promise.resolve(standingGrant())),

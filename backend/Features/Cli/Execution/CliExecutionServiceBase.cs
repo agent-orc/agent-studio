@@ -455,6 +455,11 @@ public partial class GenericCliExecutionService : ICliExecutionService
         return RunLogStore.ReadMerged(GetOutputLogDir(jobKey));
     }
 
+    public CliOutputSnapshot GetOutputSnapshot(string jobKey)
+        => _processes.TryGetValue(jobKey, out var info)
+            ? info.OutputBuffer.Snapshot()
+            : CliOutputSnapshots.Persisted(GetOutput(jobKey));
+
     public void DiscardPersistedOutput(string jobKey)
     {
         // If the process is still tracked, drop the open writer first so the
@@ -1439,7 +1444,7 @@ public partial class GenericCliExecutionService : ICliExecutionService
         public Process Process { get; }
         public CliExecution Execution { get; set; }
         public string WorkingDirectory { get; }
-        public List<CliOutputLine> OutputBuffer { get; } = [];
+        public CliOutputBuffer OutputBuffer { get; } = new();
         public SessionUsage? LastUsage { get; set; }
         public string? OutputLogPath { get; init; }
         public RunLogStore OutputLog { get; init; } = null!;

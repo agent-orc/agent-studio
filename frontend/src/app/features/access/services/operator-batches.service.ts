@@ -1,4 +1,5 @@
-import { stepUpMessage } from '../../../services/step-up-error';
+import { STEP_UP_ACTIONS, sendConfirmed, type StepUpTarget } from '../../../models/step-up.model';
+import { needsStepUp, stepUpMessage } from '../../../services/step-up-error';
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
@@ -11,6 +12,8 @@ export class OperatorBatchesService {
   readonly batches = signal<OperatorBatch[]>([]);
   readonly busy = signal(false);
   readonly error = signal<string | null>(null);
+  /** The decision that waits for a second factor of its own; a click-level batch never needs one. */
+  readonly stepUp = signal<StepUpTarget | null>(null);
 
   async load(): Promise<void> {
     try {
@@ -20,16 +23,23 @@ export class OperatorBatchesService {
     }
   }
 
-  async decide(id: string, selected: number[], approve: boolean): Promise<boolean> {
+  /** One decision for the shown selection. The sentence names it when it needs a second factor. */
+  target(id: string, selected: number[], approve: boolean, sentence: string): StepUpTarget {
+    return { action: STEP_UP_ACTIONS.operatorBatchDecide, method: 'POST', url: `${PATH}/${encodeURIComponent(id)}/decide`, body: { selected, approve }, sentence };
+  }
+
+  async decide(decision: StepUpTarget): Promise<boolean> {
     this.busy.set(true);
     this.error.set(null);
+    this.stepUp.set(null);
     try {
-      await firstValueFrom(this.http.post<OperatorBatch>(`${PATH}/${encodeURIComponent(id)}/decide`, { selected, approve }));
+      await firstValueFrom(sendConfirmed<OperatorBatch>(this.http, decision));
       await this.load();
       return true;
     } catch (failure) {
       await this.load();
-      this.error.set(stepUpMessage(failure, 'The batch was not confirmed. Refresh the batch and retry.'));
+      this.stepUp.set(needsStepUp(failure) ? decision : null);
+      if (!this.stepUp()) this.error.set(stepUpMessage(failure, 'The batch was not confirmed. Refresh the batch and retry.'));
       return false;
     } finally {
       this.busy.set(false);

@@ -31,10 +31,12 @@ public static class ChatActionKinds
 
     internal const string GoalSet = "goal.set";
     internal const string MemberModelSet = "member.model.set";
+    internal const string MemberPresentationSet = TeamMembers.TeamPresentationProposal.Kind;
     internal const string AgentRuleSet = "agent-rule.set";
     internal const string TeamEdit = "team.edit";
 
-    internal static bool IsConfigurationChange(string kind) => kind is GoalSet or MemberModelSet or AgentRuleSet or TeamEdit;
+    internal static bool IsConfigurationChange(string kind) => kind is GoalSet or MemberModelSet or MemberPresentationSet
+        or AgentRuleSet or TeamEdit;
 
     // Member proposals use the team decision coordinator. Studio chat keeps its existing kinds.
     internal static readonly IReadOnlyDictionary<string, string> MemberOperations = new Dictionary<string, string>(StringComparer.Ordinal)
@@ -48,6 +50,7 @@ public static class ChatActionKinds
         [DocumentMove] = OperatorOperationIds.DossierMove,
         [GoalSet] = OperatorOperationIds.GoalChange,
         [MemberModelSet] = OperatorOperationIds.TeamMemberChangeRequest,
+        [MemberPresentationSet] = OperatorOperationIds.TeamMemberChangeRequest,
         [AgentRuleSet] = OperatorOperationIds.CatalogueChange,
         [TeamEdit] = TeamMembers.TeamAuthority.Edit,
     };

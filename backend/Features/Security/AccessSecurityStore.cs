@@ -39,8 +39,8 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
     private readonly Dictionary<string, LoginAttempt> _usernameLoginAttempts = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DateTime> _recentSuccessfulLogins = new(StringComparer.Ordinal);
     private readonly Dictionary<string, DateTime> _usernameClientDelays = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, string> _pendingTotpSecrets = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, (string Challenge, DateTime ExpiresAt)> _passkeyChallenges = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (string Secret, string? ConfirmedDigest)> _pendingTotpSecrets = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, PasskeyChallenge> _passkeyChallenges = new(StringComparer.Ordinal);
     private readonly LoginOverflowBudget _overflowClientAttempts = new();
     private readonly LoginOverflowBudget _overflowUsernameAttempts = new();
     private readonly LoginOverflowBudget _overflowDelays = new();
@@ -418,9 +418,9 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
             var user = state.Users.FirstOrDefault(x => x.Id == principal.User.Id && !x.Disabled);
             if (user is null)
                 throw new SecurityOperationException(401, "authentication-required", "Sign in again.");
-            RequireEnrollmentStepUpLocked(state, principal, user);
+            RequireEnrollmentStepUpLocked(state, principal, user, StepUpActions.AuthenticatorAdd, principal.RequestDigest);
             var secret = SecondFactorCodes.NewTotpSecret();
-            _pendingTotpSecrets[principal.Session.Id] = secret;
+            _pendingTotpSecrets[principal.Session.Id] = (secret, principal.RequestDigest);
             return secret;
         }
     }
@@ -432,15 +432,16 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
             var state = StateLocked();
             var user = state.Users.FirstOrDefault(x => x.Id == principal.User.Id && !x.Disabled)
                 ?? throw new SecurityOperationException(401, "authentication-required", "Sign in again.");
-            RequireEnrollmentStepUpLocked(state, principal, user);
-            if (!_pendingTotpSecrets.TryGetValue(principal.Session.Id, out var secret)
-                || SecondFactorCodes.MatchTotpStep(secret, code, Now) is not { } acceptedStep)
+            // The setup the confirmation admitted continues here: its start holds the confirmed digest.
+            var started = _pendingTotpSecrets.TryGetValue(principal.Session.Id, out var pending);
+            RequireEnrollmentStepUpLocked(state, principal, user, StepUpActions.AuthenticatorAdd, pending.ConfirmedDigest);
+            if (!started || SecondFactorCodes.MatchTotpStep(pending.Secret, code, Now) is not { } acceptedStep)
                 throw new SecurityOperationException(400, "invalid-second-factor", "The authenticator code is invalid.");
             var recovery = SecondFactorCodes.NewRecoveryCodes();
             var replacing = user.TotpSecret is not null;
             state.Users[state.Users.IndexOf(user)] = user with
             {
-                TotpSecret = secret,
+                TotpSecret = pending.Secret,
                 FactorChangedAt = Now,
                 LastAcceptedTotpStep = acceptedStep,
                 RecoveryCodeHashes = recovery.Select(SecondFactorCodes.HashRecoveryCode).ToList()
@@ -449,7 +450,7 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
             var session = state.Sessions.FirstOrDefault(x => x.Id == principal.Session.Id);
             if (session is not null)
                 state.Sessions[state.Sessions.IndexOf(session)] = session with
-                { SecondFactorEnrollmentOnly = false, StepUpVerifiedAt = null, RecoveryEnrollmentAllowed = false,
+                { SecondFactorEnrollmentOnly = false, StepUpVerifiedAt = null, StepUpPurpose = null, RecoveryEnrollmentAllowed = false,
                     RecoveryCodesRemaining = null };
             SaveLocked(state);
             AppendIamAudit(user.Id, replacing ? "factor.replaced" : "factor.bound", "user", user.Id,
@@ -460,7 +461,8 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
         }
     }
 
-    public void VerifyStepUp(HumanPrincipal principal, string? code)
+    /// <summary>Confirms one action with a code; the confirmation admits only <paramref name="purpose"/>, once, for five minutes.</summary>
+    public void VerifyStepUp(HumanPrincipal principal, string? code, StepUpPurpose purpose)
     {
         lock (_gate)
         {
@@ -468,7 +470,7 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
             var user = state.Users.FirstOrDefault(x => x.Id == principal.User.Id && !x.Disabled)
                 ?? throw new SecurityOperationException(401, "authentication-required", "Sign in again.");
             VerifySecondFactorLocked(state, user, code, principal.Session.Id);
-            MarkStepUpLocked(state, principal);
+            MarkStepUpLocked(state, principal, purpose);
             SaveLocked(state);
         }
     }
@@ -480,9 +482,9 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
             var state = StateLocked();
             var user = state.Users.FirstOrDefault(x => x.Id == principal.User.Id && !x.Disabled)
                 ?? throw new SecurityOperationException(401, "authentication-required", "Sign in again.");
-            RequireEnrollmentStepUpLocked(state, principal, user);
+            RequireEnrollmentStepUpLocked(state, principal, user, StepUpActions.PasskeyAdd, principal.RequestDigest);
             var challenge = WebAuthnProofs.NewChallenge();
-            StorePasskeyChallengeLocked("register:" + principal.Session.Id, challenge);
+            StorePasskeyChallengeLocked("register:" + principal.Session.Id, challenge, confirmedDigest: principal.RequestDigest);
             return challenge;
         }
     }
@@ -495,8 +497,10 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
             var state = StateLocked();
             var user = state.Users.FirstOrDefault(x => x.Id == principal.User.Id && !x.Disabled)
                 ?? throw new SecurityOperationException(401, "authentication-required", "Sign in again.");
-            RequireEnrollmentStepUpLocked(state, principal, user);
             var key = "register:" + principal.Session.Id;
+            // The registration the confirmation admitted continues here: its challenge holds the confirmed digest.
+            RequireEnrollmentStepUpLocked(state, principal, user, StepUpActions.PasskeyAdd,
+                _passkeyChallenges.GetValueOrDefault(key)?.ConfirmedDigest);
             if (!_passkeyChallenges.Remove(key, out var pending) || pending.ExpiresAt <= Now)
                 throw new SecurityOperationException(400, "passkey-challenge-expired", "Start passkey setup again.");
             string publicKey;
@@ -523,7 +527,7 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
             var session = state.Sessions.FirstOrDefault(x => x.Id == principal.Session.Id);
             if (session is not null)
                 state.Sessions[state.Sessions.IndexOf(session)] = session with
-                { SecondFactorEnrollmentOnly = false, StepUpVerifiedAt = null, RecoveryEnrollmentAllowed = false,
+                { SecondFactorEnrollmentOnly = false, StepUpVerifiedAt = null, StepUpPurpose = null, RecoveryEnrollmentAllowed = false,
                     RecoveryCodesRemaining = null };
             SaveLocked(state);
             AppendIamAudit(user.Id, "factor.bound", "user", user.Id,
@@ -547,12 +551,13 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
         }
     }
 
-    public string BeginPasskeyStepUp(HumanPrincipal principal)
+    /// <summary>Starts a passkey confirmation of one action; the challenge keeps its purpose until the passkey answers.</summary>
+    public string BeginPasskeyStepUp(HumanPrincipal principal, StepUpPurpose purpose)
     {
         lock (_gate)
         {
             var challenge = WebAuthnProofs.NewChallenge();
-            StorePasskeyChallengeLocked("step-up:" + principal.Session.Id, challenge);
+            StorePasskeyChallengeLocked("step-up:" + principal.Session.Id, challenge, purpose);
             return challenge;
         }
     }
@@ -564,13 +569,13 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
             var state = StateLocked();
             var user = state.Users.FirstOrDefault(x => x.Id == principal.User.Id && !x.Disabled)
                 ?? throw new SecurityOperationException(401, "authentication-required", "Sign in again.");
-            VerifyPasskeyLocked(state, user, proof, "step-up:" + principal.Session.Id, origin, rpId);
-            MarkStepUpLocked(state, principal);
+            var answered = VerifyPasskeyLocked(state, user, proof, "step-up:" + principal.Session.Id, origin, rpId);
+            MarkStepUpLocked(state, principal, answered.Purpose!);
             SaveLocked(state);
         }
     }
 
-    private void VerifyPasskeyLocked(SecurityState state, StudioUser user, PasskeyAssertionProof proof,
+    private PasskeyChallenge VerifyPasskeyLocked(SecurityState state, StudioUser user, PasskeyAssertionProof proof,
         string challengeKey, string? origin, string? rpId)
     {
         if (!_passkeyChallenges.Remove(challengeKey, out var pending) || pending.ExpiresAt <= Now)
@@ -586,6 +591,7 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
             {
                 Passkeys = user.Passkeys.Select(x => x.Id == passkey.Id ? x with { SignCount = count } : x).ToList()
             };
+            return pending;
         }
         catch (Exception ex) when (ex is CryptographicException or FormatException or JsonException)
         {
@@ -593,13 +599,19 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
         }
     }
 
-    private void StorePasskeyChallengeLocked(string key, string challenge)
+    /// <summary>
+    /// A pending passkey challenge. A step-up challenge carries the purpose it
+    /// confirms; a registration challenge the digest that was confirmed for it.
+    /// </summary>
+    private sealed record PasskeyChallenge(string Challenge, DateTime ExpiresAt, StepUpPurpose? Purpose, string? ConfirmedDigest);
+
+    private void StorePasskeyChallengeLocked(string key, string challenge, StepUpPurpose? purpose = null, string? confirmedDigest = null)
     {
         foreach (var expired in _passkeyChallenges.Where(x => x.Value.ExpiresAt <= Now).Select(x => x.Key).ToArray())
             _passkeyChallenges.Remove(expired);
         if (_passkeyChallenges.Count >= 8192 && !_passkeyChallenges.ContainsKey(key))
             throw new SecurityOperationException(429, "passkey-busy", "Passkey verification is busy. Try again later.");
-        _passkeyChallenges[key] = (challenge, Now.AddMinutes(5));
+        _passkeyChallenges[key] = new(challenge, Now.AddMinutes(5), purpose, confirmedDigest);
     }
 
     public IReadOnlyList<SessionResponse> ListSessions(HumanPrincipal principal, string? userId = null)
@@ -626,7 +638,7 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
             var state = StateLocked();
             if (!state.Sessions.Any(x => x.UserId == target && x.Id == sessionId))
                 throw new SecurityOperationException(404, "session-not-found", "Session not found.");
-            if (userId is not null) ConsumeStepUpLocked(state, principal);
+            if (userId is not null) ConsumeStepUpLocked(state, principal, StepUpActions.SessionRevoke, "Verify a second factor before managing sessions.");
             state.Sessions.RemoveAll(x => x.UserId == target && x.Id == sessionId);
             // ES-3: revoking a browser session ends the terminal sessions it confirmed.
             var ended = EndSessionsConfirmedByBrowserLocked(state, [sessionId], principal.User.Id);
@@ -643,7 +655,7 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
             if (target != principal.User.Id && principal.User.Role != StudioRoles.Owner)
                 throw new SecurityOperationException(403, "owner-required", "Owner role is required.");
             var state = StateLocked();
-            if (userId is not null) ConsumeStepUpLocked(state, principal);
+            if (userId is not null) ConsumeStepUpLocked(state, principal, StepUpActions.SessionRevoke, "Verify a second factor before managing sessions.");
             var revoked = state.Sessions.Where(x => x.UserId == target && x.Id != principal.Session.Id).Select(x => x.Id).ToList();
             state.Sessions.RemoveAll(x => x.UserId == target && x.Id != principal.Session.Id);
             var ended = EndSessionsConfirmedByBrowserLocked(state, revoked, principal.User.Id);
@@ -652,34 +664,65 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
         }
     }
 
-    private void MarkStepUpLocked(SecurityState state, HumanPrincipal principal)
+    private void MarkStepUpLocked(SecurityState state, HumanPrincipal principal, StepUpPurpose purpose)
     {
         var session = state.Sessions.FirstOrDefault(x => x.Id == principal.Session.Id && x.UserId == principal.User.Id)
             ?? throw new SecurityOperationException(401, "authentication-required", "Sign in again.");
         if (session.SecondFactorEnrollmentOnly || session.ExpiresAt <= Now || session.AbsoluteExpiresAt <= Now)
             throw new SecurityOperationException(401, "authentication-required", "Sign in again.");
-        state.Sessions[state.Sessions.IndexOf(session)] = session with { StepUpVerifiedAt = Now };
+        state.Sessions[state.Sessions.IndexOf(session)] = session with { StepUpVerifiedAt = Now, StepUpPurpose = purpose };
     }
 
-    private void ConsumeStepUpLocked(SecurityState state, HumanPrincipal principal,
-        string message = "Verify a second factor before managing sessions.")
+    /// <summary>
+    /// Spends the session's confirmation on <paramref name="action"/>, if it
+    /// was given for this action with the content of the running request.
+    /// Otherwise it refuses and leaves the confirmation for its own action.
+    /// </summary>
+    private void ConsumeStepUpLocked(SecurityState state, HumanPrincipal principal, string action, string message)
     {
         var session = state.Sessions.FirstOrDefault(x => x.Id == principal.Session.Id && x.UserId == principal.User.Id);
-        if (session?.StepUpVerifiedAt is not { } verifiedAt || session.SecondFactorEnrollmentOnly
-            || session.ExpiresAt <= Now || session.AbsoluteExpiresAt <= Now
-            || verifiedAt > Now || Now - verifiedAt > TimeSpan.FromMinutes(5))
+        if (session is null || session.SecondFactorEnrollmentOnly || session.ExpiresAt <= Now || session.AbsoluteExpiresAt <= Now)
             throw new SecurityOperationException(403, "step-up-required", message);
-        state.Sessions[state.Sessions.IndexOf(session)] = session with { StepUpVerifiedAt = null };
+        RequireStepUp(session, action, principal.RequestDigest, message);
+        state.Sessions[state.Sessions.IndexOf(session)] = session with { StepUpVerifiedAt = null, StepUpPurpose = null };
     }
 
-    private void RequireEnrollmentStepUpLocked(SecurityState state, HumanPrincipal principal, StudioUser user)
+    /// <summary>
+    /// Requires a confirmation for adding a factor without spending it: setup
+    /// takes two requests, and the finished setup clears it.
+    /// </summary>
+    private void RequireEnrollmentStepUpLocked(SecurityState state, HumanPrincipal principal, StudioUser user,
+        string action, string? confirmedDigest)
     {
         if (user.TotpSecret is null && user.Passkeys.Count == 0) return;
+        const string message = "Verify your current factor before adding an authenticator or passkey.";
         var session = state.Sessions.FirstOrDefault(x => x.Id == principal.Session.Id && x.UserId == user.Id);
-        if (session is null || session.ExpiresAt <= Now || session.AbsoluteExpiresAt <= Now
-            || !(IsRecoveryEnrollmentAllowed(session)
-                || session.StepUpVerifiedAt is { } verifiedAt && verifiedAt <= Now && Now - verifiedAt <= TimeSpan.FromMinutes(5)))
-            throw new SecurityOperationException(403, "step-up-required", "Verify your current factor before adding an authenticator or passkey.");
+        if (session is null || session.ExpiresAt <= Now || session.AbsoluteExpiresAt <= Now)
+            throw new SecurityOperationException(403, "step-up-required", message);
+        if (!IsRecoveryEnrollmentAllowed(session)) RequireStepUp(session, action, confirmedDigest, message);
+    }
+
+    /// <summary>True when the session of this token holds a confirmation it has not spent; the token itself is not verified here.</summary>
+    internal bool HoldsStepUp(string? token)
+    {
+        if (!TryTokenParts(token, "ssn", out var id)) return false;
+        lock (_gate)
+            return StateLocked().Sessions.FirstOrDefault(x => x.Id == id) is { } session
+                && StepUpPolicy.IsHeld(session.StepUpVerifiedAt, session.StepUpPurpose, Now);
+    }
+
+    private void RequireStepUp(StudioSession session, string action, string? digest, string message)
+    {
+        switch (StepUpPolicy.Decide(session.StepUpVerifiedAt, session.StepUpPurpose, action, digest, Now))
+        {
+            case StepUpAdmission.Admitted:
+                return;
+            case StepUpAdmission.OtherAction:
+                throw new SecurityOperationException(403, "step-up-other-action",
+                    "Your confirmation was given for another action. Verify a second factor for this action.");
+            default:
+                throw new SecurityOperationException(403, "step-up-required", message);
+        }
     }
 
     public bool IsRecoveryEnrollmentAllowed(StudioSession? session)

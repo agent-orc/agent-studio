@@ -8,7 +8,7 @@ import { OrchestratorChatActivityService, OrchestratorChatTurnStreamStore, type 
 import { RoundAskService } from './round-ask.service';
 
 const CHAT = 'project:P';
-const member = { id: 'TMI-1', name: 'Jordan', roleId: 'quality-lead', roleTitle: 'Quality lead' };
+const member = { id: 'TMI-1', name: 'Jordan', page: 'quality-lead', pageTitle: 'Morning round: Jordan, Quality lead' };
 const body = { text: 'Why?', recipient: { instanceId: 'TMI-1' } };
 const queued = { id: 'q1', queuedAt: '2026-12-28T08:00:00Z', request: { text: 'Why?' } };
 const answered = { id: 'r1', role: 'orchestrator', ts: '2026-12-28T08:02:00Z', text: 'So.', mark: { mark: 'unknown', sources: [] } };
@@ -23,7 +23,7 @@ describe('RoundAskService', () => {
   const stream = { ended, begin: vi.fn(), stop: vi.fn(), replayRunning: vi.fn(), turnsFor: () => [] };
   const activity = { start: vi.fn() };
   let service: RoundAskService;
-  const first = () => service.of(CHAT, member.id)[0];
+  const first = () => service.of(CHAT, member.page)[0];
   const second = () => vi.advanceTimersByTimeAsync(1_000);
   const queue = (runningTurnId: string | null, items = [queued]) => tasks.listOrchestratorChatFollowUps.mockReturnValue(of({ contextKey: CHAT, items, runningTurnId }));
   const chat = (...turns: object[]) => tasks.getOrchestratorChatByContext.mockReturnValue(of({ project: 'P', turns }));
@@ -54,7 +54,7 @@ describe('RoundAskService', () => {
     expect(activity.start).toHaveBeenCalledWith(CHAT);
     expect(stream.begin).toHaveBeenCalledWith(CHAT, 't1');
     await service.ask(CHAT, member, body);
-    expect(service.of(CHAT, member.id), 'one open question per member').toHaveLength(1);
+    expect(service.of(CHAT, member.page), 'one open question per page').toHaveLength(1);
     end('completed');
     await second();
     expect(first()).toMatchObject({ state: 'answered', reply: answered, unread: false });
@@ -139,8 +139,8 @@ describe('RoundAskService', () => {
     expect(first()).toMatchObject({ state: 'waiting', error: 'Not now.' });
     tasks.removeOrchestratorChatFollowUp.mockReturnValue(of(null));
     await service.takeBack(first());
-    expect(service.of(CHAT, member.id)).toEqual([]);
-    expect(service.draft(CHAT, member.id)).toBe('Why?');
+    expect(service.of(CHAT, member.page)).toEqual([]);
+    expect(service.draft(CHAT, member.page)).toBe('Why?');
   });
 
   it('keeps a refused question to try it again', async () => {
@@ -149,7 +149,7 @@ describe('RoundAskService', () => {
     expect(first()).toMatchObject({ state: 'unsent', error: 'Used up.' });
     service.again(first());
     await second();
-    expect(service.of(CHAT, member.id).map(ask => ask.state)).toEqual(['running']);
+    expect(service.of(CHAT, member.page).map(ask => ask.state)).toEqual(['running']);
   });
 
   it('stops reading when the person leaves the round', async () => {

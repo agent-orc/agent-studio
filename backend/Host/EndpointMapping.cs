@@ -93,6 +93,7 @@ public static class EndpointMapping
         app.MapOperatorEndpoints();
         app.MapOperatorCapacityEndpoints();
         app.MapOperatorNowEndpoints();
+        app.MapOperatorCardBriefEndpoints();
         app.MapOperatorPushEndpoints();
         app.MapProjectBriefEndpoints();
         app.MapServersBriefEndpoints();
@@ -184,6 +185,7 @@ public static class EndpointMapping
         AgentStudio.Speech.GeminiEndpoints.MapGeminiEndpoints(app);
         AgentStudio.MorningRound.RoundSpeechEndpoints.MapRoundSpeechEndpoints(app);
         AgentStudio.Speech.SpeechEndpoints.MapSpeechEndpoints(app);
+        AgentStudio.DailyUpdate.DailyUpdateEndpoints.MapDailyUpdateEndpoints(app);
         AgentStudio.Benchmarks.BenchRunEndpoints.MapBenchRunEndpoints(app);
         AgentStudio.TeamMembers.DesignWalkEndpoints.MapDesignWalkEndpoints(app);
         AgentStudio.TeamMembers.ChangeImpactEndpoints.MapChangeImpactEndpoints(app);

@@ -114,13 +114,16 @@ export class MobileRouteService {
     });
   }
 
-  /** Show a page, or a sub-path of it, as a new history entry. */
-  open(page: MobilePageId, subPath: readonly string[] = []): void {
+  /**
+   * Show a page, or a sub-path of it, as a new history entry. `replace` takes
+   * the entry a sheet pushed, so Back returns to the page below the sheet.
+   */
+  open(page: MobilePageId, subPath: readonly string[] = [], replace = false): void {
     const route: MobileRoute = { page, subPath };
     if (sameRoute(route, this.state())) return;
     const from = this.state();
     const state: MobileHistoryState = from ? { mobileFrom: mobileRoutePath(from) } : {};
-    this.write(mobileRoutePath(route), 'pushState', state);
+    this.write(mobileRoutePath(route), replace ? 'replaceState' : 'pushState', state);
   }
 
   /** Show another sub-path in place of the current one, so Back still leads to where this one was opened. */
@@ -167,14 +170,24 @@ export class MobileRouteService {
     else window.location.assign(hash);
   }
 
-  /** A link of the phone view to a page of the full Studio opens it; the browser follows the link itself. */
+  /**
+   * A plain link inside the phone view. One to another phone page goes through
+   * {@link open}, so Back knows the way; one to a page of the full Studio opens
+   * it, and the browser follows that link itself.
+   */
   private followLink(event: MouseEvent): void {
     if (!this.active() || event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
     const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[href]') : null;
     if (!link || (link.target && link.target !== '_self')) return;
     // A query in the address, as after "/m?lang=en", makes the same link load the page again.
-    if (link.origin === window.location.origin && link.pathname === basePath()
-      && routeSegmentOf(link.hash) !== null && parseMobileRoute(link.hash) === null) this.allowStudio(link.hash);
+    if (link.origin !== window.location.origin || link.pathname !== basePath() || routeSegmentOf(link.hash) === null) return;
+    const phone = parseMobileRoute(link.hash);
+    if (!phone) {
+      this.allowStudio(link.hash);
+      return;
+    }
+    event.preventDefault();
+    this.open(phone.page, phone.subPath);
   }
 
   /** A page the entry rule would replace stays open in this tab, also after a reload. */

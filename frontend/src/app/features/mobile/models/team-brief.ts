@@ -1,10 +1,11 @@
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
-import { dateText, momentText, type TeamBrief, type TeamFacts, type TeamGoal, type TeamMember, type TeamPermissionDuration, type TeamResult, type TeamTarget } from '../../../domain/team/team-brief';
+import { dateText, momentText, type TeamBrief, type TeamChat, type TeamFacts, type TeamGoal, type TeamMember, type TeamPermissionDuration, type TeamResult, type TeamTarget } from '../../../domain/team/team-brief';
 import type { GoalResponsible } from '../../../models/project-goals.model';
 import { countText, sentenceStart } from '../../decide';
+import type { MobileRoute } from './mobile-route';
 import { numberWord } from './words';
 export { initial, momentText, readTeamBrief } from '../../../domain/team/team-brief';
-export type { TeamBrief, TeamFacts, TeamGoal, TeamMember, TeamResult, TeamTarget } from '../../../domain/team/team-brief';
+export type { TeamBrief, TeamChat, TeamFacts, TeamGoal, TeamMember, TeamResult, TeamTarget } from '../../../domain/team/team-brief';
 
 export interface TeamStep {
   readonly title: string;
@@ -44,7 +45,7 @@ export interface TeamMemberDetail {
   /** Tokens of the current week. */
   readonly budget: { readonly used: number; readonly allowance: number };
   /** Absent while the member cannot answer in the chat. */
-  readonly chat?: { readonly handle: string; readonly projectName: string };
+  readonly chat?: TeamChat;
 }
 
 /** "tomorrow, 09:00" */
@@ -289,8 +290,11 @@ export function budgetPercent(detail: TeamMemberDetail): number | null {
   return allowance > 0 ? Math.round(used / allowance * 100) : null;
 }
 
-/** The phone address of what a result is about; a card has no page on the phone. */
-export function targetPath(target: TeamTarget): { readonly page: 'team' | 'read'; readonly subPath: readonly string[] } | null {
-  if (target.kind === 'goal') return { page: 'team', subPath: ['goal', target.project, target.key] };
-  return target.kind === 'document' ? { page: 'read', subPath: [target.project, target.key] } : null;
+/** The phone address of what a result is about. */
+export function targetPath(target: TeamTarget): MobileRoute {
+  switch (target.kind) {
+    case 'goal': return { page: 'team', subPath: ['goal', target.project, target.key] };
+    case 'document': return { page: 'read', subPath: [target.project, target.key] };
+    case 'card': return { page: 'card', subPath: [target.key] };
+  }
 }

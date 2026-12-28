@@ -24,6 +24,7 @@
       <app-member-button [id]="face.id" [name]="face.name" [workspaceId]="face.workspaceId" [project]="face.project">{{ face.name }}</app-member-button> recommends
     } @else { Recommended: } “{{ advice.option }}”.</b> {{ advice.reason }}</p>
   </div>
+  @if (topic(); as topic) { <app-mobile-talk-button [topic]="topic" [label]="'Talk to ' + topic.person.name + ' about it'" [disabled]="locked()" /> }
 }
 <app-mobile-sheet label="Waits for it" [(open)]="waitsOpen">
   <h2 class="m-question">Waits for your answer</h2>

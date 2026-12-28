@@ -218,14 +218,14 @@ public sealed class QuickChangeService(DeployService deploy, DeployStore store, 
         {
             QuickChangeModes.BetaAndMaster => null,
             QuickChangeModes.Beta when target == QuickMarkTargets.Beta => null,
-            QuickChangeModes.Beta => "Quick changes of this application may only go to Beta.",
+            QuickChangeModes.Beta => QuickReleasePolicy.NotToMaster,
             _ => QuickReleasePolicy.Off,
         };
 
     private static string NoLiveVersion(string target)
         => $"Studio knows no live version on {NameOf(target)}, so there is nothing to put a quick change on.";
 
-    private static string NameOf(string target) => target == QuickMarkTargets.Master ? "Master" : "Beta";
+    private static string NameOf(string target) => QuickReleasePolicy.NameOf(target);
 
     private static string KeyOf(TaskInfo card) => string.IsNullOrWhiteSpace(card.Key) ? card.Id : card.Key;
 
@@ -237,12 +237,12 @@ public sealed class QuickChangeService(DeployService deploy, DeployStore store, 
     private QuickChangeRecord NewRecord(TaskInfo card, string? delivery, string? quick, string? baseCommit,
         string state, string? reason)
         => new(card.ProjectName, KeyOf(card), card.Quick!.Target, delivery, quick, baseCommit, state, reason,
-            [new(state, Now)]);
+            [new(state, Now)]) { MarkedBy = card.Quick.By };
 }
 
 /// <summary>
 /// Looks for delivered quick changes, begins their short check, and moves the
-/// checked ones on to Beta and back; the first round after a restart picks up
+/// checked ones on to Beta or Master and back; the first round after a restart picks up
 /// what is open.
 /// </summary>
 public sealed class QuickChangeWorker(QuickChangeService quick, QuickCheckService checks, QuickChangeLiveService live,

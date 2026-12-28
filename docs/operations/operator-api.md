@@ -263,7 +263,7 @@ item to the Owner. See
 
 The page speed measurement publishes `page-speed.over-limit` (AGT-5639), one per
 main page and deploy that moved a value of the page over its limit. The event is
-installation-wide, suggests no operation, and names the page, the deploy, both
+installation-wide, suggests `owner.decide`, and names the page, the deploy, both
 values and the limit in `reason`. The `evidence` link opens Insights. The event
 stays the same while the value stays over its limit and clears when a later
 deploy measures it within. See
@@ -343,6 +343,38 @@ caller without installation-wide `workspace.operate` gets an empty
 `subscriptions` list, `null` for `recoveries` and a `health` built from the
 readable attention items; none of them is named as unavailable. A caller who cannot read the project this server is deployed
 from gets no switch record in `version`.
+
+## Card brief
+
+`GET /api/operator/cards/{key}/brief` (AGT-5587) answers the page of one card on
+the [phone view](../system/domains/frontend.md#phone-view-agt-5394). `key` is a
+card key or id. It needs the permission of the card detail, `project.read` on
+the project of the card, and a Product session may call it for its projects. It
+only reads, starts no Git process, never refreshes the task index and is sent
+with `Cache-Control: no-store`. The card detail `GET /api/tasks/{id}` also
+carries the prompt, log and files, and for a long prompt alone it is larger than
+40 KB; it has neither the step times nor the live version.
+
+All text is plain: no Markdown, and a card or document named in a text appears
+with its title instead of its key.
+
+| Field | Content |
+|---|---|
+| `at`, `timeZone` | As in [Now](#now) |
+| `key`, `title`, `project` | The card and the name of its project |
+| `state` | `not-started`, `in-line`, `in-work`, `in-review`, `waits-for-person`, `stuck`, `finished`, `live`, or `closed` for a card archived without being finished |
+| `running` | Somebody works on the card now |
+| `summary` | The short version of the card, else its summary; at most four sentences. `null` without one |
+| `steps` | The recorded steps of the last round in the order `coding`, `review`, `merge`, `finished`, each with `startedAt` and `endedAt`. A time nobody recorded is `null`, a step nobody recorded is missing. A card that waits for its next round has none |
+| `waitsFor` | At most 20 cards that have to be done first: `key`, `title` and `state`, which can also be `waits-for-release`. All three are `null` for a card that does not exist or that the caller cannot read |
+| `result` | What came out, at most three sentences: the solution line of `status.md`, else the first sentences of the agent's `results/status.md`. `null` before the delivery and without a report |
+| `pictures`, `pictureCount` | Addresses of the first six result pictures, and how many there are |
+| `version` | `name` without a commit hash, and `liveSince`. For the project this server is built from it is the switch that brought the card live; for other projects the first successful production deployment whose release lists the card, unless that place went back to an older release. `null` while the card is not known to be live |
+| `unavailable` | Parts that could not be read: `timeZone`, `steps`, `waitsFor`, `result`, `version`. The route still answers 200 |
+
+An unknown card answers 404, a card of a project the caller cannot read 403,
+both without a body. While the server still builds its task index the route
+answers 503 with `{"state":"warming"}`.
 
 ## Queue evidence
 
@@ -878,14 +910,15 @@ lists only goals of projects the person can read. It starts no Git process.
 | `goals[].state` | The [computed state](goals.md) of a goal, or the stored state of a limit. |
 | `members[].state` | `working` or a code of `team.reason`. `nextRunAt` is present only for a member that works; a time in the past means that the run waits for a free place. |
 | `members[].session` | The session the member works in now: `at` (its start), `kind` as in `next[].kind` below, and `target`, the title of the goal or the name of the member's project. Absent while none runs. |
+| `members[].chat` | `handle` and `projectName` of the chat the member answers in, as in the detail of a member. Absent while it cannot answer. |
 | `lastRun`, `activity` | Results only: completed reports, entries of goal sessions, checked cards and proposed milestones. A planned run that did not happen is not a result. `activity` holds the last 20. |
 
 The answer stays below 40 KB with 30 members and 20 goals: with many entries it
 shortens the texts together and never drops one.
 
 With `?view=work` the same address adds what the tab Work of the Team page
-shows, and leaves out `waitsForKeys`, `responsible` and `session`, which `lead`
-and `next` cover. Every other value of `view` gives the answer above.
+shows, and leaves out `waitsForKeys`, `responsible`, `session` and `chat`; `lead`
+and `next` cover the first ones. Every other value of `view` gives the answer above.
 
 | Field with `view=work` | Meaning |
 | --- | --- |

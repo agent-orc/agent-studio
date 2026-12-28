@@ -7,6 +7,7 @@
           [label]="labels[entry.kind]" />
         @if (entry.pinned) { <span> · {{ pinnedLabel(entry) }}</span> }
         <h3><a [href]="'#/decisions/' + entry.id">{{ entry.question }}</a></h3>
+        @if (entry.kind === 'team-chat-proposal') { <app-member-presentation-approval [recordId]="entry.id" (decided)="decided.emit()" /> }
       </article>
     } @empty { <p role="status">No team changes recorded.</p> }
   </app-first-load>

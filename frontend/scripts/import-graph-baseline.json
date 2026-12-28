@@ -53,6 +53,7 @@
         "features/journal",
         "features/magazine",
         "features/member-menu",
+        "features/member-presentation",
         "features/operator-attention",
         "features/orchestrator",
         "features/plan-strip",

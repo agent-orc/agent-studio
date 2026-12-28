@@ -110,8 +110,9 @@ describe('RoundAnswersService', () => {
   });
 
   it('sends one after the other, keeps the one that needs the second factor and sends the rest', async () => {
-    server.outcomes.set('card', { kind: 'step-up' });
-    server.outcomes.set('approval', { kind: 'step-up' });
+    const target = { action: 'operator-approval.decide', method: 'POST', url: '/api/a', body: {}, sentence: 'You confirm.' } as const;
+    server.outcomes.set('card', { kind: 'step-up', target });
+    server.outcomes.set('approval', { kind: 'step-up', target });
     await choose([CARD, 'yes'], [PATH, 'no'], [RELEASE, 'yes']);
     let open = 0;
     const send = server.send.bind(server);
@@ -124,6 +125,7 @@ describe('RoundAnswersService', () => {
     await answers.send();
     expect(server.calls).toEqual(['card yes r1', 'path no r1', 'approval yes r1']);
     expect(results()).toEqual({ card: 'waits', path: 'sent', copy: null, approval: 'waits' });
+    expect(answers.toConfirm().map(row => row.result)).toEqual([{ kind: 'waits', target }, { kind: 'waits', target }]);
     expect(answers.unsent()).toBe(2);
 
     // One confirmation covers one answer.

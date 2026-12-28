@@ -22,7 +22,7 @@
   </div>
   <p class="access-hint">Only Owners confirm sessions today. Memory keys allow up to 24 hours; unbound sessions allow up to 8 hours. Renewal does not count as use.</p>
   <div class="access-form__row">
-    <app-owner-step-up [disabled]="service.busy()" />
+    <app-owner-step-up [purpose]="limitsPurpose()" [disabled]="service.busy()" />
     <button type="button" class="btn btn--primary" [appPendingButton]="service.busy()" pendingLabel="Saving limits…" (click)="save()">Save session limits</button>
   </div>
   <div class="access-form__row">
@@ -37,6 +37,7 @@
         @for (hours of choices; track hours) { <option [value]="hours" [selected]="hours === (agentLimit() ?? 0)">{{ hours === 0 ? 'No additional limit' : label(hours) }}</option> }
       </select>
     </label>
+    @if (agentPurpose(); as purpose) { <app-owner-step-up [purpose]="purpose" [disabled]="service.busy()" inputTestId="access-agent-limit-code" /> }
     <button type="button" class="btn btn--secondary" [disabled]="!agentId()" [appPendingButton]="service.busy()" pendingLabel="Saving limit…" (click)="save(true)">Save agent limit</button>
   </div>
   @if (saved()) { <p role="status" class="access-hint">Session limits saved and audited.</p> }

@@ -29,7 +29,7 @@ describe('journal text (AGT-5599)', () => {
       ['#/tasks/DEMO-41', '#/delivery/history'], ['#/tasks/DEMO-52'], ['#/tasks/DEMO-30', null],
       ['#/progress/fixture-project', '#/decisions/DEC-DEMO-7'],
     ]);
-    expect(hrefs(true)).toEqual([['#/tasks/DEMO-41', null], ['#/tasks/DEMO-52'], ['#/tasks/DEMO-30', null], [null, '#/decisions/DEC-DEMO-7']]);
+    expect(hrefs(true)).toEqual([['#/m/card/DEMO-41', null], ['#/m/card/DEMO-52'], ['#/m/card/DEMO-30', null], [null, '#/decisions/DEC-DEMO-7']]);
     const dossier = { ...decision, links: [{ kind: 'dossier' as const, id: 'two servers', label: 'Dossier' }] };
     expect([false, true].map(phone => sourceLinks(dossier, phone)[0].href))
       .toEqual(['#/projects/PROJ-001/workbenches/two%20servers', '#/m/read/PROJ-001/two%20servers']);

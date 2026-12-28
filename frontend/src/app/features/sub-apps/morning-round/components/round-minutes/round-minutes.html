@@ -36,7 +36,7 @@
             <p>{{ titleOf(waiting) }} <strong>{{ chosenText(waiting) }}</strong></p>
             @if (refused()) { <p class="factor__refused" role="alert">The confirmation did not cover this answer, so it was not sent. Please confirm again.</p> }
           </div>
-          <app-owner-step-up class="touch-size" codeLabel="Confirm" inputTestId="morning-round-factor-code" (verified)="confirmed()" />
+          <app-owner-step-up class="touch-size" [purpose]="confirmTarget()" codeLabel="Confirm" inputTestId="morning-round-factor-code" (verified)="confirmed()" />
         </div>
       }
       @if (canSend()) {

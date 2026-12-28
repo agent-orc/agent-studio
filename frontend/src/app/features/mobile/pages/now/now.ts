@@ -1,5 +1,8 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, untracked } from '@angular/core';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { CARD_STEPS } from '../../models/card-steps';
+import { age } from '../../models/moment';
+import { phoneAddress } from '../../models/mobile-entry';
 import { MobileConnectionService } from '../../services/mobile-connection.service';
 import { MobileRouteService } from '../../services/mobile-route.service';
 import { ServerBriefService } from '../../services/server-brief.service';
@@ -11,7 +14,7 @@ import { SERVERS_ROUTE } from '../../models/mobile-route';
 import { serversLead } from '../../models/server-brief';
 import { MobileNowSheetComponent } from './components/now-sheet/now-sheet';
 import type { NowRunningCard } from './models/now.model';
-import { NOW_STEPS, age, dayViews, recoveryLine, reviewLine, technologyRows, technologyTitle, waitingLine, workLine } from './models/now-text';
+import { dayViews, recoveryLine, reviewLine, technologyRows, technologyTitle, waitingLine, workLine } from './models/now-text';
 import { MobileNowService } from './services/mobile-now.service';
 
 /**
@@ -40,7 +43,8 @@ export class MobileNowPageComponent {
   protected readonly offline = this.connection.offline;
   protected readonly clock = this.now.clock;
   protected readonly age = computed(() => age(this.now.ageMs()));
-  protected readonly problems = computed(() => this.response()?.health?.problems ?? []);
+  protected readonly problems = computed(() => (this.response()?.health?.problems ?? [])
+    .map(problem => ({ ...problem, target: phoneAddress(problem.target) })));
 
   protected readonly days = computed(() => dayViews(this.response()?.days ?? []));
   private readonly chosenDay = signal<string | null>(null);
@@ -48,7 +52,7 @@ export class MobileNowPageComponent {
   protected readonly shownDay = computed(() => this.days().find(day => day.date === this.chosenDay()) ?? this.days().at(-1) ?? null);
 
   protected readonly running = computed(() => (this.response()?.running ?? []).map(card => ({
-    card, line: workLine(card), done: NOW_STEPS.indexOf(card.step) + 1,
+    card, line: workLine(card), done: CARD_STEPS.indexOf(card.step) + 1,
   })));
   protected readonly moreRunning = computed(() => (this.response()?.counts?.running ?? 0) - this.running().length);
   protected readonly segments = [1, 2, 3, 4];

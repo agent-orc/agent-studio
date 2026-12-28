@@ -1,13 +1,15 @@
-import { describe, expect, it, beforeEach } from 'vitest';
+import { aroundEach, describe, expect, it, beforeEach } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { withStorageValues } from '../../../testing/browser-storage';
 import { TagFiltersComponent } from './tag-filters.component';
 import { TagRegistryStore } from '../../services/tag-registry.store';
 import { BoardFiltersService } from '../../features/board/state/board-filters.service';
 
 describe('shared area and tag filters', () => {
+  aroundEach(runTest => withStorageValues(localStorage, { sharedTagFilters: null }, runTest));
   beforeEach(() => {
     localStorage.clear();
     TestBed.configureTestingModule({ providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting()] });
