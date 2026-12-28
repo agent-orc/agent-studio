@@ -50,7 +50,7 @@
               <div class="authority-controls">
                 @if (role.state === 'inactive') {
                   @if (verification()) {
-                    <app-owner-step-up [disabled]="!!pending()" (verified)="changeAuthority('activate')" />
+                    <app-owner-step-up [purpose]="activation()" [disabled]="!!pending()" (verified)="changeAuthority('activate')" />
                   } @else {
                     <button type="button" (click)="changeAuthority('activate')">Activate in shadow</button>
                   }

@@ -39,7 +39,7 @@ public sealed partial class DecisionDeskReadTests
         var activate = $"/api/workspaces/{DefaultWorkspace.Id}/team-members/cost-controller/activate";
         using var refusal = await http.PostAsJsonAsync(activate, new { });
         Assert.Equal(HttpStatusCode.Forbidden, refusal.StatusCode);
-        StepUp(factory.Services, security, owner.SessionToken);
+        await StepUpAsync(factory.Services, security, owner.SessionToken, activate);
         using var activated = await http.PostAsJsonAsync(activate, new { });
         await Body(activated);
 
@@ -78,8 +78,9 @@ public sealed partial class DecisionDeskReadTests
         Assert.Equal("required", Value(step, "status"));
         Assert.True(step["canAct"]!.GetValue<bool>());
 
-        StepUp(factory.Services, security, owner.SessionToken);
-        using var decided = await http.PostAsJsonAsync($"{DecisionDeskPersonSteps.ApprovalsPath}/{approval.Id}/approve", new { });
+        var approve = $"{DecisionDeskPersonSteps.ApprovalsPath}/{approval.Id}/approve";
+        await StepUpAsync(factory.Services, security, owner.SessionToken, approve);
+        using var decided = await http.PostAsJsonAsync(approve, new { });
         Assert.Equal("approved", Value(await Body(decided), "state"));
         using var refreshed = await http.GetAsync("/api/operator/attention");
         Assert.DoesNotContain((await Body(refreshed))["items"]!.AsArray(), item => Value(item!, "id") == occurrence);
@@ -150,14 +151,14 @@ public sealed partial class DecisionDeskReadTests
         }
     }
 
-    private static void StepUp(IServiceProvider services, AccessSecurityStore security, string sessionToken)
+    private static async Task StepUpAsync(IServiceProvider services, AccessSecurityStore security, string sessionToken, string path)
     {
         var human = security.AuthenticateSession(sessionToken)!;
         var clock = (FakeTimeProvider)services.GetRequiredService<TimeProvider>();
         var seed = security.BeginTotpEnrollment(human);
         security.ConfirmTotpEnrollment(human, SecondFactorCodes.CurrentTotp(seed, clock.GetUtcNow().UtcDateTime));
         clock.Advance(TimeSpan.FromSeconds(30));
-        security.VerifyStepUp(human, SecondFactorCodes.CurrentTotp(seed, clock.GetUtcNow().UtcDateTime));
+        await security.ConfirmRequestAsync(human, SecondFactorCodes.CurrentTotp(seed, clock.GetUtcNow().UtcDateTime), HttpMethod.Post, path, new { });
     }
 
     private static void ConfigurePersonStep(IServiceProvider services, string section, string card,

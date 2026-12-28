@@ -4,6 +4,7 @@ import {
 import { DialogComponent } from '@studio/ui/components/dialog/dialog.component';
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import { OwnerStepUpComponent } from '../../../../components/owner-step-up/owner-step-up';
+import type { StepUpTarget } from '../../../../models/step-up.model';
 import type { DecisionBatchOutcome } from '../decision-batch/decision-batch.model';
 import { DecisionMemberListComponent, type DecisionMemberRow } from '../decision-member-list/decision-member-list';
 import type { WaitingRow } from '../decision-waiting';
@@ -48,7 +49,7 @@ export class DecisionOwnerConfirmComponent implements OnInit {
   private readonly entries = signal<readonly Entry[]>([]);
   protected readonly loading = signal(true);
   protected readonly busy = signal(false);
-  protected readonly factor = signal(false);
+  protected readonly factor = signal<StepUpTarget | null>(null);
   protected readonly error = signal<string | null>(null);
   protected readonly ready = computed(() => this.entries().filter(entry => entry.card && !settledOutcome(entry)));
   protected readonly done = computed(() => !this.loading() && !this.busy() && this.ready().length === 0);
@@ -89,7 +90,7 @@ export class DecisionOwnerConfirmComponent implements OnInit {
       return;
     }
     this.error.set(null);
-    this.factor.set(false);
+    this.factor.set(null);
     this.busy.set(true);
     let answered = false;
     this.entries.update(entries => entries.map(entry => this.ready().includes(entry) ? { ...entry, outcome: 'pending' } : entry));
@@ -97,10 +98,10 @@ export class DecisionOwnerConfirmComponent implements OnInit {
       if (entry.outcome !== 'pending') continue;
       const answer = await this.acceptance.accept(entry.card!, entry.reason.trim());
       if (answer.kind === 'step-up') {
-        // Every card needs the same factor: the open ones wait for it.
+        // The factor admits this card only; the open ones wait and each may ask for its own.
         this.entries.update(entries => entries.map(open =>
-          open.outcome === 'pending' ? { ...open, outcome: null, card: this.acceptance.renew(open.card!) } : open));
-        this.factor.set(true);
+          open.outcome === 'pending' ? { ...open, outcome: null } : open));
+        this.factor.set(answer.target);
         break;
       }
       answered = true;

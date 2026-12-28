@@ -471,7 +471,7 @@ public sealed class ChatActionService(
         var succeeded = status is >= 200 and < 300;
         var now = Now;
         // The editor refused before writing. Leave the proposal available after verification.
-        if (failureCode == "step-up-required")
+        if (failureCode is "step-up-required" or "step-up-other-action")
         {
             var (pending, _) = store.Update(watchPath, approved.ContextKey, approved.Id, proposal =>
                 proposal.Status == ChatActionStatuses.Approved

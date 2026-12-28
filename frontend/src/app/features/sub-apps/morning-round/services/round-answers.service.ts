@@ -155,7 +155,7 @@ export class RoundAnswersService {
         this.patch(id, { result: outcome });
         this.outdate(entry.item);
         break;
-      case 'step-up': this.patch(id, { result: { kind: 'waits' } }); break;
+      case 'step-up': this.patch(id, { result: { kind: 'waits', target: outcome.target } }); break;
       case 'changed': this.patch(id, { question: null, optionIds: [], result: { kind: 'changed' } }); break;
       default: this.patch(id, { result: outcome });
     }

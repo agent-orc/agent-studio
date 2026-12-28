@@ -132,8 +132,16 @@ test('team member changes surface service-account refusals and explain Owner ste
   const waiting = await run(['create', '--role', 'quality-lead', '--project', 'Agent Studio', '--wait']);
   assert.equal(waiting.code, 4);
   assert.equal(waiting.data.error, 'step-up-required');
-  assert.match(waiting.data.message, /same Owner browser session.*second factor.*five minutes/);
+  assert.match(waiting.data.message, /only the exact request.*--code.*in Studio/);
   assert.equal(requests.filter(request => request.method === 'POST' && request.pathname === root).length, 1);
+  const code = String(100_000 + Math.floor(Math.random() * 899_999));
+  const confirmed = await run(['create', '--role', 'quality-lead', '--project', 'Agent Studio', '--code', code]);
+  assert.equal(confirmed.code, 0);
+  const [stepUp, create] = requests.slice(-2);
+  assert.equal(stepUp.pathname, '/api/auth/step-up');
+  assert.deepEqual(stepUp.body, { code, purpose: {
+    action: 'team-member.change', method: 'POST', path: root, query: '', body: JSON.stringify(create.body) } });
+  assert.doesNotMatch(confirmed.stdout + confirmed.stderr, new RegExp(code));
 });
 
 test('team member Owner session credentials stay bound to the recorded Studio origin', async t => {

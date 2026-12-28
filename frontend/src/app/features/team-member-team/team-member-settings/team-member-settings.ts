@@ -26,7 +26,7 @@ export class TeamMemberSettingsComponent {
   readonly disabled = input(false);
   readonly verification = input<TemplateRef<unknown>>();
   readonly saved = output<void>();
-  readonly failed = output<unknown>();
+  readonly failed = output<{ failure: unknown; member: string }>();
   protected readonly attributes = signal<TeamMemberAttributes | null>(null);
   /** The model category the Owner sets; empty keeps the Agent role's. */
   protected readonly modelCategory = signal('');
@@ -89,7 +89,7 @@ export class TeamMemberSettingsComponent {
         { headers: changePreviewHeaders(previewId) }));
       this.preview.set(null);
       this.saved.emit();
-    } catch (failure) { this.failed.emit(failure); }
+    } catch (failure) { this.failed.emit({ failure, member: this.person().title }); }
     finally { this.saving.set(false); }
   }
 

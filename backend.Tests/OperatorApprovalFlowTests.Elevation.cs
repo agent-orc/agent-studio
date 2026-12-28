@@ -23,7 +23,7 @@ public sealed partial class OperatorApprovalFlowTests
         var point = key.ExportParameters(false).Q;
         var start = store.StartOperatorSignIn(new(new("EC", "P-256", OperatorDevicePublicKey.Base64Url(point.X!),
             OperatorDevicePublicKey.Base64Url(point.Y!)), "test console", agentId, ["project.testing"]), "127.0.0.1", "test");
-        store.VerifyStepUp(human, CurrentCode());
+        human = store.ConfirmStepUp(human, StepUpActions.OperatorSignInConfirm, CurrentCode());
         var confirmed = store.ConfirmOperatorSignIn(new(start.UserCode, agentId, ["project.testing"], 24), human, "127.0.0.1");
         var issued = store.PollOperatorSignIn(start.PollHandle);
         using var agent = BearerClient(factory, issued.Token!);

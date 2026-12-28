@@ -2,6 +2,7 @@ import { expect, test, type Locator, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DecisionPersonStep } from '../../src/app/features/operator-attention/decision-desk/decision-detail';
+import { purposeOf } from '../helpers/step-up';
 import { setTheme } from '../helpers/theme';
 
 test.setTimeout(240_000);
@@ -109,7 +110,9 @@ test('shows only the live protected step and re-reads its owning state', async (
       undo: 'Can be undone: no.', contentNotice: 'This request is cut because it is too long to show.' },
   };
   await context.route('**/auth/step-up', route => {
-    expect(route.request().postDataJSON()).toEqual({ code });
+    expect(route.request().postDataJSON()).toEqual({
+      code, purpose: purposeOf('operator-approval.decide', '/api/auth/iam/operator-approvals/fixture-approval/approve', {}),
+    });
     return route.fulfill({ json: {} });
   });
   await context.route('**/api/auth/iam/operator-approvals', route => route.fulfill({ json: [request] }));
@@ -205,6 +208,7 @@ test('shows only the live protected step and re-reads its owning state', async (
   await decision.getByRole('button', { name: 'Approve' }).press('Enter');
   expect(decided).toEqual([]);
   await expect(decision.getByTestId('approval-code')).toBeFocused();
+  await expect(decision.getByTestId('step-up-action')).toHaveText('You confirm: approve Delete data for release-operator: Delete card FIX-20.');
   await capture(page, decision, 'approval-desk-factor');
   await decision.getByTestId('approval-code').fill(code);
   await decision.getByRole('button', { name: 'Verify and approve' }).press('Enter');

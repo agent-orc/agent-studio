@@ -567,7 +567,8 @@ serving members in the same step. It needs a human Owner session with
 `workspace.administer` and one fresh step-up, and answers `duration`, the
 renewed `grants` and `skipped`, the members without an active access identity.
 The choice is saved even when every member is skipped. An unknown value returns 400 `invalid-grant-duration` and
-leaves the step-up unused. A missing step-up returns 403 `step-up-required`.
+leaves the step-up unused. A missing step-up returns 403 `step-up-required`,
+one given for another request or duration `step-up-other-action`.
 Service accounts and member sessions get 403.
 
 A grant with `until-ended` pauses when its member completed no run for 30 days,
@@ -720,7 +721,7 @@ HTTP 404. Bad JSON or an ambiguous comparison returns HTTP 400. Placement at an
 occupied destination or a preference path already in use returns HTTP 409.
 Policy check errors return HTTP 422 with
 the publication issues. A missing step-up returns HTTP 403 with
-`step-up-required`. Repository failures return HTTP 503 and can be retried
+`step-up-required`, one given for another request or draft `step-up-other-action`. Repository failures return HTTP 503 and can be retried
 using the same placement ID.
 
 ### Template drafts in the editor

@@ -817,8 +817,8 @@ fields beside it. A successful request resets the sequence.
    setup block below, then run the activation block in the same console.
    The confirmation asks for a fresh authenticator code to authorize the
    installation Cost controller in shadow. If you just used a code to sign
-   in, wait for the next code. The step-up is valid for five minutes and
-   activation consumes it once. A successful activation returns
+   in, wait for the next code. The step-up names the activation it confirms,
+   is valid for five minutes, and activation consumes it once. A successful activation returns
    `state: "shadow"` and an activation revision.
 
    ```js
@@ -839,13 +839,18 @@ fields beside it. A successful request resets the sequence.
      if (!response.ok) throw new Error(`${response.status} ${await response.text()}`);
      return response.status === 204 ? undefined : response.json();
    }
+   async function confirmTeamMemberRequest(code, path, body = {}) {
+     await modelWatchRequest('/api/auth/step-up', { code, purpose: {
+       action: 'team-member.change', method: 'POST', path, query: '', body: JSON.stringify(body)
+     } });
+   }
    ```
 
    ```js
    {
      const code = window.prompt('Enter your current authenticator code to activate the installation Cost controller in shadow.');
      if (code?.trim()) {
-       await modelWatchRequest('/api/auth/step-up', { code: code.trim() });
+       await confirmTeamMemberRequest(code.trim(), modelWatchPath + '/activate');
        console.log(await modelWatchRequest(modelWatchPath + '/activate'));
      }
    }
@@ -895,8 +900,10 @@ The remaining work belongs to the following cards or slices.
 
 The installation Owner reads Quality lead receipts with
 `GET /api/team-members/installation/duties/integration-tests`. Use the
-signed-in console helper above with a fresh step-up to send
-`POST /api/team-members/installation/duties/integration-tests/activate`.
+signed-in console helpers above: confirm the path
+`/api/team-members/installation/duties/integration-tests/activate` with
+`confirmTeamMemberRequest(code, path)`, then send it with
+`modelWatchRequest(path)`.
 
 To stop the duty, run
 `await modelWatchRequest('/api/team-members/installation/duties/integration-tests/stop')`.

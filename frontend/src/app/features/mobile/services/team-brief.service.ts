@@ -1,9 +1,10 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
+import { STEP_UP_ACTIONS, type StepUpTarget } from '../../../models/step-up.model';
 import type { RegistryWorkspaceListItem } from '../../../models/task.model';
 import { connectionLost } from '../../../services/server-connection.service';
-import { stepUpErrorCode } from '../../../services/step-up-error';
+import { refusedStepUp } from '../../../services/step-up-error';
 import { TaskService } from '../../../services/task.service';
 import { readStoredWorkspaceScope } from '../../../services/workspace-scope.service';
 import type { MobilePageState } from '../models/state-line';
@@ -27,7 +28,7 @@ interface CopiedTeam extends WorkspaceTeam {
   readonly chosen: string | null;
 }
 
-export type RenewOutcome = { readonly kind: 'renewed' } | { readonly kind: 'step-up' } | { readonly kind: 'failed'; readonly message: string };
+export type RenewOutcome = { readonly kind: 'renewed' } | { readonly kind: 'step-up'; readonly target: StepUpTarget } | { readonly kind: 'failed'; readonly message: string };
 
 function teamUrl(workspace: string): string {
   return `/api/workspaces/${encodeURIComponent(workspace)}/team-members`;
@@ -115,7 +116,8 @@ export class TeamBriefService {
     try {
       await firstValueFrom(this.http.post(`${await this.url()}/renew-grants`, {}));
     } catch (error: unknown) {
-      if (stepUpErrorCode(error) === 'step-up-required') return { kind: 'step-up' };
+      const target = refusedStepUp(error, STEP_UP_ACTIONS.teamGrantsRenew, 'You confirm: renew the permission of the team.');
+      if (target) return { kind: 'step-up', target };
       const status = error instanceof HttpErrorResponse ? error.status : -1;
       return { kind: 'failed', message: connectionLost(error) ? 'There is no connection. The permission may not be renewed.'
         : status === 403 ? 'You do not have the right to renew the permission.' : 'The permission was not renewed. Please try again.' };
