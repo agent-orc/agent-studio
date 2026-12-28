@@ -580,8 +580,9 @@ session and the routes of Studio. The design is the
   code. The frame scrolls to the top and focuses the page when the sub-path changes.
 - `frontend/e2e/sub-apps/sub-apps.spec.ts` covers the frame.
 
-The morning round (`features/sub-apps/morning-round/`) is the first sub-app. It
-writes nothing before "Send" on its last page.
+The morning round (`features/sub-apps/morning-round/`) is the first sub-app. Its
+round pages write nothing before "Send" on the last one; "Schedule and skills"
+saves at once.
 
 - Addresses: `#/apps/morning-round/<project>/all`, `/<role>` and `/minutes`. An incomplete
   address is completed with the project shown last on this device
@@ -639,6 +640,22 @@ writes nothing before "Send" on its last page.
   `POST .../morning-round/runs/plan` only read.
   `frontend/e2e/sub-apps/morning-round.spec.ts`, `morning-round-report.spec.ts`,
   `morning-round-board.spec.ts` and `morning-round-decisions.spec.ts` fail for a request that is not listed.
+- "Schedule and skills" (AGT-5610, `round-setup/`) has the address
+  `#/apps/morning-round/setup`, or `/setup/<role>` with the skill of that role open.
+  `/<project>/setup[/<role>]` chooses the project first and is then shortened.
+  `models/round-address.ts` reads and builds all addresses. A project whose name is the
+  word of a page wins over that page; one called "Setup" keeps the long form. The general settings of
+  a project link to it from the card "Team" (`team-settings-card`).
+- That page is for the Owner (`AuthSessionState.owner`). Anybody else gets a sentence, and
+  `MorningRoundService.open` stays false, so no round route is requested. The server decides as well.
+- `RoundSetupService` reads `settings`, `runs`, `skills` and `board` below
+  `/api/projects/{project}/morning-round/` on their own; a 404 shows "Not available in
+  this version" in that card only. While members write it reads runs and settings
+  again every ten seconds.
+- `SaveQueue` sends the schedule and the widget choices one request at a time, only the
+  newest waiting value, and goes back to the stored value when the server refuses.
+- A suggestion becomes a card through `POST /api/tasks`, in the backlog of the project.
+  `frontend/e2e/sub-apps/morning-round-setup.spec.ts` covers the page.
 
 ### Round player (AGT-5607)
 

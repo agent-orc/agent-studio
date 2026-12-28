@@ -1,0 +1,24 @@
+<section class="card" aria-labelledby="round-setup-earlier" data-testid="round-setup-earlier">
+  <header class="head"><h2 id="round-setup-earlier">Earlier runs</h2></header>
+  @if (rows(); as runs) {
+    @if (runs.length) {
+      <div class="scroll" data-testid="round-setup-earlier-scroll" role="region" aria-labelledby="round-setup-earlier" tabindex="0">
+        <table>
+          <thead>
+            <tr><th scope="col">Start</th><th scope="col">Started by</th><th scope="col">Reports</th><th scope="col">Tokens</th><th scope="col">Time</th><th scope="col">Not written</th></tr>
+          </thead>
+          <tbody>
+            @for (run of runs; track run.id) {
+              <tr>
+                <th scope="row">{{ run.start }}</th><td>{{ run.startedBy }}</td><td>{{ run.reports }}</td><td>{{ run.tokens }}</td><td>{{ run.time }}</td>
+                <td class="reasons">@for (reason of run.reasons; track $index) { <span>{{ reason }}</span> }</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    } @else { <p class="quiet">The round has not run yet.</p> }
+  } @else {
+    <app-setup-part-note [state]="setup.runs().state" (retry)="setup.retry('runs')" />
+  }
+</section>
