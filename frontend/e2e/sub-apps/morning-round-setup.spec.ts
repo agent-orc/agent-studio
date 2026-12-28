@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
+import { mockPortraits } from '../helpers/member-portraits';
 import { PHONES, expectNoHorizontalOverflow, json, phoneCapture, setTheme } from '../helpers/mobile-phone';
-import { MANIFEST, expectTouchTargets, mockRound, unlisted } from '../helpers/morning-round';
+import { MANIFEST, expectTouchTargets, instances, mockRound, unlisted } from '../helpers/morning-round';
 import { mockSetup, runOf, type SetupBackend } from '../helpers/morning-round-setup';
 
 /**
@@ -80,6 +81,20 @@ test.describe('desktop at 1440 px', () => {
     await expect(earlier.nth(1)).toContainText('5 of 6');
     await expect(earlier.nth(2)).toContainText('Alex');
     await expect(earlier.nth(5)).toContainText('Riley (Review): The text did not pass the check.');
+    expectListed(backend);
+  });
+
+  test('a member with an own picture shows it, and the others keep the drawing of their role', async ({ page }) => {
+    const backend = await mockSetup(page);
+    const { first } = await mockPortraits(page, 'ws-default');
+    await page.route('**/api/workspaces/*/team-members/instances?**', route => json(route, instances()
+      .map(instance => instance.roleId === 'quality-lead' ? { ...instance, presentation: { portraitUrl: first } } : instance)));
+    await open(page);
+    for (const place of ['run-TMI-4', 'skill-quality-lead']) await expect(page.getByTestId(`round-setup-${place}`).locator('img')).toHaveAttribute('src', first);
+    for (const place of ['run-TMI-5', 'skill-review-lead']) {
+      await expect(page.getByTestId(`round-setup-${place}`).locator('img')).toHaveAttribute('src', 'assets/portraits/review-lead.svg');
+    }
+    await captureWhole(page, 'own-picture-1440--light');
     expectListed(backend);
   });
 

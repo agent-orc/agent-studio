@@ -19,7 +19,8 @@ internal sealed record TeamEditorDraft(TeamDefinition Definition, string? BaseVe
 internal sealed record TeamEditorCheck(IReadOnlyList<TeamDefinitionIssue> Issues);
 internal sealed record TeamEditorPublication(string? Version, IReadOnlyList<TeamDefinitionIssue> Issues);
 
-internal sealed class TeamDefinitionEditor(StudioDataRepository data, TeamMemberActivationStore activations, TeamChangeLog changes)
+internal sealed class TeamDefinitionEditor(StudioDataRepository data, TeamMemberActivationStore activations, TeamChangeLog changes,
+    IConfiguration configuration)
 {
     private static readonly TeamDefinition EmptyTeam = new(1, [], [], []);
     private static readonly TeamEditorOperation[] Operations = OperatorOperationCatalog.Operations
@@ -147,10 +148,18 @@ internal sealed class TeamDefinitionEditor(StudioDataRepository data, TeamMember
             && snapshot.Files.GetValueOrDefault(origin) == change.PreviousTemplateOrigin) return;
         if (change.AfterVersion != version)
             throw new SecurityOperationException(409, "team-version-changed", "A later team version is active.");
+        if (content is not null && !WritesPresentation && TeamPresentationPolicy.Adds(Definition(snapshot, scope), TeamDefinition.Parse(content)))
+            throw new SecurityOperationException(409, "presentation-off", PresentationOff);
         data.Write(snapshot.CommitSha, new Dictionary<string, string?>
             { [scope.Path] = content, [origin] = change.PreviousTemplateOrigin },
             Author(actor), $"Restore team for {scope.ProjectId ?? scope.WorkspaceId}");
     }
+
+    private const string PresentationOff =
+        "This installation does not write look and voice yet. The operator turns on " + TeamPresentationPolicy.WriteSetting + ".";
+
+    // Off by default: a Studio version without these fields refuses a team file that has them.
+    private bool WritesPresentation => configuration.GetValue(TeamPresentationPolicy.WriteSetting, false);
 
     internal static StudioDataAuthor Author(TeamActor actor) => actor.Human is { } owner
         ? StudioDataAuthor.For(owner.User)
@@ -161,7 +170,11 @@ internal sealed class TeamDefinitionEditor(StudioDataRepository data, TeamMember
     {
         var members = TeamDefinitionValidator.Members(activations, scope.WorkspaceId).Values
             .Concat(planned ?? []).ToDictionary(member => member.InstanceId!, StringComparer.Ordinal);
-        return CollectIssues(scope, definition, snapshot, members)
+        var issues = CollectIssues(scope, definition, snapshot, members);
+        issues.AddRange(TeamPresentationPolicy.MissingPortraits(scope.WorkspaceId, definition, snapshot.Files));
+        if (!WritesPresentation && TeamPresentationPolicy.Adds(Definition(snapshot, scope), definition))
+            issues.Add(new("error", "presentation-off", PresentationOff));
+        return issues
             .Select(issue => TeamDefinitionValidator.Named(issue, members)).ToArray();
     }
 

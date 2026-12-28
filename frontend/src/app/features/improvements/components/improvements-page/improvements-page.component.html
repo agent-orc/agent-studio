@@ -70,9 +70,8 @@
         @for (entry of inWork(); track entry.card.key) {
           <li class="improvements__item card-row" [attr.data-card]="entry.card.key">
             <a class="card-row__card" [href]="href(entry.card.key)"><span class="improvements__key">{{ entry.card.key }}</span> {{ entry.card.title }}</a>
-            <span class="card-row__loss">{{ entry.card.label }}</span>
-            <span class="card-row__figures">{{ entry.figures }}</span>
             <span class="card-row__state">{{ entry.wait }}</span>
+            <app-improvement-way class="card-row__way" [card]="entry.card" />
           </li>
         } @empty {
           <li class="improvements__note">No improvement card is in work.</li>
@@ -86,10 +85,8 @@
         @for (entry of closed(); track entry.card.key) {
           <li class="improvements__item card-row" [attr.data-card]="entry.card.key">
             <a class="card-row__card" [href]="href(entry.card.key)"><span class="improvements__key">{{ entry.card.key }}</span> {{ entry.card.title }}</a>
-            <span class="card-row__loss">{{ entry.card.label }}</span>
-            <span class="card-row__figures">{{ entry.figures }}</span>
             <app-status-indicator class="card-row__state" [tone]="entry.badge.tone" [label]="entry.badge.label" testId="improvements-outcome" />
-            @if (entry.card.reason; as reason) { <span class="card-row__reason">{{ reason }}</span> }
+            <app-improvement-way class="card-row__way" [card]="entry.card" />
           </li>
         } @empty {
           <li class="improvements__note">Results appear eight days after a deploy.</li>

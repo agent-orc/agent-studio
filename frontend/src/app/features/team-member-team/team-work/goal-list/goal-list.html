@@ -6,7 +6,7 @@
         <h3><a class="link" [href]="goal.href">{{ goal.title }}</a></h3>
         <sui-status-indicator [tone]="goal.state.tone" [label]="goal.state.label" testId="work-goal-state" />
       </div>
-      <p class="people"><span class="avatar" aria-hidden="true">{{ goal.initial }}</span>{{ goal.people }}</p>
+      <p class="people"><span class="avatar" aria-hidden="true"><app-member-picture [monogram]="goal.initial" [url]="goal.portraitUrl" /></span>{{ goal.people }}</p>
       @if (goal.steps.length) {
         <ol class="steps" aria-label="Steps">
           @for (step of goal.steps; track step.index) {

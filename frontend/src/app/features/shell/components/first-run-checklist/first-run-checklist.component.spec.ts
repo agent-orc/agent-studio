@@ -504,6 +504,10 @@ describe('FirstRunChecklistComponent probes', () => {
       method: 'token', state: 'verifying', publicKey: null,
       fetchVerified: false, pushVerified: false,
     });
+    component.verifyGitSetup();
+    http.expectOne('/api/v1/management/runner-git-setups/git-a/verify').flush(
+      { error: "The folder 'apps/web' does not exist in the repository." }, { status: 400, statusText: 'Bad Request' });
+    expect(component.gitSetupError()).toContain("'apps/web' does not exist");
     fixture.destroy();
   });
 

@@ -28,6 +28,8 @@ async function open(page: Page, scenario: StudioScenario, hash = '#/delivery/stu
   page.on('console', entry => { if (entry.type() === 'error') mock.errors.push(`${entry.text()} ${entry.location().url}`); });
   await page.clock.setFixedTime(new Date(STUDIO_NOW));
   await page.route('**/api/**', route => route.fulfill({ json: [] }));
+  // The shell compares its build with the server; the mocked server has no such route.
+  await page.route('**/healthz', route => route.fulfill({ contentType: 'text/plain', body: 'Healthy' }));
   await stubMockedStudioSession(page, { workspaces: true });
   // Without a connected hub the shell shows its banner "Backend not reachable".
   await connectStudio(page);

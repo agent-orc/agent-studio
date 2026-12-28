@@ -1,4 +1,4 @@
-<app-status-indicator testId="morning-round-mark" [tone]="shown().tone" [label]="shown().label" />
+@if (shown(); as mark) { <app-status-indicator testId="morning-round-mark" [tone]="mark.tone" [label]="mark.label" /> }
 @if (links().length) {
   <ul class="sources" aria-label="Sources" data-testid="morning-round-sources">
     @for (link of links(); track link.id) {

@@ -143,7 +143,7 @@ public sealed class NetworkedSecurityEndpointTests
         => publicCloudflareEdge ? _publicEdge.Ready(remoteIp, clock) : _host.Ready(remoteIp, clock);
 
     [Fact]
-    public async Task Repository_url_added_later_offers_owner_checkout_and_preserves_occupied_target()
+    public async Task Repository_url_added_later_offers_owner_checkout_and_leaves_a_taken_folder_alone()
     {
         var factory = Ready();
         using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
@@ -208,7 +208,8 @@ public sealed class NetworkedSecurityEndpointTests
         Assert.Equal(HttpStatusCode.Accepted, started.StatusCode);
         var status = await Settled();
         Assert.Equal("failed", status.State);
-        Assert.Contains("already exists", status.Error);
+        // A taken folder is not an error any more: only the unreachable host is.
+        Assert.Contains("could not clone", status.Error);
         Assert.Equal("keep", File.ReadAllText(marker));
         Assert.Null(registry.FindById(id)!.RepositoryPath);
     }

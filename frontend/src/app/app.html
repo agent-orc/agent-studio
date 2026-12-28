@@ -419,7 +419,7 @@
       }
       @if (workspaceManager.onboardProjectOpen()) {
         @defer (on immediate) {
-        <app-onboard-project-dialog />
+        <app-onboard-project-dialog (firstCard)="createJobForm.open($event)" />
         }
       }
       <app-notification-stack />

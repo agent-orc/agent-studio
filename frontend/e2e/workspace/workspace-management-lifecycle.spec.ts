@@ -93,6 +93,7 @@ async function installRegistry(page: Page): Promise<Registry> {
   await page.route('**/api/watch-paths**', route => json(route, registry.projects.map(item => ({
     name: item.displayName, path: item.storageLocation, rootPath: item.rootPath,
   }))));
+  await page.route('**/api/cli/*/models*', route => json(route, { models: [], source: 'workspace-management-e2e' }));
   await page.route('**/api/projects/execution-capability', route => json(route, { localCodingAdmitted: true }));
   // Per-project reads the shell starts for every registered project.
   await page.route('**/api/projects/*/milestones*', route => json(route, {
@@ -241,9 +242,8 @@ test('a person creates a workspace, adds, renames, moves and deletes a project i
   await expect(onboard).toBeVisible();
   await onboard.getByTestId('onboard-project-display-name').fill('Billing');
   await onboard.getByTestId('onboard-project-short-code').fill('BIL');
-  await onboard.getByTestId('onboard-project-repository-path').fill('/work/billing');
-  await onboard.getByTestId('onboard-project-runner').selectOption('local');
   await onboard.getByTestId('onboard-project-submit').click();
+  await onboard.getByTestId('onboard-project-open-settings').click();
   await expect(onboard).toBeHidden();
   expect(registry.created).toEqual([{ workspaceId: 'ws-delivery' }]);
 

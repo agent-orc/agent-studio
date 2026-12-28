@@ -1,3 +1,6 @@
+import { localDay, reasonText } from './round-page';
+import type { RoundObjections } from './round-record';
+
 /** The fields read from `GET /api/projects/{p}/morning-round`. */
 export interface RoundDayMember {
   readonly roleId: string;
@@ -21,6 +24,8 @@ export interface RoundDayText {
 export interface RoundDay {
   readonly date: string | null;
   readonly members: readonly RoundDayMember[];
+  /** Absent while nobody was asked for an objection. */
+  readonly objections?: RoundObjections;
 }
 
 /** The fields read from `GET /api/projects/{p}/morning-round/settings`. */
@@ -65,4 +70,15 @@ export function writtenAt(day: RoundDay): Date | null {
 /** Members of a run that are through, written or not. */
 export function finishedMembers(run: RoundRun): number {
   return run.members.filter(member => member.state === 'written' || member.state === 'failed').length;
+}
+
+/** What the start page says about a round without an objection; null when there is one or nobody was asked yet. */
+export function objectionNote(day: RoundDay | null, now: Date): string | null {
+  const reason = () => reasonText(day?.objections?.reason);
+  switch (day?.objections?.state) {
+    case 'none': return day.date === localDay(now) ? 'Nobody objected today.' : 'Nobody objected in this round.';
+    case 'skipped': return `Nobody was asked for an objection. ${reason()}`;
+    case 'failed': return `No objection, but not every member could answer. ${reason()}`;
+    default: return null;
+  }
 }
