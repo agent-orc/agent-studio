@@ -51,6 +51,7 @@ describe('RoundAnswersService', () => {
   let server: FakeServer;
   let answers: RoundAnswersService;
   const project = signal({ id: 'P-1' });
+  const holders = signal<ReadonlyMap<string, string | null>>(new Map([['quality-lead', 'TMI-4']]));
   const results = () => Object.fromEntries(answers.rows().map(row => [row.id, row.result?.kind ?? null]));
 
   async function choose(...choices: readonly (readonly [DecideItem, string])[]): Promise<void> {
@@ -66,7 +67,7 @@ describe('RoundAnswersService', () => {
     TestBed.configureTestingModule({ providers: [
       provideZonelessChangeDetection(), RoundAnswersService,
       { provide: DecideListService, useValue: server }, { provide: DecideQuestionService, useValue: server },
-      { provide: MorningRoundService, useValue: { project } },
+      { provide: MorningRoundService, useValue: { project, holders } },
     ] });
     answers = TestBed.inject(RoundAnswersService);
   });
@@ -86,6 +87,17 @@ describe('RoundAnswersService', () => {
     expect(answers.unsent()).toBe(0);
     await answers.send();
     expect(server.calls).toEqual([]);
+  });
+
+  it('counts the question of a member on its page and sends it with the others', async () => {
+    const asked = item('asked', 'Which test first?', { subjectKind: 'team-member-item', waitingSince: '2026-12-28T07:00:00Z',
+      member: { workspaceId: 'ws', instanceId: 'TMI-4', roleId: 'quality-lead', name: 'Jordan', role: 'Quality lead' } });
+    server.items.update(items => [...items, asked]);
+    expect(answers.unanswered('quality-lead')).toBe(1);
+    await choose([CARD, 'yes'], [asked, 'no']);
+    expect(answers.unanswered('quality-lead')).toBe(0);
+    await answers.send();
+    expect(server.calls).toEqual(['card yes r1', 'asked no r1']);
   });
 
   it('does not read an answered question again, and keeps the answer when the list is read again', async () => {

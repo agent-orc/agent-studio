@@ -38,8 +38,9 @@ describe('RoundTalkComponent', () => {
   }
 
   it('names the place of a missing key instead of the button', async () => {
-    const { find } = await setup({ enabled: true, keyStored: false, canEdit: true });
-    expect(find('voice-no-key')!.textContent).toContain('gemini-api-key');
+    const { find, host } = await setup({ enabled: true, keyStored: false, canEdit: true });
+    expect(find('voice-no-key')!.textContent).toContain('Store it in Settings, on the card Google Gemini.');
+    expect(host.querySelector('a')!.getAttribute('href')).toBe('#/workspace/settings/gemini');
     expect(find('talk')).toBeNull();
   });
 

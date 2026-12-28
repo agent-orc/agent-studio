@@ -2976,7 +2976,8 @@ records the Owner's decisions for PT-14.
   and optional `measuredResult` and `decisionId`. The latter links new
   accepted or rejected items to their [installation decision record](../contracts/decision-records.md).
   The outcome object has `outcome`, `reason`,
-  `actor` (nullable for older records) and `atUtc`. A card-shaped proposal has
+  `actor` (nullable for older records), `atUtc` and, when the Owner chose an
+  option of a decision request, `chosenOption`. A card-shaped proposal has
   kind `draft-card`. Its links are evidence references, its Dossier and any
   promoted card. Other decision kinds are `proposal`, `decision-request` and
   `objection`. The feed projection keeps the original team member item kind.

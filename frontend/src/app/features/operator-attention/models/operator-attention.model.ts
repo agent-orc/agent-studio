@@ -84,10 +84,10 @@ export type AttentionClass =
   | 'approval' | 'host-enrollment' | 'red-develop' | 'overlap' | 'elevation' | 'integration-hold'
   | 'batch' | 'batch-record' | 'push'
   | 'release' | 'chain-head' | 'capacity' | 'quota'
-  | 'sign-in' | 'team-rights' | 'team-standstill' | 'host' | 'disk' | 'review-host' | 'installation' | 'other';
+  | 'sign-in' | 'team-rights' | 'team-standstill' | 'host' | 'disk' | 'review-host' | 'installation' | 'page-speed' | 'other';
 
 /** Where a row's primary action leads. */
-export type AttentionTarget = 'card' | 'operations' | 'dossiers' | 'backups' | 'credentials' | 'batch-gate' | 'cli-usage' | 'hosts' | 'activity' | 'access' | 'release' | 'team';
+export type AttentionTarget = 'card' | 'operations' | 'dossiers' | 'backups' | 'credentials' | 'batch-gate' | 'cli-usage' | 'hosts' | 'activity' | 'access' | 'release' | 'team' | 'page-speed';
 
 export interface AttentionClassSpec {
   readonly key: AttentionClass;
@@ -135,6 +135,8 @@ const CLASSES: readonly AttentionClassSpec[] = [
   { key: 'host', label: 'Host not claiming', action: 'Open hosts', target: 'hosts' },
   { key: 'review-host', label: 'Review host differs from Stable', action: 'Update review host', target: 'hosts' },
   { key: 'installation', label: 'Installation', action: 'Open settings', target: 'backups' },
+  // AGT-5639: a deploy made a main page slower than its limit.
+  { key: 'page-speed', label: 'Speed of the pages', action: 'Open page speed', target: 'page-speed' },
   { key: 'other', label: 'Other', action: 'Open Activity', target: 'activity' },
 ];
 
@@ -174,6 +176,7 @@ const CLASS_OF_TYPE: Readonly<Record<string, AttentionClass>> = {
   'host.disk-pressure': 'disk',
   'review-host.drift': 'review-host',
   'provider.sign-in-required': 'sign-in',
+  'page-speed.over-limit': 'page-speed',
 };
 
 /** The class of an event type; a type this build does not know yet lands in `other`. */

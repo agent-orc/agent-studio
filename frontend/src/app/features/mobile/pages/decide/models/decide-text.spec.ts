@@ -26,6 +26,15 @@ describe('Texts of the Decide page', () => {
     expect(rowText({ ...base, occurrenceId: 'team-rights.ending|w|x' }, now)).toBe('Permission · Without it the team stops');
   });
 
+  it('names the member that asks in the row, as the reason and behind its recommendation', () => {
+    const member = { workspaceId: 'ws-1', instanceId: 'TMI-2', roleId: 'release-manager', name: 'Casey', role: 'Release manager' };
+    const item: DecideItem = { ...base, subjectKind: 'team-member-item', member };
+    const asked = question({ kind: 'member', item, detail: undefined });
+    expect(rowText(item, NOW.getTime())).toBe('Question · asked by Casey, Release manager · waiting 2 h');
+    expect(whyYou(asked)).toBe('Asked by Casey, Release manager.');
+    expect(adviceOf(asked, [])).toEqual({ member, option: 'Yes', reason: null });
+  });
+
   it('writes a date with its reason', () => {
     const due = (at: Date | string, dueReason?: string) => dueText({ ...base, dueAt: typeof at === 'string' ? at : at.toISOString(), dueReason }, NOW);
     expect(due(new Date(2026, 11, 29, 9, 0), 'Then the request expires.')).toBe('Until tomorrow, 09:00. Then the request expires.');

@@ -3,6 +3,7 @@ import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator
 import { MobileLinkDirective } from '../../../kit/mobile-link/mobile-link';
 import { MobilePageComponent } from '../../../kit/mobile-page/mobile-page';
 import { MobileStateComponent } from '../../../kit/mobile-state/mobile-state';
+import { TEAM_GOALS_TAB } from '../../../models/mobile-route';
 import { archivedText, goalState, type TeamArchivedGoal } from '../../../models/team-brief';
 import { MobileRouteService } from '../../../services/mobile-route.service';
 import { TeamBriefService, readFailure } from '../../../services/team-brief.service';
@@ -29,7 +30,7 @@ export class TeamArchiveComponent {
   }
 
   protected back(): void {
-    this.route.up([]);
+    this.route.up([TEAM_GOALS_TAB]);
   }
 
   protected async load(): Promise<void> {

@@ -12,8 +12,8 @@ export class MobileFaceComponent {
   /** Id of the agent role, for example `chief-of-staff`. */
   readonly role = input.required<string>();
   readonly name = input.required<string>();
-  /** 20, 32, 44 or 88 px. */
-  readonly size = input<'small' | 'chat' | 'mid' | 'big'>('mid');
+  /** 20, 32, 44, 56 or 96 px. */
+  readonly size = input<'small' | 'chat' | 'row' | 'mid' | 'big'>('row');
 
   protected readonly source = computed(() => `assets/portraits/${encodeURIComponent(this.role())}.svg`);
   /** Another role gets its own try. */

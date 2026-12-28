@@ -92,6 +92,7 @@ export const SUB_APPS: readonly SubAppManifest[] = [
       'POST /api/operator/attention/detail',
       'GET /api/auth/iam/operator-approvals',
       'GET /api/decision-records/{id}',
+      'GET /api/workspaces/{workspaceId}/team-members/items/{item}',
       // Whether a member can answer here, and the project chat its answer comes from.
       'POST /api/runner/{chat}/orchestrator-chat/recipient',
       'GET /api/runner/{chat}/orchestrator-chat',
@@ -109,6 +110,7 @@ export const SUB_APPS: readonly SubAppManifest[] = [
       'POST /api/auth/iam/operator-approvals/{approval}/reject',
       'POST /api/decision-records/{id}/approve-team-hire',
       'POST /api/decision-records/{id}/revert',
+      'POST /api/workspaces/{workspaceId}/team-members/items/{item}/decision',
       // The second factor; which address answers depends on the server.
       'POST /api/auth/step-up',
       'POST /api/auth/passkeys/step-up-options',

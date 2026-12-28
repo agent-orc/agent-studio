@@ -535,15 +535,16 @@ It has three uses, all on the server and all audited with their purpose:
 [speech](../../system/contracts/filesystem.md#speech-agt-5606), `VoiceSessionService`
 opens a [voice conversation](../setup/voice-conversation.md), and the test
 below checks the key. On the server the name is written once, in
-`SecretAccessPolicy.GeminiApiKeyName`. The name is reserved for the platform, so
-no workload receives a secret with this name, at any scope.
+`SecretAccessPolicy.GeminiApiKeyName`, and in the interface in
+`frontend/src/app/models/gemini-key.model.ts`. The name is reserved for the
+platform, so no workload receives a secret with this name, at any scope.
 
 Settings > Google Gemini (`#/workspace/settings/gemini`) shows whether a key is
 stored, with the day, the person and the last use. The Owner saves, replaces,
 tests and removes it there. Save and replace are a put, so the key before is
 revoked at once; remove is a delete. These are the workspace secret routes above
 with their existing [rights](#rights). While no key is stored, the morning round
-shows the Owner a link to this card.
+and the voice setting of a project show the Owner a link to this card.
 
 `POST /api/workspace/gemini/test` needs the Owner and takes no body. The server
 lists the models of the stored key at Google and gives Google ten seconds. The

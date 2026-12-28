@@ -18,6 +18,9 @@ public sealed record StudioVersionState
     /// <summary>The version the deploy service asked about last.</summary>
     public NextStudioVersion? Next { get; init; }
 
+    /// <summary>What the Release manager wrote about a version for the message to the Owner, newest last.</summary>
+    public IReadOnlyList<StudioVersionSummary> Summaries { get; init; } = [];
+
     internal StudioVersionLimits Limits => new(VersionsPerDay, TimeSpan.FromHours(DistanceHours), QuietFrom, QuietUntil);
 
     internal bool IsRefused(string commit) => Refused.Any(item => item.Commit == commit);
@@ -29,6 +32,8 @@ public sealed record StudioVersionHold(bool On, string? By = null, string? ByNam
     string? Reason = null, DateTimeOffset? OffAtUtc = null);
 
 public sealed record RefusedStudioVersion(string Commit, string By, string? ByName, DateTimeOffset AtUtc, string? Reason);
+
+public sealed record StudioVersionSummary(string Commit, string Text, string By, DateTimeOffset AtUtc);
 
 public sealed record StudioVersionOwnerStart(string Commit, string By, string? ByName, DateTimeOffset AtUtc);
 

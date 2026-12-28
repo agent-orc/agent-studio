@@ -1,6 +1,11 @@
 namespace AgentStudio.TeamMembers;
 
-public sealed record TeamMemberDecisionOutcomeV1(string Outcome, string Reason, string? Actor, DateTime AtUtc);
+public sealed record TeamMemberDecisionOutcomeV1(string Outcome, string Reason, string? Actor, DateTime AtUtc)
+{
+    /// <summary>The option of a decision request the Owner chose; null when the answer named none.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ChosenOption { get; init; }
+}
 
 public sealed record TeamMemberDecisionV1(string Id, string InstanceId, string Kind, string Title,
     string Text, IReadOnlyList<string> Links, DateTime CreatedAtUtc, string State,

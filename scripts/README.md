@@ -107,6 +107,7 @@ Run `npm --prefix frontend run lint` for the frontend lint manifest.
 - [`networked-https-e2e-key.test.sh`](networked-https-e2e-key.test.sh)
 - [`npm-frontend.sh`](npm-frontend.sh)
 - [`operations-smoke.sh`](operations-smoke.sh)
+- [`page-speed-capture.mjs`](page-speed-capture.mjs) measures the main pages of a running Studio with GET requests only ([page speed](../docs/operations/page-speed.md)).
 - [`prepare-integration.test.mjs`](prepare-integration.test.mjs)
 - [`prepare.test.mjs`](prepare.test.mjs)
 - [`probe-project-repository.sh`](probe-project-repository.sh)

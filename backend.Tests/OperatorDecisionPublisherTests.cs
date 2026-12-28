@@ -116,8 +116,10 @@ public sealed class OperatorDecisionPublisherTests : IDisposable
         // IntegrationConflictRecoveryTests covers the conflict-hold source and
         // DistributionRoundTests the quota distribution signals. TeamGrantDurationTests
         // covers the ending team rights and TeamStandstillTests the team that stands still.
+        // PageSpeedTests covers the page that becomes too slow.
         var seededTypes = OperatorDecisionTypes.All
             .Where(type => type != OperatorDecisionTypes.DeployCompleted
+                && type != OperatorDecisionTypes.PageTooSlow
                 && type != OperatorDecisionTypes.AcceptanceCandidateChanged
                 && type != OperatorDecisionTypes.EnvironmentIncidentOpen
                 && type != OperatorDecisionTypes.ElevationRateEnded

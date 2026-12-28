@@ -58,7 +58,7 @@ internal sealed class VoiceSessionService(ProjectSettingsService settings, ISecr
         }
         catch (Exception exception) when (exception is SecretNotFoundException or SecretRevokedException)
         {
-            return Refuse(409, "voice-key-missing", $"No Google key is stored. Store it in the workspace secrets as {Key.Name}.");
+            return Refuse(409, "voice-key-missing", "No Google key is stored. Store it in Settings, on the card Google Gemini.");
         }
         catch (Exception exception) when (IsUnreadable(exception))
         {

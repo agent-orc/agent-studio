@@ -127,6 +127,7 @@ public sealed class RemoteTokenReceiptService
         if (parser is null)
             return PersistWithoutUsage(TokenUsageUnpricedReasons.NoUsageParser,
                 "No usage parser is registered for the run CLI.");
+        var earlierLines = new List<(CliOutputLine Line, int Index)>();
         if (run is not null)
         {
             // One task log can contain several continuation attempts. Restrict
@@ -134,54 +135,65 @@ public sealed class RemoteTokenReceiptService
             // completion cannot count an earlier turn twice.
             var from = run.Ts.AddSeconds(-5);
             var through = (run.FinishedAt ?? DateTime.UtcNow).AddSeconds(5);
+            earlierLines = lines.Where(item => item.Line.Timestamp < from).ToList();
             lines = lines
                 .Where(item => item.Line.Timestamp >= from && item.Line.Timestamp <= through)
                 .ToList();
         }
-        var observed = new List<ObservedUsage>();
-        foreach (var (line, lineIndex) in lines)
+        List<ObservedUsage> Observe(IEnumerable<(CliOutputLine Line, int Index)> source)
         {
-            if (!string.Equals(line.Stream, "stdout", StringComparison.OrdinalIgnoreCase)) continue;
-            if (!line.Text.AsSpan().TrimStart().StartsWith("{")) continue;
-            try
+            var observed = new List<ObservedUsage>();
+            foreach (var (line, lineIndex) in source)
             {
-                using var document = JsonDocument.Parse(line.Text);
-                // Claude's legacy fallback accepts any top-level usage object,
-                // including Codex turn.completed frames. Never parse another
-                // provider's turn with the current card's parser.
-                if (parser.CliType == "claude"
-                    && document.RootElement.TryGetProperty("type", out var frameType)
-                    && frameType.GetString() == "turn.completed") continue;
-                var modelIndex = 0;
-                foreach (var usage in parser.ParseAll(
-                             document.RootElement,
-                             runModel,
-                             _models))
+                if (!string.Equals(line.Stream, "stdout", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!line.Text.AsSpan().TrimStart().StartsWith("{")) continue;
+                try
                 {
-                    if (usage.Input + usage.Output + usage.CacheRead + usage.CacheWrite <= 0) continue;
-                    var identity = usage.CumulativeScope is { } scope
-                        ? "scope:" + Convert.ToHexString(SHA256.HashData(
-                            Encoding.UTF8.GetBytes(scope + "\n" + usage.Model?.Trim().ToLowerInvariant())))[..24]
-                        : $"turn:{lineIndex:D8}:{modelIndex:D2}";
-                    observed.Add(new ObservedUsage(
-                        line.Timestamp == default ? DateTime.UtcNow : line.Timestamp,
-                        usage,
-                        identity,
-                        parser.CliType != "codex" || (document.RootElement.TryGetProperty("usage", out var counters)
-                            && counters.TryGetProperty("cached_input_tokens", out var cached)
-                            && cached.ValueKind == JsonValueKind.Number)));
-                    modelIndex++;
+                    using var document = JsonDocument.Parse(line.Text);
+                    // Claude's legacy fallback accepts any top-level usage object,
+                    // including Codex turn.completed frames. Never parse another
+                    // provider's turn with the current card's parser.
+                    if (parser.CliType == "claude"
+                        && document.RootElement.TryGetProperty("type", out var frameType)
+                        && frameType.GetString() == "turn.completed") continue;
+                    var modelIndex = 0;
+                    foreach (var usage in parser.ParseAll(
+                                 document.RootElement,
+                                 runModel,
+                                 _models))
+                    {
+                        if (usage.Input + usage.Output + usage.CacheRead + usage.CacheWrite <= 0) continue;
+                        var identity = usage.CumulativeScope is { } scope
+                            ? "scope:" + Convert.ToHexString(SHA256.HashData(
+                                Encoding.UTF8.GetBytes(scope + "\n" + usage.Model?.Trim().ToLowerInvariant())))[..24]
+                            : $"turn:{lineIndex:D8}:{modelIndex:D2}";
+                        observed.Add(new ObservedUsage(
+                            line.Timestamp == default ? DateTime.UtcNow : line.Timestamp,
+                            usage,
+                            identity,
+                            parser.CliType != "codex" || (document.RootElement.TryGetProperty("usage", out var counters)
+                                && counters.TryGetProperty("cached_input_tokens", out var cached)
+                                && cached.ValueKind == JsonValueKind.Number)));
+                        modelIndex++;
+                    }
+                }
+                catch (JsonException ex)
+                {
+                    // Most CLI output is prose or tool traffic. Only provider usage
+                    // frames are JSON, so a parse miss is expected and silent.
+                    SilentCatch.Note(ex, "RemoteTokenReceiptService: non-JSON CLI output is not a usage frame.");
                 }
             }
-            catch (JsonException ex)
-            {
-                // Most CLI output is prose or tool traffic. Only provider usage
-                // frames are JSON, so a parse miss is expected and silent.
-                SilentCatch.Note(ex, "RemoteTokenReceiptService: non-JSON CLI output is not a usage frame.");
-            }
+            return observed;
         }
 
-        var entries = LatestCumulativeSnapshots(observed)
+        var attemptUsage = Observe(lines);
+        // Only a running session total needs the part before this attempt.
+        var earlierUsage = attemptUsage.Any(item => item.Usage.CumulativeScope is not null)
+            ? Observe(earlierLines)
+            : [];
+
+        var entries = LatestCumulativeSnapshots(attemptUsage, earlierUsage)
             .Select(item => new OrchestratorLogEntry
             {
                 Ts = item.Ts,
@@ -217,7 +229,7 @@ public sealed class RemoteTokenReceiptService
 
         if (entries.Count == 0)
             return PersistWithoutUsage(TokenUsageUnpricedReasons.NoUsageReported,
-                "The remote CLI log contains no token usage frames.");
+                "The remote CLI log reports no token usage added by this attempt.");
 
         var summary = TaskTokenSummaryFold.PerJob(_pricing.Price(entries)).GetValueOrDefault(task.Id);
         if (summary is null)
@@ -343,22 +355,80 @@ public sealed class RemoteTokenReceiptService
     /// total on every frame, so only the last snapshot per scope and model is
     /// a call; summing them counted one Claude session 22 times (AGT-3004).
     /// </summary>
+    /// <remarks>
+    /// A continued attempt resumes the same session, so its total still holds
+    /// the earlier attempts (AGT-5646). The last snapshot in
+    /// <paramref name="earlier"/> with the same scope and model is subtracted
+    /// from input, output, cache read and cache write, and from reasoning when
+    /// both snapshots report it. If any of these counters was higher before,
+    /// the CLI started a new count and the snapshot is kept whole. If none of
+    /// the four counters grew, the attempt added nothing for that model and
+    /// the snapshot is dropped.
+    /// </remarks>
+    /// <param name="observed">Usages inside the window of the attempt, in log order.</param>
+    /// <param name="earlier">Usages logged before that window, in log order.</param>
     internal static IReadOnlyList<ObservedUsage> LatestCumulativeSnapshots(
-        IReadOnlyList<ObservedUsage> observed)
+        IReadOnlyList<ObservedUsage> observed,
+        IReadOnlyList<ObservedUsage> earlier)
     {
-        var lastIndex = new Dictionary<(string Scope, string Model), int>();
+        var latest = LastIndexPerScopeAndModel(observed);
+        if (latest.Count == 0) return observed;
+
+        var baselines = LastIndexPerScopeAndModel(earlier);
+        var kept = new List<ObservedUsage>();
         for (var index = 0; index < observed.Count; index++)
         {
-            var usage = observed[index].Usage;
-            if (usage.CumulativeScope is null) continue;
-            lastIndex[(usage.CumulativeScope, (usage.Model ?? string.Empty).ToLowerInvariant())] = index;
+            var item = observed[index];
+            if (SnapshotKey(item.Usage) is not { } key)
+            {
+                kept.Add(item);
+                continue;
+            }
+            if (latest[key] != index) continue;
+            if (!baselines.TryGetValue(key, out var baseline))
+                kept.Add(item);
+            else if (AddedSince(earlier[baseline].Usage, item.Usage) is { } added)
+                kept.Add(item with { Usage = added });
         }
-        if (lastIndex.Count == 0) return observed;
+        return kept;
+    }
 
-        var keep = lastIndex.Values.ToHashSet();
-        return observed
-            .Where((item, index) => item.Usage.CumulativeScope is null || keep.Contains(index))
-            .ToList();
+    private static Dictionary<(string Scope, string Model), int> LastIndexPerScopeAndModel(
+        IReadOnlyList<ObservedUsage> usages)
+    {
+        var last = new Dictionary<(string Scope, string Model), int>();
+        for (var index = 0; index < usages.Count; index++)
+        {
+            if (SnapshotKey(usages[index].Usage) is { } key) last[key] = index;
+        }
+        return last;
+    }
+
+    private static (string Scope, string Model)? SnapshotKey(ParsedTurnUsage usage)
+        => usage.CumulativeScope is { } scope
+            ? (scope, (usage.Model ?? string.Empty).ToLowerInvariant())
+            : null;
+
+    /// <summary>The part of <paramref name="current"/> added after <paramref name="before"/>, or null when nothing was.</summary>
+    private static ParsedTurnUsage? AddedSince(ParsedTurnUsage before, ParsedTurnUsage current)
+    {
+        // A lifted comparison is false when either side lacks reasoning tokens.
+        var restarted = before.Input > current.Input
+            || before.Output > current.Output
+            || before.CacheRead > current.CacheRead
+            || before.CacheWrite > current.CacheWrite
+            || before.ReasoningOutput > current.ReasoningOutput;
+        if (restarted) return current;
+
+        var added = current with
+        {
+            Input = current.Input - before.Input,
+            Output = current.Output - before.Output,
+            CacheRead = current.CacheRead - before.CacheRead,
+            CacheWrite = current.CacheWrite - before.CacheWrite,
+            ReasoningOutput = (current.ReasoningOutput - before.ReasoningOutput) ?? current.ReasoningOutput,
+        };
+        return added.Input + added.Output + added.CacheRead + added.CacheWrite == 0 ? null : added;
     }
 
     internal sealed record ObservedUsage(DateTime Ts, ParsedTurnUsage Usage, string Identity, bool CacheSplitKnown = true);

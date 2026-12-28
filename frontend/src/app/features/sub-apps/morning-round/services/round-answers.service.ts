@@ -193,7 +193,7 @@ export class RoundAnswersService {
 
   private row(item: DecideItem, entry: Entry | undefined, waiting: boolean): RoundRow {
     return {
-      id: item.occurrenceId, item, role: roleOfQuestion(item), waiting,
+      id: item.occurrenceId, item, role: roleOfQuestion(item, this.round.holders()), waiting,
       question: entry?.question ?? null, read: entry?.read ?? 'loading', result: entry?.result ?? null,
       chosen: entry?.question?.options.filter(option => entry.optionIds.includes(option.id)) ?? [],
     };
