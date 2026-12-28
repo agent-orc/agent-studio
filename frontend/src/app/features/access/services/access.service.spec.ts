@@ -95,7 +95,7 @@ describe('AccessService', () => {
     expect(request.request.method).toBe('POST');
     expect(request.request.body).toEqual({ username: 'new.user', displayName: 'New User', role: '', projects: null, bindings: [grant] });
     request.flush({ user: { username: 'new.user' }, signInLink: '/?invite=inv.x', expiresAt: '2026-10-21T09:00:00Z' });
-    await Promise.resolve();
+    await new Promise(resolve => setTimeout(resolve));
     await flushLoad();
     expect((await invited)?.signInLink).toBe('/?invite=inv.x');
   });
@@ -106,7 +106,7 @@ describe('AccessService', () => {
     expect(request.request.method).toBe('PUT');
     expect(request.request.body).toEqual({ disabled: true });
     request.flush({});
-    await Promise.resolve();
+    await new Promise(resolve => setTimeout(resolve));
     await flushLoad();
     await disabling;
   });
@@ -117,7 +117,7 @@ describe('AccessService', () => {
     expect(request.request.method).toBe('POST');
     expect(request.request.body).toEqual({ name: 'run-host-1', scopes: ['runner.deploy'], projects: ['PROJ-001'] });
     request.flush({ enrollmentCode: 'enr.x.y' });
-    await Promise.resolve();
+    await new Promise(resolve => setTimeout(resolve));
     await flushLoad();
     expect(await creating).toEqual({ enrollmentCode: 'enr.x.y' });
   });

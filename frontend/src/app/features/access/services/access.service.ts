@@ -18,15 +18,22 @@ import type {
   RunnerEnrollment,
   ServiceAccount,
 } from '../models/access.model';
-import { RUN_HOST_SCOPE, withRepositoryAccess } from '../models/access.model';
+import { ALL_RUNNER_PROJECTS, RUN_HOST_SCOPE, principalName, scopeLabel, withRepositoryAccess, projectNames, roleName } from '../models/access.model';
 import type { ApiTokenRole, CreatedApiToken } from '../models/api-token.model';
+import { STEP_UP_ACTIONS, type StepUpAction } from '../../../models/step-up.model';
+import { needsStepUp } from '../../../services/step-up-error';
+import { StepUpRequestsService } from '../../../services/step-up-requests.service';
 
 const IAM = '/api/auth/iam';
+
+/** What the person confirms when the server asks for a second factor for this change. */
+interface Confirmation { readonly action: StepUpAction; readonly sentence: string }
 
 /** Access area state: one overview read, mutations that reload it, and the last error. */
 @Injectable({ providedIn: 'root' })
 export class AccessService {
   private readonly http = inject(HttpClient);
+  private readonly stepUp = inject(StepUpRequestsService);
 
   readonly overview = signal<AccessOverview | null>(null);
   readonly projects = signal<readonly AccessProject[]>([]);
@@ -79,11 +86,12 @@ export class AccessService {
   invite(username: string, displayName: string, bindings: readonly IamGrant[]): Promise<InvitationResult | null> {
     return this.mutate(this.http.post<InvitationResult>('/api/auth/invitations', {
       username, displayName, role: '', projects: null, bindings,
-    }));
+    }), confirm(STEP_UP_ACTIONS.userInvite, `invite ${username} with ${this.grantNames(bindings)}`));
   }
 
   addBinding(principalKind: IamPrincipalKind, principalId: string, role: string, scope: IamScope): Promise<RoleBinding | null> {
-    return this.mutate(this.http.post<RoleBinding>(`${IAM}/bindings`, { principalKind, principalId, role, scope }));
+    return this.mutate(this.http.post<RoleBinding>(`${IAM}/bindings`, { principalKind, principalId, role, scope }),
+      confirm(STEP_UP_ACTIONS.roleBindingAdd, `give ${this.nameOf(principalKind, principalId)} ${this.grantNames([{ role, scope }])}`));
   }
 
   removeBinding(id: string): Promise<unknown> {
@@ -95,7 +103,8 @@ export class AccessService {
   }
 
   updateGroupMembers(id: string, members: readonly string[]): Promise<AccessGroup | null> {
-    return this.mutate(this.http.put<AccessGroup>(`${IAM}/groups/${encodeURIComponent(id)}`, { members }));
+    return this.mutate(this.http.put<AccessGroup>(`${IAM}/groups/${encodeURIComponent(id)}`, { members }),
+      confirm(STEP_UP_ACTIONS.groupMembersAdd, this.addedMembers(id, members)));
   }
 
   deleteGroup(id: string): Promise<unknown> {
@@ -103,17 +112,20 @@ export class AccessService {
   }
 
   createServiceAccount(name: string, description: string, bindings: readonly IamGrant[]): Promise<ServiceAccount | null> {
-    return this.mutate(this.http.post<ServiceAccount>(`${IAM}/service-accounts`, { name, description, bindings }));
+    return this.mutate(this.http.post<ServiceAccount>(`${IAM}/service-accounts`, { name, description, bindings }),
+      confirm(STEP_UP_ACTIONS.serviceAccountCreate, `create the service account ${name} with ${this.grantNames(bindings)}`));
   }
 
   createToken(accountId: string, name: string, expiresAt: string | null): Promise<OneTimeServiceAccountToken | null> {
     return this.mutate(this.http.post<OneTimeServiceAccountToken>(
-      `${IAM}/service-accounts/${encodeURIComponent(accountId)}/tokens`, { name, expiresAt }));
+      `${IAM}/service-accounts/${encodeURIComponent(accountId)}/tokens`, { name, expiresAt }),
+      confirm(STEP_UP_ACTIONS.serviceAccountTokenCreate, `create a token for the service account ${this.nameOf('service-account', accountId)}`));
   }
 
   /** An API token for a tool (AGT-4748): the secret comes back once; the overview reloads with its service account. */
   createApiToken(name: string, role: ApiTokenRole, projects: readonly string[], expiresAt: string): Promise<CreatedApiToken | null> {
-    return this.mutate(this.http.post<CreatedApiToken>('/api/auth/api-tokens', { name, role, projects, expiresAt }));
+    return this.mutate(this.http.post<CreatedApiToken>('/api/auth/api-tokens', { name, role, projects, expiresAt }),
+      confirm(STEP_UP_ACTIONS.apiTokenCreate, `create the API token ${name} with the role ${role === 'operator' ? 'Operator' : 'Viewer'} for ${this.projectList(projects)}`));
   }
 
   revokeToken(accountId: string, tokenId: string): Promise<unknown> {
@@ -128,12 +140,14 @@ export class AccessService {
   /** A new one-time password; the old sessions of the user end. */
   resetPassword(userId: string): Promise<{ temporaryPassword: string } | null> {
     return this.mutate(this.http.post<{ temporaryPassword: string }>(
-      `/api/auth/users/${encodeURIComponent(userId)}/reset-password`, {}));
+      `/api/auth/users/${encodeURIComponent(userId)}/reset-password`, {}),
+      confirm(STEP_UP_ACTIONS.userPasswordReset, `reset the password of ${this.nameOf('user', userId)}`));
   }
 
   /** Sends only `disabled`, so the user's role bindings stay as they are. */
   setUserDisabled(userId: string, disabled: boolean): Promise<unknown> {
-    return this.mutate(this.http.put(`/api/auth/users/${encodeURIComponent(userId)}`, { disabled }));
+    return this.mutate(this.http.put(`/api/auth/users/${encodeURIComponent(userId)}`, { disabled }),
+      disabled ? undefined : confirm(STEP_UP_ACTIONS.userAccessWiden, `enable ${this.nameOf('user', userId)} again`));
   }
 
   /**
@@ -146,12 +160,14 @@ export class AccessService {
         : withRepositoryAccess(kind === 'coding' ? 'write' : 'read');
     return this.mutate(this.http.post<CreatedEnrollment>('/api/auth/runner-enrollments', {
       name, scopes, projects: kind === 'orchestrator' ? undefined : projects,
-    }));
+    }), confirm(STEP_UP_ACTIONS.runnerEnrollmentCreate, `create an enrollment code for ${name}${
+      kind === 'orchestrator' ? '' : ` for ${this.projectList(projects)}`}`));
   }
 
   issueRunnerCredential(id: string, scopes?: readonly string[]): Promise<IssuedRunnerCredential | null> {
     return this.mutate(this.http.post<IssuedRunnerCredential>(
-      `/api/auth/runners/${encodeURIComponent(id)}/credentials`, { scopes }), issued => {
+      `/api/auth/runners/${encodeURIComponent(id)}/credentials`, { scopes }),
+      confirm(STEP_UP_ACTIONS.runnerCredentialIssue, `issue a new credential for ${this.runnerName(id)}`), issued => {
         // The POST already supplied the authoritative new credential metadata.
         // A second request must not prevent the Owner from seeing its one-time value.
         this.runners.update(runners => runners.map(runner => runner.id !== issued.runnerId ? runner : {
@@ -163,11 +179,13 @@ export class AccessService {
   }
 
   updateRunnerProjects(id: string, projects: readonly string[]): Promise<unknown> {
-    return this.mutate(this.http.put(`/api/auth/runners/${encodeURIComponent(id)}/projects`, { projects }));
+    return this.mutate(this.http.put(`/api/auth/runners/${encodeURIComponent(id)}/projects`, { projects }),
+      confirm(STEP_UP_ACTIONS.runnerProjectsAdd, `let ${this.runnerName(id)} work for ${this.projectList(projects)}`));
   }
 
   setRunnerRenewal(id: string, enabled: boolean): Promise<unknown> {
-    return this.mutate(this.http.put(`/api/auth/runners/${encodeURIComponent(id)}/renewal`, { enabled }));
+    return this.mutate(this.http.put(`/api/auth/runners/${encodeURIComponent(id)}/renewal`, { enabled }),
+      !enabled ? undefined : confirm(STEP_UP_ACTIONS.runnerRenewalEnable, `let ${this.runnerName(id)} renew its credential by itself`));
   }
 
   revokeEnrollment(id: string): Promise<unknown> {
@@ -194,17 +212,47 @@ export class AccessService {
     }
   }
 
-  /** Runs one mutation, reloads the overview on success, and keeps the server's message on failure. */
-  private async mutate<T>(request: Observable<T>, update?: (result: T) => void): Promise<T | null> {
+  private nameOf(kind: IamPrincipalKind, id: string): string {
+    return principalName(kind, id, this.overview());
+  }
+
+  private runnerName(id: string): string {
+    return this.runners().find(runner => runner.id === id)?.name ?? id;
+  }
+
+  private grantNames(grants: readonly IamGrant[]): string {
+    return grants.map(grant => `the role ${roleName(this.overview(), grant.role)} in ${scopeLabel(grant.scope, this.projects())}`).join(' and ');
+  }
+
+  private projectList(projects: readonly string[]): string {
+    const names = projectNames(projects, this.projects());
+    return projects.includes(ALL_RUNNER_PROJECTS) || projects.length === 0 ? names.toLowerCase() : names;
+  }
+
+  private addedMembers(groupId: string, members: readonly string[]): string {
+    const known = this.overview()?.groups.find(group => group.id === groupId)?.members ?? [];
+    const added = members.filter(member => !known.includes(member)).map(member => this.nameOf('user', member));
+    return `add ${added.join(', ') || 'members'} to the group ${this.nameOf('group', groupId)}`;
+  }
+
+  /**
+   * Runs one mutation, reloads the overview on success, and keeps the server's
+   * message on failure. A mutation that can widen access names what the person
+   * confirms; closing that dialog ends it without an error.
+   */
+  private async mutate<T>(request: Observable<T>, confirmation?: Confirmation, update?: (result: T) => void): Promise<T | null> {
     this.busy.set(true);
     this.error.set(null);
     try {
-      const result = await firstValueFrom(request);
+      const sent = confirmation ? await this.stepUp.send(request, confirmation.action, confirmation.sentence)
+        : { value: await firstValueFrom(request) };
+      if (!sent) return null;
+      const result = sent.value;
       if (update) update(result);
       else await this.load();
       return result;
     } catch (error: unknown) {
-      if (error instanceof HttpErrorResponse && (error.status === 401 || error.status === 403)) {
+      if (!needsStepUp(error) && error instanceof HttpErrorResponse && (error.status === 401 || error.status === 403)) {
         this.clearProtectedState();
         this.state.set('denied');
       }
@@ -221,6 +269,10 @@ export class AccessService {
     this.enrollments.set([]);
     this.runners.set([]);
   }
+}
+
+function confirm(action: StepUpAction, change: string): Confirmation {
+  return { action, sentence: `You confirm: ${change}.` };
 }
 
 /** The server's `message` from an error body, or the fallback. */

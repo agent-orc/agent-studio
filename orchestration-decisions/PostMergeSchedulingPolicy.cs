@@ -82,7 +82,7 @@ public static class PostMergeSchedulingPolicy
         bool codingHasCapacity, bool mayObserveAndPlace)
         => (!grantLive || ownsGrant)
            && (codingHasCapacity && (ownsGrant || mayRecoverActiveRun || mayReplaceActiveRun)
-               || mayObserveAndPlace && mayReplaceActiveRun);
+               || mayObserveAndPlace && (mayReplaceActiveRun || mayRecoverActiveRun));
 
     public static bool DeadlineReached(DateTimeOffset? opened, int minutes, DateTimeOffset now)
         => opened is { } at && now - at >= TimeSpan.FromMinutes(Math.Max(0, minutes));
@@ -175,6 +175,17 @@ public static class PostMergeCustodyPolicy
         => owner == currentOwner && (fence == currentFence || acquiring && fence == 0) && (expires > now || settling || acquiring && fence == 0);
     public static bool MayRecover(string owner, long fence, string currentOwner, long currentFence)
         => owner == currentOwner && fence == currentFence;
+    /// <summary>
+    /// AGT-5652: whether a grant without execution permission may deliver this receipt. Only the
+    /// terminal result of the project's active run qualifies, sent by its execution host with the
+    /// owner and fence of the run's custody.
+    /// </summary>
+    public static bool MaySettleWithoutExecution(PostMergeRunRecord receipt, PostMergeRunRecord? active,
+        string grantHostId, string? owner, long fence, string? custodyRunId, string? currentOwner, long currentFence)
+        => receipt.Status is "green" or "red" or "inconclusive"
+           && active is not null && active.Id == receipt.Id && active.ExecutionHost == grantHostId
+           && custodyRunId == receipt.Id && owner is not null && currentOwner is not null
+           && MayRecover(owner, fence, currentOwner, currentFence);
     public static bool MayReplace(DateTimeOffset started, string kind, DateTimeOffset? leaseExpires,
         DateTimeOffset now)
         => started.AddHours(kind == "nightly" ? 14 : 4) <= now && (leaseExpires is null || leaseExpires <= now);

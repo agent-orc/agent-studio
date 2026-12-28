@@ -128,4 +128,27 @@ describe('TeamRosterComponent', () => {
     fixture.detectChanges();
     expect(states()).toEqual(['Active', 'Shadow', 'Active', 'Paused']);
   });
+
+  it.each(['chart', 'members'] as const)('opens the menu of a member with one click on its name and selects it, in the view %s', view => {
+    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+    vi.stubGlobal('ResizeObserver', class { observe() { /* no layout in jsdom */ } disconnect() { /* nothing observed */ } });
+    const fixture = TestBed.createComponent(TeamRosterComponent);
+    const card = (id: string) => ({ entry: { id, title: id, aspect: 'design', descriptor: { charter: '' },
+      activation: { teamMemberId: id, instanceId: id, name: id, state: 'active', activationRevision: 1 } },
+      used: 0, allowance: 0, report: null, highest: null, overdue: false, goals: [] }) as unknown as TeamMemberCard;
+    fixture.componentRef.setInput('workspace', { id: 'ws', displayName: 'Studio', projects: [] } as unknown as RegistryWorkspaceListItem);
+    fixture.componentRef.setInput('cards', [card('Mara'), card('Noa')]);
+    fixture.componentRef.setInput('view', view);
+    fixture.detectChanges();
+    const host = fixture.nativeElement as HTMLElement;
+    const noa = host.querySelector(`[data-testid="${view === 'chart' ? 'team-node' : 'team-card'}-Noa"]`)!;
+    const name = noa.querySelector<HTMLButtonElement>('[data-testid="member-button"]')!;
+    expect(host.querySelector('aside h2')?.textContent?.trim()).toBe('Mara');
+    name.click();
+    fixture.detectChanges();
+    expect(name.getAttribute('aria-expanded')).toBe('true');
+    expect(document.querySelector('[data-testid="member-menu-panel"]')?.getAttribute('aria-label')).toBe('Menu of Noa');
+    expect(host.querySelector('aside h2')?.textContent?.trim()).toBe('Noa');
+    fixture.destroy();
+  });
 });

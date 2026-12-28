@@ -5,9 +5,10 @@ namespace AgentStudio.Deploy;
 
 /// <summary>
 /// AGT-5565: the commit that is live at Beta or Master. For the project the
-/// running Studio is built from, Master is the commit the instance deploy
-/// record says is served. Everywhere else it is the source commit of the last
-/// healthy deploy job of the declared environment.
+/// running Studio is built from, Master is the commit of the interface: the
+/// last quick change that is live there (AGT-5570), or the commit of the
+/// server. Everywhere else it is the source commit of the last healthy deploy
+/// job of the declared environment.
 /// </summary>
 public class QuickChangeLiveVersion(ProjectEnvironmentService environments, DeployStore store,
     InstanceDeployService instance)
@@ -19,7 +20,9 @@ public class QuickChangeLiveVersion(ProjectEnvironmentService environments, Depl
     public virtual string? Read(string project, string target)
     {
         if (target == QuickMarkTargets.Master && instance.Overlay(project) is { } studio)
-            return studio.ReleaseUncertain ? null : studio.LiveRelease?.CommitSha;
+            return studio.ReleaseUncertain ? null
+                : QuickMasterPolicy.LiveChanges(studio.ServerCommit, studio.InterfaceSwitchedAtUtc, store.ReadQuickChanges(project))
+                    .LastOrDefault()?.QuickCommit ?? studio.ServerCommit;
         try
         {
             var view = environments.Read(project);

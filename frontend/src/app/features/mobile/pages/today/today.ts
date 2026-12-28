@@ -7,11 +7,13 @@ import { MobileFaceComponent } from '../../kit/mobile-face/mobile-face';
 import { MobileHeaderActionsComponent } from '../../kit/mobile-header-actions/mobile-header-actions';
 import { MobileLinkDirective } from '../../kit/mobile-link/mobile-link';
 import { MobileNotSentComponent } from '../../kit/mobile-not-sent/mobile-not-sent';
+import { MobileTalkButtonComponent } from '../../kit/mobile-talk-button/mobile-talk-button';
 import { ProjectMissComponent } from '../../kit/project-miss/project-miss';
 import { SERVERS_ROUTE, mobileRoutePath } from '../../models/mobile-route';
 import type { BriefStageId } from '../../models/brief-stage';
 import { latestUpdate } from '../../models/listen';
 import { age } from '../../models/moment';
+import { chiefOfStaff } from '../../models/talk-topic';
 import { missesTarget, stageName, totalText } from '../../models/project-brief';
 import { serversTile } from '../../models/server-brief';
 import type { MobilePageState } from '../../models/state-line';
@@ -30,6 +32,7 @@ import {
   goalId, greeting, headline, joinedState, leadText, operationsLine, otherDecisions, shownNeeds, todayChanges, todayGoals, todayNeeds,
   type TodayFacts, type TodayNeed,
 } from './models/today-text';
+import { todayTopic } from './models/today-topic';
 import { TodayVisitService } from './services/today-visit.service';
 
 /** The stages the tiles lead to; Learn stands on the Projects page. */
@@ -43,8 +46,8 @@ const TILES: readonly BriefStageId[] = ['build', 'release', 'run', 'use'];
 @Component({
   selector: 'app-mobile-today-page',
   imports: [
-    MobileFaceComponent, MobileHeaderActionsComponent, MobileLinkDirective, MobileNotSentComponent, ProjectMissComponent, StatusIndicatorComponent,
-    TodayBlockComponent, TodayListenComponent,
+    MobileFaceComponent, MobileHeaderActionsComponent, MobileLinkDirective, MobileNotSentComponent, MobileTalkButtonComponent, ProjectMissComponent,
+    StatusIndicatorComponent, TodayBlockComponent, TodayListenComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './today.html',
@@ -131,6 +134,15 @@ export class MobileTodayPageComponent {
   protected readonly operations = computed(() => {
     const response = this.now.response();
     return response ? operationsLine(response, this.offline() || this.now.failed()) : null;
+  });
+
+  /** What a conversation from here is about: the page as it stands now. */
+  protected readonly topic = computed(() => {
+    const person = chiefOfStaff(this.team.brief());
+    return person && todayTopic(person, {
+      headline: this.headline(), lead: this.lead(), needs: this.needs(), others: this.others(), changes: this.changes(), goals: this.goals()?.rows ?? [],
+      operations: this.operations(), stale: this.facts().stale || this.facts().incomplete,
+    });
   });
 
   constructor() {

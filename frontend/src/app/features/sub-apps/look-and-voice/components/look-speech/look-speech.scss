@@ -1,0 +1,65 @@
+@use '../../../../../../styles/large-buttons' as large;
+@use '../look-card' as look;
+
+@include look.card;
+@include large.large-buttons;
+
+.listen {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-3) var(--studio-spacing-4);
+
+  p {
+    flex: 1 1 260px;
+    max-width: 65ch;
+    font-size: var(--studio-font-size-lg);
+  }
+}
+
+.listen__play {
+  // "Stop" takes the place of the longer label.
+  min-width: 260px;
+  min-height: 56px;
+  gap: var(--studio-spacing-2);
+
+  svg { fill: currentcolor; }
+}
+
+.listen__time {
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+
+.silent a {
+  color: var(--studio-link-ink);
+  text-underline-offset: 0.15em;
+}
+
+.problem { color: var(--studio-status-danger); }
+
+.speaker {
+  padding: var(--studio-spacing-4);
+  border-radius: 10px;
+  background: var(--studio-bg-hover);
+}
+
+.group {
+  min-width: 0;
+  display: grid;
+  gap: var(--studio-spacing-2);
+}
+
+h3 {
+  margin: 0;
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-font-size-lg);
+  font-weight: 600;
+}
+
+.speeds { --studio-segmented-option-height: 36px; }
+
+@media (width < 768px) {
+  .listen__play { width: 100%; }
+  .speeds { --studio-segmented-option-height: var(--studio-target-coarse-min); }
+}

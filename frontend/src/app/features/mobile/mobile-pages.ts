@@ -96,4 +96,11 @@ export const MOBILE_PAGES: readonly MobilePage[] = [
     tab: false,
     load: () => import('./pages/journal/journal').then(m => m.MobileJournalPageComponent),
   },
+  {
+    id: 'talk',
+    label: 'Conversation',
+    icon: ['M9 6a3 3 0 0 1 6 0v5a3 3 0 0 1 -6 0z', 'M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21'],
+    tab: false,
+    load: () => import('./pages/talk/talk').then(m => m.MobileTalkPageComponent),
+  },
 ];

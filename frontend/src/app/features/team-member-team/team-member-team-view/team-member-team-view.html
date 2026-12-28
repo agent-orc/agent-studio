@@ -219,8 +219,10 @@
           <app-team-member-name-form [name]="instance.name ?? instance.displayName ?? person.title"
             [busy]="!!busy()" (renamed)="renameTeamMember(instance, $event)" />
         }
-        @if ((person.id !== 'steering' || person.source !== 'catalogue') && person.activation?.state !== 'retired' && person.adoptableRevision) { <ng-container *ngTemplateOutlet="verificationControls" /><button type="button" [disabled]="!!busy()" (click)="reviewChange(person, 'adopt')">Adopt revision {{ person.adoptableRevision }}</button> }
-        <h2>Revision history</h2><ul>@for (event of person.activation?.history ?? []; track $index) { <li>{{ event.at | date:'medium' }} · {{ event.action }} · {{ event.descriptorRevision }}</li> }</ul>
+        @let adoptable = (person.id !== 'steering' || person.source !== 'catalogue') && person.activation?.state !== 'retired' ? person.adoptableRevision : null;
+        <app-team-member-role-update [revision]="adoptable" [fields]="person.needsOwner" [history]="person.activation?.history ?? []">
+          @if (adoptable) { <ng-container *ngTemplateOutlet="verificationControls" /><button type="button" [disabled]="!!busy()" (click)="reviewChange(person, 'adopt')">Adopt revision {{ adoptable }}</button> }
+        </app-team-member-role-update>
         <app-team-member-instructions [teamMemberId]="person.activation?.roleId ?? person.id" /></section> }
       @case ('history') { <div class="team-list">@for (event of person.activation?.history ?? []; track $index) { <div class="team-row"><span>{{ event.at | date:'medium' }}</span><strong>{{ event.action }}</strong><span>{{ event.state }}</span></div> } @empty { <p class="team-message">No history yet.</p> }</div> }
     }

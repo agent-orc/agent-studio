@@ -60,6 +60,13 @@ The record API accepts only a **deploy reporter token** (scope
 `401`. The token can record deploys and nothing else: it reads no data and has
 no workspace write.
 
+A token has one scope. The body of the create call may name it in `scopes`:
+`["deploy.report"]`, which is also the value without the field and of every token
+from before AGT-5570, or `["quick"]` for the program `studio-quick`. A `quick` token
+works only on the [routes of that program](quick-changes.md#the-routes-of-the-program)
+and cannot report a deploy, and a `deploy.report` token does not work there. Another
+value, or both in one token, is `400 invalid-scope`.
+
 Create one once with an Owner session (any Owner credential the operator
 already uses with `studio-op` works) and store it in a file only the deploy
 user can read. The secret is returned once; `jq` writes it straight to the

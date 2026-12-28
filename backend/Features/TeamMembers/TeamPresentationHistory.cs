@@ -23,17 +23,28 @@ internal static class TeamPresentationHistory
     internal static Response Read(StudioDataRepository data, TeamScope scope)
     {
         if (data.ReadSnapshot(refreshRemote: true).CommitSha is not { } head) return new([]);
-        var log = StudioDataGit.Run(data.Root, ["--literal-pathspecs", "log", $"-{MaxCommits}", "--format=%H%x1f%aI%x1f%an", head, "--", scope.Path]);
+        // One commit more than the window tells whether the file is older than it.
+        var log = StudioDataGit.Run(data.Root, ["--literal-pathspecs", "log", $"-{MaxCommits + 1}", "--format=%H%x1f%aI%x1f%an", head, "--", scope.Path]);
         var commits = log.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(line => line.Split(Separator, 3))
-            .Select(parts => new Commit(parts[0], DateTimeOffset.Parse(parts[1], CultureInfo.InvariantCulture).UtcDateTime, parts[2]));
-        return new(Changes(commits.Select(commit => (commit, Parse(data.ReadAt(commit.Sha, scope.Path))))).Take(MaxVersions).ToArray());
+            .Select(parts => new Commit(parts[0], DateTimeOffset.Parse(parts[1], CultureInfo.InvariantCulture).UtcDateTime, parts[2])).ToArray();
+        return new(Latest(commits, commit => Parse(data.ReadAt(commit.Sha, scope.Path))));
+    }
+
+    /// <summary>The newest versions of the window. <paramref name="read"/> is called for the commits they need and for no other.</summary>
+    internal static IReadOnlyList<TeamPresentationVersion> Latest(IReadOnlyList<Commit> newestFirst, Func<Commit, TeamDefinition?> read)
+    {
+        var whole = newestFirst.Count <= MaxCommits;
+        return [.. Changes(newestFirst.Take(MaxCommits).Select(commit => (commit, read(commit))), whole).Take(MaxVersions)];
     }
 
     /// <summary>
     /// The commits that set or changed look and voice. A commit without any of the fields leaves nothing to
     /// return to, and one whose file is not a valid team (<c>null</c>) never applied, so both are left out.
+    /// Without the <paramref name="whole"/> history nobody knows whether the oldest commit made the change or only
+    /// kept it, so its look is left out as well.
     /// </summary>
-    internal static IEnumerable<TeamPresentationVersion> Changes(IEnumerable<(Commit Commit, TeamDefinition? Team)> newestFirst)
+    internal static IEnumerable<TeamPresentationVersion> Changes(
+        IEnumerable<(Commit Commit, TeamDefinition? Team)> newestFirst, bool whole = true)
     {
         (Commit Commit, TeamDefinition Team)? newer = null;
         foreach (var (commit, team) in newestFirst)
@@ -42,7 +53,7 @@ internal static class TeamPresentationHistory
             if (newer is { } entry && !TeamPresentationPolicy.Keeps(team, entry.Team) && Version(entry) is { } version) yield return version;
             newer = (commit, team);
         }
-        if (newer is { } first && Version(first) is { } oldest) yield return oldest;
+        if (whole && newer is { } first && Version(first) is { } oldest) yield return oldest;
     }
 
     private static TeamPresentationVersion? Version((Commit Commit, TeamDefinition Team) entry)

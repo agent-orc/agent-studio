@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, effect, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, input, untracked } from '@angular/core';
 import { clockText, fitRound, memberSeconds } from '../../models/round-fit';
 import { playerHost } from '../../services/player-host';
 import { RoundNoticeComponent } from '../round-notice/round-notice';
@@ -18,11 +18,19 @@ export class MemberPlayerComponent {
   readonly instanceId = input.required<string>();
   /** Name of the member; the role stands in without one. */
   readonly name = input<string | null>(null);
+  /** Picture of the member; the drawing of the role stands in without one. */
+  readonly portrait = input<string | null>(null);
+  /** Starts as soon as the sound is there; the page opened this player with a click on "Listen". */
+  readonly autostart = input(false);
 
   protected readonly host = playerHost(this, () => this.project());
   protected readonly names = computed(() => {
     const name = this.name();
     return name ? { [this.instanceId()]: name } : {};
+  });
+  protected readonly portraits = computed(() => {
+    const portrait = this.portrait();
+    return portrait ? { [this.instanceId()]: portrait } : {};
   });
   protected readonly member = computed(() => {
     const read = this.host.read();
@@ -38,6 +46,12 @@ export class MemberPlayerComponent {
   });
 
   constructor() {
+    let started = false;
+    effect(() => {
+      if (started || !this.autostart() || !this.host.ready() || !this.member()) return;
+      started = true;
+      untracked(() => this.toggle());
+    });
     // A page that goes on to another member keeps this player; the sound is of the one before.
     effect(onCleanup => {
       this.instanceId();

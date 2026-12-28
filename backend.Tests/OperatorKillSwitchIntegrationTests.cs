@@ -403,8 +403,7 @@ public sealed class OperatorKillSwitchIntegrationTests(ITestOutputHelper output)
 
     private async Task<HttpClient> OwnerClientAsync(WebApplicationFactory<Program> factory)
     {
-        var client = factory.CreateClient(new WebApplicationFactoryClientOptions
-        { BaseAddress = new Uri("https://studio.test"), HandleCookies = true });
+        var client = factory.CreateStepUpClient(arrangeAccess: true);
         client.DefaultRequestHeaders.Add("Origin", "https://studio.test");
         var response = await client.PostAsJsonAsync("/api/auth/login", new
         {

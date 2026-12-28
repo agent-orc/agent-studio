@@ -10,13 +10,14 @@ namespace AgentStudio.MorningRound.Voice;
 internal sealed record VoiceSessionStart(int StatusCode, string? Code = null, string? Error = null, VoiceSessionResponse? Session = null);
 
 /// <summary>
-/// Conversations of the Owner with one member of the morning round (AGT-5520). It reads the Google key,
+/// Conversations of the Owner with one member, in the morning round (AGT-5520) and on the phone (AGT-5595). It reads the Google key,
 /// builds the setup and hands out a single-use token; speech goes from the browser to Google directly.
 /// </summary>
 internal sealed class VoiceSessionService(ProjectSettingsService settings, ISecretProvider secrets, GeminiLiveTokens tokens,
     ChatRecipientResolver recipients, OrchestratorChatService chat, RuntimePromptService prompts, ILogger<VoiceSessionService> logger)
 {
     internal const int MaxPageTextLength = 12_000;
+    internal const int MaxPageTitleLength = 300;
     private const string Purpose = "voice-conversation";
     private static readonly SecretReference Key = new(SecretScope.Workspace, SecretAccessPolicy.GeminiApiKeyName);
 
@@ -43,6 +44,10 @@ internal sealed class VoiceSessionService(ProjectSettingsService settings, ISecr
         if (member.Length is 0 or > 200) return Refuse(400, "voice-invalid", "instanceId is required.");
         if (text.Length is 0 or > MaxPageTextLength)
             return Refuse(400, "voice-invalid", $"pageText is required and takes at most {MaxPageTextLength} characters.");
+        if (VoicePlaces.Find(request.Place) is not { } place) return Refuse(400, "voice-invalid", "This place is not known.");
+        var title = request.PageTitle?.Trim() ?? "";
+        if (title.Length > MaxPageTitleLength)
+            return Refuse(400, "voice-invalid", $"pageTitle takes at most {MaxPageTitleLength} characters.");
         if (!settings.Get(project).VoiceConversation)
             return Refuse(409, "voice-off", "The voice conversation is off for this project.");
         if (recipients.ReadContext(project, watchPath, key: null) is not { } facts)
@@ -66,13 +71,16 @@ internal sealed class VoiceSessionService(ProjectSettingsService settings, ISecr
             return Refuse(503, "voice-key-unreadable", "The stored Google key cannot be read.");
         }
 
-        var setup = VoiceSetup.Build(prompts.Render(RuntimePromptService.MorningRoundVoice, new Dictionary<string, string?>
+        var setup = VoiceSetup.Build(prompts.Render(place.Prompt, new Dictionary<string, string?>
         {
             ["member_name"] = recipient.Name,
             ["role_title"] = recipient.Role,
             ["project_name"] = facts.Project.DisplayName,
+            ["page_about"] = place.About,
+            ["proposal_rule"] = place.Proposes ? VoicePlace.ProposalRule : "",
+            ["page_title"] = title,
             ["page_text"] = text,
-        }, new PromptCallContext(project, Purpose, VoiceSetup.Model)));
+        }, new PromptCallContext(project, Purpose, VoiceSetup.Model)), place.Proposes);
         var token = await tokens.CreateAsync(apiKey, setup, ct);
         if (token.Value is null) return Refuse(502, "voice-provider-failed", token.Failure!);
         logger.LogInformation("voice-session-started project={Project} member={Member}", project, recipient.InstanceId);

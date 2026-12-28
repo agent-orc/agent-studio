@@ -1,0 +1,41 @@
+# Put checked quick changes of the interface live in the running Studio, and take them back.
+# Asks Studio every 5 seconds. Needs no Docker and no sudo rule. While it is stopped, nothing
+# changes and Studio offers no quick changes to Master.
+# Runbook: docs/operations/setup/studio-deploy.md, "Install the program for quick changes".
+[Unit]
+Description=Put quick changes of the Agent Studio interface live
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+User=studio-deploy
+WorkingDirectory=/opt/agent-studio-deploy/current
+# Its own folder, for downloads. The deploy lock in the journal is only read.
+StateDirectory=agent-studio-quick
+StateDirectoryMode=0700
+# STUDIO_QUICK_TOKEN, a deploy reporter token with the scope "quick". Owner root, mode 0600.
+EnvironmentFile=/etc/agent-studio/studio-quick.env
+ExecStart=/opt/agent-studio-deploy/current/deploy/compose/scripts/studio-quick --config /etc/agent-studio/studio-deploy.json --web-live /srv/agent-studio/data/web-live
+Restart=always
+RestartSec=10s
+# A stop signal ends the program after the job that runs.
+KillMode=mixed
+TimeoutStopSec=2min
+NoNewPrivileges=true
+CapabilityBoundingSet=
+# Only web-live and the state folder can be written.
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ReadWritePaths=/srv/agent-studio/data/web-live
+# The account belongs to the group docker for studio-deploy. This program must not use that right.
+InaccessiblePaths=-/run/docker.sock -/run/containerd
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

@@ -16,9 +16,16 @@ internal static class RoundSpeechEndpoints
 
     internal static void MapRoundSpeechEndpoints(this IEndpointRouteBuilder app)
     {
-        app.MapGet(Route, async (string projectName, RoundSpeechService speech, ILogger<RoundSpeechService> logger, CancellationToken ct) =>
+        app.MapGet(Route, async (string projectName, RoundSpeechService speech, RoundSpeechSignal signal,
+            ILogger<RoundSpeechService> logger, CancellationToken ct) =>
         {
-            try { return await speech.ReadAsync(projectName, ct) is { } answer ? Results.Ok(answer) : UnknownProject(projectName); }
+            try
+            {
+                if (await speech.ReadAsync(projectName, ct) is not { } answer) return UnknownProject(projectName);
+                // A new voice in the team file leaves sounds to prepare; the page that waits for them starts the pass.
+                if (answer.State == RoundSpeechState.Preparing) signal.Wake();
+                return Results.Ok(answer);
+            }
             catch (Exception exception) when (SpeechEndpoints.Unreadable(exception)) { return SpeechEndpoints.BudgetUnreadable(logger, exception); }
         }).RequireStudioRole(StudioRoles.Owner);
 

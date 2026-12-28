@@ -1,0 +1,15 @@
+<h2>Revision history</h2>
+<ul>
+  @for (event of newestFirst(); track $index) {
+    <li>
+      @if (event.action === 'adopted') {
+        <strong>Took over revision {{ event.descriptorRevision }} by itself</strong>
+        <span><time [attr.datetime]="event.at">{{ event.at | date:'medium' }}</time>@if (event.previousRevision) { · replaced {{ event.previousRevision }} }</span>
+        @if (event.changedFields?.length) { <span>Changed: {{ names(event.changedFields!) }}</span> }
+      } @else {
+        <strong>{{ actionName(event.action) }}</strong>
+        <span><time [attr.datetime]="event.at">{{ event.at | date:'medium' }}</time> · revision {{ event.descriptorRevision }}</span>
+      }
+    </li>
+  } @empty { <li>No history yet.</li> }
+</ul>

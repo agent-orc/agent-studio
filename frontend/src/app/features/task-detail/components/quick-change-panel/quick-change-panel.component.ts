@@ -18,7 +18,8 @@ export interface QuickChange {
     failedStep?: string | null;
     pictures: { name: string; width: number }[];
   } | null;
-  live?: { atUtc: string; address: string } | null;
+  /** The Master of Studio itself has no address (AGT-5570). */
+  live?: { atUtc: string; address?: string | null } | null;
   /** Only for Master: when a Beta version that contains the change went live. */
   inBeta?: { atUtc: string } | null;
 }
@@ -49,7 +50,7 @@ function textOf(change: QuickChange): string {
 const REFRESH_MS = 5_000;
 
 /**
- * AGT-5566, AGT-5567, AGT-5571: how far the quick change of a card came, the pictures of
+ * AGT-5566, AGT-5567, AGT-5570, AGT-5571: how far the quick change of a card came, the pictures of
  * its short check and the link to the Beta or Master. Reads only cards with the quick
  * mark and stops asking once nothing changes by itself any more.
  */
@@ -86,7 +87,7 @@ export class QuickChangePanelComponent {
     return {
       ...view,
       text: textOf(change),
-      link: change.live ? { address: change.live.address, text: `Open ${targetOf(change)}` } : null,
+      link: change.live?.address ? { address: change.live.address, text: `Open ${targetOf(change)}` } : null,
       inBeta: change.inBeta ? `In Beta since ${formatCompactDateTime(change.inBeta.atUtc)}` : null,
       started: Number.isFinite(seconds) ? `Started ${formatDuration(Math.max(0, seconds))} ago` : null,
       failedStep: change.check?.failedStep ?? null,
@@ -120,8 +121,10 @@ export class QuickChangePanelComponent {
     const change = this.change();
     if (!change) return !isTerminalTaskState(this.lane());
     // A passed check goes live by itself, and a change of the Master reaches the Beta later.
+    // Studio itself has no Beta; its changes have no address.
     return change.state === 'waiting' || change.state === 'prepared' || change.state === 'checking' || change.state === 'live'
-      || change.state === 'check-green' || change.state === 'tested' && change.target === 'master' && !change.inBeta;
+      || change.state === 'check-green'
+      || change.state === 'tested' && change.target === 'master' && !change.inBeta && !!change.live?.address;
   }
 
   private load(): void {

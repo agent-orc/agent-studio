@@ -65,8 +65,8 @@ test('nine integrated override acceptances use one step-up at 390 px', async ({ 
   // A click is this class's default level; the Owner raises it, so the batch needs a second factor.
   await confirmed('confirmation-level.change', '/api/auth/iam/operator-confirmation-levels',
     { changes: [{ operation: 'card.accept-override', level: 'second-factor' }] }, 'PUT');
-  const agent = await ok(await owner.post('/api/auth/iam/operator-agents', { data: { name: 'ops console',
-    bindings: [{ role: 'operator-agent', scope: { kind: 'workspace' } }] } }));
+  const agent = await confirmed('operator-agent.create', '/api/auth/iam/operator-agents', { name: 'ops console',
+    bindings: [{ role: 'operator-agent', scope: { kind: 'workspace' } }] });
   const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' });
   const jwk = publicKey.export({ format: 'jwk' });
   const proofFor = (token: string, path: string, method = 'POST') => {

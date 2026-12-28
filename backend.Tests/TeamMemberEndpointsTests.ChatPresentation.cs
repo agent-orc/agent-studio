@@ -100,6 +100,6 @@ public sealed partial class TeamMemberEndpointsOccurrenceTests : TeamMemberEndpo
         // Ids and times of the two conversations differ; everything the member may do does not.
         static string Comparable(string prompt, string card) => System.Text.RegularExpressions.Regex.Replace(
             prompt.Replace(card, "card", StringComparison.Ordinal),
-            @"\d{4}-\d{2}-\d{2}T[0-9:.]+Z?|\b[0-9a-f]{8,64}\b|[0-9a-f-]{36}|sha256:[0-9a-f]+|rcp_[0-9a-f]+", "x");
+            @"\d{4}-\d{2}-\d{2}T[0-9:.]+Z?|\b(?:rcp_)?[0-9a-f]{8,64}\b|[0-9a-f-]{36}|sha256:[0-9a-f]+", "x");
     }
 }

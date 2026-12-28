@@ -229,7 +229,7 @@ public sealed partial class InstallationAssignments(IConfiguration configuration
             ? projects.FindById(original)
             : projects.FindByIdOrDisplayName((configuration["InstallationTeamMembers:MaintenanceProject"] ?? configuration["InstallationPersonas:MaintenanceProject"]));
         if (project is not { Archived: false }) return Hold(state, id, key, "maintenance-project-unavailable");
-        if (item.ActivationRevision is { } previous && previous != activation.ActivationRevision
+        if (item.ActivationRevision is { } previous && !activation.SameTerms(previous)
             || !activation.Scope.Areas.Contains(draft.Scope)
             || !security.CanDraftInstallationAssignment(revision.Requester, principal, project.Id))
             return Hold(state, id, key, "team-member-authority-unavailable");

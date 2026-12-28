@@ -13,7 +13,7 @@ public sealed class InstallationOperationsDuty(InstallationModelWatch installati
     internal async Task SweepAsync(TeamMemberActivationV1 activation, string principal, CancellationToken ct)
     {
         var rows = scheduling.Receipts(InstallationModelWatch.ScopeId)
-            .Where(row => row.ActivationRevision == activation.ActivationRevision
+            .Where(row => activation.SameTerms(row.ActivationRevision)
                 && activation.OwnsRecord(row.TeamMemberId, row.InstanceId) && row.InstallationDuty is not null)
             .OrderBy(row => row.WindowEndUtc).ToArray();
         var hostRows = rows.Where(row => row.InstallationDuty!.Duty == InstallationMeasurements.Hosts).ToArray();

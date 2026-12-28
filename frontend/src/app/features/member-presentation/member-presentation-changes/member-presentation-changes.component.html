@@ -1,0 +1,12 @@
+<table aria-label="Old and new values" data-testid="presentation-changes">
+  <thead><tr><th scope="col">Value</th><th scope="col">Old</th><th scope="col">New</th></tr></thead>
+  <tbody>
+    @for (change of changes(); track change.field) {
+      <tr [attr.data-field]="change.field">
+        <th scope="row">{{ change.label }}</th>
+        <td [class.unset]="change.before === null">{{ change.before ?? 'Not set' }}</td>
+        <td [class.unset]="change.after === null">{{ change.after ?? 'Not set' }}</td>
+      </tr>
+    }
+  </tbody>
+</table>

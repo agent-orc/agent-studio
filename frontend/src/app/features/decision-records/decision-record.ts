@@ -47,6 +47,8 @@ interface DecisionStep {
   verdict?: ChangeVerdict | null;
   /** AGT-4980: the change a revert proposal would undo, its addressee and action. */
   revertProposal?: RevertProposal | null;
+  /** A typed proposal of a member in a chat; `args` of `member.presentation.set` hold the old and new values. */
+  chatProposal?: { kind: string; args: unknown } | null;
 }
 
 type ExpectedDirection = 'better' | 'worse' | 'unchanged';
@@ -184,7 +186,7 @@ interface TeamHireApproval {
 export interface TeamDecisionEntry {
   id: string;
   question: string;
-  kind: 'team-change' | 'team-hire-approval' | 'revert-proposal';
+  kind: 'team-change' | 'team-hire-approval' | 'revert-proposal' | 'team-chat-proposal';
   pinned: boolean;
   /** AGT-4980: status and addressee of a revert proposal. */
   status?: DecisionRecord['status'];
