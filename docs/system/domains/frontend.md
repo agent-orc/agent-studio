@@ -452,7 +452,10 @@ lives in `features/mobile/`:
   and `continueJob` for a stuck card. A repeat after a lost connection reuses
   the idempotency key. A question of a document or a card takes a comment in
   `app-comment-field` (`components/comment-field/`, four rows that grow to
-  twelve), which the decision rail uses, too.
+  twelve), which the decision rail uses, too. Below the questions stand the
+  answers of the last seven days with the step of their cards (AGT-5557); the
+  step names come from `models/decision-progress.model.ts`, shared with
+  `dossier-decision-progress` in the decision rail.
 - The Team page (AGT-5397) lives in `pages/team/`: `team.ts` chooses between the
   list, `#/m/team/archive` (the ended goals, AGT-5558),
   `#/m/team/goal/<project>/<key>` and `#/m/team/member/<instance>`.

@@ -1117,6 +1117,10 @@ public sealed class WorkbenchCatalogueService
             || !decision.TryGetProperty("responses", out var responses)) return [];
         var recorded = responses.Deserialize<List<WorkbenchDecisionResponse>>(
             new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? [];
+        // A receipt written before AGT-5557 has one time for all of its answers.
+        if (recorded.TrueForAll(response => response.AnsweredAt is null))
+            recorded = recorded.ConvertAll(response => response.SelectedOptionIds.Count == 0 ? response
+                : response with { AnsweredAt = OptionalString(decision, "confirmedAt") });
         // A receipt written before AGT-5555 names one person and time for all of its comments.
         return recorded.ConvertAll(response =>
             string.IsNullOrWhiteSpace(response.Comment) || response.CommentEntries is { Count: > 0 } ? response

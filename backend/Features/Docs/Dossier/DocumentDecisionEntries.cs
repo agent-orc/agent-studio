@@ -15,6 +15,14 @@ public sealed record DocumentDecisionEntry(
     /// <summary>The cards each option starts (AGT-5556); absent for an entry without the map.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyDictionary<string, IReadOnlyList<DocumentOptionCard>>? OptionCards { get; init; }
+
+    /// <summary>How far the cards of the answer are (AGT-5557); only in the document detail and only for a confirmed decision.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public DecisionProgress? Progress { get; init; }
+
+    /// <summary>When the register confirmed the entry, as the descriptor stores it.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal string? ConfirmedAt { get; init; }
 }
 
 public sealed record DocumentDecisionChange
@@ -98,6 +106,7 @@ public static class DocumentDecisionEntries
             GoalCriteria = data["goalCriteria"] is JsonArray criteria
                 ? criteria.Select(Text).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToArray() : [],
             OptionCards = DocumentOptionCards.Read(data, entry.Id, options),
+            ConfirmedAt = Text(data["confirmedAt"]) ?? Text(data["decidedAt"]),
         };
     }
 

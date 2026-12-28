@@ -248,6 +248,67 @@ public sealed partial class DecisionDeskReadTests
             item => Value(item!, "subjectKind") == "dossier");
     }
 
+    [Fact]
+    public async Task Brief_list_shows_the_step_of_an_answer_for_seven_days()
+    {
+        WriteCard("ALPHA-61", TaskStates.Completed, TaskModes.Coding);
+        using var factory = Build();
+        WriteDossier(factory);
+        using var http = LocalClient(factory);
+        http.DefaultRequestHeaders.Add("X-Client-Id", "local-default");
+        Assert.Empty((await Body(await http.GetAsync(BriefRoute)))["answers"]!.AsArray());
+
+        var now = factory.Services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
+        string Utc(double days) => now.AddDays(days).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'");
+        object Entry(string id, string title, string card) => new
+        {
+            id, title, question = title, options = new { A = "**Cold** host", B = "Warm host" }, optionCards = new { A = new[] { card } },
+        };
+        File.WriteAllText(Path.Combine(Repository, "docs", "restore-plan", "workbench.json"), System.Text.Json.JsonSerializer.Serialize(new
+        {
+            schemaVersion = 1, id = "restore-plan", title = "Restore plan", summary = "Compare restore paths.", status = "decision-pending",
+            entrypoint = "index.html", updatedAt = Utc(-1),
+            openDecisions = new[] { Entry("D-1", "Which host?", "ALPHA-61"), Entry("D-2", "Which disk?", "ALPHA-62"), Entry("D-3", "Which night?", "ALPHA-61") },
+            decision = new
+            {
+                outcome = "record-only", action = "recorded", state = "succeeded", operationId = "operation-zero", sourceFingerprint = new string('a', 64),
+                preparedAt = Utc(-1), preparedBy = "Ada", confirmedAt = Utc(-1), confirmedBy = "Ada", decidedAt = Utc(-1), spawnedTaskKeys = Array.Empty<string>(),
+                responses = new[]
+                {
+                    new { decisionId = "D-1", kind = "single", selectedOptionIds = new[] { "A" }, answeredAt = Utc(-6.9) },
+                    new { decisionId = "D-2", kind = "single", selectedOptionIds = new[] { "B" }, answeredAt = Utc(-1) },
+                    new { decisionId = "D-3", kind = "single", selectedOptionIds = new[] { "A" }, answeredAt = Utc(-7.1) },
+                    // A question that stands only in the page.
+                    new { decisionId = "restore", kind = "single", selectedOptionIds = new[] { "warm" }, answeredAt = Utc(-2) },
+                },
+            },
+        }));
+        factory.Services.GetRequiredService<ProjectDocsService>().InvalidateWikiContent(Project);
+        Assert.NotNull(factory.Services.GetRequiredService<ProjectDocsService>().ListWikiWorkbenchPreviews(Project, "restore-plan"));
+
+        var answer = await Body(await http.GetAsync(BriefRoute));
+
+        // Newest first; the third answer is older than seven days. No answer counts as a question.
+        Assert.Equal(["Which disk?: Warm host (decided)", "Which restore path?: Warm (decided)", "Which host?: Cold host (checked)"],
+            answer["answers"]!.AsArray().Select(item => $"{Value(item!, "title")}: {Value(item!, "answer")} ({Value(item!, "step")})"));
+        Assert.Equal(0, Count(answer["counts"]!, "questions"));
+        Assert.All(answer["answers"]!.AsArray(), item => Assert.Equal((Project, ProjectId(factory)), (Value(item!, "projectName"), Value(item!, "project"))));
+    }
+
+    [Fact]
+    public void Brief_list_drops_old_answers_before_it_exceeds_its_size()
+    {
+        var answers = Enumerable.Range(0, 1000).Select(index => new DecisionBriefAnswered($"alpha|plan|{index}", "alpha", "Alpha",
+            new string('q', 100), new string('a', 100), At.AddMinutes(-index), "decided")).ToArray();
+
+        var written = DecisionBriefList.Write([], 0, answers);
+
+        Assert.True(written.Length <= DecisionBriefList.MaxBytes);
+        var kept = JsonNode.Parse(written)!["answers"]!.AsArray();
+        Assert.NotEmpty(kept);
+        Assert.Equal("alpha|plan|0", Value(kept[0]!, "id"));
+    }
+
     private void WriteDossier(WebApplicationFactory<Program> factory)
     {
         var dossier = Path.Combine(Repository, "docs", "restore-plan");

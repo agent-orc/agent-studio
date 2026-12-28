@@ -256,9 +256,8 @@ public sealed class DecisionCardStartService(
             labels.Length == 0 ? null : string.Join("; ", labels), response.Comment, response, entry);
     }
 
-    private static IReadOnlyList<string> Keys(Answer answer) => answer.Entry?.OptionCards is not { } map ? []
-        : answer.Response.SelectedOptionIds.SelectMany(option => map.GetValueOrDefault(option) ?? [])
-            .Select(card => card.Key).Distinct(StringComparer.Ordinal).ToArray();
+    private static IReadOnlyList<string> Keys(Answer answer) =>
+        DocumentOptionCards.Keys(answer.Entry, answer.Response.SelectedOptionIds);
 
     private string? Denial(string projectName, HttpContext context)
     {

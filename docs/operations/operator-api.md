@@ -618,6 +618,13 @@ for the Owner, the open team decisions. Notices are not part of it.
       "heldCards": 3, "choices": 3, "recommended": "Yes, with three nodes"
     }
   ],
+  "answers": [
+    {
+      "id": "PROJ-1|cluster-plan|D-1", "project": "PROJ-1", "projectName": "Agent Studio",
+      "title": "When do the wikis move?", "answer": "On a weekday evening",
+      "answeredAt": "2026-12-27T06:00:00Z", "step": "in-work"
+    }
+  ],
   "unread": 0
 }
 ```
@@ -630,10 +637,12 @@ for the Owner, the open team decisions. Notices are not part of it.
 | `heldCards`, `choices`, `recommended` | Other cards that wait for the answer, the number of choices and the label of the recommended one. Absent when there is none. The recommendation for finished work is in the detail only. |
 | `dueAt` | When the answer to a decision card or document question is due, as UTC time. A day without a time is midnight. Absent when no date is set. |
 | `ownerReason` | Only for a finished card that the reader, as the Owner, must accept: the reason `sentence`, `selectable` (false while the card has an open question) and `checkHref`, the page of a later green full check. |
+| `answers` | The document questions answered in the last seven days, newest first, with the [step](decision-cards.md#how-far-the-cards-of-an-answer-are) of their cards. They wait for nobody and are in no count. The live state comes from the background refresh of the delivery facts; until it has run, a live answer reads as `checked`. |
 | `unread` | Projects and documents that could not be read for this answer, for example before the wiki is loaded. Their questions are missing. |
 
 The answer stays below 60 KB. With many items it shortens the titles and texts
-together; it never drops an item.
+together; it never drops an item. Old `answers` are left out when they do not
+fit beside the items.
 
 ### Read how every project is doing
 

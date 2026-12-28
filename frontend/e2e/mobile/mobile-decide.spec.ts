@@ -113,6 +113,14 @@ function detailOf(item: Item, revision: string): Record<string, unknown> {
     } };
 }
 
+/** AGT-5557: answers of the last seven days, the newest first. */
+const ANSWERS = [
+  { id: 'dossier|cluster-plan|window', ...project, title: 'When do the wikis move?', answer: 'On a weekday evening', answeredAt: ago(3), step: 'in-work' },
+  { id: 'dossier|cluster-plan|readers', ...project, title: 'How do the readers learn about the move?', answer: 'By mail, one week before', answeredAt: ago(26), step: 'decided' },
+  { id: 'dossier|cluster-plan|backup', ...project, title: 'How often is a backup made?', answer: 'Every night', answeredAt: ago(50), step: 'checked' },
+  { id: 'dossier|cluster-plan|address', ...project, title: 'Do the addresses of the wikis stay the same?', answer: 'Yes, all of them', answeredAt: ago(75), step: 'live' },
+];
+
 interface Sent { url: string; body: Record<string, unknown>; ifMatch?: string }
 interface Backend {
   items: Item[];
@@ -123,6 +131,7 @@ interface Backend {
   /** The approval route asks for a second factor until one was verified. */
   verified: boolean;
   briefStatus: number;
+  answers: typeof ANSWERS;
 }
 
 function json(route: Route, body: unknown, status = 200): Promise<void> {
@@ -130,7 +139,7 @@ function json(route: Route, body: unknown, status = 200): Promise<void> {
 }
 
 async function mockBackend(page: Page, items = fixtures()): Promise<Backend> {
-  const backend: Backend = { items, sent: [], requests: [], errors: [], revisions: {}, verified: false, briefStatus: 200 };
+  const backend: Backend = { items, sent: [], requests: [], errors: [], revisions: {}, verified: false, briefStatus: 200, answers: [] };
   const drop = (key: string) => { backend.items = backend.items.filter(item => item.subjectKey !== key); };
   const take = (route: Route, key: string, answer: unknown) => {
     record(route);
@@ -147,7 +156,7 @@ async function mockBackend(page: Page, items = fixtures()): Promise<Backend> {
   await stubMockedStudioSession(page, { auth: true });
   await page.route('**/api/environment**', route => json(route, { isDev: false, devTools: {} }));
   await page.route('**/api/operator/attention/brief', route => backend.briefStatus === 200
-    ? json(route, { counts: {}, items: backend.items, unread: 0 }) : json(route, { error: 'broken' }, backend.briefStatus));
+    ? json(route, { counts: {}, items: backend.items, answers: backend.answers, unread: 0 }) : json(route, { error: 'broken' }, backend.briefStatus));
   await page.route('**/api/operator/attention/detail', route => {
     const query = route.request().postDataJSON() as { occurrenceId: string; revision?: string; view?: string };
     expect(query.view).toBe('brief');
@@ -488,6 +497,35 @@ test('shows an empty list and a server error', async ({ page }) => {
 });
 
 for (const theme of ['light', 'dark'] as const) {
+  // PICTURE_STAGE=before takes the picture of a build without the feature and checks nothing else.
+  test(`a recent answer shows how far it is in ${theme}`, async ({ page }) => {
+    const backend = await mockBackend(page, fixtures().slice(1, 2));
+    backend.answers = ANSWERS;
+    await page.addInitScript(value => localStorage.setItem('atp.studio.theme', value), theme);
+    mkdirSync(RESULTS_DIR, { recursive: true });
+    await open(page);
+    await expect(page.getByTestId('decide-item')).toHaveCount(1);
+    const before = process.env['PICTURE_STAGE'] === 'before';
+    if (!before) {
+      const answers = page.getByTestId('decide-answered');
+      await expect(answers).toHaveCount(4);
+      await expect(answers.first()).toContainText('When do the wikis move?');
+      await expect(answers.first()).toContainText('On a weekday evening');
+      await expect(page.getByTestId('decide-answered-step')).toHaveText(['In work', 'Decided', 'Checked', 'Live']);
+      // An answer is no open question: neither the count nor the walk has it.
+      await expect(page.locator('.m-lead')).toHaveText('1 question is waiting for you.');
+      await expect(page.getByTestId('mobile-tab-decide').locator('app-count-badge')).toHaveText('1');
+      await page.getByTestId('decide-segment-stuck').tap();
+      await expect(answers).toHaveCount(0);
+      await page.getByTestId('decide-segment-questions').tap();
+    }
+    await expectFits(page);
+    // Tall enough to show every answer in one picture.
+    await page.setViewportSize({ width: 390, height: 1100 });
+    await page.screenshot({ path: path.join(RESULTS_DIR, `answered-${before ? 'before' : 'after'}--${theme}.png`) });
+    expect(backend.errors).toEqual([]);
+  });
+
   test(`a lost sign-in names its machines and opens the first one in ${theme}`, async ({ page }) => {
     const backend = await mockBackend(page, [SIGN_IN]);
     await page.addInitScript(value => localStorage.setItem('atp.studio.theme', value), theme);

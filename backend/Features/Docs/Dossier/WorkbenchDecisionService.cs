@@ -188,8 +188,24 @@ public sealed class WorkbenchDecisionService
         }).Select(response => response.DecisionId).ToArray();
 
     private static bool SameAnswer(WorkbenchDecisionResponse left, WorkbenchDecisionResponse right) =>
-        left.SelectedOptionIds.ToHashSet(StringComparer.Ordinal).SetEquals(right.SelectedOptionIds)
-        && (left.Comment ?? "").Trim() == (right.Comment ?? "").Trim();
+        SameOptions(left, right) && (left.Comment ?? "").Trim() == (right.Comment ?? "").Trim();
+
+    /// <summary>
+    /// When the options of an answer were chosen. The request carries every answer of the document, so an
+    /// unchanged one keeps its time, also one that only the register has confirmed. The caller's value is never read.
+    /// </summary>
+    private static string? AnsweredAt(WorkbenchListItem item, WorkbenchDecisionResponse response, string at)
+    {
+        if (response.SelectedOptionIds.Count == 0) return null;
+        if (item.RecordedResponses.FirstOrDefault(saved => saved.DecisionId == response.DecisionId) is { SelectedOptionIds.Count: > 0 } saved)
+            return SameOptions(saved, response) ? saved.AnsweredAt : at;
+        return DocumentDecisionEntries.Find(item.DecisionEntries, response.DecisionId)
+            is { Status: "decided", SelectedOption: { } selected } entry && response.SelectedOptionIds.SequenceEqual([selected])
+            ? entry.ConfirmedAt : at;
+    }
+
+    private static bool SameOptions(WorkbenchDecisionResponse left, WorkbenchDecisionResponse right) =>
+        left.SelectedOptionIds.ToHashSet(StringComparer.Ordinal).SetEquals(right.SelectedOptionIds);
 
     private static string[] Words(string? text) =>
         (text ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
@@ -714,6 +730,7 @@ public sealed class WorkbenchDecisionService
         if (commentError != null)
             return new(Failure(id, operationId, "validation", commentError));
 
+        written = written.ConvertAll(response => response with { AnsweredAt = AnsweredAt(snapshot.Item, response, UtcText(at)) });
         return new(null, snapshot, draft, written, at);
     }
 

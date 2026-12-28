@@ -1979,7 +1979,8 @@ stream that API tokens may read. SignalR stays closed to tokens.
   Its bell total equals the rows it shows. Decision facts are reused for up
   to one sweep interval.
 - `GET /api/operator/attention/brief` returns the same person's waiting
-  decisions, open Dossier questions and team decisions as short plain text. It
+  decisions, open Dossier questions and team decisions as short plain text, and
+  the document answers of the last seven days with the step of their cards. It
   declares `project.read` and applies the same project scope; team decisions
   appear only for the Owner. It starts no Git process and publishes nothing.
 - `GET /api/operator/projects/brief` returns the stages and numbers of the

@@ -614,7 +614,9 @@ diagnostic; it does not make Git or scanner work permissible on a core read.
   through `POST /api/projects/{project}/workbenches/{id}/decisions/prepare` and
   `/decisions/confirm` with the actor `Owner`. The rail names the cards an
   option starts and shows each card's result after confirming
-  ([rules](../../operations/decision-cards.md#cards-that-a-document-option-starts)). Section comments in the rail's
+  ([rules](../../operations/decision-cards.md#cards-that-a-document-option-starts)). Under a confirmed
+  answer it shows how far these cards are, up to live
+  ([steps](../../operations/decision-cards.md#how-far-the-cards-of-an-answer-are)). Section comments in the rail's
   Comments tab go out with **Send comments as follow-up round** as one
   `POST /api/tasks/{id}/continue` with `modeOverride: concept` whose prompt
   names the section heading of each comment. The other HTML files of the
@@ -3670,7 +3672,10 @@ from completion backfill, cycle time, throughput, and environment flow metrics.
   when it changes the earlier text. Entries in a request are ignored. A
   `record-only` request also keeps the commented answers it does not name. A
   receipt written before has no entries; it reads as one entry with the
-  receipt's `confirmedBy` and `confirmedAt`. The Decision Desk and the phone's
+  receipt's `confirmedBy` and `confirmedAt`. The server-written `answeredAt`
+  (UTC, AGT-5557) says when the options were chosen; a later comment and an
+  unchanged repeat keep it, and a receipt without it reads its `confirmedAt`.
+  The Decision Desk and the phone's
   Decide list leave out a question as soon as its answer is recorded, also while
   the Dossier stays `decision-pending`.
 - A delivering card resolved through `references.workbenches` or a descriptor

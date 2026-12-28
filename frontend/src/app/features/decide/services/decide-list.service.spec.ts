@@ -152,4 +152,14 @@ describe('DecideListService', () => {
     expect(list.pageState()).toMatchObject({ fromCopy: false, failed: false });
     expect(list.items()).toHaveLength(1);
   });
+
+  it('keeps the recent answers out of every count and in the copy', async () => {
+    const answers = [{ id: 'a', project: 'PROJ-1', projectName: 'Alpha', title: 'When?', answer: 'Monday', answeredAt: '2026-12-27T10:00:00Z', step: 'live' }];
+    const read = list.load();
+    http.expectOne(URL).flush({ items: [item('q1', 'questions')], unread: 0, answers });
+    await read;
+    expect(list.recentAnswers()).toEqual(answers);
+    expect([list.items().length, badge()]).toEqual([1, 1]);
+    expect(host.stored!.value.answers).toEqual(answers);
+  });
 });

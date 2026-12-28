@@ -1,11 +1,13 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject } from '@angular/core';
 import { SegmentedControlComponent } from '@studio/ui/components/segmented-control/segmented-control.component';
+import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { DECISION_STEPS, decisionStepIndex } from '../../../../../models/decision-progress.model';
 import { MobilePageComponent } from '../../../kit/mobile-page/mobile-page';
 import { MobileNotSentComponent } from '../../../kit/mobile-not-sent/mobile-not-sent';
 import { MobileStateComponent } from '../../../kit/mobile-state/mobile-state';
 import {
   DECIDE_GROUPS, DecideListService, OWNER_CHECK_TEXT, countText, sentenceStart, waitingText,
-  type DecideGroup, type DecideItem,
+  type DecideAnswered, type DecideGroup, type DecideItem,
 } from '../../../../decide';
 import { mobileRoutePath } from '../../../models/mobile-route';
 import { DecideOutboxService } from '../../../services/decide-outbox.service';
@@ -29,7 +31,7 @@ interface DecideSection {
 /** Everything that waits for the person, in three groups, longest wait first. */
 @Component({
   selector: 'app-mobile-decide-list',
-  imports: [MobileNotSentComponent, MobilePageComponent, MobileStateComponent, SegmentedControlComponent],
+  imports: [MobileNotSentComponent, MobilePageComponent, MobileStateComponent, SegmentedControlComponent, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './decide-list.html',
   styleUrl: './decide-list.scss',
@@ -68,6 +70,10 @@ export class DecideListComponent {
 
   protected meta(item: DecideItem): string {
     return sentenceStart([item.projectName, waitingText(item, Date.now())].filter(Boolean).join(' · '));
+  }
+
+  protected step(answer: DecideAnswered): (typeof DECISION_STEPS)[number] {
+    return DECISION_STEPS[decisionStepIndex(answer.step)];
   }
 
   protected href(item: DecideItem): string {

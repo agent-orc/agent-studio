@@ -1,5 +1,5 @@
 import type { GoalCostAccount, GoalDecision, GoalJournalEntry, GoalStatus, GoalTeam, GoalView } from '../../../models/project-goals.model';
-import type { WorkbenchDocument } from '../../../models/project-docs.model';
+import type { DocumentDecisionEntry, WorkbenchDocument } from '../../../models/project-docs.model';
 import type { GroupedJobs, TaskInfo } from '../../../models/task.model';
 
 const created = { at: '2026-12-21T09:00:00Z', actor: 'Operator', reason: 'Owner decision E9.', from: null, to: 'proposed' };
@@ -79,6 +79,36 @@ export function exampleDecisionDocument(responses?: WorkbenchDocument['workbench
       question('window', 'When do the wikis move?', [['weekend', 'On a weekend'], ['weekday', 'On a weekday evening']], 'weekend'),
       question('old-server', 'What happens to the old server?', [['keep', 'It stays for four weeks'], ['stop', 'It stops after the move']], 'keep'),
     ].join('')}</body>`),
+  } as WorkbenchDocument;
+}
+
+/**
+ * The goal's document with one answer per step (AGT-5557): no card yet, in work and held, checked,
+ * live, and one question that is still open.
+ */
+export function exampleProgressDocument(): WorkbenchDocument {
+  const base = examplePageDocument();
+  const entry = (id: string, title: string, options: Record<string, string>, selected: string | null,
+    progress: DocumentDecisionEntry['progress'] = null): DocumentDecisionEntry =>
+    ({ id, title, question: title, options, recommended: Object.keys(options)[0], status: selected ? 'decided' : 'open', selectedOption: selected, progress });
+  const card = (key: string, title: string, lane: string, live: boolean | null = false) => ({ key, title, lane, live });
+  const decisionEntries = [
+    entry('old-server', 'What happens to the old server?', { keep: 'It stays for four weeks', stop: 'It stops after the move' }, null),
+    entry('readers', 'How do the readers learn about the move?', { mail: 'By mail, one week before', banner: 'By a banner' }, 'mail',
+      { step: 'decided', cards: [], heldBy: null, plannedBy: 'Harper' }),
+    entry('window', 'When do the wikis move?', { weekend: 'On a weekend', weekday: 'On a weekday evening' }, 'weekday',
+      { step: 'in-work', heldBy: { key: 'MEMO-42', title: 'Verify the backup restore on Stage', reason: 'escalated', sentence: 'The backup disk of Stage is full.' },
+        plannedBy: null, cards: [card('MEMO-42', 'Verify the backup restore on Stage', '5e-escalated'), card('MEMO-44', 'Restore drill report', '2-ready')] }),
+    entry('backup', 'How often is a backup made?', { nightly: 'Every night', hourly: 'Every hour' }, 'nightly',
+      { step: 'checked', heldBy: null, plannedBy: null, cards: [card('MEMO-36', 'Join the rebuilt server to the cluster', '6-completed')] }),
+    entry('address', 'Do the addresses of the wikis stay the same?', { same: 'Yes, all of them', new: 'No, they get a new domain' }, 'same',
+      { step: 'live', heldBy: null, plannedBy: null, cards: [card('MEMO-31', 'Keep the addresses of all wikis', '6-completed', true)] }),
+  ];
+  return {
+    ...base,
+    workbench: { ...base.workbench, status: 'decision-pending', state: 'proposed', openDecisionCount: 1, decisionEntries,
+      recordedResponses: decisionEntries.filter(item => item.selectedOption).map(item => ({
+        decisionId: item.id, kind: 'single', selectedOptionIds: [item.selectedOption!], comment: null, answeredAt: '2027-01-19T08:00:00Z' })) },
   } as WorkbenchDocument;
 }
 

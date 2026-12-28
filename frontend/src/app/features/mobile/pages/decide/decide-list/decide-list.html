@@ -35,6 +35,22 @@
       } @empty {
         <app-mobile-state kind="empty" [message]="labels().empty" />
       }
+      @if (list.group() === 'questions' && list.recentAnswers().length) {
+        <h2 class="decide-section">Answered in the last 7 days</h2>
+        <ul class="m-list">
+          @for (answer of list.recentAnswers(); track answer.id) {
+            <li class="m-row" data-testid="decide-answered">
+              <div>
+                <h3>{{ answer.title }}</h3>
+                <p>{{ answer.answer }}</p>
+              </div>
+              <span class="m-meta">
+                <app-status-indicator [tone]="step(answer).tone" [label]="step(answer).label" [compact]="true" testId="decide-answered-step" />
+              </span>
+            </li>
+          }
+        </ul>
+      }
       @if (list.unread() > 0) {
         <p class="m-meta" data-testid="decide-unread">Some documents could not be read yet, so questions may be missing here.</p>
       }
