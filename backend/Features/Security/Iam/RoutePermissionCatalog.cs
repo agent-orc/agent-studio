@@ -653,6 +653,8 @@ public static class RoutePermissionCatalog
             "/api/projects/{}/morning-round/runs", "/api/projects/{}/morning-round/skills");
         Add("PUT", IamPermissions.WorkspaceAdminister, "/api/projects/{}/morning-round/settings");
         Add("POST", IamPermissions.WorkspaceAdminister, "/api/projects/{}/morning-round/runs", "/api/projects/{}/morning-round/runs/plan");
+        Add("GET", IamPermissions.WorkspaceAdminister, "/api/projects/{}/morning-round/board");
+        Add("PUT", IamPermissions.WorkspaceAdminister, "/api/projects/{}/morning-round/board/{}/choice");
         Add("GET", IamPermissions.ProjectRead,
             "/api/projects/{}/review-packages",
             "/api/projects/{}/review-packages/formation",

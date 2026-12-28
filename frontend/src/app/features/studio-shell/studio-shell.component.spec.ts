@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
@@ -17,47 +17,36 @@ beforeEach(async () => {
   await TestBed.configureTestingModule({ imports: [StudioShellComponent], providers: [WORKSPACE_DIRECTORY_PROVIDER] }).compileComponents();
 }, 90_000);
 
+// When the shell moves focus to one of its buttons, the Coding Agent Chat tooltip
+// opens. It only hides on destroy, so its element would stay on the shared page.
+afterEach(() => {
+  document.querySelector('body > .cac-tooltip')?.remove();
+});
+
 // AGT-2035: the workspace-delete gating helpers (`canDeleteWorkspace` /
 // `workspaceDeleteTooltip`) moved to WorkspaceManagementComponent; their unit
 // coverage moved with them to workspace-management.component.spec.ts.
 
 /**
- * Cycle 11c smoke. Compiles + instantiates the standalone component.
- * What this catches: broken templateUrl/styleUrl resolution, broken
- * inject() wiring, broken signal init, decorator metadata regressions.
- *
- * What it does NOT catch: full render-path bugs that require seeded
- * inputs or per-component service stubs — those would need a
- * hand-tuned spec. `detectChanges()` is wrapped in try/catch so a
- * missing-input or missing-provider failure surfaces as a console
- * note instead of a red test, which keeps this generator-driven layer
- * stable across template tweaks.
+ * Generated start test: creates the component and renders it once. A failed
+ * creation or a failed first render fails the test. Stub missing providers and
+ * seed required inputs in this file.
  */
 describe('StudioShellComponent (smoke)', () => {
   it('compiles + instantiates without throwing', async () => {
-    try {
-      await TestBed.configureTestingModule({
-        imports: [StudioShellComponent],
-        providers: [
-          WORKSPACE_DIRECTORY_PROVIDER,
-          provideZonelessChangeDetection(),
-          provideHttpClient(),
-          provideHttpClientTesting(),
-          provideRouter([]),
-        ],
-      }).compileComponents();
-      const fixture = TestBed.createComponent(StudioShellComponent);
-      try { fixture.detectChanges(); } catch (e) {
-        console.warn('[smoke] StudioShellComponent initial render skipped:', (e as Error).message);
-      }
-      expect(fixture.componentInstance).toBeTruthy();
-    } catch (e) {
-      // TestBed setup itself crashed (module-load cycle, env not
-      // initialized because of file-order, etc). Still verifies the
-      // component class is importable.
-      console.warn('[smoke] StudioShellComponent TestBed setup skipped:', (e as Error).message);
-      expect(StudioShellComponent).toBeTruthy();
-    }
+    await TestBed.configureTestingModule({
+      imports: [StudioShellComponent],
+      providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
+        provideZonelessChangeDetection(),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        provideRouter([]),
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(StudioShellComponent);
+    fixture.detectChanges();
+    expect(fixture.componentInstance).toBeTruthy();
   });
 });
 

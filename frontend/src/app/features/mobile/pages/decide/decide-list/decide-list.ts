@@ -3,11 +3,12 @@ import { SegmentedControlComponent } from '@studio/ui/components/segmented-contr
 import { MobilePageComponent } from '../../../kit/mobile-page/mobile-page';
 import { MobileNotSentComponent } from '../../../kit/mobile-not-sent/mobile-not-sent';
 import { MobileStateComponent } from '../../../kit/mobile-state/mobile-state';
-import { DECIDE_GROUPS, countText, sentenceStart, waitingText, type DecideGroup, type DecideItem } from '../../../models/decide-item';
+import {
+  DECIDE_GROUPS, DecideListService, countText, sentenceStart, waitingText, type DecideGroup, type DecideItem,
+} from '../../../../decide';
 import { mobileRoutePath } from '../../../models/mobile-route';
 import { DecideOutboxService } from '../../../services/decide-outbox.service';
 import { MobileConnectionService } from '../../../services/mobile-connection.service';
-import { DecideListService } from '../../../services/decide-list.service';
 import { MobileRouteService } from '../../../services/mobile-route.service';
 
 /** Reading time and choice of one item, for "about 4 minutes" on the start card. */

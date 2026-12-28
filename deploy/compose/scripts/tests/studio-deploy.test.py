@@ -8,6 +8,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import shutil
 import signal
@@ -341,6 +342,7 @@ class StackComparisonTests(unittest.TestCase):
         self.effective = {"services": {"api": {"environment": {"OLD": "old", "PRIVATE": self.secret}}}}
         self.driver = self.namespace["Installation"].__new__(self.namespace["Installation"])
         self.driver.stack, self.driver.engine, self.driver.env = self.stack, None, self.stack / ".env"
+        self.driver.journal = self.stack
         self.driver.previous, self.driver.commit = self.live, self.target
         self.driver.outage, self.driver.outcome = None, "stopped-before-switch"
         self.driver.save, self.driver.report = Mock(), Mock()
@@ -481,6 +483,8 @@ class ServerTransactionFixture(unittest.TestCase):
         driver.capture_start_log = Mock()
         driver.check_rollback_owner = Mock()
         driver.open_admission = Mock()
+        driver.measure_before = Mock(return_value={"reason": "not in this test"})
+        driver.watch = Mock(side_effect=lambda: driver.enter("live"))
         with redirect_stdout(io.StringIO()):
             driver.open_transaction()
             driver.enter("closing")
@@ -513,6 +517,19 @@ class ServerTransactionTests(ServerTransactionFixture):
         self.driver.check_rollback_owner.assert_called_once()
         self.driver.up.assert_called_once_with(self.driver.stack, "api", "frontend")
         self.assertEqual((self.driver.outcome, self.driver.phase), ("rolled-back", "went-back"))
+
+    def test_run_report_shows_the_switch_as_running_until_the_watch_has_passed(self):
+        self.driver.actions, self.driver.previous = ("switch",), "b" * 40
+        self.driver.report = Mock()
+        self.driver.perform = lambda action, reason: self.driver.progress("Round 5 of the watch passed")
+        states = []
+        reporter = Mock(hook_step=lambda record, step, action, kind: states.append((action, step["outcome"], step["note"]
+                                                                                   if "note" in step else None)))
+        with redirect_stdout(io.StringIO()):
+            code = self.namespace["execute"](self.driver, {"steps": []}, SimpleNamespace(
+                skip_kori=True, accept_red_verification=None), reporter)
+        self.assertEqual(code, 0)
+        self.assertEqual(states, [("switch", "running", "Round 5 of the watch passed"), ("switch", "succeeded", None)])
 
     def test_replaced_api_preserves_recovery_marker(self):
         self.driver.override()
@@ -682,6 +699,128 @@ class RetainedWebAssetTests(ServerTransactionFixture):
         for name in ("index.html", "catalogue/index.html", "ngsw.json", "worker-basic.min.js", "icons/icon-512x512.png",
                      "chunk-abcdefgh.js", "chunk-ABCDEFGH"):
             self.assertFalse(hashed(name), name)
+
+
+class LiveInterfaceTests(ServerTransactionFixture):
+    """The folder of the quick interface changes across a switch, a way back and the cleanup."""
+    CURRENT, UNUSED = "1" * 64, "2" * 64
+
+    def setUp(self):
+        super().setUp()
+        self.root = self.driver.stack.parent / "web-live"
+        for name in (self.CURRENT, self.UNUSED, "notes"):
+            (self.root / name).mkdir(parents=True)
+            (self.root / name / "index.html").write_text(name)
+        (self.root / "current").symlink_to(self.CURRENT)
+        self.driver.live_root = self.root
+        self.driver.observe_switch = Mock()
+
+    def link(self):
+        return os.readlink(self.root / "current") if (self.root / "current").is_symlink() else None
+
+    def noted(self):
+        return json.loads((self.driver.journal / "phase.json").read_text())["webLive"]
+
+    def folders(self):
+        return {path.name for path in self.root.iterdir() if not path.is_symlink()}
+
+    def switch(self, days=0):
+        self.driver.override()
+        now = time.time()
+        with patch("time.time", return_value=now + days * 24 * 3600):
+            return self.driver.switch()
+
+    def test_link_goes_directly_after_the_new_frontend_is_healthy(self):
+        events = []
+
+        def healthy(_stack, service, image):
+            events.append((service, image, self.link()))
+            return True
+
+        self.driver.healthy = healthy
+        self.assertIn(self.CURRENT, self.switch())
+        self.assertEqual(events[-2:], [("frontend", "web-new", self.CURRENT), ("orchestrator-engine", "engine-new", None)])
+        self.assertIsNone(self.link())
+        self.assertEqual(self.noted(), {"root": str(self.root), "target": self.CURRENT})
+
+    def test_target_is_on_the_disk_before_the_link_goes(self):
+        def remove(root, target):
+            self.assertEqual((root, target, self.link()), (self.root, None, self.CURRENT))
+            self.assertEqual(self.noted()["target"], self.CURRENT)
+
+        with patch.dict(self.namespace, set_live_link=Mock(side_effect=remove)) as namespace:
+            self.switch()
+            namespace["set_live_link"].assert_called_once()
+
+    def test_way_back_restores_the_link_after_the_old_container_runs(self):
+        links = {}
+
+        def healthy(_stack, service, image):
+            if image == "engine-new":
+                raise self.refusal("engine health timed out")
+            links[image] = self.link()
+            return True
+
+        self.driver.healthy = healthy
+        with self.assertRaisesRegex(self.refusal, "engine health"):
+            self.switch(days=8)
+        self.assertEqual((links["web-old"], self.link()), (None, self.CURRENT))
+        self.assertEqual((self.driver.outcome, self.driver.phase), ("rolled-back", "went-back"))
+        # Only a successful switch cleans up.
+        self.assertEqual(self.folders(), {self.CURRENT, self.UNUSED, "notes"})
+
+    def test_unhealthy_frontend_leaves_the_link_alone(self):
+        self.driver.healthy_frontend = Mock(side_effect=self.refusal("frontend health timed out"))
+        with self.assertRaisesRegex(self.refusal, "frontend health"):
+            self.switch()
+        self.assertEqual((self.link(), self.noted()), (self.CURRENT, None))
+
+    def test_link_that_cannot_be_removed_takes_the_switch_back(self):
+        with (patch.dict(self.namespace, set_live_link=Mock(side_effect=PermissionError("read-only"))),
+              self.assertRaisesRegex(OSError, "read-only")):
+            self.switch()
+        self.assertEqual((self.driver.outcome, self.driver.phase, self.link()),
+                         ("rolled-back", "went-back", self.CURRENT))
+
+    def test_cleanup_after_seven_days_keeps_both_protected_folders(self):
+        self.assertIn(self.CURRENT, self.switch(days=6.9))
+        self.assertEqual(self.folders(), {self.CURRENT, self.UNUSED, "notes"})
+        set_link, prune = (self.namespace[name] for name in ("set_live_link", "prune_live"))
+        # A quick change after the switch: the noted folder and the new target both stay.
+        newer = "3" * 64
+        (self.root / newer).mkdir()
+        (self.root / f".removed-{'4' * 64}").mkdir()
+        set_link(self.root, newer)
+        with patch("time.time", return_value=time.time() + 8 * 24 * 3600):
+            prune(self.root, self.CURRENT)
+        self.assertEqual(self.folders(), {self.CURRENT, newer, "notes"})
+        self.assertEqual(self.link(), newer)
+
+    def test_successful_switch_removes_old_folders(self):
+        self.switch(days=8)
+        self.assertEqual(self.folders(), {self.CURRENT, "notes"})
+
+    def test_failed_cleanup_is_a_note_on_a_successful_switch(self):
+        with (patch.dict(self.namespace, prune_live=Mock(side_effect=OSError("read-only"))),
+              redirect_stderr(io.StringIO())):
+            self.assertIn("Old quick interface changes not removed: read-only", self.switch())
+        self.assertEqual(self.driver.phase, "live")
+
+    def test_report_of_the_mount(self):
+        caddyfile = self.driver.stack / "Caddyfile.frontend"
+        shutil.copy2(SCRIPTS.parent / "monolith-networked/Caddyfile.frontend", caddyfile)
+        volumes = [{"type": "bind", "source": str(caddyfile), "target": "/etc/caddy/Caddyfile"},
+                   {"type": "bind", "source": str(self.root), "target": "/srv/live", "read_only": True}]
+        report = self.namespace["live_mount"]
+        self.assertEqual(report({"frontend": {"volumes": volumes[:1]}}), (
+            None, "Quick interface changes are not possible: the folder web-live is not mounted"))
+        root, text = report({"frontend": {"volumes": volumes}})
+        self.assertEqual(root, self.root)
+        self.assertIn("are possible", text)
+        caddyfile.write_text("root /srv/studio\n")
+        root, text = report({"frontend": {"volumes": volumes}})
+        self.assertEqual(root, self.root)
+        self.assertIn("Caddyfile.frontend does not serve /srv/live", text)
 
 
 class PreparedFixtureTests(DryRunFixture):
@@ -1055,14 +1194,21 @@ def settings():
     services = json.loads(override.read_text())["services"] if override.exists() else {}
     return images | {name: service["image"] for name, service in services.items() if "image" in service}
 if args[0] == "compose":
-    if "config" in args: print(json.dumps({"services": {name: {"image": ref} for name, ref in settings().items()}}))
+    if "config" in args:
+        services = {name: {"image": ref} for name, ref in settings().items()}
+        if "frontend" in services and (stub / "web-live").exists():
+            services["frontend"]["volumes"] = [
+                {"type": "bind", "source": str(stub / "web-live"), "target": "/srv/live", "read_only": True}]
+        print(json.dumps({"services": services}))
     elif "ps" in args: print(state[args[-1]]["id"])
     elif "up" in args:
         for service in args[args.index("never") + 1:]:
             wanted = image(settings()[service])[0]
             if state[service]["image"] != wanted:
                 state[service] = {"id": state[service]["id"] + "+", "image": wanted}
-                (stub / "containers.json").write_text(json.dumps(state))
+                # Another docker process reads this file at the same time.
+                (stub / "containers.tmp").write_text(json.dumps(state))
+                (stub / "containers.tmp").replace(stub / "containers.json")
             kill = stub / "kill-up"
             if kill.exists() and kill.read_text() == service:
                 kill.unlink()
@@ -1079,46 +1225,128 @@ elif args[:2] == ["image", "inspect"]:
     print(" ".join(part for part, name in zip(found, (".Id", "revision")) if name in args[3]))
 elif args[0] == "info": print(stub)
 elif args[0] == "images": print("id-" + args[-1].removeprefix("reference="))
-elif args[0] != "logs": sys.exit("unexpected " + " ".join(args))
+elif args[0] == "exec":
+    # CPU time of the API: the cores of its version for each second of the fast clock.
+    new = args[1] == state["api"]["id"] and not state["api"]["image"].endswith(":old")
+    clock = float((stub / "clock").read_text()) if (stub / "clock").exists() else 0
+    cores = (float((stub / "cores").read_text()) if new and (stub / "cores").exists() else 0.5) if args[1] == state["api"]["id"] else 0
+    print(f"usage_usec {int(clock * cores * 1e6)}\\nuser_usec 0")
+elif args[0] == "logs":
+    if (stub / "log").exists() and not state["api"]["image"].endswith(":old"): print((stub / "log").read_text())
+else: sys.exit("unexpected " + " ".join(args))
 """
 # Runs the real command line in its own process, with a fast clock and a Studio that answers from files.
 SWITCH_RUNNER = """
-import io, json, os, runpy, shutil, sys, time
+import contextlib, io, json, os, runpy, shutil, subprocess, sys, time
+from datetime import datetime, timedelta, timezone
+from email.message import Message
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.error import HTTPError, URLError
 stub, options = Path(os.environ["STUB"]), json.loads(os.environ["OPTIONS"])
 (stub / "pid").write_text(str(os.getpid()))
 script = runpy.run_path(sys.argv[1])["main"].__globals__
+# Only the tests of the watch itself need all of its rounds.
+script["WATCH_SECONDS"] = options.get("watch", 240)
 Installation, enter = script["Installation"], script["Installation"].enter
 passed, sleep, monotonic = 0, time.sleep, time.monotonic
 def fast_sleep(seconds):
     global passed
     passed += seconds * options.get("speed", 1) if seconds >= 1 else 0
+    (stub / "clock").write_text(str(passed))
     sleep(min(seconds, 0.01))
     while seconds >= 1 and (stub / "hold").exists(): sleep(0.01)
 time.sleep, time.monotonic = fast_sleep, lambda: monotonic() + passed
 shutil.disk_usage = lambda path: SimpleNamespace(total=10**12, free=options.get("free", 10**11))
 def entered(driver, phase, *args):
     enter(driver, phase, *args)
+    with (stub / "phases").open("a") as log: log.write(json.dumps([phase, monotonic() + passed]) + "\\n")
     if options.get("swap") == phase:
         state = json.loads((stub / "containers.json").read_text())
         state["api"] = {"id": "c-foreign", "image": "foreign"}
         (stub / "containers.json").write_text(json.dumps(state))
-    if options.get("stop") == phase: os.kill(os.getpid(), options.get("signal", 9))
+    if options.get("stop") in (phase, *args): os.kill(os.getpid(), options.get("signal", 9))
 Installation.enter = entered
+note_check = Installation.note_check
+def checked(driver, entry):
+    note_check(driver, entry)
+    if options.get("stop_check"):
+        options["stop_check"] -= entry["stage"] == "Watch"
+        if not options["stop_check"]: os.kill(os.getpid(), options.get("signal", 9))
+Installation.note_check = checked
+def version(): return "old" if json.loads((stub / "containers.json").read_text())["api"]["image"].endswith(":old") else "new"
+def fails(path):
+    for rule in options.get("fail", ()):
+        part, on, skip, count = rule
+        if part in path and version() in on:
+            rule[2] -= skip > 0
+            if not skip and count:
+                rule[3] -= 1
+                return True
+class Answer(io.BytesIO):
+    def __init__(self, body, kind="application/json"):
+        super().__init__(body if isinstance(body, bytes) else json.dumps(body).encode())
+        self.headers = Message()
+        self.headers["Content-Type"] = kind
+cards = {}
+def studio(path, body):
+    if path == "/": return Answer(b'<link href="styles-ABCDEFGH.css"><script src="main-ABCDEFGH.js"></script><a href="/help">', "text/html")
+    if path.endswith((".js", ".css")): return Answer(b"content", "text/html" if fails("asset") else "text/javascript")
+    if path == "/api/system/version":
+        found = json.loads((stub / "containers.json").read_text())["api"]["image"]
+        return Answer({"commit": (stub / "images" / found.removeprefix("id-").replace(":", "_")).read_text().split()[1]})
+    if path == "/api/tasks/grouped": return Answer({"ready": [], "progress": [{"id": "card", "projectName": "Studio"}], "gitStateStale": False})
+    if path.startswith("/hubs/jobs/negotiate"): return Answer({"connectionToken": "a b"})
+    if path.startswith("/hubs/jobs?id=a%20b"): return Answer(b"" if body else b":\\r\\n\\r\\ndata: {}\\x1e\\r\\n\\r\\n", "text/event-stream")
+    if path == "/api/clients/":
+        now = (datetime.now(timezone.utc) + timedelta(seconds=2)).strftime("%Y-%m-%dT%H:%M:%S.1234567Z")
+        def proof(name, failed, detail): return {"projectName": name, "status": "failed" if failed else "ready", "checkedAt": now, "detail": detail}
+        return Answer([{"id": "no-host"}, {"runnerProjectPreflights": [
+            proof("Customer", version() in options.get("undelivered", ""), "fatal: could not read from remote"),
+            proof("Remote", True, "Remote execution is not claimable: repositoryUrl is missing")]}])
+    if path == "/api/tasks/":
+        cards[body["id"]] = monotonic() + passed
+        return Answer({"id": body["id"], "taskKey": "DT-" + str(len(cards))})
+    if path.startswith("/api/tasks/deploy-check-") and "/move?" in path: return Answer({})
+    if path.startswith("/api/tasks/"):
+        name = path.split("/")[-1].split("?")[0]
+        state = {"id": name, "state": "3-progress", "integration": None}
+        if version() in options.get("unclaimed", ""): state["state"] = "2-ready"
+        elif name in cards and monotonic() + passed - cards[name] > 60: state["integration"] = {"status": "integrated", "sha": "f" * 40}
+        return Answer({"info": state})
+    if "claim-decisions" in path: return Answer({"decisions": [{"kind": "rejected", "code": "schema", "reason": "refused by the fixture"}]})
+    if "runtime-compatibility/readers" in path:
+        return Answer({"catalogReadable": True, "readers": [{"role": "studio", "instance": "api", "resolved": not fails("reader")}]})
+    return Answer({})
 class Studio:
     def open(self, request, timeout):
-        body = json.loads(request.data) if request.data else None
+        body = json.loads(request.data.rstrip(b"\\x1e")) if request.data else None
         with (stub / "api").open("a") as log: log.write(json.dumps([request.selector, body, monotonic() + passed]) + "\\n")
-        if options.get("down") or options.get("lost") and options["lost"].pop(0): raise URLError("reset")
-        answer = {}
+        down, gate = options.get("down"), "switch-window" in request.selector or "batch-gate" in request.selector
+        if down is True or gate and (down == "gate" or options.get("lost") and options["lost"].pop(0)): raise URLError("reset")
+        if fails(request.selector): raise HTTPError(request.full_url, 503, "broken", {}, io.BytesIO())
         if request.selector.endswith("integration-switch-window"):
             if "open" in body and options.get("old"): raise HTTPError(request.full_url, 400, "invalid", {}, io.BytesIO())
             (stub / "held").unlink(missing_ok=True) if "open" in body else (stub / "held").touch()
-            answer = {"gateBusy": bool(options.get("busy"))}
-        elif "batch-gate/state" in request.selector: answer = {"pushWait": None, "batches": []}
-        return io.BytesIO(json.dumps(answer).encode())
+            return Answer({"gateBusy": bool(options.get("busy"))})
+        if "batch-gate/state" in request.selector: return Answer({"pushWait": None, "batches": []})
+        return studio(request.selector, body)
+# A watch reads the containers hundreds of times. Run the stub in this process for all but a change.
+stub_code, start = compile((stub / "bin/docker").read_text(), "docker", "exec"), subprocess.run
+def run(argv, **options):
+    if argv[0] != "docker" or "up" in argv: return start(argv, **options)
+    output, caller, code, error = io.StringIO(), (sys.argv, os.getcwd()), 0, ""
+    try:
+        sys.argv = list(map(str, argv))
+        os.chdir(options.get("cwd") or ".")
+        with contextlib.redirect_stdout(output): exec(stub_code, {"__name__": "docker"})
+    except SystemExit as stopped: code, error = 1, str(stopped)
+    finally:
+        sys.argv = caller[0]
+        os.chdir(caller[1])
+    if code and options.get("check"): raise subprocess.CalledProcessError(code, argv)
+    return subprocess.CompletedProcess(argv, code, output.getvalue(), error)
+subprocess.run = run
 script["build_opener"] = lambda *_: Studio()
 for name in ("install", "runtime_catalog", "review_rollout"): setattr(Installation, name, lambda *_: None)
 sys.argv = sys.argv[1:]
@@ -1143,8 +1371,12 @@ class SwitchFixture(HostFixture):
         self.containers.write_text(json.dumps({
             "api": {"id": "c-api", "image": "id-api:old"}, "frontend": {"id": "c-web", "image": "id-web:old"},
             "orchestrator-engine": {"id": "c-engine", "image": "id-engine:old"}}))
+        self.configure(watch={"testProject": "Deploy test"})
         self.environment = {**os.environ, "STUDIO_DEPLOY_TOKEN": "fixture"}
         (self.root / "calls").unlink()
+
+    def configure(self, **values):
+        self.config.write_text(json.dumps({**json.loads(self.config.read_text()), **values}))
 
     def start(self, *args, **options):
         return subprocess.Popen(
@@ -1189,6 +1421,10 @@ class SwitchFixture(HostFixture):
         self.assertFalse((self.journal / "switch-pending").exists())
         self.assertFalse((self.root / "held").exists(), "admission is still closed")
 
+    def requests(self):
+        log = self.root / "api"
+        return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
     def ups(self):
         return [call for call in self.calls() if " up " in call]
 
@@ -1198,8 +1434,13 @@ class SwitchTests(SwitchFixture):
         self.assertEqual(self.switch(), 0, self.output)
         self.assert_version("new")
         self.assertEqual(self.phase(), ("live", None))
+        # Step 1 reports the missing mount, and the switch continues.
+        self.assertEqual(self.output.splitlines()[1:3], [
+            "01. Builds", "Quick interface changes are not possible: the folder web-live is not mounted"])
         record = self.record()
-        self.assertEqual([step["name"] for step in record["steps"]], [STEPS[index] for index in (0, 4, 5, 7, 8)])
+        self.assertEqual([step["name"] for step in record["steps"][:5]], [STEPS[index] for index in (0, 4, 5, 7, 8)])
+        self.assertEqual({step["name"].split(":")[0] for step in record["steps"][5:]},
+                         {"Before the switch", "After the switch", "Watch"})
         self.assertEqual((record["outcome"], record["fromCommit"], record["toCommit"]), ("succeeded", LIVE, self.commit))
         # A second switch needs a preparation against the version that is live now.
         self.assertEqual(self.switch(), 1)
@@ -1235,10 +1476,6 @@ class SwitchTests(SwitchFixture):
         self.assertFalse(any("switch-window" in path for path, *_ in self.requests()))
         self.assert_version("old")
 
-    def requests(self):
-        log = self.root / "api"
-        return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
-
     def test_way_back_is_reserved_before_admission_closes(self):
         self.assertEqual(self.switch(free=4 * 10**9), 1)
         self.assertIn("no way back", self.output)
@@ -1256,7 +1493,7 @@ class SwitchTests(SwitchFixture):
                 self.assert_version("old")
 
     def test_three_minutes_without_an_answer_end_before_the_switch(self):
-        self.assertEqual(self.switch(down=True), 1)
+        self.assertEqual(self.switch(down="gate"), 1)
         self.assertIn("did not answer for 3 minutes", self.output)
         self.assertEqual((self.phase(), self.ups()), (("prepared", None), []))
         self.assert_version("old")
@@ -1345,14 +1582,29 @@ class ResumeTests(SwitchFixture):
                 self.assertEqual(self.phase(), ("went-back", None))
                 self.assert_version("old")
 
+    def test_stop_after_the_link_was_removed_restores_it(self):
+        target = "1" * 64
+        (self.root / "web-live" / target).mkdir(parents=True)
+        link = self.root / "web-live/current"
+        link.symlink_to(target)
+        (self.root / "kill-up").write_text("orchestrator-engine")
+        self.killed()
+        self.assertFalse(link.is_symlink())
+        self.assertEqual(self.resume(), 0, self.output)
+        self.assertEqual(os.readlink(link), target)
+        self.assert_version("old")
+        self.assertEqual(self.switch(), 0, self.output)
+        self.assertFalse(link.is_symlink())
+        self.assertIn(f"pointed to {target}", self.record()["note"])
+        self.assert_version("new")
+
     def test_stop_after_live_keeps_the_new_version(self):
         self.killed(stop="live")
         ups = len(self.ups())
         self.assertEqual(self.resume(), 0, self.output)
         self.assertEqual((self.phase(), len(self.ups())), (("live", None), ups))
         self.assertEqual(self.record()["outcome"], "succeeded")
-        self.assertEqual(self.record()["steps"][-1]["name"], "Server switch")
-        (self.root / "held").unlink()  # Admission was held by the API process that is gone.
+        self.assertIn(("Server switch", "succeeded"), [(step["name"], step["outcome"]) for step in self.record()["steps"]])
         self.assert_version("new")
 
     def test_stop_after_the_way_back(self):
@@ -1420,6 +1672,11 @@ class ResumeTests(SwitchFixture):
         script = runpy.run_path(str(self.script))["main"].__globals__
         units = {name: (SCRIPTS.parents[1] / "systemd" / name).read_text()
                  for name in ("studio-deploy-switch@.service", "studio-deploy-resume.service")}
+        # The unit must outlast the checks, the quiet moment, the watch, the way back and its last check.
+        self.assertIn("TimeoutStartSec=3h\n", units["studio-deploy-switch@.service"])
+        self.assertLess(script["QUIET_SECONDS"] + 3 * script["SETTLE_SECONDS"] + script["WATCH_SECONDS"]
+                        + script["PUSH_WAIT_SECONDS"] + script["RECHECK_SECONDS"], 2.5 * 3600)
+        self.assertLess(script["PUSH_SECONDS"], script["SETTLE_SECONDS"])
         for name, unit in units.items():
             for line in unit.splitlines():
                 self.assertNotRegex(line, r"^(Requires|BindsTo|PartOf|Requisite)=", name)
@@ -1432,6 +1689,223 @@ class ResumeTests(SwitchFixture):
         self.config.write_text(json.dumps(config))
         self.assertEqual(self.switch(), 1)
         self.assertIn("must not restart itself", self.output)
+
+
+class WatchTests(SwitchFixture):
+    """The checks before the switch, the watch after it, and the way back that a failed check starts."""
+
+    BOARD, CLAIM = "Board and one card", "One claim and one push in the test project"
+
+    def checks(self, stage, title):
+        lines = (self.attempt_directory() / "checks.jsonl").read_text().splitlines()
+        return [entry for entry in map(json.loads, lines) if (entry["stage"], entry["check"]) == (stage, title)]
+
+    def attempt_directory(self):
+        # A stop before admission closes leaves no phase file.
+        return max(self.journal.glob("deploy-*"), key=lambda path: path.stat().st_mtime_ns)
+
+    def step(self, name):
+        return next(step for step in self.record()["steps"] if step["name"] == name)
+
+    def seconds_between(self, first, last):
+        phases = [json.loads(line) for line in (self.root / "phases").read_text().splitlines()]
+        return next(at for name, at in reversed(phases) if name == last) - next(at for name, at in phases if name == first)
+
+    def assert_excluded(self):
+        self.assert_version("old")
+        self.assertEqual((self.phase()[0], self.record()["outcome"]), ("went-back", "rolled-back"))
+        self.assertFalse((self.journal / "hold").exists())
+        self.assertTrue((self.journal / "excluded" / self.commit).exists())
+        self.assertIn("passes on the old version", self.record()["note"])
+
+    def test_one_failure_stays_and_the_record_lists_each_check(self):
+        # The first board request of the new version is the first pass, the second is the first round.
+        self.assertEqual(self.switch(fail=[["tasks/grouped", "new", 2, 1]], watch=1800), 0, self.output)
+        self.assert_version("new")
+        self.assertEqual((self.phase(), self.record()["outcome"]), (("live", None), "succeeded"))
+        self.assertGreaterEqual(self.seconds_between("watching", "live"), 1800)
+        self.assertEqual([run["outcome"] for run in self.checks("Watch", self.BOARD)][:3], ["passed", "failed", "passed"])
+        step = self.step(f"Watch: {self.BOARD}")
+        self.assertEqual(step["outcome"], "succeeded")
+        self.assertRegex(step["note"], r"^1[5-7] runs, 1 failed\. Last failure .*503")
+        record = self.record()
+        for stage, titles in (("Before the switch", 7), ("After the switch", 7), ("Watch", 8)):
+            steps = [step for step in record["steps"] if step["name"].startswith(stage + ":")]
+            self.assertEqual(len(steps), titles)
+            for step in steps:
+                self.assertTrue(record["startedAtUtc"] <= step["startedAtUtc"] <= step["endedAtUtc"] <= record["endedAtUtc"])
+        self.assertIn("claimed and pushed", self.step(f"After the switch: {self.CLAIM}")["note"])
+        moves = [body for path, body, _ in self.requests() if "/move?" in path]
+        self.assertEqual(len(moves), sum(path == "/api/tasks/" for path, *_ in self.requests()))
+        self.assertEqual({body["targetState"] for body in moves}, {"7-archive"})
+
+    def runbook(self, last_line):
+        """Run the runbook's command block that ends in this line, against the fixture's configuration."""
+        text = (SCRIPTS.parents[2] / "docs/operations/setup/studio-deploy.md").read_text()
+        block, = [block for block in re.findall(r"(?ms)^```sh\n(.*?)^```$", text) if block.endswith(last_line + "\n")]
+        self.assertIn("/etc/agent-studio/studio-deploy.json", block)
+        block = block.replace("/etc/agent-studio/studio-deploy.json", str(self.config)).replace("sudo ", "")
+        return subprocess.run(["sh", "-euc", block], check=True, capture_output=True, text=True,
+                              env={**os.environ, "commit": self.commit}).stdout
+
+    def test_two_failures_go_back_and_exclude_the_version(self):
+        self.assertEqual(self.switch(fail=[["tasks/grouped", "new", 2, 9]]), 1, self.output)
+        self.assert_excluded()
+        self.assertEqual([run["outcome"] for run in self.checks("Watch", self.BOARD)], ["passed", "failed", "failed"])
+        self.assertEqual(self.checks("After the way back", self.BOARD)[-1]["outcome"], "passed")
+        self.assertEqual(self.step("Server switch")["outcome"], "failed")
+        self.assertEqual(self.switch(), 1)
+        self.assertIn("is not tried again", self.output)
+        excluded = json.loads(self.runbook('sudo rm "$journal/excluded/$commit"'))
+        self.assertEqual((excluded["commit"], excluded["check"]), (self.commit, "board"))
+        self.assertEqual(self.switch(), 0, self.output)
+        self.assert_version("new")
+
+    def test_failure_before_the_switch_does_not_switch(self):
+        for part, title in (("system/version", "Health and commit"), ("asset", "Public sign-in page"),
+                            ("tasks/grouped", self.BOARD), ("hubs/jobs?", "Live updates"),
+                            ("/api/clients/", "Delivery check"), ("/api/tasks/deploy-check", self.CLAIM),
+                            ("reader", "Catalog for every reader")):
+            with self.subTest(part=part):
+                self.assertEqual(self.switch(fail=[[part, "old", 0, 9]]), 1)
+                self.assertIn("not switched, a check fails before the switch: " + title, self.output)
+                self.assertEqual(self.ups(), [])
+                self.assertFalse(any("switch-window" in path for path, *_ in self.requests()))
+                self.assert_version("old")
+                record = json.loads((self.attempt_directory() / "deploy-record.json").read_text())
+                self.assertEqual(record["outcome"], "stopped-before-switch")
+
+    def test_failure_on_the_old_version_too_sets_the_hold(self):
+        self.assertEqual(self.switch(fail=[["tasks/grouped", "new", 2, 9], ["tasks/grouped", "old", 1, 99]]), 1)
+        self.assert_version("old")
+        self.assertEqual((self.phase()[0], self.record()["outcome"]), ("went-back", "rolled-back"))
+        self.assertIn("Cause outside of the version", self.record()["note"])
+        self.assertEqual((self.journal / "hold").read_bytes(), b"")
+        self.assertFalse((self.journal / "excluded").exists())
+        for args in (("--switch", self.prepared["id"]), ("--commit", self.commit, "--prepared", self.prepared["id"]),
+                     ("--hosts", "--commit", self.commit, "--prepared", self.prepared["id"])):
+            self.assertEqual(self.finish(self.start(*args)), 1)
+            self.assertIn("the hold is set", self.output)
+        self.runbook('sudo rm "$journal/hold"')
+        self.assertFalse((self.journal / "hold").exists())
+        self.runbook('sudo touch "$journal/hold"')
+        self.assertEqual(self.switch(), 1)
+        self.assertIn("the hold is set", self.output)
+        self.runbook('sudo rm "$journal/hold"')
+        self.assertEqual(self.switch(), 0, self.output)
+
+    def test_hold_that_the_operator_set_during_the_watch_stays_untouched(self):
+        self.assertEqual(self.switch(stop="watching"), -9)
+        hold = self.journal / "hold"
+        self.runbook('sudo touch "$journal/hold"')
+        # A new time would fail on a file that belongs to root.
+        os.utime(hold, (1, 1))
+        self.assertEqual(self.resume(fail=[["tasks/grouped", "oldnew", 0, 999]]), 0, self.output)
+        self.assertEqual(self.phase()[0], "went-back")
+        self.assertIn("Cause outside of the version", self.record()["note"])
+        self.assertEqual(hold.stat().st_mtime, 1)
+
+    def test_healthy_version_that_refuses_every_claim_goes_back_within_15_minutes(self):
+        self.assertEqual(self.switch(unclaimed="new"), 1, self.output)
+        self.assert_excluded()
+        times = [json.loads(line) for line in (self.root / "phases").read_text().splitlines()]
+        back = [at for name, at in times if name == "went-back"][0]
+        self.assertLessEqual(back - next(at for name, at in times if name == "watching"), 900)
+        self.assertIn("refused by the fixture", self.record()["note"])
+
+    def test_without_a_test_project_the_claim_is_not_configured(self):
+        self.configure(watch=None)
+        self.assertEqual(self.switch(unclaimed="new"), 0, self.output)
+        step = self.step(f"Watch: {self.CLAIM}")
+        self.assertEqual((step["outcome"], step["note"].split(". ")[-1]), ("skipped", "not configured"))
+        self.assertFalse(any(path == "/api/tasks/" for path, *_ in self.requests()))
+
+    def test_project_without_a_delivering_host_goes_back(self):
+        self.assertEqual(self.switch(undelivered="new"), 1, self.output)
+        self.assert_excluded()
+        self.assertIn("Customer: fatal: could not read from remote", self.record()["note"])
+        self.assertNotIn("Remote:", self.record()["note"])
+
+    def sample(self, cores=0.5):
+        (self.journal / "load.jsonl").write_text(json.dumps({
+            "at": time.time() - 3600, "cpuSeconds": -3600 * cores,
+            "containers": {name: entry["id"] for name, entry in json.loads(self.containers.read_text()).items()}}) + "\n")
+
+    def test_double_load_for_ten_minutes_goes_back(self):
+        for name, content, text in (("cores", "2.5", "CPU cores 2."), ("log", "[22:45:00 ERR] refused\n" * 40, "errors")):
+            with self.subTest(name=name):
+                self.setUp()
+                self.sample()
+                (self.root / name).write_text(content)
+                self.assertEqual(self.switch(watch=1800), 1, self.output)
+                self.assert_excluded()
+                self.assertIn(text, self.record()["note"])
+                self.assertAlmostEqual(self.seconds_between("watching", "went-back"), 840, delta=150)
+
+    def test_normal_load_stays(self):
+        self.sample()
+        (self.root / "cores").write_text("0.7")
+        self.assertEqual(self.switch(), 0, self.output)
+        self.assertRegex(self.step("Watch: CPU and error rate")["note"], r"CPU cores 0\.[67]\d \(before 0\.5")
+
+    def test_load_sampler_keeps_two_hours(self):
+        old = {"at": time.time() - 7300, "cpuSeconds": 1, "containers": {}}
+        (self.journal / "load.jsonl").write_text("".join(json.dumps({**old, "at": old["at"] + add}) + "\n" for add in (0, 200)))
+        del self.environment["STUDIO_DEPLOY_TOKEN"]
+        self.assertEqual(self.finish(self.start("--sample-load")), 0, self.output)
+        samples = [json.loads(line) for line in (self.journal / "load.jsonl").read_text().splitlines()]
+        self.assertEqual(len(samples), 2)
+        self.assertEqual(samples[-1]["containers"]["api"], "c-api")
+
+    def test_restart_starts_the_30_minutes_again(self):
+        for signum, code in ((signal.SIGKILL, -signal.SIGKILL), (signal.SIGTERM, 1)):
+            with self.subTest(signum=signum):
+                self.setUp()
+                self.assertEqual(self.switch(stop_check=20, signal=signum, watch=1800), code, self.output)
+                self.assertEqual(self.phase(), ("watching", None))
+                self.assertTrue((self.journal / "switch-pending").exists())
+                self.assertNotIn("endedAtUtc", self.record())
+                ups, before = len(self.ups()), len(self.checks("Watch", self.BOARD))
+                self.assertEqual(self.finish(self.start(
+                    "--hosts", "--commit", self.commit, "--prepared", self.prepared["id"])), 1)
+                self.assertIn("unfinished server transaction", self.output)
+                (self.root / "phases").unlink()
+                self.assertEqual(self.resume(watch=1800), 0, self.output)
+                self.assertEqual((self.phase(), len(self.ups())), (("live", None), ups))
+                self.assertGreaterEqual(len(self.checks("Watch", self.BOARD)) - before, 15)
+                self.assertEqual((self.record()["outcome"], self.step("Server switch")["outcome"]), ("succeeded",) * 2)
+                self.assert_version("new")
+
+    def test_resumed_watch_goes_back(self):
+        self.assertEqual(self.switch(stop_check=20, signal=9), -9)
+        self.assertEqual(self.resume(fail=[["tasks/grouped", "new", 1, 9]]), 0, self.output)
+        self.assert_excluded()
+
+    def test_stop_during_the_way_back_of_the_watch(self):
+        for stop in ("check-failed", "went-back"):
+            with self.subTest(stop=stop):
+                self.setUp()
+                self.assertEqual(self.switch(fail=[["tasks/grouped", "new", 1, 9]], stop=stop), -9)
+                self.assertEqual(self.phase()[0], "switching" if stop == "check-failed" else "went-back")
+                self.assertEqual(self.resume(), 0, self.output)
+                self.assert_excluded()
+
+    def test_watch_needs_the_token(self):
+        self.assertEqual(self.switch(stop="watching"), -9)
+        ups = self.ups()
+        token = self.environment.pop("STUDIO_DEPLOY_TOKEN")
+        self.assertEqual(self.resume(), 1)
+        self.assertIn("needs STUDIO_DEPLOY_TOKEN", self.output)
+        self.assertEqual((self.phase(), self.ups()), (("watching", None), ups))
+        self.environment["STUDIO_DEPLOY_TOKEN"] = token
+        self.assertEqual(self.resume(), 0, self.output)
+        self.assert_version("new")
+
+    def test_container_replaced_in_the_watch_waits_for_the_operator(self):
+        self.assertEqual(self.switch(swap="watching"), 1)
+        self.assertEqual(self.phase(), ("needs-operator", "replaced"))
+        self.assertEqual(self.resume(), 3, self.output)
+        self.assertIn("foreign", self.containers.read_text())
 
 
 # Adds what a server-only build and the version report need to CONTAINER_STUB.
@@ -1455,7 +1929,8 @@ elif args[:2] == ["image", "rm"]:
     image(args[-1]).unlink()
 elif args[0] == "inspect" and "Config.Env" in args[2]:
     print(json.dumps(["RemoteGate__WorkerPath=" + str(stub / "gate/releases" / os.environ["WORKER"] / "backend")]))
-else: os.execv(stub / "bin/docker-state", ["docker-state", *args])
+# SWITCH_RUNNER runs this stub in its own process, so an exec of another program would replace the switch.
+else: exec(compile((stub / "bin/docker-state").read_text(), "docker-state", "exec"))
 """
 
 
@@ -1703,6 +2178,33 @@ class ServerOnlySwitchTests(ServerOnlyFixture):
         self.assert_server("old")
         self.assertEqual((self.last()["kind"], self.last()["outcome"]), ("server-only", "rolled-back"))
         self.assertEqual([call.split("--pull never ")[1] for call in self.ups()], ["api", "api"])
+
+    def test_failed_watch_takes_back_only_the_api(self):
+        self.full_check()
+        self.assertEqual(self.server_only(fail=[["tasks/grouped", "new", 2, 9]]), 1, self.output)
+        self.assert_server("old")
+        self.assertEqual((self.phase()[0], self.last()["outcome"]), ("went-back", "rolled-back"))
+        self.assertEqual([call.split("--pull never ")[1] for call in self.ups()], ["api", "api"])
+        self.assertTrue((self.journal / "excluded" / self.commit).exists())
+        self.assertEqual(self.server_only(), 1)
+        self.assertIn("is not tried again", self.output)
+
+    def test_watch_compares_the_load_with_the_samples_of_all_three_containers(self):
+        self.full_check()
+        state = json.loads(self.containers.read_text())
+        (self.journal / "load.jsonl").write_text(json.dumps({
+            "at": time.time() - 3600, "cpuSeconds": -1800,
+            "containers": {name: state[name]["id"] for name in ("api", "frontend", "orchestrator-engine")}}) + "\n")
+        self.assertEqual(self.server_only(), 0, self.output)
+        step = next(step for step in self.last()["steps"] if step["name"] == "Watch: CPU and error rate")
+        self.assertEqual(step["outcome"], "succeeded", step)
+
+    def test_watch_checks_the_health_of_the_parts_that_stay(self):
+        self.full_check()
+        (self.root / "unhealthy").write_text("id-engine:old")
+        self.assertEqual(self.server_only(), 1, self.output)
+        self.assertIn("orchestrator-engine is not healthy", self.output)
+        self.assert_unswitched()
 
     def test_cleanup_keeps_the_versions_of_the_other_parts(self):
         """After several server-only switches the other parts are older than the version before the live one."""

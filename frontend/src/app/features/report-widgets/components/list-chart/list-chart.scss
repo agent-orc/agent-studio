@@ -1,0 +1,35 @@
+@use '../chart';
+
+:host { @include chart.host; }
+@include chart.point;
+
+.rows {
+  --status-font-size: var(--studio-font-size-md);
+
+  display: grid;
+  gap: calc(var(--studio-spacing-1) * 2.25);
+}
+
+.rows--small {
+  --status-font-size: var(--studio-font-size-sm);
+
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: calc(var(--studio-spacing-1) * 1.5) var(--studio-spacing-3);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--studio-spacing-2);
+  min-width: 0;
+}
+
+.row__name { flex: 0 1 auto; }
+
+.row__words {
+  @include chart.figure;
+
+  font-size: var(--studio-font-size-md);
+  text-align: end;
+}

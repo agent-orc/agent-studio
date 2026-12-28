@@ -18,6 +18,15 @@ internal static class MorningRoundEndpoints
         registrations.AddSingleton<MorningRoundRuns>();
         if (!publicDemoExecutionProfile)
             registrationOrder.Add(1448, () => registrations.AddHostedService<MorningRoundWorker>());
+        registrations.AddSingleton<RoundTeamSource>();
+        registrations.AddSingleton<RoundDeploySource>();
+        registrations.AddSingleton<RoundQualitySource>();
+        registrations.AddSingleton<RoundWorkSource>();
+        registrations.AddSingleton<RoundQuotaSource>();
+        registrations.AddSingleton<RoundReadingCache>();
+        registrations.AddSingleton<RoundFigureStore>();
+        registrations.AddSingleton<RoundChoiceStore>();
+        registrations.AddSingleton<RoundBoardService>();
     }
 
     internal static void MapMorningRoundEndpoints(this IEndpointRouteBuilder app)
@@ -69,6 +78,32 @@ internal static class MorningRoundEndpoints
 
         round.MapGet("/skills", (string projectName, RoundSkills skills, MorningRoundService rounds, ILogger<MorningRoundService> logger) =>
             Respond(projectName, rounds, logger, project => Results.Ok(skills.List(project))));
+
+        app.MapGet("/api/projects/{projectName}/morning-round/board",
+            async (string projectName, HttpContext context, RoundBoardService board) =>
+                await board.Read(projectName, context) is { } answer ? Results.Ok(answer) : Unknown(projectName))
+            .RequireStudioRole(StudioRoles.Owner);
+
+        app.MapPut("/api/projects/{projectName}/morning-round/board/{roleId}/choice",
+            (string projectName, string roleId, RoundWidgetChoice? choice, RoundBoardService board, ILogger<RoundBoardService> logger) =>
+            {
+                try
+                {
+                    return board.Choose(projectName, roleId, choice) switch
+                    {
+                        null => Results.NotFound(new { errorCode = "not-found", error = $"Unknown project '{projectName}' or role '{roleId}'" }),
+                        { Refusal: { } refusal } => Results.BadRequest(new { errorCode = refusal.Code, error = refusal.Error }),
+                        { Stored: var stored } => Results.Ok(stored),
+                    };
+                }
+                catch (Exception exception) when (exception is InvalidDataException or IOException or UnauthorizedAccessException)
+                {
+                    logger.LogError(exception, "morning-round-choice-not-stored project={Project} role={Role}", projectName, roleId);
+                    return Results.Json(new { errorCode = "choice-not-stored", error = "The choice could not be stored. The earlier one stays." },
+                        statusCode: StatusCodes.Status500InternalServerError);
+                }
+            })
+            .RequireStudioRole(StudioRoles.Owner);
     }
 
     private static IResult Refused(RoundStart start) => start.Refusal switch

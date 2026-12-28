@@ -17,15 +17,20 @@ internal static class RoundFigures
     internal const int MaxRows = 6;
     internal const string ReviewStage = CycleTimeStages.ReviewWait;
 
-    /// <summary>The questions of the project that wait for the Owner, longest wait first.</summary>
+    /// <summary>
+    /// What waits for the Owner in a group, longest wait first. As on the page (<c>isRoundQuestion</c>), the questions
+    /// of the whole workspace, which name no project, count too.
+    /// </summary>
     internal static IReadOnlyList<DecisionBriefItem> Waiting(WaitingDecisions waiting, string projectId, string group)
-        => waiting.Items.Where(item => item.Group == group && item.Project == projectId).OrderBy(item => item.WaitingSince).ToArray();
+        => waiting.Items.Where(item => item.Group == group
+            && (item.Project == projectId || (group == DecisionBriefGroups.Questions && string.IsNullOrEmpty(item.Project))))
+            .OrderBy(item => item.WaitingSince).ToArray();
 
     internal static void Questions(RoundFacts facts, WaitingDecisions waiting, string projectId, TimeZoneInfo zone)
     {
         const string source = "questions";
         var items = Waiting(waiting, projectId, DecisionBriefGroups.Questions);
-        facts.Figure("questions.open", source, items.Count, "Questions of this project that wait for the Owner.");
+        facts.Figure("questions.open", source, items.Count, "Questions of this project and of the whole workspace that wait for the Owner.");
         // A date instead of an age: an age would change every day without news.
         if (items.Count > 0)
             facts.Figure("questions.oldest-since", source, Day(items[0].WaitingSince, zone), "The day the oldest open question started to wait.", RoundFactForms.Date);

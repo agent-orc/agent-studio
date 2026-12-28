@@ -1,5 +1,5 @@
 import { FocusGraphComponent, FocusGraphService } from '../../focus-graph';
-import { GoalEscalationsComponent } from '../../goals';
+import { GoalEscalationsComponent, GoalResponsibleComponent } from '../../goals';
 import { OfflineBannerComponent } from '../../../components/offline-banner/offline-banner.component';
 import { type GraphOptions } from '../../../core/navigation/graph-route-options';
 import { goalHref } from '../../../core/navigation/studio-route';
@@ -18,7 +18,7 @@ import { StudioTabStateService } from '../../studio-shell/services/studio-tab-st
 import { ProjectGoalsService } from '../../../services/project-goals.service';
 import { GoalCardComponent } from '../goal-card/goal-card';
 import { VersionHistoryComponent } from '../../decision-records/version-history/version-history.component';
-import { GoalDocument, GoalList, GoalView, goalStateLabel, goalStateTone, groupGoalStates, healthLabel, healthTone, teamMemberLabel, sortGuardrails, sortOutcomes } from './goals.model';
+import { GoalDocument, GoalList, GoalView, goalStateLabel, goalStateTone, groupGoalStates, healthLabel, healthTone, sortGuardrails, sortOutcomes } from './goals.model';
 import { ChangePreviewComponent } from '../../change-impact/change-preview/change-preview.component';
 import { changePreviewHeaders, type ChangePreviewRequest } from '../../change-impact/change-impact.model';
 
@@ -27,7 +27,7 @@ import { changePreviewHeaders, type ChangePreviewRequest } from '../../change-im
  * `projectId` may be a registry id, display name or short code; a project
  * missing from the workspace list still loads, the server resolves it.
  */
-@Component({ selector: 'app-goals-view', standalone: true, imports: [FocusGraphComponent, GoalCardComponent, GoalEscalationsComponent, LoadingSurfaceComponent, NgTemplateOutlet,
+@Component({ selector: 'app-goals-view', standalone: true, imports: [FocusGraphComponent, GoalCardComponent, GoalEscalationsComponent, GoalResponsibleComponent, LoadingSurfaceComponent, NgTemplateOutlet,
     OfflineBannerComponent, PaneTabsComponent, StatusIndicatorComponent, VersionHistoryComponent, ChangePreviewComponent],
   templateUrl: './goals-view.html', styleUrl: './goals-view.scss', changeDetection: ChangeDetectionStrategy.OnPush })
 export class GoalsViewComponent {
@@ -71,13 +71,12 @@ export class GoalsViewComponent {
   readonly goalStateTone = goalStateTone;
   readonly healthLabel = healthLabel;
   readonly healthTone = healthTone;
-  readonly teamMemberLabel = teamMemberLabel;
   readonly guardrails = computed(() => sortGuardrails(this.list()?.items ?? []));
   readonly outcomes = computed(() => sortOutcomes(this.list()?.items ?? []));
   readonly goals = computed(() => [...this.guardrails(), ...this.outcomes()]);
   readonly lanes = computed(() => [
-    { id: 'guardrails', label: 'Guardrails', order: 'Ordered by rank within each state.', goals: this.guardrails() },
-    { id: 'outcomes', label: 'Outcomes', order: 'Ordered by key within each state.', goals: this.outcomes() },
+    { id: 'guardrails', label: 'Guardrails', order: 'Goals without a responsible member first, then by rank.', goals: this.guardrails() },
+    { id: 'outcomes', label: 'Outcomes', order: 'Goals without a responsible member first, then by key.', goals: this.outcomes() },
   ].map(lane => ({ ...lane, states: groupGoalStates(lane.goals) })));
   readonly selectedKey = signal<string | null>(null);
   readonly selectedGoal = computed(() => this.goals().find(goal => goal.key === this.selectedKey()) ?? this.goals()[0]);
@@ -150,6 +149,13 @@ export class GoalsViewComponent {
         this.list.set(null); this.error.set('Goals could not be loaded.'); this.loading.set(false);
       },
     });
+  }
+
+  /** A goal as the server wrote or read it; the list keeps the fields only its own read carries. */
+  replaceGoal(goal: GoalView): void {
+    // A chosen member moves the goal in the list; the details stay on the goal they show.
+    this.selectedKey.set(this.shownKey());
+    this.list.update(list => list && { ...list, items: list.items.map(item => item.key === goal.key ? { ...item, ...goal } : item) });
   }
 
   changeTab(tab: string): void {

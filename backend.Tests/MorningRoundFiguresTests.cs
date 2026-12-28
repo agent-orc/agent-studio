@@ -16,19 +16,20 @@ public sealed class MorningRoundFiguresTests
     private static readonly DateTime Now = new(2026, 11, 10, 6, 0, 0, DateTimeKind.Utc);
 
     [Fact]
-    public void Questions_count_only_this_project_and_name_the_oldest_day()
+    public void Questions_count_this_project_and_the_whole_workspace_and_name_the_oldest_day()
     {
-        DecisionBriefItem Item(string key, string group, string project, int days) =>
+        DecisionBriefItem Item(string key, string group, string? project, int days) =>
             new("o-" + key, "card", key, group, "Title of " + key, "Text", Now.AddDays(-days)) { Project = project, CardKey = key };
         var facts = new RoundFacts();
         var waiting = new WaitingDecisions(
         [
             Item("AGT-1", DecisionBriefGroups.Questions, "P1", 1), Item("AGT-2", DecisionBriefGroups.Questions, "P1", 3),
             Item("AGT-3", DecisionBriefGroups.Questions, "P2", 9), Item("AGT-4", DecisionBriefGroups.Accept, "P1", 5),
+            Item("AGT-5", DecisionBriefGroups.Questions, null, 2), Item("AGT-6", DecisionBriefGroups.Accept, null, 7),
         ], 2, []);
         RoundFigures.Questions(facts, waiting, "P1", Berlin);
-        Assert.Equal(("2", "2026-11-07", "2"), (facts.Values["questions.open"], facts.Values["questions.oldest-since"], facts.Values["questions.unread-sources"]));
-        Assert.Equal(["AGT-2", "AGT-1"], facts.CardKeys);
+        Assert.Equal(("3", "2026-11-07", "2"), (facts.Values["questions.open"], facts.Values["questions.oldest-since"], facts.Values["questions.unread-sources"]));
+        Assert.Equal(["AGT-2", "AGT-5", "AGT-1"], facts.CardKeys);
         RoundFigures.Accept(facts, waiting, "P1");
         Assert.Equal("1", facts.Values["review.owner"]);
     }

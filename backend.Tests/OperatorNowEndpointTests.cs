@@ -72,6 +72,7 @@ public sealed class OperatorNowEndpointTests : IDisposable
         Assert.Equal(23, (int)now["counts"]!["running"]!);
         Assert.Equal(2, (int)now["counts"]!["waiting"]!);
         Assert.Equal(1, (int)now["counts"]!["inReview"]!);
+        Assert.Equal(0, (int)now["recoveries"]!);
         var running = now["running"]!.AsArray();
         Assert.Equal(20, running.Count);
         var first = running[0]!;
@@ -150,6 +151,8 @@ public sealed class OperatorNowEndpointTests : IDisposable
         var now = await Body(await http.GetAsync(Route));
         Assert.Equal(0, (int)now["counts"]!["running"]!);
         Assert.Empty(now["subscriptions"]!.AsArray());
+        Assert.Null(now["recoveries"]);
+        Assert.DoesNotContain("recoveries", now["unavailable"]!.AsArray().Select(part => (string)part!));
         Assert.DoesNotContain("ALPHA-1", now.ToJsonString());
 
         // Signed in, but no role grants project.read any more.

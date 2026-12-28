@@ -294,6 +294,12 @@
                     [jobId]="detail().info.id"
                     [watchPath]="detail().info.watchPath"
                     (resultSelected)="selectedPreviousResult.set($event)" />
+                  @if (!selectedPreviousResult()) {
+                    <app-task-picture-pairs resultPictures
+                      [jobId]="detail().info.id"
+                      [watchPath]="detail().info.watchPath"
+                      [revision]="detail().statusMarkdown" />
+                  }
                 </app-result-view>
               }
             }

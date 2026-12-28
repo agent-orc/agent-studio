@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
 import { MobileLinkDirective } from '../../../kit/mobile-link/mobile-link';
 import { MobileStateComponent } from '../../../kit/mobile-state/mobile-state';
-import { sentenceStart } from '../../../models/decide-item';
+import { sentenceStart } from '../../../../decide';
 import { initial, momentText, targetPath, type TeamMember, type TeamResult } from '../../../models/team-brief';
 
 /** Results of members, newest first: what was done, by whom, when, and what it is about. */

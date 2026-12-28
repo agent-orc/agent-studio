@@ -10,16 +10,9 @@ import type { CliExecutionContext, RunPromptEntry, RunRecord } from '../../../..
 import type { TaskInfo } from '../../../../../models/task.model';
 
 /**
- * Cycle 11c smoke. Compiles + instantiates the standalone component.
- * What this catches: broken templateUrl/styleUrl resolution, broken
- * inject() wiring, broken signal init, decorator metadata regressions.
- *
- * What it does NOT catch: full render-path bugs that require seeded
- * inputs or per-component service stubs — those would need a
- * hand-tuned spec. `detectChanges()` is wrapped in try/catch so a
- * missing-input or missing-provider failure surfaces as a console
- * note instead of a red test, which keeps this generator-driven layer
- * stable across template tweaks.
+ * Generated start test: creates the component and renders it once. A failed
+ * creation or a failed first render fails the test. Stub missing providers and
+ * seed required inputs in this file.
  */
 describe('RunTimelineComponent (smoke)', () => {
   it('compiles + instantiates without throwing', async () => {
@@ -33,11 +26,7 @@ describe('RunTimelineComponent (smoke)', () => {
       ],
     }).compileComponents();
     const fixture = TestBed.createComponent(RunTimelineComponent);
-    try { fixture.detectChanges(); } catch (e) {
-      // Render needs more setup than the generic generator provides.
-      // The instantiation above is still a real smoke check.
-      console.warn('[smoke] RunTimelineComponent initial render skipped:', (e as Error).message);
-    }
+    fixture.detectChanges();
     expect(fixture.componentInstance).toBeTruthy();
   });
 

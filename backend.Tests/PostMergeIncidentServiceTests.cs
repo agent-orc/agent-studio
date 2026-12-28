@@ -593,7 +593,7 @@ public sealed partial class PostMergeIncidentServiceTests : IDisposable
         Assert.Null(store.Read(project.Id).LineStop);
         var guardian = new AgentStudio.TeamMembers.LineGuardianStore(Path.Combine(store.Root, "..", "line-guardian"));
         var comparison = Assert.Single(guardian.Read(project.Id).Decisions, item => item.Log.RunId == environment.Id
-            && item.Log.Test == "Environment.Fail");
+            && item.Log.Test == TestEnvelope.CanaryName);
         Assert.Equal(RedTestClassification.Environment, comparison.Applied.Classification);
         Assert.Equal(RedTestClassification.Environment, comparison.Guardian.Classification);
     }

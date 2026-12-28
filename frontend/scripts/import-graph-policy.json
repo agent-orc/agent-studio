@@ -30,6 +30,9 @@
     "cli": [
       "features/cli/index.ts"
     ],
+    "decide": [
+      "features/decide/index.ts"
+    ],
     "deployments": [
       "features/deployments/index.ts"
     ],
@@ -92,6 +95,9 @@
     ],
     "remote-hosts": [
       "features/remote-hosts/index.ts"
+    ],
+    "report-widgets": [
+      "features/report-widgets/index.ts"
     ],
     "retention": [
       "features/retention/index.ts"
