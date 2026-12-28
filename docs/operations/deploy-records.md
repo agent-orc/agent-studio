@@ -51,6 +51,8 @@ Use one stable `id` per attempt, its actual `startedAtUtc`, and the full target 
 
 The Docker deploy records the advisory stack comparison in its preflight step note and overall attempt note. The full comparison includes outstanding release changes, older differences and missing setting, service and volume names. See the [stack comparison procedure](setup/studio-deploy.md#check-installed-stack-differences).
 
+A deploy that switched only a part names its `kind`. The only value is `server-only`, for [`studio-deploy --server-only`](setup/studio-deploy.md#switch-only-the-server). Another value returns HTTP 400, and a full deploy has none. `unchangedVersions` is an object with the name and version of each part that was not switched. Both fields are optional, and older records do not have them.
+
 Keep client impact apart from host work (AGT-4548). `externalAvailability` lists what the public path answered during each server window: `window`, `startedAtUtc`, `endedAtUtc`, `samples`, `failures` and `longestFailureSeconds`. `hostConvergence` lists how long the hosts took to switch and confirm each window: `window`, `startedAtUtc`, `endedAtUtc` and `seconds`. The networked deploy journal writes both arrays in this shape, so the chain can copy them unchanged, for example `jq -c '{externalAvailability, hostConvergence}' journal.json`. A long convergence with zero failures means the edge held clients through the switch.
 
 Close with `endedAtUtc` and one of `succeeded`, `rolled-back`, `stopped-before-switch`, `failed` or `partial`. An open record reads as `running` until two hours from its reported start, then as `unknown-outcome`. Its end stays null until the chain reports one. A late close works. Reposting an open snapshot after a close returns HTTP 409.

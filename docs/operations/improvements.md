@@ -1,10 +1,12 @@
 # Improvements: where the time goes
 
 Studio stores one list per project and day that shows which part of the work
-costs the most time (AGT-5421). The list is a measurement: it starts no
+costs the most time (AGT-5421). The list is a measurement: computing it starts no
 session, calls no model and changes no card. A card can name one row of the
 list and a target; Studio measures the row again after the deploy
-([Improvement of a card](#improvement-of-a-card), AGT-5422).
+([Improvement of a card](#improvement-of-a-card), AGT-5422). The Improvement
+scout starts from the list and drafts such cards
+([The improvement scout](#the-improvement-scout), AGT-5424).
 
 ## Route
 
@@ -237,3 +239,70 @@ included: first `measuring`, then `planned`, then `closed` with the newest first
 | `liveSince` | When the card went live, or `null`. |
 | `state` | `planned`, `measuring` or `closed`. |
 | `outcome`, `beforeMinutesPerCard`, `afterMinutesPerCard`, `targetReached`, `reason` | The result; `null` until the check is closed. `beforeMinutesPerCard` is the value of day L that the outcome compares with and can differ from `startMinutesPerCard`; it stays `null` when that week has no value. `afterMinutesPerCard` stays `null` when no card finished in the week after. |
+
+## The improvement scout
+
+The team member role `improvement-scout` reads the stored lists and the
+improvement cards of the projects in its scope at the start of each session. It
+can draft at most three cards per week. A draft waits as a proposal until the
+owner or the lead of a goal releases it; the released card is created in
+Preparation. The owner activates the member in the Team view.
+
+### What a session reads
+
+Two kinds of sources come before all others, together at most 3,500 bytes of the
+scout's 9,000-byte source budget:
+
+| Kind | Reference | Content |
+|---|---|---|
+| `improvement-loss` | `improvement-loss:<project id>:<key>` | The eight losses with the most hours of the newest list: label, hours, minutes per card, change and example cards. With several projects in scope, the eight largest over all of them. |
+| `improvement-card` | `improvement-card:<card>`, with `:closed` after the check closed | Every card in state `planned` or `measuring`, and the checks closed in the last 30 days with outcome and reason. |
+
+Losses come first. Then follow closed checks that no report of the member has
+shown, open cards, and closed checks that a report has shown. Rows that do not
+fit, and losses after the eighth, are named in the `omittedSources` of the
+session. A check counts as closed on day L + 8. Without a list and without
+improvement cards the session runs with its other sources only.
+
+A member receives only the losses and cards of the areas in its scope:
+
+| Area | Losses |
+|---|---|
+| `improvement.capacity-economics` | `coding.*`, `wait.coding-slot` |
+| `improvement.review-quality` | `review.*`, `wait.review-slot`, `rework.findings` |
+| `improvement.delivery-integrity` | `wait.integration-lane`, `wait.system-hold`, `rework.conflict`, `rework.no-delivery` |
+
+### What a draft names
+
+A proposal with `draftCard: true` accepts the optional field
+
+```json
+"improvement": { "lossKey": "coding.build", "targetMinutesPerCard": 20 }
+```
+
+For the scout it is required on every draft card. On any other item, or with an
+unknown key or a negative target in the answer of another role, the whole answer
+is refused with `proposal-improvement-invalid`. The released card carries the
+field as its [improvement](#improvement-of-a-card); the start values come from
+the newest list on the day of the release. The target is not checked again then,
+so a draft can be released after the value fell below its target.
+
+A draft card of the scout is refused for one of these reasons. The other items of
+the answer are kept, and a refused draft does not count against the weekly limit.
+
+| Reason | When |
+|---|---|
+| `improvement-loss-unknown` | The key is not among the `improvement-loss` sources of this session for the project of the draft. Without a list, this holds for every key. |
+| `improvement-already-open` | A card of the project with this key is `planned` or `measuring`, or another draft with this key waits for a decision or is part of the same answer. |
+| `improvement-target-missing` | The draft has no `improvement` or no target, or the target is negative or not smaller than the newest value. |
+
+A card that was given up before its deploy stays `planned`, also in the archive,
+and keeps its loss closed for new drafts. Remove its field with
+`DELETE /api/tasks/{jobId}/improvement`.
+
+### What the report says
+
+Studio writes the first line of each report of the scout, "Where the time goes":
+the largest loss with its change to the week before, the outcome of every check
+that closed since the last report, and each refused draft with its reason. It is
+left out when there is nothing to say.

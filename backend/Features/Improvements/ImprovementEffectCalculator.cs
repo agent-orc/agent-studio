@@ -21,7 +21,7 @@ public static class ImprovementEffectCalculator
         Func<DateOnly, ImprovementLossList?> listOfDay, IEnumerable<ImprovementOtherCard> others)
     {
         var day = DateOnly.FromDateTime(liveSince);
-        if (listOfDay(day.AddDays(DaysToAfterList)) is not { } afterList) return null;
+        if (listOfDay(ClosingDay(liveSince)) is not { } afterList) return null;
 
         var beforeLists = new[] { -21, -14, -7, 0 }.Select(offset => listOfDay(day.AddDays(offset))).ToArray();
         var weeks = beforeLists.Select(list => list is null ? null : MinutesPerCard(list, improvement.LossKey)).ToArray();
@@ -45,6 +45,9 @@ public static class ImprovementEffectCalculator
             Reason = reason,
         };
     }
+
+    /// <summary>The day whose list closes the check of a card that went live at <paramref name="liveSince"/>.</summary>
+    internal static DateOnly ClosingDay(DateTime liveSince) => DateOnly.FromDateTime(liveSince).AddDays(DaysToAfterList);
 
     /// <summary>The text of the timeline event, for example "Builds in coding runs: 29.4 to 18.1 minutes per card. Better. Target 20 reached."</summary>
     public static string Summary(TaskImprovement improvement, TaskImprovementEffect effect)

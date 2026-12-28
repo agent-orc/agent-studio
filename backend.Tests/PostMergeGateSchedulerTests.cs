@@ -57,6 +57,28 @@ public sealed class PostMergeGateSchedulerTests : IDisposable
         Assert.Equal(1, authority.Cancelled);
     }
 
+    /// <summary>AGT-5583: a gate leaves the window to the dedicated host for as long as that host asks.</summary>
+    [Fact]
+    public async Task GateLeavesTheWindowToADedicatedHostUntilItsRequestExpires()
+    {
+        var (scheduler, project, store, authority) = Fixture(true, true);
+        var tip = new string('a', 40);
+        var work = new PostMergeGateWork(project.DisplayName, "develop", "window");
+        await scheduler.PlaceAsync(project, tip, work, default);
+        store.ObserveWindow(project.Id, new(tip, _clock.GetUtcNow().AddHours(-1), _clock.GetUtcNow(), 30, null));
+        store.WriteDedicatedRequest(project.Id, new("runner-1", "heavy-host", _clock.GetUtcNow()));
+
+        var placement = await scheduler.PlaceAsync(project, tip, work, default);
+        Assert.Equal(("run", "window waits for dedicated host heavy-host"), (placement.Executor, placement.Reason));
+        Assert.Equal(1, authority.Cancelled);
+        await scheduler.MaintainAsync(default);
+        Assert.Single(authority.Created);
+
+        _clock.Advance(TimeSpan.FromSeconds(301));
+        await scheduler.MaintainAsync(default);
+        Assert.Equal(2, authority.Created.Count);
+    }
+
     [Fact]
     public async Task NightlyUpgradesAQueuedWindowOnTheSameTip()
     {

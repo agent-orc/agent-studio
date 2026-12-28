@@ -251,7 +251,8 @@ The file-backed endpoint has these durable and asynchronous parts:
    replaces it, and the reconciler releases it once the attempt is terminal.
    Only an accepted report owns the journal; another key is then answered by
    the authority and leaves the journal untouched. A different payload under
-   the accepted key returns `409 idempotency-conflict`, including a replay that
+   the accepted key, compared as received (`ReceivedReportSha256`), returns
+   `409 idempotency-conflict`, including a replay that
    raced past the endpoint's replay check. The journaled
    delivery decision carries the outcome the authority settles (for example
    `Pass`), never the raw report spelling; a journal whose delivery outcome
@@ -532,7 +533,11 @@ The endpoint answers `200` with the stored settlement summary and
 `EvidenceProjection: "duplicate"` without repeating integration or review.
 If evidence is still pending, it requeues the journaled projection; the queue
 coalesces the attempt in memory. A replay with a different canonical payload
-returns `idempotency-conflict`, and a settled report without recoverable journal
+returns `idempotency-conflict`. The comparison covers the report as received,
+before the server normalizes verdicts, measurements and summary, so a changed
+summary conflicts too. The journal keeps that hash as `ReceivedReportSha256`;
+an entry written before the field existed compares the normalized
+`SubmittedReportSha256` it holds. A settled report without recoverable journal
 or evidence returns `review-settlement-repair-required`. The runner
 treats `Duplicate` exactly like a fresh acceptance: the review slot is freed.
 

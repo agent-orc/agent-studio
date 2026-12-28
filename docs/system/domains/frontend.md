@@ -352,11 +352,23 @@ lives in `features/mobile/`:
 
 - `MobileRouteService` (`index.ts`) reads the hash: `active`, `page` and
   `subPath`. `#/m` and an unknown page rewrite to `#/m/decide`; `open()` pushes
-  a history entry, `up()` returns from a sub-path. The app root injects it
-  right after `SubAppRouteService`, so its entry rule runs before any desktop service reads the hash: a
-  `(pointer: coarse)` device below 768 px without a hash route goes to
-  `#/m/decide` unless `atp.studio.mobile.full-studio` is set. "Open the full
-  Studio" sets that key; "Phone view" in the compact header's More menu clears it.
+  a history entry, `up()` returns from a sub-path. It is created before the app
+  root, after `SubAppRouteService`, so what the Studio opens is decided before
+  any desktop service reads the hash or sends a request.
+- What the Studio opens (AGT-5586) is in `models/mobile-entry.ts`. The path `/m`
+  or `/m/<page>` becomes `/#/m/<page>` on every device with `replaceState`; the
+  query stays. `isPhone()` asks for `(pointer: coarse)` and a shorter side of the
+  screen below 600 px. On a phone `phoneEntryRoute()` follows the table
+  `PHONE_ENTRY` over the kinds of `parseStudioRoute`: `phone-start`, `phone-page`
+  or `keep`. A new kind of `StudioRoute` fails the type check until it has an entry.
+  A saved address opened over the phone view changes only the hash and follows
+  the same rule.
+- "Open the full Studio" sets `atp.studio.mobile.full-studio` in the
+  `sessionStorage`, so it holds for one browser tab; "Phone view" in the compact
+  header's More menu clears it. A link of the phone view to a desktop page counts
+  as the same choice when a reload would leave that page; code that opens one calls
+  `MobileRouteService.openStudio()`. An e2e spec for the desktop at phone size
+  with touch calls `chooseFullStudio(page)`.
 - While the phone view is active, `app.html` renders the deferred
   `<app-mobile-root>` instead of `.app-shell`, `initializeStudio()` does not
   run (an initialized desktop is torn down), and the active-tab, selection and

@@ -91,6 +91,7 @@ public sealed class ImprovementLossEndpointTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task The_documented_example_has_exactly_the_fields_of_the_answer()
     {
         await using var factory = Factory();

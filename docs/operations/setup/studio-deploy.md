@@ -66,7 +66,7 @@ A normal deploy ends a quick change:
 - The way back sets the link to that target again after the old frontend is healthy. This also applies to `--resume`.
 - After a successful switch the script removes version folders that came to the server more than seven days ago. The targets of `current` and of the link that this attempt removed stay.
 
-The [networked deploy](networked-deploy.md) does not change the link.
+[`--server-only`](#switch-only-the-server) keeps the web container, so it leaves the link and the version folders alone and does not report the mount. The [networked deploy](networked-deploy.md) does not change the link.
 
 **Owner step.** The installed stack needs the folder and two changed files, `compose.yaml` and `Caddyfile.frontend`. Run these commands on the Studio host from a trusted checkout of the approved version. Replace the paths with the installed `STUDIO_DATA_DIR` and `studio.stack`, and the account if it is not `studio-deploy`.
 
@@ -171,7 +171,7 @@ Reads and file copies over SSH and HTTP are repeated for up to ten minutes with 
 
 Before the builds, the Docker disk and the journal disk each need 20 GB and 15 % of free space. Otherwise the attempt stops in step 1 and names the disk.
 
-Before this check, the unit removes artifacts that its own older attempts made: images, agent-host publishes, gate workers, Git references and full-check directories on the gate, and review images. `<journalDirectory>/artifacts/<commit>.json` lists what the service made. Artifacts from other producers are never removed. The live version, the version before it, the last prepared version and the version in preparation stay. A full check that still runs keeps its directory until the next cleanup. The version before the live one comes from the `deploy-record.json` files in the journal. Without such a record, all older artifacts stay. Catalog rows, release approvals and attempt logs also stay.
+Before this check, the unit removes artifacts that its own older attempts made: images, agent-host publishes, gate workers, Git references and full-check directories on the gate, and review images. `<journalDirectory>/artifacts/<commit>.json` lists what the service made. Artifacts from other producers are never removed. The live version, the version before it, the last prepared version and the version in preparation stay, and so do the versions that the web container, the engine and the gate worker run. A full check that still runs keeps its directory until the next cleanup. The version before the live one comes from the `deploy-record.json` files in the journal. Without such a record, all older artifacts stay. Catalog rows, release approvals and attempt logs also stay.
 
 ### Rights of the unit
 
@@ -204,11 +204,12 @@ They use no sudo rule. They run beside the containers and the runner services th
 
 The hosts by hand also need write access to the runner incoming directory and the sudo rule for `agent-runner-deploy --restart-review-drain`.
 
-[studio-deploy-prepare.sudoers](../../../deploy/systemd/studio-deploy-prepare.sudoers) holds the two rules:
+[studio-deploy-prepare.sudoers](../../../deploy/systemd/studio-deploy-prepare.sudoers) holds the rules. The last one is only for `--server-only`:
 
 ```text
 studio-deploy ALL=(root) NOPASSWD: /usr/local/sbin/studio-deploy-approve ^[0-9a-f]{40}$, \
-    /srv/agent-studio/website/preflight-start.sh ^v[0-9A-Za-z.-]+ 240$
+    /srv/agent-studio/website/preflight-start.sh ^v[0-9A-Za-z.-]+ 240$, \
+    /srv/agent-studio/website/preflight-start.sh ^v[0-9A-Za-z.-]+ 240 --then-live$
 ```
 
 `studio-deploy-approve <commit>` writes `<runnerApprovals>/<release-id>.sha256`. It takes the paths from the root-owned configuration and refuses in these cases:
@@ -285,6 +286,66 @@ sudoedit /etc/agent-studio/studio-deploy.env
 Give the account write access to both Compose directories and to their environment files and override. Files that the script replaces then belong to this account.
 
 If an existing stack operator account already has these rights, use its name in the sudo rule and in a drop-in with `User=` for all three units (`sudo systemctl edit studio-deploy-prepare@.service`, and the same for `studio-deploy-switch@.service` and `studio-deploy-resume.service`).
+
+## Switch only the server
+
+`--server-only` builds and switches only the API container. Use it for a small server change that cannot wait for the full chain. The web container, the engine, the runners, the gate worker and the review host keep their versions. A person starts it on the Studio host:
+
+```sh
+sudo -H --preserve-env=STUDIO_DEPLOY_TOKEN -u studio-deploy \
+  /opt/agent-studio-deploy/current/deploy/compose/scripts/studio-deploy --server-only --commit "$commit"
+```
+
+It runs these steps in this order. The numbers are those of the [chain](#chain).
+
+| Step | What differs from the chain |
+| --- | --- |
+| 0. Server-only scope | Compares the commit with the live server commit and refuses the changes [listed below](#refusals). |
+| 2. Full verification | Reads the finished [full check](#results-of-the-full-check) of the commit on the gate host. It never starts one. |
+| 1. Builds | Removes old artifacts and checks the disk space as a [preparation](#lost-connections-disk-space-and-cleanup) does. Builds the API image on this host. An image that exists for the same commit is used again. |
+| 4. Runtime compatibility catalog before the switch | Adds only the live and the new API. |
+| 7. Preflight on production data | Starts the new API on a copy of the live data. Then stops it and starts the live version on the same copy. Each start has 240 seconds. The live version must become healthy and read at least as many workspaces and projects as the new one did. Otherwise the way back would not work, and the attempt ends here. |
+| 5. Switch window, 6. Idle integration lane | No difference. |
+| 8. Compose override | Saves the settings. The gate worker path stays. |
+| 9. Server switch | Changes only the API image in `compose.override.yaml` and recreates only `api`. `STUDIO_VERSION` stays, because it also names the web image. The API must be healthy 240 seconds after the start of the switch. Otherwise the [way back](#recover-an-interrupted-attempt) starts the old image again. |
+
+The old image stays on the disk until a later attempt starts after the next successful deploy. The cleanup also keeps the versions that the web container, the engine and the gate worker still run.
+
+### Refusals
+
+Every refusal comes before a build and changes nothing on the server.
+
+| Refusal | What to do |
+| --- | --- |
+| `does not contain the live server commit`: the live commit is not in the first-parent history of the commit. | Choose a commit that was integrated after the live one. |
+| `is already the live server commit` | Nothing to switch. |
+| `outside the server folders`, with the files: a change outside `backend/`, `contracts/`, `backend.Tests/`, `docs/` and `frontend/`. | Use the full chain. |
+| `project or package files`, with the files: `*.csproj`, `*.props`, `*.targets`, `packages.lock.json` or `global.json`, in every folder. | Use the full chain. |
+| `migrations`, with the files: a path that contains `migration`, in upper or lower case. | Use the full chain. |
+| `no full check of <commit> has ended` | Run the full check, or use `--short-check`. |
+| `verification red`, `verification has no result` | As in [Results of the full check](#results-of-the-full-check). `--accept-red-verification` is not possible here. |
+| `the short check is not green`, `belongs to another commit` | Give the `result.json` of a green check of this commit. |
+
+A moved file counts at its old and its new place. A change below `frontend/` is allowed and not switched. The output and the history say how many files that are. Those changes go live with the next full chain. Until then the history and the [release after a green deploy](../../system/domains/tasks.md#release-after-a-green-deploy-agt-5469) count their cards as deployed, because both compare only the server commit.
+
+Later steps can still stop the attempt before the switch, for example the build, the trial start or the wait for the quiet moment. `--server-only` can be combined only with `--short-check`.
+
+### Use a short check
+
+`--short-check <file>` replaces the full check. The file is the `result.json` of a check with the full commit in `commit` and `green` in `result`. `green-after-repeat` is not enough. The full check is then not read. The history says `Only a short check was used`, the attempt directory keeps the file as `verification.json` with `shortCheck`, and Studio does not count it as a green full check.
+
+### What the records show
+
+`deploy-record.json` and the [deployment history](../deploy-records.md) have `kind` with `server-only`, the old and new server commit in `fromCommit` and `toCommit`, and `unchangedVersions` with `frontend`, `orchestrator-engine`, `agent-host`, `gate-worker` and `review-host`. A version that could not be read is `unknown` and does not stop the attempt. The run report has the same `kind`, and its `components` hold the new server and the unchanged versions. `phase.json` has the `kind` too, so `--resume` takes back only the API container.
+
+### Owner step
+
+Install these files again before the first use, because older ones refuse the trial start of the live version:
+
+1. `preflight-start.sh` and `studio-copy.py` beside the Studio Compose files, as described in [Studio host tools](../studio-host-tools.md).
+2. The scripts and the sudo rules, with the first block of [Install or update the unit](#install-or-update-the-unit).
+
+The account also needs the rights of the switch unit from [Rights of the unit](#rights-of-the-unit).
 
 ## Start the builds
 
@@ -400,7 +461,7 @@ The script writes the phase to the disk before the action that it names. From st
 | `went-back` | The old version runs with its old settings. | Nothing. |
 | `needs-operator` | The way back stopped. `cause` says why. | `way-back-failed`: tries the way back again. `replaced`: nothing until the operator acts. |
 
-`phase.json` also holds `detail` with the error, `atUtc`, the two commits, the new and old image IDs, and `webLive` with the folder `root` and the `target` of the link that the attempt removed, or null.
+`phase.json` also holds `detail` with the error, `atUtc`, the two commits, the new and old image IDs, `webLive` with the folder `root` and the `target` of the link that the attempt removed, or null, and `kind`, which is `server-only` or null. For `server-only`, the API is the only container and `engine.env` is not saved.
 
 ### After an interrupted switch
 

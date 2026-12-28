@@ -31,6 +31,16 @@ The release and the source path describe the same one-box stack: Task Server,
 Engine, Studio BFF and API, web UI on `http://127.0.0.1:4011`, and one coding
 and one review runner.
 
+## Short address for the phone
+
+`https://<studio>/m` opens the phone view on every device, and a phone opens it
+from the normal address too (see the [user guide](../../areas/task-and-board-ui/guide.md#phone-view)).
+To give the installation a short hostname, for example `s.example.org`, set up a
+redirect at your DNS provider (often called URL forwarding or a redirect rule)
+from that hostname to `https://<studio>/m`. Do not point the short hostname at
+the Studio itself: session cookies belong to one hostname, so a second hostname
+without a redirect would need its own sign-in.
+
 ## Pages
 
 | File | Use it when |

@@ -15,6 +15,7 @@ namespace AgentStudio.Tests;
 public sealed class ProjectDefinitionSchemaTwoTests
 {
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData("nightly", null)]
     [InlineData("unit", null)]
     [InlineData("nightlly", "suite-category-unknown")]
@@ -583,6 +584,7 @@ public sealed class ProjectDefinitionSchemaTwoTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void The_repository_schema_one_definition_stays_valid()
     {
         var root = RepositoryRoot.Find();
@@ -609,6 +611,7 @@ public sealed class ProjectDefinitionSchemaTwoTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Json_schema_environment_entries_declare_the_validator_keys()
     {
         using var schema = JsonDocument.Parse(File.ReadAllText(
@@ -620,6 +623,7 @@ public sealed class ProjectDefinitionSchemaTwoTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Json_schema_declares_the_validator_vocabulary()
     {
         using var schema = JsonDocument.Parse(File.ReadAllText(
@@ -706,6 +710,7 @@ public sealed class ProjectDefinitionSchemaTwoTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Json_schema_uses_the_validator_patterns()
     {
         using var schema = JsonDocument.Parse(File.ReadAllText(

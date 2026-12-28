@@ -28,6 +28,36 @@ Because each worktree allocates its own ports and its own temp workspace,
 
 ## Usage
 
+### Quick frontend check
+
+From the repository root with frontend dependencies and Playwright Chromium installed,
+set `QUICK_OUTPUT_DIR` to an existing empty directory. Use a fresh directory for each run.
+
+```sh
+export QUICK_OUTPUT_DIR="$(mktemp -d)"
+bash scripts/quick-check.sh
+```
+
+The command runs the Studio build (`build`), template lint (`templates`) and a
+mocked Chromium check (`pages`) in order. It serves the build on loopback,
+uses intercepted API responses and deploys nothing. Each page must show its
+main content, fit the window horizontally and load without console errors,
+uncaught exceptions or failed scripts or stylesheets.
+
+On success (exit 0), the directory contains three outputs.
+
+- `site/` contains the browser build served during the check.
+- `pages/` contains six viewport screenshots named `<page>-<width>.png`.
+  The task board (`board`), task detail (`card`) and project Deploy view
+  (`project`) each run at 1440 x 900 and 390 x 844.
+- `result.json` contains a `steps` array in execution order. Each entry has
+  `name`, `result` (`passed` or `failed`) and `durationMs` (elapsed milliseconds).
+
+An invalid or missing directory exits 2 before the build. The first failed
+step stops the check with exit 1 and prints `quick-check failed: <step>`.
+The report includes attempted steps through the failure. Any PNGs already
+captured stay in `pages/`.
+
 ### Routine task verification
 
 From the worktree root, pass the spec path relative to `frontend/`.

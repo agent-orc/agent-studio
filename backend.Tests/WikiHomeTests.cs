@@ -131,6 +131,7 @@ public class WikiHomeTests : IDisposable
     /// parse into curated sections whose links all point at pages that exist.
     /// </summary>
     [Fact]
+    [Trait("Category", "Guard")]
     public void GetWikiHome_RepoSeed_ParsesWithAllLinksExisting()
     {
         var repoRoot = FindRepoRoot();

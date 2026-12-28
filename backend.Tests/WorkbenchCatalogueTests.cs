@@ -101,6 +101,7 @@ public sealed class WorkbenchCatalogueTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void RepositoryDescriptors_DeserializeImplementationTasks()
     {
         var root = RepositoryRoot.Find();

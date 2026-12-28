@@ -772,6 +772,84 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
         Assert.Contains("yielded after 21 minutes without a start (bound 10 minutes)", Assert.Single(wait.Yields));
     }
 
+    [Theory]
+    [InlineData(1.5, true)]
+    [InlineData(0.5, false)]
+    public async Task WindowStartsUpToTheLoadLimitOfItsHost(double limit, bool starts)
+    {
+        var target = (await CreateProjectsAsync())[0];
+        using var host = new FakeHost([target]);
+        var wait = new ReservationWait(host, _root, target, Options(limit)) { Load = 1.2 };
+        await wait.TickAsync();
+
+        Assert.Equal(limit, Assert.Single(host.Claims).MaxLoadPerCore);
+        Assert.Equal(starts, host.Runs.Any(run => run.Status == "green"));
+        if (starts) return;
+        Assert.Equal("load/core 1.20, above the limit of 0.50", host.Observations[target.ProjectId].AdmissionReason);
+        Assert.Equal("load/core 1.20, above the limit of 0.50", wait.Reservation);
+    }
+
+    [Theory]
+    [InlineData(2.0, 0, null, "load/core 2.00, above the limit of 1.50")]
+    [InlineData(0.1, 0, "memory available 10%", "memory available 10%")]
+    [InlineData(0.1, 5, null, "coding slots 5/5 in use, above the post-merge share of 50%")]
+    public async Task DedicatedHostReservesNoCodingSlotWhileItWaitsAndNamesTheCondition(
+        double load, int occupied, string? memory, string reason)
+    {
+        var target = (await CreateProjectsAsync())[0];
+        using var host = new FakeHost([target]);
+        var wait = new ReservationWait(host, _root, target, Options(1.5, dedicated: true))
+            { Load = load, Occupied = occupied, Memory = memory };
+        await wait.TickAsync();
+        for (var minute = 0; minute < 60; minute++)
+        {
+            Assert.True(wait.HostAdmitsCoding);
+            await wait.AdvanceAsync(1);
+        }
+
+        Assert.False(wait.EverReserved);
+        Assert.Empty(wait.Yields);
+        Assert.All(host.Claims, claim => Assert.True(claim.Dedicated));
+        // The runner puts the age in front of a reason after six hours.
+        Assert.EndsWith(": " + reason, host.Observations[target.ProjectId].AdmissionReason);
+        Assert.Empty(host.Runs);
+
+        (wait.Load, wait.Occupied, wait.Memory) = (1.2, 0, null);
+        await wait.TickAsync();
+        Assert.Contains(host.Runs, run => run.Status == "green");
+    }
+
+    [Fact]
+    public async Task DedicatedHostThatRunsAnotherProjectIsNamedAsTheWaitingReason()
+    {
+        var targets = await CreateProjectsAsync();
+        using var host = new FakeHost(targets) { HoldFirstRun = true };
+        var clock = new Clock { UtcNow = Now.AddHours(7), PollDelay = TimeSpan.FromMilliseconds(100) };
+        var scheduler = new PostMergeHostScheduler(() => Client(host), _root, () => 1, [], clock,
+            () => new(0.1, 0), _ => { }, Options(1.5, dedicated: true))
+            { CommandExecutor = (_, _) => Task.FromResult((0, false, "")) };
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        var tick = scheduler.TickAsync(cancellation.Token);
+        try
+        {
+            Assert.Equal(targets[1].ProjectId, await host.PlacementReleases.Reader.ReadAsync(cancellation.Token));
+            Assert.EndsWith($": window waits for dedicated host heavy-host: run of {targets[0].ProjectId} active",
+                host.Observations[targets[1].ProjectId].AdmissionReason);
+        }
+        finally
+        {
+            host.ReleaseFirstRun.TrySetResult();
+            await tick;
+        }
+    }
+
+    private RunnerOptions Options(double limit, bool dedicated = false) => new()
+    {
+        ServerUrl = "http://fake/", RunnerId = "runner-id", RunnerName = "fixture", Hostname = "heavy-host",
+        BackendName = "fixture", WorkDir = _root, BaseBranch = "main", StateDir = _root,
+        PostMergeMaxLoadPerCore = limit, PostMergeDedicated = dedicated,
+    };
+
     /// <summary>One due window on a host with five coding slots, polled once a minute.</summary>
     private sealed class ReservationWait
     {
@@ -779,11 +857,11 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
         private readonly ConcurrentQueue<string> _logs = new();
         private readonly PostMergeHostScheduler _scheduler;
 
-        public ReservationWait(FakeHost host, string root, PostMergeProjectTarget target)
+        public ReservationWait(FakeHost host, string root, PostMergeProjectTarget target, RunnerOptions? options = null)
         {
-            _scheduler = new(() => Client(host), root, () => 5, [], _clock, () => new(Load, Occupied), _logs.Enqueue)
+            _scheduler = new(() => Client(host), root, () => 5, [], _clock, () => new(Load, Occupied), _logs.Enqueue, options)
             {
-                CodingCapacityReserved = value => Reservation = value,
+                CodingCapacityReserved = value => { Reservation = value; EverReserved |= value is not null; },
                 MemoryRefusal = () => Memory,
                 CommandExecutor = (_, _) => Task.FromResult((0, false, "")),
             };
@@ -795,6 +873,7 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
         public double Load { get; set; }
         public string? Memory { get; set; }
         public string? Reservation { get; private set; }
+        public bool EverReserved { get; private set; }
         public IEnumerable<string> Yields { get; }
 
         public bool HostAdmitsCoding => HostAdmissionPolicy.ReservePostMergeCapacity(
@@ -891,6 +970,7 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
         public bool ClaimConflict { get; init; }
         public bool PrimaryPlacementOnly { get; init; }
         public ConcurrentQueue<(string ProjectId, string Kind)> Placements { get; } = new();
+        public ConcurrentQueue<PostMergeClaimRequest> Claims { get; } = new();
         public bool AllowManual { get; set; }
         public Action? OnEscalationCheck { get; init; }
         public ConcurrentQueue<PostMergeRunRecord> Runs { get; } = new();
@@ -912,6 +992,7 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
                 }
                 var primary = !request.Headers.Contains("X-Client-Id");
                 var claim = (await request.Content!.ReadFromJsonAsync<PostMergeClaimRequest>(ct))!;
+                Claims.Enqueue(claim);
                 var lease = new PostMergeGrant(Guid.NewGuid().ToString("N"), Now.AddMinutes(3))
                 {
                     PlacementOnly = claim.PlacementOnly || primary && PrimaryPlacementOnly,

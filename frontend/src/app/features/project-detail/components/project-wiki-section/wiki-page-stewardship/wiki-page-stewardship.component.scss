@@ -39,6 +39,7 @@
 .wiki-stewardship__kind[data-kind='research'] { --wiki-kind-tone: var(--studio-accent-3); }
 .wiki-stewardship__kind[data-kind='guide'] { --wiki-kind-tone: var(--studio-accent-success); }
 .wiki-stewardship__kind[data-kind='story'] { --wiki-kind-tone: var(--studio-accent-6); }
+.wiki-stewardship__kind[data-kind='goal'] { --wiki-kind-tone: var(--studio-accent-teal); }
 
 .wiki-stewardship--compact .wiki-stewardship__kind {
   font-size: var(--studio-compat-type-91);

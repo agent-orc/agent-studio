@@ -13,6 +13,7 @@ import { TaskService } from '../../../services/task.service';
 import { boardCards, goalCards } from '../goal-cards.model';
 import { GoalCardsComponent } from '../goal-cards/goal-cards';
 import { GoalCostsComponent } from '../goal-costs/goal-costs';
+import { GoalDocumentComponent } from '../goal-document/goal-document';
 import { GoalJournalComponent } from '../goal-journal/goal-journal';
 import { GoalMilestonesComponent } from '../goal-milestones/goal-milestones';
 import { GoalPauseComponent } from '../goal-pause/goal-pause';
@@ -28,13 +29,14 @@ import {
  * owner, team lead and the Owner's Pause or Resume; U2, the milestone
  * timeline (AGT-5288); U3, the goal's cards by milestone, and U4, its
  * problems and decisions with hard-limit escalations first (AGT-5289); U5,
- * the journal, U6, the team, and U7, the costs (AGT-5290).
+ * the journal, U6, the team, and U7, the costs (AGT-5290). The goal's own
+ * document stands below the header (AGT-5554).
  */
 @Component({
   selector: 'app-goal-page',
   imports: [
-    DatePipe, GoalCardsComponent, GoalCostsComponent, GoalJournalComponent, GoalMilestonesComponent, GoalPauseComponent,
-    GoalProblemsComponent, GoalTeamComponent, LoadingSurfaceComponent, OfflineBannerComponent, StatusIndicatorComponent],
+    DatePipe, GoalCardsComponent, GoalCostsComponent, GoalDocumentComponent, GoalJournalComponent, GoalMilestonesComponent,
+    GoalPauseComponent, GoalProblemsComponent, GoalTeamComponent, LoadingSurfaceComponent, OfflineBannerComponent, StatusIndicatorComponent],
   templateUrl: './goal-page.html',
   styleUrl: './goal-page.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

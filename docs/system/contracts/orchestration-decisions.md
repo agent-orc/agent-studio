@@ -1315,6 +1315,10 @@ The policy also owns how long a waiting window may reserve coding slots: 50
 minutes in total, or 10 minutes of waiting for the load alone (AGT-5532). The
 coding host reports which conditions refuse and applies the bound that is
 returned; see the [post-merge contract](post-merge-api.md#bounded-coding-execution).
+It also decides how long a dedicated host's request keeps a window from other
+hosts and gates (`LeftToDedicatedHost`, five minutes) and whether a closed coding
+claim gate holds a window (`ClaimGateHoldsWindow`); see
+[dedicated host](post-merge-api.md#dedicated-host-and-load-limit) (AGT-5583).
 `PostMergeQueueOrder` places attempt age
 before kind priority and arrival order. Both authorities retain this order
 before each 32-item page and continue past ineligible candidates. The library

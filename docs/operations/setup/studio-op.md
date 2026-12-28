@@ -638,7 +638,7 @@ The existing advanced operator commands remain available:
 | `doc delete <id> --project <p> [--revision <r>]` | `GET /api/projects/{p}/dossiers/{id}`, `DELETE /api/projects/{p}/dossiers/{id}?expectedRevision=<r>` | Removes a Dossier that is still a Draft, its `docs/<slug>/` folder included, in one managed commit. A Dossier outside the Draft column exits 6 (`not-draft`) and can be archived with `doc move`. In `public-demo-readonly`, the DELETE returns HTTP 403 with `error: execution-disabled` and `admissionPath: start` before the write. The chat Undo of a `document.create` uses the same service. Operation `data.delete`, like deleting a card. |
 | `doc decide <key> <decision-id> [--project <p>] [--option <id>] [--reason <text>]` | `GET /api/workbenches`, `POST /api/projects/{p}/dossiers/{id}/decisions` | Record a choice for an Open or Assumed decision. Operation `dossier.decision`. |
 | `doc confirm-assumed <key> [--project <p>] [--all]` | `GET /api/workbenches`, `POST /api/projects/{p}/dossiers/{id}/decisions` | Confirm a document's sole Assumed decision, or use `--all` for several. Operation `dossier.decision`. |
-| `doc list [--project <p>] [--kind <k>] [--area <a>] [--tag <t>]... [--status <s>]` | `GET /api/workbenches` | One line per Dossier: key, kind and state (or status), title, tags. |
+| `doc list [--project <p>] [--kind <k>] [--area <a>] [--tag <t>]... [--status <s>]` | `GET /api/workbenches` | One line per Dossier: key, kind label from Studio and state (or status), title, tags. `--json` has both `kind` and `kindLabel`. |
 | `doc show <id> --project <p> [--page]` | `GET /api/projects/{p}/dossiers/{id}` (with `--page` `?page=true`) | Fields, revision, cards done of total, Open and Assumed counts, decisions and history; `--page` prints the page. |
 | `doc board [--project <p>] [--kind <k>] [--area <a>] [--tag <t>]... [--status <s>]` | `GET /api/dossiers/kinds`, `GET /api/workbenches` | The Dossiers grouped by the five board columns, each with its count, cards done of total and open decisions. |
 | `magazine publish <file.md> [--scope <scope>] [--slug <slug>] [--team-member <name>]` | `GET` and `PUT /api/magazine/{scope}/{slug}` | See [Magazine](#magazine). Needs `magazine.write`, which the `operator-agent` role holds. |
@@ -1166,7 +1166,7 @@ after a conflict.
   Dossier id is refused with `slug-taken` (exit 6); nothing is overwritten.
   The new Dossier gets the next `PROJECT-W<n>` key at once.
 - **Kinds and states.** `--kind` is one of `plan`, `decision`, `research`,
-  `guide` and `story`. Each kind has its own states, and every state belongs to
+  `guide`, `story` and `goal`. Each kind has its own states, and every state belongs to
   one of the five board columns Draft, Proposed, In delivery, Current and
   Archived. The one map is `backend/Policies/dossier-kinds.v1.json`, served at
   `GET /api/dossiers/kinds`; `doc board` reads its columns from there.
@@ -1178,6 +1178,14 @@ after a conflict.
   | decision | draft | open | - | decided | superseded |
   | research | draft | - | in-progress | published | outdated |
   | guide | draft | - | - | current | archived |
+  | goal | draft | proposed | active | - | done |
+
+  A `goal` document belongs to exactly one goal, and a goal has at most one
+  that is not archived. `doc new` and `doc publish --new` refuse the kind;
+  link the Dossier with `doc set <id> --goal <key>` first, then use
+  `doc set <id> --kind goal`. A write that breaks a rule is refused with
+  `goal-document` (exit 6). See
+  [The page of a goal](../goals.md#the-page-of-a-goal).
 
   A Dossier without a kind keeps the develop statuses `draft`,
   `decision-pending`, `active`, `decided`, `documented` and `archived`.
