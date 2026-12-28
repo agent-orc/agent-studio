@@ -274,9 +274,20 @@ public sealed record PostMergeIncident(string Fingerprint, string RepairCardId, 
     public string? LineStopReason { get; init; }
     public string? LatestEvidenceRunId { get; init; }
     public IReadOnlyList<PostMergeOwnerQuestion> OwnerQuestions { get; init; } = [];
+    /// <summary>AGT-5621: the review that opened this incident; null when a post-merge run opened it.</summary>
+    public string? SourceReviewAttemptId { get; init; }
+    /// <summary>AGT-5621: reviews that found tests of this incident red on the integration branch, oldest first.</summary>
+    public IReadOnlyList<PostMergeReviewEvidence> ReviewEvidence { get; init; } = [];
     public double? RedMinutes => ResolvedAtUtc is { } resolved
         ? Math.Max(0, (resolved - FirstRedAtUtc).TotalMinutes) : null;
 }
+
+/// <summary>
+/// AGT-5621: one settled review that measured <see cref="Tests"/> red on the integration branch at
+/// <see cref="ComparedSha"/>, without the reviewed change.
+/// </summary>
+public sealed record PostMergeReviewEvidence(string ReviewAttemptId, string? TaskKey, string Command,
+    string ComparedSha, IReadOnlyList<string> Tests, DateTimeOffset RecordedAtUtc);
 
 /// <summary>
 /// AGT-4760: one requested measurement of <see cref="TipSha"/>. <see cref="LiftedRunId"/> names the
