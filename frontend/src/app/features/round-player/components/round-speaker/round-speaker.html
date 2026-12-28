@@ -1,8 +1,8 @@
 @if (player.speaker(); as speaker) {
   <article class="speaker" [attr.data-testid]="'round-speaker-' + speaker.member.roleId">
-    @if (role().portrait; as portrait) {
-      <img class="speaker__face" data-testid="round-speaker-face" [src]="portrait" [style.--loudness]="loudness()"
-           width="160" height="160" [alt]="'Drawn portrait of ' + name()" />
+    @if (portrait(); as source) {
+      <img class="speaker__face" data-testid="round-speaker-face" [src]="source" [style.--loudness]="loudness()"
+           width="160" height="160" [alt]="'Picture of ' + name()" (error)="missing.set(source)" />
     }
     <div class="speaker__who">
       <h3 class="speaker__name" data-testid="round-speaker-name">{{ name() }}</h3>

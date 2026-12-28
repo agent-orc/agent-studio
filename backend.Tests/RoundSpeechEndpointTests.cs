@@ -6,6 +6,7 @@ using System.Text.Json;
 using AgentStudio.MorningRound;
 using AgentStudio.Secrets;
 using AgentStudio.Speech;
+using AgentStudio.TeamMembers;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -86,6 +87,52 @@ public sealed class RoundSpeechEndpointTests : IDisposable
         Assert.True(budget.GetProperty("calculated").GetBoolean());
         Assert.InRange(budget.GetProperty("usedUsd").GetDouble(), 0.00045, 0.00048);
         await KeyAppearsNowhere(client, url);
+    }
+
+    [Fact]
+    public async Task The_voice_of_the_team_file_speaks_and_a_new_one_is_prepared_when_the_page_asks()
+    {
+        var team = new StoredVoice();
+        using var factory = Factory(host: services =>
+        {
+            services.Replace(ServiceDescriptor.Singleton<ITeamMemberPresentations>(team));
+            services.AddHostedService<RoundSpeechWorker>();
+        });
+        using var client = Client(factory);
+        await SwitchOn(client);
+        await StoreKey(factory);
+        team.Speech = """{ "voice": "Puck", "rate": 1.15 }""";
+        Write(factory);
+        var member = await Spoken("Puck");
+        Assert.Equal((1.15, 2), (member.GetProperty("rate").GetDouble(), member.GetProperty("fixedParts").GetInt32()));
+        Assert.Equal(2, _google.Requests.Count);
+
+        // Speed alone needs no new sound, and the clock of the worker stands still: the read wakes it.
+        team.Speech = """{ "voice": "Leda", "rate": 0.9 }""";
+        Assert.Equal(0.9, (await Spoken("Leda")).GetProperty("rate").GetDouble());
+        Assert.Equal(4, _google.Requests.Count);
+
+        async Task<JsonElement> Spoken(string voice)
+        {
+            await Eventually(async () => (await Read(client)).GetProperty("state").GetString() == "ready");
+            var spoken = Assert.Single((await Read(client)).GetProperty("members").EnumerateArray());
+            Assert.Equal((voice, 2), (spoken.GetProperty("voice").GetString(), spoken.GetProperty("parts").GetArrayLength()));
+            return spoken;
+        }
+    }
+
+    /// <summary>A published team file with one voice for the member of the round.</summary>
+    private sealed class StoredVoice : ITeamMemberPresentations
+    {
+        internal string Speech { get; set; } = "{}";
+
+        public TeamMemberPresentationLookup For(string workspaceId, string? projectId) => new(new Dictionary<string, string>
+        {
+            [new TeamScope(workspaceId, projectId).Path] = $$"""
+                { "schemaVersion": 1, "members": ["quality-lead-agt"], "relations": [], "rights": [], "memberSettings": {
+                  "quality-lead-agt": { "presentation": { "answerLength": { "chat": 2, "alert": 1, "round": 2 }, "speech": {{Speech}} } } } }
+                """,
+        }, workspaceId, projectId);
     }
 
     [Fact]
@@ -259,7 +306,7 @@ public sealed class RoundSpeechEndpointTests : IDisposable
 
         // The project setting is off: a sample needs the key only.
         var first = await Sample(new { voice = "Puck" });
-        Assert.Equal(1.0, first.GetProperty("seconds").GetDouble());
+        Assert.Equal((1.0, SpeechEndpoints.SampleText), (first.GetProperty("seconds").GetDouble(), first.GetProperty("text").GetString()));
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync(first.GetProperty("url").GetString())).StatusCode);
         Assert.Equal(first.GetProperty("url").GetString(), (await Sample(new { voice = "Puck", style = " " })).GetProperty("url").GetString());
         Assert.Single(_google.Requests);

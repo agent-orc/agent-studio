@@ -31,11 +31,18 @@ export interface MemberTone {
   readonly formality: number;
 }
 
-/** 1 (one line) to 4 (full); without a value the round decides. */
+/** 1 (one line) to 4 (full). Without a value the round decides, and a report is full. */
 export interface MemberAnswerLength {
   readonly chat: number;
   readonly alert: number;
   readonly round?: number;
+  readonly report?: number;
+}
+
+/** The voice of the spoken round, by its name at Google, and its speed. */
+interface MemberSpeech {
+  readonly voice?: string;
+  readonly rate?: number;
 }
 
 export interface MemberPresentation {
@@ -46,6 +53,7 @@ export interface MemberPresentation {
   readonly answerLength?: MemberAnswerLength;
   readonly portrait?: string;
   readonly recipe?: unknown;
+  readonly speech?: MemberSpeech;
 }
 
 /** The part of a team file this page and the Team page read. */

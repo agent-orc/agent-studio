@@ -4,7 +4,7 @@
     <p class="head__times" role="status" data-testid="round-board-times">{{ times() }}</p>
     @if (objections(); as note) { <p class="head__times head__note" data-testid="round-board-objections">{{ note }}</p> }
   </div>
-  @if (spokenProject(); as project) { <app-round-player class="player" [project]="project" [names]="names()" /> }
+  @if (spokenProject(); as project) { <app-round-player class="player" [project]="project" [names]="names()" [portraits]="portraits()" /> }
   <div class="head__actions">
     <a class="head__link" data-testid="round-board-setup" [href]="setupHref()">Schedule and skills</a>
     @if (board.canRun()) { <app-round-run [seats]="round.seats()" /> }

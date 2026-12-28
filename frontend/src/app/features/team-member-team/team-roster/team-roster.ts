@@ -4,6 +4,7 @@ import { afterRenderEffect, ChangeDetectionStrategy, Component, computed, effect
 import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/index';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { StudioIconComponent } from '@studio/ui/components/studio-icon/studio-icon.component';
+import { MemberButtonComponent } from '../../member-menu';
 import { MemberPictureComponent } from '../member-picture/member-picture';
 import { TeamMemberSettingsComponent } from '../team-member-settings/team-member-settings';
 import { catchError, from, map, mergeMap, of } from 'rxjs';
@@ -28,7 +29,7 @@ const LINES_FROM_REM = 23;
 
 @Component({
   selector: 'app-team-roster',
-  imports: [CurrencyPipe, DatePipe, DecimalPipe, LoadingSurfaceComponent, MemberPictureComponent, StatusIndicatorComponent, StudioIconComponent, TeamMemberSettingsComponent],
+  imports: [CurrencyPipe, DatePipe, DecimalPipe, LoadingSurfaceComponent, MemberButtonComponent, MemberPictureComponent, StatusIndicatorComponent, StudioIconComponent, TeamMemberSettingsComponent],
   templateUrl: './team-roster.html',
   styleUrl: './team-roster.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

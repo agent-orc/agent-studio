@@ -15,6 +15,7 @@ import { LookHeadComponent } from './components/look-head/look-head';
 import { LookMembersComponent } from './components/look-members/look-members';
 import { LookPictureComponent } from './components/look-picture/look-picture';
 import { LookRolesComponent } from './components/look-roles/look-roles';
+import { LookSpeechComponent } from './components/look-speech/look-speech';
 import { LookVersionsComponent } from './components/look-versions/look-versions';
 import { LookVoiceComponent } from './components/look-voice/look-voice';
 import type { LookMember } from './models/look-draft';
@@ -38,12 +39,12 @@ const LOSS = {
 };
 
 /**
- * The Owner chooses the look and the tone of all members of a team on one page
+ * The Owner chooses the look, the tone and the voice of all members of a team on one page
  * (`#/apps/look-and-voice/<project or workspace>/<member>`). Nothing is written before "Save".
  */
 @Component({
   selector: 'app-look-and-voice',
-  imports: [EmptyStateComponent, LoadingSurfaceComponent, LookHeadComponent, LookMembersComponent, LookPictureComponent, LookRolesComponent, LookVersionsComponent,
+  imports: [EmptyStateComponent, LoadingSurfaceComponent, LookHeadComponent, LookMembersComponent, LookPictureComponent, LookRolesComponent, LookSpeechComponent, LookVersionsComponent,
     LookVoiceComponent, PendingButtonDirective, StudioIconComponent],
   providers: [LookService],
   changeDetection: ChangeDetectionStrategy.OnPush,

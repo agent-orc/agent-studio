@@ -13,6 +13,7 @@ import { decisionChoice, decisionRecordUrl, sourceRows, teamFlow, type DecisionC
 import { ChangeConsequencesComponent } from '../../change-impact/change-consequences/change-consequences.component';
 import { ChangeComparisonComponent } from '../change-comparison/change-comparison.component';
 import { ChangeEffectComponent } from '../change-effect/change-effect.component';
+import { MemberButtonComponent } from '../../member-menu';
 import { TeamDecisionFlowComponent } from '../team-decision-flow/team-decision-flow.component';
 import { RevertProposalComponent } from '../revert-proposal/revert-proposal.component';
 import { ChangeWatchStepComponent } from '../change-watch-step/change-watch-step.component';
@@ -23,7 +24,7 @@ import { ChangeWatchStepComponent } from '../change-watch-step/change-watch-step
   imports: [DatePipe, TitleCasePipe, DecimalPipe, CurrencyPipe, JsonPipe, NgTemplateOutlet,
     LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, OwnerStepUpComponent, DecisionVersionsComponent,
     ChangeConsequencesComponent, ChangeComparisonComponent, ChangeEffectComponent, TeamDecisionFlowComponent,
-    RevertProposalComponent, ChangeWatchStepComponent],
+    RevertProposalComponent, ChangeWatchStepComponent, MemberButtonComponent],
   templateUrl: './decision-record-view.component.html',
   styleUrl: './decision-record-view.component.scss',
 })

@@ -19,7 +19,7 @@
       </label>
     </div>
     @if (host.problem(); as problem) { <p class="problem" role="alert" data-testid="round-problem">{{ problem }}</p> }
-    @if (host.speaker()) { <app-round-speaker [names]="names()" /> }
+    @if (host.speaker()) { <app-round-speaker [names]="names()" [portraits]="portraits()" /> }
   } @else {
     <app-round-notice [read]="host.read()" [project]="project()" [members]="members()" [names]="names()" (retry)="host.retry()" />
   }

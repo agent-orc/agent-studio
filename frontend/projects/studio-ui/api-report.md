@@ -607,6 +607,8 @@ export declare class MenuComponent implements OnDestroy {
         y: number;
     } | null>;
     readonly placement: import("@angular/core").InputSignal<MenuPlacement>;
+    /** `start` keeps the panel under the first letter of a trigger that stands inside a text. */
+    readonly alignment: import("@angular/core").InputSignal<"start" | "auto">;
     readonly testIdPrefix: import("@angular/core").InputSignal<string>;
     readonly minWidth: import("@angular/core").InputSignal<number | null>;
     readonly ariaLabel: import("@angular/core").InputSignal<string | null>;

@@ -17,8 +17,12 @@
 }
 @if (advice(); as advice) {
   <div class="m-advice" data-testid="decide-advice">
-    @if (advice.face; as face) { <app-mobile-face size="chat" [role]="face.role" [name]="face.name" /> }
-    <p><b>{{ advice.member ? advice.member.name + ' recommends' : 'Recommended:' }} “{{ advice.option }}”.</b> {{ advice.reason }}</p>
+    @if (advice.face; as face) {
+      <app-member-button [picture]="true" [id]="face.id" [name]="face.name" [workspaceId]="face.workspaceId" [project]="face.project"><app-mobile-face size="chat" [role]="face.role" [name]="face.name" /></app-member-button>
+    }
+    <p><b>@if (advice.face; as face) {
+      <app-member-button [id]="face.id" [name]="face.name" [workspaceId]="face.workspaceId" [project]="face.project">{{ face.name }}</app-member-button> recommends
+    } @else { Recommended: } “{{ advice.option }}”.</b> {{ advice.reason }}</p>
   </div>
 }
 <app-mobile-sheet label="Waits for it" [(open)]="waitsOpen">
