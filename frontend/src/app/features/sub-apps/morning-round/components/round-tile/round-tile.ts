@@ -1,6 +1,5 @@
-import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, input } from '@angular/core';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
-import { portraitOf } from '../../../../../domain/morning-round/round-roles';
 import { ReportWidgetTileComponent } from '../../../../report-widgets';
 import { MemberPlayerComponent } from '../../../../round-player';
 import type { RoundTile } from '../../models/round-tile';
@@ -23,6 +22,4 @@ export class RoundTileComponent {
   /** How much the member has spoken, from 0 to 1; null while the member does not speak. */
   readonly spoken = input<number | null>(null);
   readonly heard = input(false);
-
-  protected readonly portrait = computed(() => portraitOf(this.tile().role));
 }

@@ -1,12 +1,20 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
-import { readDecideAnswer, sameWalk, type DecideAnswer, type DecideGroup, type DecideItem } from '../models/decide-item';
+import { readDecideAnswer, type DecideAnswer, type DecideGroup, type DecideItem } from '../models/decide-item';
+import { SHOWN_FIRST, decideOrder, orderedItems, walkFrom } from '../models/decide-order';
 import { connectionLost } from '../../../services/server-connection.service';
 import { DECIDE_LIST_HOST } from './decide-list-host';
 
 /** A list older than this is read again when the person returns to the page. */
 const STALE_MS = 60_000;
+
+/** The most important questions, one after the other. */
+interface DecideRound {
+  readonly ids: readonly string[];
+  /** The question the person looked at last. */
+  readonly at: string;
+}
 
 /**
  * What waits for the person: the list of `GET /api/operator/attention/brief`,
@@ -38,11 +46,22 @@ export class DecideListService {
   readonly pageState = computed(() => ({
     at: this.readAt(), fromCopy: this.fromCopy(), failed: this.failure() !== null,
   }));
-  readonly group = signal<DecideGroup>('questions');
   /** A push message or a link led to a question that no longer waits; the list says so once (AGT-5447). */
   readonly openedAnswered = signal(false);
   /** The items of the walk that is open, in their order at its start. */
   readonly walk = signal<readonly string[]>([]);
+  private readonly started = signal<DecideRound | null>(null);
+  /** A round that was stopped and still has questions, with the one it goes on with. */
+  readonly round = computed(() => {
+    const round = this.started();
+    if (!round) return null;
+    const waiting = new Set(this.items().map(item => item.occurrenceId));
+    const left = round.ids.filter(id => waiting.has(id));
+    const next = round.ids.slice(round.ids.indexOf(round.at)).find(id => waiting.has(id)) ?? left[0];
+    return next ? { size: round.ids.length, left: left.length, next } : null;
+  });
+  /** The walk that is open is the round, so the page shows how far it is. */
+  readonly inRound = computed(() => this.started()?.ids === this.walk());
 
   constructor() {
     const onVisible = () => {
@@ -84,9 +103,30 @@ export class DecideListService {
       && !answer.items.some(other => other.occurrenceId === item.occurrenceId && other.waitingSince === item.waitingSince);
   }
 
-  /** Walk through the items the list shows together with this one now. */
+  /** Walk through the items in the order of the list, from this one on. */
   startWalk(from: DecideItem): void {
-    this.walk.set(this.items().filter(item => sameWalk(item, from)).map(item => item.occurrenceId));
+    this.walk.set(walkFrom(decideOrder(this.items(), Date.now()), from).map(item => item.occurrenceId));
+  }
+
+  /** Start the round over the most important questions, or go on with a stopped one. Answers the question to open. */
+  startRound(): string | null {
+    const next = this.round()?.next;
+    if (!next) {
+      const ids = orderedItems(decideOrder(this.items(), Date.now())).slice(0, SHOWN_FIRST).map(item => item.occurrenceId);
+      this.started.set(ids.length > 0 ? { ids, at: ids[0] } : null);
+    }
+    this.walk.set(this.started()?.ids ?? []);
+    return next ?? this.started()?.at ?? null;
+  }
+
+  /** The person looks at this question of the round. */
+  passRound(occurrenceId: string): void {
+    if (this.inRound()) this.started.update(round => round && { ...round, at: occurrenceId });
+  }
+
+  /** The round is over, also with questions left for later. */
+  endRound(): void {
+    if (this.inRound()) this.started.set(null);
   }
 
   /** Walk through the questions of one document only (AGT-5555). */

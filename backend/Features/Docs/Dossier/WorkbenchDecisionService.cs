@@ -187,22 +187,36 @@ public sealed class WorkbenchDecisionService
                 is not { Status: "decided", SelectedOption: { } selected } || !response.SelectedOptionIds.SequenceEqual([selected]);
         }).Select(response => response.DecisionId).ToArray();
 
-    private static bool SameAnswer(WorkbenchDecisionResponse left, WorkbenchDecisionResponse right) =>
-        SameOptions(left, right) && (left.Comment ?? "").Trim() == (right.Comment ?? "").Trim();
+    private static bool SameAnswer(WorkbenchDecisionResponse saved, WorkbenchDecisionResponse sent) =>
+        SameOptions(saved, sent)
+        && (saved.Comment ?? "").Trim() == (sent.Comment ?? "").Trim()
+        // A client without own answers sends the saved text back as a plain comment.
+        && (saved.OwnAnswer || !sent.OwnAnswer);
+
+    /// <summary>A saved own answer that comes back unchanged stays one, also from a client that does not know the mark.</summary>
+    private static List<WorkbenchDecisionResponse> KeepOwnAnswers(
+        IReadOnlyList<WorkbenchDecisionResponse> saved, IReadOnlyList<WorkbenchDecisionResponse> sent) =>
+        sent.Select(response => !response.OwnAnswer && saved.Any(old => old.OwnAnswer
+            && old.DecisionId == response.DecisionId && SameAnswer(old, response))
+            ? response with { OwnAnswer = true } : response).ToList();
 
     /// <summary>
-    /// When the options of an answer were chosen. The request carries every answer of the document, so an
+    /// When an answer was given. The request carries every answer of the document, so an
     /// unchanged one keeps its time, also one that only the register has confirmed. The caller's value is never read.
     /// </summary>
     private static string? AnsweredAt(WorkbenchListItem item, WorkbenchDecisionResponse response, string at)
     {
-        if (response.SelectedOptionIds.Count == 0) return null;
-        if (item.RecordedResponses.FirstOrDefault(saved => saved.DecisionId == response.DecisionId) is { SelectedOptionIds.Count: > 0 } saved)
-            return SameOptions(saved, response) ? saved.AnsweredAt : at;
+        if (!response.IsAnswered) return null;
+        if (item.RecordedResponses.FirstOrDefault(saved => saved.DecisionId == response.DecisionId) is { IsAnswered: true } saved)
+            return SameChoice(saved, response) ? saved.AnsweredAt : at;
         return DocumentDecisionEntries.Find(item.DecisionEntries, response.DecisionId)
             is { Status: "decided", SelectedOption: { } selected } entry && response.SelectedOptionIds.SequenceEqual([selected])
             ? entry.ConfirmedAt : at;
     }
+
+    /// <summary>The text of an own answer is the answer itself; the text beside an option is only a comment.</summary>
+    private static bool SameChoice(WorkbenchDecisionResponse saved, WorkbenchDecisionResponse sent) =>
+        saved.OwnAnswer || sent.OwnAnswer ? saved.OwnAnswer == sent.OwnAnswer && SameAnswer(saved, sent) : SameOptions(saved, sent);
 
     private static bool SameOptions(WorkbenchDecisionResponse left, WorkbenchDecisionResponse right) =>
         left.SelectedOptionIds.ToHashSet(StringComparer.Ordinal).SetEquals(right.SelectedOptionIds);
@@ -222,7 +236,7 @@ public sealed class WorkbenchDecisionService
         // paragraph, so the repeat is compared the same way.
         var sent = responses.Select(response => saved.FirstOrDefault(item => item.DecisionId == response.DecisionId) is { } stored
             && Words(stored.Comment).SequenceEqual(Words(response.Comment)) ? response with { Comment = stored.Comment } : response).ToArray();
-        var repeated = WorkbenchDecisionContracts.KeepComments(saved, sent, "", "", keepOmitted: true).Responses;
+        var repeated = WorkbenchDecisionContracts.KeepComments(saved, KeepOwnAnswers(saved, sent), "", "", keepOmitted: true).Responses;
         if (saved.Count != repeated.Count || repeated.Any(response =>
                 saved.FirstOrDefault(item => item.DecisionId == response.DecisionId) is not { } stored
                 || !SameAnswer(stored, response)))
@@ -724,7 +738,7 @@ public sealed class WorkbenchDecisionService
 
         var at = _time.GetUtcNow().UtcDateTime;
         var (written, commentError) = WorkbenchDecisionContracts.KeepComments(snapshot.Item.RecordedResponses,
-            responses, actor.Trim(), UtcText(at), keepOmitted: outcome == "record-only");
+            KeepOwnAnswers(snapshot.Item.RecordedResponses, responses), actor.Trim(), UtcText(at), keepOmitted: outcome == "record-only");
         // The added paragraph may pass the length limit only together with the earlier text.
         commentError ??= WorkbenchDecisionContracts.ValidateResponses(written, allowPartial: true);
         if (commentError != null)

@@ -212,7 +212,7 @@ public sealed class DecisionCardStartService(
         {
             string[] refs = [.. records.FindId(run.Saved.RecordSource) is { } record ? new[] { record } : [],
                 .. cards.Where(card => card.Status == DecisionCardStartStatuses.Started).Select(card => card.Key)];
-            var decision = $"{answer.Question} ({answer.Id}): {answer.Chosen ?? "answer withdrawn"}.";
+            var decision = $"{answer.Question} ({answer.Id}): {(answer.Response.OwnAnswer ? answer.Comment!.Trim() : answer.Chosen ?? "answer withdrawn")}.";
             foreach (var goal in run.Saved.Document.Goals)
                 journal.AppendDecision(run.ProjectName, goal, run.Saved.Actor, run.Saved.AtUtc, decision, Outcome(answer, cards), refs);
             return true;
@@ -253,7 +253,8 @@ public sealed class DecisionCardStartService(
             entry?.Options.GetValueOrDefault(option) is { } label ? $"{option}, {label}" : option).ToArray();
         return new(entry?.Id ?? response.DecisionId, entry?.Title ?? response.DecisionId,
             entry?.Question ?? entry?.Title ?? response.DecisionId,
-            labels.Length == 0 ? null : string.Join("; ", labels), response.Comment, response, entry);
+            response.OwnAnswer ? "none, the Owner answered in their own words"
+                : labels.Length == 0 ? null : string.Join("; ", labels), response.Comment, response, entry);
     }
 
     private static IReadOnlyList<string> Keys(Answer answer) =>

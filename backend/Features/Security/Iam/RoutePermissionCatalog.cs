@@ -592,8 +592,8 @@ public static class RoutePermissionCatalog
             "exclusive",
             // AGT-5565: the quick mark; the handler also requires the deploy right for the target.
             "quick",
-            // AGT-5422: the loss a card should reduce and its target.
-            "improvement");
+            // AGT-5422: the loss a card should reduce and its target. AGT-5598: the lesson of its check.
+            "improvement", "improvement/lesson");
         Under("POST", IamPermissions.ProjectRunsOperate, "/api/tasks/{}",
             "review-observations", "review-observations/{}/later-evidence", "review-observations/{}/finding-outcomes");
         Under("W", IamPermissions.ProjectCardsWrite, "/api/projects/{}", "auto-tag/backfill", "auto-tag/backfill-jobs", "tag-maintenance/**");

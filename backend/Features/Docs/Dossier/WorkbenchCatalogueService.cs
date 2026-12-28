@@ -1119,7 +1119,7 @@ public sealed class WorkbenchCatalogueService
             new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? [];
         // A receipt written before AGT-5557 has one time for all of its answers.
         if (recorded.TrueForAll(response => response.AnsweredAt is null))
-            recorded = recorded.ConvertAll(response => response.SelectedOptionIds.Count == 0 ? response
+            recorded = recorded.ConvertAll(response => !response.IsAnswered ? response
                 : response with { AnsweredAt = OptionalString(decision, "confirmedAt") });
         // A receipt written before AGT-5555 names one person and time for all of its comments.
         return recorded.ConvertAll(response =>

@@ -4,6 +4,7 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json.Nodes;
 using AgentStudio.DecisionRecords;
+using AgentStudio.Goals;
 using AgentStudio.Operator;
 using AgentStudio.Registry;
 using AgentStudio.Security;
@@ -28,11 +29,12 @@ public sealed partial class DecisionDeskReadTests
             $"## Result\n\n**The restore** works (commit `{sha}`). It takes 4 minutes. Third sentence.");
         WriteBriefCard("ALPHA-32", TaskStates.Escalated, At.AddHours(-3), "The host is gone.");
         WriteCard("ALPHA-33", TaskStates.Ready, TaskModes.Coding);
+        WriteCard("ALPHA-35", TaskStates.Completed, TaskModes.Coding);
         WriteCard("ALPHA-34", TaskStates.Preparation, TaskModes.Coding, decision: new DecisionContent
         {
             Question = "Which **restore path** should run?",
             Options = [new() { Id = "cold", Label = "**Cold** host", Consequences = $"Uses `{sha}` on the *spare* host." }, new() { Id = "warm", Label = "Warm host" }],
-            RecommendedOptionId = "cold", Dependants = ["ALPHA-33"], DueDate = new DateTime(2026, 12, 30, 0, 0, 0, DateTimeKind.Utc),
+            RecommendedOptionId = "cold", Dependants = ["ALPHA-33", "ALPHA-35"], DueDate = new DateTime(2026, 12, 30, 0, 0, 0, DateTimeKind.Utc),
         });
         using var factory = Build();
         WriteDossier(factory);
@@ -66,7 +68,9 @@ public sealed partial class DecisionDeskReadTests
         Assert.Equal("Cold host", Value(decision, "recommended"));
         Assert.Equal((2, 1), (Count(decision, "choices"), Count(decision, "heldCards")));
         Assert.Equal("2026-12-30T00:00:00Z", Value(decision, "dueAt"));
-        Assert.Null(accept["dueAt"]);
+        Assert.Equal("The question asks for an answer by then.", Value(decision, "dueReason"));
+        // Nothing else has a date, however long it waits (AGT-5592).
+        Assert.All(items.Where(item => item != decision), item => Assert.Null(item!["dueAt"] ?? item["dueReason"]));
 
         var dossier = Assert.Single(items, item => Value(item!, "subjectKind") == "dossier")!;
         Assert.Equal("Which restore path?", Value(dossier, "title"));
@@ -82,7 +86,12 @@ public sealed partial class DecisionDeskReadTests
             var detail = await Body(read);
             Assert.Equal(Value(item!, "occurrenceId"), Value(detail, "occurrenceId"));
             if (Value(item!, "subjectKind") == "card") Assert.Equal(Value(item!, "shortText"), Value(detail, "shortText"));
-            if ((string?)item!["cardKey"] != "ALPHA-34") continue;
+            var answerable = (string?)item!["cardKey"] == "ALPHA-34" || Value(item, "subjectKind") == "dossier";
+            Assert.Equal(answerable, detail["acceptsOwnAnswer"]?.GetValue<bool>() == true);
+            if ((string?)item["cardKey"] != "ALPHA-34") continue;
+            // A finished card is named, but it does not count as waiting.
+            Assert.Equal([("ALPHA-33", false), ("ALPHA-35", true)], detail["whatWaits"]!["value"]!.AsArray()
+                .Select(wait => (Value(wait!, "title"), wait!["finished"]?.GetValue<bool>() == true)));
             Assert.Equal("Which restore path should run?", Value(detail, "question"));
             Assert.Equal("Cold host", Value(detail["options"]![0]!, "label"));
             Assert.Equal("Uses the commit on the spare host.", Value(detail["options"]![0]!, "consequences"));
@@ -101,6 +110,77 @@ public sealed partial class DecisionDeskReadTests
                 (await Body(await http.GetAsync(route)))["items"]!.AsArray(), item => (string?)item!["cardKey"] == "ALPHA-31")!, field));
 
         JsonNode Item(string key) => Assert.Single(items, item => (string?)item!["cardKey"] == key)!;
+    }
+
+    [Fact]
+    public async Task Brief_list_dates_a_question_by_the_goal_milestone_that_waits_for_its_card()
+    {
+        var blocked = WriteCard("ALPHA-61", TaskStates.Preparation, TaskModes.Coding);
+        TaskJsonFile.UpdateFieldOrThrow(blocked, "goal", new { key = "ALPHA-G1", milestone = "M2" });
+        DecisionContent Question(string blocks, DateTime? due = null) => new()
+        {
+            Question = "Which restore path should run?", Dependants = [blocks], DueDate = due,
+            Options = [new() { Id = "cold", Label = "Cold host" }, new() { Id = "warm", Label = "Warm host" }],
+        };
+        WriteCard("ALPHA-62", TaskStates.Preparation, TaskModes.Coding, decision: Question("ALPHA-61"));
+        WriteCard("ALPHA-63", TaskStates.Preparation, TaskModes.Coding,
+            decision: Question("ALPHA-61", new DateTime(2026, 11, 29, 0, 0, 0, DateTimeKind.Utc)));
+        WriteCard("ALPHA-64", TaskStates.Preparation, TaskModes.Coding, decision: Question("ALPHA-65"));
+        TaskJsonFile.UpdateFieldOrThrow(WriteCard("ALPHA-65", TaskStates.Preparation, TaskModes.Coding), "goal", new { key = "ALPHA-G1" });
+        var folder = Path.Combine(Repository, GoalService.Folder);
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "ALPHA-G1.json"), """
+            {"schemaVersion":1,"key":"ALPHA-G1","type":"outcome","title":"Restore","state":"active","owner":"product-manager","milestones":[
+              {"id":"M1","title":"Done already","due":"2026-11-20","state":"reached","reachedAt":"2026-11-19T10:00:00Z","criteria":[],"moves":[]},
+              {"id":"M2","title":"First restore","due":"2026-12-04","state":"planned","criteria":[],"moves":[]}]}
+            """);
+        using var factory = Build();
+        WriteDossier(factory);
+        using var http = LocalClient(factory);
+
+        var items = (await Body(await http.GetAsync(BriefRoute)))["items"]!.AsArray();
+
+        (string?, string?) Due(string key)
+        {
+            var item = Assert.Single(items, item => (string?)item!["cardKey"] == key)!;
+            return ((string?)item["dueAt"], (string?)item["dueReason"]);
+        }
+        Assert.Equal(("2026-12-04T00:00:00Z", "The milestone \"First restore\" needs the answer."), Due("ALPHA-62"));
+        // The earlier date counts.
+        Assert.Equal(("2026-11-29T00:00:00Z", "The question asks for an answer by then."), Due("ALPHA-63"));
+        // A card that names the goal without a milestone gives no date.
+        Assert.Equal((null, null), Due("ALPHA-64"));
+    }
+
+    [Fact]
+    public async Task An_own_answer_on_a_card_is_read_back_from_the_settled_question()
+    {
+        var question = new DecisionContent
+        {
+            Question = "Which restore path should run?",
+            Options = [new() { Id = "cold", Label = "Cold host" }, new() { Id = "warm", Label = "Warm host" }],
+        };
+        var folder = WriteCard("ALPHA-71", TaskStates.Preparation, TaskModes.Coding, decision: question);
+        string occurrence;
+        using (var factory = Build())
+        using (var http = LocalClient(factory))
+        {
+            occurrence = await Occurrence(http, "ALPHA-71");
+            var open = await Body(await Read(http, occurrence, "ALPHA-71"));
+            Assert.True(open["acceptsOwnAnswer"]!.GetValue<bool>());
+        }
+
+        Directory.Delete(folder, recursive: true);
+        WriteCard("ALPHA-71", TaskStates.Completed, TaskModes.Coding,
+            decision: DecisionCardPolicy.Decide(question, null, "Restore on both hosts.", "operator", At));
+        using var settled = Build();
+        using var client = LocalClient(settled);
+        var detail = await Body(await Read(client, occurrence, "ALPHA-71"));
+        var choice = detail["recordedChoice"]!["value"]!;
+        Assert.True(choice["ownAnswer"]!.GetValue<bool>());
+        Assert.Empty(choice["optionIds"]!.AsArray());
+        Assert.Equal("Restore on both hosts.", Value(choice["reason"]!, "value"));
+        Assert.Null(detail["acceptsOwnAnswer"]);
     }
 
     [Fact]

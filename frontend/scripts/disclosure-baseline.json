@@ -9,6 +9,7 @@
     "(covered by the rule, not yet migrated). A template in neither list fails the check."
   ],
   "enforced": [
+    "src/app/components/more-options/more-options.component.html",
     "src/app/features/dossier-reader/components/dossier-decision-progress/dossier-decision-progress.html",
     "src/app/features/dossier-reader/components/dossier-decision-rail/dossier-decision-rail.html",
     "src/app/features/sub-apps/morning-round/components/round-ask-item/round-ask-item.html",
@@ -89,6 +90,10 @@
     "src/app/features/shell/components/status-bar/status-bar.html": {
       "kind": "popup-trigger",
       "reason": "The stale usage note opens a details popover above the footer."
+    },
+    "src/app/features/shell/components/onboard-repository-input/onboard-repository-input.component.html": {
+      "kind": "popup-trigger",
+      "reason": "Repository field of the project dialog: a combobox whose aria-expanded announces the listbox of matching repositories while the field has the focus."
     },
     "src/app/features/structure/live/live-structure-jump/live-structure-jump.component.html": {
       "kind": "popup-trigger",

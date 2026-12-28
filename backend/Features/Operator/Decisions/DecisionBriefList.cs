@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using AgentStudio.DecisionRecords;
 using AgentStudio.Docs;
+using AgentStudio.Goals;
 using AgentStudio.Registry;
 using AgentStudio.Security;
 using AgentStudio.Shared;
@@ -29,7 +30,7 @@ internal sealed record DecisionBriefItem(string OccurrenceId, string SubjectKind
     public string? ProjectName { get; init; }
     public string? CardKey { get; init; }
     public string? DecisionId { get; init; }
-    /// <summary>Other cards that wait for this answer.</summary>
+    /// <summary>Other cards that wait for this answer; a finished card does not wait.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public int HeldCards { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
@@ -38,6 +39,8 @@ internal sealed record DecisionBriefItem(string OccurrenceId, string SubjectKind
     public string? Recommended { get; init; }
     /// <summary>When the answer is due, for a question that has a date.</summary>
     public DateTime? DueAt { get; init; }
+    /// <summary>AGT-5592: what the date means, one short sentence; present exactly when <see cref="DueAt"/> is.</summary>
+    public string? DueReason { get; init; }
     /// <summary>AGT-5490: why a finished card waits for the Owner; null outside that group.</summary>
     public DecisionBriefOwnerReason? OwnerReason { get; init; }
 }
@@ -72,7 +75,7 @@ internal sealed record WaitingDecisions(IReadOnlyList<DecisionBriefItem> Items, 
 /// </summary>
 internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, DecisionDeskReadModel desk,
     StudioDecisionStore records, ProjectRegistry projects, TaskScannerService scanner, AccessSecurityStore security,
-    DecisionDeskPersonSteps personSteps, DecisionProgressService progress, TimeProvider clock)
+    DecisionDeskPersonSteps personSteps, GoalService goals, DecisionProgressService progress, TimeProvider clock)
 {
     private static readonly TimeSpan RecentAnswers = TimeSpan.FromDays(7);
 
@@ -125,7 +128,8 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
 
     private WaitingDecisions Join(AccessViewer viewer, IReadOnlyList<OperatorAttentionItem> open, CancellationToken ct)
     {
-        var items = open.Where(item => item.IsDecision).Select(Item).ToList();
+        var known = new Dictionary<string, IReadOnlyList<GoalView>>(StringComparer.Ordinal);
+        var items = open.Where(item => item.IsDecision).Select(item => Item(item, known)).ToList();
         var unread = 0;
         var unreadProjects = new List<string>();
         if (!personSteps.UsesStandalone)
@@ -136,13 +140,13 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
                 var questions = desk.OpenDossierQuestions(viewer, project, missing, ct, published: true);
                 if (questions is null) unreadProjects.Add(project.Id);
                 unread += questions is null ? 1 : missing.Count;
-                items.AddRange((questions ?? []).Select(question => Dossier(project, question.Workbench, question.Detail)));
+                items.AddRange((questions ?? []).Select(question => Dossier(project, question.Workbench, question.Detail, known)));
             }
             var owner = StudioDecisionContext.Owner(viewer, security) is not null;
             items.AddRange(StudioDecisionEndpoints.TeamEntries(viewer, records, projects, owner)
                 .Where(entry => owner && entry.Pinned && (entry.Approval is not null || entry.AddresseeKind == "owner"))
                 .Select(entry => records.Read(entry.Id)).OfType<StudioDecisionRecord>()
-                .Where(record => record.Status == StudioDecisionStatuses.Open).Select(Record));
+                .Where(record => record.Status == StudioDecisionStatuses.Open).Select(record => Record(record, known)));
         }
         return new(items.OrderBy(item => item.WaitingSince).ThenBy(item => item.OccurrenceId, StringComparer.Ordinal).ToArray(),
             unread, unreadProjects);
@@ -167,6 +171,7 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
                 items.Select(item => item with
                 {
                     Title = DecisionShortText.Cut(item.Title, title),
+                    DueReason = item.DueReason is null ? null : DecisionShortText.Cut(item.DueReason, title),
                     ShortText = DecisionShortText.Cut(item.ShortText, text),
                     Recommended = item.Recommended is null ? null : DecisionShortText.Cut(item.Recommended, title),
                     OwnerReason = item.OwnerReason is { } reason
@@ -180,7 +185,20 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
         return answer;
     }
 
-    private DecisionBriefItem Item(OperatorAttentionItem item)
+    /// <summary>The date of a milestone that waits for one of these cards. It reads published goals only, so it starts no Git.</summary>
+    private DecisionDue? Milestone(ProjectRecord? project, IEnumerable<string?> keys, Dictionary<string, IReadOnlyList<GoalView>> known)
+    {
+        if (project is null) return null;
+        var cards = keys.OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select(key => scanner.FindJob(key, project.StorageLocation)).OfType<TaskInfo>()
+            .Where(card => card.Goal?.Milestone is not null).ToArray();
+        if (cards.Length == 0) return null;
+        if (!known.TryGetValue(project.Id, out var views))
+            known[project.Id] = views = goals.ListPublished(project.Id)?.Items ?? [];
+        return DecisionDue.Milestone(cards, views);
+    }
+
+    private DecisionBriefItem Item(OperatorAttentionItem item, Dictionary<string, IReadOnlyList<GoalView>> known)
     {
         var project = item.Project is null ? null
             : projects.FindByIdOrDisplayName(item.Project) ?? projects.FindByShortCode(item.Project);
@@ -198,6 +216,9 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
             ?? native?.Options.FirstOrDefault(option => string.Equals(option.Id, native.RecommendedOptionId,
                 StringComparison.OrdinalIgnoreCase))?.Label
             ?? parked?.Options.FirstOrDefault(option => option.Recommended)?.Label;
+        var blocked = native is null ? item.Cards : [.. native.Dependants ?? [], .. native.AppliesTo ?? []];
+        var due = DecisionDue.Earliest(item.Due, DecisionDue.Requested(native?.DueDate),
+            Milestone(project, [item.CardKey, .. blocked], known));
         return new(item.Id, card is null ? "attention" : "card", card is null ? item.Id : item.CardKey!, group,
             Title(FirstText(native?.Question, parked?.Question, card?.Title, item.Title, item.Reason)),
             native is null ? item.PlainReason : PlainReason.OfCard(card!), item.ObservedAt)
@@ -206,41 +227,51 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
             Project = project?.Id ?? item.Project,
             ProjectName = project?.DisplayName ?? item.Project,
             CardKey = item.CardKey,
-            HeldCards = card is null ? 0 : (native is null ? item.Cards : (native.Dependants ?? []).Concat(native.AppliesTo ?? []))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .Count(key => !string.Equals(key, item.CardKey, StringComparison.OrdinalIgnoreCase)),
+            HeldCards = card is null ? 0 : blocked.Distinct(StringComparer.OrdinalIgnoreCase)
+                .Count(key => !string.Equals(key, item.CardKey, StringComparison.OrdinalIgnoreCase)
+                    && (project is null || scanner.FindJob(key, project.StorageLocation) is not { } waiting
+                        || !DecisionDeskReadModel.IsFinished(waiting))),
             Choices = item.OwnerOptions?.Count ?? native?.Options.Count ?? parked?.Options.Count
                 ?? (group == DecisionBriefGroups.Accept || item.RequiresPersonalApproval ? 2 : 0),
             Recommended = Label(advised),
-            // The desk reads the date of a card as UTC too.
-            DueAt = native?.DueDate is { } due ? DateTime.SpecifyKind(due, DateTimeKind.Utc) : null,
+            DueAt = due?.AtUtc,
+            DueReason = due?.Reason,
         };
     }
 
-    private static DecisionBriefItem Dossier(ProjectRecord project, WorkbenchListItem workbench, DecisionDeskDetail detail)
-        => new(detail.OccurrenceId, detail.SubjectKind, detail.SubjectKey, DecisionBriefGroups.Questions,
+    private DecisionBriefItem Dossier(ProjectRecord project, WorkbenchListItem workbench, DecisionDeskDetail detail,
+        Dictionary<string, IReadOnlyList<GoalView>> known)
+    {
+        var due = DecisionDue.Earliest(DecisionDue.Requested(detail.DueAt?.UtcDateTime),
+            Milestone(project, (detail.WhatWaits.Value ?? []).Select(wait => wait.Key), known));
+        return new(detail.OccurrenceId, detail.SubjectKind, detail.SubjectKey, DecisionBriefGroups.Questions,
             Title(FirstText(detail.Question, detail.Title)), DecisionShortText.Of(workbench.Summary, workbench.Title), workbench.UpdatedAtUtc)
         {
             Project = project.Id,
             ProjectName = project.DisplayName,
             CardKey = workbench.Key,
             DecisionId = detail.DecisionId,
-            HeldCards = detail.WhatWaits.Value?.Count ?? 0,
+            HeldCards = detail.WhatWaits.Value?.Count(wait => !wait.Finished) ?? 0,
             Choices = detail.Options.Count,
             Recommended = Label(detail.Options.FirstOrDefault(option => option.Id == detail.Recommendation.Value?.OptionId)?.Label),
-            DueAt = detail.DueAt?.UtcDateTime,
+            DueAt = due?.AtUtc,
+            DueReason = due?.Reason,
         };
+    }
 
-    private DecisionBriefItem Record(StudioDecisionRecord record)
+    private DecisionBriefItem Record(StudioDecisionRecord record, Dictionary<string, IReadOnlyList<GoalView>> known)
     {
         var first = record.Timeline[0];
         var project = record.Project is null ? null : projects.FindById(record.Project);
+        var due = Milestone(project, record.Places.CardKeys, known);
         return new("record|" + record.Id, "record", record.Id, DecisionBriefGroups.Questions,
             Title(record.Question), DecisionShortText.Of(first.Reasons, record.Question), first.AtUtc)
         {
             Project = project?.Id,
             ProjectName = project?.DisplayName,
             Choices = record.Options.Count,
+            DueAt = due?.AtUtc,
+            DueReason = due?.Reason,
         };
     }
 

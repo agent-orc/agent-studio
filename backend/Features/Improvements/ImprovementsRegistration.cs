@@ -16,6 +16,7 @@ internal static class ImprovementsRegistration
         registrations.AddSingleton<ImprovementLossService>();
         registrations.AddSingleton<ImprovementLiveTimes>();
         registrations.AddSingleton<ImprovementEffectService>();
+        registrations.AddSingleton<ImprovementLessonService>();
         registrations.AddSingleton<ImprovementMissedFaultService>();
         if (!publicDemoExecutionProfile && !underTestHost)
             registrationOrder.Add(285, () => registrations.AddHostedService<ImprovementLossRecorder>());

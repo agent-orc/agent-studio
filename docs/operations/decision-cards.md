@@ -78,6 +78,9 @@ every answer whose option or comment changed:
   that still waits there goes back to `1-preparation`. It stays when the new
   option or another answer of the document names it, or when it was moved to
   `2-ready` again later. A running or finished card is never stopped.
+- An answer in the Owner's own words (`ownAnswer: true` with the text in
+  `comment` and no `selectedOptionIds`) chooses no option, so it starts no
+  card. Cards that an earlier option started go back by the rule above.
 - The person needs `project.cards.write` in the project. Without it the answer
   is saved, no card moves and no brief changes.
 - A repeat with the same `operationId` and the same answers changes nothing.
@@ -132,7 +135,7 @@ computed when the document is read and never stored:
 | `live` | Every card runs in every production environment of the project now, by the same projection as the card badges. A rollback takes the step back. |
 | `checked` | Every card is in `6-completed`, or was archived from there. A project without a production environment ends here. |
 | `in-work` | At least one card has started a run. |
-| `decided` | No card has started, or the option names no card. |
+| `decided` | No card has started, or the answer names no card, as an answer in own words does. |
 
 - `live` of a card is `null` without a production environment, for a card that
   has not started, and while the delivery records cannot be read.

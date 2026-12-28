@@ -6,8 +6,12 @@ using static AgentStudio.Tasks.TaskEndpointHelpers;
 
 namespace AgentStudio.Docs;
 
-/// <summary>A confirmed answer of a document. <see cref="Entry"/> is null for a question that stands only in the page.</summary>
-internal sealed record ConfirmedAnswer(string Id, IReadOnlyList<string> OptionIds, DocumentDecisionEntry? Entry, DateTime? AnsweredAtUtc);
+/// <summary>
+/// A confirmed answer of a document. <see cref="Entry"/> is null for a question that stands only in the page.
+/// <see cref="OwnText"/> is the answer in the person's own words, which chooses no option and so starts no card.
+/// </summary>
+internal sealed record ConfirmedAnswer(string Id, IReadOnlyList<string> OptionIds, DocumentDecisionEntry? Entry, DateTime? AnsweredAtUtc,
+    string? OwnText = null);
 
 /// <summary>One answer of the last days with its step, for the phone.</summary>
 internal sealed record RecentDecisionAnswer(WorkbenchListItem Document, string DecisionId, string Title, string Answer,
@@ -67,7 +71,7 @@ public sealed class DecisionProgressService(ProjectDocsService docs, TaskScanner
                 return new RecentDecisionAnswer(document, answer.Id,
                     answer.Entry?.Question ?? answer.Entry?.Title
                         ?? point?.Element.QuerySelector("h1,h2,h3,h4,h5,h6,legend")?.TextContent ?? document.Title,
-                    string.Join(", ", answer.OptionIds.Select(Option)), answer.AnsweredAtUtc!.Value,
+                    answer.OwnText ?? string.Join(", ", answer.OptionIds.Select(Option)), answer.AnsweredAtUtc!.Value,
                     DecisionProgressPolicy.Of(Cards(answer, project.StorageLocation, live)).Step);
             }));
         }
@@ -77,17 +81,18 @@ public sealed class DecisionProgressService(ProjectDocsService docs, TaskScanner
 
     /// <summary>
     /// Every confirmed answer of the document: the recorded responses, then the entries that the register
-    /// decided. A comment without a choice and a superseded entry are no answer.
+    /// decided. A comment beside no answer and a superseded entry are no answer.
     /// </summary>
     internal static IReadOnlyList<ConfirmedAnswer> Answers(WorkbenchListItem document)
     {
         var settled = document.Status is "decided" or "documented" or "archived"
             || document.Decision is { State: "succeeded" } decision && decision.Outcome != "record-only";
         var responses = (settled ? document.Decision?.Responses : null) ?? document.RecordedResponses;
-        var answers = responses.Where(response => response.SelectedOptionIds.Count > 0)
+        var answers = responses.Where(response => response.IsAnswered)
             .Select(response => new ConfirmedAnswer(response.DecisionId, response.SelectedOptionIds,
                 DocumentDecisionEntries.Find(document.DecisionEntries, response.DecisionId),
-                Time(response.AnsweredAt ?? (settled ? document.Decision?.ConfirmedAt : null))))
+                Time(response.AnsweredAt ?? (settled ? document.Decision?.ConfirmedAt : null)),
+                response.OwnAnswer ? response.Comment : null))
             .Where(answer => answer.Entry?.Status != "superseded")
             .DistinctBy(answer => answer.Entry?.Id ?? answer.Id, StringComparer.OrdinalIgnoreCase).ToList();
         answers.AddRange((document.DecisionEntries ?? [])

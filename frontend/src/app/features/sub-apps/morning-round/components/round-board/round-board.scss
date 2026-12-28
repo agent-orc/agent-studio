@@ -63,6 +63,9 @@
   font-variant-numeric: tabular-nums;
 }
 
+// The reason why nobody was asked is long: it wraps, so that the player beside it keeps its room.
+.head__note { max-width: 36ch; }
+
 // The menu of "Run again" lies over the tiles.
 .head__actions {
   position: relative;
@@ -140,6 +143,7 @@
 @media (width < 600px) {
   .head__text,
   .head__actions { grid-column: 1 / -1; }
+  .head__note { max-width: none; }
   .player ::ng-deep :is(.controls, app-round-notice) { order: 0; }
   .head__actions { justify-content: space-between; }
 }

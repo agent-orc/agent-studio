@@ -242,19 +242,10 @@ public sealed class DecisionProgressTests : IDisposable
     {
         WriteDocument("""{ "A": ["PRJ-1"] }""", "A", confirmedAt: "2026-07-01T10:00:00Z");
         using var factory = Factory();
-        var decisions = factory.Services.GetRequiredService<WorkbenchDecisionService>();
         // The receipt from before AGT-5557 has one time for the whole answer set.
         Assert.Equal("2026-07-01T10:00:00Z", Item(factory).RecordedResponses.Single().AnsweredAt);
 
-        void Save(string operation, params WorkbenchDecisionResponse[] responses)
-        {
-            var saved = decisions.Confirm("Project", "routing", new ConfirmWorkbenchDecisionRequest
-            {
-                OperationId = operation, Outcome = "record-only", Actor = "Ada Owner", Confirmed = true, Responses = [.. responses],
-                ExpectedFingerprint = factory.Services.GetRequiredService<WorkbenchCatalogueService>().Read("Project", "routing")!.Fingerprint,
-            });
-            Assert.True(saved.Success, saved.Error);
-        }
+        void Save(string operation, params WorkbenchDecisionResponse[] responses) => Confirm(factory, operation, responses);
         WorkbenchDecisionResponse Response(string id, string option, string? comment = null) => new()
         { DecisionId = id, Kind = "single", SelectedOptionIds = [option], Comment = comment, AnsweredAt = "1999-01-01T00:00:00Z" };
 
@@ -268,6 +259,59 @@ public sealed class DecisionProgressTests : IDisposable
         var second = Item(factory).RecordedResponses;
         Assert.NotEqual("2026-07-01T10:00:00Z", second[0].AnsweredAt);
         Assert.Equal(first[1].AnsweredAt, second[1].AnsweredAt);
+    }
+
+    [Fact]
+    public void An_answer_in_own_words_replaces_the_option_and_names_no_card()
+    {
+        Card(1, TaskStates.Completed);
+        WriteDocument("""{ "A": ["PRJ-1"] }""", "A");
+        using var factory = Factory();
+        var document = Item(factory);
+        var own = new WorkbenchDecisionResponse
+        {
+            DecisionId = "D-1", Kind = "single", OwnAnswer = true, Comment = "Only after the backups work.", AnsweredAt = "2026-12-20T10:00:00Z",
+        };
+
+        var answer = Assert.Single(DecisionProgressService.Answers(document with { RecordedResponses = [own] }),
+            candidate => candidate.Entry?.Id == "D-1");
+
+        Assert.Empty(answer.OptionIds);
+        Assert.Equal(("Only after the backups work.", At), (answer.OwnText, answer.AnsweredAtUtc));
+    }
+
+    [Fact]
+    public void A_saved_own_answer_gets_its_own_time_and_an_unchanged_repeat_keeps_it()
+    {
+        Card(1, TaskStates.Completed);
+        WriteDocument("""{ "A": ["PRJ-1"] }""", "A", confirmedAt: "2026-07-01T10:00:00Z");
+        using var factory = Factory();
+        Assert.Equal(DecisionProgressSteps.Checked, Progress(factory)!.Step);
+        var own = new WorkbenchDecisionResponse { DecisionId = "D-1", Kind = "single", OwnAnswer = true, Comment = "Only after the backups work." };
+
+        Confirm(factory, "operation-one", own);
+        var first = Item(factory).RecordedResponses.Single().AnsweredAt;
+        Assert.NotNull(first);
+        Assert.NotEqual("2026-07-01T10:00:00Z", first);
+        var progress = Progress(factory)!;
+        Assert.Equal(DecisionProgressSteps.Decided, progress.Step);
+        Assert.Empty(progress.Cards);
+
+        // A client that does not know the mark sends the text back as a plain comment.
+        Confirm(factory, "operation-two", own with { OwnAnswer = false });
+        var repeated = Item(factory).RecordedResponses.Single();
+        Assert.True(repeated.OwnAnswer);
+        Assert.Equal(first, repeated.AnsweredAt);
+    }
+
+    private static void Confirm(WebApplicationFactory<Program> factory, string operation, params WorkbenchDecisionResponse[] responses)
+    {
+        var saved = factory.Services.GetRequiredService<WorkbenchDecisionService>().Confirm("Project", "routing", new ConfirmWorkbenchDecisionRequest
+        {
+            OperationId = operation, Outcome = "record-only", Actor = "Ada Owner", Confirmed = true, Responses = [.. responses],
+            ExpectedFingerprint = factory.Services.GetRequiredService<WorkbenchCatalogueService>().Read("Project", "routing")!.Fingerprint,
+        });
+        Assert.True(saved.Success, saved.Error);
     }
 
     private DecisionProgress? Progress(WebApplicationFactory<Program> factory, string decision = "D-1") => Entry(factory, decision).Progress;

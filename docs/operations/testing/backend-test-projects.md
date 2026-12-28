@@ -98,7 +98,29 @@ own process at the same time. What keeps them apart:
   get less quiet time when all projects run at once.
 - MachineBound tests stay excluded from routine runs; some of them change the
   checkout and must not run next to each other.
-- A MachineBound test that compares a measured duration also carries
-  `Measurement=true`. Its result depends on the load of the host, so run these
-  on a quiet host: `--filter "Category=MachineBound&Measurement=true"`. Leave
-  them out of a functional run with `Category=MachineBound&Measurement!=true`.
+
+## When MachineBound tests run
+
+| Tests | Filter | When |
+| --- | --- | --- |
+| MachineBound tests that do not measure durations | `Category=MachineBound&Measurement!=true` | Every night, in the nightly run |
+| MachineBound tests that compare a measured duration; they also carry `Measurement=true` | `Category=MachineBound&Measurement=true` | Only by hand, on a quiet host, because the result depends on the load |
+
+Card checks and merge windows run neither group. The nightly run executes the
+suites with the category `nightly` in `.agent-studio/project.yml` one after
+the other, after the routine suites (see
+[which test suites run when](../gates/batch-gate.md#which-test-suites-run-when-agt-5506)):
+`backend-nightly`, `runner-nightly`, `task-server-nightly` and
+`operations-server-nightly`.
+
+- To repeat a suite by hand, build the solution and run its `command` from
+  `.agent-studio/project.yml` in the repository root.
+- Each command ends with `-- RunConfiguration.TestSessionTimeout=2400000`. The
+  test host stops after these 40 minutes, the command fails, and the output
+  says `Test Run Aborted`.
+- The nightly run gives a nightly suite the same memory reservation as a
+  routine suite. An entry in `stages` is not possible, because it would have
+  to name a command that also runs by day.
+- Every .NET test project with MachineBound tests that do not measure
+  durations needs a nightly suite with exactly the filter above.
+  `NightlySuiteGuardTests` fails when it is missing, also for a new project.

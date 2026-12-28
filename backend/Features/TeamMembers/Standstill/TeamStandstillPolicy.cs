@@ -39,7 +39,7 @@ internal static class TeamStandstillPolicy
             var ends = ending.Select(member => member.Permission!.ExpiresAtUtc).Order().ToArray();
             var (first, last) = (clock.Moment(ends[0]), clock.Moment(ends[^1]));
             Add(TeamStandstillKinds.PermissionEnding, ending, ends[0] - TeamStandingPolicy.EndingWithin,
-                $"The permission of {Count(ending)} {(first == last ? "ends " + first : $"ends soon, the first one {first}")}.");
+                $"The permission of {Count(ending)} {(first == last ? "ends " + first : $"ends soon, the first one {first}")}.", ends[0]);
         }
 
         var failing = members.Select(member => (Member: member, Run: FailedRun(member.Sessions)))
@@ -55,9 +55,9 @@ internal static class TeamStandstillPolicy
         }
         return (cases, since.Count == 0 ? now : since.Min());
 
-        void Add(string kind, IReadOnlyList<TeamStandstillMember> affected, DateTime start, string text)
+        void Add(string kind, IReadOnlyList<TeamStandstillMember> affected, DateTime start, string text, DateTime? endsAtUtc = null)
         {
-            cases.Add(new(kind, text, affected.Select(member => member.InstanceId).ToArray()));
+            cases.Add(new(kind, text, affected.Select(member => member.InstanceId).ToArray()) { EndsAtUtc = endsAtUtc });
             since.Add(start);
         }
     }

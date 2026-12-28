@@ -106,6 +106,10 @@ public static class GitHubAppEndpoints
             => Run(context, async () => Results.Ok(await broker.StatusAsync(refresh == true, ct))))
             .RequireStudioRole(StudioUserRoles.Owner);
 
+        group.MapGet("/repositories", (HttpContext context, GitHubAppBroker broker, CancellationToken ct)
+            => Run(context, async () => Results.Ok(await broker.ListReachableRepositoriesAsync(ct))))
+            .RequireStudioRole(StudioUserRoles.Owner);
+
         group.MapGet("/provisioning-coverage", (string repositoryUrl, bool personalOwner, HttpContext context,
             GitHubAppBroker broker, CancellationToken ct) => Run(context, async () =>
         {

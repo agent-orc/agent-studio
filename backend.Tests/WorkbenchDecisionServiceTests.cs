@@ -175,6 +175,52 @@ public sealed class WorkbenchDecisionServiceTests : IDisposable
     }
 
     [Fact]
+    public void SaveAnswers_KeepsAnOwnAnswer_AlsoWhenAnOlderClientSendsItBack()
+    {
+        WriteSchemaTwo("routing-policy");
+        var (catalogue, decisions) = Services();
+        WorkbenchDecisionResult Save(string operation, params WorkbenchDecisionResponse[] responses) =>
+            decisions.Confirm("Project", "routing-policy", new ConfirmWorkbenchDecisionRequest
+            {
+                OperationId = operation, Outcome = "record-only", Actor = "Robert", Confirmed = true,
+                ExpectedFingerprint = catalogue.Read("Project", "routing-policy")!.Fingerprint, Responses = [.. responses],
+            });
+        List<WorkbenchDecisionResponse> Saved() => catalogue.Read("Project", "routing-policy")!.Workbench.RecordedResponses;
+        var own = new WorkbenchDecisionResponse { DecisionId = "route", Kind = "single", Comment = "Ask the vendor first.", OwnAnswer = true };
+
+        var saved = Save("save-own-answer", own);
+
+        Assert.True(saved.Success, saved.Error);
+        Assert.Equal((true, "Ask the vendor first."), (Saved()[0].OwnAnswer, Saved()[0].Comment));
+        Assert.Empty(Saved()[0].SelectedOptionIds);
+        Assert.Equal(["route"], saved.Recorded!.Changed);
+
+        // An older client sends every saved answer again and does not know the mark.
+        var proof = new WorkbenchDecisionResponse { DecisionId = "proof", Kind = "single", SelectedOptionIds = ["receipt"] };
+        var older = Save("save-other-answer", own with { OwnAnswer = false }, proof);
+        Assert.True(older.Success, older.Error);
+        Assert.Equal(["proof"], older.Recorded!.Changed);
+        Assert.True(Saved()[0].OwnAnswer);
+
+        // Another text is a plain note again.
+        Assert.True(Save("save-note", own with { OwnAnswer = false, Comment = "Not sure." }, proof).Success);
+        Assert.False(Saved()[0].OwnAnswer);
+    }
+
+    [Theory]
+    [InlineData("confirm", null, "Not like this.", "takes no own answer")]
+    [InlineData("single", "direct", "Not like this.", "not both")]
+    [InlineData("single", null, " ", "needs the text")]
+    public void AnOwnAnswer_IsRefused_WhereTheDecisionTakesNone(string kind, string? option, string text, string error)
+    {
+        var refused = WorkbenchDecisionContracts.ValidateResponses(
+            [new() { DecisionId = "route", Kind = kind, SelectedOptionIds = option is null ? [] : [option], Comment = text, OwnAnswer = true }],
+            allowPartial: true);
+
+        Assert.Contains(error, refused);
+    }
+
+    [Fact]
     public void SaveAnswers_RefusesAnEmptyAnswerSet()
     {
         WriteSchemaTwo("routing-policy");
