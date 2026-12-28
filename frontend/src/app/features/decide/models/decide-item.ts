@@ -20,6 +20,8 @@ export interface DecideItem {
   readonly heldCards?: number;
   readonly choices?: number;
   readonly recommended?: string;
+  /** When the answer is due; midnight UTC stands for the whole day. */
+  readonly dueAt?: string;
 }
 
 export interface DecideAnswer {

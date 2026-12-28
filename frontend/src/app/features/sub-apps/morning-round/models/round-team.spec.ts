@@ -47,7 +47,7 @@ describe('latestReport', () => {
   it('takes the newest completed report of this instance', () => {
     const rows = [report('old', 9 * HOUR), report('new', 2 * HOUR), report('stub', HOUR, { state: 'stub' }), report('other', HOUR, { instanceId: 'I2' })];
     expect(latestReport(instance(), rows, NOW)).toEqual({
-      id: 'new', sentence: 'Says new', date: 'Today, 07:00', age: null, status: { label: 'Watch', tone: 'warning' },
+      id: 'new', sentence: 'Says new', date: 'Today, 07:00', publishedAtUtc: new Date(NOW - 2 * HOUR).toISOString(), age: null, status: { label: 'Watch', tone: 'warning' },
     });
     expect(latestReport(instance(), [rows[2], rows[3]], NOW)).toBeNull();
   });

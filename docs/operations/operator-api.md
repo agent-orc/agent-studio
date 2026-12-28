@@ -616,6 +616,7 @@ for the Owner, the open team decisions. Notices are not part of it.
 | `subjectKind`, `subjectKey`, `project`, `decisionId` | Select the detail of the item, see the next section. Kind `record` is a team decision; read it with `GET /api/decision-records/{subjectKey}`. |
 | `shortText` | Text without Markdown, commit hashes or run IDs. A card has the `plainReason` of its attention item. A decision card has its short version, the first sentence of its summary or its title. A document or team decision has the first two sentences of its summary or reason. |
 | `heldCards`, `choices`, `recommended` | Other cards that wait for the answer, the number of choices and the label of the recommended one. Absent when there is none. The recommendation for finished work is in the detail only. |
+| `dueAt` | When the answer to a decision card or document question is due, as UTC time. A day without a time is midnight. Absent when no date is set. |
 | `unread` | Projects and documents that could not be read for this answer, for example before the wiki is loaded. Their questions are missing. |
 
 The answer stays below 60 KB. With many items it shortens the titles and texts

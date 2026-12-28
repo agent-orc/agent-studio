@@ -38,7 +38,7 @@ export const reports = TEAM.map((member, index) => ({
 /** One waiting item of the attention brief. */
 export interface Question {
   occurrenceId: string; subjectKind: string; subjectKey: string; group: string; title: string; waitingSince: string;
-  shortText?: string; project?: string; projectName?: string; cardKey?: string; decisionId?: string; heldCards?: number;
+  shortText?: string; project?: string; projectName?: string; cardKey?: string; decisionId?: string; heldCards?: number; dueAt?: string;
 }
 
 const known = <T>(value: T) => ({ state: 'known', value });
@@ -132,6 +132,9 @@ export async function mockRound(page: Page, absent: readonly string[] = []): Pro
     goal('GOAL-1', 'A new customer signs in without help', 'jordan', 'at-risk', 1, 4),
     goal('GOAL-2', 'Every deploy reaches all servers', 'sam', 'running', 2, 3),
   ] }));
+  // A server without a round, a board and a schedule; `mockBoard` adds them.
+  await page.route('**/api/projects/*/morning-round', route => json(route, { projectId: 'PROJ-001', date: null, members: [] }));
+  await page.route(/\/api\/projects\/[^/]+\/morning-round\/(board|settings|runs)/, route => route.fulfill({ status: 404, body: '' }));
   return { ...boot, sent };
 }
 

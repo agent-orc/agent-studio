@@ -35,6 +35,7 @@ export interface RoundReport {
   readonly id: string;
   readonly sentence: string;
   readonly date: string;
+  readonly publishedAtUtc: string;
   /** Set when the report is older than one day, for example "5 days old". */
   readonly age: string | null;
   readonly status: { readonly label: string; readonly tone: StatusTone } | null;
@@ -86,6 +87,7 @@ export function latestReport(instance: RoundInstance, reports: readonly RoundRep
     id: report.id,
     sentence: report.statusReason?.trim() || report.openItems?.[0]?.title?.trim() || 'The report has no open item.',
     date: momentText(new Date(at), new Date(nowMs)),
+    publishedAtUtc: report.publishedAtUtc,
     age: nowMs - at > DAY_MS ? `${counted(Math.floor((nowMs - at) / DAY_MS), 'day', 'days')} old` : null,
     status: REPORT_STATUS[report.status ?? ''] ?? null,
   };

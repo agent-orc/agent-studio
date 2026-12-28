@@ -100,13 +100,16 @@ The morning round shows where one project stands, through the six people who ans
 | Element | Behaviour |
 |---|---|
 | Project | Stands under the name in the bar. With several projects it is a picker; the last one opens again on this device |
-| All | Six live figures and six people, each with the date and one sentence from the latest report. A figure or a person opens the page of the member. "Start the round" goes through all six and ends at the minutes. The number at a portrait counts the questions without an answer |
+| All | The round of the day as six tiles, each with one sentence, one number and a small chart. "Full report" opens the page of the member. "Start the round" goes through all six and ends at the minutes. The number at a portrait counts the questions without an answer |
+| Overview of a project | The same six tiles stand at the top, for the Owner only, when the project has a round or its round is switched on |
+| State of a tile | "<Name> is writing" or "Waits" during a run, "No report today" with the reason, "Not staffed", or "Report of <weekday>" for an older text. A date to answer by stands at the bottom. The figure stays in all states except while the member writes |
+| Run again | "Only new figures" names the members whose figures changed; "All six" writes every report again. Both show the tokens and what is left of today's limit. Above the limit, your click allows it once. The button is missing while the server cannot start a run |
 | One person | Portrait, figure, the goals this member leads and the latest report on one page, with the entries behind the figure. Cards, goals, the report and the Studio page of the figure are links |
 | Decisions | The open questions of the project and of the whole workspace stand on the page of a member: releases and deploys with the release manager, an incident of an environment with deployment and hosting, all else with the chief of staff. Each shows its options, what an option leads to and the recommended one; none is chosen for you. A question Studio answers elsewhere has a link. Questions a member asks in a report stay on the Team page |
 | Minutes | Every decision with your answer, what it leads to and "Change". A question without an answer says "No answer yet" and stays open. "Send" sends the answers one after the other and shows for each: "Sent", "Waits for you", "Changed since you read it" or the reason it failed |
 | Second factor | Answers that need it wait until the others are sent. Each one has its own confirmation |
 | Leaving | Chosen answers live in the open page only. Studio asks before you leave while some are not sent |
-| Old report | A report older than one day is shown as "Last report" with its date and age, not as the text of today |
+| Old report | On the page of a member, a report older than one day is shown as "Last report" with its date and age, not as the text of today |
 | Not staffed | Nobody holds this role in the project or its workspace. The figure stays |
 | Not available | Studio could not read this part. The other parts stay; "Load missing parts again" repeats only what failed |
 | Weekly quota used | Belongs to the subscriptions of the installation, not to one project. The figure is the most used subscription; the page of the cost controller lists all |
