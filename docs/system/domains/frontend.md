@@ -644,6 +644,9 @@ member goes to the project chat at once, and "Schedule and skills" saves at once
   without a text today keeps the last one of the seven days before; without any, the
   page shows the sentence of the team report. While the board cannot be read, the page
   shows the one figure of the first page with the entries behind it.
+- `components/round-objections/` (AGT-5547) shows on that page what colleagues object to in the
+  text of today, each with its sources. `objectionNote` in `models/round-day.ts` writes the
+  line under the title of the tiles when nobody objected or nobody was asked.
 - Below the text stands the card "Listen to <name>" with `<app-member-player>` (AGT-5619),
   only for a text of today. "Listen" in the head starts the same player and brings the card
   into view; it is shown only while the player has something to play.
@@ -687,8 +690,8 @@ member goes to the project chat at once, and "Schedule and skills" saves at once
   `POST .../morning-round/runs/plan` and
   `POST /api/runner/{chat}/orchestrator-chat/recipient` only read.
   `frontend/e2e/sub-apps/morning-round.spec.ts`, `morning-round-report.spec.ts`,
-  `morning-round-board.spec.ts`, `morning-round-decisions.spec.ts` and `morning-round-ask.spec.ts`
-  fail for a request that is not listed.
+  `morning-round-board.spec.ts`, `morning-round-objections.spec.ts`, `morning-round-decisions.spec.ts`
+  and `morning-round-ask.spec.ts` fail for a request that is not listed.
 - "Schedule and skills" (AGT-5610, `round-setup/`) has the address
   `#/apps/morning-round/setup`, or `/setup/<role>` with the skill of that role open.
   `/<project>/setup[/<role>]` chooses the project first and is then shortened.

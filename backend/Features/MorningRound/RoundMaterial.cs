@@ -23,6 +23,9 @@ public sealed record RoundMaterial(string Language, IReadOnlyDictionary<string, 
     /// <summary>What the other five wrote today; only the chief of staff reads it.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<RoundColleague>? Colleagues { get; init; }
+    /// <summary>The main sentences a member may object to; only a session after the texts reads them (AGT-5547).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<RoundStatement>? Statements { get; init; }
 }
 
 public sealed record RoundCard(string Key, string Title, string State);
@@ -37,6 +40,8 @@ public sealed record RoundLastReport(string Ref, string? Status, IReadOnlyList<s
 
 public sealed record RoundColleague(string RoleId, string State, string? Say, string? Mark, IReadOnlyList<string> Details,
     string? Title, string? Next, string? Unknown);
+
+public sealed record RoundStatement(string InstanceId, string RoleId, string Say, string Mark, IReadOnlyList<RoundSource> Sources);
 
 /// <summary>Collects the facts of one session: every fact once, each with its meaning for the member.</summary>
 internal sealed partial class RoundFacts
