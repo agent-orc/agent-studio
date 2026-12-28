@@ -1262,7 +1262,7 @@ public partial class TaskScannerService : ITaskScanner
         return matches.ToList();
     }
 
-    private static bool MatchesTaskIdentity(TaskInfo info, string identity)
+    internal static bool MatchesTaskIdentity(TaskInfo info, string identity)
         => string.Equals(info.Id, identity, StringComparison.OrdinalIgnoreCase)
            || string.Equals(info.TaskKey, identity, StringComparison.OrdinalIgnoreCase)
            || string.Equals(info.Key, identity, StringComparison.OrdinalIgnoreCase);

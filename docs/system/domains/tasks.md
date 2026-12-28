@@ -2675,10 +2675,13 @@ the cutoff when pickup wins.
 
 The acceptance observer publishes `acceptance-rail.candidate-changed` through
 the project-scoped operator decision feed on task, review, verification and
-publication changes. It reconciles at startup and once a minute to recover
-missed inputs. Available candidates go to the acceptance rail where its
-existing policy permits automatic acceptance. Queued Ready rounds go to the
-human operator. A verification gap identifies the tree to attest or awaits
+publication changes. A change to one card checks that card and its open
+observation. A new repository index or a green post-merge run checks every
+card of the project, at most once in 10 seconds per project; a wake-up inside
+that time runs when the time is over. The observer reconciles all cards at
+startup and once a minute to recover missed inputs. Available candidates go
+to the acceptance rail where its existing policy permits automatic
+acceptance. Queued Ready rounds go to the human operator. A verification gap identifies the tree to attest or awaits
 covering post-merge green. A content gap requests a verdict for the current
 brief.
 
