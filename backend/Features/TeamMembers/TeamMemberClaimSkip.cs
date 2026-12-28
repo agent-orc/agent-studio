@@ -22,6 +22,8 @@ internal static class TeamMemberClaimSkip
     internal const string DesignWalkMaterialMissing = "design-walk-material-missing";
     /// <summary>The goal store could not be read, so nothing is known about the goal.</summary>
     internal const string GoalNotReadable = "goal-not-readable";
+    /// <summary>The figures of a morning round session are still being collected.</summary>
+    internal const string RoundGroundsPending = "round-grounds-pending";
 
     /// <summary>The log entry kind of a recorded skip.</summary>
     internal const string LogKind = "no-call";
@@ -31,7 +33,7 @@ internal static class TeamMemberClaimSkip
 
     internal static bool IsCode(string? reason) => reason is not null && (EndsSession(reason)
         || reason is MemberNotOnboarded or NoModelRoute or CardPlanningNotSupported or FleetDiagnosisNotSupported
-            or DesignWalkNotSupported or DesignWalkMaterialMissing or GoalNotReadable);
+            or DesignWalkNotSupported or DesignWalkMaterialMissing or GoalNotReadable or RoundGroundsPending);
 
     /// <summary>The member's own state, checked before anything the host offers.</summary>
     internal static string? Member(TeamMemberActivationV1? activation, TeamMemberOccurrenceReceipt receipt) =>

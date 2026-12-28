@@ -170,6 +170,7 @@
   <ItemGroup>
     <Content Include="..\prompts\runtime\*.md" Link="prompts\runtime\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\prompts\runtime\*.md.meta.json" Link="prompts\runtime\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\prompts\runtime\morning-round\*.md;..\prompts\runtime\morning-round\*.md.meta.json" Link="prompts\runtime\morning-round\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\build-manifest.json" Link="build-manifest.json" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\build-manifest.json')" />
     <EmbeddedResource Include="../.agents/skills/**/*"
                       Exclude="../.agents/skills/**/scripts/**;../.agents/skills/**/tests/**"
