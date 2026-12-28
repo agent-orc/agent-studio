@@ -19,12 +19,13 @@ describe('team member team routes', () => {
     expect(parseStudioRoute('#/workspace/team/roles')).toEqual({ kind: 'team', teamMemberId: 'roles' });
   });
 
-  it('keeps the Manage tab of the Team page in the address', () => {
+  it('keeps the People and Manage tabs of the Team page in the address', () => {
     const tab = { kind: 'team', teamMemberId: null, tab: 'manage', workspaceId: 'ws-one' } as const;
     expect(teamHref(tab)).toBe('#/workspace/team?tab=manage&workspace=ws-one');
     expect(parseStudioRoute(teamHref(tab))).toEqual(tab);
     expect(parseStudioRoute('#/workspace/team?tab=manage')).toEqual({ kind: 'team', teamMemberId: null, tab: 'manage' });
-    expect(parseStudioRoute('#/workspace/team?tab=people')).toEqual({ kind: 'team', teamMemberId: null });
+    expect(parseStudioRoute('#/workspace/team?tab=people')).toEqual({ kind: 'team', teamMemberId: null, tab: 'people' });
+    expect(parseStudioRoute('#/workspace/team?tab=work')).toEqual({ kind: 'team', teamMemberId: null });
     expect(parseStudioRoute('#/workspace/team/prs_one?tab=manage')).toEqual({ kind: 'team', teamMemberId: 'prs_one' });
   });
 
@@ -111,6 +112,13 @@ describe('Studio route contract', () => {
     expect(parseStudioRoute('#/benchmark')).toEqual({ kind: 'welcome', page: 'benchmark' });
     expect(parseStudioRoute('#/benchmark/extra')).toBeNull();
     expect(studioRouteForTab({ kind: 'welcome', page: 'benchmark' })).toBe('/benchmark');
+  });
+
+  it('reads #/workspaces and writes it back unchanged (AGT-5561)', () => {
+    const route = parseStudioRoute('#/workspaces');
+    expect(route).toEqual({ kind: 'welcome', page: 'workspaces' });
+    expect(studioRouteForTab(route as StudioTab)).toBe('/workspaces');
+    expect(parseStudioRoute('#/workspaces/extra')).toBeNull();
   });
 
   it('gives every Decisions tab its own hash route and keeps the old routes (AGT-5020)', () => {

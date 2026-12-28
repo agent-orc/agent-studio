@@ -265,6 +265,47 @@ public sealed class ProcessReferenceTraitGuardTests
     }
 
     [Fact]
+    public void Machine_boundary_follows_helpers_that_call_each_other()
+    {
+        var violations = MachineBoundProcessGuard.FindRoutineProcessTests(
+            [
+                ("Harness.cs", """
+                    using System.Diagnostics;
+                    namespace Fixtures;
+                    internal static class Harness
+                    {
+                        public static void Ping(int depth) => Pong(depth - 1);
+                        public static void Pong(int depth)
+                        {
+                            if (depth > 0) Ping(depth);
+                            else Process.Start("git");
+                        }
+                        public static void QuietPing(int depth) => QuietPong(depth - 1);
+                        public static void QuietPong(int depth)
+                        {
+                            if (depth > 0) QuietPing(depth);
+                        }
+                    }
+                    """),
+                ("ProofTests.cs", """
+                    using Fixtures;
+                    namespace Proofs;
+                    public sealed class ProofTests
+                    {
+                        [Fact] public void UntaggedPing() => Harness.Ping(2);
+                        [Fact] public void UntaggedPong() => Harness.Pong(2);
+                        [Fact] public void InMemoryPing() => Harness.QuietPing(2);
+                        [Fact] public void InMemoryPong() => Harness.QuietPong(2);
+                    }
+                    """),
+            ]);
+        Assert.Equal([
+            "Proofs.ProofTests.UntaggedPing",
+            "Proofs.ProofTests.UntaggedPong",
+        ], violations);
+    }
+
+    [Fact]
     public void Every_process_test_names_the_program_it_starts()
     {
         var root = CSharpSourceScanner.RepoRoot();

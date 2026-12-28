@@ -490,6 +490,13 @@ Before the report, the daemon publishes every executed candidate tool result
 with an exit code below 124 and no signal. Lookup and publish failures cost
 only reuse.
 
+**Provider cause.** An agent command's evidence may carry `providerCause`, how its
+model call ended. The values are listed for `cause` in the
+[model selection API](model-selection-api.md). The runner decides it from the
+provider's own frames. It selects whether the provider circuit counts the command
+and never changes a verdict. Without the field, exit code zero reads as `completed`
+and any other exit code as `unknown`.
+
 **Skipped preparation.** A `Pass` report normally carries candidate evidence
 for every preparation step of the plan. That evidence may be missing only when
 the report has no preparation evidence at all, every required tool step has

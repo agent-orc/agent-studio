@@ -154,6 +154,9 @@ export class BoardFiltersService {
    */
   private readonly workspaceProjects = computed(() =>
     this.activeProjects().size > 0 ? null : this.workspaceScope.projectNames());
+  /** Names of the projects the board shows: the project filter, else the chosen workspace; null without a limit. */
+  readonly shownProjects = computed<ReadonlySet<string> | null>(() =>
+    this.activeProjects().size > 0 ? this.activeProjects() : this.workspaceProjects());
   readonly hasBoardFilter = computed(() =>
     this.activeProjects().size > 0 || this.workspaceProjects() !== null || this.hasActiveFiltersOrSearch());
   /**

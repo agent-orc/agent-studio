@@ -1,0 +1,31 @@
+# Finish or take back a switch of the Studio server that was interrupted, for example by a power cut.
+# Runs at each start of the server and after a failed studio-deploy-switch@ unit. Without an
+# interrupted switch it changes nothing. Runbook: docs/operations/setup/studio-deploy.md,
+# "After an interrupted switch".
+[Unit]
+Description=Resume an interrupted Agent Studio switch
+# The way back needs Docker but no network.
+After=docker.service
+Wants=docker.service
+# A failed way back is repeated without a limit.
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+User=studio-deploy
+WorkingDirectory=/opt/agent-studio-deploy/current
+StateDirectory=agent-studio-deploy
+StateDirectoryMode=0700
+# Optional here: without the token the way back works, and admission opens by itself.
+EnvironmentFile=-/etc/agent-studio/studio-deploy.env
+ExecStart=/opt/agent-studio-deploy/current/deploy/compose/scripts/studio-deploy --resume --config /etc/agent-studio/studio-deploy.json
+Restart=on-failure
+RestartSec=5min
+# Exit 3: only the operator can continue.
+RestartPreventExitStatus=3
+KillMode=mixed
+TimeoutStopSec=20min
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

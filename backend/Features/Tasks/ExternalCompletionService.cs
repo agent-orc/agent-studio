@@ -203,6 +203,13 @@ public sealed class ExternalCompletionService
                 jobId, watchPath, info, request, source, summary, decisionReason, verification, now, ct);
         }
 
+        // Without a proven commit nothing written below can integrate the card,
+        // so the delivery chain's lane rule (AGT-2920) already decides the move.
+        // Refuse before any evidence is written instead of half-reconciling.
+        if (decision == OutOfBandStampDecision.StampUnproven
+            && _transitions.DeliveryLaneRefusal(info, targetState) is { } laneRefusal)
+            return new ExternalCompletionOutcome(ExternalCompletionStatus.MoveConflict, laneRefusal, jobId, info.State);
+
         if (assignment)
         {
             ct.ThrowIfCancellationRequested();
@@ -317,6 +324,7 @@ public sealed class ExternalCompletionService
                     ExternalCompletionStatus.MoveFailed, "Task disappeared before the lane move.", jobId);
             case MoveJobStatus.TargetFolderExists:
             case MoveJobStatus.DirectoryLocked:
+            case MoveJobStatus.IntegrationFailed:
             case MoveJobStatus.SourceStateMismatch when acquirePublicationGuard is not null:
                 return new ExternalCompletionOutcome(ExternalCompletionStatus.MoveConflict, move.Message, jobId);
             default:

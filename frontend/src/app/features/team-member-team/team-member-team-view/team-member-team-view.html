@@ -72,6 +72,10 @@
       [modelCategories]="modelCategories()" [verification]="verification" [busy]="!!busy()" [refresh]="overviewRefresh()"
       [rights]="rights()" (continueRights)="continueRights()" (workspaceChanged)="changeWorkspace($event)" (pageChanged)="showPage($event)" (openView)="open($event)" (saved)="load()"
       (failed)="actionFailed($event, 'Model settings could not be saved.')">
+      @if (pageTab() === 'work' && workspaceId()) {
+        <app-team-work [workspaceId]="workspaceId()" [refresh]="overviewRefresh()" [duration]="rights().duration" [busy]="!!busy()"
+          [renewing]="manage.pending() === 'renew'" [verifying]="manage.verifying() === 'renew'" [renewal]="manage.renewal()" (renew)="manage.run('renew')" />
+      }
       @if (pageTab() === 'manage' && selectedWorkspaces()[0]; as workspace) {
         <app-team-manage [workspace]="workspace" [owner]="installationOwner()" [ready]="loadedWorkspace() === workspaceId()"
           [memberCount]="servingCount()" [roleCount]="agentRoles().length" [rights]="rights()" [chosenDuration]="manage.chosenDuration()"
@@ -80,7 +84,7 @@
           (openView)="openManaged($event)" (run)="manage.run($event)" (durationChosen)="manage.saveDuration($event)" (changed)="load()" />
       }
     </app-team-overview>
-    <app-first-load kind="list" label="team" [read]="teamRead()" />
+    @if (pageTab() !== 'work' || !workspaceId()) { <app-first-load kind="list" label="team" [read]="teamRead()" /> }
   } @else if (current(); as person) {
     <app-related-layout [projects]="relationProjects()" [focus]="'team-member:' + (person.activation?.instanceId ?? person.id)">
     @if (person.activation?.roleId === 'fleet-operator') {

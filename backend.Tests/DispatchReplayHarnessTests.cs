@@ -102,6 +102,7 @@ public sealed class DispatchReplayHarnessTests(ITestOutputHelper output)
 
     [Fact]
     [Trait("Category", "MachineBound")]
+    [Trait("Measurement", "true")]
     public void One_hundred_cards_complete_all_five_strategies_in_under_thirty_seconds()
     {
         var fixture = DispatchReplayCommand.ReadFixture(Fixture, "project");

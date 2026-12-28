@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace AgentStudio.TaskServer.Contracts;
 
 /// <summary>Claim-host facts sent to the installation's model routing authority.</summary>
@@ -9,7 +11,14 @@ public sealed record ModelRouteAssignment(string SelectionId, string DecisionId,
     string ExecutorId, string Host, string Project, string TaskKey, string? StepId, SelectionRoute Route);
 
 /// <summary>Published by the Task Server after it accepts completion of an assigned route.</summary>
-public sealed record ModelRouteExecutionReport(ModelRouteAssignment Assignment, bool ProviderFailure);
+public sealed record ModelRouteExecutionReport(ModelRouteAssignment Assignment, bool ProviderFailure,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Cause = null)
+{
+    /// <summary>A Task Server that sends no cause counted every nonzero exit, so its failure has no known cause.</summary>
+    [JsonIgnore]
+    public string EffectiveCause => Cause is not null ? ProviderCallCauses.Normalize(Cause)
+        : ProviderFailure ? ProviderCallCauses.Unknown : ProviderCallCauses.Completed;
+}
 
 public static class ModelRouteAuthorityPaths
 {

@@ -175,8 +175,16 @@ public class ClientIdentityStore
         return Volatile.Read(ref _published).Values;
     }
 
-    /// <summary>Board reads use the same in-memory stamp as every request.</summary>
-    public void RecordSeenDeferred(string id) => RecordSeen(id);
+    /// <summary>
+    /// Stamps a board read without waiting. A writer holds the lock while it
+    /// persists an identity; the client's next read then records the stamp.
+    /// </summary>
+    public void RecordSeenDeferred(string id)
+    {
+        if (!Monitor.TryEnter(_lock)) return;
+        try { RecordSeen(id); }
+        finally { Monitor.Exit(_lock); }
+    }
 
     private void SetRecordLocked(ClientIdentity record)
     {

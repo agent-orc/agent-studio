@@ -1,0 +1,31 @@
+<section class="team-state" [class.team-state--notice]="notice()" aria-label="State of the team" data-testid="work-state">
+  <div class="state">
+    <sui-status-indicator [tone]="state().tone" [label]="state().label" testId="work-state-label" />
+    <p class="sentence" data-testid="work-sentence">{{ sentence() }}</p>
+  </div>
+  @if (notice(); as shown) {
+    @if (shown.action === 'renew') {
+      <button type="button" class="btn btn--primary" data-testid="work-renew" [disabled]="busy()" [appPendingButton]="renewing()" pendingLabel="Renewing…"
+        (click)="renew.emit()">{{ renewLabel() }}</button>
+    } @else if (shown.action === 'people') {
+      <a class="btn btn--primary" data-testid="work-people" [href]="peopleHref()">Open People</a>
+    }
+  } @else {
+    <dl class="facts">
+      <div data-testid="work-today"><dt>{{ work().today === 1 ? 'session' : 'sessions' }} today</dt><dd>{{ work().today }}</dd></div>
+      <div data-testid="work-proposals"><dt><a class="link" href="#/decisions">{{ proposals().label }}</a></dt><dd class="accent">{{ proposals().count }}</dd></div>
+      @if (weekShare() !== null) {
+        <div data-testid="work-week"><dt>of the week's tokens</dt><dd>{{ weekShare() }} %</dd></div>
+      }
+    </dl>
+  }
+  @if (verifying()) {
+    <div class="below">
+      <p>Renewing needs a fresh second factor.</p>
+      <app-owner-step-up codeLabel="Verify and renew" inputTestId="work-factor-code" [disabled]="busy()" (verified)="renew.emit()" />
+    </div>
+  }
+  @if (skipped(); as count) {
+    <p class="below" role="status" data-testid="work-skipped">{{ count === 1 ? '1 member was' : count + ' members were' }} not renewed. <a class="link" [href]="manageHref()">Open Manage</a></p>
+  }
+</section>

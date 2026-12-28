@@ -27,6 +27,12 @@ public sealed partial class TeamMemberSchedulingService
         lock (_gate) return Load(workspaceId).RunRequests.Count > 0;
     }
 
+    /// <summary>The request of a member that no sweep has planned yet, or null.</summary>
+    internal TeamMemberTrigger? RunRequest(string workspaceId, string instance)
+    {
+        lock (_gate) return Load(workspaceId).RunRequests.GetValueOrDefault(instance);
+    }
+
     /// <summary>
     /// The newest run of a member and the request that no sweep has planned yet. An open Run now session
     /// comes before later runs, because its owner waits for it. Waiting runs that no sweep retries any more are left out.
