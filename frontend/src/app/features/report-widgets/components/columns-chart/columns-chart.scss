@@ -1,0 +1,77 @@
+@use '../chart';
+
+:host { @include chart.host; }
+@include chart.point;
+
+.plot {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  gap: calc(var(--studio-spacing-1) / 2);
+  box-sizing: content-box;
+  height: 62px;
+  border-block-end: 1px solid var(--studio-border-strong);
+}
+
+.plot--large {
+  gap: calc(var(--studio-spacing-1) * 1.5);
+  height: 150px;
+  margin-block-start: var(--studio-spacing-6);
+}
+
+.slot {
+  flex: 1 1 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  min-width: 0;
+  height: 100%;
+
+  i {
+    width: 100%;
+    max-width: 24px;
+    border-radius: 4px 4px 0 0;
+    background: var(--studio-chart-quiet);
+  }
+
+  &:hover i { opacity: 0.8; }
+}
+
+.slot--highlighted i { background: var(--studio-chart-data); }
+
+.goal {
+  position: absolute;
+  z-index: 1;
+  inset-inline: 0;
+  border-block-start: 1.5px dashed var(--studio-fg-faint);
+  pointer-events: none;
+}
+
+.text {
+  position: absolute;
+  z-index: 2;
+  padding: 0 calc(var(--studio-spacing-1) / 2);
+  background: chart.$surface;
+  line-height: 1.2;
+  white-space: nowrap;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.text--value { @include chart.figure; }
+
+.axis {
+  position: relative;
+  height: 16px;
+  margin-block-start: var(--studio-spacing-1);
+  font-variant-numeric: tabular-nums;
+
+  span {
+    position: absolute;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    transform: translateX(-50%);
+  }
+}

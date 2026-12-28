@@ -30,11 +30,16 @@
   color: var(--studio-fg);
   box-shadow: var(--studio-shadow-pop);
   animation: m-sheet-rise 0.22s ease-out;
+  transition: transform 0.18s ease-out;
 
   &:focus-visible { outline: none; }
 }
 
+// The sheet follows the finger without delay and glides back after a short pull.
+.m-sheet--dragged { transition: none; }
+
 .m-sheet__grip {
+  flex: none; // A sheet taller than the screen must not squeeze the grip to nothing.
   align-self: center;
   width: 36px;
   height: 4px;
@@ -55,4 +60,5 @@
 @media (prefers-reduced-motion: reduce) {
   .m-sheet,
   .m-sheet-backdrop { animation: none; }
+  .m-sheet { transition: none; }
 }

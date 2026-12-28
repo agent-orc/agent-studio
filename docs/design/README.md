@@ -201,6 +201,8 @@ AGT-5019 set the existing semantic tokens in `frontend/projects/studio-ui/src/st
 | `accent`, `accent-strong`, `on-accent` | `--accent`, `--accent-strong`, `--accent-fg` | #b65f44, #9b4b33, #ffffff | #e08263, #ed9b7f, #11111b |
 | `accent-soft`, `accent-border` (new) | same names | rgba(182,95,68,.10), .30 | rgba(224,130,99,.15), .34 |
 | `chart-primary`, `chart-soft` (new) | same names | #3b63d6, rgba(59,99,214,.14) | #7ca7ff, rgba(124,167,255,.18) |
+| `chart-data`, `chart-quiet`, `chart-track` | report widgets (AGT-5604) | #1d4ed8, #aab4c3, #e6eaf0 | #5c86f5, #56647a, #2a3444 |
+| `chart-watch`, `chart-bad`, `chart-on-bad` | report widgets (AGT-5604) | `status-warning`, `status-danger`, #ffffff | #e0a03c, #c8443f, #ffffff |
 | `accent-6`, `severity-high`, `state-danger` (+ `-bg`, `-border`) | `--state-danger` | #c6362b | #f38ba8 |
 | `accent-warn`, `severity-warn`, `state-warn` (+ `-bg`, `-border`) | `--state-warn` | #b05c0d | #fab387 |
 | `accent-success`, `severity-pass`, `state-ok` (+ `-bg`, `-border`) | `--state-ok` | #1d7a46 | #a6e3a1 |

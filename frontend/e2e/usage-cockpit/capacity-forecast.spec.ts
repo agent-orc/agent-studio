@@ -129,9 +129,8 @@ test('near-exhausted window shows what is left and the two Ready cards that woul
     await surface.screenshot({ path: join(shots, `usage-detail-capacity-1440-${theme}.png`), animations: 'disabled' });
   }
 
-  await page.getByTestId('usage-detail-close').click();
+  // The footer is hidden below 768 px (AGT-5489), so the open surface moves to the narrow width.
   await page.setViewportSize({ width: 390, height: 900 });
-  await footer.getByTestId('footer-usage-cost').click();
   await expect(surface).toHaveAttribute('data-mode', 'sheet');
   await surface.getByTestId('usage-detail-jump-capacity').click();
   await expect(cards).toHaveCount(2);

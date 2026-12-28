@@ -4,7 +4,7 @@ import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator
 import { AuthService } from '../../../../services/auth.service';
 import { SUB_APPS, SubAppRouteService } from '../../../sub-apps';
 import { MOBILE_THEME } from '../../models/mobile-theme';
-import { MobileSheetComponent } from '../../kit/mobile-sheet/mobile-sheet';
+import { MobileSheetComponent } from '../../../../components/mobile-sheet/mobile-sheet';
 import { MobileConnectionService } from '../../services/mobile-connection.service';
 import { MobileInstallService } from '../../services/mobile-install.service';
 import { MobileMessagesService } from '../../services/mobile-messages.service';

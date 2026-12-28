@@ -1,0 +1,44 @@
+:host {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-1) var(--studio-spacing-4);
+  margin-block-start: var(--studio-spacing-3);
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-sm);
+}
+
+.entry {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--studio-spacing-1) * 1.5);
+}
+
+.sample {
+  flex: none;
+  width: 11px;
+  height: 11px;
+  border-radius: 3px;
+  background: var(--studio-chart-quiet);
+}
+
+.sample[data-mark='data'] { background: var(--studio-chart-data); }
+.sample[data-mark='good'] { background: var(--studio-status-success); }
+.sample[data-mark='watch'] { background: var(--studio-chart-watch); }
+.sample[data-mark='bad'] { background: var(--studio-chart-bad); }
+
+.sample[data-mark='marker'] {
+  width: 2px;
+  height: 14px;
+  background: var(--studio-fg-strong);
+}
+
+.sample[data-mark^='line'] {
+  width: 18px;
+  height: 0;
+  border-block-start: 2px solid var(--studio-chart-data);
+  border-radius: 0;
+  background: none;
+}
+
+.sample[data-mark='line-expected'] { border-block-start-style: dashed; }
+.sample[data-mark='line-before'] { border-block-start-color: var(--studio-chart-quiet); }

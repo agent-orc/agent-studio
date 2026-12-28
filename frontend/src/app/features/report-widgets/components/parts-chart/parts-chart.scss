@@ -1,0 +1,70 @@
+@use '../chart';
+
+:host { @include chart.host; }
+@include chart.point;
+
+.band {
+  display: flex;
+  gap: calc(var(--studio-spacing-1) / 2);
+  height: 16px;
+  margin-block-end: var(--studio-spacing-1);
+}
+
+.band--large {
+  height: 22px;
+  margin-block-end: var(--studio-spacing-3);
+}
+
+.part,
+.sample {
+  border-radius: 3px;
+  background: var(--studio-chart-quiet);
+}
+
+// A small part stays wide enough to see and to point at; a part of zero keeps only a trace.
+.part {
+  flex: 1 1 0;
+  min-width: 4px;
+}
+
+.part--none {
+  flex-grow: 0;
+  background: var(--studio-chart-track);
+}
+
+[data-tone='data'] { background: var(--studio-chart-data); }
+[data-tone='good'] { background: var(--studio-status-success); }
+[data-tone='watch'] { background: var(--studio-chart-watch); }
+.part--none[data-tone] { background: var(--studio-chart-track); }
+
+.names {
+  display: grid;
+  gap: calc(var(--studio-spacing-1) * 2.25);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+
+  li {
+    display: flex;
+    align-items: center;
+    gap: var(--studio-spacing-2);
+    color: var(--studio-fg);
+    font-size: var(--studio-font-size-md);
+  }
+
+  span {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  b { @include chart.figure; }
+}
+
+.sample {
+  flex: none;
+  width: 11px;
+  height: 11px;
+}
+
+.words { margin: 0; }

@@ -1,0 +1,12 @@
+@if (widget().state === 'ready') {
+  <b class="value">{{ widget().headline.value }}</b>
+  <span class="words">
+    {{ widget().headline.words }}
+    @if (widget().headline.compare; as compare) {
+      <app-status-indicator [tone]="tone()" [label]="compare" [compact]="true" [wrap]="true" />
+    }
+  </span>
+} @else {
+  <b class="value value--words">Not measured</b>
+  @if (widget().reason; as reason) { <span class="words">{{ reason }}</span> }
+}
