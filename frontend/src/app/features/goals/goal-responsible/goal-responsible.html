@@ -1,0 +1,18 @@
+@let person = responsible();
+@if (participant(); as participant) {
+  <span class="responsible" data-testid="goal-responsible" data-filled="true">
+    <cac-participant-avatar aria-hidden="true" [participant]="participant" [size]="22" />
+    <span class="responsible__text">
+      <span class="responsible__name" data-testid="goal-responsible-name">{{ participant.name }}</span>
+      @if (showRole() && role()) { <span class="responsible__role">{{ role() }}</span> }
+    </span>
+  </span>
+} @else {
+  <span class="responsible responsible--missing" data-testid="goal-responsible" data-filled="false">
+    <app-status-indicator tone="warning" label="No one is responsible" [compact]="true" [wrap]="true" testId="goal-responsible-missing" />
+    @if (person.role) { <span class="responsible__role">Role {{ role() }}</span> }
+  </span>
+  @if (projectId(); as project) {
+    <app-goal-choose [projectId]="project" [goalKey]="goalKey()" [goal]="goal()" (chosen)="chosen.emit($event)" />
+  }
+}

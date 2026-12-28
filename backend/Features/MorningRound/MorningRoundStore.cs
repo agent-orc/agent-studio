@@ -17,8 +17,7 @@ internal sealed partial class MorningRoundStore(IConfiguration configuration, IL
     private const string DateFormat = "yyyy-MM-dd";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
-    private readonly string? _root = configuration["TaskRepository"] is { Length: > 0 } repository
-        ? Path.Combine(repository, ".metadata", "morning-rounds") : null;
+    private readonly string? _root = RootOf(configuration);
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly object _gate = new();
 
@@ -120,11 +119,18 @@ internal sealed partial class MorningRoundStore(IConfiguration configuration, IL
     private static string PathFor(string folder, DateOnly date) =>
         Path.Combine(folder, date.ToString(DateFormat, CultureInfo.InvariantCulture) + ".json");
 
-    private string Folder(string workspaceId, string projectId)
+    private string Folder(string workspaceId, string projectId) => ProjectFolder(_root!, workspaceId, projectId);
+
+    /// <summary>The folder of the stored rounds; null without an installation task repository.</summary>
+    internal static string? RootOf(IConfiguration configuration) => configuration["TaskRepository"] is { Length: > 0 } repository
+        ? Path.Combine(repository, ".metadata", "morning-rounds") : null;
+
+    /// <summary>The place of a project below a folder of the morning round; ids that are no plain name are refused.</summary>
+    internal static string ProjectFolder(string root, string workspaceId, string projectId)
     {
         if (!Segment().IsMatch(workspaceId) || !Segment().IsMatch(projectId))
             throw new ArgumentException("A morning round names a workspace id and a project id.");
-        return Path.Combine(_root!, workspaceId, projectId);
+        return Path.Combine(root, workspaceId, projectId);
     }
 
     [GeneratedRegex(@"\A[A-Za-z0-9][A-Za-z0-9._-]*\z", RegexOptions.CultureInvariant)]
