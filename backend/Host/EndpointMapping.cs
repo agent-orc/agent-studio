@@ -182,6 +182,7 @@ public static class EndpointMapping
         AgentStudio.Speech.GeminiEndpoints.MapGeminiEndpoints(app);
         AgentStudio.MorningRound.RoundSpeechEndpoints.MapRoundSpeechEndpoints(app);
         AgentStudio.Speech.SpeechEndpoints.MapSpeechEndpoints(app);
+        AgentStudio.DailyUpdate.DailyUpdateEndpoints.MapDailyUpdateEndpoints(app);
         AgentStudio.Benchmarks.BenchRunEndpoints.MapBenchRunEndpoints(app);
         AgentStudio.TeamMembers.DesignWalkEndpoints.MapDesignWalkEndpoints(app);
         AgentStudio.TeamMembers.ChangeImpactEndpoints.MapChangeImpactEndpoints(app);

@@ -10,9 +10,11 @@ import { MobileNotSentComponent } from '../../kit/mobile-not-sent/mobile-not-sen
 import { ProjectMissComponent } from '../../kit/project-miss/project-miss';
 import { mobileRoutePath } from '../../models/mobile-route';
 import type { BriefStageId } from '../../models/brief-stage';
+import { latestUpdate } from '../../models/listen';
 import { missesTarget, stageName, totalText } from '../../models/project-brief';
 import type { MobilePageState } from '../../models/state-line';
 import { DecideOutboxService } from '../../services/decide-outbox.service';
+import { ListenService } from '../../services/listen.service';
 import { MobileConnectionService } from '../../services/mobile-connection.service';
 import { MobileRouteService } from '../../services/mobile-route.service';
 import { ProjectBriefService } from '../../services/project-brief.service';
@@ -21,6 +23,7 @@ import { age } from '../now/models/now-text';
 import { MobileNowService } from '../now/services/mobile-now.service';
 import { ReadingListStore } from '../read/state/reading-list.store';
 import { TodayBlockComponent } from './components/today-block/today-block';
+import { TodayListenComponent } from './components/today-listen/today-listen';
 import {
   goalId, greeting, headline, joinedState, leadText, operationsLine, otherDecisions, shownNeeds, todayChanges, todayGoals, todayNeeds,
   type TodayFacts, type TodayNeed,
@@ -39,7 +42,7 @@ const TILES: readonly BriefStageId[] = ['build', 'release', 'run', 'use'];
   selector: 'app-mobile-today-page',
   imports: [
     MobileFaceComponent, MobileHeaderActionsComponent, MobileLinkDirective, MobileNotSentComponent, ProjectMissComponent, StatusIndicatorComponent,
-    TodayBlockComponent,
+    TodayBlockComponent, TodayListenComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './today.html',
@@ -51,6 +54,7 @@ export class MobileTodayPageComponent {
   protected readonly now = inject(MobileNowService);
   protected readonly projects = inject(ProjectBriefService);
   protected readonly documents = inject(ReadingListStore);
+  private readonly listen = inject(ListenService);
   protected readonly outbox = inject(DecideOutboxService);
   protected readonly visit = inject(TodayVisitService);
   private readonly auth = inject(AuthService);
@@ -69,6 +73,9 @@ export class MobileTodayPageComponent {
   });
   protected readonly shown = computed(() => shownNeeds(this.needs()));
   protected readonly others = computed(() => otherDecisions(this.list.items().length, this.needs()));
+
+  /** The update to listen to; without one Today has no block for it. */
+  protected readonly update = computed(() => latestUpdate(this.listen.list(), this.now.clock()));
 
   private readonly facts = computed<TodayFacts>(() => {
     const sources = [this.list, this.team].map(source => ({ missing: source.state() !== 'ready', loading: source.state() === 'loading' }));
@@ -116,11 +123,12 @@ export class MobileTodayPageComponent {
   });
 
   constructor() {
-    this.connection.describe(computed(() => joinedState([this.list, this.team, this.now, this.documents, this.projects].map(source => source.pageState()))));
+    this.connection.describe(computed(() => joinedState([this.list, this.team, this.now, this.documents, this.projects, this.listen].map(source => source.pageState()))));
     this.connection.onReturn(() => this.load());
     const stops = [this.now.watch(), this.projects.watch()];
     void this.list.load();
     void this.team.load();
+    void this.listen.load();
     this.documents.refresh(false);
     void this.visit.open();
     const onVisible = () => { if (document.visibilityState === 'visible') void this.visit.open(); };
@@ -135,6 +143,7 @@ export class MobileTodayPageComponent {
   protected load(): void {
     this.now.refresh();
     void this.team.load();
+    void this.listen.load();
     this.documents.refresh(false);
     void this.projects.load();
   }

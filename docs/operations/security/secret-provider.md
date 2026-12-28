@@ -532,7 +532,8 @@ and operators can add, rotate and revoke there. Viewers see metadata only.
 The workspace has one Gemini key, stored as `secret://workspace/gemini-api-key`.
 It has three uses, all on the server and all audited with their purpose:
 `SpeechService` turns texts into
-[speech](../../system/contracts/filesystem.md#speech-agt-5606), `VoiceSessionService`
+[speech](../../system/contracts/filesystem.md#speech-agt-5606) for the morning round and
+the [daily update](../../system/contracts/filesystem.md#daily-update-agt-5594), `VoiceSessionService`
 opens a [voice conversation](../setup/voice-conversation.md), and the test
 below checks the key. On the server the name is written once, in
 `SecretAccessPolicy.GeminiApiKeyName`. The name is reserved for the platform, so

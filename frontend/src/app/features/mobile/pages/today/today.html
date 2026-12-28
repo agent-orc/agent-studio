@@ -38,6 +38,8 @@
     <p class="m-meta" data-testid="today-unread">Some documents could not be read yet, so questions may be missing here.</p>
   }
 
+  @if (update(); as update) { <app-today-listen [episode]="update" /> }
+
   <h2 class="m-section">What has changed</h2>
   @if (visit.before() === null) {
     <p class="m-card" data-testid="today-first-visit">This is your first visit on this device. Next time you see here what is new.</p>

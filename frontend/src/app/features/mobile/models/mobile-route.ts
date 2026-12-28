@@ -1,8 +1,8 @@
 import { decodeRoutePart, routePathOf, withRouteSegment } from '../../../core/navigation/url-hash.util';
 import { isBriefStage } from './brief-stage';
 
-/** The pages of the phone view. `project` (one project) stands below Projects and `now` (Operations) below Today; both have no tab. */
-const MOBILE_PAGE_IDS = ['today', 'decide', 'projects', 'project', 'read', 'team', 'now'] as const;
+/** The pages of the phone view. `project` (one project) stands below Projects; `now` (Operations) and `listen` (the daily update) stand below Today. The three have no tab. */
+const MOBILE_PAGE_IDS = ['today', 'decide', 'projects', 'project', 'read', 'team', 'now', 'listen'] as const;
 export type MobilePageId = typeof MOBILE_PAGE_IDS[number];
 
 /** The page `#/m` leads to. */
@@ -56,7 +56,7 @@ export function mobileRoutePath(route: MobileRoute): string {
 export function parentRoute(route: MobileRoute, target?: readonly string[]): MobileRoute | null {
   if (route.page === 'project' && route.subPath.length === 1) return { page: 'projects', subPath: [] };
   if (route.subPath.length > 0) return { page: route.page, subPath: target ?? route.subPath.slice(0, -1) };
-  return route.page === 'now' ? { page: 'today', subPath: [] } : null;
+  return route.page === 'now' || route.page === 'listen' ? { page: 'today', subPath: [] } : null;
 }
 
 /** True when the hash's route path differs from the canonical path of the route it names. */

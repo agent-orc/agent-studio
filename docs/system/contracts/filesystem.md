@@ -189,7 +189,8 @@ widgets the Owner chose; see [Morning rounds](#morning-rounds-agt-5543) and
 [Morning round board](#morning-round-board-agt-5603).
 
 `<TaskRepository>/.metadata/speech/` holds spoken sounds and their monthly
-budget; see [Speech](#speech-agt-5606).
+budget; see [Speech](#speech-agt-5606). `<TaskRepository>/.metadata/daily-update/`
+holds the episodes to listen to; see [Daily update](#daily-update-agt-5594).
 
 `<TaskRepository>/.metadata/migrations/superseded-commits-v1.json` is the
 durable report and completion marker for the one-time historical delivery-round
@@ -501,6 +502,58 @@ All routes except the read of the setting need the Owner role
 account with 403 `owner-required`. An unknown project answers 404 `not-found`,
 an unreadable budget 500 `speech-unreadable`. The audit records changes as
 `project.morning-round-speech.set` and `workspace.speech-limit.set`.
+
+### Daily update (AGT-5594)
+
+`<TaskRepository>/.metadata/daily-update/` holds the update that the team writes
+once a day, one for the whole installation. The files are runtime state:
+workspace commits exclude the directory.
+
+| File | Content |
+|---|---|
+| `<yyyy-MM-dd>.json` | `{schemaVersion, date, writtenAtUtc, language, projects, episodes: [{kind, chapters: [{kind, title, roleId, name, sentences: [{text, sources: [{kind, ref, value}]}], question?: {occurrenceId}}]}]}`. The day is a local day of the workspace time zone. Written once and never changed; kept for seven days |
+| `settings.json` | `{schemaVersion, time}`: when the update is written, 06:45 while the file is missing |
+
+`DailyUpdateWorker` looks every minute whether the time has come; a server that
+was off writes as soon as it runs. `EpisodeWriter` builds the text without a
+model from facts Studio has: `operator/now`, the attention brief, the operator
+brief, the finished steps of goals and the last version. The language is
+the reader language of the workspace, German while none is set. There are two
+kinds of episodes:
+
+- `update`: at most four chapters and 400 words, namely the situation, what
+  happened, the most important question and what runs without the person. A day
+  without news has no second chapter and asks two questions instead.
+- `decisions`: the five most important questions with their choices, one
+  chapter each. It is missing while no question waits. A question without a
+  project appears in neither episode.
+
+Every sentence with a number names its sources, and the script writes numbers in
+digits. `EpisodeNumbers` compares them with the source values before the day is
+stored and removes a sentence that says another number.
+
+`SpeechService` speaks each chapter with the voice of its member, stores it
+as described under [Speech](#speech-agt-5606) and counts it against the same
+monthly limit. The project setting "Daily update to listen to" is stored in
+`project-settings.json` as `dailyUpdateAloud`; a missing value means off. The
+update covers the projects that are switched on, and sound is made and played
+only while all of them stay on. While no project is on, it covers every project
+that is not archived and stays text. Only the newest day is still spoken.
+
+| Route | Answer |
+|---|---|
+| `GET /api/operator/daily-update/episodes` | `{episodes: [{id, kind, date, writtenAt, seconds, questions, chapters, speakers: [{role, name}], sound}], next}` of the last seven days, the newest first. `seconds` is null while a chapter has no sound. `sound` is one of the states of [Speech](#speech-agt-5606) |
+| `GET /api/operator/daily-update/episodes/{id}` | `{episode, chapters: [{kind, title, speaker, text, seconds, soundUrl, occurrenceId}]}`. The id is `<date>-update` or `<date>-decisions` |
+| `GET /api/operator/daily-update/episodes/{id}/chapters/{chapter}/sound` | The sound of a chapter, counted from 0: `audio/wav`, range requests, private cache |
+| `GET` and `PUT /api/operator/daily-update/settings` | `{time, timeZone, canEdit}`; the write takes `{time}` as `HH:mm`. Another text is 400 `invalid-time` |
+| `GET` and `PUT /api/projects/{projectName}/daily-update/setting` | `{enabled, canEdit}`; the write takes `{enabled}` |
+
+The reads need `project.read`, and an episode is answered only to a person who
+may read every project in it; for everyone else it is 404 `not-found`, as if it
+did not exist. The writes need the Owner, signed in as a person, else 403
+`owner-required`. The audit records them as `workspace.daily-update-time.set`
+and `project.daily-update-aloud.set`. Stored files that cannot be read answer
+500 `daily-update-unreadable`.
 
 ## Operational Boundary
 

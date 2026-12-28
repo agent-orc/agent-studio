@@ -68,4 +68,11 @@ export const MOBILE_PAGES: readonly MobilePage[] = [
     tab: false,
     load: () => import('./pages/now/now').then(m => m.MobileNowPageComponent),
   },
+  {
+    id: 'listen',
+    label: 'Podcast',
+    icon: ['M7 4.5v15l12-7.5z'],
+    tab: false,
+    load: () => import('./pages/listen/listen').then(m => m.MobileListenPageComponent),
+  },
 ];

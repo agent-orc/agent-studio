@@ -52,6 +52,7 @@ import { WorkloadTrustSettingsComponent } from '../workload-trust-settings/workl
 import { AcceptanceRailSettingsComponent } from '../acceptance-rail-settings/acceptance-rail-settings';
 import { GreenDeployReleaseSettingsComponent } from '../green-deploy-release-settings/green-deploy-release-settings';
 import { VoiceConversationSettingsComponent } from '../voice-conversation-settings/voice-conversation-settings';
+import { DailyUpdateSettingsComponent } from '../daily-update-settings/daily-update-settings';
 import { MorningRoundSpeechSettingsComponent } from '../morning-round-speech-settings/morning-round-speech-settings';
 import { DeployClassSettingsComponent } from '../deploy-class-settings/deploy-class-settings';
 import { ServerCheckoutNoticeComponent, ServerCheckoutStore } from '../../../server-checkout';
@@ -91,6 +92,7 @@ interface WorkspaceListItemLite {
     AcceptanceRailSettingsComponent,
     GreenDeployReleaseSettingsComponent,
     VoiceConversationSettingsComponent,
+    DailyUpdateSettingsComponent,
     MorningRoundSpeechSettingsComponent,
     ProjectDetailComponent,
     CliModelSelectorComponent,
