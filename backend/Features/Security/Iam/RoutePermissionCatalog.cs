@@ -420,7 +420,7 @@ public static class RoutePermissionCatalog
         // operate runs in at least one project.
         Add("R", IamPermissions.ProjectRead,
             "/api/operator/decisions", "/api/operator/decisions/stream", "/api/operator/attention", "/api/operator/attention/brief",
-            "/api/operator/projects/brief",
+            "/api/operator/projects/brief", "/api/operator/servers/brief",
             "/api/operator/watcher/lease",
             "/api/operator/capacity", "/api/operator/now", "/api/operator/backups", "/api/operator/push");
         // AGT-5446: a person who may read the attention list manages the own phones; the handler

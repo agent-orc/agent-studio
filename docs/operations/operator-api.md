@@ -727,6 +727,70 @@ the table, 400 `invalid-target` for a missing or negative target or more than
 100 percent, and 404 `project-not-found`. A number the project does not have
 yet is accepted; its verdict is `not-measured` until there is a value.
 
+### Read how every server is doing
+
+`GET /api/operator/servers/brief` answers for every machine of the installation
+how busy it is and whether something will run out. It needs `project.read`, like
+the [capacity route](#capacity). A reader without
+`workspace.operate` for the whole workspace gets `restricted: true` and no
+machine. It answers 404 `route-not-on-task-server` where a separate Task Server
+holds the cards.
+
+```json
+{
+  "at": "2026-12-28T09:05:00Z",
+  "servers": [
+    {
+      "id": "studio", "name": "Studio server", "job": "The studio",
+      "state": "warning", "sentence": "No backup since 22 December.",
+      "processor": 34.2, "memory": 61, "disk": 71.4, "readingAt": "2026-12-28T09:04:12Z",
+      "running": 0, "freePlaces": null, "hold": null,
+      "forecast": "At this pace the disk is 90 percent full in five weeks.",
+      "backup": { "lastGoodAt": "2026-12-22T02:10:00Z" },
+      "cards": [],
+      "history": [{ "day": "2026-12-28", "processor": 31.5, "memory": 60.2, "disk": 71.4 }]
+    }
+  ]
+}
+```
+
+One entry is one machine. Runner processes, gate workers and the Studio itself
+belong to the same machine when they share the host id or the kernel, or when
+one is a container of the other. Retired runners are left out. Machines that
+need a look come first.
+
+| Field | Meaning |
+| --- | --- |
+| `id`, `name` | The name comes from the placement file, else from the report. Neither holds an address, a user name or a path; an id that could is replaced by a digest. |
+| `job` | What the machine is there for, from the roles that run on it. |
+| `state` | `ok`, `warning`, or `none` while the machine reports but nobody measures it. |
+| `sentence` | The most important fact: the reason of the warning, else the forecast, a short hold, or the running cards. |
+| `processor`, `memory`, `disk` | Percent at `readingAt`, null when nobody measures it. `disk` is the fullest file system. |
+| `running`, `cards` | How many cards run there, and at most eight of them with key, title and project. Null for a machine that only tests. |
+| `freePlaces` | Cards or tests the machine could take now. Zero during a hold, null when nobody knows. |
+| `hold` | Why it takes no new work. Null while one of its processes still takes some. |
+| `forecast` | Only with at least seven values and a disk that grew from most values to the next. |
+| `backup` | Only for the machine of the Studio, which holds the workspace. `lastGoodAt` is the last good one of `GET /api/operator/backups`, null when there is none; `unread` is true when it could not be read. |
+| `history` | At most fourteen UTC days, oldest first. A day without a reading is missing. |
+| `shortened` | `cards` or `history` when the answer left them out to stay below 30 KB. Absent when it is complete. |
+
+A machine has the state `warning` in these cases, and the first one that applies
+gives the sentence:
+
+1. It has not reported for 15 minutes.
+2. The disk is more than 90 percent full.
+3. At the pace of the stored days the disk is 90 percent full within 14 days.
+4. It needs a backup and has no good one from the last 48 hours.
+5. It has taken no new work for more than an hour.
+
+A busy processor or a full memory alone is no warning.
+
+Every five minutes the Studio takes what the machines report anyway and keeps
+one value per UTC day in `<TaskRepository>/server-history/<id>.json`: the
+average of processor and memory and the last value of the disk. Days before
+the first pass stay empty. A request reads the kept reports and asks no machine.
+A damaged file is kept as `<id>.json.unreadable` and the history starts again.
+
 ### Push messages to a phone
 
 `/api/operator/push` registers the phones of a signed-in person, which then get

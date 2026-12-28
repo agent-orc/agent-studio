@@ -9,6 +9,7 @@ import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { gzipSync } from 'node:zlib';
 import { PROJECTS, briefOf } from '../../../src/app/features/mobile/testing/project-fixtures';
+import { CODING_SERVER, NO_BACKUP, serversOf } from '../../../src/app/features/mobile/testing/server-fixtures';
 import { BRIEF, NOTES_DOCUMENT, NOTES_ID, PROJECT, SERVERS_ID, serversDocument } from './reading-fixtures';
 
 const FAST_3G = { latencyMs: 562.5, bytesPerMs: 1_440_000 / 8 / 1000 };
@@ -201,6 +202,7 @@ export class OfflineStudio {
     }
     if (path === '/api/operator/now') return ok(this.now);
     if (path === '/api/operator/projects/brief') return ok(briefOf(PROJECTS));
+    if (path === '/api/operator/servers/brief') return ok(serversOf([NO_BACKUP, CODING_SERVER]));
     if (path === '/api/v1/workspaces') return ok(TEAM_WORKSPACES);
     if (path === '/api/workspaces/ws-main/team-members/brief') return ok(this.team);
     if (path === '/api/workspaces/ws-other/team-members/brief') return ok({ ...this.team, goals: [], members: [], activity: [] });

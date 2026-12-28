@@ -46,7 +46,7 @@ internal sealed class OperatorNowReader(TaskScannerService scanner, TimelineLog 
             return allows;
         }
 
-        var zone = Part("timeZone", Zone, unavailable) ?? TimeZoneInfo.Utc;
+        var zone = Part("timeZone", () => OperatorTimeZone.Read(workspaces, workspaceSettings), unavailable) ?? TimeZoneInfo.Utc;
         var board = scanner.TryGetPublishedBoard();
         var cards = Part("running", () => board is null ? null : Cards(board, Allows, now), unavailable);
         if (cards is null) unavailable.Add("counts");
@@ -147,15 +147,6 @@ internal sealed class OperatorNowReader(TaskScannerService scanner, TimelineLog 
         if (items is null && hosts is null) return null;
         return OperatorNowProjection.Health(items ?? [], hosts, stalled, ready,
             name => projects.FindByIdOrDisplayName(name)?.DisplayName ?? name);
-    }
-
-    /// <summary>The zone the workspace counts its days in; UTC while none is set.</summary>
-    private TimeZoneInfo Zone()
-    {
-        var all = workspaces.List();
-        var workspace = all.FirstOrDefault(row => row.Id == DefaultWorkspace.Id) ?? all.FirstOrDefault();
-        var id = workspaceSettings.Get(workspace?.Id ?? DefaultWorkspace.Id).UsageTimeZone;
-        return string.IsNullOrWhiteSpace(id) ? TimeZoneInfo.Utc : TimeZoneInfo.FindSystemTimeZoneById(id);
     }
 
     private string ProjectName(TaskInfo task)

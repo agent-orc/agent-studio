@@ -144,6 +144,8 @@ export interface TechnologyRow {
   readonly name: string;
   readonly tone: StatusTone;
   readonly text: string;
+  /** The row is about something that runs on a server, so it leads to the servers. */
+  readonly servers?: true;
 }
 
 function studioRow(now: NowResponse, clock: Date): TechnologyRow {
@@ -162,12 +164,14 @@ function providersRow(now: NowResponse): TechnologyRow {
   return { name, tone: 'success', text: `${names.join(' and ')} ${names.length === 1 ? 'answers' : 'answer'}` };
 }
 
-/** What the technology is made of. The server counts neither websites nor the free space, so both rows say that. */
-export function technologyRows(now: NowResponse, clock: Date): readonly TechnologyRow[] {
-  return [
-    { name: 'Websites', tone: 'neutral', text: 'Not measured' }, studioRow(now, clock),
-    { name: 'Test server', tone: 'neutral', text: 'Not measured' }, providersRow(now),
-  ];
+/**
+ * What the technology is made of. The server counts no websites, so that row says it. `servers` is the state of
+ * all servers in one sentence; null for a person who may not see them, who then reads that the test server is not measured.
+ */
+export function technologyRows(now: NowResponse, clock: Date, servers: Pick<TechnologyRow, 'tone' | 'text'> | null): readonly TechnologyRow[] {
+  const websites: TechnologyRow = { name: 'Websites', tone: 'neutral', text: 'Not measured' };
+  if (!servers) return [websites, studioRow(now, clock), { ...websites, name: 'Test server' }, providersRow(now)];
+  return [{ ...websites, servers: true }, { ...studioRow(now, clock), servers: true }, { name: 'Servers', ...servers, servers: true }, providersRow(now)];
 }
 
 /** Below the three numbers of the work. `held` counts the cards that wait for an open decision; null while nobody knows. */

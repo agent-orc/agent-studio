@@ -93,7 +93,7 @@ async function fillCopy(page: Page, context: BrowserContext): Promise<void> {
   await page.getByTestId('mobile-tab-team').tap();
   await expect(page.getByTestId('team-member')).toHaveCount(4);
   await page.getByTestId('mobile-tab-decide').tap();
-  await expect.poll(async () => (await storedKeys(page)).length).toBe(8);
+  await expect.poll(async () => (await storedKeys(page)).length).toBe(9);
   await appStored(page);
 }
 
