@@ -15,7 +15,7 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
-/// <summary>The quick changes choice in the deploy settings of a project (AGT-5563), through the real routes.</summary>
+/// <summary>The quick changes and Beta release choices in the deploy settings of a project (AGT-5563, AGT-5572), through the real routes.</summary>
 public sealed class DeployQuickChangesTests : IDisposable
 {
     private const string Existing = "demo";
@@ -144,6 +144,69 @@ public sealed class DeployQuickChangesTests : IDisposable
         using var slash = await Create(client, "Web/App");
         Assert.Equal(HttpStatusCode.Created, slash.StatusCode);
     }
+
+    [Fact]
+    public async Task The_Beta_release_stays_with_the_Owner_until_the_Owner_changes_it_with_one_audit_entry()
+    {
+        await using var factory = Factory();
+        using var client = await OwnerClient(factory);
+        Assert.Equal("owner", ReleaseBy(await Read(client, Existing)));
+        Directory.CreateDirectory(Path.GetDirectoryName(SettingsFile(Existing))!);
+        await File.WriteAllTextAsync(SettingsFile(Existing),
+            """{"deployClass":"K2","holdAutomatic":false,"quickChanges":"beta","changes":[]}""");
+        Assert.Equal("owner", ReleaseBy(await Read(client, Existing)));
+
+        for (var i = 0; i < 2; i++)
+            (await Put(client, new { deployClass = "K2", betaReleaseBy = "release-manager" })).EnsureSuccessStatusCode();
+        // The hold of the deploy area sends no other value, and an older request keeps the stored one.
+        (await Put(client, new { holdAutomatic = true })).EnsureSuccessStatusCode();
+        var held = await Read(client, Existing);
+        Assert.Equal(("release-manager", "K2", true), (ReleaseBy(held), held.GetProperty("deployClass").GetString(),
+            held.GetProperty("holdAutomatic").GetBoolean()));
+
+        var entry = Assert.Single(factory.Services.GetRequiredService<DeployStore>().ReadAudit(Existing, 20),
+            item => item.Detail.Contains("Beta release by owner to release-manager."));
+        Assert.Equal("deploy-settings-changed", entry.Action);
+        Assert.False(string.IsNullOrWhiteSpace(entry.Actor));
+
+        using var unknown = await Put(client, new { deployClass = "K2", betaReleaseBy = "maintainer" });
+        Assert.Equal(HttpStatusCode.BadRequest, unknown.StatusCode);
+        Assert.Contains("owner or release-manager", await unknown.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public async Task Only_the_Owner_changes_who_releases_the_Beta()
+    {
+        await using var factory = Factory();
+        using var client = Client(factory);
+        using var refused = await Put(client, new { deployClass = "K2", betaReleaseBy = "release-manager" });
+        Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        Assert.Equal(DeployOutcomeKind.Forbidden, factory.Services.GetRequiredService<DeployService>().SaveDeploySettings(
+            Existing, new("K2", null, null, "release-manager"), new("maintainer", true, "Maintainer")).Kind);
+        Assert.False(File.Exists(SettingsFile(Existing)));
+        Assert.Equal("owner", ReleaseBy(await Read(client, Existing)));
+    }
+
+    [Fact]
+    public async Task A_created_project_lets_the_release_manager_release_and_class_K3_returns_it_to_the_Owner()
+    {
+        await using var factory = Factory();
+        using var client = await OwnerClient(factory);
+        using var created = await Create(client, "Fresh App");
+        Assert.Equal("release-manager", ReleaseBy(await Read(client, "Fresh App")));
+        Assert.Equal("owner", ReleaseBy(await Read(client, Existing)));
+
+        (await Put(client, new { deployClass = "K2", betaReleaseBy = "release-manager" })).EnsureSuccessStatusCode();
+        (await Put(client, new { deployClass = "K3" })).EnsureSuccessStatusCode();
+        Assert.Equal("owner", ReleaseBy(await Read(client, Existing)));
+        using var refused = await Put(client, new { deployClass = "K3", betaReleaseBy = "release-manager" });
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        // The earlier choice does not come back with the class.
+        (await Put(client, new { deployClass = "K2" })).EnsureSuccessStatusCode();
+        Assert.Equal("owner", ReleaseBy(await Read(client, Existing)));
+    }
+
+    private static string? ReleaseBy(JsonElement settings) => settings.GetProperty("betaReleaseBy").GetString();
 
     private static void AssertQuick(JsonElement settings, string value, string? note)
     {

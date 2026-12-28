@@ -1571,7 +1571,7 @@ public static partial class TaskCrudEndpoints
                 return Results.Conflict(new { error = "The prompt changed since the migration inventory." });
             if (req.Decision is null) return Results.BadRequest(new { error = "Decision content is required." });
             var decision = req.Decision with { Status = DecisionStatuses.Pending,
-                ChosenOptionId = null, Rationale = null, DecidedBy = null, DecidedAt = null,
+                ChosenOptionId = null, OwnAnswer = false, Rationale = null, DecidedBy = null, DecidedAt = null,
                 RecordPath = null, DecisionId = null, History = [], RemindedAt = null };
             var errors = DecisionCardPolicy.ValidateContent(decision);
             if (errors.Count > 0) return Results.BadRequest(new { errors });

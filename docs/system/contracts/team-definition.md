@@ -765,6 +765,12 @@ and can hold the environment independently. The right grants no shell or
 deployment token. Other team roles cannot hold it. See the
 [PROD promotion contract](../../operations/agt-prod/promotion-and-rollback.md).
 
+The project right `deploy.release-beta` follows the same rules for every other
+project: only the Release manager may hold it, at A1 or higher, and only through a
+grant of the Owner. Its outcomes are `release` and `wait`. It counts while the
+deploy settings of the project say `betaReleaseBy: release-manager`. See
+[Release from Beta to Master](../../concepts/deployment-first-class.md#release-from-beta-to-master-agt-5572).
+
 Deployment and hosting operates: application health, application backups, application certificates
 and repair cards. Its descriptor and grants hold no deploy-start operation.
 

@@ -15,9 +15,9 @@
     "runnerBuildRoot": "/srv/agent-studio/runner-builds",
     "runnerApprovals": "/etc/agent-host/release-approvals",
     "runnerInstaller": "/usr/local/sbin/agent-runner-deploy",
-    "runnerIncoming": "/var/lib/agent-runner/deploy/incoming",
     "runnerCurrent": "/opt/agent-host/current",
     "runnerServices": ["agent-runner.service", "agent-runner-review.service"],
+    "runnerClients": ["runner-01", "runner-01-review"],
     "images": {
       "api": "ghcr.io/agent-orc/agent-studio-api",
       "web": "ghcr.io/agent-orc/agent-studio-web",
@@ -37,8 +37,8 @@
     "imageRepository": "agent-review-host",
     "baseImage": "registry.example.com/studio/review-base@sha256:0000000000000000000000000000000000000000000000000000000000000000",
     "services": {
-      "review": {"clientId": "review-client-id", "workRoot": "/var/lib/studio/review-work"},
-      "coding": {"clientId": "coding-client-id", "workRoot": "/var/lib/studio/coding-work"}
+      "review": {"role": "review", "clientId": "review-client-id", "workRoot": "/var/lib/studio/review-work"},
+      "coding": {"role": "coding", "clientId": "coding-client-id", "workRoot": "/var/lib/studio/coding-work"}
     }
   }
 }

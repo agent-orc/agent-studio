@@ -37,7 +37,10 @@ including its documented refusal and exception procedure. After the switch,
 check the installed component identities, API health, runner services and final
 compatibility catalog as specified there. The chain also
 [watches the new version](../../docs/operations/setup/studio-deploy.md#checks-and-watch)
-for 30 minutes before the hosts follow.
+for 30 minutes. After that the
+[runner hosts](../../docs/operations/setup/studio-deploy.md#runner-hosts) follow one
+after the other. A late or sleeping host stays closed and does not change the
+result of the server switch.
 
 K3 permits Production directly after a green check and Owner approval. If a
 separate Stage environment is declared, verify the same candidate there and

@@ -1,0 +1,30 @@
+@if (why() || waits() || due()) {
+  <dl class="m-facts" data-testid="decide-why">
+    @if (why(); as why) {
+      <div><dt>Why you</dt><dd data-testid="decide-owner-reason">{{ why }}
+        @if (checkHref(); as href) { <span data-testid="decide-owner-check">{{ checkText }} <a class="m-link m-link--in" [href]="'#' + href">Open the check</a></span> }
+      </dd></div>
+    }
+    @if (waits(); as waits) {
+      <div><dt>Waits for it</dt><dd>
+        @if (waits.cards.length > 0) {
+          <button type="button" class="m-link m-link--in" aria-haspopup="dialog" data-testid="decide-waits" (click)="waitsOpen.set(true)">{{ waits.text }}</button>
+        } @else { {{ waits.text }} }
+      </dd></div>
+    }
+    @if (due(); as due) { <div><dt>When</dt><dd data-testid="decide-when">{{ due }}</dd></div> }
+  </dl>
+}
+@if (advice(); as advice) {
+  <div class="m-advice" data-testid="decide-advice">
+    @if (advice.face; as face) { <app-mobile-face size="chat" [role]="face.role" [name]="face.name" /> }
+    <p><b>{{ advice.member ? advice.member.name + ' recommends' : 'Recommended:' }} “{{ advice.option }}”.</b> {{ advice.reason }}</p>
+  </div>
+}
+<app-mobile-sheet label="Waits for it" [(open)]="waitsOpen">
+  <h2 class="m-question">Waits for your answer</h2>
+  <div class="m-list" data-testid="decide-waiting-cards">
+    @for (card of waits()?.cards ?? []; track card.key) { <div class="m-row m-row--slim"><h3>{{ card.title }}</h3></div> }
+  </div>
+  <button type="button" class="btn" (click)="waitsOpen.set(false)">Close</button>
+</app-mobile-sheet>

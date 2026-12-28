@@ -4,7 +4,7 @@ namespace AgentStudio.Deploy;
 public sealed record ProdPromotionRequest(string Project, string Deployment, string ReleaseId, string Commit,
     Dictionary<string, string> Digests, string QualificationSha256, string PlanSha256, string ReadinessSha256,
     DateTimeOffset SoakStartedAt, DateTimeOffset SoakFinishedAt, DateTimeOffset PlanExpiresAt,
-    bool SchemaCompatible, bool RollbackApproved);
+    bool SchemaCompatible, bool RollbackApproved) : IReleaseVerdictGrounds;
 
 public sealed record ProdPromotionView(string? HoldDecisionId, bool Held, string? DecisionId,
     string? ReleaseId, string? Choice, string? Mode, string? Reason)
