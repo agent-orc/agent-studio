@@ -1,19 +1,24 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { GoalResponsibleComponent } from '../../../../goals';
+import { MobileFaceComponent } from '../../../kit/mobile-face/mobile-face';
 import { MobileLinkDirective } from '../../../kit/mobile-link/mobile-link';
 import { MobilePageComponent } from '../../../kit/mobile-page/mobile-page';
 import { MobileStateComponent } from '../../../kit/mobile-state/mobile-state';
-import {
-  goalSince, goalState, limitText, momentText, stepBar, stepDate, stepState, type TeamGoalDetail,
-} from '../../../models/team-brief';
+import { goalSentence, nextStep } from '../../../models/goal-text';
+import { TEAM_GOALS_TAB } from '../../../models/mobile-route';
+import { goalSince, goalState, limitText, momentText, responsibleOf, stepDate, stepState, type TeamGoalDetail } from '../../../models/team-brief';
 import { MobileRouteService } from '../../../services/mobile-route.service';
 import { TeamBriefService, readFailure } from '../../../services/team-brief.service';
+import { TeamGoalQuestionComponent } from '../team-goal-question/team-goal-question';
 
-/** One goal or limit: where it stands, its steps, what happens next, its latest entries and documents. */
+/** One goal or limit: where it stands, what happens next, what it waits for, its steps, its latest entries and documents. */
 @Component({
   selector: 'app-mobile-team-goal',
-  imports: [GoalResponsibleComponent, MobileLinkDirective, MobilePageComponent, MobileStateComponent, StatusIndicatorComponent],
+  imports: [
+    GoalResponsibleComponent, MobileFaceComponent, MobileLinkDirective, MobilePageComponent, MobileStateComponent, StatusIndicatorComponent,
+    TeamGoalQuestionComponent,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './team-goal.html',
   styleUrl: './team-goal.scss',
@@ -35,12 +40,14 @@ export class TeamGoalComponent {
     const { goal } = detail;
     const now = new Date();
     const owner = this.team.brief()?.team.canRenew ?? false;
-    const next = goal.waitsFor ?? goal.next;
+    const { instanceId } = detail.responsible;
+    const { name, role } = responsibleOf(detail.responsible);
     return {
-      detail, goal, limit: goal.kind === 'limit', state: goalState(goal, owner), since: goalSince(goal, now), steps: stepBar(goal),
-      stepsText: goal.steps ? `${goal.stepsDone ?? 0} of ${goal.steps} steps are done` : 'No steps yet',
-      limitText: limitText(goal, owner), next: next ?? null,
-      who: !detail.who ? null : detail.who === 'The owner' ? (owner ? 'you' : 'the owner') : detail.who,
+      detail, goal, owner, limit: goal.kind === 'limit', state: goalState(goal, owner), since: goalSince(goal, now),
+      limitText: limitText(goal, owner), sentence: goalSentence(goal, owner), next: nextStep(goal, detail.who, owner),
+      // The Owner has no page of a member.
+      lead: name && instanceId ? { name, role, id: instanceId } : null,
+      stepsHeading: goal.steps ? `Steps: ${goal.stepsDone ?? 0} of ${goal.steps} done` : 'Steps',
       stepRows: detail.steps.map((step, index) => ({ index, step, state: stepState(step), date: stepDate(step, now) })),
       journal: detail.journal.map((entry, index) => ({ index, text: entry.text, meta: `${entry.by} · ${momentText(entry.at, now)}` })),
     };
@@ -57,7 +64,7 @@ export class TeamGoalComponent {
   }
 
   protected back(): void {
-    this.route.up([]);
+    this.route.up([TEAM_GOALS_TAB]);
   }
 
   protected async load(): Promise<void> {

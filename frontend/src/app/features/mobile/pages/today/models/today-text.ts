@@ -2,7 +2,9 @@ import type { StatusTone } from '@studio/ui/components/status-indicator/status-i
 import type { DecideItem } from '../../../../decide';
 import type { MobilePageId } from '../../../models/mobile-route';
 import type { MobilePageState } from '../../../models/state-line';
-import { goalProgress, goalState, momentText, roleId, targetPath, type TeamBrief, type TeamFacts, type TeamGoal } from '../../../models/team-brief';
+import { goalsOnTrack, isRunningGoal } from '../../../models/goal-text';
+import { numberWord } from '../../../models/number-word';
+import { goalProgress, goalState, momentLine, roleId, targetPath, type TeamBrief, type TeamFacts, type TeamGoal } from '../../../models/team-brief';
 import type { NowDay, NowResponse } from '../../now/models/now.model';
 import { duration, versionName } from '../../now/models/now-text';
 import type { ReadingItem } from '../../read/models/reading-item';
@@ -10,7 +12,6 @@ import type { ReadingItem } from '../../read/models/reading-item';
 const DAY_MS = 86_400_000;
 const MAX_NEEDS = 2;
 const MAX_CHANGES = 3;
-const NUMBERS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'];
 
 interface PhoneLink {
   readonly page: MobilePageId;
@@ -44,18 +45,13 @@ export function goalId(goal: Pick<TeamGoal, 'project' | 'key'>): string {
   return `${goal.project}/${goal.key}`;
 }
 
-/** "Two", and digits above ten. */
-function numberWord(value: number): string {
-  return NUMBERS[value] ?? String(value);
-}
-
 function cards(value: number): string {
   return `${value} ${value === 1 ? 'card' : 'cards'}`;
 }
 
 /** "yesterday, 18:40" */
 function since(at: number, now: Date): string {
-  return momentText(new Date(at).toISOString(), now).replace(/ (\d\d:\d\d)$/, ', $1');
+  return momentLine(new Date(at).toISOString(), now);
 }
 
 export function greeting(now: Date, name: string | null): string {
@@ -208,13 +204,11 @@ export function todayChanges({ now, team, documents }: ChangeSources, before: To
   return changes.slice(0, MAX_CHANGES);
 }
 
-const RUNNING_GOALS = ['running', 'waiting-for-owner', 'at-risk', 'stalled'];
-
 export function todayGoals(brief: TeamBrief) {
-  const rows = brief.goals.filter(goal => goal.kind === 'goal' && RUNNING_GOALS.includes(goal.state)).map(goal => ({
+  const rows = brief.goals.filter(isRunningGoal).map(goal => ({
     id: goalId(goal), title: goal.title, state: goalState(goal, brief.team.canRenew), text: goalProgress(goal), path: ['goal', goal.project, goal.key],
   }));
-  const onTrack = brief.goals.filter(goal => goal.kind === 'goal' && goal.state === 'running').length;
+  const { onTrack } = goalsOnTrack(brief);
   return { rows, heading: rows.length > 0 ? `Your goals: ${onTrack} of ${rows.length} on track` : 'Your goals' };
 }
 

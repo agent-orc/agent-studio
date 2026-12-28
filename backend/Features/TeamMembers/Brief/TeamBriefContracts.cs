@@ -38,6 +38,10 @@ internal sealed record TeamBriefGoal(string Project, string ProjectName, string 
     public string? Next { get; init; }
     /// <summary>The question or card in review the goal waits for.</summary>
     public string? WaitsFor { get; init; }
+    /// <summary>Ids of <see cref="WaitsFor"/> in the list of open decisions: the decision record, then its cards. Not with view=work.</summary>
+    public IReadOnlyList<string>? WaitsForKeys { get; init; }
+    /// <summary>The member that answers for the goal (AGT-5593); absent for a limit and with view=work.</summary>
+    public GoalResponsible? Responsible { get; init; }
     public DateTime? Since { get; init; }
     public string? Check { get; init; }
     public string? Threshold { get; init; }
@@ -58,10 +62,19 @@ internal sealed record TeamBriefGoalReport(DateTime At, string By, string Text);
 
 internal sealed record TeamBriefRun(DateTime At, string Text);
 
+/// <summary>The session a member works in now. <see cref="Kind"/> is a code of <see cref="TeamBriefSessionKinds"/>.</summary>
+internal sealed record TeamBriefCurrentSession(DateTime At, string Kind)
+{
+    /// <summary>Title of the goal, or the name of the member's project.</summary>
+    public string? Target { get; init; }
+}
+
 /// <summary>One member. <see cref="State"/> is <c>working</c> or a code of <see cref="TeamStopReasons"/>.</summary>
 internal sealed record TeamBriefMember(string Id, string Name, string Role, string Department, string State)
 {
     public TeamBriefRun? LastRun { get; init; }
+    /// <summary>Absent while no session of the member runs, and with view=work, where Next names it.</summary>
+    public TeamBriefCurrentSession? Session { get; init; }
     /// <summary>A time in the past means that the run waits for a free place.</summary>
     public DateTime? NextRunAt { get; init; }
 }
@@ -215,6 +228,7 @@ internal static class TeamBriefWire
             Members = answer.Members.Select(member => member with
             {
                 LastRun = member.LastRun is { } run ? new(Second(run.At)!.Value, Text(run.Text)) : null,
+                Session = member.Session is { } session ? session with { At = Second(session.At)!.Value, Target = Optional(session.Target) } : null,
                 NextRunAt = Second(member.NextRunAt),
             }).ToArray(),
             Activity = answer.Activity.Select(result => result with

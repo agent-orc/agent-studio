@@ -55,12 +55,19 @@ describe('TeamGoalComponent', () => {
     expect(host.querySelector('[data-testid="team-goal-page"]')).toBeNull();
   });
 
-  it('names the responsible member with the avatar (AGT-5559)', async () => {
+  it('names the responsible member with the face and opens its page (AGT-5593)', async () => {
     const card = await responsibleCard({ handle: '@quinn', name: 'Quinn', role: 'quality-lead', filled: true, instanceId: 'prs_quinn' }, 'owner');
     expect(card.textContent).toContain('Responsible');
     expect(card.querySelector('[data-testid="goal-responsible-name"]')!.textContent).toBe('Quinn');
-    expect(card.querySelector('[data-testid="participant-avatar"]')).not.toBeNull();
+    expect(card.querySelector('img')?.getAttribute('src')).toBe('assets/portraits/quality-lead.svg');
+    expect(card.querySelector('a')?.getAttribute('href')).toBe('#/m/team/member/prs_quinn');
     expect(card.querySelector('[data-testid="goal-choose"]')).toBeNull();
+  });
+
+  it('keeps a goal the Owner holds without a link to a member', async () => {
+    const card = await responsibleCard({ handle: 'owner', name: 'Owner', filled: true }, 'owner');
+    expect(card.querySelector('[data-testid="goal-responsible-name"]')!.textContent).toBe('Owner');
+    expect(card.querySelector('a')).toBeNull();
   });
 
   it.each([['owner', true], ['operator', false]] as const)('warns that nobody is responsible; the %s role sees Choose: %s (AGT-5559)', async (role, choose) => {

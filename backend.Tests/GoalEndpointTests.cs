@@ -198,7 +198,9 @@ public sealed class GoalEndpointTests : IDisposable
         {
             var standing = factory.Services.GetRequiredService<GoalStateService>().Standings("Project", goals, _ => mayRead)[key];
             Assert.Equal(("waiting-for-owner", DateTime.UnixEpoch), (standing.State, standing.SinceUtc));
-            Assert.Equal(question, Assert.Single(standing.Waits).Title);
+            var wait = Assert.Single(standing.Waits);
+            Assert.Equal(question, wait.Title);
+            Assert.Equal(mayRead ? [decision] : [], wait.Keys);
         }
 
         using var health = await client.PutAsJsonAsync($"/api/projects/Project/goals/{key}", new { health = "at-risk" });
@@ -207,6 +209,44 @@ public sealed class GoalEndpointTests : IDisposable
         Assert.Equal(("validation", "health is computed"), (refusal.ErrorCode, refusal.Error));
         using var unknown = await client.GetAsync("/api/projects/Project/goals/AGT-G404/status");
         Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+    }
+
+    [Fact]
+    public async Task An_open_wait_is_named_by_its_decision_record_and_cards_or_by_its_card_in_review()
+    {
+        string key;
+        using (var first = Factory())
+        {
+            var goals = first.Services.GetRequiredService<GoalService>();
+            var created = goals.Create("Project", new CreateGoalRequest { Type = "outcome", Title = "Costs fall", Owner = "product-manager" });
+            Assert.True(created.Success, created.Error);
+            key = created.Goal!.Key;
+            var moved = goals.Move("Project", key, new MoveGoalRequest { To = "active", Reason = "Start." });
+            Assert.True(moved.Success, moved.Error);
+        }
+        var folder = Path.Combine(_root, ".orchestrator", "jobs", TaskStates.HumanReview, "review-card");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "task.json"), JsonSerializer.Serialize(new
+        {
+            id = "review-card", key = "AGT-31", title = "Check the bill", state = TaskStates.HumanReview, order = 1, goal = new { key },
+        }));
+
+        using var factory = Factory();
+        var decision = factory.Services.GetRequiredService<StudioDecisionStore>().Create("goal-wait", "Project", "Which plan is cheaper?", [],
+            new StudioDecisionPlaces { GoalKeys = [key], CardKeys = ["AGT-12", "AGT-13"] },
+            new StudioDecisionStep("model-requested", DateTime.UnixEpoch, StudioDecisionStatuses.Open, null, null, []))!;
+        var items = factory.Services.GetRequiredService<GoalService>().List("Project")!.Items;
+        var states = factory.Services.GetRequiredService<GoalStateService>();
+
+        var waits = states.Standings("Project", items, _ => true)[key].Waits;
+        Assert.Equal(["Which plan is cheaper?", "Check the bill"], waits.Select(wait => wait.Title));
+        Assert.Equal([decision, "AGT-12", "AGT-13"], waits[0].Keys);
+        Assert.Equal(["AGT-31"], waits[1].Keys);
+
+        // A decision the person may not read gives away neither its id nor its cards.
+        var hidden = states.Standings("Project", items, _ => false)[key].Waits;
+        Assert.Equal([null, "Check the bill"], hidden.Select(wait => wait.Title));
+        Assert.Empty(hidden[0].Keys);
     }
 
     [Fact]

@@ -433,12 +433,18 @@ lives in `features/mobile/`:
   `DecisionActionService`, the operator approval and decision record routes,
   and `continueJob` for a stuck card. A repeat after a lost connection reuses
   the idempotency key.
-- The Team page (AGT-5397) lives in `pages/team/`: `team.ts` chooses between the
-  list, `#/m/team/goal/<project>/<key>` and `#/m/team/member/<instance>`.
+- The Team page (AGT-5397, AGT-5593) lives in `pages/team/`: `team.ts` chooses between
+  `team-list` with its tabs People (`#/m/team`, `team-people`) and Goals
+  (`#/m/team/goals`, `team-goals`), `#/m/team/goal/<project>/<key>` and
+  `#/m/team/member/<instance>`. The notice about the permission stands above both
+  tabs. `isSubPath()` in `mobile-route.ts` says that the address of a tab is no
+  sub-page, so the navigation bar stays; a tab replaces the history entry of the
+  other one. `team-goal-question` finds the question a goal waits for in
+  `DecideListService` by `waitsForKeys` and opens it under `#/m/decide`.
   `TeamBriefService` reads `GET /api/workspaces/{id}/team-members/brief` and its
   two details for the workspace selected on this device, else the first one with
   members, and sends `POST .../renew-grants` after `app-owner-step-up`. The words
-  for every state are in `models/team-brief.ts`, and those of the renewal follow
+  for every state are in `models/team-brief.ts` and `models/goal-text.ts`, and those of the renewal follow
   `team.permissionDuration`. "Write to" hands `@handle` to
   `ChatComposerHandoffService.address()` and opens the member's project in the
   full Studio; `OrchestratorPanelStateService.closeOnNavigation()` keeps the chat

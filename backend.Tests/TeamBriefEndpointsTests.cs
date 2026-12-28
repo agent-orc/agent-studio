@@ -157,6 +157,10 @@ public sealed class TeamBriefEndpointsTests : TeamMemberEndpointsTests
         var rows = brief.GetProperty("goals").EnumerateArray().ToArray();
         Assert.Equal((goal.Key, "goal", 2, 1, "The check takes 20 minutes"), (Text(rows[0], "key"), Text(rows[0], "kind"),
             rows[0].GetProperty("steps").GetInt32(), rows[0].GetProperty("stepsDone").GetInt32(), Text(rows[0], "next")));
+        // The list names the same member as the detail (AGT-5593); a limit names none here.
+        Assert.Equal((member.InstanceId, "reliability-engineer", true), (Text(rows[0].GetProperty("responsible"), "instanceId"),
+            Text(rows[0].GetProperty("responsible"), "role"), rows[0].GetProperty("responsible").GetProperty("filled").GetBoolean()));
+        Assert.False(rows[1].TryGetProperty("responsible", out _));
         Assert.Equal((limit.Key, "limit", "defined", "2 seconds"), (Text(rows[1], "key"), Text(rows[1], "kind"), Text(rows[1], "state"), Text(rows[1], "threshold")));
 
         var detail = await ReadOk(owner.GetAsync($"{team}/brief/goals/{project.Id}/{goal.Key}"));

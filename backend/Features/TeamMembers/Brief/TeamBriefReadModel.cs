@@ -105,6 +105,7 @@ internal sealed partial class TeamBriefReadModel(TeamMemberActivationStore activ
             standing.StopReason ?? TeamStandings.Working)
         {
             LastRun = last is null ? null : new(last.At, last.Text),
+            Session = Running(view, member) is { } run ? new(run.At, run.Kind) { Target = run.Target } : null,
             // A planned time of a member that does not work would be a promise nobody keeps.
             NextRunAt = standing.Works ? TeamMemberSchedulingService.NextWake(view.WorkspaceId, member,
                 view.Receipts(scheduling), view.Now, TeamMemberSchedulingService.WorkspaceZone(settings, view.WorkspaceId))?.AtUtc : null,
@@ -125,6 +126,7 @@ internal sealed partial class TeamBriefReadModel(TeamMemberActivationStore activ
         var row = new TeamBriefGoal(project.Id, project.DisplayName, goal.Key, view.Text.Title(goal.Title),
             limit ? TeamBriefGoalKinds.Limit : TeamBriefGoalKinds.Goal, standing.State) { Since = standing.SinceUtc };
         string? Title(string? text) => view.Text.Title(text) is { Length: > 0 } title ? title : null;
+        var wait = standing.Waits.FirstOrDefault(wait => wait.Title is not null);
         return limit
             ? row with { Check = Title(goal.Check?.What), Threshold = Title(goal.Threshold?.Value), Trend = goal.LastReport?.Trend }
             : row with
@@ -133,7 +135,9 @@ internal sealed partial class TeamBriefReadModel(TeamMemberActivationStore activ
                 StepsDone = goal.Milestones.Count(step => step.State == "reached"),
                 Next = Title(goal.Milestones.Where(step => step.State == "planned")
                     .OrderBy(step => step.Due, StringComparer.Ordinal).FirstOrDefault()?.Title),
-                WaitsFor = Title(standing.Waits.FirstOrDefault(wait => wait.Title is not null)?.Title),
+                WaitsFor = Title(wait?.Title),
+                WaitsForKeys = wait?.Keys,
+                Responsible = goal.Responsible,
             };
     }
 

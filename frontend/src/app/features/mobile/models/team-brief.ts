@@ -2,6 +2,7 @@ import type { StatusTone } from '@studio/ui/components/status-indicator/status-i
 import { dateText, momentText, type TeamBrief, type TeamFacts, type TeamGoal, type TeamMember, type TeamPermissionDuration, type TeamResult, type TeamTarget } from '../../../domain/team/team-brief';
 import type { GoalResponsible } from '../../../models/project-goals.model';
 import { countText, sentenceStart } from '../../decide';
+import { numberWord } from './number-word';
 export { initial, momentText, readTeamBrief } from '../../../domain/team/team-brief';
 export type { TeamBrief, TeamFacts, TeamGoal, TeamMember, TeamResult, TeamTarget } from '../../../domain/team/team-brief';
 
@@ -33,6 +34,11 @@ export interface TeamMemberDetail {
   readonly budget: { readonly used: number; readonly allowance: number };
   /** Absent while the member cannot answer in the chat. */
   readonly chat?: { readonly handle: string; readonly projectName: string };
+}
+
+/** "tomorrow, 09:00" */
+export function momentLine(iso: string, now: Date): string {
+  return momentText(iso, now).replace(/ (\d\d:\d\d)$/, ', $1');
 }
 
 export interface StateText {
@@ -83,15 +89,27 @@ function sinceText(iso: string | undefined, now: Date): string {
   return iso ? ` since ${momentText(iso, now).replace(/ \d\d:\d\d$/, '')}` : '';
 }
 
-/** "8 members work on 3 goals." */
-export function teamLead(brief: TeamBrief): string {
-  const { team } = brief;
+/** "Six members work for you." */
+export function teamLead({ team }: TeamBrief): string {
   if (team.members === 0) return 'No member is in the team.';
-  const goals = brief.goals.filter(goal => goal.kind === 'goal').length;
-  const target = goals === 0 ? '' : ` on ${countText(goals, 'goal', 'goals')}`;
   if (team.state === 'standing-still') return `None of the ${countText(team.members, 'member', 'members')} works now.`;
-  if (team.state === 'partly-working') return `${team.workingMembers} of ${countText(team.members, 'member', 'members')} work${target}.`;
-  return team.members === 1 ? `1 member works${target}.` : `${team.members} members work${target}.`;
+  if (team.state === 'partly-working') return `${team.workingMembers} of ${countText(team.members, 'member', 'members')} work.`;
+  return `${numberWord(team.members)} ${team.members === 1 ? 'member works' : 'members work'}${team.canRenew ? ' for you' : ''}.`;
+}
+
+/** The permission of the members in a few words, for the row below them; null without a member. */
+export function permissionState(team: TeamFacts, now: Date): StateText | null {
+  if (team.members === 0) return null;
+  const at = team.permissionEndsAt;
+  if (team.permission === 'ended' && team.state === 'partly-working') return { tone: 'warning', label: 'Ended for some members' };
+  // A copy on this device can be older than the end.
+  if (team.permission === 'ended' || at && new Date(at) <= now)
+    return { tone: 'warning', label: at ? `Ended ${momentLine(at, now)}` : 'Ended' };
+  if (team.permission && at) return { tone: team.permission === 'ending' ? 'warning' : 'success', label: `Ends ${momentLine(at, now)}` };
+  if (team.permission) return { tone: 'success', label: `Holds until ${team.canRenew ? 'you end' : 'the owner ends'} it` };
+  if (team.reason === 'permission-paused') return { tone: 'warning', label: 'Paused' };
+  if (team.reason === 'permission-missing') return { tone: 'warning', label: 'Missing' };
+  return { tone: 'neutral', label: 'Not in use now' };
 }
 
 /** What a person must know before anything else: the team stands still, members paused, or the permission ends or ended. */
@@ -153,8 +171,18 @@ export function stepBar(goal: TeamGoal): readonly { readonly index: number; read
   return Array.from({ length: goal.steps ?? 0 }, (_, index) => ({ index, done: index < (goal.stepsDone ?? 0) }));
 }
 
+/** "3 of 5 steps" */
+export function stepsText(goal: TeamGoal): string {
+  return goal.steps ? `${goal.stepsDone ?? 0} of ${countText(goal.steps, 'step', 'steps')}` : 'No steps yet';
+}
+
+/** Name and role of the member that answers for a goal; without one the name is null, and a goal held by the Owner has no role. */
+export function responsibleOf({ filled, name, handle, role }: GoalResponsible): { readonly name: string | null; readonly role: string } {
+  return { name: filled ? name || handle || 'A member' : null, role: role ?? '' };
+}
+
 export function goalProgress(goal: TeamGoal): string {
-  const steps = goal.steps ? `${goal.stepsDone ?? 0} of ${countText(goal.steps, 'step', 'steps')}.` : 'No steps yet.';
+  const steps = `${stepsText(goal)}.`;
   const next = goal.waitsFor ?? goal.next;
   return next ? `${steps} Next: ${next}` : steps;
 }
@@ -192,10 +220,25 @@ export function memberState(member: TeamMember): StateText {
   }
 }
 
-/** "Quinn, product manager"; a member that carries its role as name shows it once. */
-export function memberTitle(member: TeamMember): string {
+/** The role beside the name; null for a member that carries its role as name. */
+export function memberRole(member: TeamMember): string | null {
   const role = member.role.toLowerCase();
-  return member.name.toLowerCase().includes(role) ? member.name : `${member.name}, ${role}`;
+  return member.name.toLowerCase().includes(role) ? null : role;
+}
+
+/** "Checks the goal “A new version every day” now"; null while no session runs. */
+export function sessionText({ session }: TeamMember): string | null {
+  if (!session) return null;
+  const { kind, target } = session;
+  const at = target ? ` at ${target}` : '';
+  switch (kind) {
+    case 'goal-check': return target ? `Checks the goal “${target}” now` : 'Checks a goal now';
+    case 'weekly-look': return `Takes the weekly look${at} now`;
+    case 'regular-look': return `Takes a regular look${at} now`;
+    case 'second-try': return 'Tries the last work again now';
+    case 'asked': return 'Works on a request of a person now';
+    default: return 'Works now';
+  }
 }
 
 /** Roles whose id is not their title in lower case. */
@@ -219,10 +262,10 @@ export function nextRunText(member: TeamMember, now: Date): string {
     : `Next run: ${momentText(member.nextRunAt, now)}`;
 }
 
-/** The used share of the weekly budget, 0 to 100. */
-export function budgetPercent(detail: TeamMemberDetail): number {
+/** The used share of the weekly budget in percent, also above 100; null without a budget to measure it by. */
+export function budgetPercent(detail: TeamMemberDetail): number | null {
   const { used, allowance } = detail.budget;
-  return allowance > 0 ? Math.min(100, Math.round(used / allowance * 100)) : 0;
+  return allowance > 0 ? Math.round(used / allowance * 100) : null;
 }
 
 /** The phone address of what a result is about; a card has no page on the phone. */

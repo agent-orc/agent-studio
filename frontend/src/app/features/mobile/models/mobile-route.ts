@@ -16,6 +16,14 @@ export interface MobileRoute {
   readonly subPath: readonly string[];
 }
 
+/** The second tab of the Team page, `#/m/team/goals`. */
+export const TEAM_GOALS_TAB = 'goals';
+
+/** Whether the route shows a page below another one. A tab of a page has its own address, but is no sub-page. */
+export function isSubPath({ page, subPath }: MobileRoute): boolean {
+  return subPath.length > 0 && !(page === 'team' && subPath.length === 1 && subPath[0] === TEAM_GOALS_TAB);
+}
+
 function isMobilePage(value: string | undefined): value is MobilePageId {
   return (MOBILE_PAGE_IDS as readonly string[]).includes(value ?? '');
 }
@@ -45,7 +53,7 @@ export function mobileRoutePath(route: MobileRoute): string {
  * middle has no page. Null for a page of the navigation bar.
  */
 export function parentRoute(route: MobileRoute, target?: readonly string[]): MobileRoute | null {
-  if (route.subPath.length > 0) return { page: route.page, subPath: target ?? route.subPath.slice(0, -1) };
+  if (isSubPath(route)) return { page: route.page, subPath: target ?? route.subPath.slice(0, -1) };
   return route.page === 'now' ? { page: 'today', subPath: [] } : null;
 }
 
