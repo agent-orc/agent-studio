@@ -417,6 +417,7 @@ public static class RoutePermissionCatalog
         // operate runs in at least one project.
         Add("R", IamPermissions.ProjectRead,
             "/api/operator/decisions", "/api/operator/decisions/stream", "/api/operator/attention", "/api/operator/attention/brief",
+            "/api/operator/projects/brief",
             "/api/operator/watcher/lease",
             "/api/operator/capacity", "/api/operator/now", "/api/operator/backups", "/api/operator/push");
         // AGT-5446: a person who may read the attention list manages the own phones; the handler
@@ -634,6 +635,7 @@ public static class RoutePermissionCatalog
         Add("POST", IamPermissions.ProjectSettingsWrite, "/api/projects/{}/incident-webhook/test");
         Add("W", IamPermissions.ProjectSettingsWrite, "/api/projects/{}");
         Add("PUT", IamPermissions.ProjectSettingsWrite, "/api/projects/{}/*");
+        Add("DELETE", IamPermissions.ProjectSettingsWrite, "/api/projects/{}/success-measure");
         Add("PUT", IamPermissions.ProjectSettingsWrite, "/api/projects/{}/model-selection-overrides/{}");
         Under("W", IamPermissions.ProjectSettingsWrite, "/api/projects/{}",
             "areas/{}/glossary", "build-profile", "build-profile/validate", "execution/override", "test-execution",
