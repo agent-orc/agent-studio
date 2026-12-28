@@ -635,6 +635,9 @@ saves at once.
   question loses its answer and is read again; a failed answer stays and can be
   sent again. An answer in a document gives the document a new revision, so the next question
   of the same document is read again, and sent only when it still says the same.
+- While no Google Gemini key is stored, the first page shows the Owner one line with a
+  link to Settings > Google Gemini (AGT-5605). Every page with speech uses the same
+  `GeminiKeyLinkComponent` from `features/secrets`.
 - `reads` and `actions` in `sub-app.registry.ts` list every route the page requests;
   `POST /api/operator/attention/detail`, `POST /api/tasks/reference-status` and
   `POST .../morning-round/runs/plan` only read.

@@ -71,6 +71,8 @@ export const SUB_APPS: readonly SubAppManifest[] = [
       'GET /api/projects/{project}/bugs',
       'GET /api/projects/{project}/cycle-time',
       'GET /api/usage/cockpit',
+      // Whether the key for speech is stored; the answer never holds a value.
+      'GET /api/secrets',
       // The texts, figures and charts of the round, its schedule, and the runs that wrote the texts.
       'GET /api/projects/{project}/morning-round',
       'GET /api/projects/{project}/morning-round/board',

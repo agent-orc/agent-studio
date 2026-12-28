@@ -45,6 +45,7 @@ public static class AccessSecurityRouteInventory
         "/api/first-run/",
         "/api/v1/management/github-app",
         "/api/v1/management/credential-inventory",
+        "/api/workspace/gemini/",
     ];
 
     public static bool RequiresOwner(string pattern)

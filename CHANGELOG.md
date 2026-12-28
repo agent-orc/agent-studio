@@ -46,6 +46,7 @@ Studio, not in the generated sections.
 
 ### Added
 
+- Settings > Google Gemini stores the one Gemini key of the workspace for the speech functions. The Owner saves, tests, replaces and removes it there, and it is never shown again. `POST /api/workspace/gemini/test` answers `ok`, `refused`, `quota` or `unreachable`. See `docs/operations/security/secret-provider.md` (AGT-5605).
 - A prepared version names the changes that need the Owner: stored data, roles, sign-in and server setup, with the old and the new value. `prepared.json` lists them in `ownerFacts` and marks a new deploy service with `serviceUpdate`. Nothing is stopped. See `docs/operations/setup/studio-deploy.md`, "Owner facts" (AGT-5535).
 - The server computes the figures of the morning round (AGT-5603). `GET /api/projects/{project}/morning-round/board` returns three key figures, a comparison and the chart data of all widgets for each of the six roles, and says in plain words what nobody measures. The Owner chooses the widgets of the overview and the report per role with `PUT .../board/{roleId}/choice`.
 - The Studio web server can take the interface from the folder `web-live` below `STUDIO_DATA_DIR`. Switching its link `current` needs no restart, and without the link the interface comes from the image as before. A normal deploy removes the link, a way back restores it, and version folders older than seven days are removed. An installed stack needs one Owner step, described in `docs/operations/setup/studio-deploy.md` (AGT-5569).
