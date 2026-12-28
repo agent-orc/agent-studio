@@ -731,6 +731,7 @@
 /api/workspaces/{workspaceId}/skills/{skillNamespace}/{skillName}/export	free	-	-	-
 /api/workspaces/{workspaceId}/skills/{skillNamespace}/{skillName}/outcomes	free	-	-	-
 /api/workspaces/{workspaceId}/skills/{skillNamespace}/{skillName}/revision-proposal	free	-	-	-
+/api/workspaces/{workspaceId}/portraits/{sha256}	free	-	-	-
 /git/{workspace}/{project}.git/info/refs	free	-	-	-
 /healthz	free	-	-	-
 /healthz/container	free	-	-	-

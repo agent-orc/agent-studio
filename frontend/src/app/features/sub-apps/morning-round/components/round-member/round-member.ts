@@ -3,7 +3,6 @@ import { rxResource } from '@angular/core/rxjs-interop';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { teamHref } from '../../../../../core/navigation/studio-route';
 import { withRouteSegment } from '../../../../../core/navigation/url-hash.util';
-import { portraitOf } from '../../../../../domain/morning-round/round-roles';
 import { NowTickService } from '../../../../../services/now-tick.service';
 import { TaskService } from '../../../../../services/task.service';
 import { ReportWidgetCardComponent } from '../../../../report-widgets';
@@ -15,7 +14,7 @@ import { cardKeys, entryOf, madeBy, oldFigures, pageText, roundTime, roundTitle,
 import type { AskedMember, PreparedAnswer } from '../../models/round-ask';
 import type { RoundProject } from '../../models/round-project';
 import { notesFor, type NoteAuthor, type RoundRow } from '../../models/round-question';
-import { notStaffed, ready, seatLabel, type RoundSeat, type RoundStop } from '../../models/round-seat';
+import { lineOf, notStaffed, portraitOf, ready, seatLabel, type RoundSeat, type RoundStop } from '../../models/round-seat';
 import { counted, inSentence, stampText } from '../../models/round-text';
 import { MorningRoundService } from '../../services/morning-round.service';
 import { RoundAnswersService } from '../../services/round-answers.service';
@@ -64,7 +63,8 @@ export class RoundMemberComponent {
   protected readonly member = computed(() => ready(this.seat().member));
   protected readonly absent = computed(() => notStaffed(this.seat()));
   protected readonly figure = computed(() => ready(this.seat().figure));
-  protected readonly portrait = computed(() => portraitOf(this.seat().role));
+  protected readonly portrait = computed(() => portraitOf(this.seat()));
+  protected readonly line = computed(() => lineOf(this.seat()));
   protected readonly page = computed(() => {
     const { label, route } = studioPageOf(this.seat().role.figure, this.project());
     return { label, href: withRouteSegment(window.location.hash, route) };

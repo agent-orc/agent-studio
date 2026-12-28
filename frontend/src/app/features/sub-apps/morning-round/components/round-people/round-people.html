@@ -1,7 +1,7 @@
 <nav class="people" aria-label="Reports" data-testid="morning-round-people">
   @for (stop of stops(); track stop.seat.role.id) {
     <a class="person" [attr.data-testid]="'morning-round-report-of-' + stop.seat.role.id" [href]="stop.href" [attr.aria-current]="stop.current ? 'page' : null">
-      <img class="person__face" [class.person__face--absent]="notStaffed(stop.seat)" [src]="portraitOf(stop.seat.role)" alt="" width="32" height="32" />
+      <img class="person__face" [class.person__face--absent]="notStaffed(stop.seat)" [src]="portraitOf(stop.seat)" alt="" width="32" height="32" />
       <span class="person__who">
         <b>{{ ready(stop.seat.member)?.name ?? (notStaffed(stop.seat) ? 'Not staffed' : stop.seat.role.short) }}</b>
         <small>{{ stop.seat.role.title }}</small>

@@ -22,6 +22,7 @@
           · <span data-testid="morning-round-report-date">{{ latest.age ? 'last report ' + inSentence(latest.date) + ', ' + latest.age : 'reported ' + inSentence(latest.date) }}</span>
         }
       </p>
+      <p class="headline__line" data-testid="morning-round-line">{{ line() }}</p>
       @if (text(); as shown) {
         <p class="headline__text" data-testid="morning-round-headline">{{ shown.headline }}</p>
       } @else if (absent()) {

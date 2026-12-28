@@ -2924,6 +2924,13 @@ records the Owner's decisions for PT-14.
   the compatible `displayName` field, `handle`, `previousHandles`, `nameHistory`,
   the effective settings, state and activation history. Follow-up requests may
   use the returned stable instance ID.
+  A workspace member whose team file sets a
+  [look](../contracts/team-definition.md#look-and-voice) also has
+  `presentation: { line, portraitUrl }`, each only when set; `portraitUrl` is the
+  address of the stored picture. By default the values are those of the place
+  the member holds. With the optional query `projectId` on the workspace
+  collection they are those that apply in that project. The list
+  `GET /api/workspaces/{id}/team-members` has the same field in `instances`.
   The Owner's installation roster at `GET /api/team-members/installation/team`
   and the `role` object in `GET /api/team-members/installation/team/{role}`
   include `name` and `handle` for instantiated roles. These fields are null

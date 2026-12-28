@@ -628,7 +628,10 @@ member goes to the project chat at once, and "Schedule and skills" saves at once
 - `domain/morning-round/round-roles.ts` holds the six roles with their order, title
   and portrait (`src/assets/portraits/<role>.svg`, served as
   `assets/portraits/`, only through `<img>`). `models/round-role.ts` adds the line
-  under the name and the figure.
+  under the name and the figure. A member whose team file sets a
+  [line or picture](../contracts/team-definition.md#look-and-voice) shows those
+  instead (`lineOf` and `portraitOf` in `models/round-seat.ts`); the tiles and "Schedule
+  and skills" show the picture. The player knows only names, so it shows the drawing of the role.
 - `MorningRoundService` reads every part on its own, so one failed read shows
   "Not available" and the others stay. The member of a role is the working instance
   placed in the project, else the one in the workspace. The sentence is
@@ -2536,6 +2539,9 @@ member that would cross a card is not drawn; it stands in the member panel. On
 a phone there are no lines and the cards take the full width. All cards have
 one size. The project stands on a card only when the members work for
 different projects; model and version stand in the member panel and the list.
+The round frame of a member (`member-picture/`, also on the tab Work) shows the
+[picture of the team file](../contracts/team-definition.md#look-and-voice), and
+the monogram without one or when it does not load.
 
 ### Tab Work (AGT-5418)
 
