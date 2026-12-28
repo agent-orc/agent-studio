@@ -45,7 +45,7 @@ are kind aliases.
   environment whether its current release contains them all (`live`), only
   some (`older`) or none (`not-deployed`). `lastChange` is the newest of
   those commits.
-- **Document** (plan, decision, research, guide, story). `counts` of its
+- **Document** (plan, decision, research, guide, story, goal). `counts` of its
   cards per state, the state of each card, and `files`: the state of its page
   and of its `workbench.json`. The cards are the Dossier's members (the same
   set as its card list) plus, while the document is open (not documented or

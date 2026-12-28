@@ -221,9 +221,22 @@ test('doc list filters by project, kind, area, tag and status', async t => {
   assert.deepEqual(await keys(['--status', 'current']), ['DEMO-W5']);
 
   const text = await run(['doc', 'list', '--project', 'Demo', '--kind', 'research'], { json: false });
-  assert.equal(text.stdout, 'DEMO-W3    research/in-progress     Spend audit  [token-economy]\n');
+  assert.equal(text.stdout, 'DEMO-W3    Research/in-progress     Spend audit  [token-economy]\n');
   const none = await run(['doc', 'list', '--kind', 'story'], { json: false });
   assert.equal(none.stdout, 'No Dossiers match.\n');
+});
+
+test('doc list --kind goal shows the goal documents with the label from the server', async t => {
+  const { run, routes } = await fixture(t);
+  assert.equal((await run(['doc', 'list', '--kind', 'goal'], { json: false })).stdout, 'No Dossiers match.\n');
+  routes.dossiers.set('Demo/move-page', { ...routes.dossiers.get('Demo/spend-audit'), id: 'move-page', key: 'DEMO-W6', title: 'The move',
+    kind: 'goal', state: 'active', status: 'decided', tags: [] });
+
+  const listed = await run(['doc', 'list', '--kind', 'goal']);
+  assert.deepEqual(listed.data.dossiers.map(row => [row.key, row.kind, row.kindLabel, row.state, row.column]),
+    [['DEMO-W6', 'goal', 'Goal', 'active', 'in-delivery']]);
+  const text = await run(['doc', 'list', '--kind', 'goal'], { json: false });
+  assert.equal(text.stdout, 'DEMO-W6    Goal/active              The move\n');
 });
 
 test('doc board groups by the map columns with counts, cards done and open decisions', async t => {
@@ -238,7 +251,7 @@ test('doc board groups by the map columns with counts, cards done and open decis
   assert.equal(area.stdout, [
     'Draft (0): cards 0/0 done, 0 open decisions', '  -',
     'Proposed (0): cards 0/0 done, 0 open decisions', '  -',
-    'In delivery (1): cards 3/4 done, 0 open decisions', '  DEMO-W3    research  Spend audit  cards 3/4',
+    'In delivery (1): cards 3/4 done, 0 open decisions', '  DEMO-W3    Research  Spend audit  cards 3/4',
     'Current (1): cards 2/2 done, 0 open decisions', '  DEMO-W5    -         Token guide  cards 2/2',
     'Archived (0): cards 0/0 done, 0 open decisions', '  -', ''].join('\n'));
 });
