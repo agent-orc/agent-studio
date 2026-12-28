@@ -29,9 +29,7 @@ describe('ProjectWorkspaceSectionComponent (smoke)', () => {
     fixture.componentRef.setInput('projectName', 'demo');
     fixture.componentRef.setInput('currentWatchPath', '/tmp/demo');
 
-    try { fixture.detectChanges(); } catch (e) {
-      console.warn('[smoke] ProjectWorkspaceSectionComponent initial render skipped:', (e as Error).message);
-    }
+    fixture.detectChanges();
     expect(fixture.componentInstance).toBeTruthy();
   });
 });

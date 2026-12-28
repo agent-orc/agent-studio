@@ -97,10 +97,8 @@ describe('ProjectPipelinePanelComponent (smoke)', () => {
       ],
     }).compileComponents();
     const fixture = TestBed.createComponent(ProjectPipelinePanelComponent);
-    fixture.componentRef.setInput('projectName', undefined);
-    try { fixture.detectChanges(); } catch (e) {
-      console.warn('[smoke] ProjectPipelinePanelComponent initial render skipped:', (e as Error).message);
-    }
+    fixture.componentRef.setInput('projectName', 'demo');
+    fixture.detectChanges();
     expect(fixture.componentInstance).toBeTruthy();
   });
 });
