@@ -50,10 +50,13 @@ internal sealed class RoundBoardService(RoundTeamSource team, RoundDeploySource 
     /// Stores the values at the end of a round, over those of the first read of the day. Nobody asks for this read,
     /// so the questions, which depend on the person, keep their stored value.
     /// </summary>
-    internal async Task RecordRoundEnd(ProjectRecord project)
+    /// <exception cref="OperationCanceledException">Cancelled before the sources were read; nothing was stored.</exception>
+    internal async Task RecordRoundEnd(ProjectRecord project, CancellationToken ct)
     {
         var clock = Clock(project);
-        Record(project, clock, await Facts(project, clock, viewer: null, fresh: true, Timeout.InfiniteTimeSpan), replace: true);
+        var facts = await Facts(project, clock, viewer: null, fresh: true, Timeout.InfiniteTimeSpan, ct);
+        ct.ThrowIfCancellationRequested();
+        Record(project, clock, facts, replace: true);
     }
 
     private RoundClock Clock(ProjectRecord project)
@@ -70,7 +73,8 @@ internal sealed class RoundBoardService(RoundTeamSource team, RoundDeploySource 
         _ => throw new ArgumentOutOfRangeException(nameof(roleId), roleId, "The role has no board."),
     };
 
-    private async Task<RoundBoardFacts> Facts(ProjectRecord project, RoundClock clock, AccessViewer? viewer, bool fresh, TimeSpan budget)
+    private async Task<RoundBoardFacts> Facts(ProjectRecord project, RoundClock clock, AccessViewer? viewer, bool fresh, TimeSpan budget,
+        CancellationToken ct = default)
     {
         // The deploy area knows a project by the name of its watch path.
         var name = ProjectCycleTimeService.ResolveWatchPath(scanner, projects, project.Id)?.Name ?? project.DisplayName;
@@ -101,7 +105,7 @@ internal sealed class RoundBoardService(RoundTeamSource team, RoundDeploySource 
         var split = Of("quota-split", "The tokens of the week", () => quota.Split(project));
         var staff = Of("staff", "The team members", () => team.Staff(project));
         // The real clock limits the wait: a slow disk does not care which time the board is computed for.
-        await Task.WhenAny(Task.WhenAll(reads), Task.Delay(budget));
+        await Task.WhenAny(Task.WhenAll(reads).WaitAsync(ct), Task.Delay(budget, CancellationToken.None));
         return new(questions?.Now ?? new(clock.NowUtc, null, "The open questions are read for a person only."), goals.Now, runs.Now, release.Now,
             next.Now, systems.Now, hosts.Now, checks.Now, bugs.Now, testRuns.Now, testCounts.Now, queue.Now, waits.Now, week.Now, split.Now, staff.Now);
     }

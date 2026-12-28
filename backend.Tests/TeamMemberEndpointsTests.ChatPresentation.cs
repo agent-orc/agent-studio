@@ -35,7 +35,7 @@ public sealed partial class TeamMemberEndpointsOccurrenceTests : TeamMemberEndpo
                     sp.GetRequiredService<GlobalOrchestratorSessionStore>(), sp.GetRequiredService<GlobalOrchestratorBootstrap>(),
                     sp.GetRequiredService<TaskScannerService>(), config, NullLogger<OrchestratorChatService>.Instance,
                     recipients: sp.GetRequiredService<ChatRecipientResolver>(),
-                    memberGrounds: sp.GetRequiredService<ChatMemberGrounds>());
+                    memberGrounds: sp.GetRequiredService<ChatMemberGrounds>(), memberProposals: sp.GetRequiredService<ChatMemberProposals>());
             });
         });
         var project = RegisterAlpha(factory);
@@ -47,7 +47,9 @@ public sealed partial class TeamMemberEndpointsOccurrenceTests : TeamMemberEndpo
         var scope = new TeamScope(project.WorkspaceId, project.Id);
         var data = factory.Services.GetRequiredService<StudioDataRepository>();
         data.Read(scope.Path);
-        var team = new TeamDefinition(1, [member.InstanceId!], [], []);
+        // With a right the member has a kind of action to propose.
+        var team = new TeamDefinition(1, [member.InstanceId!], [],
+            [new(OperatorOperationIds.TeamMemberProposalDraft, TeamDecisionRight.Alone, member.Handle!, scope)]);
         WriteDataByHand(data.Root, scope.Path, JsonSerializer.Serialize(team, TeamDefinition.Json));
 
         var (plain, plainCall) = await Ask("plain-card");
@@ -98,6 +100,6 @@ public sealed partial class TeamMemberEndpointsOccurrenceTests : TeamMemberEndpo
         // Ids and times of the two conversations differ; everything the member may do does not.
         static string Comparable(string prompt, string card) => System.Text.RegularExpressions.Regex.Replace(
             prompt.Replace(card, "card", StringComparison.Ordinal),
-            @"\d{4}-\d{2}-\d{2}T[0-9:.]+Z?|\b[0-9a-f]{8,64}\b|[0-9a-f-]{36}|sha256:[0-9a-f]+", "x");
+            @"\d{4}-\d{2}-\d{2}T[0-9:.]+Z?|\b[0-9a-f]{8,64}\b|[0-9a-f-]{36}|sha256:[0-9a-f]+|rcp_[0-9a-f]+", "x");
     }
 }

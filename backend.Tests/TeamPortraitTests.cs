@@ -29,6 +29,8 @@ public sealed class TeamPortraitTests
         Assert.True(validator.Matches(path));
         Assert.Null(validator.Error(path, Picture));
         Assert.False(validator.Matches("workspaces/ws-default/team/team.json"));
+        // Git lists the folder too; it is no portrait.
+        Assert.False(validator.Matches("workspaces/ws-default/portraits"));
     }
 
     /// <summary>The drawing style Pixel, as the page "Look and voice" sends it (AGT-5550).</summary>
