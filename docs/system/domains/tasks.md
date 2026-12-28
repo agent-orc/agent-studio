@@ -3395,6 +3395,8 @@ from completion backfill, cycle time, throughput, and environment flow metrics.
   `TaskScopedTestEvidenceReader.cs`: project-wide test-run lifecycle plus the
   read-time card evidence projection derived from the latest task-owned commit,
   Git ancestry, Remote Review build-tests grades, and deterministic gate logs.
+  `TaskEvidenceFileStore.cs` keeps the parsed result of each report and gate
+  log until its length or last write time changes, for at most 20,000 files.
 - [`backend/Features/Tasks/ReviewEvidenceLog.cs`](../../../backend/Features/Tasks/ReviewEvidenceLog.cs) and
   `ScreenshotIndexService.cs`: review evidence and visual proof.
 - `backend/Features/TeamMembers/`: team member descriptor, catalogue, workspace
