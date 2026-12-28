@@ -1,3 +1,6 @@
+import type { RoundMark, RoundSource } from './round-record';
+import { dayOf, daysBetween } from './round-text';
+
 /** The fields read from `GET /api/projects/{p}/morning-round`. */
 export interface RoundDayMember {
   readonly roleId: string;
@@ -12,6 +15,8 @@ interface RoundFact { readonly id: string; readonly value: string; readonly form
 export interface RoundDayText {
   readonly writtenAtUtc: string;
   readonly say: string;
+  readonly mark: RoundMark;
+  readonly sources: readonly RoundSource[];
   readonly facts: readonly RoundFact[];
   /** A round written before reports were part of it has none. */
   readonly report?: { readonly title?: string | null } | null;
@@ -60,6 +65,11 @@ export function headlineOf(text: RoundDayText): string {
 export function writtenAt(day: RoundDay): Date | null {
   const times = day.members.map(member => Date.parse(member.text?.writtenAtUtc ?? '')).filter(Number.isFinite);
   return times.length ? new Date(Math.max(...times)) : null;
+}
+
+/** Whether the newest round is the one of today. */
+export function isOfToday(day: RoundDay | null, now: Date): day is RoundDay {
+  return !!day?.date && daysBetween(dayOf(day.date), now) === 0;
 }
 
 /** Members of a run that are through, written or not. */

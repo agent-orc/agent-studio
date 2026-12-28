@@ -17,7 +17,7 @@ const seat = (latest: RoundReport | null = report(0), staffed = true): RoundSeat
   member: { state: 'ready', value: staffed ? { id: 'I1', name: 'Jordan', report: { state: 'ready', value: latest } } : null },
 });
 const day = (change: Partial<RoundDayMember>, date = '2026-12-28'): RoundDay => ({ date, members: [{ roleId: ROLE.id, instanceId: 'I1', state: 'written', ...change }] });
-const text = { writtenAtUtc: '2026-12-28T06:00:00Z', say: 'Now {f:bugs} bugs are open', facts: [{ id: 'bugs', value: '4', form: 'number' }] };
+const text = { writtenAtUtc: '2026-12-28T06:00:00Z', say: 'Now {f:bugs} bugs are open', mark: 'proven' as const, sources: [], facts: [{ id: 'bugs', value: '4', form: 'number' }] };
 const run = (state: RoundRun['members'][number]['state']): RoundRun => ({ id: 'R', finishedAtUtc: null, members: [{ roleId: ROLE.id, instanceId: 'I1', state }] });
 const tile = (facts: Partial<RoundTileFacts>, from = seat()) => roundTile(from, { day: null, run: null, board: null, deadline: null, now: NOW, ...facts });
 

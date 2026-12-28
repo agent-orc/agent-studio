@@ -46,6 +46,7 @@ Studio, not in the generated sections.
 
 ### Added
 
+- Ask the whole team on the start page of the morning round (AGT-5551). The chief of staff gives a short answer from today's round. When a colleague knows more, "Ask <name>" asks that colleague with one tap, two colleagues at most for each question. Without an active chief of staff the question goes to the Studio chat, and the page says so.
 - Ask a member of the morning round a question on its page (AGT-5546). The question goes to the project chat with that member as recipient, and the steps and the answer appear on the page as they arrive, with Stop, the chat's failure text, "Open in the chat" and a proposed handover. While another answer runs, the question waits in the chat's queue. The answer says whether it is proven, derived or unknown and names its sources; without a valid `studio-mark` block it says "Not marked".
 - Settings > Google Gemini stores the one Gemini key of the workspace for the speech functions. The Owner saves, tests, replaces and removes it there, and it is never shown again. `POST /api/workspace/gemini/test` answers `ok`, `refused`, `quota` or `unreachable`. See `docs/operations/security/secret-provider.md` (AGT-5605).
 - A prepared version names the changes that need the Owner: stored data, roles, sign-in and server setup, with the old and the new value. `prepared.json` lists them in `ownerFacts` and marks a new deploy service with `serviceUpdate`. Nothing is stopped. See `docs/operations/setup/studio-deploy.md`, "Owner facts" (AGT-5535).

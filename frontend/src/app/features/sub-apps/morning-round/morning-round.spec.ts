@@ -39,7 +39,8 @@ describe('MorningRoundComponent', () => {
       fixture.detectChanges();
     }
   }
-  const pending = () => http.match(() => true);
+  /** The open reads of the round. Who can answer a question to the team is part of `round-ask.spec.ts`. */
+  const pending = () => http.match(request => !request.url.endsWith('/orchestrator-chat/recipient'));
   /** Answer every open read for a project without members or events; `failing` marks one that fails. Returns their number. */
   function answer(failing = 'none'): number {
     const answers: readonly [string, object][] = [
