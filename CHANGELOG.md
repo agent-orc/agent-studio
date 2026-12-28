@@ -78,6 +78,7 @@ Studio, not in the generated sections.
 - Legacy-plane completion contract test: claim over `/api/runner/claim`, the production slot, continuation evidence and completion request, accepted by `POST /api/runner/completion`; it fails on the 0.9.3 runner code (AGT-2985).
 - The deployment regression scenario runs the coding attempt on both runner planes: a new smoke step boots the backend monolith, a second real runner and a smart-HTTP fixture repository for the legacy plane the fleet uses (AGT-2985).
 - `agent-runner-deploy` waits up to ten minutes after a promotion for an accepted completion and otherwise prints the rollback command; `agent-runner-deploy verify-completions` reruns the check (AGT-2985).
+- The morning round has a page "Schedule and skills" for the Owner (AGT-5610), at `#/apps/morning-round/setup` and from the card "Team" in the general settings of a project. It holds the schedule, the tokens of the day, the run of today with "Write again" per member, the skills behind the reports, the widgets of each member, and earlier runs. A suggestion for a skill or a widget becomes a card in the backlog.
 
 ### Changed
 

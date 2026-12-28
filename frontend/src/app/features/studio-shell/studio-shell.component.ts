@@ -248,7 +248,7 @@ export class StudioShellComponent {
   /** Bubbles to app.ts so the parent can flip the orchestrator side
    *  sheet open without the shell needing a reference to it. */
   readonly chatToggle = output<void>();
-  /** AGT-5394: "Phone view" in the compact header's More menu opens `#/m/decide`. */
+  /** AGT-5394: "Phone view" in the compact header's More menu opens `#/m/today`. */
   readonly phoneViewRequested = output<void>();
   /** AGT-5495: the sub-apps the More menu lists after the phone view; wider headers list them in the account menu. */
   readonly subApps = inject(SUB_APP_MENU);

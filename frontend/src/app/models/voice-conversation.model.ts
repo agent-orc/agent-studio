@@ -8,7 +8,7 @@ export interface VoiceConversationState {
 }
 
 /** Name of the Google key in the workspace secrets. */
-export const VOICE_KEY_NAME = 'AGENT_STUDIO_GEMINI_API_KEY';
+export const VOICE_KEY_NAME = 'gemini-api-key';
 
 export function voiceConversationUrl(projectName: string): string {
   return `/api/projects/${encodeURIComponent(projectName)}/voice-conversation`;

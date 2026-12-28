@@ -114,13 +114,13 @@ public sealed class VoiceConversationTests : IDisposable
 
         Assert.Equal((true, false, true), State(await client.GetFromJsonAsync<JsonElement>(Setting)));
         var error = await AssertRefused(await Start(client), HttpStatusCode.Conflict, "voice-key-missing");
-        Assert.Contains("AGENT_STUDIO_GEMINI_API_KEY", error, StringComparison.Ordinal);
+        Assert.Contains("gemini-api-key", error, StringComparison.Ordinal);
 
         // A revoked key is as good as none.
         await StoreKey(host);
         Assert.Equal((true, true, true), State(await client.GetFromJsonAsync<JsonElement>(Setting)));
         var secrets = host.Services.GetRequiredService<ISecretProvider>();
-        await secrets.RevokeAsync(SecretScope.Workspace, SecretAccessPolicy.VoiceApiKeyName, version: null, SecretActor.Human("first.owner"));
+        await secrets.RevokeAsync(SecretScope.Workspace, SecretAccessPolicy.GeminiApiKeyName, version: null, SecretActor.Human("first.owner"));
         Assert.Equal((true, false, true), State(await client.GetFromJsonAsync<JsonElement>(Setting)));
         await AssertRefused(await Start(client), HttpStatusCode.Conflict, "voice-key-missing");
         Assert.Empty(_google.Calls);
@@ -227,7 +227,7 @@ public sealed class VoiceConversationTests : IDisposable
 
     [Fact]
     public void The_key_is_for_the_studio_server_only()
-        => Assert.True(SecretAccessPolicy.IsPlatformOnly(SecretAccessPolicy.VoiceApiKeyName));
+        => Assert.True(SecretAccessPolicy.IsPlatformOnly(SecretAccessPolicy.GeminiApiKeyName));
 
     private void AssertNoKey(string text) => Assert.DoesNotContain(_key, text, StringComparison.Ordinal);
 
@@ -251,7 +251,7 @@ public sealed class VoiceConversationTests : IDisposable
         => client.PostAsJsonAsync(Session, new { instanceId = member, pageText = text });
 
     private Task StoreKey(WebApplicationFactory<Program> host) => host.Services.GetRequiredService<ISecretProvider>()
-        .PutAsync(SecretScope.Workspace, SecretAccessPolicy.VoiceApiKeyName, _key, SecretActor.Human("first.owner"));
+        .PutAsync(SecretScope.Workspace, SecretAccessPolicy.GeminiApiKeyName, _key, SecretActor.Human("first.owner"));
 
     private static void Enable(WebApplicationFactory<Program> host) =>
         host.Services.GetRequiredService<ProjectSettingsService>().SetVoiceConversation("alpha", true);

@@ -11,7 +11,7 @@ export function dayText(at: Date, now: Date): string {
   });
 }
 
-function clock(at: Date): string {
+export function clock(at: Date): string {
   return at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 }
 

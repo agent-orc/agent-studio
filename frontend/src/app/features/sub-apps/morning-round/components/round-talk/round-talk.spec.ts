@@ -39,7 +39,7 @@ describe('RoundTalkComponent', () => {
 
   it('names the place of a missing key instead of the button', async () => {
     const { find } = await setup({ enabled: true, keyStored: false, canEdit: true });
-    expect(find('voice-no-key')!.textContent).toContain('AGENT_STUDIO_GEMINI_API_KEY');
+    expect(find('voice-no-key')!.textContent).toContain('gemini-api-key');
     expect(find('talk')).toBeNull();
   });
 

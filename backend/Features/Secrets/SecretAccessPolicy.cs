@@ -29,8 +29,6 @@ public static partial class SecretAccessPolicy
     public const string PushSigningKeyName = "AGENT_STUDIO_PUSH_SIGNING_KEY";
     public const string GitHubProvisioningTokenName = "AGENT_STUDIO_GITHUB_PROVISIONING_TOKEN";
     public const string GeminiApiKeyName = "gemini-api-key";
-    /// <summary>The Google key of the voice conversation (AGT-5520). The Owner stores it.</summary>
-    public const string VoiceApiKeyName = "AGENT_STUDIO_GEMINI_API_KEY";
 
     /// <summary>
     /// Root material only the platform itself reads: the GitHub App key can mint a
@@ -40,7 +38,7 @@ public static partial class SecretAccessPolicy
     /// </summary>
     public static bool IsPlatformOnly(string? name)
         => name is GitHubAppPrivateKeyName or GitHubAppClientSecretName or GitHubPublishAppPrivateKeyName
-            or GitHubProvisioningTokenName or PushSigningKeyName or GeminiApiKeyName or VoiceApiKeyName
+            or GitHubProvisioningTokenName or PushSigningKeyName or GeminiApiKeyName
             or "quality-studio/api-token" or "quality-studio/signing-key"
             || name?.StartsWith(BenchUsageReaderPrefix, StringComparison.OrdinalIgnoreCase) == true
                 && Guid.TryParseExact(name[BenchUsageReaderPrefix.Length..], "N", out _);

@@ -39,7 +39,7 @@ describe('VoiceConversationSettingsComponent', () => {
     write.flush({ enabled: true, keyStored: false, canEdit: true });
     fixture.detectChanges();
     expect(host.querySelector('[role=status]')!.textContent).toBe('Voice setting saved.');
-    expect(find('no-key')!.textContent).toContain('AGENT_STUDIO_GEMINI_API_KEY');
+    expect(find('no-key')!.textContent).toContain('gemini-api-key');
     http.verify();
   });
 

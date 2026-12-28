@@ -1504,7 +1504,7 @@ export class TaskService {
   }
 
   createJob(req: CreateTaskRequest) {
-    return this.http.post<{ id: string; routing?: import('../models/task.model').ComponentRoutingResolution | null }>(`${this.baseUrl}/tasks`, req);
+    return this.http.post<{ id: string; taskKey?: string | null; routing?: import('../models/task.model').ComponentRoutingResolution | null }>(`${this.baseUrl}/tasks`, req);
   }
 
   resolveComponentRouting(body: import('../models/task.model').ComponentRoutingRequest) {

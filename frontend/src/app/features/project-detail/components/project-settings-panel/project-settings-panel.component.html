@@ -40,6 +40,7 @@
     }
     @case ('settings/general') {
       <app-project-basics-card [projectName]="projectName()" topic="general" />
+      @if (auth.owner() ? projectId() : null; as id) { <app-team-settings-card [projectName]="projectName()" [projectId]="id" /> }
       @if (auth.status()?.profile === 'networked' ? projectId() : null; as id) {
         <sui-setting-group heading="Retention rules" data-testid="project-retention-rules">
           <sui-setting-row [block]="true"><app-retention-rules-table scope="project" [projectId]="id" /></sui-setting-row>

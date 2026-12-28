@@ -297,6 +297,7 @@ AgentStudio.Integration.DeliveryIntegrationQueueBoard | Singleton | AgentStudio.
 AgentStudio.Integration.IArtifactUploadAfterSettlementAlarm | Singleton | factory -> AgentStudio.Integration.IArtifactUploadAfterSettlementAlarm
 AgentStudio.Integration.IDevelopCoverageGit | Singleton | AgentStudio.Integration.DevelopCoverageGit
 AgentStudio.Integration.IEvidenceFlushAlarm | Singleton | factory -> AgentStudio.Integration.IEvidenceFlushAlarm
+AgentStudio.Integration.IIntegrationBranchHistory | Singleton | AgentStudio.Integration.GitIntegrationBranchHistory
 AgentStudio.Integration.IIntegrationLaneStallAlarm | Singleton | factory -> AgentStudio.Integration.IIntegrationLaneStallAlarm
 AgentStudio.Integration.IManagedProjectArtifactCommitService | Singleton | AgentStudio.Integration.ManagedProjectArtifactCommitService
 AgentStudio.Integration.ISteeringDeliveryDiff | Singleton | AgentStudio.Integration.GitSteeringDeliveryDiff

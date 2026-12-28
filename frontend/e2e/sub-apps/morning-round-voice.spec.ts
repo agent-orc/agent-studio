@@ -277,7 +277,7 @@ test.describe('desktop at 1440 px', () => {
   test('without a key the page names its place and has no talk button', async ({ page }) => {
     const voice = await mockVoice(page, { enabled: true, keyStored: false, canEdit: true });
     await openRound(page, MEMBER);
-    await expect(page.getByTestId('morning-round-voice-no-key')).toContainText('AGENT_STUDIO_GEMINI_API_KEY');
+    await expect(page.getByTestId('morning-round-voice-no-key')).toContainText('gemini-api-key');
     await expect(page.getByRole('link', { name: 'Open the workspace secrets' })).toHaveAttribute('href', /#\/workspace\/settings\/secrets$/);
     await expect(page.getByTestId('morning-round-talk')).toHaveCount(0);
     expect(voice.outside).toEqual([]);

@@ -20,10 +20,9 @@ AGT-3228 and its follow-up, not IP-9 storage adapters.
 
 The platform reads its own root material through `GetForPlatformAsync`, limited
 to the workspace scope and audited like a workload read: today the
-[GitHub App](../setup/github-app.md) private key and client secret,
-`gemini-api-key`, the Gemini key of the workspace for
-[speech](../../system/contracts/filesystem.md#speech-agt-5606), and
-`AGENT_STUDIO_GEMINI_API_KEY`, the Google key of the
+[GitHub App](../setup/github-app.md) private key and client secret, and
+`gemini-api-key`, the one Gemini key of the workspace, for
+[speech](../../system/contracts/filesystem.md#speech-agt-5606) and the
 [voice conversation](../setup/voice-conversation.md). No workload receives
 these secrets.
 

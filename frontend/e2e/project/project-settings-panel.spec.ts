@@ -412,7 +412,7 @@ test('the voice conversation is off, says what goes to Google and is switched by
   await toggle.check();
   await voice.getByTestId('voice-conversation-save').click();
   await expect(voice.getByRole('status')).toHaveText('Voice setting saved.');
-  await expect(voice.getByTestId('voice-conversation-no-key')).toContainText('AGENT_STUDIO_GEMINI_API_KEY');
+  await expect(voice.getByTestId('voice-conversation-no-key')).toContainText('gemini-api-key');
   expect(writes).toEqual([{ enabled: true }]);
   for (const [width, height] of [[1440, 900], [390, 844]]) {
     await page.setViewportSize({ width, height });

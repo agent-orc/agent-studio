@@ -18,7 +18,7 @@ internal sealed class VoiceSessionService(ProjectSettingsService settings, ISecr
 {
     internal const int MaxPageTextLength = 12_000;
     private const string Purpose = "voice-conversation";
-    private static readonly SecretReference Key = new(SecretScope.Workspace, SecretAccessPolicy.VoiceApiKeyName);
+    private static readonly SecretReference Key = new(SecretScope.Workspace, SecretAccessPolicy.GeminiApiKeyName);
 
     /// <summary>Whether a usable key is stored, from metadata alone: no value is read.</summary>
     internal async Task<bool> KeyStoredAsync(CancellationToken ct)

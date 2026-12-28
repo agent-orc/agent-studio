@@ -58,15 +58,17 @@ This area covers the surfaces an operator works in every day: the board with its
 
 ### Phone view
 
-On a phone the Studio opens as an app with four pages: Decide, Read, Team and Now. Decide, Read and Team are ready. Now is being built (AGT-5398). The design is in the [phone Dossier](../../mobile-app/index.html).
+On a phone the Studio opens as an app. It starts with Today, which says whether anything needs you; Decide, Read and Team are the other tabs. The page Operations lies below Today. The tab Projects follows with AGT-5590. The design is in the [phone Dossier](../../mobile-app/index.html).
 
 | Element | Behaviour |
 |---|---|
-| Short address | `https://<studio>/m` opens the phone view on every device, also on a computer, and `/m/read`, `/m/team` or `/m/now` opens that page. The address becomes `/#/m/<page>`; an unknown page opens the start page |
-| Address | `#/m/decide`, `#/m/read`, `#/m/team`, `#/m/now`, and paths below them such as `#/m/read/<project>/<document>`; `#/m` opens Decide. Browser Back moves between pages and sub-pages |
+| Short address | `https://<studio>/m` opens the phone view on every device, also on a computer, and `/m/decide`, `/m/read`, `/m/team` or `/m/now` opens that page. The address becomes `/#/m/<page>`; an unknown page opens the start page |
+| Address | `#/m/today`, `#/m/decide`, `#/m/read`, `#/m/team`, `#/m/now` for Operations, and paths below them such as `#/m/read/<project>/<document>`; `#/m` opens Today. Browser Back moves between pages and sub-pages |
 | Opening on a phone | The normal address of the Studio opens the phone view by itself. A phone is a touch device whose shorter screen side is below 600 px, upright or turned; a tablet and a narrow window on a computer open the desktop. A goal and a Dossier open their phone page. A link to one card, one decision, one Magazine article, a sub-app, or a sign-in or approval step opens that. Every other address, such as a saved board or settings page, opens the start page |
 | On the home screen | The installed app starts in the phone view on a phone and in the desktop on a computer |
-| Navigation | A bar at the bottom with icon and label for each page and a count on Decide; a sub-page hides it and shows a back button. Each page keeps its scroll position |
+| Navigation | A bar at the bottom with icon and label for each page and a count on Decide; a sub-page and Operations hide it and show a back button, which leads to the page you came from. Each page keeps its scroll position |
+| Today | One sentence says whether something needs you or what is broken. "You are needed" shows at most two questions: those that cards wait for, and the permission of the team when it ends within 24 hours or has ended; "Decide now" goes through all of them. Below it: what has changed since your last visit on this device, at most three lines; your goals with their state; and one line about Operations. A visit counts as new after 30 minutes away. A part that cannot be loaded says so and the others stay |
+| Tokens of the week | The rings at the top right of every main page show how much of the week's tokens each AI provider has used. An exclamation mark means that the week ends above 100 percent at this pace. A tap opens the percent used, the part of the week that is over, the expected end at this pace and the reset time |
 | Menu | "More" in the page header opens a panel from the bottom edge: "Messages" with its state, "Morning round", "Open the full Studio", the theme (Light, Dark, System) and "Sign out". Back, Escape or a tap outside closes it |
 | Messages | Off until you switch them on for this phone. Then choose "Show the question" or "Only the number" and a quiet time (22:00 to 07:00 at first), or send a test message. On the iPhone the app has to be on the home screen first. A tap on a message opens the question, or the list when it is already answered. Signing out ends the messages on this phone |
 | App icon | Shows the count of the Decide tab where the phone supports it, while the app runs |
@@ -81,7 +83,7 @@ On a phone the Studio opens as an app with four pages: Decide, Read, Team and No
 | Team, list | Says first when the team stands still, since when and why, or that its permission ends within 24 hours. "Renew for 7 days" asks for the second factor in a panel; a person without the right sees the notice without the button. Below it: goals with their steps, limits with state and threshold, the members, and the last results |
 | Team, one goal or member | A goal shows its state, the next step and who takes it, all steps with dates, the latest entries and its documents. A member shows its purpose, next run, weekly budget and last five results; "Write to" opens the chat in the full Studio with the message addressed to it. Roles, budgets and new goals stay on the desktop |
 | Full Studio | "Open the full Studio" starts the desktop in this browser tab. Opening the Studio again shows the phone view. A link of the phone view to a page of the full Studio opens it in the same way. On the desktop below 768 px, the header's More menu offers "Phone view" to return |
-| Now | Shows whether everything runs, with at most three problems that each open the page that helps; cards running, waiting and finished today; finished cards of the last seven days, with the number on a tap; running work, the last version and the subscriptions. A tap on running work opens its short version, its steps with times and a link to the card in the full Studio. The page refreshes every 20 seconds while visible and says how old the data is when that fails |
+| Operations | Says first whether the technology works, with at most three problems that each open the page that helps, and one row each for the websites, the Studio with its version, the test server and the connection to the AI providers. A row that nobody measures yet says "Not measured". Then the work: cards in work, in line and finished today, how many of the line wait for a decision from you, and the running work. Last the finished cards of the last seven days, with the number on a tap. A tap on running work opens its short version, its steps with times and a link to the card in the full Studio. The page refreshes every 20 seconds while visible and says how old the data is when that fails |
 | Loading | The phone view requests no board, no task list and no live board connection; signing in at 390 px returns to the phone address |
 
 ### Sub-apps
@@ -95,7 +97,7 @@ A sub-app is another way to look at the same work, next to the normal Studio pag
 | Open at start | The arrow beside "Studio" holds "Open at start on this device". Studio then opens the sub-app when the link has no address. Leaving through "Studio" keeps the choice; the same menu entry clears it |
 | Unknown address | An address without a known sub-app opens the normal Studio |
 
-The morning round shows where one project stands, through the six people who answer for it, and collects your answers to their open decisions. No answer is sent before "Send" on the last page.
+The morning round shows where one project stands, through the six people who answer for it, and collects your answers to their open decisions. In the round, no answer is sent before "Send" on the last page.
 
 | Element | Behaviour |
 |---|---|
@@ -105,6 +107,7 @@ The morning round shows where one project stands, through the six people who ans
 | State of a tile | "<Name> is writing" or "Waits" during a run, "No report today" with the reason, "Not staffed", or "Report of <weekday>" for an older text. A date to answer by stands at the bottom. The figure stays in all states except while the member writes |
 | Run again | "Only new figures" names the members whose figures changed; "All six" writes every report again. Both show the tokens and what is left of today's limit. Above the limit, your click allows it once. The button is missing while the server cannot start a run |
 | One person | The report of one member: all six people at the top, the headline with a button to the matching Studio page, three key figures, the charts the member chose, the text in four parts ("What happened", "Why", "What I do next", "What I do not know"), the comparison, and "How this report was made". "Previous" and "Next" lead through all six |
+| Listen | "Listen" in the head, with the length of the report, or "Play" in the card "Listen to" below the text reads the report of today aloud and marks the spoken word. "Shorter" ends after the current part, "Tell me more" adds one. The sound stops when you open another member or leave the page. When nothing can be played, the card says why. A member without a text today has neither |
 | Marks and sources | The text and each prepared answer say "Proven", "Derived" or "Unknown" and link their sources. A card shows the lane it is in now |
 | Prepared questions | A tap opens the answer the member wrote with the report. It asks no model and saves nothing |
 | Older figure | Figures and decisions are always live. When a figure changed after the text was written, the page says "The text is older than the figure" with both values and times |
@@ -118,6 +121,10 @@ The morning round shows where one project stands, through the six people who ans
 | Not staffed | Nobody holds this role in the project or its workspace. The figures stay, without a text |
 | Not available | Studio could not read this part. The other parts stay; "Load missing parts again" repeats only what failed |
 | Talk | Only for the Owner, and only when the project setting "Voice conversation in the morning round" is on: speak or type with the member of the page, with transcript, looked-up answers and notes. It decides nothing. See [voice conversation](../../operations/setup/voice-conversation.md) |
+| Schedule and skills | For the Owner, at `#/apps/morning-round/setup` or through project settings, General, Team, "Morning round". Everybody else reads "Only the Owner can open this page" |
+| Schedule | Switches the automatic start on or off, for working days or every day, at 06:00, 07:00 or 08:00. A change is saved at once. The bar shows the tokens used today against the limit |
+| Run of today | Who wrote when, with which skills and tokens, and why a report is missing. "Write again" lets one member write again; when the tokens of the day are not enough, Studio asks first. "Earlier runs" lists every run with its cost |
+| Skills and widgets | The text of each skill, and below the skill of a role its widgets with today's figures: one stands on the overview, one to four in the report. Skills are not edited here: "Suggest a change" and "Ask for a new widget" put a card into the backlog. A trial report comes before the change counts |
 | Weekly quota used | Belongs to the subscriptions of the installation, not to one project. The figure is the most used subscription; the page of the cost controller lists all |
 
 ## How it fits together

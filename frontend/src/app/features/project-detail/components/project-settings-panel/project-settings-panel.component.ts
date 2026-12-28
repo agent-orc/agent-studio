@@ -54,6 +54,7 @@ import { GreenDeployReleaseSettingsComponent } from '../green-deploy-release-set
 import { VoiceConversationSettingsComponent } from '../voice-conversation-settings/voice-conversation-settings';
 import { MorningRoundSpeechSettingsComponent } from '../morning-round-speech-settings/morning-round-speech-settings';
 import { DeployClassSettingsComponent } from '../deploy-class-settings/deploy-class-settings';
+import { TeamSettingsCardComponent } from '../team-settings-card/team-settings-card';
 import { ServerCheckoutStore } from '../../../server-checkout';
 const STORAGE_DEFAULT_CLI = 'defaultCliType';
 const STORAGE_DEFAULT_MODEL_PREFIX = 'defaultModel:';
@@ -108,6 +109,7 @@ interface WorkspaceListItemLite {
     QualityStudioConnectionSettingsComponent,
     IncidentWebhookSettingsComponent,
     WorkloadTrustSettingsComponent,
+    TeamSettingsCardComponent,
   ],
   templateUrl: './project-settings-panel.component.html',
   styleUrl: './project-settings-panel.component.scss',

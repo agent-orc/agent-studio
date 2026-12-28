@@ -159,6 +159,11 @@ export class AuthSessionState {
     const status = this.status();
     return status?.profile === 'networked' && status.authenticated === true;
   });
+  /** The person may use pages for the Owner: the local profile has no roles, and the server decides as well. */
+  readonly owner = computed(() => {
+    const status = this.status();
+    return status?.profile === 'local' || (this.networkedAuthenticated() && status?.user?.role === 'owner');
+  });
   /** AGT-3668: the session holds the Product (contributor) role. */
   readonly productSession = computed(() => this.status()?.user?.role === 'contributor');
   /**

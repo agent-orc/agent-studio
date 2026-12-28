@@ -11,10 +11,11 @@ yes starts nothing, and no card is created.
 ## Set it up
 
 1. Create an API key for the Gemini API in [Google AI Studio](https://aistudio.google.com/api-keys),
-   in a Google project that is used for nothing else. Decide there whether the
+   in a Google project that only Studio uses. Decide there whether the
    project is on the free or the paid tier; see [What goes to Google](#what-goes-to-google).
 2. Open **Settings > Access > Secrets** (`#/workspace/settings/secrets`) and store the
-   key in the workspace scope under the name `AGENT_STUDIO_GEMINI_API_KEY`.
+   key in the workspace scope under the name `gemini-api-key`. "Read the morning round
+   aloud" uses the same key; when it is stored already, steps 1 and 2 are done.
 3. Open the project's **Settings > Agents and models**, switch on **Voice conversation
    in the morning round** and save. Only the Owner can do this, and each change is in
    the control-plane audit as `project.voice-conversation.set`.

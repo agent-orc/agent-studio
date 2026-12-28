@@ -1453,6 +1453,10 @@ otherwise. `Hold` preserves a repair in Auto Review, Human Review, Completed
 or Archive. The repair card starts at the front of Ready and uses the normal
 integration path and publication lease.
 
+A review that finds develop red can open an incident and its repair card before
+any post-merge run (AGT-5621); see "Repair of a red integration branch" in
+[review.md](review.md).
+
 The project post-merge store keeps one open incident per fingerprint, and
 each incident keeps its own clock from its first red receipt; a second
 fingerprint that turns red later does not inherit the first one's age. A
