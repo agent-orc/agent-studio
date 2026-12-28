@@ -205,6 +205,77 @@ test('a second invitation hides the first one-use link while pending', async ({ 
   await expect(invite.getByTestId('access-invite-link')).toContainText('/?invite=inv.second-reviewer');
 });
 
+test('creating an API token asks for the second factor over the form and keeps its entries', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await stubNetworkedOwner(page);
+  const pageErrors: string[] = [];
+  page.on('pageerror', error => pageErrors.push(error.message));
+  let confirmed = false;
+  await page.route('**/api/auth/step-up', route => {
+    confirmed = route.request().postDataJSON().code === '123456';
+    return confirmed ? route.fulfill({ status: 204 }) : json(route, { error: 'invalid-second-factor', message: 'The second factor is invalid.' }, 401);
+  });
+  await page.route('**/api/auth/api-tokens', route => confirmed
+    ? json(route, { token: { id: 'tok_new', name: 'nightly report', expiresAt: '2027-01-27T09:00:00Z' }, secret: ['api', 'tok_new', 'once'].join('.') })
+    : json(route, { error: 'step-up-required', message: 'Verify first.' }, 403));
+  const access = await openAccess(page);
+  await access.getByTestId('access-api-token-open').click();
+  const form = access.getByTestId('access-api-token-form');
+  await form.getByTestId('access-api-token-name').fill('nightly report');
+  await form.getByTestId('access-api-token-role-viewer').check();
+  await form.getByTestId('access-api-token-all-projects').uncheck();
+  await form.getByTestId('access-api-token-project-PROJ-002').check();
+  const scrolled = () => page.evaluate(() => [...document.querySelectorAll('*')].filter(element => element.scrollTop > 0)
+    .map(element => `${element.tagName}.${element.className}: ${element.scrollTop}`));
+  await form.getByTestId('access-api-token-create').scrollIntoViewIfNeeded();
+  const before = await scrolled();
+  await form.getByTestId('access-api-token-create').click();
+
+  const dialog = page.getByRole('dialog', { name: 'Confirm this change' });
+  await expect(dialog.getByTestId('step-up-action')).toHaveText('You confirm: create the API token nightly report with the role Viewer for Mobile App.');
+  const code = dialog.getByLabel('Authenticator or recovery code');
+  const confirm = dialog.getByRole('button', { name: 'Confirm', exact: true });
+  await expect(code).toBeFocused();
+  expect(await scrolled(), 'the page behind does not move').toEqual(before);
+  mkdirSync(resultDir, { recursive: true });
+  const capture = async (name: string) => {
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await expect(confirm).toBeInViewport();
+      const box = (await dialog.boundingBox())!;
+      expect(Math.abs(box.x - (width - box.x - box.width)), 'the dialog is centred').toBeLessThanOrEqual(1);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      if (width === 390) {
+        for (const control of [code, confirm, dialog.getByRole('button', { name: 'Cancel' })])
+          expect((await control.boundingBox())!.height, 'a finger hits the control').toBeGreaterThanOrEqual(44);
+      }
+      for (const theme of ['light', 'dark'] as const) {
+        await setTheme(page, theme);
+        await page.screenshot({ path: join(resultDir, `${name}-${width}-${theme}.png`) });
+      }
+    }
+  };
+  await capture('access-step-up-dialog');
+  await code.fill('000000');
+  await confirm.click();
+  await expect(dialog.getByRole('alert')).toContainText('The code is incorrect.');
+  await expect(code, 'the next code can be typed at once').toBeFocused();
+  await capture('access-step-up-dialog-refused');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(form.getByTestId('access-api-token-name')).toHaveValue('nightly report');
+  await expect(form.getByTestId('access-api-token-role-viewer')).toBeChecked();
+  await expect(form.getByTestId('access-api-token-project-PROJ-002')).toBeChecked();
+  await expect(access.getByTestId('access-error')).toHaveCount(0);
+
+  await form.getByTestId('access-api-token-create').click();
+  await code.fill('123456');
+  await confirm.click();
+  await expect(access.getByTestId('access-api-token-issued')).toContainText('nightly report');
+  expect(pageErrors).toEqual([]);
+});
+
 test('Owner issues a deploy reporter token, sees its secret once and revokes another', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await stubNetworkedOwner(page);

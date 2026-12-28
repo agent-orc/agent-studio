@@ -31,6 +31,22 @@ export const STEP_UP_ACTIONS = {
   developStopLift: 'develop-stop.lift',
   greenDeployReleaseSet: 'project.green-deploy-release.set',
   benchRunStart: 'bench-run.start',
+  apiTokenCreate: 'api-token.create',
+  serviceAccountCreate: 'service-account.create',
+  serviceAccountTokenCreate: 'service-account.token.create',
+  roleBindingAdd: 'role-binding.add',
+  groupMembersAdd: 'group.members.add',
+  operatorAgentCreate: 'operator-agent.create',
+  operatorSessionStart: 'operator-session.start',
+  operatorSessionRenew: 'operator-session.renew',
+  userCreate: 'user.create',
+  userInvite: 'user.invite',
+  userAccessWiden: 'user.access.widen',
+  userPasswordReset: 'user.password.reset',
+  runnerEnrollmentCreate: 'runner-enrollment.create',
+  runnerCredentialIssue: 'runner.credential.issue',
+  runnerProjectsAdd: 'runner.projects.add',
+  runnerRenewalEnable: 'runner.renewal.enable',
 } as const;
 
 export type StepUpAction = typeof STEP_UP_ACTIONS[keyof typeof STEP_UP_ACTIONS];

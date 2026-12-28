@@ -696,7 +696,7 @@ public sealed class NetworkedSecurityEndpointTests
         Assert.Equal(HttpStatusCode.NotFound, (await anonymous.PostAsJsonAsync("/api/clients/register", new { displayName = "open-runner", kind = "service" })).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.PostAsync("/hubs/jobs/negotiate", null)).StatusCode);
 
-        using var browser = factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://studio.test"), HandleCookies = true });
+        using var browser = factory.CreateStepUpClient(arrangeAccess: true);
         browser.DefaultRequestHeaders.Add("Sec-Fetch-Site", "same-origin");
         var bootstrap = await browser.PostAsJsonAsync("/api/auth/bootstrap", new
         {
