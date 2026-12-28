@@ -4,6 +4,7 @@ import {
 } from '@angular/core';
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import { OwnerStepUpComponent } from '../../../../../components/owner-step-up/owner-step-up';
+import type { StepUpTarget } from '../../../../../models/step-up.model';
 import { connectionLost } from '../../../../../services/server-connection.service';
 import { PublicDemoModeService } from '../../../../../services/public-demo-mode.service';
 import { MobileHeaderActionsComponent } from '../../../kit/mobile-header-actions/mobile-header-actions';
@@ -88,7 +89,7 @@ export class DecideQuestionComponent {
   protected readonly notice = signal<string | null>(null);
   protected readonly undo = signal<{ message: string; send: () => void } | null>(null);
   protected readonly busy = signal(false);
-  protected readonly factor = signal<Answer | null>(null);
+  protected readonly factor = signal<{ answer: Answer; target: StepUpTarget } | null>(null);
   /** Counts the reads, so a late answer for an earlier question is dropped. */
   private reads = 0;
 
@@ -187,7 +188,7 @@ export class DecideQuestionComponent {
   }
 
   protected async verified(): Promise<void> {
-    const answer = this.factor();
+    const answer = this.factor()?.answer;
     if (!answer) return;
     this.factor.set(null);
     this.busy.set(true);
@@ -279,7 +280,7 @@ export class DecideQuestionComponent {
     if (outcome.kind === 'changed') {
       void this.list.reload();
       await this.open(ANSWER_CHANGED);
-    } else if (!verified) this.factor.set(answer);
+    } else if (!verified) this.factor.set({ answer, target: outcome.target });
     else this.notice.set(ANSWER_NEEDS_FACTOR);
   }
 }

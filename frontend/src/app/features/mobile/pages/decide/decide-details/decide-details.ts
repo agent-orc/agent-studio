@@ -17,10 +17,10 @@ export class DecideDetailsComponent {
 
   protected readonly open = signal(false);
   protected readonly proofText = proofText;
+  protected readonly cardKey = computed(() => cardKeyOf(this.question().item));
   protected readonly facts = computed(() => readableFacts(this.question()));
   protected readonly label = computed(() => this.question().kind === 'approval' ? 'Show the request'
     : this.question().fileCount > 0 ? 'Details and proof' : 'Details');
-  protected readonly cardKey = computed(() => cardKeyOf(this.question().item));
   protected readonly document = computed(() => {
     const { item, detail } = this.question();
     return item.subjectKind === 'dossier' && item.project && detail ? { title: detail.title, path: [item.project, item.subjectKey] } : null;

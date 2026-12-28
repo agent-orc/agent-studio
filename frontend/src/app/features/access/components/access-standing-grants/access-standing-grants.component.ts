@@ -2,6 +2,7 @@ import { OwnerStepUpComponent } from '../../../../components/owner-step-up/owner
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { ConfirmDialogService } from '@studio/ui/services/confirm-dialog.service';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { STEP_UP_ACTIONS, type StepUpTarget } from '../../../../models/step-up.model';
 import { formatAccessTime } from '../../models/access.model';
 import {
   GRANT_ENVIRONMENTS,
@@ -13,6 +14,7 @@ import {
   scopeLabel,
   tierLabel,
   windowLabel,
+  type CreateStandingGrant,
   type GrantScopeKind,
   type OperatorOperation,
   type OperatorTier,
@@ -99,6 +101,40 @@ export class AccessStandingGrantsComponent {
     && this.uncovered().length === 0 && this.windowValid() && !!this.reason().trim()
     && this.ratePerHour() >= 1 && this.ratePerHour() <= (this.catalogue()?.maxRatePerHour ?? 120));
 
+  /** The grant of the form, once it is complete. */
+  readonly draft = computed<CreateStandingGrant | null>(() => {
+    const scope = this.scope();
+    if (!scope || !this.canIssue()) return null;
+    const start = this.windowStart();
+    return {
+      principalId: this.principalId(),
+      operations: [...this.selected()],
+      scope,
+      ratePerHour: this.ratePerHour(),
+      window: start ? { startUtc: start, endUtc: this.windowEnd() } : null,
+      expiresInDays: this.lifetime(),
+      reason: this.reason().trim(),
+    };
+  });
+  readonly issuePurpose = computed<StepUpTarget | null>(() => {
+    const draft = this.draft();
+    if (!draft) return null;
+    const agent = this.agents().find(candidate => candidate.id === draft.principalId)?.name ?? draft.principalId;
+    return {
+      ...this.grantsService.issueRequest(draft), action: STEP_UP_ACTIONS.standingGrantIssue,
+      sentence: `You confirm: allow ${agent} ${draft.operations.map(id => this.operationTitle(id)).join(', ')} in ${scopeLabel(draft.scope)} for ${this.dayText(draft.expiresInDays)}.`,
+    };
+  });
+  /** The grant whose renewal waits for the second factor. */
+  readonly renewing = signal<StandingGrant | null>(null);
+  readonly renewPurpose = computed<StepUpTarget | null>(() => {
+    const grant = this.renewing();
+    return grant && {
+      ...this.grantsService.renewRequest(grant.id, this.lifetime()), action: STEP_UP_ACTIONS.standingGrantRenew,
+      sentence: `You confirm: renew the grant of ${grant.principalName ?? grant.principalId} for ${this.operationTitles(grant)} by ${this.dayText(this.lifetime())}.`,
+    };
+  });
+
   /** A user id or an operator agent id as its display name; unknown values stay as they are. */
   person(value: string | null | undefined): string {
     if (!value) return '';
@@ -140,32 +176,27 @@ export class AccessStandingGrantsComponent {
     this.rate.set(Number.isInteger(rate) ? rate : null);
   }
 
+  private dayText(days: number): string {
+    return days === 1 ? '1 day' : `${days} days`;
+  }
+
   setDays(value: string): void {
     const days = Number(value);
     if (this.dayOptions().includes(days)) this.days.set(days);
   }
 
   async issue(): Promise<void> {
-    const scope = this.scope();
-    if (!scope || !this.canIssue() || this.grantsService.busy()) return;
-    const start = this.windowStart();
-    const issued = await this.grantsService.issue({
-      principalId: this.principalId(),
-      operations: [...this.selected()],
-      scope,
-      ratePerHour: this.ratePerHour(),
-      window: start ? { startUtc: start, endUtc: this.windowEnd() } : null,
-      expiresInDays: this.lifetime(),
-      reason: this.reason().trim(),
-    });
-    if (!issued) return;
+    const draft = this.draft();
+    if (!draft || this.grantsService.busy() || !await this.grantsService.issue(draft)) return;
     this.selected.set(new Set());
     this.reason.set('');
   }
 
-  async renew(grant: StandingGrant): Promise<void> {
-    if (this.grantsService.busy()) return;
-    await this.grantsService.renew(grant.id, this.lifetime());
+  /** Runs after the second factor for this renewal is verified. */
+  async renew(): Promise<void> {
+    const grant = this.renewing();
+    if (!grant || this.grantsService.busy()) return;
+    if (await this.grantsService.renew(grant.id, this.lifetime())) this.renewing.set(null);
   }
 
   async revoke(grant: StandingGrant): Promise<void> {

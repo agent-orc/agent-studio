@@ -1,10 +1,11 @@
 import { OwnerStepUpComponent } from '../../../../components/owner-step-up/owner-step-up';
 import { DatePipe } from '@angular/common';
-import { stepUpErrorCode, stepUpMessage } from '../../../../services/step-up-error';
+import { needsStepUp, stepUpMessage } from '../../../../services/step-up-error';
 import { ChangeDetectionStrategy, Component, OnDestroy, OnInit, computed, inject, input, signal } from '@angular/core';
 import { DomSanitizer } from '@angular/platform-browser';
 import { firstValueFrom } from 'rxjs';
 import { AuthService, type AuthSessionSummary } from '../../../../services/auth.service';
+import { STEP_UP_ACTIONS, type StepUpTarget } from '../../../../models/step-up.model';
 import { createPasskey } from '../../../../services/webauthn';
 import { totpProvisioningUri, totpQrDataUrl } from '../../../../services/totp-provisioning';
 
@@ -40,6 +41,25 @@ export class SessionManagerComponent implements OnInit, OnDestroy {
   readonly pendingEnrollment = signal<'totp' | 'passkey' | null>(null);
   readonly enrollmentAuthorized = signal(false);
   readonly pendingRevocation = signal<{ id?: string } | null>(null);
+  /** The revocation or factor setup the dialog names and confirms. */
+  readonly revocation = computed<StepUpTarget | null>(() => {
+    const pending = this.pendingRevocation();
+    if (!pending) return null;
+    const session = this.sessions().find(entry => this.sessionId(entry) === pending.id);
+    return {
+      ...this.auth.revocationRequest(this.userId(), pending.id), action: STEP_UP_ACTIONS.sessionRevoke,
+      sentence: pending.id ? `You confirm: revoke the session on ${session?.device || 'an unknown device'}.`
+        : 'You confirm: revoke all other sessions of this user.',
+    };
+  });
+  readonly enrollment = computed<StepUpTarget | null>(() => {
+    const kind = this.pendingEnrollment();
+    return kind && {
+      ...this.auth.enrollmentRequest(kind),
+      action: kind === 'totp' ? STEP_UP_ACTIONS.authenticatorAdd : STEP_UP_ACTIONS.passkeyAdd,
+      sentence: `You confirm: add ${kind === 'totp' ? 'an authenticator' : 'a passkey'} to your account.`,
+    };
+  });
   private readonly noticed = new Set<string>();
   private poll: ReturnType<typeof setInterval> | null = null;
 
@@ -187,6 +207,6 @@ export class SessionManagerComponent implements OnInit, OnDestroy {
   }
 
   private stepUpExpired(error: unknown): boolean {
-    return stepUpErrorCode(error) === 'step-up-required';
+    return needsStepUp(error);
   }
 }

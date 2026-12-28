@@ -22,7 +22,7 @@ public static class QuickChangeStates
     public const string CheckRed = "check-red";
 
     /// <summary>
-    /// The change is live in Beta (AGT-5567); review, integration and tests of
+    /// The change is live at its target (AGT-5567, AGT-5571); review, integration and tests of
     /// the card go on. A reason means that Studio is taking it back.
     /// </summary>
     public const string Live = "live";
@@ -30,7 +30,7 @@ public static class QuickChangeStates
     /// <summary>The change is integrated and a full test run that contains it is green.</summary>
     public const string Tested = "tested";
 
-    /// <summary>The Beta no longer runs the change. The reason says why.</summary>
+    /// <summary>The target no longer runs the change. The reason says why.</summary>
     public const string TakenBack = "taken-back";
 }
 
@@ -46,11 +46,15 @@ public sealed record QuickChangeCheck(string? RunId, string? SiteSha256, string?
     public static readonly QuickChangeCheck Empty = new(null, null, null, [], []);
 }
 
-/// <summary>AGT-5567: the switch of the Beta to a quick change.</summary>
+/// <summary>AGT-5567: the switch of the Beta or the Master to a quick change.</summary>
 /// <param name="AtUtc">When the healthy deploy finished.</param>
 /// <param name="PreviousReleaseId">The release that was live before; a take back returns to it.</param>
-/// <param name="Address">The declared address of the Beta at the switch.</param>
+/// <param name="Address">The declared address of the target at the switch.</param>
 public sealed record QuickChangeLive(string ReleaseId, DateTime AtUtc, string PreviousReleaseId, string Address);
+
+/// <summary>AGT-5571: the first healthy Staging release Studio saw that contains a change of the Master.</summary>
+/// <param name="AtUtc">When the healthy deploy of that release finished.</param>
+public sealed record QuickChangeInBeta(string ReleaseId, DateTime AtUtc);
 
 /// <summary>
 /// AGT-5565: one quick change of a project, keyed by its card.
@@ -66,4 +70,10 @@ public sealed record QuickChangeRecord(string Project, string CardKey, string Ta
 
     /// <summary>Null until the change went live and in records written before AGT-5567.</summary>
     public QuickChangeLive? Live { get; init; }
+
+    /// <summary>Only for the target Master: null until a healthy Staging release contains the card (AGT-5571).</summary>
+    public QuickChangeInBeta? InBeta { get; init; }
+
+    /// <summary>Who set the quick mark; null in records written before AGT-5571.</summary>
+    public string? MarkedBy { get; init; }
 }

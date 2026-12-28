@@ -396,7 +396,8 @@ lives in `features/mobile/`:
   mockup's `m-*` classes on `--studio-*` tokens and the `--studio-mobile-*`
   text sizes, loaded by the root without encapsulation under `.m-app`),
   `app-mobile-page`, `app-mobile-state`, `app-mobile-undo`, `app-mobile-face`
-  (the portrait of a role from `assets/portraits/`, or the first letter of the
+  (the portrait of a role from `assets/portraits/`, which holds the six round
+  roles and `performance-engineer`, or the first letter of the
   name) and `app-mobile-header-actions`, the end of every page header with the
   usage rings and "More". The bottom sheet `app-mobile-sheet` lives in
   `src/app/components/mobile-sheet/`, because the project navigation of the
@@ -413,6 +414,17 @@ lives in `features/mobile/`:
   with `heldCards`, or a permission this person can renew that has ended or ends within
   24 hours. `TodayVisitService` keeps what the last visit saw in `DeviceCopyStore`
   and compares with it; a visit after more than 30 minutes counts as a new one.
+- The podcast (`pages/listen/`, AGT-5594) lists the episodes of the
+  [daily update](../contracts/filesystem.md#daily-update-agt-5594) at `#/m/listen` and shows
+  one with its chapters and text at `#/m/listen/<id>`. Today shows the update of the
+  last 24 hours in `today-listen`. `ListenService` reads the routes. The phone root provides
+  `ListenPlayerService`, so the sound goes on while the person changes pages and
+  ends with the phone view. It starts only on a tap, and the Media Session of the
+  browser puts play, pause, 15 seconds back and next chapter on the lock screen.
+  `mobile-player` is the bar above the navigation bar. After a chapter with a
+  question it shows `listen-question`: the choices that one tap answers completely,
+  sent through `DecideOutboxService` after the usual five seconds of "Undo".
+  Permissions, several choices and answers in own words lead to Decide.
 - Projects (`pages/projects/`) and one project (`pages/project/`), AGT-5590, read
   [`GET /api/operator/projects/brief`](../../operations/operator-api.md#read-how-every-project-is-doing)
   through `ProjectBriefService`, which Today shares for "Your studio in numbers".
@@ -460,6 +472,7 @@ lives in `features/mobile/`:
   `card-text.ts` holds the wording. `app-mobile-steps`, `models/card-steps.ts`
   and `app-mobile-pictures` are shared with the sheet of Operations and with Decide. A
   step nobody recorded reads "Not measured" once the work is past it.
+  `app-mobile-decide-card-link` leads there from a waiting item of Decide.
 - The Decide page (AGT-5395, AGT-5592) lives in `pages/decide/`; its two services and their
   models are in `features/decide/`, shared with the morning round. What a list keeps
   on the phone and the count on the tab go through `DECIDE_LIST_HOST`
@@ -530,7 +543,8 @@ lives in `features/mobile/`:
 #### Copy on the device, connection and updates (AGT-5399)
 
 - `DeviceCopyStore` keeps the last answers of `attention/brief`,
-  `workbenches?view=brief`, `operator/now`, `team-members/brief`, `operator/projects/brief` and `operator/servers/brief`, the
+  `workbenches?view=brief`, `operator/now`, `team-members/brief`, `operator/projects/brief`, `operator/servers/brief` and
+  `operator/daily-update/episodes` with the opened episodes, the
   titles of the goals per opened project, the last ten
   opened documents, the last ten opened cards, the last visit of Today and the answers that were not sent, in the IndexedDB database
   `atp.studio.mobile.copy`. A page asks the server and reads its copy at the

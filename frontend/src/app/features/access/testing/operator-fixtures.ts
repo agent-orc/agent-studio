@@ -10,6 +10,7 @@ import type {
   OperatorKillSwitchStatus,
   OperatorSession,
 } from '../models/operator-agent.model';
+import { OperatorAgentsService } from '../services/operator-agents.service';
 
 /** One-time session tokens are assembled at runtime so no credential-shaped literal lands in source. */
 export function operatorSessionToken(agentId = 'opa_ops', sessionId = 'ses_new'): string {
@@ -154,6 +155,7 @@ export function fakeOperatorAgentsService(agents: OperatorAgent[] = operatorAgen
     agentFilter: signal<string | null>(null),
     elevatedOnly: signal(false),
     focusElevatedList: signal(false),
+    rearmRequest: OperatorAgentsService.prototype.rearmRequest,
     rearm: vi.fn(() => Promise.resolve(true)),
     verifying: signal(false),
     load: vi.fn(() => Promise.resolve()),

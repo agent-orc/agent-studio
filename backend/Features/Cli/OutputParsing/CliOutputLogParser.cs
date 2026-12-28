@@ -34,8 +34,14 @@ public static partial class CliOutputLogParser
     {
         if (!File.Exists(path)) return [];
 
-        var fallbackDate = File.GetLastWriteTimeUtc(path).Date;
-        var (tail, droppedLines) = ReadBoundedTail(path, MaxLinesCap, MaxLineCharsCap, MaxTotalCharsCap);
+        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        return Parse(fs, File.GetLastWriteTimeUtc(path).Date);
+    }
+
+    /// <summary>Parses persisted rows from an open stream with the bounds of <see cref="ParseFile"/>.</summary>
+    internal static List<CliOutputLine> Parse(Stream stream, DateTime fallbackDate)
+    {
+        var (tail, droppedLines) = ReadBoundedTail(stream, MaxLinesCap, MaxLineCharsCap, MaxTotalCharsCap);
         var parsed = ParseLines(tail, fallbackDate);
 
         if (droppedLines > 0)
@@ -61,7 +67,7 @@ public static partial class CliOutputLogParser
     }
 
     /// <summary>
-    /// Stream <paramref name="path"/> and return only the trailing
+    /// Read <paramref name="stream"/> and return only the trailing
     /// <paramref name="maxLines"/> lines (and at most <paramref name="maxTotalChars"/>
     /// characters), truncating any individual line longer than
     /// <paramref name="maxLineChars"/>. Reads with a fixed char buffer rather
@@ -71,7 +77,7 @@ public static partial class CliOutputLogParser
     /// <c>maxTotalChars + maxLineChars</c> regardless of file size.
     /// </summary>
     private static (List<string> Lines, long DroppedLines) ReadBoundedTail(
-        string path, int maxLines, int maxLineChars, long maxTotalChars)
+        Stream stream, int maxLines, int maxLineChars, long maxTotalChars)
     {
         var tail = new LinkedList<string>();
         long totalChars = 0;
@@ -89,8 +95,7 @@ public static partial class CliOutputLogParser
             }
         }
 
-        using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-        using var reader = new StreamReader(fs, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+        using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
 
         var sb = new StringBuilder();
         var overflow = false;

@@ -1,8 +1,9 @@
 import { ChangeDetectionStrategy, Component, ElementRef, Injector, afterNextRender, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import { OwnerStepUpComponent } from '../../../../components/owner-step-up/owner-step-up';
+import { STEP_UP_ACTIONS, type StepUpTarget } from '../../../../models/step-up.model';
 import { formatAccessTime } from '../../models/access.model';
-import { approvalResult, approvalStateLabel, confirmationLevelLabel, needsSecondFactor } from '../../models/operator-approval.model';
+import { approvalDecisionSentence, approvalResult, approvalStateLabel, confirmationLevelLabel, needsSecondFactor } from '../../models/operator-approval.model';
 import { OperatorApprovalsService, type ApprovalDecision } from '../../services/operator-approvals.service';
 import { ApprovalExplanationComponent } from '../approval-explanation/approval-explanation';
 
@@ -33,6 +34,15 @@ export class ApprovalDecisionComponent {
   readonly awaiting = signal<ApprovalDecision | null>(null);
   readonly verifying = signal(false);
   readonly approval = computed(() => this.service.approvals().find(entry => entry.id === this.approvalId()) ?? null);
+  /** The waiting decision as the exact request the second factor confirms. */
+  readonly purpose = computed<StepUpTarget | null>(() => {
+    const approval = this.approval();
+    const decision = this.awaiting();
+    return approval && decision ? {
+      ...this.service.request([{ id: approval.id, note: '' }], decision), action: STEP_UP_ACTIONS.operatorApprovalDecide,
+      sentence: approvalDecisionSentence([approval], decision),
+    } : null;
+  });
   readonly error = computed(() => this.service.decisionErrors()[this.approvalId()] ?? null);
   readonly level = computed(() => confirmationLevelLabel(this.approval()?.level));
   readonly time = formatAccessTime;

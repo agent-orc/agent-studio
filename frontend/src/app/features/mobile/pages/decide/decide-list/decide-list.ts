@@ -12,6 +12,7 @@ import { MobileStateComponent } from '../../../kit/mobile-state/mobile-state';
 import { DecideOutboxService } from '../../../services/decide-outbox.service';
 import { MobileConnectionService } from '../../../services/mobile-connection.service';
 import { MobileRouteService } from '../../../services/mobile-route.service';
+import { DecideCardLinkComponent } from '../decide-card-link/decide-card-link';
 import { DecideRowComponent } from '../decide-row/decide-row';
 import { RESULTS_PATH } from '../models/decide-path';
 import { KIND_ICONS, dueText, rowText } from '../models/decide-text';
@@ -19,7 +20,10 @@ import { KIND_ICONS, dueText, rowText } from '../models/decide-text';
 /** Everything that waits for the person in one list, the most urgent first (AGT-5592). */
 @Component({
   selector: 'app-mobile-decide-list',
-  imports: [DecideRowComponent, MobileLinkDirective, MobileNotSentComponent, MobilePageComponent, MobileStateComponent, StatusIndicatorComponent],
+  imports: [
+    DecideCardLinkComponent, DecideRowComponent, MobileLinkDirective, MobileNotSentComponent, MobilePageComponent, MobileStateComponent,
+    StatusIndicatorComponent,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './decide-list.html',
   styleUrl: './decide-list.scss',

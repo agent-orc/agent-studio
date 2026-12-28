@@ -82,7 +82,7 @@
           </div>
         </form>
       }
-      @if (verification()) { <app-owner-step-up [disabled]="!!busy()" (verified)="verification.set(false)" /> }
+      @if (verification(); as purpose) { <app-owner-step-up [purpose]="purpose" [disabled]="!!busy()" (verified)="verification.set(null); error.set('')" /> }
       @if (templateNotice()) { <p role="status">{{ templateNotice() }}</p> }
     </section>
   }

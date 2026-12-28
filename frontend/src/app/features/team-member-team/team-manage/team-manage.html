@@ -1,3 +1,4 @@
+@let refused = verifying();
 <section class="group" aria-labelledby="manage-permission">
   <h2 id="manage-permission">Permission</h2>
   <ul>
@@ -28,16 +29,16 @@
         <button type="button" class="btn" [appPendingButton]="pending() === 'renew'" pendingLabel="Renewing…" [disabled]="busy()"
           (click)="run.emit('renew')" data-testid="team-renew">{{ renewLabel() }}</button>
       </div>
-      @if (verifying() === 'duration') {
+      @if (refused && refused.row === 'duration') {
         <div class="below">
           <p role="status">A new duration needs a fresh second factor. It renews the permission of every member at once.</p>
-          <app-owner-step-up codeLabel="Verify and save" [disabled]="busy()" (verified)="durationChosen.emit(shownDuration())" />
+          <app-owner-step-up codeLabel="Verify and save" [purpose]="refused.target" [disabled]="busy()" (verified)="durationChosen.emit(shownDuration())" />
         </div>
       }
-      @if (verifying() === 'renew') {
+      @if (refused && refused.row === 'renew') {
         <div class="below">
           <p role="status">Renewing needs a fresh second factor.</p>
-          <app-owner-step-up codeLabel="Verify and renew" [disabled]="busy()" (verified)="run.emit('renew')" />
+          <app-owner-step-up codeLabel="Verify and renew" [purpose]="refused.target" [disabled]="busy()" (verified)="run.emit('renew')" />
         </div>
       }
       @if (renewed(); as result) {
@@ -58,10 +59,10 @@
         <button type="button" class="btn btn--ghost btn--danger" [appPendingButton]="pending() === 'stop'" pendingLabel="Stopping…" [disabled]="busy()"
           (click)="run.emit('stop')" data-testid="team-stop-all">Stop all members</button>
       </div>
-      @if (verifying() === 'stop') {
+      @if (refused && refused.row === 'stop') {
         <div class="below">
           <p role="status">Stopping needs a fresh second factor.</p>
-          <app-owner-step-up codeLabel="Verify and stop" [disabled]="busy()" (verified)="run.emit('stop')" />
+          <app-owner-step-up codeLabel="Verify and stop" [purpose]="refused.target" [disabled]="busy()" (verified)="run.emit('stop')" />
         </div>
       }
     </li>
@@ -184,7 +185,7 @@
         </div>
         @if (reviewsOpen()) {
           <app-team-monthly-reviews class="below" [workspaceId]="workspace().id" [members]="members()"
-            [verification]="verification()" (changed)="changed.emit()" />
+            (changed)="changed.emit()" />
         }
       </li>
     }

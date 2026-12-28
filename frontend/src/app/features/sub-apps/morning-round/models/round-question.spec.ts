@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DecideItem, DecideQuestion } from '../../../decide';
-import { consequenceText, isRoundQuestion, isSendable, isUnanswered, minutesTitle, notesFor, roleOfQuestion, sameQuestion, type NoteAuthor, type RoundRow } from './round-question';
+import { consequenceText, isRoundQuestion, isSendable, isUnanswered, minutesTitle, notesFor, roleOfQuestion, sameQuestion, type NoteAuthor, type RoundResult, type RoundRow } from './round-question';
 import { ROUND_ROLES } from './round-role';
 
 const PROJECT = { id: 'P-1', name: 'Alpha', shortCode: 'A', workspaceId: 'ws', workspaceName: 'W', segment: 'alpha' };
@@ -14,6 +14,7 @@ const QUESTION: DecideQuestion = {
   options: [{ id: 'a', label: 'One', text: 'It is fast.', recommended: true }, { id: 'b', label: 'Two', text: ' ' }],
 };
 
+const WAITS: RoundResult = { kind: 'waits', target: { action: 'operator-approval.decide', method: 'POST', url: '/api/a', body: {}, sentence: 'You confirm.' } };
 const MEMBER = { workspaceId: 'ws', instanceId: 'TMI-4', roleId: 'quality-lead', name: 'Jordan', role: 'Quality lead' };
 
 function row(more: Partial<RoundRow> = {}): RoundRow {
@@ -59,7 +60,7 @@ describe('questions of the round', () => {
     const chosen = [QUESTION.options[0]];
     expect(isUnanswered(row())).toBe(true);
     expect(isUnanswered(row({ chosen }))).toBe(false);
-    expect(isUnanswered(row({ chosen, result: { kind: 'waits' } }))).toBe(false);
+    expect(isUnanswered(row({ chosen, result: WAITS }))).toBe(false);
     expect(isUnanswered(row({ chosen, result: { kind: 'failed', message: 'No.' } }))).toBe(true);
     expect(isUnanswered(row({ result: { kind: 'changed' } }))).toBe(true);
     expect(isUnanswered(row({ waiting: false }))).toBe(false);
@@ -70,7 +71,7 @@ describe('questions of the round', () => {
     expect(isSendable(row())).toBe(false);
     expect(isSendable(row({ chosen }))).toBe(true);
     expect(isSendable(row({ chosen, result: { kind: 'failed', message: 'No.' } }))).toBe(true);
-    for (const kind of ['sending', 'sent', 'waits'] as const) expect(isSendable(row({ chosen, result: { kind } }))).toBe(false);
+    for (const result of [{ kind: 'sending' }, { kind: 'sent' }, WAITS] as const) expect(isSendable(row({ chosen, result }))).toBe(false);
   });
 
   it('are the same while text and options are the same, whatever the revision', () => {

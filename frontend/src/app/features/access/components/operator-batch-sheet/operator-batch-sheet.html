@@ -49,9 +49,11 @@
     </div>
     <div footer class="batch-sheet__footer">
       @if (current.state === 'pending') {
-        <app-owner-step-up [disabled]="service.busy()" />
+        @if (service.stepUp(); as purpose) {
+          <app-owner-step-up [purpose]="purpose" [disabled]="service.busy()" inputTestId="operator-batch-code" codeLabel="Verify and send" (verified)="service.decide(purpose)" />
+        }
         <div class="batch-sheet__actions">
-          <button type="button" class="btn btn--primary" [disabled]="service.busy() || !selected().size" (click)="decide(true)">Confirm {{ selected().size }} items</button>
+          <button type="button" class="btn" [class.btn--primary]="!service.stepUp()" [class.btn--secondary]="!!service.stepUp()" [class.access-secondary]="!!service.stepUp()" [disabled]="service.busy() || !selected().size" (click)="decide(true)">Confirm {{ selected().size }} items</button>
           <button type="button" class="btn btn--secondary access-secondary" [disabled]="service.busy()" (click)="decide(false)">Reject batch</button>
         </div>
       } @else {

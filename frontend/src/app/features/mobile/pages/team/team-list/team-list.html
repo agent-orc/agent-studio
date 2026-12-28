@@ -28,8 +28,10 @@
   }
 </app-mobile-page>
 
-<app-mobile-sheet #factorSheet label="Second factor" [(open)]="factorOpen">
-  <h2 class="m-question">Confirm it is you</h2>
-  <p>{{ renewal().sheet }}</p>
-  <app-owner-step-up codeLabel="Confirm" inputTestId="team-factor-code" (verified)="verified()" />
+<app-mobile-sheet #factorSheet label="Second factor" [open]="!!factor()" (openChange)="factorClosed($event)">
+  @if (factor(); as target) {
+    <h2 class="m-question">Confirm it is you</h2>
+    <p>{{ renewal().sheet }}</p>
+    <app-owner-step-up [purpose]="target" codeLabel="Confirm" inputTestId="team-factor-code" (verified)="verified()" />
+  }
 </app-mobile-sheet>

@@ -186,7 +186,7 @@ not a gate host. They show behavior only, not gate timings:
    draft card and one steering update per week. A revert card is limited to one per experiment.
    Team grants last seven days by default. A 14-day comparison therefore needs a longer
    [duration](../../system/contracts/team-definition.md#duration-of-team-rights) or
-   `POST /api/workspaces/{id}/team-members/renew-grants` with a fresh step-up.
+   `POST /api/workspaces/{id}/team-members/renew-grants` with a fresh step-up for that renewal.
 4. The activation click itself (**Confirm Steering activation** with the single-use step-up) stays
    with the Owner.
 

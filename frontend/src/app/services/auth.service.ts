@@ -1,6 +1,7 @@
 import { computed, inject, Injectable, signal } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Observable, Subject, catchError, defer, firstValueFrom, map, of, switchMap, tap, timeout } from 'rxjs';
+import { sendConfirmed, stepUpPurpose, type StepUpPurpose, type StepUpRequestContent, type StepUpTarget } from '../models/step-up.model';
 import { PushSubscriptionService } from './push-subscription.service';
 import { getPasskey, PasskeyAssertion, PasskeyOptions, PasskeyRegistration } from './webauthn';
 
@@ -131,7 +132,8 @@ function refused(error: unknown): boolean {
 /** Credential-free browser auth state shared with the 401 response interceptor. */
 @Injectable({ providedIn: 'root' })
 export class AuthSessionState {
-  readonly stepUpRequired = new Subject<void>();
+  /** The dialog whose confirmation the session holds; Studio keeps one at a time. */
+  readonly stepUpHolder = signal<object | null>(null);
   /** The person signed out, or another person signed in; an expired session does not count. */
   readonly signedOut = new Subject<void>();
   readonly status = signal<AuthStatus | null>(null);
@@ -271,7 +273,7 @@ export class AuthService {
   }
 
   passkeyRegistrationOptions(): Observable<PasskeyOptions> {
-    return this.http.post<PasskeyOptions>(`${this.authRoot}/passkeys/register-options`, {});
+    return sendConfirmed<PasskeyOptions>(this.http, this.enrollmentRequest('passkey'));
   }
 
   registerPasskey(passkey: PasskeyRegistration): Observable<{ recoveryCodes: string[] }> {
@@ -281,25 +283,28 @@ export class AuthService {
     );
   }
 
-  async verifyStepUp(factor: { code: string } | { passkey: true }): Promise<void> {
+  /** Confirms one action with a fresh second factor; the confirmation admits only the request of `target`, once. */
+  async verifyStepUp(factor: { code: string } | { passkey: true }, target: StepUpTarget): Promise<void> {
+    const purpose = stepUpPurpose(target);
     if ('code' in factor) {
       const code = factor.code.trim();
       if (!code) throw new Error('Enter an authenticator or recovery code.');
-      await firstValueFrom(this.stepUp(code));
+      await firstValueFrom(this.stepUp({ code, purpose }));
       return;
     }
     if (!this.status()?.user?.hasPasskey) throw new Error('No passkey is registered. Enter an authenticator or recovery code.');
-    const options = await firstValueFrom(this.passkeyStepUpOptions());
+    const options = await firstValueFrom(this.passkeyStepUpOptions(purpose));
     const proof = await getPasskey(options);
-    await firstValueFrom(this.stepUp(undefined, proof));
+    await firstValueFrom(this.stepUp({ passkey: proof }));
   }
 
-  passkeyStepUpOptions(authRoot = this.authRoot): Observable<PasskeyOptions> {
-    return this.http.post<PasskeyOptions>(`${authRoot}/passkeys/step-up-options`, {});
+  passkeyStepUpOptions(purpose: StepUpPurpose, authRoot = this.authRoot): Observable<PasskeyOptions> {
+    return this.http.post<PasskeyOptions>(`${authRoot}/passkeys/step-up-options`, { purpose });
   }
 
-  stepUp(code?: string, passkey?: PasskeyAssertion, authRoot = this.authRoot): Observable<unknown> {
-    return this.http.post(`${authRoot}/step-up`, passkey ? { passkey } : { code });
+  /** A code names its purpose; a passkey answers a challenge that already carries it. */
+  stepUp(factor: { code: string; purpose: StepUpPurpose } | { passkey: PasskeyAssertion }, authRoot = this.authRoot): Observable<unknown> {
+    return this.http.post(`${authRoot}/step-up`, factor);
   }
 
   finishFactorEnrollment(): void {
@@ -320,17 +325,26 @@ export class AuthService {
   }
 
   revokeSession(id: string, userId?: string | null): Observable<unknown> {
-    const path = userId ? `/users/${encodeURIComponent(userId)}/sessions` : '/sessions';
-    return this.http.delete(`${this.authRoot}${path}/${encodeURIComponent(id)}`);
+    return sendConfirmed(this.http, this.revocationRequest(userId, id));
   }
 
   revokeOtherSessions(userId?: string | null): Observable<unknown> {
-    const path = userId ? `/users/${encodeURIComponent(userId)}/sessions` : '/sessions';
-    return this.http.post(`${this.authRoot}${path}/revoke-others`, {});
+    return sendConfirmed(this.http, this.revocationRequest(userId));
+  }
+
+  /** The request that revokes one session, or every other one when `id` is absent. */
+  revocationRequest(userId?: string | null, id?: string): StepUpRequestContent {
+    const root = this.authRoot + (userId ? `/users/${encodeURIComponent(userId)}/sessions` : '/sessions');
+    return id ? { method: 'DELETE', url: `${root}/${encodeURIComponent(id)}` } : { method: 'POST', url: `${root}/revoke-others`, body: {} };
+  }
+
+  /** The request that starts the setup of a new factor. */
+  enrollmentRequest(kind: 'totp' | 'passkey'): StepUpRequestContent {
+    return { method: 'POST', url: this.authRoot + (kind === 'totp' ? '/totp/start' : '/passkeys/register-options'), body: {} };
   }
 
   beginTotp(): Observable<{ secret: string }> {
-    return this.http.post<{ secret: string }>(`${this.authRoot}/totp/start`, {});
+    return sendConfirmed<{ secret: string }>(this.http, this.enrollmentRequest('totp'));
   }
 
   confirmTotp(code: string): Observable<{ recoveryCodes: string[] }> {

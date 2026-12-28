@@ -1,0 +1,63 @@
+<div class="m-page" data-testid="mobile-page-episode">
+  <div class="m-top m-top--main">
+    <button type="button" class="m-icon-button" aria-label="Back" data-testid="mobile-page-back" (click)="route.up()">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7" /></svg>
+    </button>
+    <span>Episode</span>
+    <app-mobile-header-actions [usage]="true" />
+  </div>
+  @if (view(); as view) {
+    <div class="m-speakers" data-testid="episode-speakers">
+      @for (face of view.faces; track face.role) { <app-mobile-face [role]="face.role" [name]="face.name" [class.speaks]="speaking() === face.role" /> }
+    </div>
+    <div>
+      <h1 class="m-question" data-testid="mobile-page-title">{{ view.title }}</h1>
+      <p class="m-lead">{{ view.lead }}</p>
+    </div>
+    @if (view.sound; as sound) {
+      <article class="m-card" [class.m-card--warning]="sound.tone === 'warning'" role="status" data-testid="episode-sound">
+        <h2><app-status-indicator [tone]="sound.tone" [label]="sound.label" [compact]="true" /></h2>
+        <p>{{ sound.text }}</p>
+      </article>
+    }
+    <h2 class="m-section">Chapters</h2>
+    <div class="m-list">
+      @for (chapter of view.chapters; track chapter.index) {
+        <button type="button" class="m-row m-row--slim" [attr.data-testid]="'episode-chapter-' + chapter.index" [attr.aria-current]="player.plays(episodeId(), chapter.index) || null"
+                [attr.aria-label]="(playing(chapter.index) ? 'Pause ' : chapter.spoken ? 'Play ' : 'Read ') + chapter.title + (chapter.occurrenceId ? ', with a question for you' : '')"
+                (click)="open(chapter.index)">
+          <div><h3>{{ chapter.title }}</h3>@if (chapter.occurrenceId) { <p>With a question for you</p> }</div>
+          <p class="m-time">{{ chapter.length }}</p>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path [attr.d]="playing(chapter.index) ? 'M8.5 5.5v13M15.5 5.5v13' : chapter.spoken ? 'M8 5.5v13l10.5-6.5z' : 'm5 9 7 7 7-7'" /></svg>
+        </button>
+      }
+    </div>
+    <h2 class="m-section">Text</h2>
+    @for (chapter of view.chapters; track chapter.index) {
+      <article class="m-card" [attr.data-chapter]="chapter.index" [attr.data-testid]="'episode-text-' + chapter.index">
+        <h2>{{ chapter.title }}</h2>
+        <p class="m-meta">{{ chapter.speaker }}</p>
+        <p>{{ chapter.text }}</p>
+        @if (chapter.occurrenceId; as occurrence) {
+          <a class="m-link m-link--left" appMobileLink="decide" [subPath]="[occurrence]" [attr.data-testid]="'episode-question-' + chapter.index">Answer this question</a>
+        }
+      </article>
+    }
+  } @else if (failure() === 'gone') {
+    <app-mobile-state kind="empty" message="This update is not here any more." />
+    <button type="button" class="btn" data-testid="episode-all" (click)="route.open('listen')">All updates</button>
+  } @else if (failure(); as failure) {
+    <app-mobile-state [kind]="failure === 'offline' ? 'offline' : 'error'" [message]="failure === 'error' ? 'This update could not be loaded.' : null" (retry)="load()" />
+  } @else {
+    <app-mobile-state kind="loading" />
+  }
+</div>
+@if (view()?.play; as play) {
+  @if (!player.plays(episodeId())) {
+    <div class="m-actions">
+      <button type="button" class="btn btn--primary" data-testid="episode-listen" (click)="listenAll()">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z" /></svg>{{ play }}
+      </button>
+    </div>
+  }
+}
