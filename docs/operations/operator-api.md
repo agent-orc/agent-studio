@@ -492,7 +492,9 @@ key or its `id`.
 `GET /api/operator/attention` returns the current visible occurrences in
 `items`, their total in `count`, and the subtotals in `decisionCount` and
 `noticeCount`. Each item has an occurrence `id`, an `isDecision` flag and a
-`canDismiss` flag. The Studio header also reads Dossier gates, backup state
+`canDismiss` flag. `reason` is the stored reason. `plainReason` is the same
+reason for a person who does not know the code, see
+[Plain reasons](#plain-reasons). The Studio header also reads Dossier gates, backup state
 and credential inventory. A project delivery preflight outage appears as one
 project-scoped `progress.idle-with-ready` notice after 15 continuous minutes
 with a Ready card and failed cached preflights on all eligible coding hosts.
@@ -530,6 +532,29 @@ A failed Git connectivity check is reported as a project-scoped
 `server-checkout.damaged` Needs you occurrence with the checkout path and
 object diagnostics. Studio attempts object-only recovery from origin and
 clears the occurrence after connectivity is restored.
+
+### Plain reasons
+
+`plainReason` stands beside `reason` in the attention list, beside `whyNow` and
+`delivery.stop.reason` in the detail, beside `reason` in the acceptance
+readiness report, and on escalated and waiting board cards. The stored text
+never changes. The Studio pages show `plainReason` and open the stored text
+under "Technical details".
+
+- A known blocker code, stop code or fixed Studio message becomes one or two
+  sentences: what happened and what an agent or a person can do. All sentences
+  are in `backend/Features/Operator/Decisions/PlainReasonCatalog.cs`. A new code
+  needs an entry there; `PlainReasonCatalogTests` fails without it.
+- An unknown code reads "The agent could not continue and named the reason:"
+  with the code as words.
+- Any other text loses its Markdown marks, file paths, run and review IDs,
+  commit hashes and a leading `[category]`. It ends after the second sentence
+  and has at most 240 characters. It is not translated.
+- When nothing is left, the text is "No reason was given."
+- A `human-review.ready` item shows its card instead: the short version, or
+  the first sentence of the summary, or the title. The limit of 240 characters
+  does not apply. If something is missing for the acceptance, one more sentence
+  of at most 120 characters names it.
 
 Send `POST /api/operator/attention/dismiss` with a group of current IDs and
 a written reason, for example `{"ids":["<occurrence-id>"],"reason":"Tracked in the handover"}`.
@@ -570,7 +595,7 @@ for the Owner, the open team decisions. Notices are not part of it.
 | --- | --- |
 | `group` | `accept` is finished work in Human Review, `stuck` is an escalated card, and `questions` is everything else. |
 | `subjectKind`, `subjectKey`, `project`, `decisionId` | Select the detail of the item, see the next section. Kind `record` is a team decision; read it with `GET /api/decision-records/{subjectKey}`. |
-| `shortText` | At most 280 characters without Markdown, commit hashes, run IDs or lane codes: the first two sentences of the card or document summary, or the title when there is no summary. |
+| `shortText` | Text without Markdown, commit hashes or run IDs. A card has the `plainReason` of its attention item. A decision card has its short version, the first sentence of its summary or its title. A document or team decision has the first two sentences of its summary or reason. |
 | `heldCards`, `choices`, `recommended` | Other cards that wait for the answer, the number of choices and the label of the recommended one. Absent when there is none. The recommendation for finished work is in the detail only. |
 | `unread` | Projects and documents that could not be read for this answer, for example before the wiki is loaded. Their questions are missing. |
 
@@ -685,7 +710,8 @@ after route authorization. Installation-wide attention requires workspace
 scope. Dossiers use the Workbench fingerprint when available. A configured
 wiki branch must already have a published or cached source.
 
-The response includes the owning surface, requester, reason for attention,
+The response includes the owning surface, requester, reason for attention
+(`whyNow`, with `plainReason` as in the attention list),
 waiting work, no-answer outcome and time, available options, recommendation
 and its provenance, permitted actions, and any recorded choice. Evidence
 values use `known`, `unavailable`, or `inapplicable`. A known empty list is
