@@ -1376,6 +1376,8 @@ identity values such as `RUNNER_ID=example-runner` are not renamed.
 | `RUNNER_SERVER_URL` | `--server` | `http://localhost:5030` | Task Server base URL (or the tunnelled address). |
 | `RUNNER_POST_MERGE_STATE_URL` | `--post-merge-state-url` | `RUNNER_SERVER_URL` | Studio API URL for T3 containment facts. Set it when the integration host connects directly to the Task Server. |
 | `RUNNER_POST_MERGE_ENABLED` | `--post-merge` | `true` | Set to `false` in a coding role to keep after-merge claims off that role. |
+| `RUNNER_POST_MERGE_MAX_LOAD_PER_CORE` | `--post-merge-max-load-per-core` | `0.5` | Load per core up to which an after-merge check starts on this host, from 0.1 to 4.0. Another value stops the start. The coverage run keeps `COVERAGE_RUN_MAX_LOAD_PER_CORE`. |
+| `RUNNER_POST_MERGE_DEDICATED` | `--post-merge-dedicated` | `false` | Set to `true` to set this coding host aside for after-merge checks. Other hosts leave the windows to it while it asks for them. See [dedicated host](#post-merge-develop-checks). |
 | `RUNNER_ID` | `--runner-id` | `agent-runner-<host>` | Stable lease owner identity. Fencing is per task, not per pid. |
 | `RUNNER_NAME` | `--runner-name` | `example-runner` | Board-facing runner/project name. |
 | `RUNNER_CLIENT_ID` | `--client-id` | (none) | Optional attribution label. It is not authentication and grants no access. |
@@ -2415,6 +2417,20 @@ restart procedure. Settings → Environment shows **After-merge work** on the
 coding role, with **Excluded** after the new role advertises. The default is
 **Enabled**. During rollout, deploy Studio first and upgrade the participating
 runners to the claim protocol. Older coding daemons cannot claim windows.
+
+To set one machine aside for the check, add both options to its coding role
+environment file and apply them with the same drain and restart procedure:
+
+```bash
+RUNNER_POST_MERGE_DEDICATED=true
+RUNNER_POST_MERGE_MAX_LOAD_PER_CORE=1.5
+```
+
+This host then starts a check up to a load of 1.5 per core and holds no coding
+slots back for it. Other hosts and gates leave a project's window to it until
+five minutes after its last request. Deploy Studio first: an older Studio
+ignores both options. The [API contract](../../system/contracts/post-merge-api.md#dedicated-host-and-load-limit)
+describes the exact rules.
 
 A coding host probes the configured integration branch with its service
 account's Git credentials. Failed access produces one log line per outage for

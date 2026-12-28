@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
 using AgentStudio.Operator;
+using AgentStudio.Registry;
 using AgentStudio.Security;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -54,6 +55,37 @@ public sealed partial class DecisionDeskActionTests
         Assert.False((bool)hint["acceptable"]!);
         Assert.Equal(AcceptanceHintCodes.EvidenceMissing, (string?)hint["reasons"]![0]!["code"]);
         Assert.Equal((string?)hint["reasons"]![0]!["detail"], (string?)hint["reasons"]![0]!["facts"]![0]!["detail"]);
+    }
+
+    [Fact]
+    public async Task Owner_group_names_the_gap_once_and_other_finished_cards_keep_the_plain_sentence()
+    {
+        string[] keys = [Key, "ALPHA-4"];
+        foreach (var key in keys) WriteCard(content: "concerns", key: key);
+        using var host = Build();
+        PublishFacts(host, new()
+        {
+            [Key] = (Blocked(), IntegrationStatuses.Integrated),
+            ["ALPHA-4"] = (Blocked(), IntegrationStatuses.Pending),
+        });
+        var project = host.Services.GetRequiredService<ProjectRegistry>().FindByIdOrDisplayName(Project)!.Id;
+        host.Services.GetRequiredService<OperatorDecisionLog>().Append(keys.Select(key => new OperatorDecisionFact(
+            OperatorDecisionTypes.AcceptanceCandidateChanged, $"acceptance-rail.candidate-changed|{key}|waiting", project, key, "",
+            _clock.GetUtcNow().UtcDateTime, [])
+        {
+            AcceptanceCandidate = new(key, key, Project, TaskStates.HumanReview, key, "waiting",
+                AcceptanceReadinessClasses.NotIntegrated, "", "human-operator", null, null, null, null, null, null, null, null,
+                _clock.GetUtcNow().UtcDateTime, null, null),
+        }).ToArray());
+        using var client = Client(host);
+
+        const string gap = "The work is not merged yet.";
+        foreach (var (route, field) in new[] { ("/api/operator/attention", "plainReason"), ("/api/operator/attention/brief", "shortText") })
+        {
+            var rows = await Rows(client, route);
+            Assert.DoesNotContain(gap, (string?)rows[Key][field]);
+            Assert.EndsWith(gap, (string?)rows["ALPHA-4"][field]);
+        }
     }
 
     [Fact]

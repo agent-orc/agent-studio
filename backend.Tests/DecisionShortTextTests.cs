@@ -32,11 +32,10 @@ public sealed class DecisionShortTextTests
     }
 
     [Fact]
-    public void Missing_summary_uses_the_title_and_a_long_text_ends_at_a_word()
+    public void Text_without_sentences_uses_the_fallback_and_a_long_text_ends_at_a_word()
     {
-        Assert.Equal("Restore plan", DecisionShortText.Of(new TaskInfo { Title = "Restore **plan**" }));
         Assert.Equal("Restore plan", DecisionShortText.Of("```\nonly code\n```", "Restore plan"));
-        var text = DecisionShortText.Of(new TaskInfo { Summary = string.Join(' ', Enumerable.Repeat("measured", 80)) });
+        var text = DecisionShortText.Of(string.Join(' ', Enumerable.Repeat("measured", 80)), "Title");
         Assert.InRange(text.Length, 200, DecisionShortText.Limit);
         Assert.EndsWith("measured…", text);
         Assert.InRange(DecisionShortText.Of(new string('x', 600), null).Length, 200, DecisionShortText.Limit);

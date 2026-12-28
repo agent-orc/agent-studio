@@ -429,6 +429,9 @@ AgentStudio.Operator.OperatorNowReader | Singleton | AgentStudio.Operator.Operat
 AgentStudio.Operator.OperatorPressureReader | Singleton | AgentStudio.Operator.OperatorPressureReader
 AgentStudio.Operator.OperatorPushDevices | Singleton | AgentStudio.Operator.OperatorPushDevices
 AgentStudio.Operator.OperatorPushService | Singleton | AgentStudio.Operator.OperatorPushService
+AgentStudio.Operator.ProjectBriefCollector | Singleton | AgentStudio.Operator.ProjectBriefCollector
+AgentStudio.Operator.ProjectBriefReader | Singleton | AgentStudio.Operator.ProjectBriefReader
+AgentStudio.Operator.ProjectBriefStore | Singleton | AgentStudio.Operator.ProjectBriefStore
 AgentStudio.Operator.PushDeviceStore | Singleton | AgentStudio.Operator.PushDeviceStore
 AgentStudio.Operator.QuotaChangeAdapter | Singleton | AgentStudio.Operator.QuotaChangeAdapter
 AgentStudio.Operator.VapidKeyStore | Singleton | AgentStudio.Operator.VapidKeyStore

@@ -28,8 +28,17 @@ public sealed record RemoteReviewSettlementEntry
     public required string TaskKey { get; init; }
     public required string IdempotencyKey { get; init; }
     public required string ReportSha256 { get; init; }
-    /// <summary>Hash of the runner payload before server-side brief and coverage normalization.</summary>
+    /// <summary>
+    /// Hash of the runner payload after verdict and measurement normalization
+    /// but before server-side brief and coverage normalization. It identifies a
+    /// submission only on entries without <see cref="ReceivedReportSha256"/>.
+    /// </summary>
     public string? SubmittedReportSha256 { get; init; }
+    /// <summary>
+    /// Hash of the runner payload as received, before any server-side
+    /// normalization (AGT-5503). Null on entries written before it existed.
+    /// </summary>
+    public string? ReceivedReportSha256 { get; init; }
     /// <summary>Hash of the accepted, unabridged report for replay across format 3 compaction.</summary>
     public string? AcceptedReportSha256 { get; init; }
     public required Contract.ReviewReportRequest Report { get; init; }
@@ -124,6 +133,26 @@ public static class RemoteReviewSettlementJournal
     /// </summary>
     public static string? SubmittedReportHash(RemoteReviewSettlementEntry entry)
         => entry.Version >= CanonicalVersion ? entry.SubmittedReportSha256 : null;
+
+    /// <summary>
+    /// Whether a report under the accepted key is the accepted submission, or
+    /// null when the entry kept no comparable hash. Entries written before
+    /// <see cref="RemoteReviewSettlementEntry.ReceivedReportSha256"/> existed
+    /// compare the normalized hash they hold.
+    /// </summary>
+    public static bool? MatchesSubmission(
+        RemoteReviewSettlementEntry entry, string receivedHash, string submittedHash)
+        => entry.ReceivedReportSha256 is { } received
+            ? string.Equals(received, receivedHash, StringComparison.Ordinal)
+            : SubmittedReportHash(entry) is { } submitted
+                ? string.Equals(submitted, submittedHash, StringComparison.Ordinal)
+                : null;
+
+    /// <summary>Whether both entries carry one report, compared as received when both recorded that hash.</summary>
+    private static bool IsSameReport(RemoteReviewSettlementEntry bound, RemoteReviewSettlementEntry entry)
+        => ReportHash(bound) == entry.ReportSha256
+           && (bound.ReceivedReportSha256 is null || entry.ReceivedReportSha256 is null
+               || bound.ReceivedReportSha256 == entry.ReceivedReportSha256);
 
     private static string HashBoundedReport(Contract.ReviewReportRequest report, string acceptedHash)
         => HashJsonText(JsonSerializer.Serialize(new { report, acceptedReportSha256 = acceptedHash }, HashJson),
@@ -295,6 +324,9 @@ public static class RemoteReviewSettlementJournal
         if (entry.SubmittedReportSha256 is { } submitted
             && (submitted.Length != 64 || !submitted.All(Uri.IsHexDigit)))
             return "submitted-report-sha256-malformed";
+        if (entry.ReceivedReportSha256 is { } received
+            && (received.Length != 64 || !received.All(Uri.IsHexDigit)))
+            return "received-report-sha256-malformed";
         if (entry.Version == CurrentVersion && (entry.AcceptedReportSha256 is not { Length: 64 } accepted
             || !accepted.All(Uri.IsHexDigit)))
             return "accepted-report-sha256-malformed";
@@ -358,11 +390,11 @@ public static class RemoteReviewSettlementJournal
             // A replay that raced past the endpoint's replay check: the authority
             // would answer Duplicate for the key without seeing the payload.
             if (accepted is not null && existing.Entry is { } bound
-                && bound.IdempotencyKey == entry.IdempotencyKey && ReportHash(bound) != entry.ReportSha256)
+                && bound.IdempotencyKey == entry.IdempotencyKey && !IsSameReport(bound, entry))
                 return new AttemptWriteResult(AttemptWriteStatus.InvalidState, entry.AttemptId, IdempotencyConflictMessage);
             var owned = existing.Entry is { } prior
                         && prior.IdempotencyKey == entry.IdempotencyKey
-                        && ReportHash(prior) == entry.ReportSha256;
+                        && IsSameReport(prior, entry);
             if (!owned)
             {
                 // Nothing was acknowledged for an unaccepted or unreadable journal:

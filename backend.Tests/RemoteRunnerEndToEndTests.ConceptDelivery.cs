@@ -285,11 +285,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         {
             Summary = "The concept Dossier is complete.",
             Commands = SealedPlanEvidence(review),
-            Verdicts = review.Subject.Plan.Commands
-                .Select(command => command.Aspect)
-                .Distinct(StringComparer.Ordinal)
-                .Select(aspect => new Contract.ReviewVerdictDto(aspect, "pass", "Verified", $"{aspect} passed."))
-                .ToArray(),
+            Verdicts = PassingPlanVerdicts(review),
         };
         report = report with
         {
@@ -300,7 +296,7 @@ public sealed partial class RemoteRunnerEndToEndTests
                 IntegrationTipSha = baseSha,
             },
         };
-        var settled = await reviewClient.ReportReviewAsync(review.Attempt!.AttemptId, report, ct);
+        var settled = await ReportReviewUntilSettledAsync(http, review.Attempt!.AttemptId, report, ct);
         http.Dispose();
         var settledCard = scanner.FindJob(taskKey, _watchPath)!;
         var pipelineFile = Path.Combine(settledCard.FolderPath, PipelineExecutionLog.FileName);

@@ -38,7 +38,10 @@
                     (keydown)="onQueueKey($event)" (click)="inspectRequested.emit(row.id)">{{ row.title }}</button>
                 } @else { <strong>{{ row.title }}</strong> }
                 @if (owner) { <app-decision-owner-reason [row]="row" /> }
-                @else if (row.reason && row.reason !== row.title) { <p>{{ row.reason }}</p> }
+                @else {
+                  @if (row.plainReason && row.plainReason !== row.title) { <p>{{ row.plainReason }}</p> }
+                  <app-technical-details [stored]="row.reason" [shown]="row.plainReason" [card]="row.decision ? null : row.task" />
+                }
                 @if (row.task?.model && row.task?.state === humanReview) {
                   <small>{{ row.project }} · {{ row.task?.model }}</small>
                 }

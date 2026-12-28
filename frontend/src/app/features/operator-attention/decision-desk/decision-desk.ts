@@ -8,6 +8,7 @@ import { catchError, from, map, mergeMap, of, toArray } from 'rxjs';
 import { CountBadgeComponent } from '@studio/ui/components/count-badge/count-badge.component';
 import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-marker/disclosure-marker.component';
 import { StudioIconComponent } from '@studio/ui/components/studio-icon/studio-icon.component';
+import { TechnicalDetailsComponent } from '../../../components/technical-details/technical-details';
 import { FirstLoadComponent } from '../../../components/first-load/first-load';
 import { ReadStatus, type FirstLoadRead } from '../../../utils/first-load';
 import { ApprovalDecisionComponent, approvalIdFromOccurrence } from '../../access';
@@ -98,7 +99,7 @@ class DecisionDeskReads {
 @Component({
   selector: 'app-decision-desk',
   standalone: true,
-  imports: [ApprovalDecisionComponent, CountBadgeComponent, FirstLoadComponent, DecisionBatchComponent, DatePipe, NgTemplateOutlet, DecisionActionComponent, DevelopStopLiftComponent, DecisionDetailComponent, DecisionEnrollmentComponent, DecisionHistoryComponent, DecisionListCountComponent, PendingReleaseComponent, PersonRequiredStepComponent, DisclosureMarkerComponent, DecisionOwnerConfirmComponent, DecisionRoundComponent, DecisionWaitingListComponent, StudioIconComponent, TeamDecisionListComponent, ChangeDecisionListComponent],
+  imports: [ApprovalDecisionComponent, CountBadgeComponent, FirstLoadComponent, DecisionBatchComponent, DatePipe, NgTemplateOutlet, DecisionActionComponent, DevelopStopLiftComponent, DecisionDetailComponent, DecisionEnrollmentComponent, DecisionHistoryComponent, DecisionListCountComponent, PendingReleaseComponent, PersonRequiredStepComponent, DisclosureMarkerComponent, DecisionOwnerConfirmComponent, DecisionRoundComponent, DecisionWaitingListComponent, StudioIconComponent, TeamDecisionListComponent, TechnicalDetailsComponent, ChangeDecisionListComponent],
   templateUrl: './decision-desk.html',
   styleUrl: './decision-desk.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -204,6 +205,12 @@ export class DecisionDeskComponent {
     return detail ? decisionOptions(detail) : [];
   });
   readonly recommendation = computed(() => evidenceValue(this.detail()?.recommendation));
+  /** The recommendation repeats a stored reason of the same answer, which carries its own plain text. */
+  protected plain(text: string | null | undefined): string | null | undefined {
+    const delivery = this.detail()?.delivery;
+    const source = [delivery?.stop, delivery?.readiness].find(row => row?.plainReason && row.reason === text);
+    return source?.plainReason ?? text;
+  }
   readonly recommendedLabel = computed(() => this.options().find(option => option.id === this.recommendation()?.optionId)?.label);
   readonly verifiedWork = computed(() => evidenceValue(this.detail()?.whatWaits));
   readonly ownerLabel = computed(() => {

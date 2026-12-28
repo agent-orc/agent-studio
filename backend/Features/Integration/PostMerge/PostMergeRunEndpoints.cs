@@ -95,6 +95,9 @@ public static class PostMergeRunEndpoints
                 return PostMergeWindowClaims.Refuse(context, PostMergeClaimProtocol.EnvelopeUnavailable);
             var grant = current!.Lease with { ExpiresAtUtc = now + PostMergeClaimProtocol.GrantDuration };
             store.WriteGrant(record.Id, current with { Lease = grant });
+            // AGT-5583: a dedicated host that holds the window still asks for it, so no other host takes it between two runs.
+            if (store.ReadDedicatedRequest(record.Id) is { } asked && asked.RunnerId == host.RunnerId)
+                store.WriteDedicatedRequest(record.Id, asked with { AskedAtUtc = now });
             return Results.Ok(grant);
         }).AddEndpointFilter(PostMergeWindowClaims.SerializeAsync);
         app.MapPost("/api/runner/post-merge/projects/{project}/placement", async (string project,
@@ -123,7 +126,7 @@ public static class PostMergeRunEndpoints
         }).AddEndpointFilter(PostMergeWindowClaims.SerializeAsync)
           .AddEndpointFilter(PostMergeWindowClaims.AuthorizeExecutionAsync);
         app.MapPost("/api/runner/post-merge/projects/{project}/window", (string project,
-            PostMergeWindowObservation observation, ProjectRegistry registry, PostMergeRunStore store) =>
+            PostMergeWindowObservation observation, HttpContext context, ProjectRegistry registry, PostMergeRunStore store) =>
         {
             var record = registry.FindByIdOrDisplayName(project) ?? registry.FindByShortCode(project);
             if (record is null) return Results.NotFound();
@@ -131,7 +134,8 @@ public static class PostMergeRunEndpoints
                 || observation.WindowMinutes < 0 || observation.AdmissionReason?.Length > 256
                 || observation.OwnerRunId is { Length: > 80 or 0 })
                 return Results.BadRequest(new { error = "invalid post-merge window observation" });
-            store.ObserveWindow(record.Id, observation);
+            store.ObserveWindow(record.Id, observation with
+                { HostId = (context.Items[typeof(PostMergeWindowGrant)] as PostMergeWindowGrant)?.HostId });
             return Results.NoContent();
         }).AddEndpointFilter(PostMergeWindowClaims.SerializeAsync)
           .AddEndpointFilter(PostMergeWindowClaims.AuthorizeWriteAsync);

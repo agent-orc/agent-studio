@@ -115,10 +115,14 @@ public sealed partial class RemoteRunnerEndToEndTests
         Assert.NotNull(mutations.SavePendingIntent(TaskKey, ContinueModes.Continue,
             "Second fix round", "operator", null, _watchPath));
         var reviewedRef = Contract.FencedGitRefs.ImmutableResult("run-old-delivery", 1, oldSha);
+        // The base belongs to the queued second round, so it is younger than the
+        // running lease. AGT-4472: a completion may replace only an older base.
+        var activeLease = factory.Services.GetRequiredService<AttemptAuthorityService>()
+            .GetRun(active.Lease!.AttemptId!)!.Lease!;
         Assert.True(AgentStudio.Runner.ContinuationBaseStore.Save(
             Path.Combine(_watchPath, TaskStates.Ready, TaskKey),
             AgentStudio.Runner.ReviewFixRoundBase.Decide(
-                "rev-old-delivery", reviewedRef, oldSha, clock.GetUtcNow().UtcDateTime)!));
+                "rev-old-delivery", reviewedRef, oldSha, activeLease.AcquiredAt.AddSeconds(1))!));
         var newSha = new string('b', 40);
         var lateCompletion = await client.CompleteRunAsync(new RRemoteComplete(
             active.TaskKey!, active.Lease!.LeaseId, active.Lease.FencingToken,
@@ -245,7 +249,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         Assert.True(File.Exists(Path.Combine(progressFolder, "pending-intent.consumed.json")));
 
         var renew = await client.RenewLeaseAsync(new RHeartbeat(
-            TaskKey,
+            claim.TaskKey!,
             claim.Lease!.LeaseId,
             claim.Lease.FencingToken,
             RunnerId,
@@ -298,7 +302,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         var leases = factory.Services.GetRequiredService<RunLeaseService>();
         var originalExpiry = leases.Peek(lease.TaskKey).Lease!.ExpiresAt;
         var heartbeat = new RHeartbeat(
-            TaskKey, lease.LeaseId, lease.FencingToken, RunnerId,
+            claim.TaskKey!, lease.LeaseId, lease.FencingToken, RunnerId,
             RequestedTtlSeconds: 600,
             AttemptId: lease.AttemptId,
             AuthorityEpoch: lease.AuthorityEpoch,
@@ -400,7 +404,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         Assert.Equal(claim.Lease!.AttemptId, claim.RunSpec!.FollowUp!.ClaimId);
 
         var release = await client.ReleaseLeaseAsync(new RRelease(
-            TaskKey,
+            claim.TaskKey!,
             claim.Lease.LeaseId,
             claim.Lease.FencingToken,
             RunnerId,

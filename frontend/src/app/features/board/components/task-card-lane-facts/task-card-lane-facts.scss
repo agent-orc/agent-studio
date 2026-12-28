@@ -9,11 +9,13 @@
 }
 
 .lane-facts__reason {
+  display: -webkit-box;
   overflow: hidden;
   margin: var(--studio-spacing-0);
   color: var(--studio-fg);
   font-size: var(--studio-font-size-sm);
   line-height: 1.4;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
 }

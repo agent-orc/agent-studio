@@ -15,7 +15,7 @@ function row(key: string): WaitingRow {
     reason: 'Waiting.', observedAt: at, suggestedOperations: [],
     ownerAcceptance: { codes: ['evidence-red'], sentence: DEVELOP, selectable: true },
   };
-  return { id: item.id, key, project: 'alpha', title: item.title!, reason: '', since: at,
+  return { id: item.id, key, project: 'alpha', title: item.title!, reason: '', plainReason: '', since: at,
     decision: { item, title: item.title!, blocked: null } as unknown as WaitingRow['decision'] };
 }
 

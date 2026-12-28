@@ -69,7 +69,7 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
     /// <summary>The fixed owner sentences stay whole; only a quoted finding gets shorter.</summary>
     private const int OwnerSentenceMinimum = 100;
     private static readonly (int Text, int Title)[] Limits =
-        [(DecisionShortText.Limit, TitleLimit), (220, TitleLimit), (160, 100), (110, 90), (80, 80), (60, 60), (40, 40), (30, 30)];
+        [(DecisionShortText.Limit + PlainReasonCatalog.MissingLimit, TitleLimit), (DecisionShortText.Limit, TitleLimit), (220, TitleLimit), (160, 100), (110, 90), (80, 80), (60, 60), (40, 40), (30, 30)];
     // The body is JSON for a script, never markup, so quotes and accents stay one character.
     private static readonly JsonSerializerOptions Wire = new(JsonSerializerDefaults.Web)
     {
@@ -166,8 +166,7 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
             ?? parked?.Options.FirstOrDefault(option => option.Recommended)?.Label;
         return new(item.Id, card is null ? "attention" : "card", card is null ? item.Id : item.CardKey!, group,
             Title(FirstText(native?.Question, parked?.Question, card?.Title, item.Title, item.Reason)),
-            card is null ? DecisionShortText.Of(item.Reason, item.Title)
-                : item.OwnerAcceptance?.ShortVersion ?? DecisionShortText.Of(card), item.ObservedAt)
+            native is null ? item.PlainReason : PlainReason.OfCard(card!), item.ObservedAt)
         {
             OwnerReason = item.OwnerAcceptance is { } owner ? new(owner.Sentence, owner.Selectable, owner.LaterCheck?.Href) : null,
             Project = project?.Id ?? item.Project,

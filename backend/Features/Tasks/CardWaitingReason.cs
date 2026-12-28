@@ -1,9 +1,16 @@
+using AgentStudio.Operator;
+
 namespace AgentStudio.Tasks;
 
 /// <summary>A short card line derived only from the server's recorded pickup facts.</summary>
 public static class CardWaitingReason
 {
-    public static TaskInfo Attach(TaskInfo task) => task with { WaitingReason = Select(task) };
+    public static TaskInfo Attach(TaskInfo task)
+    {
+        var waiting = Select(task);
+        var stored = task.State == TaskStates.Escalated ? task.ParkedBlocker?.Reason : waiting;
+        return task with { WaitingReason = waiting, PlainReason = stored is null ? null : PlainReason.Of(stored) };
+    }
 
     public static string? Select(TaskInfo task)
     {

@@ -331,6 +331,8 @@ internal sealed partial class DecisionDeskReadModel(
             DeskEvidence<DateTimeOffset?>.Unavailable(), options, recommendation, actions, safe,
             evidence, ReadRecordedDeliveryChoice(card, events))
         {
+            // A finished card shows its own text here; the stop names the gap.
+            PlainReason = card.State == TaskStates.HumanReview ? item.PlainReason : PlainReason.Of(stop?.Reason ?? item.Reason),
             Delivery = delivery,
             PersonStep = personStep,
         };
@@ -409,7 +411,12 @@ internal sealed partial class DecisionDeskReadModel(
         return code is null ? null : new(code, reason ?? FirstText(park?.Reason, proof?.Reason, item.Reason)!,
             code == "completion-content-gap" || content?.ContentStatus is not (null or "pass")
                 ? content?.RequiredAspect : null, content?.RunAttemptId ?? runAttempt, attempt,
-            content?.ReviewedAtUtc ?? reviewedAt, report, content?.MissingReport, proof?.UncoveredPublication);
+            content?.ReviewedAtUtc ?? reviewedAt, report, content?.MissingReport, proof?.UncoveredPublication)
+        {
+            PlainReason = reason is null ? PlainReason.Of(FirstText(park?.Reason, proof?.Reason, item.Reason))
+                : code == "run-attempt-missing" ? PlainReasonCatalog.Codes[code]
+                : PlainReason.Refusal(admission!, card.Mode),
+        };
     }
 
     private DeskEvidence<IReadOnlyList<DeskFollowUp>> ReadFollowUps(HttpContext context, ProjectRecord project,

@@ -1,0 +1,113 @@
+{
+  "measuredAt": "2026-12-28T01:18:57.683Z",
+  "caddy": "v2.11.2",
+  "requestsPerRound": 15000,
+  "cost": {
+    "none": {
+      "cpuMicrosPerRequest": [
+        238.7,
+        188.7,
+        158.7
+      ],
+      "median": 188.7,
+      "p95Ms": [
+        42.84,
+        37.8,
+        8
+      ],
+      "failed": 0
+    },
+    "file": {
+      "cpuMicrosPerRequest": [
+        275.3,
+        247.3,
+        231.3
+      ],
+      "median": 247.3,
+      "p95Ms": [
+        51.03,
+        38.84,
+        21.7
+      ],
+      "failed": 0
+    },
+    "socket": {
+      "cpuMicrosPerRequest": [
+        196.7,
+        186.7,
+        178.7
+      ],
+      "median": 186.7,
+      "p95Ms": [
+        27.25,
+        7.48,
+        7.08
+      ],
+      "failed": 0
+    }
+  },
+  "outage": {
+    "p50": 30.79,
+    "p95": 94.05,
+    "max": 235.2,
+    "failed": 0,
+    "linesWithAddressOnStderr": 2991
+  },
+  "opens": {
+    "first": [
+      "GET /",
+      "GET /style.css",
+      "GET /app.js",
+      "GET /session",
+      "GET /sw.js",
+      "GET /",
+      "GET /app.js",
+      "GET /style.css",
+      "GET /icon-192.png",
+      "GET /icon-512.png"
+    ],
+    "second": [
+      "GET /session"
+    ],
+    "third": [
+      "GET /session",
+      "GET /sw.js"
+    ],
+    "stored": {
+      "cookies": "",
+      "local": 0,
+      "session": 0
+    }
+  },
+  "line": {
+    "bytes": 739,
+    "requestFields": [
+      "remote_ip",
+      "remote_port",
+      "client_ip",
+      "proto",
+      "method",
+      "host",
+      "uri",
+      "headers"
+    ],
+    "cookieHeader": [
+      "REDACTED"
+    ],
+    "mode": "600"
+  },
+  "counter": {
+    "requestsCounted": 14,
+    "value": {
+      "visitors": 2,
+      "returning": 2,
+      "success": 0
+    },
+    "addressInState": false
+  },
+  "caddyHashReversed": {
+    "found": "203.0.113.77",
+    "tried": 29006,
+    "hashesPerSecond": 473451
+  }
+}

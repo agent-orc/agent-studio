@@ -40,10 +40,10 @@ internal static class OwnerAcceptancePolicy
             || facts.Integration is not { Status: IntegrationStatuses.Integrated } integration) return null;
         var codes = facts.Hint.Reasons.Select(reason => reason.Code).ToArray();
         var open = codes.Contains(AcceptanceHintCodes.DecisionOpen) || codes.Contains(AcceptanceHintCodes.DecisionCard);
-        var shortVersion = card.ShortVersion ?? DecisionShortText.Of(card);
+        var shortVersion = PlainReason.OfCard(card);
         return new(codes, open ? OpenQuestion : Sentence(facts.Hint), Selectable: !open)
         {
-            ShortVersion = shortVersion == DecisionShortText.Of(null, card.Title) ? null : shortVersion,
+            ShortVersion = shortVersion == PlainReason.OfCard(card with { ShortVersion = null, Summary = null }) ? null : shortVersion,
             LaterCheck = LaterCheck(integration.FullCheck, facts, projectId),
         };
     }

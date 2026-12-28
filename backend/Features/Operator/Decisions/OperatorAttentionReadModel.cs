@@ -33,7 +33,8 @@ internal sealed class OperatorAttentionReadModel(OperatorDecisionPublisher publi
             .SelectMany(project => new[] { project.Id, project.DisplayName, project.ShortCode })
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var starts = new Lazy<IReadOnlyDictionary<string, DateTime>>(attempts.LatestRunStarts);
-        var board = scanner.TryGetPublishedBoard()?.Live is { } live
+        var live = scanner.TryGetPublishedBoard()?.Live;
+        var board = live is not null
             ? new OperatorAttentionBoard(live,
                 card => starts.Value.TryGetValue(OperatorDecisionFacts.CardKey(card), out var started) ? started : null,
                 card => BatchGateOwnershipStore.Read(card.FolderPath) is { ContainedInSha: null, FallbackIntegrated: false } ownership
@@ -47,6 +48,9 @@ internal sealed class OperatorAttentionReadModel(OperatorDecisionPublisher publi
             .Select(item => item with
             {
                 OwnerAcceptance = acceptances?.GetValueOrDefault(item.Id),
+                // The sentence of the Owner's group already names the gap.
+                PlainReason = item.Type == OperatorDecisionTypes.HumanReviewReady && acceptances?.ContainsKey(item.Id) != true
+                    ? PlainReason.Join(item.PlainReason, MissingForAcceptance(item, live)) : item.PlainReason,
                 CanDismiss = !item.RequiresPersonalApproval && CanDismiss(viewer, item.Project),
                 DecisionId = decisionLog?.FindDecisionId(item.Id),
                 PendingRelease = item.PendingRelease is { } release
@@ -78,6 +82,18 @@ internal sealed class OperatorAttentionReadModel(OperatorDecisionPublisher publi
             if (facts.TryGetValue(card.TaskKey, out var known) && OwnerAcceptancePolicy.Describe(card, known, project.Id) is { } row)
                 result[item] = row;
         return result;
+    }
+
+    // The candidate observer keeps the current completion checks of every Human Review card.
+    private string? MissingForAcceptance(OperatorAttentionItem item, IReadOnlyList<TaskInfo>? live)
+    {
+        var project = item.Project is null ? null
+            : projects.FindByIdOrDisplayName(item.Project) ?? projects.FindByShortCode(item.Project);
+        if (project is null || item.CardKey is null) return null;
+        var card = live?.FirstOrDefault(card => card.State == TaskStates.HumanReview && card.ProjectName == item.Project
+            && OperatorDecisionFacts.CardKey(card) == item.CardKey);
+        return card is null ? null : PlainReason.Missing(card, decisionLog?.FindOpenAcceptanceCandidate(project.Id,
+            AcceptanceReadinessService.CandidateTaskKey(card)));
     }
 
     // Device requests contain machine facts and belong only to the Owner's attention list.
