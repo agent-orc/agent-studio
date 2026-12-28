@@ -93,19 +93,26 @@ model and counts in the project chat's usage.
 
 | Route | Who | Result |
 |---|---|---|
-| `GET /api/projects/{projectName}/voice-conversation` | `project.read` | `{ enabled, keyStored, canEdit }`; a project without a value has `enabled: false` |
+| `GET /api/projects/{projectName}/voice-conversation` | `project.read` | `{ enabled, keyStored, canEdit }`; a project without a value has `enabled: false`, and a secret store that cannot be read gives `keyStored: false` |
 | `PUT /api/projects/{projectName}/voice-conversation` with `{ enabled }` | Owner, signed in as a person | the new state |
 | `POST /api/projects/{projectName}/morning-round/voice-session` with `{ instanceId, pageText }` | Owner, signed in as a person | `{ token, expiresAt, setup, lookupModel }`, not cached |
 
-A refusal is `{ errorCode, error }`:
+`PUT` checks the person, then `enabled`, then the project. `POST` checks the person, the
+project, the two fields, the setting, the project's state, the member and the key in this
+order, and asks Google only when all of them hold. Spaces around `instanceId` and
+`pageText` do not count. `POST` takes no other field: a body with an unknown field gets
+`400` without an `errorCode`, as does a body that is not valid JSON on either route.
+
+Any other refusal is `{ errorCode, error }`:
 
 | `errorCode` | Status | Meaning |
 |---|---|---|
 | `owner-required` | 403 | another person, an API token or a service account |
 | `not-found` | 404 | unknown project |
-| `voice-invalid` | 400 | no member, or a page text that is empty or longer than 12,000 characters |
+| `enabled-required` | 400 | `PUT` without a value for `enabled` |
+| `voice-invalid` | 400 | an `instanceId` that is missing, empty or longer than 200 characters, or a `pageText` that is missing, empty or longer than 12,000 characters |
 | `voice-off` | 409 | the setting is off |
-| `voice-member-<reason>` | 409 | the member cannot answer, for example `paused` |
+| `voice-member-<reason>` | 409 | the member cannot answer: `paused`, `retired`, `out-of-scope` (does not cover this project) or `inactive` (not active or unknown) |
 | `voice-project-unavailable` | 409 | the project is archived or not registered |
 | `voice-key-missing` | 409 | no key is stored, or it was revoked |
 | `voice-key-unreadable` | 503 | the secret store cannot be read |
@@ -115,7 +122,7 @@ A refusal is `{ errorCode, error }`:
 
 | What you see | Reason |
 |---|---|
-| "The voice conversation needs a Google key" | Step 2 is missing, or the key was revoked |
+| "The voice conversation needs a Google key" | Step 2 is missing, or the key was revoked. The link below the message opens the card Google Gemini |
 | "Google refused the conversation (HTTP 400)" or 403 | The key is wrong, restricted or its project has no access to the Live API |
 | "Google refused the conversation (HTTP 429)" | The quota of the key's project is used up |
 | "The connection to Google failed." | The browser cannot reach `wss://generativelanguage.googleapis.com`, or a proxy replaced the `Content-Security-Policy` |

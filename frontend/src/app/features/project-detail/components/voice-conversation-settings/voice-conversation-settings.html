@@ -10,7 +10,13 @@
         <p settingHint data-testid="voice-conversation-refusal">Only the Owner can change this setting.</p>
       }
       @if (current.enabled && !current.keyStored) {
-        <p settingHint data-testid="voice-conversation-no-key">No Google key is stored. Store it in the workspace secrets under the name {{ keyName }}.</p>
+        <p settingHint data-testid="voice-conversation-no-key">No Google key is stored.
+          @if (current.canEdit) {
+            Store it in Settings, on the card <a class="voice-conversation__link" [href]="keyHref">Google Gemini</a>.
+          } @else {
+            The Owner can store it in Settings, on the card Google Gemini.
+          }
+        </p>
       }
       @if (message()) { <p settingHint role="status">{{ message() }}</p> }
       @if (error()) { <p settingHint class="setting-row__error" role="alert">{{ error() }}</p> }
