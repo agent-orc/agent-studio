@@ -307,7 +307,7 @@ public static class RoutePermissionCatalog
         Add("R", IamPermissions.WorkspaceRead, "/api/deploy/matrix", "/api/deploy/cards");
         // AGT-4785: the product-state read names its project in the query and checks access to it.
         AddProjectChecked("R", IamPermissions.ProjectRead, "/api/product-state");
-        Add("POST", IamPermissions.ProjectRunsOperate, "/api/projects/{}/deploy/records",
+        Add("POST", IamPermissions.ProjectRunsOperate, "/api/projects/{}/deploy/records", "/api/projects/{}/deploy/version-summary",
             "/api/projects/{}/deploy/deployments/{}/release-checks/{}");
         const string records = AgentStudio.Deploy.DeployRecordEndpoints.Path;
         Add("GET", IamPermissions.WorkspaceOperate, records);
@@ -317,7 +317,8 @@ public static class RoutePermissionCatalog
         // AGT-5537: the handlers require the installation Owner. The deploy service may only ask and turn the hold on.
         const string studioVersion = AgentStudio.Deploy.StudioVersionStartEndpoints.Path;
         Add("GET", IamPermissions.WorkspaceRead, studioVersion);
-        foreach (var (method, path) in new[] { ("POST", studioVersion + "/question"), ("PUT", studioVersion + "/hold") })
+        foreach (var (method, path) in new[] { ("POST", studioVersion + "/question"), ("PUT", studioVersion + "/hold"),
+                     ("POST", studioVersion + "/message-content"), ("POST", studioVersion + "/messages") })
             rules.Add(new Rule(method, Split(path), new RequiredPermissionMetadata(
                 IamPermissions.WorkspaceOperate, OperatorTokenReport: true)));
         Add("PUT", IamPermissions.WorkspaceAdminister, studioVersion + "/refused/{}");

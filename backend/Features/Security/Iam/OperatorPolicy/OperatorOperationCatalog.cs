@@ -450,6 +450,7 @@ public static class OperatorOperationCatalog
         new("POST", "/api/tasks/{}/pipeline/steps/{}/run", OperatorOperationIds.GateRerun),
         new("POST", "/api/projects/{}/develop-check/fresh-run", OperatorOperationIds.GateRerun),
         new("POST", "/api/projects/{}/deploy/records", OperatorOperationIds.DeployRecord),
+        new("POST", "/api/projects/{}/deploy/version-summary", OperatorOperationIds.DeployRecord),
         new("POST", "/api/projects/{}/environments/releases", OperatorOperationIds.StageDeploy,
             OperatorRouteRefinement.GateEvidence),
         new("POST", "/api/projects/{}/environments/promotions/approve", OperatorOperationIds.ProductionPromote,

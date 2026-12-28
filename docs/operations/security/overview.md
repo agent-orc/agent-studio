@@ -645,7 +645,8 @@ account role and does not use human sign-in.
   token with the workspace grant (`*`) may submit attempts and historical
   imports to the [deploy record routes](../deploy-records.md), and may
   ask about a [new version of Studio](../studio-versions.md#routes) and turn on
-  its hold. Only the
+  its hold. It may also read the texts for a message about that version and
+  store the message. Only the
   installation Owner can turn it off, or refuse or start a version. All other
   installation-wide writes retain the API-token restriction.
 - The `operator-agent` role (Dossier operator-agent-level, OP-1, decision
