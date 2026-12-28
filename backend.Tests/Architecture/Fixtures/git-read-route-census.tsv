@@ -379,6 +379,9 @@
 /api/projects/{projectName}/milestones	free	-	-	-
 /api/projects/{projectName}/morning-round	free	-	-	-
 /api/projects/{projectName}/morning-round/board	reachable	measured-zero	-	-
+/api/projects/{projectName}/morning-round/runs	free	-	-	-
+/api/projects/{projectName}/morning-round/settings	free	-	-	-
+/api/projects/{projectName}/morning-round/skills	reachable	measured-zero	-	-
 /api/projects/{projectName}/morning-round/speech	free	-	-	-
 /api/projects/{projectName}/morning-round/speech/setting	free	-	-	-
 /api/projects/{projectName}/operator-sweeps	free	-	-	-

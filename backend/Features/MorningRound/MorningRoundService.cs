@@ -28,6 +28,7 @@ internal sealed class MorningRoundService(MorningRoundStore store, TaskScannerSe
     internal RoundDay? Read(ProjectRecord project, DateOnly? date)
         => store.Read(project.WorkspaceId, project.Id, date, Today(project));
 
+    /// <summary>The project behind the name of a route; null for an unknown one.</summary>
     internal ProjectRecord? FindProject(string projectName) => ProjectWikiSourceResolver.ResolveProject(projectName, scanner, projects);
 
     /// <inheritdoc cref="MorningRoundStore.WriteText"/>
@@ -72,7 +73,9 @@ internal sealed class MorningRoundService(MorningRoundStore store, TaskScannerSe
         });
     }
 
-    /// <summary>The local day of the project's workspace.</summary>
-    internal DateOnly Today(ProjectRecord project) => DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(
-        (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime, TeamMemberSchedulingService.WorkspaceZone(settings, project.WorkspaceId)));
+    /// <summary>The current day in the time zone of the project's workspace.</summary>
+    internal DateOnly Today(ProjectRecord project) => DateOnly.FromDateTime(
+        TimeZoneInfo.ConvertTimeFromUtc((clock ?? TimeProvider.System).GetUtcNow().UtcDateTime, Zone(project)));
+
+    internal TimeZoneInfo Zone(ProjectRecord project) => TeamMemberSchedulingService.WorkspaceZone(settings, project.WorkspaceId);
 }

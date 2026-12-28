@@ -83,6 +83,13 @@ public static class TimelineEventKinds
     /// <summary>An operator move fenced a remote attempt while retaining its work as reference.</summary>
     public const string RunAttemptRevoked = "run_attempt_revoked";
     /// <summary>
+    /// AGT-5627: the host of a coding run went down and saved the run's unfinished
+    /// files on a branch after its restart. <see cref="TimelineEvent.Details"/>
+    /// carries <c>ref</c>, <c>sha</c>, <c>changedFiles</c> and <c>host</c>. The
+    /// prompt of the card's next runs is derived from this row until one delivers.
+    /// </summary>
+    public const string InterruptedWorkSaved = "interrupted_work_saved";
+    /// <summary>
     /// AGT-4774: an operator moved a card to Ready while its earlier run attempt
     /// still owns a pending completion. The move is allowed; remote dispatch
     /// skips the card until the server acknowledges that completion.

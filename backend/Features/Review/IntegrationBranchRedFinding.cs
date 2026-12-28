@@ -73,7 +73,12 @@ public sealed record IntegrationBranchRedFinding(
             outputForStep?.Invoke(resolvedStep));
     }
 
-    /// <summary>Every red-integration-branch build-tests verdict of a review report.</summary>
+    /// <summary>
+    /// Every red-integration-branch build-tests verdict of a review report. The
+    /// command evidence names the failures measured on the compared commit; the
+    /// verdict text also lists candidate failures that a repeat cleared, so it
+    /// is only the fallback for a report without that evidence.
+    /// </summary>
     public static IReadOnlyList<IntegrationBranchRedFinding> FromReport(Contract.ReviewReportRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -88,6 +93,11 @@ public sealed record IntegrationBranchRedFinding(
                     .Select(command => string.Join(' ', new[] { command.FileName }.Concat(command.Arguments)))
                     .FirstOrDefault(),
                 request.Workspace.IntegrationRef))
+            .Select(finding => request.Commands
+                .FirstOrDefault(command => string.Equals(command.StepId, finding.Step, StringComparison.OrdinalIgnoreCase)
+                    && command.PreExistingFailures is { Count: > 0 }) is { } evidence
+                ? finding with { FailingTests = evidence.PreExistingFailures!.Distinct(StringComparer.Ordinal).ToList() }
+                : finding)
             .ToList();
     }
 

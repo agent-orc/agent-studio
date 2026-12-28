@@ -49,6 +49,12 @@ describe('roundTile', () => {
     expect(tile({ day: day({ text }), run: run('written') }).writing).toBeNull();
   });
 
+  it('offers the spoken text of its member, but not while the member writes', () => {
+    expect(tile({ day: day({ text }) }).instanceId).toBe('I1');
+    expect(tile({ day: day({ text }), run: run('running') }).instanceId).toBeNull();
+    expect(tile({ day: day({ state: 'not-staffed', instanceId: null }) }).instanceId).toBeNull();
+  });
+
   it('keeps the figure of a role nobody holds', () => {
     for (const absent of [tile({ day: day({ state: 'not-staffed', instanceId: null }) }), tile({}, seat(null, false))]) {
       expect(absent).toMatchObject({ name: 'Quality lead', headline: null, line: { label: 'Not staffed' } });
