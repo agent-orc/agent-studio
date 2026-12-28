@@ -252,6 +252,97 @@ public sealed class JournalTests : IDisposable
         Assert.Null((await Visit(all)).Since);
     }
 
+    /// <summary>The answers that docs/operations/journal.md names for a project and for a visit.</summary>
+    [Fact]
+    public async Task Access_errors_are_those_of_the_guide()
+    {
+        Projects("alpha", "beta", "old");
+        await using var host = Factory(["alpha", "beta", "old"], networked: true);
+        var projects = host.Services.GetRequiredService<ProjectRegistry>();
+        foreach (var project in new[] { "alpha", "beta", "old" }) projects.EnsureProjectForStorage(Board(project), project, DefaultWorkspace.Id);
+        projects.SetArchived(projects.FindByIdOrDisplayName("old")!.Id, true);
+        var security = host.Services.GetRequiredService<AccessSecurityStore>();
+        var owner = security.Bootstrap(new BootstrapRequest("first.owner", Password, null));
+        using var all = Client(host, owner.SessionToken, owner.CsrfToken);
+        using var alpha = Member(IamRoles.Viewer);
+        using var product = Member(IamRoles.Contributor);
+
+        Assert.Equal((HttpStatusCode.Forbidden, "project-scope-denied"), await Refusal(alpha.GetAsync(Route + "?project=beta")));
+        Assert.Equal((HttpStatusCode.Forbidden, "project-scope-denied"), await Refusal(alpha.GetAsync(Route + "?project=missing")));
+        Assert.Equal((HttpStatusCode.NotFound, "project-not-found"), await Refusal(all.GetAsync(Route + "?project=missing")));
+        Assert.Equal((HttpStatusCode.NotFound, "project-not-found"), await Refusal(all.GetAsync(Route + "?project=old")));
+        Assert.Equal((HttpStatusCode.NotFound, "journal-entry-not-found"), await Refusal(all.GetAsync(Route + "/entry")));
+        Assert.Equal((HttpStatusCode.Forbidden, "role-denied"), await Refusal(product.GetAsync(Route)));
+        Assert.Equal((HttpStatusCode.Forbidden, "role-denied"), await Refusal(product.GetAsync(Route + "/entry?id=deploy%3Aa")));
+        Assert.Equal((HttpStatusCode.Forbidden, "role-denied"), await Refusal(product.PostAsync(Route + "/visit", null)));
+
+        // A service account carries a synthetic person; it must not get a visit of its own.
+        Assert.Equal((HttpStatusCode.Forbidden, "person-required"), await Refusal(Service(IamRoles.Admin).PostAsync(Route + "/visit", null)));
+        Assert.Equal((HttpStatusCode.Forbidden, "role-denied"), await Refusal(Service(IamRoles.Viewer).PostAsync(Route + "/visit", null)));
+        Assert.False(Directory.Exists(Path.Combine(_root, ".metadata", "journal-visits")));
+
+        HttpClient Member(string role)
+        {
+            var invite = security.InviteUser(new InviteUserRequest(role, role, "", null,
+                [new IamGrantRequest(role, IamScope.ForProject("alpha"))]), owner.User.Id);
+            var accepted = security.AcceptInvitation(new AcceptInvitationRequest(invite.Token, Password));
+            return Client(host, accepted.SessionToken, accepted.CsrfToken);
+        }
+
+        HttpClient Service(string role)
+        {
+            var account = security.CreateServiceAccount(new CreateServiceAccountRequest(role + " bot", null,
+                [new IamGrantRequest(role, IamScope.Workspace)]), owner.User.Id);
+            var client = Client(host);
+            client.DefaultRequestHeaders.Authorization = new("Bearer",
+                security.CreateServiceAccountToken(account.Id, new CreateServiceAccountTokenRequest("bot", null), owner.User.Id).Secret);
+            return client;
+        }
+
+        static async Task<(HttpStatusCode, string?)> Refusal(Task<HttpResponseMessage> request)
+        {
+            using var response = await request;
+            return (response.StatusCode, (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
+        }
+    }
+
+    /// <summary>The fields that docs/operations/journal.md names, as they are sent: null, missing or an object.</summary>
+    [Fact]
+    public async Task The_answer_has_the_fields_of_the_guide()
+    {
+        Projects("alpha");
+        Pictures(Card("alpha", "ALPHA-1", "With pictures", null));
+        Improvement("alpha", "ALPHA-2", "Measured", null, null);
+        Decision("alpha", "ALPHA-3", "Which path?");
+        Deploys([Deploy("d1", 'a', Now.AddHours(-1), "alpha", ["ALPHA-1"]),
+            .. Enumerable.Range(0, 30).Select(index => Deploy($"old{index:00}", 'b', Now.AddYears(-1).AddHours(-index), "alpha", []))]);
+        await using var host = Factory(["alpha"]);
+        using var http = Client(host);
+        string[] common = ["id", "kind", "at", "projectId", "project", "title", "fullTitle", "sentence", "fullSentence", "responsible", "links"];
+
+        var first = await http.GetFromJsonAsync<JsonElement>(Route);
+        JsonElement Entry(string kind) => first.GetProperty("entries").EnumerateArray().First(entry => entry.GetProperty("kind").GetString() == kind);
+        static IEnumerable<string> Names(JsonElement value) => value.EnumerateObject().Select(field => field.Name).Order();
+
+        Assert.Equal(["entries", "next", "steps", "unread"], Names(first));
+        // Decisions can still be unread right after a start, so this reads only the changes.
+        var changes = await http.GetFromJsonAsync<JsonElement>(Route + "?kind=changed");
+        Assert.Equal(JsonValueKind.Null, changes.GetProperty("unread").ValueKind);
+        Assert.Equal(common.Append("cards").Append("picture").Order(), Names(Entry("changed")));
+        Assert.Equal(common.Append("result").Order(), Names(Entry("learned")));
+        Assert.Equal(common.Order(), Names(Entry("waits")));
+        Assert.Equal(JsonValueKind.Null, Entry("changed").GetProperty("sentence").ValueKind);
+        Assert.Equal(JsonValueKind.Null, Entry("waits").GetProperty("responsible").ValueKind);
+        Assert.Equal(0, Entry("changed").GetProperty("cards").GetArrayLength());
+        Assert.Equal(["after", "before", "label", "lesson", "outcome", "reason", "target"], Names(Entry("learned").GetProperty("result")));
+        var picture = Entry("changed").GetProperty("picture");
+        Assert.Equal(["cardKey", "pair"], Names(picture));
+        Assert.Equal(["height", "path", "url", "width"], Names(picture.GetProperty("pair").GetProperty("before")));
+
+        var second = await http.GetFromJsonAsync<JsonElement>(Route + "?before=" + Uri.EscapeDataString(first.GetProperty("next").GetString()!));
+        Assert.Equal((JsonValueKind.Null, JsonValueKind.Null), (second.GetProperty("steps").ValueKind, second.GetProperty("next").ValueKind));
+    }
+
     [Fact]
     public async Task Two_pages_of_thirty_hold_every_entry_once_although_a_new_one_arrives_between_them()
     {

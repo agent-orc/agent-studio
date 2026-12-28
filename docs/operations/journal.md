@@ -67,13 +67,13 @@ stored Git facts.
 ### `GET /api/journal`
 
 Needs `project.read` and answers only with entries of projects the person may
-read. The product role is refused, as for the other operator reads.
+read. The three journal routes refuse the Product role with `403` `role-denied`.
 
 | Parameter | Meaning |
 |---|---|
 | `kind` | `changed`, `learned` or `waits` |
-| `workspace` | Id of a workspace |
-| `project` | Id or name of a project |
+| `workspace` | Id of a workspace; an unknown id gives no entries and no error |
+| `project` | Id or name of a project; see the refusals below |
 | `before` | The value `next` of the page before |
 
 ```json
@@ -105,32 +105,50 @@ read. The product role is refused, as for the other operator reads.
 
 - `links[].kind` is `card`, `deploy`, `milestone`, `decision`, `decision-record`,
   `dossier` or `document`.
-- A change also has `cards`, `picture` with `cardKey` and `pair` when a card has
-  [picture pairs](../app/schemas/README.md), and `takenBack: true` for a
-  quick change that was taken back.
+- `projectId` and `project` are null for a decision without a project. `sentence`
+  and `fullSentence` are null without a summary. `responsible` is null when nobody
+  is named, as for every decision.
+- `result` comes only with `learned`. In it `before` and `after` are minutes per
+  finished card, or null when that week has no value. `outcome` is the one of the
+  [improvement check](improvements.md#list-of-the-project), and `lesson` is the stored
+  [lesson](improvements.md#lesson-of-a-closed-check) with `author` and `atUtc`, or null.
+- `cards` comes only with `changed`: the `key` and `title` of each card below the
+  one that names the entry, or an empty list.
+- `picture` comes only with a change whose card has a picture pair: `cardKey` and
+  `pair`. The pair has the fields of the route
+  [picture-pairs](../system/contracts/protocol-style.md#417-before-and-after-pictures):
+  `before` and `after` are objects with `path`, `url`, `width` and `height`.
+- `takenBack` is `true` for a quick change that was taken back, and is missing
+  otherwise.
 - `next` is null on the last page. An entry that arrives in between does not move
   the next page.
-- `steps` has all six steps and comes only with the first page.
-- `unread` names the sources that could not be read, or is null.
+- `steps` has all six steps on the first page and is null on later pages. It is an
+  empty list when the steps could not be read.
+- `unread` names the sources that could not be read, or is null. The answer is still
+  `200` with the other entries. After a start it can name `decisions` until the
+  documents of the projects are loaded.
 
 | Answer | When |
 |---|---|
 | `400` `invalid-journal-kind` | `kind` is another word |
 | `400` `invalid-journal-cursor` | `before` is not a value of `next` |
-| `403` | The project exists and the person may not read it |
-| `404` `project-not-found` | There is no such project |
+| `403` `project-scope-denied` | `project` is outside the projects the person may read. An unknown project gives the same answer to a person with access to single projects, so it does not tell whether the project exists |
+| `404` `project-not-found` | The person has access to the project or to all projects, and it does not exist or is archived |
 
 ### `GET /api/journal/entry?id=<id>`
 
-One entry, for an address that names it. `404` `journal-entry-not-found` when it
-does not exist, was answered, or belongs to a project the person may not read.
+One entry with the fields above, for an address that names it. `404`
+`journal-entry-not-found` when `id` is missing, or when the entry does not exist, was
+answered, or belongs to a project the person may not read. This route does not answer
+`project-scope-denied` for an entry.
 
 ### `POST /api/journal/visit`
 
 Records that the person opened the journal and answers
 `{ "since": "2026-12-27T18:40:00Z" }`, the time of the visit before; null on the
 first one. A viewer may send it, because it changes only the own visit. A service
-account gets `403` `person-required`. When the time cannot be stored the answer is
+account gets `403` and stores no visit: `person-required`, or an earlier refusal of
+its role or token such as `role-denied`. When the time cannot be stored the answer is
 `503` `journal-visit-unavailable`, and the list shows without the line.
 
 The time is in `<TaskRepository>/.metadata/journal-visits/`; see

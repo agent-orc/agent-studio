@@ -27,7 +27,9 @@ internal sealed class JournalVisitStore(IConfiguration configuration, IAtomicJso
 
     /// <summary>The person of the request: the signed-in user, or the one person of a local installation. Null for a service account.</summary>
     internal string? Person(HttpContext context)
-        => context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is HumanPrincipal human
+        // A service account carries a synthetic human principal, so it is refused first.
+        => context.Items[AccessSecurityMiddleware.ServiceAccountPrincipalItem] is not null ? null
+            : context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is HumanPrincipal human
             ? Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(human.Session.UserId)))
             : SecurityProfiles.IsLocal(configuration) ? "local" : null;
 
