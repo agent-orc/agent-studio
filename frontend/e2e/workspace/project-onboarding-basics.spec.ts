@@ -437,7 +437,7 @@ test.describe('project onboarding and editable project basics', () => {
     await expect(setup).toBeVisible();
     for (const width of [1280, 390]) {
       await page.setViewportSize({ width, height: 900 });
-      if (width === 390) await expect(page.getByTestId('project-shell-rail')).toHaveAttribute('data-collapsed', 'true');
+      if (width === 390) await expect(page.getByTestId('project-phone-nav-button')).toHaveText('Settings');
       for (const theme of ['light', 'dark'] satisfies Theme[]) {
         await setTheme(page, theme);
         await setup.getByTestId('project-settings-title').scrollIntoViewIfNeeded();

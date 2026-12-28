@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { NowRunningCard } from './now.model';
-import { age, dayViews, duration, moment, providerName, resetLine, stepViews, versionLine, workLine } from './now-text';
+import { age, dayViews, duration, moment, providerName, recoveryLine, resetLine, reviewLine, stepViews, versionLine, workLine } from './now-text';
 
 const NOW = new Date('2026-12-27T09:00:00Z');
 const BERLIN = 'Europe/Berlin';
@@ -50,6 +50,14 @@ describe('now-text', () => {
       { name: 'Review', text: 'Runs since 09:54' },
       { name: 'Merge', text: 'Comes next' },
     ]);
+  });
+
+  it('tells review and recovery in words', () => {
+    expect([null, 0, 1, 4].map(reviewLine)).toEqual([
+      'Not available right now.', 'No card is in review.', '1 card is in review.', '4 cards are in review.']);
+    expect([null, 0].map(recoveryLine)).toEqual(['Not available right now.', 'Nothing to recover.']);
+    expect(recoveryLine(1)).toMatch(/^1 unsaved change found after a restart\./);
+    expect(recoveryLine(2)).toMatch(/^2 unsaved changes found/);
   });
 
   it('keeps the name of an unknown provider readable', () => {

@@ -62,6 +62,17 @@ export function petal(
   );
 }
 
+/**
+ * Adds the mirror image of a path, across the vertical centre line of the drawing area.
+ * The path may only hold absolute commands that take pairs of x and y.
+ */
+export const mirrored = (path: string): string =>
+  path +
+  path.replace(
+    /(-?[\d.]+) (-?[\d.]+)/g,
+    (_, x: string, y: string) => `${round(200 - Number(x))} ${y}`,
+  );
+
 /** Joins the paths of `count` shapes spread evenly around a circle. */
 export const ring = (
   count: number,

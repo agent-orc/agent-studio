@@ -2,7 +2,9 @@
   <button type="button" class="m-sheet-backdrop" tabindex="-1" aria-label="Close" data-testid="mobile-sheet-backdrop"
           (click)="close()"></button>
   <div #panel class="m-sheet" role="dialog" aria-modal="true" tabindex="-1" [attr.aria-label]="label()"
-       data-testid="mobile-sheet" (keydown)="onKeydown($event)">
+       data-testid="mobile-sheet" [class.m-sheet--dragged]="drag() > 0" [style.transform]="drag() > 0 ? 'translateY(' + drag() + 'px)' : null"
+       (keydown)="onKeydown($event)" (touchstart)="startSwipe($event)" (touchmove)="moveSwipe($event)"
+       (touchend)="endSwipe()" (touchcancel)="cancelSwipe()">
     <span class="m-sheet__grip" aria-hidden="true"></span>
     <ng-content />
   </div>

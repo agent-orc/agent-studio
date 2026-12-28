@@ -13,14 +13,14 @@ namespace AgentStudio.Operator;
 
 /// <summary>
 /// Joins existing read models for <c>GET /api/operator/now</c>: the published
-/// board, the attention list, the host snapshots, the instance deploy record
-/// and the quota cache. It never refreshes the task index. Each part fails on
+/// board, the attention list, the host snapshots, the instance deploy record,
+/// the pending crash recoveries and the quota cache. It never refreshes the task index. Each part fails on
 /// its own and is then named as unavailable.
 /// </summary>
 internal sealed class OperatorNowReader(TaskScannerService scanner, TimelineLog timeline, PipelineExecutionLog pipeline,
     TaskLiveStatusProjection liveStatus, OperatorAttentionReadModel attention, ApiStallDetector stalls,
     V1ReviewExecutorRegistry executors, ClientIdentityStore clients, InstanceDeployService instance, BuildIdentity identity,
-    QuotaService quota, ProjectRegistry projects, WorkspaceRegistry workspaces, WorkspaceSettingsService workspaceSettings,
+    QuotaService quota, CrashRecoveryService recovery, ProjectRegistry projects, WorkspaceRegistry workspaces, WorkspaceSettingsService workspaceSettings,
     TimeProvider clock, ILogger<OperatorNowReader> logger)
 {
     /// <summary>
@@ -58,10 +58,14 @@ internal sealed class OperatorNowReader(TaskScannerService scanner, TimelineLog 
         // Subscriptions belong to the installation: a project reader gets none, which is not a failure.
         var subscriptions = !installation ? []
             : Part("subscriptions", () => OperatorNowProjection.Subscriptions(quota.GetWithBackgroundRefresh(ct), now), unavailable);
+        var recoveries = !installation ? null : Part("recoveries", () => recovery.GetPendingOrphanRecoveries(), unavailable);
 
         return new(now, zone.Id, health,
             cards is null ? null : new(cards.Running.Count, cards.Waiting, cards.InReview, days?[^1].Finished),
-            days, cards?.Running.Take(OperatorNowProjection.MaxRunning).ToArray(), version, subscriptions, unavailable);
+            days, cards?.Running.Take(OperatorNowProjection.MaxRunning).ToArray(), version, subscriptions, unavailable)
+        {
+            Recoveries = recoveries is null ? null : OperatorNowProjection.Recoveries(recoveries),
+        };
     }
 
     private CardPart Cards(TaskIndexPublication board, Func<string, bool> allows, DateTime now)
