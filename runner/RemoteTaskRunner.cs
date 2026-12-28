@@ -1925,7 +1925,9 @@ public sealed partial class RemoteTaskRunner
                 ResultsDir(taskKey),
                 artifactLimits,
                 runSpec?.TaskSummary,
-                skillPreface);
+                skillPreface,
+                DurableAgentProcess.WebAccessLevel(_options, runSpec, invocation.CliType, taskKey) == RunWebAccess.ReadOnly
+                    ? workspace.RepoPath : null);
             var attachments = await TaskAttachmentMaterializer.MaterializeAsync(
                 _client, taskKey, (runSpec?.FollowUp?.Prompt ?? "") + "\n" + runSpec?.ModeFraming,
                 workspace.RepoPath, artifactLimits.MaxRequestBodyBytes, shutdown);

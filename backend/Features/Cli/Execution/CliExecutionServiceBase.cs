@@ -352,12 +352,13 @@ public partial class GenericCliExecutionService : ICliExecutionService
         string? permissionMode = null,
         string? contextMode = null,
         IReadOnlyDictionary<string, string>? environment = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? webAccess = null)
     {
         return StartCarAsync(
             jobId, jobKey, prompt, workingDirectory, sessionName,
             resumeSession, model, thinkingLevel, jobFolderPath,
-            permissionMode, contextMode, environment, ct);
+            permissionMode, contextMode, environment, webAccess, ct);
     }
 
     internal static string BuildStartedLineText(

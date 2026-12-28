@@ -128,6 +128,10 @@ internal static class PromptUsageCatalog
         {
             new PromptUsageRef("RuntimePromptService", "RenderModeFraming", "Web-access framing injected via {{mode_framing}}."),
         },
+        ["mode-framing-web-readonly.md"] = new[]
+        {
+            new PromptUsageRef("RuntimePromptService", "RenderModeFraming", "Tool limits of a research run with web access, injected via {{mode_framing}}."),
+        },
         ["code-review-step.md"] = new[]
         {
             new PromptUsageRef("CodeReviewStepService", "BuildPrompt", "Automated code-review pass over the diff."),

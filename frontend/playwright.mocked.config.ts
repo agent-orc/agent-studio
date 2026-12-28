@@ -70,6 +70,7 @@ export default defineConfig({
       '**/task-detail/parked-cause-copy.spec.ts',
       '**/task-detail/move-merge-notice.spec.ts',
       '**/task-detail/exclusive-mark.spec.ts',
+      '**/task-detail/web-access-level.spec.ts',
       '**/perf/board-bundle-lazy.spec.ts',
       '**/perf/board-window-benchmark.spec.ts',
       '**/perf/page-load-api-budget.spec.ts',

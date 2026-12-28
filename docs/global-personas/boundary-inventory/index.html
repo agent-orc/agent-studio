@@ -6206,7 +6206,7 @@ verification:
             <summary>Codex image and web tools use host-wide per-card allowlists in the launch path. <span class="entry-meta">RUN-129 · Medium</span></summary>
             <div class="decision-evidence">
               <div class="observation" id="run-129">
-                <p><b>Snapshot behavior</b> RUNNER_CODEX_IMAGE_TASKS and RUNNER_CODEX_WEB_TASKS control task-key exceptions, with an explicit runSpec.AllowWebAccess also enabling web search.</p>
+                <p><b>Snapshot behavior</b> RUNNER_CODEX_IMAGE_TASKS and RUNNER_CODEX_WEB_TASKS control task-key exceptions, but for Studio claims the card's web access level (runSpec.WebAccess) decides web search.</p>
                 <p><b>Where it breaks</b> A project that permits a capability for a vetted card mode must operate fleet-wide lists keyed by individual card.</p>
               </div>
               <p><b>Source files</b></p>

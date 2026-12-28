@@ -559,6 +559,8 @@ internal static class PromptDescriptionCatalog
             "Append-only implementation-log contract injected for cards linked to a living Dossier.", "Runner"),
         ["mode-framing-web.md"] = new("Mode framing: web access",
             "Framing block injected when a run is allowed to access the web.", "Runner"),
+        ["mode-framing-web-readonly.md"] = new("Mode framing: web research",
+            "Names the tools and the one writable folder of a research run with web access.", "Runner"),
         ["commit-message.md"] = new("Commit message",
             "Generates the git commit message for the agent-produced change set.", "Runner"),
         ["card-short-version.md"] = new("Card short version",

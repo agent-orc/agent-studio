@@ -28,7 +28,8 @@ public interface ICliExecutionService
         string? permissionMode = null,
         string? contextMode = null,
         IReadOnlyDictionary<string, string>? environment = null,
-        CancellationToken ct = default);
+        CancellationToken ct = default,
+        string? webAccess = null);
 
     /// <summary>
     /// Whether this adapter can isolate its persistent state for a
