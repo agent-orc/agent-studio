@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { DecisionDetail } from '../../operator-attention';
 import type { OperatorApproval } from '../../access';
-import { heldText, readDecideAnswer, waitingText, type DecideItem } from './decide-item';
-import { OWN_INSTRUCTION, approvalQuestion, detailQuestion, proofText, recordQuestion } from './decide-question';
+import { askedText, heldText, readDecideAnswer, waitingText, type DecideItem } from './decide-item';
+import { OWN_INSTRUCTION, approvalQuestion, detailQuestion, memberQuestion, proofText, recordQuestion, type DecideMemberItem } from './decide-question';
 
 const NOW = Date.parse('2026-12-27T12:00:00Z');
 const item: DecideItem = {
@@ -112,5 +112,24 @@ describe('Decide questions', () => {
     const restore = recordQuestion(item, { status: 'open', timeline: [{ revertProposal: { action: 'restore-version', addresseeKind: 'owner' } }] });
     expect(restore?.options.map(option => option.disabled ?? false)).toEqual([true, false]);
     expect(recordQuestion(item, { status: 'decided', timeline: [] })).toBeNull();
+  });
+
+  it('reads the question of a member, with or without a consequence per option', () => {
+    const member = { workspaceId: 'ws', instanceId: 'TMI-2', roleId: 'release-manager', name: 'Casey', role: 'Release manager' };
+    const asked: DecideItem = { ...item, subjectKind: 'team-member-item', subjectKey: 'pit_1', member };
+    const request: DecideMemberItem = { state: 'open', title: 'When does it go live?', body: 'It is ready.', options: ['Today', 'On Monday'],
+      optionNotes: ['People get it at once.', 'Support is back.'], recommendedOption: 'On Monday', deadlineUtc: null };
+    const question = memberQuestion(asked, request);
+    expect(question).toMatchObject({ kind: 'member', title: 'When does it go live?', text: 'It is ready.' });
+    expect(question?.options).toEqual([
+      { id: 'option-2', label: 'On Monday', recommended: true, text: 'Support is back.' },
+      { id: 'option-1', label: 'Today', recommended: false, text: 'People get it at once.' }]);
+    expect(question?.facts).toContainEqual({ label: 'Asked by', value: 'Casey' });
+    expect(memberQuestion(asked, { ...request, optionNotes: undefined })?.options.map(option => option.text)).toEqual([null, null]);
+    expect(memberQuestion(asked, { ...request, options: null })).toMatchObject({ kind: 'elsewhere', blocked: 'This question needs the full Studio.' });
+    for (const state of ['accepted', 'expired']) expect(memberQuestion(asked, { ...request, state })).toBeNull();
+    expect(askedText(asked)).toBe('asked by Casey, Release manager');
+    expect(askedText({ ...asked, member: { ...member, name: member.role } })).toBe('asked by Release manager');
+    expect(askedText(item)).toBe('');
   });
 });

@@ -102,7 +102,7 @@
         <p class="talk__none">{{ answers.state() === 'ready' ? 'No decision waits for you here.' : answers.state() === 'loading' ? 'Loading the questions' : 'The questions could not be read' }}</p>
       }
       @if (member(); as person) {
-        <p class="marks"><a class="link" data-testid="morning-round-team-questions" [href]="memberHref()">Questions {{ person.name }} asks in own reports are on the Team page</a></p>
+        <p class="marks"><a class="link" data-testid="morning-round-team-questions" [href]="memberHref()">Proposals and objections of {{ person.name }} are on the Team page</a></p>
       }
     </section>
 

@@ -175,6 +175,28 @@ public sealed partial class TeamMemberOccurrenceTests : IDisposable
     }
 
     [Fact]
+    public void Option_notes_are_optional_and_name_one_consequence_per_option()
+    {
+        var activation = Warden();
+        var grounds = new TeamMemberGroundsV1(1, "key", activation.TeamMemberId, activation.RoleId!, "main",
+            activation.DescriptorRevision, activation.DescriptorDigest,
+            [new("card:one", "card", "Alpha", 20, "A card", true)], []);
+        var request = Draft("Alpha", "card:one") with
+        {
+            Kind = TeamMemberItemKinds.DecisionRequest, Body = "Without an answer nothing changes.",
+            Options = ["Daily", "Weekly"], RecommendedOption = "Daily", DeadlineUtc = Now.AddDays(1),
+        };
+        string? Validate(TeamMemberItemDraftV1 draft) =>
+            TeamMemberOutputValidator.Validate(new([draft]), grounds, activation, [], [], [], Now);
+
+        Assert.Null(Validate(request));
+        Assert.Null(Validate(request with { OptionNotes = ["More load.", "Less data."] }));
+        foreach (var notes in new string[][] { ["More load."], ["More load.", " "], ["More load.", new('x', 301)] })
+            Assert.Equal("decision-option-notes-invalid", Validate(request with { OptionNotes = notes }));
+        Assert.Equal("decision-option-notes-invalid", Validate(Draft("Alpha", "card:one") with { OptionNotes = ["More load."] }));
+    }
+
+    [Fact]
     public void Validator_enforces_item_lengths_and_evidence_truth()
     {
         var activation = Warden();

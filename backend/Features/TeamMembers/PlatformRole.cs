@@ -59,7 +59,9 @@ internal static class PlatformRole
     internal static bool IsApprovedRequest(TeamMemberItemV1 item) =>
         item is { Kind: TeamMemberItemKinds.DecisionRequest, EnvironmentPaths: not null,
             State: TeamMemberProposalLifecycle.Accepted,
-            DecisionOutcome: { Outcome: TeamMemberProposalLifecycle.Accepted, Actor.Length: > 0 } };
+            DecisionOutcome: { Outcome: TeamMemberProposalLifecycle.Accepted, Actor.Length: > 0,
+                // The Owner may answer the request by choosing "Decline this change".
+                ChosenOption: null or ApproveChange } };
 
     private enum Target { Invalid, Infrastructure, Application }
 

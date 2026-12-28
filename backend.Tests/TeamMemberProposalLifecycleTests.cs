@@ -158,6 +158,94 @@ public sealed class TeamMemberProposalLifecycleTests : IDisposable
         Assert.Equal("Restored in 8 minutes.", memory.MeasuredResult);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("Accepted")]
+    public void A_chosen_option_is_stored_with_the_accepted_outcome(string? outcome)
+    {
+        var fixture = Build(TaskStates.Completed);
+        var item = fixture.Request();
+
+        var decided = fixture.Lifecycle.Decide("main", item.Id, new(outcome) { ChosenOption = "Weekly" }, Now.AddMinutes(1), "owner-1");
+
+        Assert.Equal("accepted", decided.State);
+        // A second store reads the file, as the server does after a restart.
+        var stored = new TeamMemberItemStore(Path.Combine(_root, ".metadata", "team-member-items")).Find("main", item.Id)!;
+        Assert.Equal(new TeamMemberDecisionOutcomeV1("accepted", "owner-decision", "owner-1", Now.AddMinutes(1)) { ChosenOption = "Weekly" },
+            TeamMemberDecisionV1.FromItem(stored).OwnerDecision);
+        var record = fixture.Records.Read(stored.DecisionId!)!;
+        Assert.Equal(("Weekly", "accepted"), (record.Choice, record.Deciders.Last().Verdict));
+        Assert.Equal(["Daily", "Weekly"], record.Options.Select(option => option.Id));
+    }
+
+    [Fact]
+    public void A_chosen_option_is_refused_when_it_is_unknown_on_another_kind_or_with_another_outcome()
+    {
+        var fixture = Build(TaskStates.Completed);
+        var request = fixture.Request();
+        var objection = fixture.Request(TeamMemberItemKinds.Objection);
+        void Refused(TeamMemberItemV1 item, TeamMemberItemDecision decision) =>
+            Assert.Throws<ArgumentException>(() => fixture.Lifecycle.Decide("main", item.Id, decision, Now, "owner-1"));
+
+        Refused(request, new() { ChosenOption = "Monthly" });
+        Refused(request, new() { ChosenOption = "" });
+        Refused(request, new("rejected") { ChosenOption = "Weekly" });
+        Refused(request, new());
+        Refused(objection, new() { ChosenOption = "Weekly" });
+        Refused(fixture.Proposal(), new("accepted") { ChosenOption = "Weekly" });
+        Assert.All(new[] { request, objection }, item => Assert.Equal("open", fixture.Items.Find("main", item.Id)!.State));
+
+        // An answer without an option works as before.
+        var answered = fixture.Lifecycle.Decide("main", request.Id, new("accepted", "Agreed"), Now, "owner-1");
+        Assert.Null(answered.DecisionOutcome!.ChosenOption);
+        Assert.Equal("accepted", fixture.Records.Read(answered.DecisionId!)!.Choice);
+    }
+
+    [Fact]
+    public void A_choice_that_could_not_be_saved_leaves_the_question_open_for_another_one()
+    {
+        var fixture = Build(TaskStates.Completed);
+        var item = fixture.Request();
+        var file = Path.Combine(_root, ".metadata", "team-member-items", "main.json");
+        var before = File.ReadAllText(file);
+        // A folder with the name of the file refuses the write.
+        File.Delete(file);
+        Directory.CreateDirectory(file);
+        Assert.ThrowsAny<SystemException>(() =>
+            fixture.Lifecycle.Decide("main", item.Id, new() { ChosenOption = "Weekly" }, Now, "owner-1"));
+        Directory.Delete(file);
+        File.WriteAllText(file, before);
+
+        // Neither the store in memory nor the decision record keeps the lost choice.
+        var open = fixture.Items.Find("main", item.Id)!;
+        Assert.Equal(("open", null, null), (open.State, open.DecisionOutcome, open.DecisionId));
+        Assert.Null(fixture.Records.FindId($"item:main:{item.Id}:{item.History.Count}"));
+
+        var decided = fixture.Lifecycle.Decide("main", item.Id, new() { ChosenOption = "Daily" }, Now, "owner-1");
+        var record = fixture.Records.Read(decided.DecisionId!)!;
+        Assert.Equal("Daily", Assert.Single(record.Timeline).Choice);
+        Assert.Equal("Daily", new TeamMemberItemStore(Path.GetDirectoryName(file)).Find("main", item.Id)!.DecisionOutcome!.ChosenOption);
+    }
+
+    [Fact]
+    public void A_stored_request_without_notes_is_read_and_answered()
+    {
+        var fixture = Build(TaskStates.Completed);
+        var item = fixture.Request();
+        var file = Path.Combine(_root, ".metadata", "team-member-items", "main.json");
+        Assert.DoesNotContain("optionNotes", File.ReadAllText(file));
+
+        var store = new TeamMemberItemStore(Path.GetDirectoryName(file));
+        var old = store.Find("main", item.Id)!;
+        Assert.Null(old.OptionNotes);
+        Assert.Equal(["Daily", "Weekly"], old.Options);
+        // The next occurrence of the same question may add them.
+        var updated = store.Upsert("main", "warden-1", "operations-warden", "occ-2",
+            fixture.RequestDraft() with { OptionNotes = ["More load.", "Less data."] }, 0, Now.AddDays(1));
+        Assert.Equal(item.Id, updated.Id);
+        Assert.Equal(["More load.", "Less data."], new TeamMemberItemStore(Path.GetDirectoryName(file)).Find("main", item.Id)!.OptionNotes);
+    }
+
     [Fact]
     public void Deferred_proposal_records_a_review_date_and_can_be_decided_again()
     {
@@ -230,6 +318,12 @@ public sealed class TeamMemberProposalLifecycleTests : IDisposable
     {
         public TeamMemberItemV1 Proposal() => Items.Upsert("main", "warden-1", "operations-warden", "occ-1",
             Draft() with { Kind = TeamMemberItemKinds.Proposal, DossierKey = Source.Key ?? Source.Id, DraftCard = true }, 0, Now);
+
+        public TeamMemberItemDraftV1 RequestDraft(string kind = TeamMemberItemKinds.DecisionRequest) =>
+            Draft() with { Kind = kind, FingerprintKey = kind, Options = ["Daily", "Weekly"], RecommendedOption = "Daily" };
+
+        public TeamMemberItemV1 Request(string kind = TeamMemberItemKinds.DecisionRequest) =>
+            Items.Upsert("main", "warden-1", "operations-warden", "occ-1", RequestDraft(kind), 0, Now);
     }
 
     private Fixture Build(string sourceState)

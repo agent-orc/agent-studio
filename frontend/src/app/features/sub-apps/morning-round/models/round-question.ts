@@ -26,9 +26,11 @@ export interface RoundRow {
 /**
  * The questions of the round: those of the project, and those of the whole
  * workspace, such as the approval of an operator request, which name no project.
+ * A team member asks for its own workspace only.
  */
 export function isRoundQuestion(item: DecideItem, project: RoundProject): boolean {
-  return item.group === 'questions' && (!item.project || item.project === project.id);
+  return item.group === 'questions' && (item.project ? item.project === project.id
+    : !item.member || item.member.workspaceId === project.workspaceId);
 }
 
 /** Words of a title that make it a question about a release or a deploy. */
@@ -39,8 +41,12 @@ const RELEASE = /\b(?:releas(?:e|es|ed|ing)|(?:re)?deploy(?:s|ed|ing|ment|ments)
  * manager, an incident of an environment to deployment and hosting, everything
  * else to the chief of staff. The occurrence ID starts with the type of the
  * question; approvals, cards and documents say what they are about in the title.
+ * A question of a member stands on its own page; `holders` names the member on the
+ * page of each role. One without a page here goes to the chief of staff.
  */
-export function roleOfQuestion(item: DecideItem): string {
+export function roleOfQuestion(item: DecideItem, holders: ReadonlyMap<string, string | null>): string {
+  const { member } = item;
+  if (member) return holders.get(member.roleId) === member.instanceId ? member.roleId : 'chief-of-staff';
   const [type] = item.occurrenceId.split('|');
   if (type === 'environment.incident-open') return 'deployment-hosting';
   return type === 'release.pending' || RELEASE.test(item.title) ? 'release-manager' : 'chief-of-staff';

@@ -37,6 +37,13 @@ const PROMOTE = approval('ap-1', 'Put version v2.4 of project Fixture Project in
 const ROLLBACK = approval('ap-2', 'Deploy release v2.3 to Staging again', '2026-12-28T07:00:00Z');
 const INCIDENT: Question = { ...project, occurrenceId: 'environment.incident-open|demo', subjectKind: 'attention', subjectKey: 'environment.incident-open|demo',
   title: 'Demo does not answer since the last update', shortText: 'The server is up, the program is not.', waitingSince: '2026-12-28T06:30:00Z' };
+/** AGT-5548: a question of the quality lead; its item says what each option leads to. */
+const ASKED: Question = { ...project, occurrenceId: 'team-member-item|pit_1', subjectKind: 'team-member-item', subjectKey: 'pit_1',
+  title: 'Which sign-in bug gets a test before the next release?', shortText: 'Both bugs are new, and there is time for one test.', waitingSince: '2026-12-28T06:45:00Z',
+  options: ['The lost second device', 'The slow first sign-in'],
+  member: { workspaceId: 'ws-default', instanceId: 'TMI-4', roleId: 'quality-lead', name: 'Jordan', role: 'Quality lead' } };
+const ASKED_ITEM = { id: 'pit_1', kind: 'decision-request', state: 'open', title: ASKED.title, body: ASKED.shortText, options: ASKED.options,
+  optionNotes: ['Nobody is locked out again.', 'The first page opens in one second.'], recommendedOption: 'The lost second device' };
 const ELSEWHERE = card('OTH-1', 'A question of another project', '2026-12-20T07:00:00Z', { project: 'PROJ-009' });
 
 const OPTIONS: Record<string, { options: { id: string; label: string; consequences?: string }[]; recommended?: string }> = {
@@ -97,6 +104,9 @@ async function mockDecisions(page: Page, questions: Question[]): Promise<Backend
     if (route.request().headers()['if-match'] !== `card-${backend.revisions[key] ?? 'r1'}`) return answer(route, { error: 'stale-card-revision' }, 412);
     return answer(route, { decision: { status: 'decided', chosenOptionId: route.request().postDataJSON().optionId }, targetState: '9' }, 200, key);
   });
+  await page.route('**/api/workspaces/ws-default/team-members/items/pit_1', route => json(route, ASKED_ITEM));
+  await page.route('**/api/workspaces/ws-default/team-members/items/pit_1/decision', route => answer(route,
+    { ...ASKED_ITEM, state: 'accepted', decisionOutcome: { state: 'accepted', chosenOption: route.request().postDataJSON().chosenOption } }, 200, 'pit_1'));
   await page.route('**/api/projects/*/workbenches/restore-plan/decisions/*', route => {
     const result = { success: true, revision: 'v2', fingerprint: 'print-2', responses: route.request().postDataJSON().responses };
     return route.request().url().endsWith('/prepare') ? answer(route, { ...result, decisionStage: 'prepared' })
@@ -262,6 +272,45 @@ for (const [width, options] of [[1440, DESKTOP], [390, PHONE]] as const) {
         expect(backend.writes.map(write => [write.url.split('?')[0], write.body?.['optionId'], write.ifMatch])).toEqual([
           ['/api/tasks/FIX-22/decision', 'no', 'card-r2'], ['/api/tasks/FIX-23/decision', 'once', 'card-r1'],
         ]);
+        expectListed(backend);
+      });
+
+      test(`a member asks on its own page, and the minutes send the chosen option (${theme})`, async ({ page }) => {
+        const backend = await mockDecisions(page, [CLUSTER, ASKED, PROMOTE]);
+        await setTheme(page, theme);
+        await openRound(page, memberPage('quality-lead'));
+        await expect(count(page, 'quality-lead')).toHaveText('1');
+        await expect(count(page, 'chief-of-staff')).toHaveText('1');
+        await expect(count(page, 'release-manager'), 'the word release in the title does not move it').toHaveText('1');
+        const asked = question(page, ASKED);
+        await expect(page.getByTestId('morning-round-question')).toHaveCount(1);
+        await expect(asked).toContainText('Asked by Jordan, Quality lead');
+        await expect(asked.locator('.option').first()).toContainText('Recommended');
+        await expect(asked).toContainText('Nobody is locked out again.');
+        await choose(page, ASKED, 'option-2');
+        await expect(count(page, 'quality-lead')).toHaveCount(0);
+        await asked.scrollIntoViewIfNeeded();
+        await capture(page, `asked-chosen-${width}--${theme}`);
+        await go(page, 'release-manager');
+        await choose(page, PROMOTE, 'approve');
+        await go(page, 'minutes');
+        await expect(row(page, ASKED)).toContainText('The slow first sign-in');
+        await expect(row(page, ASKED)).toContainText('The first page opens in one second.');
+        await page.waitForTimeout(300);
+        expect(backend.writes, 'no writing request before "Send"').toEqual([]);
+        await page.getByTestId('morning-round-send').click();
+        await expect(result(page, PROMOTE)).toHaveText('Waits for you');
+        await expect(result(page, ASKED)).toHaveText('Sent');
+        expect(backend.parallel, 'one after the other').toBe(1);
+        expect(backend.writes.filter(write => write.url.includes('team-members')).map(write => [write.method, write.url, write.body])).toEqual([
+          ['POST', '/api/workspaces/ws-default/team-members/items/pit_1/decision', { chosenOption: 'The slow first sign-in' }]]);
+        await capture(page, `asked-minutes-${width}--${theme}`);
+        await confirmFactor(page);
+        await expect(result(page, PROMOTE)).toHaveText('Sent');
+        // Nothing is left to send, so the page leaves without a question.
+        await page.reload();
+        await expect(title(page)).toHaveText('0 of 1 decision answered.');
+        await expect(row(page, ASKED), 'the answered question is gone').toHaveCount(0);
         expectListed(backend);
       });
     }
