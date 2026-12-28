@@ -99,9 +99,9 @@ describe('QuickChangePanelComponent', () => {
   it('shows why a change waits and follows it until it starts', () => {
     const { text, answer } = render();
     const waiting = { state: 'waiting' as const, atUtc: '2026-12-28T09:00:00Z' };
-    answer({ state: 'waiting', reason: 'Five quick changes are still being tested.', states: [waiting] });
+    answer({ state: 'waiting', reason: 'Beta would be 89 % sure. The next full check comes first.', states: [waiting] });
     expect(text('quick-change-state')).toBe('Quick change is waiting');
-    expect(text('quick-change-reason')).toBe('Five quick changes are still being tested.');
+    expect(text('quick-change-reason')).toBe('Beta would be 89 % sure. The next full check comes first.');
     expect(text('quick-change-time')).toBeUndefined();
 
     vi.advanceTimersByTime(5_000);

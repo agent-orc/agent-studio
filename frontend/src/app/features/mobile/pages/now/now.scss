@@ -68,3 +68,6 @@
   font-weight: 600;
   color: var(--studio-fg-strong);
 }
+
+// The counts of the open quick changes compare down the list.
+.now-open { font-variant-numeric: tabular-nums; }

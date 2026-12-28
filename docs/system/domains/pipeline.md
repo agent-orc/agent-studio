@@ -525,7 +525,11 @@ The window still closes on its merge-count
 or age threshold. The fallback runs sequentially inside the existing worker
 test envelope. Its receipt retains the execution host, starting occupancy,
 starting load and peak load. Gate queue ordering uses attempt
-creation time first, with merge precedence only at the same instant. Both
+creation time first, with merge precedence only at the same instant. While the
+live version of a project is
+[below its goal](../../operations/quick-changes.md#the-full-check-comes-first)
+(AGT-5585), `PostMergeGateScheduler.MaintainAsync` queues older checks of other
+projects that still wait again behind the check of that project. Both
 authorities scan bounded pages of 32 in that order until eligible work is found,
 so later arrivals cannot indefinitely overtake either queue. The daemon keeps
 two durable flights and continues claiming while ordinary execution is active.

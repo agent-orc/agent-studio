@@ -1,3 +1,5 @@
+using AgentStudio.Integration;
+
 namespace AgentStudio.Deploy;
 
 internal static class DeployRegistration
@@ -47,6 +49,8 @@ internal static class DeployRegistration
         registrations.AddSingleton<RunbookService>();
         registrations.AddSingleton<QuickChangeLiveVersion>();
         registrations.AddSingleton<MissingQuickChanges>();
+        registrations.AddSingleton<QuickChangeFigures>();
+        registrations.AddSingleton<IFullCheckPriority>(sp => sp.GetRequiredService<QuickChangeFigures>());
         registrations.AddSingleton<QuickChangeService>();
         registrations.AddSingleton<QuickCheckService>();
         registrations.AddSingleton<QuickChangeEvidence>();

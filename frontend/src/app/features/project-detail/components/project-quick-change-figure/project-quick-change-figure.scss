@@ -1,0 +1,42 @@
+@use '../project-deploy-area/deploy-shared' as deploy;
+
+:host { display: block; min-width: 0; }
+
+.quick-figure { @include deploy.panel; }
+
+.quick-figure__head {
+  @include deploy.panel-head;
+  flex-wrap: wrap;
+
+  p { margin: 0; }
+}
+
+.quick-figure__facts {
+  @include deploy.fact-list;
+  @include deploy.numeric;
+  align-items: baseline;
+}
+
+.quick-figure__target {
+  display: flex;
+  flex-direction: column;
+  gap: var(--studio-spacing-1);
+}
+
+.quick-figure__line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-1) var(--studio-spacing-2);
+
+  strong { color: var(--studio-fg-strong); }
+}
+
+.quick-figure__muted { @include deploy.muted; }
+
+.quick-figure__notice {
+  margin: 0;
+  padding: var(--studio-spacing-3);
+  border-radius: var(--studio-compat-radius-5);
+  background: color-mix(in srgb, var(--studio-warn) 10%, var(--studio-surface));
+}

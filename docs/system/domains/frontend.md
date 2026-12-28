@@ -440,7 +440,8 @@ lives in `features/mobile/`:
   visible, and at once on return. A failed read keeps the last answer on
   screen and says the time it is from. The server writes the problem sentences; `now-text.ts` holds
   the other wording of the page. The rows Review and Recovery stand in for the
-  status bar that phones do not show; a person without installation access sees
+  status bar that phones do not show; the section Quick changes (AGT-5585) shows how
+  sure each live version is, and is absent without such a target; a person without installation access sees
   no Recovery row. Recoveries are decided in the full Studio from 768 px.
 - The Decide page (AGT-5395, AGT-5592) lives in `pages/decide/`; its two services and their
   models are in `features/decide/`, shared with the morning round. What a list keeps

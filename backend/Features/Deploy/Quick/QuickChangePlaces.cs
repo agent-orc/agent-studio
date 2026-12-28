@@ -1,28 +1,37 @@
+using System.Globalization;
+
 namespace AgentStudio.Deploy;
 
 /// <summary>
-/// AGT-5568: how many quick changes of a project may be open per target. Too
-/// many untested changes at once would make the cause of a failure hard to find.
+/// AGT-5568, AGT-5585: when a quick change may go on. Each open change can bring
+/// a fault that only the full check finds, so the figure of a target falls with
+/// their number.
 /// </summary>
 public static class QuickChangePlaces
 {
-    /// <summary>A starting value (Owner, 27.12.2026).</summary>
-    public const int MaxOpen = 5;
-
-    public const string Waiting = "Five quick changes are still being tested.";
     public const string Cancelled = "The quick mark was removed while the change was waiting.";
 
-    public static bool IsOpen(string state) => state is QuickChangeStates.Prepared or QuickChangeStates.Checking
-        or QuickChangeStates.CheckGreen or QuickChangeStates.Live;
+    /// <summary>A change is open until its tests are known; it then no longer lowers the figure.</summary>
+    public static bool IsOpen(QuickChangeRecord record) => record.TestedAtUtc is null
+        && record.State is QuickChangeStates.Prepared or QuickChangeStates.Checking
+            or QuickChangeStates.CheckGreen or QuickChangeStates.Live;
 
-    public static int Free(IEnumerable<QuickChangeRecord> records, string target)
-        => MaxOpen - records.Count(record => record.Target == target && IsOpen(record.State));
+    public static int Open(IEnumerable<QuickChangeRecord> records, string target)
+        => records.Count(record => record.Target == target && IsOpen(record));
 
     /// <summary>
-    /// When the last place at the target became free, or null. A change that
-    /// waited could not start before, so its tries count from here.
+    /// How sure it is, in whole percent, that none of the open changes has a fault
+    /// the full check would find: (1 - rate) to the power of their number, rounded down.
     /// </summary>
-    public static DateTime? LastFreed(IEnumerable<QuickChangeRecord> records, string target)
-        => records.Where(record => record.Target == target && record.State != QuickChangeStates.Waiting && !IsOpen(record.State))
-            .Max(record => (DateTime?)record.States[^1].AtUtc);
+    public static int Percent(decimal rate, int open)
+    {
+        var sure = 100m;
+        for (var i = 0; i < open && sure >= 1; i++) sure *= 1 - rate;
+        return (int)Math.Floor(sure);
+    }
+
+    public static string Waiting(string target, int percent)
+        => string.Create(CultureInfo.InvariantCulture, $"{NameOf(target)} would be {percent} % sure. The next full check comes first.");
+
+    public static string NameOf(string target) => target == QuickMarkTargets.Master ? "Master" : "Beta";
 }

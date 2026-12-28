@@ -10,6 +10,8 @@ export interface NowResponse {
   readonly subscriptions: readonly NowSubscription[] | null;
   /** Changes found after a crash that wait for a person; null when this person may not see them. */
   readonly recoveries?: number | null;
+  /** How sure the live versions with quick changes are, the least sure first; absent in an older answer. */
+  readonly quickChanges?: readonly NowSureness[] | null;
   /** Names of the parts that could not be read. */
   readonly unavailable: readonly string[];
 }
@@ -55,6 +57,19 @@ export interface NowRunningCard {
   readonly minutes: number | null;
   readonly steps: readonly NowStep[];
   readonly summary?: string;
+}
+
+export interface NowSureness {
+  readonly project: string;
+  /** Beta or Master. */
+  readonly target: string;
+  /** Null until Studio counted the changes for the first time after its start. */
+  readonly percent: number | null;
+  /** Quick changes whose tests are not known yet. */
+  readonly open: number;
+  /** There are too few changes to measure. */
+  readonly estimate: boolean;
+  readonly lastFullCheckAt: string | null;
 }
 
 export interface NowVersion {

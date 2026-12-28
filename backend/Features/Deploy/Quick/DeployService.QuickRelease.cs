@@ -174,6 +174,9 @@ public sealed partial class DeployService
 
     private string? SwitchRefusal(string project) => QuickReleasePolicy.SwitchRefusal(SettingsFor(project), Beta(project));
 
+    /// <summary>Whether the project declares a Beta. It reads the published declarations, never Git.</summary>
+    internal bool DeclaresBeta(string project) => Beta(project) is not null;
+
     /// <summary>The declared Beta; null without one and while the declarations cannot be read.</summary>
     private EnvironmentDeclaration? Beta(string project)
     {

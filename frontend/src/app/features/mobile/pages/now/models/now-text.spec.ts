@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { NowResponse, NowRunningCard } from './now.model';
 import {
-  age, dayViews, duration, moment, providerName, recoveryLine, resetLine, reviewLine, stepViews, technologyRows, technologyTitle, versionLine, waitingLine,
+  age, dayViews, duration, moment, providerName, recoveryLine, openChangesLine, resetLine, reviewLine, stepViews, surenessLine, technologyRows, technologyTitle, versionLine, waitingLine,
   workLine,
 } from './now-text';
 
@@ -62,6 +62,17 @@ describe('now-text', () => {
     expect([null, 0].map(recoveryLine)).toEqual(['Not available right now.', 'Nothing to recover.']);
     expect(recoveryLine(1)).toMatch(/^1 unsaved change found after a restart\./);
     expect(recoveryLine(2)).toMatch(/^2 unsaved changes found/);
+  });
+
+  it('says how sure a live version is, and marks an estimate', () => {
+    const row = { project: 'Website', target: 'Beta', percent: 97, open: 3, estimate: false, lastFullCheckAt: '2026-12-27T08:15:00Z' };
+    expect(surenessLine(row)).toBe('97 % sure');
+    expect(surenessLine({ ...row, percent: 90, estimate: true })).toBe('90 % sure, estimate');
+    expect(surenessLine({ ...row, percent: null })).toBe('Not counted yet');
+    expect(openChangesLine(row, NOW, BERLIN)).toBe('3 open changes. Last full check today at 09:15.');
+    expect(openChangesLine({ ...row, open: 1, lastFullCheckAt: '2026-12-26T08:15:00Z' }, NOW, BERLIN))
+      .toBe('1 open change. Last full check on Saturday, 09:15.');
+    expect(openChangesLine({ ...row, open: 0, lastFullCheckAt: null }, NOW, BERLIN)).toBe('No open change. No full check yet.');
   });
 
   it('keeps the name of an unknown provider readable', () => {

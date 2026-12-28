@@ -19,7 +19,7 @@ public sealed class QuickChangeLiveService(DeployService deploy, DeployStore sto
 
     private readonly object _gate = new();
 
-    /// <summary>One round over all quick changes with the target Beta.</summary>
+    /// <summary>One round over all quick changes.</summary>
     public void Advance(CancellationToken ct = default)
     {
         lock (_gate)
@@ -27,15 +27,18 @@ public sealed class QuickChangeLiveService(DeployService deploy, DeployStore sto
             foreach (var project in scanner.GetWatchPaths().Select(entry => entry.Name).Distinct(StringComparer.OrdinalIgnoreCase))
             {
                 ct.ThrowIfCancellationRequested();
-                try
-                {
-                    Advance(project);
-                }
-                catch (Exception exception) when (exception is not OperationCanceledException)
-                {
-                    logger.LogWarning(exception, "Quick changes of {Project} could not be advanced; the next round tries again", project);
-                }
+                Try(project, Advance);
+                Try(project, CloseMaster);
             }
+        }
+    }
+
+    private void Try(string project, Action<string> step)
+    {
+        try { step(project); }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            logger.LogWarning(exception, "Quick changes of {Project} could not be advanced; the next round tries again", project);
         }
     }
 
@@ -43,9 +46,7 @@ public sealed class QuickChangeLiveService(DeployService deploy, DeployStore sto
     {
         var open = Records(project).Where(record => record.State is QuickChangeStates.CheckGreen or QuickChangeStates.Live).ToArray();
         if (open.Length == 0) return;
-        var cards = scanner.ScanAllJobsWithArchive()
-            .Where(card => string.Equals(card.ProjectName, project, StringComparison.OrdinalIgnoreCase))
-            .ToLookup(card => string.IsNullOrWhiteSpace(card.Key) ? card.Id : card.Key, StringComparer.OrdinalIgnoreCase);
+        var cards = Cards(project);
 
         foreach (var record in open.Where(record => record.State == QuickChangeStates.CheckGreen)) Follow(record);
         foreach (var record in Records(project).Where(record => record is { State: QuickChangeStates.Live, Reason: null }))
@@ -56,6 +57,29 @@ public sealed class QuickChangeLiveService(DeployService deploy, DeployStore sto
         if (Records(project).Any(record => record is { State: QuickChangeStates.Live, Reason: not null })) return;
         foreach (var record in Records(project).Where(record => record.State == QuickChangeStates.CheckGreen))
             Switch(record, cards[record.CardKey].FirstOrDefault());
+    }
+
+    private ILookup<string, TaskInfo> Cards(string project)
+        => scanner.ScanAllJobsWithArchive()
+            .Where(card => string.Equals(card.ProjectName, project, StringComparison.OrdinalIgnoreCase))
+            .ToLookup(card => string.IsNullOrWhiteSpace(card.Key) ? card.Id : card.Key, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// AGT-5585: a checked change to Master does not go live yet. Its result still
+    /// ends the open change, so that it does not hold back the next one for good.
+    /// </summary>
+    private void CloseMaster(string project)
+    {
+        var open = store.ReadQuickChanges(project).Where(record => record is
+            { Target: QuickMarkTargets.Master, State: QuickChangeStates.CheckGreen, TestedAtUtc: null }).ToArray();
+        if (open.Length == 0) return;
+        var cards = Cards(project);
+        foreach (var record in open)
+            switch (QuickChangeWatchPolicy.Decide(evidence.Read(record, cards[record.CardKey].FirstOrDefault())))
+            {
+                case { State: QuickChangeStates.Tested }: Save(record with { TestedAtUtc = Now }, record.State, null); break;
+                case { State: QuickChangeStates.TakenBack } red: Save(record, QuickChangeStates.Refused, red.Reason); break;
+            }
     }
 
     /// <summary>Reads how the deploy of a change ended that Studio already queued.</summary>

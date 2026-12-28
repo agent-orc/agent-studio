@@ -352,8 +352,8 @@ stays the only executor; releases and runs describe and steer it.
 
 The Owner manages the class and automatic hold in Project settings. Studio stores
 them under the project deploy directory in `deploy-settings.json`. A missing
-settings file resolves to K2 with automatic hold off, quick changes `off` and the
-Beta release by the `owner`.
+settings file resolves to K2 with automatic hold off, quick changes `off`, the
+Beta release by the `owner`, and the goal 95 and the hold line 90 for quick changes.
 
 | Class | Production admission after a green check |
 |---|---|
@@ -393,6 +393,10 @@ Owner changes it. This includes a project that Studio registers from an existing
 task folder at startup. How a card is marked, checked, put live in Beta and taken
 back is described in [Quick changes](../operations/quick-changes.md). A quick
 change does not go live in Master yet.
+
+`quickChangeGoal` and `quickChangeHoldLine` say how sure the live version should be
+while quick changes are open
+([the figure and both settings](../operations/quick-changes.md#how-sure-the-live-version-is)).
 
 For `beta` and `beta-and-master`, `quickChangesNote` says why no quick change can
 go live in Beta:
@@ -485,13 +489,15 @@ decided.
 The following operations use `/api/projects/{projectName}/deploy` as their base.
 
 - `GET /settings` returns `{deployClass, holdAutomatic, quickChanges,
-  quickChangesNote, betaReleaseBy, canEdit}`. `quickChangesNote` is null for `off` and for a
+  quickChangesNote, betaReleaseBy, quickChangeGoal, quickChangeHoldLine, canEdit}`. `quickChangesNote` is null for `off` and for a
   declared Beta with static files. Unknown projects return 404. `canEdit` reflects the authenticated Owner role.
 - `PUT /settings` accepts `{deployClass?, holdAutomatic?, quickChanges?,
-  betaReleaseBy?}` and returns `{deployClass, holdAutomatic, quickChanges,
-  quickChangesNote, betaReleaseBy}`. Only K1, K2 and K3, only `off`, `beta` and
+  betaReleaseBy?, quickChangeGoal?, quickChangeHoldLine?}` and returns
+  `{deployClass, holdAutomatic, quickChanges, quickChangesNote, betaReleaseBy,
+  quickChangeGoal, quickChangeHoldLine}`. Only K1, K2 and K3, only `off`, `beta` and
   `beta-and-master`, and only `owner` and `release-manager`, are accepted (400
-  otherwise). An omitted value keeps the current one. Only a signed-in Owner may change
+  otherwise). The goal and the hold line are whole numbers from 50 to 99, and the
+  hold line is lower than the goal (400 otherwise). An omitted value keeps the current one. Only a signed-in Owner may change
   settings (403 otherwise). A changed value and its actor, timestamp and old
   and new values are saved atomically.
 - `GET /beta-release` needs project read. It returns `{betaName, masterName,

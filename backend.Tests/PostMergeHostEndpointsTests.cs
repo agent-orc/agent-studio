@@ -241,6 +241,23 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
         Assert.Equal(["one", "two"], targets!.Select(target => target.Project).Order().ToArray());
         Assert.Equal("trunk", targets.Single(target => target.Project == "two").Branch);
         Assert.Equal("https://example.invalid/one.git", targets.Single(target => target.Project == "one").RepositoryUrl);
+        // AGT-5585: three open quick changes are 94 percent sure by the estimate, below the goal of 95.
+        async Task<PostMergeProjectState> StateOfOne() => (await client.GetFromJsonAsync<PostMergeProjectState>("/api/runner/post-merge/projects/one"))!;
+        var last = targets[^1].Project;
+        var quick = factory.Services.GetRequiredService<AgentStudio.Deploy.DeployStore>();
+        foreach (var name in new[] { last, "one" })
+        {
+            for (var i = 1; i <= 3; i++)
+            {
+                quick.SaveQuickChange(new(name, "OPEN-" + i, "beta", null, null, null, "live", null, [new("live", _clock.GetUtcNow().UtcDateTime)]));
+                targets = await client.GetFromJsonAsync<PostMergeProjectTarget[]>("/api/runner/post-merge/projects");
+                if (name == last) Assert.Equal(i == 3, targets![0].Project == last);
+            }
+        }
+        Assert.Equal((1, PostMergeWindowSuiteModes.Routine), ((await StateOfOne()).WindowMaxMerges, (await StateOfOne()).WindowSuites));
+        quick.SaveQuickChange(new("one", "OPEN-1", "beta", null, null, null, "tested", null, [new("tested", _clock.GetUtcNow().UtcDateTime)]));
+        Assert.NotEqual(1, (await StateOfOne()).WindowMaxMerges);
+        Assert.Equal(PostMergeWindowSuiteModes.Affected, (await StateOfOne()).WindowSuites);
         var now = _clock.GetUtcNow();
         var observation = new PostMergeWindowObservation(new string('a', 40), now.AddMinutes(-31), now, 30, "1 occupied slots");
         using var response = await client.PostAsJsonAsync("/api/runner/post-merge/projects/one/window", observation);

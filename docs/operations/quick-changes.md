@@ -1,4 +1,4 @@
-# Quick changes (AGT-5565, AGT-5566, AGT-5567, AGT-5568, AGT-5573)
+# Quick changes (AGT-5565, AGT-5566, AGT-5567, AGT-5568, AGT-5573, AGT-5585)
 
 A quick change is a card whose change goes live after a short check, while its
 normal review, integration and all tests follow afterwards. It contains only
@@ -14,7 +14,9 @@ then [goes live in Beta](#live-in-beta) without another question. A red result o
 the normal way takes it back. A change with the target `master` ends after the
 short check for now; it does not go live yet.
 
-At most [five quick changes are open](#five-open-changes) per project and target.
+Studio computes [how sure the live version is](#how-sure-the-live-version-is) from
+the changes whose tests are still open. A quick change waits when that would fall
+below 90 percent.
 A large deploy [contains every quick change that is live](#large-deploys-contain-the-live-changes).
 
 ## Mark a card
@@ -41,7 +43,7 @@ the right to deploy to the target:
 | 403 `quick-deploy-right-required` | The person may not deploy to the target |
 | 404 | The card is unknown |
 | 409 `quick-refused` | The setting is `off`; the setting is `beta` and the target is `master`; nothing is live at the target; or the card is not a coding card |
-| 409 `card-delivered` | The coding run has delivered. From then on the mark cannot be set, and it can be removed only while the change is [`waiting`](#five-open-changes) |
+| 409 `card-delivered` | The coding run has delivered. From then on the mark cannot be set, and it can be removed only while the change is [`waiting`](#when-a-change-waits) |
 | 409 `card-quick-busy` | A run is being admitted at this moment; try again |
 
 The setting is `quickChanges` in the
@@ -100,26 +102,118 @@ delivery of a card decides; a later review round goes the normal way only.
 If Studio stops in between, the next round starts again from step 1. If Git
 cannot read the delivery or the live commit, Studio tries again for 30 minutes
 after the delivery and then refuses the quick change. For a change that waited,
-the 30 minutes start when a place became free.
+the 30 minutes start when it may start; after a restart of Studio they start again.
 
-## Five open changes
+## How sure the live version is
+
+Between two full checks the live version contains changes whose tests are not
+known yet. For each target with quick changes Studio computes how likely it is
+that the live version has no fault the full check would find. This figure decides
+when a quick change waits (AGT-5585).
+
+**The figure counts only faults for which a test exists.** A fault that no test
+finds is in no number here.
+
+### The figure
 
 A quick change is open from `prepared` until it is `tested`, `refused`,
-`check-red` or `taken-back`. At most five are open per project and target. The
-number is fixed; there is no setting for it.
+`check-red` or `taken-back`. A change with the target `master` does not go live
+yet; it ends as open when a full check contains it: a green one sets
+`testedAtUtc` and the state stays `check-green`, and one that names the card as
+the cause makes it `refused`.
 
-A delivery that passes the rule while five are open gets the state `waiting` with
-the reason "Five quick changes are still being tested." Nothing is committed for
-it yet. When a place is free, Studio starts the oldest waiting change by itself.
-It then creates the quick commit on top of the version that is live at that time.
+The figure is (1 - fault rate) to the power of the number of open changes, in
+percent, rounded down. At a fault rate of 1 percent:
+
+| Open changes | 0 | 1 | 5 | 6 | 10 | 11 |
+|---|---|---|---|---|---|---|
+| Figure | 100 % | 99 % | 95 % | 94 % | 90 % | 89 % |
+
+### The fault rate
+
+Studio counts the changes on the integration branch of a project over the last 60
+days. The fault rate is the number of changes with a confirmed fault, divided by
+all changes whose full check gave a result.
+
+- One change is one commit on the first-parent line of the integration branch,
+  normally one integrated card.
+- A full check is a test run after integration that left out no test suite and
+  ended green, or red with named tests. The changes up to the newest one count.
+  Studio keeps the last 512 test runs of a project, so with more runs than that in
+  60 days the time is shorter.
+- A fault is confirmed when Studio found the change that caused it and noted that
+  the check of the card had missed it. A change with two faults counts once.
+- Faults of the environment and flaky tests do not count.
+
+With fewer than 200 such changes Studio uses 2 percent and marks the figure with
+the word "estimate". Then five open changes are 90 percent and six are 88.
+
+### The goal and the hold line
+
+Both are in the project settings under **Deploy approval**. Only the Owner changes
+them, and each change is in the audit log of the deploy area.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `quickChangeGoal` | 95 | Below this figure the full check of the project [comes first](#the-full-check-comes-first) |
+| `quickChangeHoldLine` | 90 | A quick change waits when the figure would be below this value with the change included |
+
+Both are whole numbers from 50 to 99, and the hold line is lower than the goal.
+They are stored on the Studio server in `deploy-settings.json`, not in
+`project.yml`. A missing value means the default.
+
+### When a change waits
+
+A delivery that passes the rule but would bring the figure below the hold line gets
+the state `waiting`. Its reason is, for example, "Beta would be 89 % sure. The next
+full check comes first." Nothing is committed for it yet. When the figure allows
+it, for example after a green full check, Studio starts the oldest waiting change
+by itself. It then creates the quick commit on top of the version that is live at
+that time.
 
 Remove the mark to cancel a waiting change. It becomes `refused` with the reason
 "The quick mark was removed while the change was waiting." and never starts. A
 waiting card that is coded again or archived is refused as well.
 
-A change with the target `master` does not go live yet, so it stays in
-`check-green` and keeps its place. Five of them stop further quick changes to
-Master until quick changes can go live there. Beta has its own five places.
+Beta and Master have their own figures. When one single change already brings the
+figure below the hold line, no quick change can start, not even after a green full
+check. With the default this happens at a fault rate above 10 percent. The Owner
+can then lower the hold line.
+
+### The full check comes first
+
+While a target of a project is below its goal, its full check gets the next free
+place of a host that takes full checks:
+
+- Its check stands before the waiting checks of all other projects. A check that
+  waited longer is queued again behind it.
+- The next merge starts the check at once, and the check runs all test suites
+  also in the testing strategy `fast`.
+- When the last run left out a suite and no merge follows, Studio asks for one
+  full check of the current commit.
+
+Work that runs is not stopped, and a place that a host already holds for another
+check stays with it.
+
+### Where the figure is shown
+
+The project deploy area and the page Operations of the phone view show the
+percentage, the number of open changes and the time of the last full check. Both
+show a target while quick changes can go there or one is open. The deploy area also
+shows the fault rate and the two limits.
+
+`GET /api/projects/{projectName}/deploy/quick-changes/figure` returns the same. It
+needs `project.read`. An unknown project is 404.
+
+| Field | Value |
+|---|---|
+| `goal`, `holdLine` | The two settings |
+| `rate` | `percent`, `changes`, `faults` and `estimate`. Null after a start of Studio until it counted the changes for the first time |
+| `lastFullCheckAtUtc` | When the last full check gave a result. Null when none did |
+| `targets` | List of `{ target, name, percent, open, waiting }`. `percent` is null while `rate` is null |
+
+A read never starts Git. After a new full check the first read gets the previous
+rate while Studio counts again in the background.
 
 ## States
 
@@ -128,7 +222,7 @@ A card has one record per project, in
 
 | State | Meaning |
 |---|---|
-| `waiting` | [Five changes are open](#five-open-changes). No quick commit exists yet. |
+| `waiting` | [The live version would not be sure enough](#when-a-change-waits). No quick commit exists yet. |
 | `prepared` | The quick commit exists. Nothing is live yet. |
 | `refused` | The change does not qualify or did not go live. `reason` says why. The card goes on as a normal card. |
 | `checking` | The [short check](#the-short-check) waits for a gate host or runs there. |
@@ -147,8 +241,8 @@ again before Studio could prepare it.
 
 `GET /api/projects/{projectName}/deploy/quick-changes` returns the records, newest
 first, and needs `project.read`. Each record has `project`, `cardKey`, `target`,
-`deliveryCommit`, `quickCommit`, `baseCommit`, `state`, `reason` and `states`, a
-list of `{ state, atUtc }`. `quickCommit` is null for a refused and a waiting change. An
+`deliveryCommit`, `quickCommit`, `baseCommit`, `state`, `reason`, `testedAtUtc`
+([only for Master](#the-figure)) and `states`, a list of `{ state, atUtc }`. `quickCommit` is null for a refused and a waiting change. An
 unknown project is 404.
 
 `GET /api/projects/{projectName}/deploy/quick-changes/{cardKey}` returns the record
