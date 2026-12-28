@@ -32,8 +32,11 @@ internal static partial class TeamPortrait
     internal static string PathFor(string workspaceId, string name) =>
         $"workspaces/{StudioDataRepository.Segment(workspaceId)}/portraits/{name}{Extension}";
 
-    /// <summary>The workspace of a portrait file; null for every other file.</summary>
-    internal static string? WorkspaceOf(string path) => path.Split('/') is ["workspaces", var workspace, "portraits", ..] ? workspace : null;
+    /// <summary>
+    /// The workspace of a path inside a portrait folder; null for every other path. The folder itself is
+    /// no portrait: the data repository also lists folders and refuses one that a validator claims as a file.
+    /// </summary>
+    internal static string? WorkspaceOf(string path) => path.Split('/') is ["workspaces", var workspace, "portraits", _, ..] ? workspace : null;
 
     internal static string UrlFor(string workspaceId, string name) =>
         $"/api/workspaces/{Uri.EscapeDataString(workspaceId)}/portraits/{name}";

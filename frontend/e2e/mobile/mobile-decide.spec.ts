@@ -144,6 +144,14 @@ function detailOf(item: Item, revision: string): Record<string, unknown> {
     } };
 }
 
+/** AGT-5557: answers of the last seven days, the newest first. */
+const ANSWERS = [
+  { id: 'dossier|cluster-plan|window', ...project, title: 'When do the wikis move?', answer: 'On a weekday evening', answeredAt: ago(3), step: 'in-work' },
+  { id: 'dossier|cluster-plan|readers', ...project, title: 'How do the readers learn about the move?', answer: 'By mail, one week before', answeredAt: ago(26), step: 'decided' },
+  { id: 'dossier|cluster-plan|backup', ...project, title: 'How often is a backup made?', answer: 'Every night', answeredAt: ago(50), step: 'checked' },
+  { id: 'dossier|cluster-plan|address', ...project, title: 'Do the addresses of the wikis stay the same?', answer: 'Yes, all of them', answeredAt: ago(75), step: 'live' },
+];
+
 interface Sent { url: string; body: Record<string, unknown>; ifMatch?: string }
 interface Backend {
   items: Item[];
@@ -154,6 +162,7 @@ interface Backend {
   /** The approval route asks for a second factor until one was verified. */
   verified: boolean;
   briefStatus: number;
+  answers: typeof ANSWERS;
   /** The next answers of the card ALPHA-1 fail. */
   broken: boolean;
   /** What became of the document decision; null while the server does not send it. */
@@ -176,7 +185,7 @@ function json(route: Route, body: unknown, status = 200): Promise<void> {
 }
 
 async function mockBackend(page: Page, items = fixtures()): Promise<Backend> {
-  const backend: Backend = { items, sent: [], requests: [], errors: [], revisions: {}, verified: false, briefStatus: 200, broken: false, progress: null };
+  const backend: Backend = { items, sent: [], requests: [], errors: [], revisions: {}, verified: false, briefStatus: 200, broken: false, progress: null, answers: [] };
   const drop = (key: string) => { backend.items = backend.items.filter(item => item.subjectKey !== key); };
   const take = (route: Route, key: string, answer: unknown) => {
     record(route);
@@ -193,13 +202,13 @@ async function mockBackend(page: Page, items = fixtures()): Promise<Backend> {
     team: { state: 'working', permission: 'valid', canRenew: true, members: 1, workingMembers: 1 }, activity: [],
     goals: [{ project: 'PROJ-1', key: 'PRO-G1', title: 'A lost server comes back in one hour', kind: 'goal', state: 'waiting-for-owner', steps: 2, stepsDone: 1 }],
     members: [{ id: 'prs_sam', name: 'Sam', role: 'Operations lead', department: 'Operations', state: 'working' }] }));
-  await page.route('**/team-members/brief/goals/PROJ-1/PRO-G1', route => json(route, { who: 'The owner', steps: [], journal: [], responsible: null,
+  await page.route('**/team-members/brief/goals/PROJ-1/PRO-G1', route => json(route, { who: 'The owner', steps: [], journal: [], responsible: { filled: false },
     page: { project: 'PROJ-1', key: 'restore-plan', title: DOCUMENT },
     goal: { project: 'PROJ-1', key: 'PRO-G1', title: 'A lost server comes back in one hour', kind: 'goal', state: 'waiting-for-owner', steps: 2, stepsDone: 1 },
     documents: [{ project: 'PROJ-1', key: 'restore-plan', title: DOCUMENT }] }));
   await page.route('**/api/projects/PROJ-1/workbenches/restore-plan', route => json(route, restoreDocument(backend)));
   await page.route('**/api/operator/attention/brief', route => backend.briefStatus === 200
-    ? json(route, { counts: {}, items: backend.items, unread: 0 }) : json(route, { error: 'broken' }, backend.briefStatus));
+    ? json(route, { counts: {}, items: backend.items, answers: backend.answers, unread: 0 }) : json(route, { error: 'broken' }, backend.briefStatus));
   await page.route('**/api/operator/attention/detail', route => {
     const query = route.request().postDataJSON() as { occurrenceId: string; revision?: string; view?: string };
     expect(query.view).toBe('brief');
@@ -738,6 +747,31 @@ for (const theme of ['light', 'dark'] as const) {
     await expectFits(page);
     await capture(page, `${name}--${theme}`);
   };
+
+  // PICTURE_STAGE=before takes the picture of a build without the feature and checks nothing else.
+  test(`a recent answer shows how far it is in ${theme}`, async ({ page }) => {
+    const backend = await mockBackend(page, fixtures().slice(1, 2));
+    backend.answers = ANSWERS;
+    await setTheme(page, theme);
+    await open(page);
+    await expect(items(page)).toHaveCount(1);
+    const before = process.env['PICTURE_STAGE'] === 'before';
+    if (!before) {
+      const answers = page.getByTestId('decide-answered');
+      await expect(answers).toHaveCount(4);
+      await expect(answers.first()).toContainText('When do the wikis move?');
+      await expect(answers.first()).toContainText('On a weekday evening');
+      await expect(page.getByTestId('decide-answered-step')).toHaveText(['In work', 'Decided', 'Checked', 'Live']);
+      // An answer is no open question: neither the count nor the round has it.
+      await expect(page.locator('.m-lead')).toHaveText('Work waits for one answer.');
+      await expect(page.getByTestId('mobile-tab-decide').locator('app-count-badge')).toHaveText('1');
+      await expect(page.getByTestId('decide-round')).toHaveCount(0);
+    }
+    // Tall enough to show every answer in one picture.
+    await page.setViewportSize({ width: 390, height: 1100 });
+    await shoot(page, `answered-${before ? 'before' : 'after'}`);
+    expect(backend.errors).toEqual([]);
+  });
 
   test(`stores the option chosen for a question of a member in ${theme}`, async ({ page }) => {
     const backend = await mockBackend(page, [MEMBER]);

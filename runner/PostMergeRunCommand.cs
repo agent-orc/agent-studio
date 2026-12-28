@@ -217,6 +217,10 @@ public sealed class PostMergeRunCommand
         ?? (host.ReservableSlots >= _options.MaxSlots
             ? $"coding slots {host.ReservableSlots}/{_options.MaxSlots} in use, no free coding slot" : null);
 
+    private string? AdmissionRefusal(CoverageHostLoad host) => MemoryRefusal?.Invoke()
+        ?? PostMergeCodingAdmission.Share(host, _options.MaxSlots)
+        ?? PostMergeCodingAdmission.SlotsOrLoad(host, _options.MaxSlots, MaxLoadPerCore);
+
     private async Task<int> ExecuteClaimedAsync(CancellationToken ct, bool observeOnly, bool placementOnly,
         bool deferNightlyRecovery, bool recoveryOnly, bool readOnlyObservation)
     {
@@ -227,7 +231,7 @@ public sealed class PostMergeRunCommand
             _journal = ReadJournal();
             Progress?.SetRun(_journal.Started.Id, _journal.Started.StartedAtUtc);
             Step("journal recovery");
-            if (_options.StateProjectId is not null && await WasSupersededAsync(ct))
+            if (_options.StateProjectId is not null && await WasSupersededAsync(placementOnly, ct))
             {
                 CleanupWorkspace(CommandWorkspace);
                 ArchiveJournal();
@@ -235,14 +239,24 @@ public sealed class PostMergeRunCommand
             }
             else
             {
-                if (placementOnly || deferNightlyRecovery && _journal.Started.Kind == "nightly") return 0;
-                if (_journal.Terminal is not null)
+                // AGT-5652: a stored result needs no coding slot, so any grant and any pass delivers it.
+                // Only a run whose start was never acknowledged must first post its start with an execution grant.
+                if (_journal.Terminal is not null && (!placementOnly || _journal.Fence != 0))
                 {
                     if (OperatingSystem.IsLinux()) await ReapInterruptedAsync(ct);
                     if (_journal.Fence == 0) { await Post(_journal.Started, ct); SaveJournal(); }
                     await DeliverTerminalAsync(ct);
                     return 0;
                 }
+                if (placementOnly)
+                {
+                    var load = _probeHost();
+                    OnWindowNeedsCodingCapacity?.Invoke(PostMergeCodingAdmission.Wait(
+                        PlacementOnlyReason ?? AdmissionRefusal(load), load, _options.MaxSlots,
+                        MemoryRefusal?.Invoke() is not null, MaxLoadPerCore) with { RecoveryRunId = _journal.Started.Id });
+                    return 0;
+                }
+                if (deferNightlyRecovery && _journal.Started.Kind == "nightly") return 0;
                 await RecoverAsync(ct);
                 await ReapInterruptedAsync(ct);
                 if (_journal.InFlight || _journal.WorkspaceDigest is null || _journal.WorkspaceDigest != CheckpointDigest(ct))
@@ -1093,15 +1107,17 @@ public sealed class PostMergeRunCommand
         }
     }
 
-    private async Task<bool> WasSupersededAsync(CancellationToken ct)
+    private async Task<bool> WasSupersededAsync(bool placementOnly, CancellationToken ct)
     {
         var state = await Request(token => PostMergeHostScheduler.ReadStateAsync(_http, StateUrl(), token), ct)
             ?? throw new IOException("Post-merge state was unavailable during recovery.");
         var journal = _journal!;
         if (state.ActiveRun?.Id == journal.Started.Id) return false;
         var recorded = state.Runs.FirstOrDefault(run => run.Id == journal.Started.Id);
+        // AGT-5652: a recorded run was accepted although its acknowledgement was lost. A placement-only
+        // grant cannot replay it, and nothing is left to deliver.
         return recorded is not null
-            ? journal.Terminal is null || recorded.Status != journal.Terminal.Status || recorded.Reason != journal.Terminal.Reason
+            ? placementOnly || journal.Terminal is null || recorded.Status != journal.Terminal.Status || recorded.Reason != journal.Terminal.Reason
             : journal.Fence != 0;
     }
 

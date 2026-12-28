@@ -1,0 +1,45 @@
+<div class="m-page" data-testid="mobile-page-listen">
+  <div class="m-top m-top--main">
+    <button type="button" class="m-icon-button" aria-label="Back" data-testid="mobile-page-back" (click)="route.up()">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7" /></svg>
+    </button>
+    <span>Podcast</span>
+    <app-mobile-header-actions [usage]="true" />
+  </div>
+  <div>
+    <h1 class="m-title" data-testid="mobile-page-title">Listen</h1>
+    <p class="m-lead">The state of your studio for the road. You can answer with a tap.</p>
+  </div>
+  @switch (listen.state()) {
+    @case ('ready') {
+      @if (rows().length > 0) {
+        <div class="m-list">
+          @for (row of rows(); track row.id) {
+            <a class="m-row" appMobileLink="listen" [subPath]="[row.id]" [attr.data-testid]="'listen-episode-' + row.id">
+              <span class="m-stack">@for (face of row.faces; track face.role) { <app-mobile-face size="chat" [role]="face.role" [name]="face.name" /> }</span>
+              <div>
+                <h3>{{ row.title }}</h3>
+                <p>{{ row.lead }}</p>
+                <p class="m-meta">{{ row.meta }}</p>
+              </div>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+            </a>
+          }
+        </div>
+      } @else {
+        <app-mobile-state kind="empty" message="There is no update yet." />
+      }
+      @if (next(); as next) {
+        <h2 class="m-section">Next update</h2>
+        <article class="m-card" data-testid="listen-next">
+          <h2>{{ next }}</h2>
+          <p>A new question shows on Decide before that.</p>
+        </article>
+      }
+    }
+    @case ('loading') { <app-mobile-state kind="loading" /> }
+    @case ('denied') { <app-mobile-state kind="empty" message="You may not listen to the updates of this workspace." /> }
+    @case ('offline') { <app-mobile-state kind="offline" (retry)="listen.load()" /> }
+    @default { <app-mobile-state kind="error" message="The updates could not be loaded." (retry)="listen.load()" /> }
+  }
+</div>

@@ -24,6 +24,7 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
       </button>
     </div>
+    @if (open() && owner()) { <app-mobile-speech-costs /> }
     <div class="m-menu__group">
       <span class="m-section">Theme</span>
       <div class="m-segments">

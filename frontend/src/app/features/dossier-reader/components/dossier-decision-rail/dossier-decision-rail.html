@@ -61,9 +61,11 @@
               </li>
             }
           </ul>
+          <ng-container [ngTemplateOutlet]="reached" [ngTemplateOutletContext]="{ $implicit: item }" />
           <app-dossier-decision-comments [comments]="item.comments" [title]="item.title" />
         } @else if (confirmed) {
           <p class="rail__choice" data-testid="dossier-rail-choice">{{ choiceLabels(item) }}</p>
+          <ng-container [ngTemplateOutlet]="reached" [ngTemplateOutletContext]="{ $implicit: item }" />
           <app-dossier-decision-comments [comments]="item.comments" [title]="item.title" [canAdd]="true" [disabled]="disabled()"
             [busy]="busy() === item.questionId" (add)="addComment.emit({ questionId: item.questionId, text: $event })">
             <button type="button" class="rail__toggle" data-testid="dossier-rail-toggle" [attr.aria-expanded]="open"
@@ -113,6 +115,12 @@
 
   <ng-content />
 </section>
+
+<ng-template #reached let-item>
+  @if (item.status === 'confirmed' && item.progress) {
+    <app-dossier-decision-progress [progress]="item.progress" [title]="item.title" [planner]="planner()" />
+  }
+</ng-template>
 
 <ng-template #choices let-item>
   <div class="rail__choices">

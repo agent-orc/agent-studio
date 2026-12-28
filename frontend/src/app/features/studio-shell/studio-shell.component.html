@@ -153,7 +153,7 @@
               @if (headerCockpit.liveDeploy(); as liveDeploy) {
                 <button type="button" class="studio-topbar__deploy" data-testid="studio-live-deploy"
                         cacTooltip="Open Delivery" (click)="headerMoreOpen.set(false); onNavItem('delivery')">
-                  <app-status-indicator tone="success" [label]="liveDeploy" [compact]="true" />
+                  <app-status-indicator tone="success" [label]="liveDeploy" [compact]="true" [wrap]="true" />
                 </button>
               }
               <button type="button" class="studio-topbar__deploy" data-testid="studio-deploy-state"

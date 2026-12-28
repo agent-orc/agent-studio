@@ -858,7 +858,14 @@ public sealed partial class DeployService
     }
 
     private DeploySettingsResponse WithNote(string project, DeploySettingsResponse settings)
-        => settings with { QuickChangesNote = QuickChangeModes.Note(settings.QuickChanges, Beta(project)) };
+        => settings with
+        {
+            // No deploy job switches the Master of the running Studio; the program studio-quick does (AGT-5570).
+            QuickChangesNote = _instance?.IsSource(project) != true
+                ? QuickChangeModes.Note(settings.QuickChanges,
+                    Declared(project, QuickMarkTargets.Beta), Declared(project, QuickMarkTargets.Master))
+                : settings.QuickChanges == QuickChangeModes.Off || _instance.QuickProgramAsks ? null : QuickMasterPolicy.NoProgram,
+        };
 
     private DeploySettingsResponse SettingsFor(string project)
         => _store.ReadSettings(ResolveDeploySettingsProject(project) ?? project);
@@ -1540,6 +1547,9 @@ public sealed partial class DeployService
         if (tenant is not null && !target.TenantTargets.ContainsKey(tenant))
             return DeployOutcome<Deployment>.Invalid($"Tenant '{tenant}' has no target in {environment.Name} for this release.");
         var admission = ProductionAdmission(project, snapshot, record, environment, tenant);
+        // Taking a quick change back returns to the version that was live before it. That asks nobody and no hold stops it.
+        if (takesBackQuickChange && admission is not null)
+            admission = new(admission.DeployClass, new(DeployClassOutcome.Start), null);
         if (admission is null && _classEvidence is not null && _classEvidence.Check(project, release) is null)
             return DeployOutcome<Deployment>.Conflict("A green check for this commit is required.");
         // A class-based approval is a separate Owner decision on the pending request.
@@ -1637,6 +1647,11 @@ public sealed partial class DeployService
         var deployClass = recordedClass ?? settings.DeployClass;
         var release = record.Release;
         var check = _classEvidence.Check(project, release);
+        // AGT-5571: the short check takes the place of the full check, and the stored choice of the Owner that of the approval.
+        if (release.Quick is { } quick)
+            return new(settings.DeployClass, check is null ? new(DeployClassOutcome.Refuse, QuickReleasePolicy.NotChecked)
+                : QuickReleasePolicy.SettingsRefusal(settings, quick.Target) is { } refusal
+                    ? new(DeployClassOutcome.Refuse, refusal) : new(DeployClassOutcome.Start), null);
         DeploymentRecord? stage = null;
         IReadOnlyList<string> backups = [];
         if (check is not null && deployClass == DeployClasses.K2)
@@ -2198,7 +2213,7 @@ public sealed partial class DeployService
         if (settings.DeployClass is DeployClasses.K1 or DeployClasses.K3)
         {
             // The latest release is eligible directly after its green check, even
-            // when the project declares no Stage environment. A quick release never goes to Production.
+            // when the project declares no Stage environment. A quick release goes live only through its card.
             var record = snapshot.RecordList.LastOrDefault(item => item.Release.Quick is null);
             var environment = snapshot.Environments.FirstOrDefault(item => item.Kind == EnvironmentKinds.Production);
             if (record is null || environment is null || snapshot.Runs.Any(item => item.EnvironmentId == environment.Id

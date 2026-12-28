@@ -531,7 +531,6 @@ public partial class GenericCliExecutionService
         foreach (var outputLine in transformed)
         {
             info.OutputBuffer.Add(outputLine);
-            while (info.OutputBuffer.Count > 5000) info.OutputBuffer.RemoveAt(0);
             try { OnOutputLine(info, outputLine); }
             catch (Exception ex) { _logger.LogWarning(ex, "OnOutputLine hook threw for CAR job {JobId}", jobKey); }
             try { OnOutput?.Invoke(jobKey, outputLine); }
@@ -740,10 +739,11 @@ public partial class GenericCliExecutionService
             RecoveredTerminalPending = !observation.IsLive,
             RecoveredAfterStartup = true,
         };
-        info.OutputBuffer.AddRange(RunLogStore.ReadMerged(logDirectory));
+        var recoveredOutput = RunLogStore.ReadMerged(logDirectory);
+        info.OutputBuffer.AddRange(recoveredOutput);
         if (CliType == CliTypes.Gemini)
         {
-            foreach (var line in info.OutputBuffer)
+            foreach (var line in recoveredOutput)
                 RecoverAgySession(entry.TaskKey, info, line.Stream, line.Text);
         }
         _processes[entry.TaskKey] = info;

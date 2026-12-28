@@ -58,6 +58,8 @@ describe('phone view route', () => {
     expect(parentRoute({ page: 'read', subPath: ['p', 'd'] })).toEqual({ page: 'read', subPath: ['p'] });
     expect(parentRoute({ page: 'team', subPath: ['goal', 'p', 'k'] }, [])).toEqual({ page: 'team', subPath: [] });
     expect(parentRoute({ page: 'now', subPath: [] })).toEqual({ page: 'today', subPath: [] });
+    expect(parentRoute({ page: 'listen', subPath: [] })).toEqual({ page: 'today', subPath: [] });
+    expect(parentRoute({ page: 'listen', subPath: ['2026-12-28-update'] })).toEqual({ page: 'listen', subPath: [] });
     expect(parentRoute({ page: 'card', subPath: ['AGT-1'] })).toEqual({ page: 'today', subPath: [] });
     expect(parentRoute({ page: 'journal', subPath: [] })).toEqual({ page: 'today', subPath: [] });
     expect(parentRoute({ page: 'journal', subPath: ['deploy:d-1'] })).toEqual({ page: 'journal', subPath: [] });

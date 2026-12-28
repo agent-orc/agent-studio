@@ -77,7 +77,7 @@ async function studio(page: Page, theme: 'light' | 'dark' = 'light'): Promise<St
 }
 
 const title = (page: Page) => page.getByTestId('mobile-page-title');
-const state = (page: Page) => page.getByTestId('mobile-card-state');
+const state = (page: Page) => page.locator('header').getByTestId('mobile-card-state');
 const steps = (page: Page) => page.getByTestId('mobile-card-steps').locator('.m-row');
 
 async function expectCalm(page: Page, { boot }: Studio, label: string): Promise<void> {

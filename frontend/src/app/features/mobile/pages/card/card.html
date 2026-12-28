@@ -8,7 +8,9 @@
         <span>{{ failed() || fromCopy() ? 'This is from ' + age() : 'Updated ' + age() }}.</span>
       }
     </p>
-
+  }
+  <!-- A block of its own: the slot of the page header takes only a block with one element. -->
+  @if (view(); as view) {
     @if (view.question; as question) {
       <article class="m-card m-card--accent" data-testid="mobile-card-question">
         <h2>This needs you</h2>

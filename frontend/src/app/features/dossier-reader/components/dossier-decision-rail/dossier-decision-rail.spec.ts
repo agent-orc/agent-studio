@@ -200,4 +200,17 @@ describe('DossierDecisionRailComponent', () => {
     // A recommendation is no answer.
     expect(host.querySelector('[data-question-id="ER-D2"] [data-testid="dossier-rail-chosen"]')).toBeNull();
   });
+
+  it('shows the progress of a confirmed answer only, with and without the right to decide', async () => {
+    for (const canDecide of [true, false]) {
+      const { fixture, host } = await mount(decisionStates(ANSWERED), false, canDecide);
+      fixture.componentRef.setInput('planner', 'Harper');
+      fixture.detectChanges();
+      const steps = host.querySelectorAll('app-dossier-decision-progress');
+      expect(steps).toHaveLength(1);
+      expect(steps[0].closest('li')!.getAttribute('data-question-id')).toBe('window');
+      expect(text(steps[0])).toContain('No card yet. Harper plans it.');
+      TestBed.resetTestingModule();
+    }
+  });
 });

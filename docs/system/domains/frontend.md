@@ -359,14 +359,14 @@ other controls, and Shift+F10 opens its task actions menu.
 ### Phone view (AGT-5394)
 
 `#/m/<page>` is a separate phone view with the pages Today, Decide, Projects, Read and
-Team, Operations at `#/m/now` and the journal at `#/m/journal` below Today, one project at `#/m/project/<id>` below Projects, and the page of one card without a tab; the design is the [phone Dossier](../../mobile-app/index.html). The code
+Team, Operations at `#/m/now`, the journal at `#/m/journal` and a conversation at `#/m/talk` below Today, one project at `#/m/project/<id>` below Projects, and the page of one card without a tab; the design is the [phone Dossier](../../mobile-app/index.html). The code
 lives in `features/mobile/`:
 
 - `MobileRouteService` (`index.ts`) reads the hash: `active`, `page` and
   `subPath`. `#/m` and an unknown page rewrite to `#/m/today`; `open()` pushes
   a history entry and notes the page it came from. `up()` goes back to that
   page, or to `parentRoute()` when the browser opened the address directly:
-  one segment up, Today for Operations, the journal and a card, and Projects for one project. A plain
+  one segment up, Today for Operations, the journal, a conversation and a card, and Projects for one project. A plain
   `#/m/...` link inside the phone view goes through `open()`. The service is created before the app
   root, after `SubAppRouteService`, so what the Studio opens is decided before
   any desktop service reads the hash or sends a request.
@@ -396,7 +396,8 @@ lives in `features/mobile/`:
   mockup's `m-*` classes on `--studio-*` tokens and the `--studio-mobile-*`
   text sizes, loaded by the root without encapsulation under `.m-app`),
   `app-mobile-page`, `app-mobile-state`, `app-mobile-undo`, `app-mobile-face`
-  (the portrait of a role from `assets/portraits/`, or the first letter of the
+  (the portrait of a role from `assets/portraits/`, which holds the six round
+  roles and `performance-engineer`, or the first letter of the
   name) and `app-mobile-header-actions`, the end of every page header with the
   usage rings and "More". The bottom sheet `app-mobile-sheet` lives in
   `src/app/components/mobile-sheet/`, because the project navigation of the
@@ -413,6 +414,17 @@ lives in `features/mobile/`:
   with `heldCards`, or a permission this person can renew that has ended or ends within
   24 hours. `TodayVisitService` keeps what the last visit saw in `DeviceCopyStore`
   and compares with it; a visit after more than 30 minutes counts as a new one.
+- The podcast (`pages/listen/`, AGT-5594) lists the episodes of the
+  [daily update](../contracts/filesystem.md#daily-update-agt-5594) at `#/m/listen` and shows
+  one with its chapters and text at `#/m/listen/<id>`. Today shows the update of the
+  last 24 hours in `today-listen`. `ListenService` reads the routes. The phone root provides
+  `ListenPlayerService`, so the sound goes on while the person changes pages and
+  ends with the phone view. It starts only on a tap, and the Media Session of the
+  browser puts play, pause, 15 seconds back and next chapter on the lock screen.
+  `mobile-player` is the bar above the navigation bar. After a chapter with a
+  question it shows `listen-question`: the choices that one tap answers completely,
+  sent through `DecideOutboxService` after the usual five seconds of "Undo".
+  Permissions, several choices and answers in own words lead to Decide.
 - Projects (`pages/projects/`) and one project (`pages/project/`), AGT-5590, read
   [`GET /api/operator/projects/brief`](../../operations/operator-api.md#read-how-every-project-is-doing)
   through `ProjectBriefService`, which Today shares for "Your studio in numbers".
@@ -460,6 +472,7 @@ lives in `features/mobile/`:
   `card-text.ts` holds the wording. `app-mobile-steps`, `models/card-steps.ts`
   and `app-mobile-pictures` are shared with the sheet of Operations and with Decide. A
   step nobody recorded reads "Not measured" once the work is past it.
+  `app-mobile-decide-card-link` leads there from a waiting item of Decide.
 - The Decide page (AGT-5395, AGT-5592) lives in `pages/decide/`; its two services and their
   models are in `features/decide/`, shared with the morning round. What a list keeps
   on the phone and the count on the tab go through `DECIDE_LIST_HOST`
@@ -491,7 +504,10 @@ lives in `features/mobile/`:
   started or waiting cards. "Change the answer" reopens a decision card, or
   confirms the document decision again; a new comment on an option is then added
   below the recorded one. `DecideOutboxService` keeps unsent
-  answers and, until the app closes, what the person entered.
+  answers and, until the app closes, what the person entered. Below the list stand the
+  answers of the last seven days with the step of their cards (AGT-5557); the
+  step names come from `models/decision-progress.model.ts`, shared with
+  `decide-done` and with `dossier-decision-progress` in the decision rail.
 - The Team page (AGT-5397, AGT-5593) lives in `pages/team/`: `team.ts` chooses between
   `team-list` with its tabs People (`#/m/team`, `team-people`) and Goals
   (`#/m/team/goals`, `team-goals`), `#/m/team/archive` (the ended goals, AGT-5558,
@@ -510,6 +526,15 @@ lives in `features/mobile/`:
   `ChatComposerHandoffService.address()` and opens the member's project in the
   full Studio; `OrchestratorPanelStateService.closeOnNavigation()` keeps the chat
   dock open until its composer took the text.
+- Talk to a member (AGT-5595): `app-mobile-talk-button` (`kit/`) takes a `TalkTopic`, whom to talk to
+  and what the page shows. The pure builders are `models/talk-topic.ts` and `today-topic.ts`. The
+  button reads `GET /api/projects/{p}/voice-conversation` through `MobileTalkService` and says
+  "Talk to" or "Write to". `MobileTalkService.start()` runs inside the tap, because Safari grants
+  the wake lock only there, closes the podcast player, and then opens `#/m/talk` (`pages/talk/`). It ends the
+  conversation when another page opens, after five seconds on a hidden page and when a call
+  keeps the microphone for two seconds. The conversation has no copy on the device: after a
+  reload the page says that none is open. `frontend/e2e/mobile/mobile-talk.spec.ts` covers it with a fake provider and a
+  fake `navigator.wakeLock`.
 - `a[appMobileLink]` links to another phone page. `.m-open`, which Decide and Team
   share, lets the link of a card or row cover all of it.
 - Cards that only the Owner may accept (AGT-5490) carry `ownerReason` in the
@@ -527,7 +552,8 @@ lives in `features/mobile/`:
 #### Copy on the device, connection and updates (AGT-5399)
 
 - `DeviceCopyStore` keeps the last answers of `attention/brief`,
-  `workbenches?view=brief`, `operator/now`, `team-members/brief`, `operator/projects/brief` and `operator/servers/brief`, the
+  `workbenches?view=brief`, `operator/now`, `team-members/brief`, `operator/projects/brief`, `operator/servers/brief` and
+  `operator/daily-update/episodes` with the opened episodes, the
   titles of the goals per opened project, the last ten
   opened documents, the last ten opened cards, the last visit of Today and the answers that were not sent, in the IndexedDB database
   `atp.studio.mobile.copy`. A page asks the server and reads its copy at the
@@ -746,10 +772,11 @@ conversation (below) starts lookups. "Schedule and skills" saves at once.
   `morning-round-board.spec.ts`, `morning-round-objections.spec.ts`, `morning-round-decisions.spec.ts`,
   `morning-round-ask.spec.ts`, `morning-round-team.spec.ts` and `morning-round-voice.spec.ts` fail for a
   request that is not listed.
-- Voice conversation (AGT-5520, `components/round-talk/`): `VoiceConversation` holds one
+- Voice conversation (AGT-5520, `components/round-talk/`): the client lives in
+  `features/voice-conversation/` and is shared with the phone view. `VoiceConversation` holds one
   conversation with its limits, `VoiceAudio` microphone and playback, `VoiceLookups` the
   lookups; `models/voice-wire.ts` and `models/voice-pcm.ts` are the pure message and sample
-  formats. The page connects to Google only after the click on Talk, with a token that
+  formats. `ScreenLock` keeps the screen on from the tap to every end (AGT-5595). The page connects to Google only after the click on Talk, with a token that
   works once. Its start stops the player, and a player that starts ends it, so only one of them
   plays sound or listens. `VoiceLookups` polls the events, because a sub-app opens no hub. The
   microphone's worklet is the static file `public/voice/microphone-worklet.js`, because the

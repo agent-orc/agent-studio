@@ -32,8 +32,8 @@ internal sealed partial class TeamBriefReadModel
         {
             Goals = answer.Goals.Select(row => row.Kind == TeamBriefGoalKinds.Goal
                 ? WithWork(view, row, goalViews[(row.Project, row.Key)].Goal) : row).ToArray(),
-            // The running sessions stand in Next here.
-            Members = answer.Members.Select(member => member with { Session = null }).ToArray(),
+            // The running sessions stand in Next here, and this view starts no chat.
+            Members = answer.Members.Select(member => member with { Session = null, Chat = null }).ToArray(),
             Activity = results.Select(result => (result.Result.At, result.Result.Member, Read: (Func<TeamBriefResult>)(() =>
                     WithDocument(view, result.Resolve()) with { Result = Outcome(result, byRun) })))
                 .Concat(Failed(view, planned))

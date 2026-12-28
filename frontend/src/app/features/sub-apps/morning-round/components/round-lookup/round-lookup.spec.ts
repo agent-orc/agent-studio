@@ -1,6 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { describe, expect, it } from 'vitest';
-import type { VoiceLookup } from '../../services/voice-lookups';
+import type { VoiceLookup } from '../../../../voice-conversation';
 import { RoundLookupComponent } from './round-lookup';
 
 const LOOKUP: VoiceLookup = {

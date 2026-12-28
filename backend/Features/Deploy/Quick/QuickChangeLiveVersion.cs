@@ -5,22 +5,28 @@ namespace AgentStudio.Deploy;
 
 /// <summary>
 /// AGT-5565: the commit that is live at Beta or Master. For the project the
-/// running Studio is built from, Master is the commit the instance deploy
-/// record says is served. Everywhere else it is the source commit of the last
-/// healthy deploy job of the declared environment.
+/// running Studio is built from, Master is the commit of the interface: the
+/// last quick change that is live there (AGT-5570), or the commit of the
+/// server. Everywhere else it is the source commit of the last healthy deploy
+/// job of the declared environment.
 /// </summary>
 public class QuickChangeLiveVersion(ProjectEnvironmentService environments, DeployStore store,
     InstanceDeployService instance)
 {
+    /// <summary>Whether the running Studio is built from the project, so that no deploy job switches its Master.</summary>
+    public bool IsStudio(string project) => instance.IsSource(project);
+
     /// <summary>Null when nothing is live at the target or Studio cannot say what is.</summary>
     public virtual string? Read(string project, string target)
     {
         if (target == QuickMarkTargets.Master && instance.Overlay(project) is { } studio)
-            return studio.ReleaseUncertain ? null : studio.LiveRelease?.CommitSha;
+            return studio.ReleaseUncertain ? null
+                : QuickMasterPolicy.LiveChanges(studio.ServerCommit, studio.InterfaceSwitchedAtUtc, store.ReadQuickChanges(project))
+                    .LastOrDefault()?.QuickCommit ?? studio.ServerCommit;
         try
         {
             var view = environments.Read(project);
-            var kind = target == QuickMarkTargets.Master ? "production" : "stage";
+            var kind = QuickReleasePolicy.DeclarationKind(target);
             var environment = view?.Environments.FirstOrDefault(item => item.Declaration.Kind == kind)?.Declaration;
             if (environment is null) return null;
             // A confirmed stop ends what the last healthy job put live.
