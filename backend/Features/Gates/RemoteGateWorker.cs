@@ -31,6 +31,11 @@ public static class RemoteGateWorker
         }
         if (requestPath.StartsWith(SourceProbePrefix, StringComparison.Ordinal))
             return await RunSourceProbeAsync(requestPath[SourceProbePrefix.Length..], progress ?? Console.WriteLine, shutdown);
+        if (requestPath == QuickCheckRuns.KindsProbe)
+        {
+            (progress ?? Console.WriteLine)(QuickCheckRuns.KindLine + QuickCheckRuns.Kind);
+            return 0;
+        }
         requestPath = Path.GetFullPath(requestPath);
         var directory = Path.GetDirectoryName(requestPath)!;
         if (Path.GetFileName(requestPath) != "request.json"
@@ -262,8 +267,11 @@ public static class RemoteGateWorker
             Phase(GateRunPhases.Queue);
             try
             {
-                result = await runner.RunAsync(request, invocation.ChangedFiles, invocation.Profile,
-                    invocation.Mode, TimeSpan.FromSeconds(invocation.TimeoutSeconds), lifetime.Token);
+                var limit = TimeSpan.FromSeconds(invocation.TimeoutSeconds);
+                result = request.IsQuickCheck
+                    ? await runner.RunQuickCheckAsync(request, artifactDirectory, limit, lifetime.Token)
+                    : await runner.RunAsync(request, invocation.ChangedFiles, invocation.Profile,
+                        invocation.Mode, limit, lifetime.Token);
             }
             finally
             {
@@ -506,7 +514,9 @@ public static class RemoteGateWorker
 
     internal static void Validate(RemoteGateInvocation invocation, string directoryName)
     {
-        if (invocation.Version != 1 || invocation.RunId != directoryName
+        if (invocation.Version != RemoteGateInvocation.VersionOf(invocation.Request)
+            || invocation.Request?.RunKind is not (null or QuickCheckRuns.Kind)
+            || invocation.RunId != directoryName
             || !Regex.IsMatch(invocation.RunId, "^[0-9a-f]{32}$")
             || (invocation.InstallationId.Length > 0
                 && !Regex.IsMatch(invocation.InstallationId, "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"))
