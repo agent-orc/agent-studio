@@ -1,0 +1,57 @@
+@use '../../../../styles/work-panel' as work;
+
+:host { display: block; min-width: 0; }
+
+.steps {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: var(--studio-spacing-4);
+}
+
+.steps__title { @include work.panel-sub; }
+
+.steps__list {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: var(--studio-spacing-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+// The line above a step is filled where improvements stand, so the row reads as the way they take.
+.steps__step {
+  display: flex;
+  align-items: baseline;
+  gap: var(--studio-spacing-2);
+  min-width: 0;
+  padding-top: var(--studio-spacing-1);
+  border-top: 2px solid var(--studio-border);
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-sm);
+}
+
+.steps__step--taken { border-top-color: var(--studio-accent-3); }
+
+.steps__count {
+  font-size: var(--studio-font-size-xl);
+  font-variant-numeric: tabular-nums;
+  font-weight: 650;
+}
+
+.steps__step--taken .steps__count { color: var(--studio-fg-strong); }
+
+@media (width < 720px) {
+  .steps {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--studio-spacing-2);
+  }
+
+  .steps__step { flex-direction: column; gap: 0; }
+}
+
+:host-context(.m-app) {
+  .steps__title { font-size: var(--studio-mobile-small); }
+  .steps__step { font-size: var(--studio-mobile-micro); }
+}

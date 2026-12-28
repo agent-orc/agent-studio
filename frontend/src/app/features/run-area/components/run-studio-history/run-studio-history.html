@@ -1,0 +1,24 @@
+<table class="history" role="table">
+  <thead role="rowgroup">
+    <tr role="row">
+      <th role="columnheader" scope="col">When</th><th role="columnheader" scope="col">Version</th>
+      <th role="columnheader" scope="col">Result</th><th role="columnheader" scope="col">What happened</th>
+      <th role="columnheader" scope="col" class="history__num">Cards</th>
+      <th role="columnheader" scope="col" class="history__num">Not reachable</th>
+      <th role="columnheader" scope="col" class="history__num">Duration</th>
+    </tr>
+  </thead>
+  <tbody role="rowgroup">
+    @for (row of rows(); track row.id) {
+      <tr role="row" data-testid="studio-version-history-row">
+        <td role="cell" class="history__when">{{ row.when }}</td>
+        <td role="cell" class="history__version">{{ row.version ? row.version + ' · ' : '' }}{{ sha(row.commit) }}</td>
+        <td role="cell"><app-status-indicator [tone]="row.tone" [label]="row.result" [compact]="true" /></td>
+        <td role="cell" class="history__text">{{ row.text }}</td>
+        <td role="cell" class="history__num"><span class="history__label" aria-hidden="true">Cards</span>{{ row.cards ?? '—' }}</td>
+        <td role="cell" class="history__num"><span class="history__label" aria-hidden="true">Not reachable</span>{{ row.outage ?? '—' }}</td>
+        <td role="cell" class="history__num"><span class="history__label" aria-hidden="true">Duration</span>{{ row.duration ?? '—' }}</td>
+      </tr>
+    }
+  </tbody>
+</table>

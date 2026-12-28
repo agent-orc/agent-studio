@@ -168,6 +168,27 @@ for (const [width, options] of [[1440, DESKTOP], [390, PHONE]] as const) {
         }
         expectOnlyListedReads(traffic);
       });
+
+      test(`the voice section between the headline and the report in ${theme}`, async ({ page }) => {
+        await setTheme(page, theme);
+        const traffic = await openReport(page);
+        await page.route('**/api/projects/*/voice-conversation', route => json(route, { enabled: true, keyStored: true, canEdit: true }));
+        await page.reload();
+        await expect(page.getByTestId('morning-round-talk')).toBeVisible();
+        await expect(page.locator('[aria-busy="true"]')).toHaveCount(0);
+        const [headline, voice, figures, player] = await Promise.all(['report', 'voice', 'key-figures', 'listen-card']
+          .map(async id => (await page.getByTestId(`morning-round-${id}`).boundingBox())!));
+        expect(voice.y, 'below the headline').toBeGreaterThanOrEqual(headline.y + headline.height);
+        expect(figures.y, 'above the figures').toBeGreaterThanOrEqual(voice.y + voice.height);
+        expect(player.y).toBeGreaterThan(figures.y);
+        expect(voice.height, 'one row, two on a phone').toBeLessThanOrEqual(width === 390 ? 120 : 60);
+        await expect(page.getByTestId('morning-round-headline')).toBeInViewport();
+        await expect(page.getByTestId('morning-round-listen')).toBeInViewport();
+        if (width === 390) await expectTouchTargets(page, 'voice section');
+        await capture(page, `voice-section-${width}--${theme}`);
+        await capture(page, `voice-section-full-${width}--${theme}`, true);
+        expectOnlyListedReads(traffic);
+      });
     }
   });
 }

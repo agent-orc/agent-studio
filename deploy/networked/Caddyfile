@@ -13,7 +13,6 @@ http://{$STUDIO_DOMAIN} {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		X-Content-Type-Options "nosniff"
 		Referrer-Policy "same-origin"
-		Permissions-Policy "camera=(), microphone=(), geolocation=()"
 		-Server
 	}
 
@@ -25,6 +24,10 @@ http://{$STUDIO_DOMAIN} {
 	respond @debug 404
 
 	@task_server path /api/* /hubs/* /healthz
+	# Only the Studio shell may ask for the microphone (voice conversation of the morning round).
+	@shell not path /api/* /hubs/* /healthz
+	header @shell Permissions-Policy "camera=(), microphone=(self), geolocation=()"
+	header @task_server >Permissions-Policy "camera=(), microphone=(), geolocation=()"
 	handle @task_server {
 		reverse_proxy 127.0.0.1:5030 {
 			header_up X-Forwarded-Proto {scheme}

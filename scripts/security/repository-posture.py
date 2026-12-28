@@ -116,9 +116,10 @@ def inspect_headers(headers):
     if directives.get("frame-ancestors") not in (["'none'"], ["'self'"]):
         findings.append("Content-Security-Policy needs frame-ancestors 'none' or 'self'")
     permissions = headers.get("Permissions-Policy", "")
-    for name in ("camera", "geolocation", "microphone"):
-        if not re.search(rf"(?:^|,)\s*{name}=\(\)\s*(?:,|$)", permissions):
-            findings.append(f"Permissions-Policy must disable {name}")
+    # The shell keeps the microphone for its own pages, for the voice conversation (AGT-5520).
+    for name, allowed in (("camera", ""), ("geolocation", ""), ("microphone", "(?:self)?")):
+        if not re.search(rf"(?:^|,)\s*{name}=\({allowed}\)\s*(?:,|$)", permissions):
+            findings.append(f"Permissions-Policy must disable {name}" + (" for other origins" if allowed else ""))
     return findings
 
 
