@@ -30,6 +30,17 @@ describe('phone view route', () => {
       .toEqual({ page: 'read', subPath: ['Agent Studio', 'a/b'] });
   });
 
+  it('opens all projects, one stage, one project and one stage of it, and leaves out an unknown stage', () => {
+    expect(parseMobileRoute('#/m/projects/run')).toEqual({ page: 'projects', subPath: ['run'] });
+    expect(parseMobileRoute('#/m/projects/board')).toEqual({ page: 'projects', subPath: [] });
+    expect(parseMobileRoute('#/m/project')).toEqual({ page: 'projects', subPath: [] });
+    expect(parseMobileRoute('#/m/project/PROJ-1/learn/more')).toEqual({ page: 'project', subPath: ['PROJ-1', 'learn'] });
+    expect(parseMobileRoute('#/m/project/PROJ-1/board')).toEqual({ page: 'project', subPath: ['PROJ-1'] });
+    expect(parentRoute({ page: 'project', subPath: ['PROJ-1', 'run'] })).toEqual({ page: 'project', subPath: ['PROJ-1'] });
+    expect(parentRoute({ page: 'project', subPath: ['PROJ-1'] })).toEqual({ page: 'projects', subPath: [] });
+    expect(parentRoute({ page: 'projects', subPath: [] })).toBeNull();
+  });
+
   it('names the page above a sub-page, and Today above Operations', () => {
     expect(parentRoute({ page: 'read', subPath: ['p', 'd'] })).toEqual({ page: 'read', subPath: ['p'] });
     expect(parentRoute({ page: 'team', subPath: ['goal', 'p', 'k'] }, [])).toEqual({ page: 'team', subPath: [] });

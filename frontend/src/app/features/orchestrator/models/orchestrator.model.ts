@@ -244,6 +244,8 @@ export interface OrchestratorChatTurn {
   recipientReason?: string | null;
   /** The position a member's answer takes (AGT-5103). */
   verdict?: ChatVerdict | null;
+  /** How certain an answer in the morning round is (AGT-5546); absent when it states no valid mark. */
+  mark?: ChatAnswerMark | null;
   /** The second-opinion exchange this turn answers for (AGT-5103). */
   opinion?: ChatOpinionLink | null;
   /**
@@ -258,6 +260,12 @@ export interface ChatVerdict {
   position: string;
   stance: 'yes' | 'no' | 'conditional';
   optionId?: string | null;
+}
+
+/** Mark of an answer in the morning round, from its fenced `studio-mark` block (backend `ChatAnswerMark`). */
+interface ChatAnswerMark {
+  mark: 'proven' | 'derived' | 'unknown';
+  sources: { kind: 'card' | 'goal' | 'deploy' | 'report' | 'figure'; ref: string }[];
 }
 
 /** `turns` is the count of member turns the exchange reached with this one. */

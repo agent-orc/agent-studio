@@ -152,7 +152,8 @@ that is already allowed to edit that project's checkout.
 - Browser storage never holds a password, a session cookie, or a CSRF value.
   The phone view keeps a copy of what the person last saw in IndexedDB
   (`atp.studio.mobile.copy`): the open questions, the document list, the Now
-  page, the team of the chosen workspace, the last ten opened documents, and
+  page, the team of the chosen workspace, the numbers of the projects, the
+  titles of the goals of opened projects, the last ten opened documents, and
   answers that were not sent. It exists so the phone app opens at once and can
   be read without a connection.
   The copy belongs to one person:
@@ -1310,7 +1311,8 @@ readers and people with `workspace.read` in a project of the workspace see the
 item. See [Team stands still](../../system/domains/tasks.md#team-stands-still-agt-5391).
 
 `GET .../team-members/brief` and its details
-`/brief/goals/{projectId}/{key}` and `/brief/members/{instanceId}` declare
+`/brief/goals/{projectId}/{key}`, `/brief/archive` and
+`/brief/members/{instanceId}` declare
 `workspace.read` as the other team member reads do; they return only goals,
 card titles and documents of projects the person may read, no grant ids, and
 whether the person is the Owner who may renew.

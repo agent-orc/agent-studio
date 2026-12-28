@@ -217,8 +217,9 @@ an `@` mention; it applies to that message only and wins over handles in the
 text and the member continuing the conversation. The reason is `chosen`. A
 chosen member that is not Active in the project is refused like a named one,
 with reason `paused`, `retired`, `inactive` or `out-of-scope`. Without the
-field the order above applies. A queued follow-up keeps the field, and a
-combined follow-up turn uses the latest message's choice.
+field the order above applies. A queued follow-up keeps the field, and
+messages to different chosen members go out as separate turns (see
+[the queue](#follow-up-queue-and-send-now-ch-6)).
 
 The side sheet (TM-5) shows the preview as the recipient chip above the
 composer, debounced while the person types: `To @handle · <reason>`, a rename
@@ -486,7 +487,8 @@ Routes, for the same `{contextKey}` forms as the turn routes:
   admission, envelope scope). It answers `200` with
   `{ contextKey, item, startedTurnId }`. When no turn of the context runs,
   the queue goes out at once and `startedTurnId` names the new turn, so a
-  message is never left waiting for a turn that already ended. Empty text
+  message is never left waiting for a turn that already ended. When earlier
+  messages wait for another turn, `startedTurnId` names theirs. Empty text
   answers `400`; a full queue answers `409`.
 - `PUT /api/runner/{contextKey}/orchestrator-chat/follow-ups/{id}` takes
   `{ text }` and answers the edited item.
@@ -530,10 +532,14 @@ one-shot. Send now runs as the person who clicked it when every message in
 the batch is theirs.
 
 When a turn ends with `turn.finished` or `turn.stopped`,
-`OrchestratorChatTurnService` takes every queued message of the context and
-starts one next turn: the texts joined by blank lines, all attachments, and
-the latest message's model, thinking level, navigation context and context
-envelope. A `turn.failed` leaves the queue as it is; the user removes the
+`OrchestratorChatTurnService` takes the queued messages at the head of the
+context's queue that may share a turn and starts one next turn: the texts
+joined by blank lines, all attachments, and the latest message's model,
+thinking level, navigation context and context envelope. Messages share a turn
+when they carry the same `recipient` choice, or none. A question from the
+morning round always goes out alone, because its answer has its own mark
+(AGT-5546). The messages behind them stay queued and go out when that turn
+ends. A `turn.failed` leaves the queue as it is; the user removes the
 messages or sends one now. Host shutdown stops running turns without
 starting follow-ups; the stored queue waits for the next turn end, a new
 queued message or Send now.
@@ -548,9 +554,9 @@ Without a steering session, Send now stops the running turn through the CH-1 sto
 which stores the partial answer as that turn's reply. It then starts one
 turn whose text holds the stopped turn's answer text, its finished steps
 (`step.completed` labels, failed ones marked), the other messages still
-queued for the context and the chosen message, in that order. The stopped
-turn starts no follow-up turn of its own: Send now consumes the whole
-queue. The transcript therefore shows the stopped turn with its partial
+queued that may share its turn and the chosen message, in that order. The
+stopped turn starts no follow-up turn of its own; messages that may not share
+the turn stay queued and go out after it. The transcript therefore shows the stopped turn with its partial
 answer followed by the Send now turn. Without a running turn, Send now
 sends the queue with the chosen message last.
 
@@ -1354,6 +1360,46 @@ signed-in Owner, so it shows the outcome without this action.
 optional turn fields in local JSONL and in the Task Server's
 `member_turn_json`. The chat routes never return `sendContext`. Earlier turns
 load unchanged. The coordinator writes the only decision record.
+
+### Marked answers in the morning round (AGT-5546)
+
+On a member's page of the morning round the Owner types a question. It is an
+ordinary turn of the project chat with that member as `recipient`, so the chat
+keeps the question and the answer. There is no second store and no second route.
+
+**Request.** `navigationContext` carries the page: `pageRef`
+`apps/morning-round/<project>/<role>`, `pageTitle`, and `pageExcerpt` with the
+member's sentence and the prepared questions opened so far. A `pageRef` that
+starts with `apps/morning-round/` makes the turn a question from the round. The
+member then reads up to 4,000 characters of the excerpt, and Studio does not
+look for a repository file under that reference. For every other page the
+excerpt stays out of the prompt and the page itself is read.
+
+**Mark.** The member instructions of such a turn ask for one fenced block at the
+end of the answer:
+
+````text
+```studio-mark
+{"mark": "proven", "sources": [{"kind": "card", "ref": "AGT-31"}]}
+```
+````
+
+- `mark`: `proven` when a source states the answer, `derived` when the member
+  concluded it, `unknown` when it could not find out.
+- `sources`: `kind` is `card`, `goal`, `deploy`, `report` or `figure`; `ref` is
+  its key or id, up to 200 characters. `proven` and `derived` need at least one
+  source, `unknown` may have none.
+
+The block is valid when it is the only one and closes the answer. Other Studio
+blocks may stand after it, other text may not. The server removes every
+`studio-mark` block of a member turn from stored and streamed text, also an
+invalid one, and stores a valid one on the reply as `mark: { mark, sources }`.
+Everything else leaves the field out, and the page then says "Not marked".
+Studio checks the form of a source, not whether it exists. Only the answer to a
+question from the round gets the field: second opinions and lookups do not.
+
+**Storage.** `mark` is an optional turn field in local JSONL and in the Task
+Server's `member_turn_json`. Earlier turns load unchanged.
 
 ### Lookups (AGT-5519)
 

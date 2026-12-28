@@ -62,6 +62,11 @@ const UNAVAILABLE: Record<string, (noun: string) => string> = {
   'not-covering': noun => `Does not cover this ${noun}`,
 };
 
+/** Why a member of {@link ChatRecipientResponse.unavailable} cannot answer in a context of `kind`. */
+export function unavailableReason(reason: string, kind: ChatContextKind): string {
+  return (UNAVAILABLE[reason] ?? UNAVAILABLE['inactive'])(NOUN[kind]);
+}
+
 /**
  * The `@` list: the members covering the context, then the project's other
  * members, disabled with the reason they cannot answer here.
@@ -71,12 +76,11 @@ export function recipientMentionCandidates(
   kind: ChatContextKind,
 ): ChatMentionCandidate[] {
   if (!preview) return [];
-  const noun = NOUN[kind];
   return [
     ...preview.candidates.map(memberParticipant),
     ...(preview.unavailable ?? []).map(entry => ({
       ...memberParticipant(entry.member),
-      disabledReason: (UNAVAILABLE[entry.reason] ?? UNAVAILABLE['inactive'])(noun),
+      disabledReason: unavailableReason(entry.reason, kind),
     })),
   ];
 }

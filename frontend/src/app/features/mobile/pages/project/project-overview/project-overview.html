@@ -1,0 +1,27 @@
+<header class="m-person">
+  <app-mobile-loop size="mid" [loop]="loop()" />
+  <div>
+    <h1 class="m-title" data-testid="mobile-page-title">{{ project().name }}</h1>
+    @if (look(); as look) { <p class="m-look" data-testid="project-look">{{ look }}</p> }
+    @if (age(); as age) { <p class="m-meta" role="status" data-testid="projects-age">{{ age }}</p> }
+    <app-mobile-loop-track [loop]="loop()" />
+  </div>
+</header>
+<h2 class="m-section">Is it successful?</h2>
+<app-project-measure [project]="project()" />
+<h2 class="m-section">The loop</h2>
+<div class="m-list">
+  @for (row of rows(); track row.id) {
+    <div class="m-row m-open" [attr.data-testid]="'project-stage-' + row.id">
+      <app-mobile-mark [state]="row.state" />
+      <div><h3><a appMobileLink="project" [subPath]="[project().id, row.id]">{{ row.name }}</a></h3><p [class.m-look]="row.state === 'warning'">{{ row.text }}</p></div>
+      @if (row.line; as line) {
+        <span class="m-spark"><svg class="m-line-chart" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path [attr.d]="line" /></svg></span>
+      }
+      @if (row.value; as value) { <p class="m-value">{{ value }}</p> }
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+    </div>
+  }
+</div>
+@if (shortened(); as text) { <p class="m-meta">{{ text }}</p> }
+<app-project-goals [project]="project().id" />

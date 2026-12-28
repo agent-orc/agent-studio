@@ -748,14 +748,13 @@ public sealed class OrchestratorChatTurnService : IDisposable
 
         lock (_followUpGate)
         {
-            var taken = store.TakeAll(watchPath, context);
+            var taken = store.TakeTurn(watchPath, context, id);
             var chosen = taken.FirstOrDefault(item => item.Id == id);
             if (chosen is null)
             {
                 // Removed while the turn stopped. The stopped turn skipped its
                 // own follow-up start, so the rest of the queue goes out as
                 // it would have after a plain stop.
-                store.Restore(watchPath, context, taken);
                 if (RunningTurn(context.Value) is null)
                     StartQueuedLocked(store, projectName, watchPath, clientId, context);
                 return null;
@@ -817,7 +816,7 @@ public sealed class OrchestratorChatTurnService : IDisposable
     }
 
     /// <summary>
-    /// Take the context's queue and start it as one turn. Caller holds
+    /// Take the context's queued messages of the next turn and start it. Caller holds
     /// <see cref="_followUpGate"/>. A refused start puts the messages back.
     /// </summary>
     private OrchestratorChatTurnAccepted? StartQueuedLocked(
@@ -827,7 +826,7 @@ public sealed class OrchestratorChatTurnService : IDisposable
         string? clientId,
         OrchestratorContextKey context)
     {
-        var taken = store.TakeAll(watchPath, context);
+        var taken = store.TakeTurn(watchPath, context);
         if (taken.Count == 0) return null;
         // One sender's messages may run on that sender's sign-in; a mixed batch runs one-shot.
         var senders = taken.Select(item => item.Sender).Distinct().ToArray();

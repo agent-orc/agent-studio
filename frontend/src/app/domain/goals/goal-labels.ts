@@ -14,6 +14,13 @@ const NOT_OPEN_STATES: ReadonlySet<string> = new Set(['draft', 'rejected', 'achi
 /** Whether the team still works toward the goal: a Guardrail always, an Outcome until it ends. */
 export function isOpenGoal(goal: { readonly state: string }): boolean { return !NOT_OPEN_STATES.has(goal.state); }
 
+const ARCHIVE_STATES: ReadonlySet<string> = new Set(['achieved', 'closed', 'dropped']);
+
+/** Whether the goal stands in the archive (AGT-5558): an Outcome that ended; a Guardrail never. */
+export function isArchivedGoal(goal: { readonly type: string; readonly state: string }): boolean {
+  return goal.type === 'outcome' && ARCHIVE_STATES.has(goal.state);
+}
+
 export function goalStateLabel(state: string): string { return STATE_LABELS[state] ?? sentenceCase(state); }
 
 /** 'security-officer' -> 'Security officer'. */
