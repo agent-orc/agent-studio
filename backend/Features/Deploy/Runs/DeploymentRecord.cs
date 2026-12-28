@@ -34,6 +34,8 @@ public sealed record DeploymentRecord
     public DeployApprovalDetails? ApprovalRequest { get; init; }
     public string? ApprovedBy { get; init; }
     public DateTime? ApprovedAtUtc { get; init; }
+    /// <summary>An answered Beta release started this run (AGT-5572); the hold takes it back while no host has claimed it.</summary>
+    public bool ReleasedByDecision { get; init; }
     public string? CancelledBy { get; init; }
     public string? JobId { get; init; }
     public List<string> PriorJobIds { get; init; } = [];

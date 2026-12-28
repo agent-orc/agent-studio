@@ -90,6 +90,38 @@ public sealed class WorkbenchDecisionCommentPolicyTests
         Assert.Equal(expected, written.Select(response => response.DecisionId));
     }
 
+    [Theory]
+    [InlineData(true, false, "Ask the vendor.")]
+    [InlineData(false, true, "Ask the vendor.")]
+    [InlineData(false, true, null)]
+    [InlineData(true, true, "Ask the vendor.")]
+    [InlineData(true, true, "Shortest way. Then ask.")]
+    public void An_own_answer_is_replaced_and_leaves_no_comment_behind(bool sendsOwn, bool recordedOwn, string? text)
+    {
+        var recorded = recordedOwn ? Own(First.Text) with { CommentEntries = [First] } : Recorded("route");
+
+        var written = Assert.Single(Keep([recorded], [sendsOwn ? Own(text) : Answer("route", text)]).Responses);
+
+        Assert.Equal((sendsOwn, text), (written.OwnAnswer, written.Comment));
+        IEnumerable<WorkbenchDecisionComment> entries = text is null ? [] : [new(text, "Ada", Now)];
+        Assert.Equal(entries, written.CommentEntries ?? []);
+    }
+
+    [Fact]
+    public void An_own_answer_stays_when_the_request_does_not_name_it_or_only_adds_a_paragraph()
+    {
+        var recorded = Own(First.Text) with { CommentEntries = [First] };
+
+        Assert.Contains(recorded, Keep([recorded], [Answer("proof", null)]).Responses);
+
+        var added = Assert.Single(Keep([recorded], [Own("Shortest way.\n\nAnd cheap.") with { OwnAnswer = false }]).Responses);
+        Assert.True(added.OwnAnswer);
+        Assert.Equal<WorkbenchDecisionComment>([First, new("And cheap.", "Ada", Now)], added.CommentEntries!);
+    }
+
+    private static WorkbenchDecisionResponse Own(string? text) =>
+        Answer("route", text) with { SelectedOptionIds = [], OwnAnswer = true };
+
     private static (List<WorkbenchDecisionResponse> Responses, string? Error) Keep(
         WorkbenchDecisionResponse[] recorded, WorkbenchDecisionResponse[] sent) =>
         WorkbenchDecisionContracts.KeepComments(recorded, sent, "Ada", Now, keepOmitted: true);

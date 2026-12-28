@@ -4,16 +4,14 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7" /></svg>
     </button>
     <span data-testid="decide-place">{{ place() }}</span>
-    <button type="button" class="m-icon-button" aria-label="More" aria-haspopup="dialog" data-testid="mobile-menu-button" (click)="menu?.open()">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path class="m-icon-dots" d="M5 12h.01M12 12h.01M19 12h.01" /></svg>
-    </button>
+    <app-mobile-header-actions />
   </div>
   @if (steps().length > 0) {
     <div class="m-steps" aria-hidden="true">@for (step of steps(); track step.id) { <i [class.done]="step.done"></i> }</div>
   }
 
   @if (unsent(); as entry) {
-    <app-mobile-not-sent [message]="entry.message" [repeatable]="entry.repeatable" [busy]="busy() || !!undo()"
+    <app-mobile-not-sent [message]="entry.message" [repeatable]="entry.repeatable" [busy]="locked()"
                          [reasonId]="state() === 'ready' && !undo() ? 'decide-offline' : null" (retry)="retry(entry)" />
   }
   @switch (state()) {
@@ -22,12 +20,6 @@
         @if (notice(); as notice) { <p class="m-card m-card--warning" role="alert" data-testid="decide-notice">{{ notice }}</p> }
         <h1 #heading class="m-question" tabindex="-1" data-testid="decide-title">{{ question.title }}</h1>
         @if (question.text) { <p data-testid="decide-text">{{ question.text }}</p> }
-        @if (question.item.ownerReason; as reason) {
-          <p data-testid="decide-owner-reason">{{ reason.sentence }}</p>
-          @if (reason.checkHref) {
-            <p data-testid="decide-owner-check">{{ checkText }} <a [href]="'#' + reason.checkHref">Open the check</a></p>
-          }
-        }
         @if (question.undo) { <p class="decide-undo" data-testid="decide-can-undo">{{ question.undo }}</p> }
         @if (question.agentWords; as words) {
           <div class="decide-agent" data-testid="decide-agent-words">
@@ -36,47 +28,14 @@
             @if (words.warning) { <p>{{ words.warning }}</p> }
           </div>
         }
-        <p class="m-meta" data-testid="decide-meta">{{ meta() }}</p>
+        <app-mobile-decide-context [question]="question" />
         @if (question.kind === 'delivery' || question.item.ownerReason) { <app-mobile-decide-delivery [checks]="question.checks" [pictures]="question.pictures" /> }
         @if (blocked(); as blocked) { <p class="m-card m-card--warning" data-testid="decide-blocked">{{ blocked }}</p> }
-        @if (question.options.length > 0) {
-          <div class="decide-options" [attr.role]="question.multiple ? 'group' : 'radiogroup'" aria-label="Your answer" appRovingFocus>
-            @for (option of question.options; track option.id) {
-              <button type="button" class="m-option" data-roving-item [attr.role]="question.multiple ? 'checkbox' : 'radio'"
-                      [attr.aria-checked]="selected().includes(option.id)" [disabled]="option.disabled || busy() || !!undo()"
-                      [attr.data-testid]="'decide-option-' + option.id" (click)="choose(option)">
-                <span class="ring" aria-hidden="true"></span><b>{{ option.label }}</b>
-                @if (option.recommended || option.text) {
-                  <p>@if (option.recommended) { <em>Recommended.</em> } {{ option.text }}</p>
-                }
-              </button>
-            }
-          </div>
-        }
-        @if (asksInstruction()) {
-          <label class="decide-instruction">What should happen next?
-            <textarea rows="4" maxlength="4000" data-testid="decide-instruction" [value]="instruction()" [disabled]="busy() || !!undo()"
-                      (input)="instruction.set($any($event.target).value)"></textarea>
-          </label>
-        }
-        @if (commentLimit(); as limit) {
-          <app-comment-field testId="decide-comment" [value]="comment()" [maxLength]="limit" [disabled]="busy() || !!undo()"
-                             (valueChange)="comment.set($event)" />
-        }
-        <div class="m-list">
-          <button type="button" class="m-row decide-row" aria-haspopup="dialog" data-testid="decide-details" (click)="detailsOpen.set(true)">
-            <div><h3>{{ detailsLabel() }}</h3></div>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
-          </button>
-          @if (question.fileCount > 0) {
-            <button type="button" class="m-row decide-row" aria-haspopup="dialog" data-testid="decide-proof" (click)="proofOpen.set(true)">
-              <div><h3>Proof</h3></div><p>{{ proofText(question) }}</p>
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
-            </button>
-          }
-        </div>
+        @if (question.kind !== 'elsewhere') { <app-mobile-decide-options [question]="question" [locked]="locked()" [(draft)]="draft" /> }
+        <app-mobile-decide-details [question]="question" />
       }
     }
+    @case ('done') { @if (done(); as sent) { <app-mobile-decide-done [answer]="sent" (changed)="change($event)" /> } }
     @case ('gone') { <app-mobile-state kind="empty" message="This question is already answered." /> }
     @default {
       @if (state() === 'offline' && preview(); as item) {
@@ -94,7 +53,7 @@
   <div class="m-actions">
     @if (question()?.notice; as notice) { <p class="m-card m-card--warning decide-unseen" data-testid="decide-unseen">{{ notice }}</p> }
     @if (question()?.kind === 'elsewhere') {
-      <a class="btn btn--primary" [href]="question()?.page?.href ?? '#/decisions'" data-testid="decide-full-studio">{{ question()?.page?.name ?? 'Open in the full Studio' }}</a>
+      <a class="btn btn--primary" [href]="page().href" data-testid="decide-full-studio">{{ page().name }}</a>
     } @else {
       <button type="button" class="btn btn--primary" data-testid="decide-answer" [disabled]="!canAnswer()"
               [attr.aria-describedby]="offline() ? 'decide-offline' : null"
@@ -103,33 +62,14 @@
     }
     <button type="button" class="btn btn--ghost" data-testid="decide-later" [disabled]="busy()" (click)="later()">Later</button>
   </div>
+} @else if (state() === 'done') {
+  <div class="m-actions">
+    <button type="button" class="btn btn--primary" data-testid="decide-next" (click)="later()">{{ next() ? 'Next question' : 'Done' }}</button>
+    @if (next()) { <button type="button" class="btn btn--ghost" data-testid="decide-stop" (click)="back()">Stop here</button> }
+  </div>
 } @else if (state() === 'gone') {
   <div class="m-actions"><button type="button" class="btn btn--primary" data-testid="decide-next" (click)="later()">Next</button></div>
 }
-
-<app-mobile-sheet [label]="detailsLabel()" [(open)]="detailsOpen">
-  <h2 class="m-question">{{ detailsLabel() }}</h2>
-  <dl class="decide-facts" data-testid="decide-facts">
-    @for (fact of question()?.facts ?? []; track fact.label) { <div><dt>{{ fact.label }}</dt><dd>{{ fact.value }}</dd></div> }
-  </dl>
-  @if (question()?.request; as request) { <pre class="decide-request" tabindex="0" aria-label="The exact request">{{ request }}</pre> }
-  <button type="button" class="btn" (click)="detailsOpen.set(false)">Close</button>
-</app-mobile-sheet>
-
-<app-mobile-sheet label="Proof" [(open)]="proofOpen">
-  <h2 class="m-question">Proof</h2>
-  <div class="m-list" data-testid="decide-files">
-    @for (file of question()?.files ?? []; track file.href) {
-      <a class="m-row decide-row" [href]="file.href" target="_blank" rel="noopener">
-        <div><h3>{{ file.name }}</h3></div>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
-      </a>
-    }
-  </div>
-  @if ((question()?.fileCount ?? 0) > (question()?.files ?? []).length) {
-    <p class="m-meta">The full Studio shows all {{ question()?.fileCount }} files.</p>
-  }
-</app-mobile-sheet>
 
 <app-mobile-sheet #factorSheet label="Second factor" [open]="!!factor()" (openChange)="factorClosed($event)">
   @if (factor()) {

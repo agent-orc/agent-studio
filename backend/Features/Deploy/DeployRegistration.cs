@@ -21,7 +21,7 @@ internal static class DeployRegistration
         registrations.AddSingleton<StudioVersionStore>();
         registrations.AddSingleton<StudioVersionService>();
         registrations.AddSingleton<ProdPromotionService>();
-        registrations.AddSingleton<ProdPromotionVerdictRunner>();
+        registrations.AddSingleton<ReleaseVerdictRunner>();
         if (!publicDemoExecutionProfile && !hostEnvironment.IsEnvironment("Test") && !hostEnvironment.IsEnvironment("Testing"))
             registrationOrder.Add(370, () => registrations.AddHostedService<InstanceDeployWorker>());
         registrations.AddSingleton<DeployService>();
@@ -51,6 +51,9 @@ internal static class DeployRegistration
         registrations.AddSingleton<QuickChangeLiveService>();
         if (!publicDemoExecutionProfile && !hostEnvironment.IsEnvironment("Test") && !hostEnvironment.IsEnvironment("Testing"))
             registrationOrder.Add(395, () => registrations.AddHostedService<QuickChangeWorker>());
+        registrations.AddSingleton<BetaReleaseService>();
+        if (!publicDemoExecutionProfile && !hostEnvironment.IsEnvironment("Test") && !hostEnvironment.IsEnvironment("Testing"))
+            registrationOrder.Add(396, () => registrations.AddHostedService<BetaReleaseWorker>());
         registrations.AddSingleton<CardPreviewService>();
         if (!publicDemoExecutionProfile && !hostEnvironment.IsEnvironment("Test") && !hostEnvironment.IsEnvironment("Testing"))
             registrationOrder.Add(400, () => registrations.AddHostedService<CardPreviewSweep>());

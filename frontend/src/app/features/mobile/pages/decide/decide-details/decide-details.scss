@@ -1,0 +1,20 @@
+.decide-facts {
+  display: grid;
+  gap: var(--studio-spacing-3);
+  margin: 0;
+
+  dt { font-size: var(--studio-mobile-small); color: var(--studio-fg-muted); }
+  dd { margin: 0; color: var(--studio-fg); overflow-wrap: anywhere; }
+}
+
+.decide-request {
+  margin: 0;
+  padding: var(--studio-spacing-3);
+  max-height: 40dvh;
+  overflow: auto;
+  border-radius: var(--studio-mobile-radius);
+  background: var(--studio-bg-elevated);
+  font-size: var(--studio-mobile-small);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

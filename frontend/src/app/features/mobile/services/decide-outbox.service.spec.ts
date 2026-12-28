@@ -81,6 +81,26 @@ describe('DecideOutboxService', () => {
     expect(outbox.unsent()).toEqual([]);
   });
 
+  it('keeps a changed answer of a document that the list does not have any more', async () => {
+    await copy.write('unsent', [{ question: { ...question, again: true }, reply, key: 'k', message: 'x', repeatable: true }]);
+    const { outbox, load } = start();
+    await load([]);
+    await vi.waitFor(() => expect(outbox.unsent()).toHaveLength(1));
+    TestBed.tick();
+    expect(outbox.unsent()).toHaveLength(1);
+  });
+
+  it('keeps an entered answer until the question changes', () => {
+    const { outbox } = start();
+    const draft = { selected: ['approve'], words: 'Yes, but later.', comment: null };
+    const read = (revision: string) => ({ ...question, detail: { revision } }) as unknown as DecideQuestion;
+    outbox.keepDraft(read('r1'), draft);
+    expect(outbox.draftOf(read('r1'))).toBe(draft);
+    expect(outbox.draftOf(read('r2'))).toBeNull();
+    outbox.forgetDraft(read('r1'));
+    expect(outbox.draftOf(read('r1'))).toBeNull();
+  });
+
   it('holds the offer of a new version while an answer is on its way', async () => {
     const { outbox, questions } = start();
     const release = vi.fn();

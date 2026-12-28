@@ -31,6 +31,40 @@ public class DecisionCardPolicyTests
     }
 
     [Fact]
+    public void OwnAnswer_TakesATextUpToTheLimit_AndOnlyWhileTheCardIsOpen()
+    {
+        var longest = new string('x', DecisionCardPolicy.OwnAnswerLimit);
+        Assert.Empty(DecisionCardPolicy.ValidateChoice(Valid(), null, longest, ownAnswer: true));
+        Assert.Equal(DecisionCardErrorCode.OwnAnswerShape,
+            Assert.Single(DecisionCardPolicy.ValidateChoice(Valid(), null, longest + "x", ownAnswer: true)).Code);
+        Assert.Equal(DecisionCardErrorCode.NotOpen,
+            Assert.Single(DecisionCardPolicy.ValidateChoice(Valid(DecisionStatuses.Decided), null, "Both.", ownAnswer: true)).Code);
+        // A text without the mark is still no answer.
+        Assert.Equal(DecisionCardErrorCode.UnknownOption, Assert.Single(DecisionCardPolicy.ValidateChoice(Valid(), null, "Both.")).Code);
+    }
+
+    [Theory]
+    [InlineData(null, " Both. ", true, true)]
+    [InlineData(null, "Neither.", true, false)]
+    [InlineData("a", "Both.", true, false)]
+    [InlineData("a", "Both.", false, false)]
+    public void IsSameAnswer_ComparesTheTextOfAnOwnAnswer(string? option, string text, bool ownAnswer, bool same)
+    {
+        var decided = DecisionCardPolicy.Decide(Valid(), null, "Both.", "alice", new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc));
+        Assert.Equal(same, DecisionCardPolicy.IsSameAnswer(decided, option, text, ownAnswer));
+    }
+
+    [Theory]
+    [InlineData(" A ", false, true)]
+    [InlineData("b", false, false)]
+    [InlineData(null, true, false)]
+    public void IsSameAnswer_ComparesTheOptionOfAChoice_AndNotItsReason(string? option, bool ownAnswer, bool same)
+    {
+        var decided = DecisionCardPolicy.Decide(Valid(), "a", "First reason.", "alice", new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc));
+        Assert.Equal(same, DecisionCardPolicy.IsSameAnswer(decided, option, "Another reason.", ownAnswer));
+    }
+
+    [Fact]
     public void MissingQuestion_IsRejected()
     {
         var errors = DecisionCardPolicy.ValidateContent(Valid() with { Question = "  " });
