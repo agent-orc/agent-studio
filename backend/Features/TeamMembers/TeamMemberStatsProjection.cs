@@ -22,6 +22,13 @@ public sealed record TeamMemberSheetV1(double Experience, string Rank, string El
 public sealed record TeamMemberSheetSessionV1(string Key, string? WakeCause, string State, string? Reason,
     DateTime CreatedAtUtc, DateTime? LastNoCallAtUtc, IReadOnlyList<TeamMemberNoCallAttempt> NoCalls)
 {
+    /// <summary>The sentence for the reason of a waiting session (AGT-5409).</summary>
+    public string? ReasonText { get; init; }
+    /// <summary>
+    /// Set when the row stands for several consecutive sessions that wait for the same reason (AGT-5391):
+    /// when the first of them was planned.
+    /// </summary>
+    public DateTime? WaitingSinceUtc { get; init; }
     /// <summary>The answers with a wrong format (AGT-5408).</summary>
     public IReadOnlyList<TeamMemberSheetRefusedAnswerV1> RefusedAnswers { get; init; } = [];
 }
@@ -74,17 +81,38 @@ public static class TeamMemberStatsProjection
             rank == "Senior" ? "Eligible for owner review of higher autonomy or allowance" :
                 "Rank does not change grants or allowance", [recent, lifetime], revisions)
         {
-            Sessions = receipts.OrderByDescending(r => r.CreatedAtUtc).Take(10)
-                .Select(r => new TeamMemberSheetSessionV1(r.Key, r.WakeCause, r.State, r.Reason,
-                    r.CreatedAtUtc, r.LastNoCallAtUtc, r.NoCalls)
-                {
-                    RefusedAnswers = (r.RefusedAnswers ?? []).Select(answer => new TeamMemberSheetRefusedAnswerV1(
-                        answer.Id, answer.AtUtc, answer.Detail, answer.Stored
-                            ? $"/api/workspaces/{Uri.EscapeDataString(r.WorkspaceId)}/team-members/{Uri.EscapeDataString(r.TeamMemberId)}/refused-answers/{answer.Id}"
-                            : null)).ToArray(),
-                }).ToArray(),
+            Sessions = SessionRows(receipts).Take(10).Select(row => Session(row[0], row[^1])).ToArray(),
         };
     }
+
+    /// <summary>
+    /// The sessions, newest first. Consecutive sessions that wait for the same reason share one row (AGT-5391),
+    /// so that a permission that ended weeks ago does not push every session that ran out of the list.
+    /// </summary>
+    private static IReadOnlyList<List<TeamMemberOccurrenceReceipt>> SessionRows(IEnumerable<TeamMemberOccurrenceReceipt> receipts)
+    {
+        var rows = new List<List<TeamMemberOccurrenceReceipt>>();
+        foreach (var receipt in receipts.OrderByDescending(r => r.CreatedAtUtc))
+        {
+            if (receipt.State == TeamMemberOccurrenceStates.Waiting && rows.LastOrDefault()?[0] is { } newer
+                && newer.State == receipt.State && newer.Reason == receipt.Reason)
+                rows[^1].Add(receipt);
+            else rows.Add([receipt]);
+        }
+        return rows;
+    }
+
+    /// <summary>A row is named after its oldest session, so it stays the same row while more of them follow.</summary>
+    private static TeamMemberSheetSessionV1 Session(TeamMemberOccurrenceReceipt newest, TeamMemberOccurrenceReceipt oldest)
+        => new(oldest.Key, newest.WakeCause, newest.State, newest.Reason, newest.CreatedAtUtc, newest.LastNoCallAtUtc, newest.NoCalls)
+        {
+            ReasonText = newest.State == TeamMemberOccurrenceStates.Waiting ? TeamMemberRunReasons.Text(newest.Reason) : null,
+            WaitingSinceUtc = newest.Key == oldest.Key ? null : oldest.CreatedAtUtc,
+            RefusedAnswers = (newest.RefusedAnswers ?? []).Select(answer => new TeamMemberSheetRefusedAnswerV1(
+                answer.Id, answer.AtUtc, answer.Detail, answer.Stored
+                    ? $"/api/workspaces/{Uri.EscapeDataString(newest.WorkspaceId)}/team-members/{Uri.EscapeDataString(newest.TeamMemberId)}/refused-answers/{answer.Id}"
+                    : null)).ToArray(),
+        };
 
     private static TeamMemberStatsWindowV1 Window(string name, int? revision,
         IEnumerable<TeamMemberItemV1> sourceItems, IEnumerable<TeamMemberOccurrenceReceipt> sourceReceipts,

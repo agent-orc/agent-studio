@@ -852,6 +852,17 @@ public class TaskRunnerPromptTests
             framing.IndexOf("## Verification scope", StringComparison.Ordinal));
     }
 
+    [Fact]
+    [Trait("Category", "Guard")]
+    public void RenderModeFraming_Coding_AsksForPicturePairsOfAnInterfaceChange()
+    {
+        var framing = Prompts().RenderModeFraming("coding", allowWebAccess: false);
+
+        Assert.Contains("## Before and after pictures", framing);
+        Assert.Contains("only when your change alters what a person sees", framing);
+        Assert.Contains("`picture-pairs.json`", framing);
+    }
+
     [Theory]
     [Trait("Category", "Guard")]
     [InlineData("concept")]
@@ -860,6 +871,8 @@ public class TaskRunnerPromptTests
     public void RenderModeFraming_NonCodingModes_OmitVerificationScope(string mode)
     {
         var framing = Prompts().RenderModeFraming(mode, allowWebAccess: true);
+
+        Assert.DoesNotContain("picture-pairs.json", framing);
 
         Assert.DoesNotContain("Verification scope", framing);
         Assert.DoesNotContain("scripts/agent-check.sh", framing);

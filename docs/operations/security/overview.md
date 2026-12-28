@@ -1299,6 +1299,16 @@ team-member-principal-not-found` and the step-up stays unused. An account from
 before the member ids gets its `TeamMemberInstanceId` when the Studio loads the
 team member records; an account that already has an id keeps it.
 
+When members stand still because their permission ended or ends within 24
+hours, or because their last three started sessions failed, Needs you shows one
+`team-standstill` item for the workspace, and the Team page shows the same
+sentences (AGT-5391). The item renews nothing by itself: its button calls
+`POST .../renew-grants` with the Owner step-up described above. A person
+without the right sees "Only the owner can renew the permission." and the route
+refuses the call; operator and runner tokens cannot renew. Installation-wide
+readers and people with `workspace.read` in a project of the workspace see the
+item. See [Team stands still](../../system/domains/tasks.md#team-stands-still-agt-5391).
+
 `GET .../team-members/brief` and its details
 `/brief/goals/{projectId}/{key}` and `/brief/members/{instanceId}` declare
 `workspace.read` as the other team member reads do; they return only goals,

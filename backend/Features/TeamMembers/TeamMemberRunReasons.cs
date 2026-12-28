@@ -94,6 +94,7 @@ public static class TeamMemberRunReasons
         ["proposal-schema-invalid"] = WrongFormat,
         ["decision-options-invalid"] = WrongFormat,
         ["draft-card-kind-invalid"] = WrongFormat,
+        ["proposal-improvement-invalid"] = "The answer proposed an improvement without a valid target.",
         ["design-walk-response-invalid"] = WrongFormat,
         ["design-walk-finding-invalid"] = WrongFormat,
         ["shadow-effects-invalid"] = WrongFormat,

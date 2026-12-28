@@ -590,25 +590,28 @@ test.describe('Execution Hosts settings section', () => {
       await expect(panel.getByTestId('remote-host-primary-row').first()).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       const bar = page.getByTestId('status-bar');
-      const usage = bar.getByTestId('footer-usage-cost');
-      await usage.scrollIntoViewIfNeeded();
-      await expect(usage).toBeInViewport();
-      const fits = await usage.evaluate(el => {
-        const item = el.getBoundingClientRect();
-        const bar = el.closest('[data-testid="status-bar"]')!.getBoundingClientRect();
-        return { whiteSpace: getComputedStyle(el).whiteSpace, height: item.height,
-          top: item.top, bottom: item.bottom, barTop: bar.top, barBottom: bar.bottom };
-      });
-      expect(fits.whiteSpace).toBe('nowrap');
-      expect(fits.top).toBeGreaterThanOrEqual(fits.barTop - 1);
-      expect(fits.bottom).toBeLessThanOrEqual(fits.barBottom + 1);
-      for (const id of ['status-bar-running', 'footer-usage-cost']) {
-        const item = bar.getByTestId(id);
-        await expect(item).toHaveCSS('white-space', 'nowrap');
+      // The phone has no status bar (AGT-5489).
+      if (width === 390) await expect(bar).toBeHidden();
+      else {
+        const usage = bar.getByTestId('footer-usage-cost');
+        await usage.scrollIntoViewIfNeeded();
+        await expect(usage).toBeInViewport();
+        const fits = await usage.evaluate(el => {
+          const item = el.getBoundingClientRect();
+          const bar = el.closest('[data-testid="status-bar"]')!.getBoundingClientRect();
+          return { whiteSpace: getComputedStyle(el).whiteSpace, height: item.height,
+            top: item.top, bottom: item.bottom, barTop: bar.top, barBottom: bar.bottom };
+        });
+        expect(fits.whiteSpace).toBe('nowrap');
+        expect(fits.top).toBeGreaterThanOrEqual(fits.barTop - 1);
+        expect(fits.bottom).toBeLessThanOrEqual(fits.barBottom + 1);
+        for (const id of ['status-bar-running', 'footer-usage-cost']) {
+          const item = bar.getByTestId(id);
+          await expect(item).toHaveCSS('white-space', 'nowrap');
+        }
       }
       if (width === 1280) await expect(page.getByTestId('studio-nav-settings')).toBeVisible();
       else await expect(page.getByTestId('studio-nav-menu')).toBeVisible();
-      if (width === 390) await expect(bar.getByTestId('status-bar-review')).toBeHidden();
       await page.screenshot({ path: join(output, `environment-responsive-${width}-light.png`), animations: 'disabled' });
       await setTheme(page, 'dark');
       await page.screenshot({ path: join(output, `environment-responsive-${width}-dark.png`), animations: 'disabled' });

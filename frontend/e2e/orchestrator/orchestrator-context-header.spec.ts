@@ -2,6 +2,7 @@ import { test, expect, type Page, type Route } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
+import { toggleProjectChat } from '../helpers/studio-nav';
 import { installStreamedTurnBridge } from '../helpers/streamed-chat-turns';
 
 test.use({ serviceWorkers: 'block' });
@@ -404,9 +405,7 @@ async function openSideSheet(page: Page, openContextMenu = true) {
 }
 
 async function showSideSheet(page: Page, openContextMenu = true) {
-  const toggle = page.getByTestId('orch-side-sheet-toggle');
-  await expect(toggle).toBeVisible({ timeout: 10_000 });
-  await toggle.click();
+  await toggleProjectChat(page);
   await expect(page.getByTestId('orch-side-sheet')).toBeVisible();
   if (openContextMenu) {
     await page.getByTestId('orch-context-badge').click();

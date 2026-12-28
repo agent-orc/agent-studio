@@ -13,7 +13,8 @@ import type { FirstLoadRead } from '../../../utils/first-load';
 import { AssignmentPanelComponent } from '../assignment-panel/assignment-panel';
 import { dispatchRoute } from '../dispatch-review/dispatch-review.model';
 import { skillLibraryPath } from '../skill-library/skill-library.model';
-import { memberNames, NO_TEAM_RIGHTS, TEAM_RIGHTS_DURATIONS, type TeamRights, type TeamRightsDuration } from '../team-rights.model';
+import { TEAM_RIGHTS_DURATIONS, type TeamRightsDuration } from '../../../models/team-standstill.model';
+import { memberNames, NO_TEAM_RIGHTS, type TeamRights } from '../team-rights.model';
 import { TeamMonthlyReviewsComponent, type ReviewMember } from '../team-monthly-reviews/team-monthly-reviews';
 
 export type TeamManageAction = 'renew' | 'stop' | 'duration';

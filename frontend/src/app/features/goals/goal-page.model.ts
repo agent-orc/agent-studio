@@ -1,6 +1,6 @@
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import type {
-  GoalComputedState, GoalCostAccount, GoalJournalEntry, GoalMilestone, GoalMilestoneDisplayState, GoalView,
+  GoalComputedState, GoalCostAccount, GoalJournalEntry, GoalMilestone, GoalMilestoneDisplayState, GoalTeam, GoalView,
 } from '../../models/project-goals.model';
 import type { RegistryProjectSummary } from '../../models/task.model';
 import { goalStateLabel, teamMemberLabel } from '../../domain/goals/goal-labels';
@@ -61,20 +61,10 @@ export function criteriaDone(milestone: GoalMilestone): number {
   return milestone.criteria.filter(criterion => criterion.done).length;
 }
 
-/** The accountable person: the human owner of the goal read (AGT-5286), else the answering team member. */
-export function goalOwnerLabel(goal: GoalView): string {
-  return goal.humanOwner?.trim() || answeringMember(goal);
-}
-
-/** The team lead instance, else its role, else the answering team member. */
-export function goalTeamLeadLabel(goal: GoalView): string {
-  const lead = goal.teamLeadInstance?.trim() || goal.teamLeadRole?.trim();
-  return lead ? teamMemberLabel(lead) : answeringMember(goal);
-}
-
-/** Pause and Resume apply to an active or paused Outcome only. */
-export function pauseAction(goal: GoalView): 'pause' | 'resume' | null {
+/** Start applies to a proposed Outcome, Pause and Resume to an active or paused one. */
+export function lifecycleAction(goal: GoalView): 'start' | 'pause' | 'resume' | null {
   if (goal.type !== 'outcome') return null;
+  if (goal.state === 'proposed') return 'start';
   return goal.state === 'active' ? 'pause' : goal.state === 'paused' ? 'resume' : null;
 }
 
@@ -82,10 +72,6 @@ export function pauseAction(goal: GoalView): 'pause' | 'resume' | null {
 export function earliestResumeDate(now: Date): string {
   const tomorrow = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
   return tomorrow.toISOString().slice(0, 10);
-}
-
-function answeringMember(goal: GoalView): string {
-  return goal.ownerName || teamMemberLabel(goal.owner);
 }
 
 function idNumber(id: string): number {
@@ -174,4 +160,23 @@ export function goalCostPresentation(account: GoalCostAccount | null): GoalCostP
     ledgerWarning: status === 'complete' ? null
       : account.freshness?.warning?.trim() || (status === 'unavailable' ? 'The token ledger could not be read.' : 'The token ledger was read only in part.'),
   };
+}
+
+/** One entry of "Choose"; a contributor of the goal cannot answer for it as well. */
+interface MemberOption { id: string; handle: string; label: string; contributes: boolean }
+
+/** The present members of the project team, then those of the workspace team; an empty team has no group. */
+export function memberGroups(team: GoalTeam, contributors: readonly string[]): { label: string; members: MemberOption[] }[] {
+  const options = (ids: readonly string[]) => team.members
+    .filter(member => ids.includes(member.id) && member.state !== 'inactive' && member.state !== 'retired')
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map(member => {
+      const contributes = contributors.includes(member.handle);
+      const name = member.name.toLowerCase().includes(member.role.toLowerCase()) ? member.name : `${member.name}, ${member.role}`;
+      return { id: member.id, handle: member.handle, contributes, label: contributes ? `${name} (contributes already)` : name };
+    });
+  return [
+    { label: 'Project team', members: options(team.definition.members) },
+    { label: 'Workspace team', members: options(team.workspaceMembers) },
+  ].filter(group => group.members.length > 0);
 }
