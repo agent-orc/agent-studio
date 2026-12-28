@@ -47,6 +47,7 @@ public class OrchestratorPromptTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void OneShotPrompt_NoAttachments_OmitsAttachmentsBlock()
     {
         var prompt = ProjectRunner.BuildOrchestratorPrompt(
@@ -61,6 +62,7 @@ public class OrchestratorPromptTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void OneShotPrompt_WithScreenshot_ListsItAndTellsOrchestratorToReadItFirst()
     {
         const string list = "- `screenshot.png` → `C:\\jobs\\fix-layout\\attachments\\screenshot.png`";
@@ -79,6 +81,7 @@ public class OrchestratorPromptTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void ResumePrompt_NoAttachments_OmitsAttachmentsBlock()
     {
         var prompt = ProjectRunner.BuildOrchestratorResumePrompt(
@@ -88,6 +91,7 @@ public class OrchestratorPromptTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void ResumePrompt_WithAttachment_IncludesReadHint()
     {
         const string list = "- `mockup.png` → `C:\\jobs\\fix-layout\\attachments\\mockup.png`";

@@ -20,6 +20,7 @@ namespace AgentStudio.Tests.Architecture;
 public sealed class TestProjectLayoutGuardTests
 {
     [Fact]
+    [Trait("Category", "Guard")]
     public void Every_backend_test_source_belongs_to_exactly_one_project()
     {
         var violations = TestProjectLayout.Violations(CSharpSourceScanner.RepoRoot());

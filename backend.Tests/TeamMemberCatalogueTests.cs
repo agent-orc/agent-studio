@@ -24,6 +24,7 @@ public sealed class TeamMemberCatalogueTests
     ];
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Every_starter_descriptor_validates_against_the_schema()
     {
         using var schema = JsonDocument.Parse(File.ReadAllText(SchemaPath()));
@@ -42,6 +43,7 @@ public sealed class TeamMemberCatalogueTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void The_embedded_catalogue_is_the_set_of_descriptor_files()
     {
         var catalogue = new TeamMemberCatalogue();
@@ -82,6 +84,7 @@ public sealed class TeamMemberCatalogueTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Deployment_hosting_only_uses_catalogued_triggers_and_proposal_authority()
     {
         var descriptor = new TeamMemberCatalogue().Find("deployment-hosting")!.Descriptor;
@@ -114,6 +117,7 @@ public sealed class TeamMemberCatalogueTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Platform_manifest_is_workspace_only_and_grants_only_evidence_and_proposals()
     {
         var descriptor = new TeamMemberCatalogue().Find(PlatformRole.Id)!.Descriptor;
@@ -141,6 +145,7 @@ public sealed class TeamMemberCatalogueTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Release_manager_alone_holds_the_deploy_start_right()
     {
         var catalogue = new TeamMemberCatalogue();
@@ -197,6 +202,7 @@ public sealed class TeamMemberCatalogueTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Descriptor_categories_follow_token_economy()
     {
         var descriptor = WardenFromFile();
@@ -209,6 +215,7 @@ public sealed class TeamMemberCatalogueTests
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData("PT0M", "batch.red", "cadence.minGap")]
     [InlineData("PT30M", "batch red", "alarms")]
     public void Schema_and_validator_enforce_the_wake_fields(string gap, string alarm, string invalidField)
@@ -224,6 +231,7 @@ public sealed class TeamMemberCatalogueTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void The_schema_and_the_validator_refuse_the_same_broken_descriptor()
     {
         using var schema = JsonDocument.Parse(File.ReadAllText(SchemaPath()));
@@ -242,6 +250,7 @@ public sealed class TeamMemberCatalogueTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Built_in_developer_role_declares_its_skills_and_is_revision_locked()
     {
         var role = AgentRoleDescriptorJson.ReadBuiltIn<DeveloperRoleDescriptorV1>("developer");
@@ -266,6 +275,7 @@ public sealed class TeamMemberCatalogueTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Design_lead_declares_the_design_skill_and_old_descriptors_may_omit_skills()
     {
         var catalogue = new TeamMemberCatalogue();
@@ -277,6 +287,7 @@ public sealed class TeamMemberCatalogueTests
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData("procedure", "studio/design", "^1.0.0", "kind")]
     [InlineData("task-procedure", "design", "^1.0.0", "id")]
     [InlineData("task-procedure", "studio/design", "one", "version")]
@@ -290,6 +301,7 @@ public sealed class TeamMemberCatalogueTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Role_readers_reject_duplicate_skill_ids_even_with_a_different_kind_or_range()
     {
         RoleSkillDeclaration[] skills =
@@ -301,6 +313,7 @@ public sealed class TeamMemberCatalogueTests
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData("1.2.x")]
     [InlineData(">= 1.0.0-rc.1 <2.0.0 || ^3")]
     [InlineData("1.2 - 2.3")]
@@ -324,6 +337,7 @@ public sealed class TeamMemberCatalogueTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Every_descriptor_revision_is_recorded_with_its_digest()
     {
         var descriptors = DescriptorFiles().Select(file => TeamMemberDescriptorJson.Parse(File.ReadAllText(file)));
@@ -332,6 +346,7 @@ public sealed class TeamMemberCatalogueTests
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData("role")]
     [InlineData("grants")]
     public void Steering_policy_revisions_are_locked(string kind)
@@ -350,6 +365,7 @@ public sealed class TeamMemberCatalogueTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void A_content_change_without_a_new_revision_fails_the_revision_check()
     {
         var locked = LockedRevisions();

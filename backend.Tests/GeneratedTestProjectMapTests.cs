@@ -9,6 +9,7 @@ namespace AgentStudio.Tests;
 /// generated from the real <c>.csproj</c> graph and the real
 /// <c>.agent-studio/project.yml</c>, then the per-card plan selects from it.
 /// </summary>
+[Trait("Category", "Guard")]
 public sealed class GeneratedTestProjectMapTests
 {
     // One backend test project, or one per area once backend.Tests is split (AGT-4750).

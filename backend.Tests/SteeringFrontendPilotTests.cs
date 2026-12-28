@@ -25,6 +25,7 @@ public sealed class SteeringFrontendPilotTests : IDisposable
     private readonly string _repository = RepositoryRoot.Find();
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Proposed_cap_serializes_frontend_builds_across_workers_and_keeps_capacity_admission()
     {
         if (!OperatingSystem.IsLinux()) return;
@@ -80,6 +81,7 @@ public sealed class SteeringFrontendPilotTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Service_death_stops_the_proposed_build_where_the_current_script_waits_for_the_run_budget()
     {
         if (!OperatingSystem.IsLinux()) return;
@@ -115,6 +117,7 @@ public sealed class SteeringFrontendPilotTests : IDisposable
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData("compiler-failure")]
     [InlineData("success")]
     [InlineData("cgroup-oom")]

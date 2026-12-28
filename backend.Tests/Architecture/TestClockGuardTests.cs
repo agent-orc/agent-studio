@@ -42,6 +42,7 @@ public sealed partial class TestClockGuardTests
         ScanTestProjects(CSharpSourceScanner.RepoRoot()));
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Test_files_do_not_read_the_wall_clock_or_date_data_without_a_clock()
     {
         var root = CSharpSourceScanner.RepoRoot();
@@ -81,6 +82,7 @@ public sealed partial class TestClockGuardTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Baseline_only_lists_files_that_still_need_it()
     {
         var root = CSharpSourceScanner.RepoRoot();

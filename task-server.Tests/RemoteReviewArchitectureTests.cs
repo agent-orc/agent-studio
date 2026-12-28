@@ -3,6 +3,7 @@ using AgentStudio.TestSupport;
 
 namespace TaskServer.Tests;
 
+[Trait("Category", "Guard")]
 public sealed class RemoteReviewArchitectureTests
 {
     [Fact]

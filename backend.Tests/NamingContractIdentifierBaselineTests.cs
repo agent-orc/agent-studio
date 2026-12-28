@@ -153,6 +153,7 @@ public sealed class NamingContractIdentifierBaselineTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Jobs_hub_senders_and_the_frontend_client_agree_on_event_names()
     {
         var repository = RepositoryRoot();

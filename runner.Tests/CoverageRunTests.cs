@@ -23,6 +23,7 @@ public sealed class CoverageRunTests : IDisposable
     public void Dispose() => ResilientDirectory.TryDelete(_root);
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Repository_definition_selects_the_release_coverage_suites_in_declaration_order()
     {
         var definition = RepositoryDefinition();
@@ -41,6 +42,7 @@ public sealed class CoverageRunTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Review_gate_commands_stay_without_a_coverage_collector()
     {
         var definition = RepositoryDefinition();
@@ -225,6 +227,7 @@ public sealed class CoverageRunTests : IDisposable
         => Assert.Equal(expected, CoverageRunCommand.OnlineCpuCount(cpuList));
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Dry_run_prints_the_commands_and_executes_nothing()
     {
         var repository = RepositoryRoot.Find();
@@ -252,6 +255,7 @@ public sealed class CoverageRunTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Timer_schedules_nightly_retries_and_the_unit_runs_the_command_at_low_priority()
     {
         var systemd = Path.Combine(RepositoryRoot.Find(), "deploy", "systemd");
