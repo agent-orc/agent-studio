@@ -83,6 +83,7 @@ AgentStudio.DecisionRecords.StudioDecisionCostService | Singleton | AgentStudio.
 AgentStudio.DecisionRecords.StudioDecisionStore | Singleton | AgentStudio.DecisionRecords.StudioDecisionStore
 AgentStudio.DecisionRecords.StudioVersionCapture | Singleton | AgentStudio.DecisionRecords.StudioVersionCapture
 AgentStudio.DecisionRecords.StudioVersionReader | Singleton | AgentStudio.DecisionRecords.StudioVersionReader
+AgentStudio.Deploy.BetaReleaseService | Singleton | AgentStudio.Deploy.BetaReleaseService
 AgentStudio.Deploy.CardPreviewService | Singleton | AgentStudio.Deploy.CardPreviewService
 AgentStudio.Deploy.DeployClassEvidence | Singleton | AgentStudio.Deploy.DeployClassEvidence
 AgentStudio.Deploy.DeployRecordStore | Singleton | AgentStudio.Deploy.DeployRecordStore
@@ -98,7 +99,6 @@ AgentStudio.Deploy.InstanceDeployStore | Singleton | AgentStudio.Deploy.Instance
 AgentStudio.Deploy.IntegrationReleaseService | Singleton | AgentStudio.Deploy.IntegrationReleaseService
 AgentStudio.Deploy.ObservedInstallation | Singleton | AgentStudio.Deploy.ObservedInstallation
 AgentStudio.Deploy.ProdPromotionService | Singleton | AgentStudio.Deploy.ProdPromotionService
-AgentStudio.Deploy.ProdPromotionVerdictRunner | Singleton | AgentStudio.Deploy.ProdPromotionVerdictRunner
 AgentStudio.Deploy.ProductStateService | Singleton | AgentStudio.Deploy.ProductStateService
 AgentStudio.Deploy.ProductionReleaseEvidence | Singleton | AgentStudio.Deploy.ProductionReleaseEvidence
 AgentStudio.Deploy.QuickChangeEvidence | Singleton | AgentStudio.Deploy.QuickChangeEvidence
@@ -114,6 +114,7 @@ AgentStudio.Deploy.ReleaseChangeIndex | Singleton | AgentStudio.Deploy.ReleaseCh
 AgentStudio.Deploy.ReleaseCheckService | Singleton | AgentStudio.Deploy.ReleaseCheckService
 AgentStudio.Deploy.ReleaseKnowledgeService | Singleton | AgentStudio.Deploy.ReleaseKnowledgeService
 AgentStudio.Deploy.ReleasePageService | Singleton | AgentStudio.Deploy.ReleasePageService
+AgentStudio.Deploy.ReleaseVerdictRunner | Singleton | AgentStudio.Deploy.ReleaseVerdictRunner
 AgentStudio.Deploy.RunHostDirectory | Singleton | AgentStudio.Deploy.RunHostDirectory
 AgentStudio.Deploy.RunbookService | Singleton | AgentStudio.Deploy.RunbookService
 AgentStudio.Deploy.RunbookVerifier | Singleton | AgentStudio.Deploy.RunbookVerifier

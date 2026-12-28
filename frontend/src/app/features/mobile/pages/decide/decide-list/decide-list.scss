@@ -5,31 +5,7 @@
   flex-direction: column;
 }
 
-.decide-item {
-  display: flex;
-  flex-direction: column;
-  gap: var(--studio-spacing-2);
-}
-
-// Its own 48 px target below the part of the row that opens the question.
-.decide-item__card {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-height: var(--studio-mobile-tap);
-  margin-bottom: calc(var(--studio-spacing-3) * -1);
-  border-top: 1px solid var(--studio-border);
-  font-size: var(--studio-mobile-small);
-  color: var(--studio-fg-muted);
-  text-decoration: none;
-
-  svg { width: 18px; height: 18px; }
-  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
-}
-
-.decide-section {
-  margin-block-start: var(--studio-spacing-2);
-  color: var(--studio-fg-strong);
-  font-size: var(--studio-mobile-card);
-  font-variant-numeric: tabular-nums;
+.decide-group {
+  display: grid;
+  gap: var(--studio-spacing-3);
 }

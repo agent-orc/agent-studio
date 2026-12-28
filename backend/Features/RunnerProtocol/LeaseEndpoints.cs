@@ -1872,8 +1872,11 @@ public static partial class LeaseEndpoints
                         candidateQuotaPlan, decisionReceipts, orchestratorDefaults);
                     runSpec = AgentStudio.Runner.MechanicalFreshRunRoutePolicy.Qualify(
                         runSpec, candidate,
+                        // A route change does not replace the floor of a pending mechanical round.
                         AgentStudio.Runner.SessionContinuationLedgerStore.PeekFreshReason(candidate.FolderPath)
-                            ?? (AgentStudio.Runner.SessionContinuationLedgerStore.PeekDelta(candidate.FolderPath) is null
+                            is { } freshReason and not AgentStudio.Runner.SessionContinuationLedgerStore.RouteProviderChangedReason
+                            ? freshReason
+                            : (AgentStudio.Runner.SessionContinuationLedgerStore.PeekDelta(candidate.FolderPath) is null
                                 ? null : "pending-mechanical-continuation"),
                         modelRouting);
                     runSpec = runSpec with { FederatedProviderAuth = UsesProviderFederation(candidate.ProjectName, runSpec.CliType) };

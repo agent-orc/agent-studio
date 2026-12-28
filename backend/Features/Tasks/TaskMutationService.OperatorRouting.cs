@@ -1,3 +1,4 @@
+using AgentStudio.Runner;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Tasks;
@@ -49,7 +50,7 @@ public partial class TaskMutationService
             };
             // A new CLI cannot resume the previous CLI's session.
             if (!string.Equals(cli, current.CliType, StringComparison.OrdinalIgnoreCase)) fields["sessionName"] = "";
-            if (!WriteRoutingFields(current, fields)) return new CardRouteWrite(CardRouteWriteStatus.Refused);
+            if (!WriteRouteWithSessionChoice(current, cli, fields)) return new CardRouteWrite(CardRouteWriteStatus.Refused);
             var to = new CardRouteValue(cli, normalizedModel, level, pinMode);
             AppendModelChangeMarker(current, ModelMetadataRegistry.NormalizeForCli(from.CliType, from.Model), normalizedModel);
             _timeline?.Append(current.FolderPath, TimelineEventKinds.RouteChanged, actor ?? TimelineActors.System,
@@ -72,6 +73,37 @@ public partial class TaskMutationService
         static string Describe(CardRouteValue route)
             => $"{route.CliType}/{(string.IsNullOrWhiteSpace(route.Model) ? "default" : route.Model)}/"
                + $"{(string.IsNullOrWhiteSpace(route.ThinkingLevel) ? "default" : route.ThinkingLevel)} ({route.PinMode})";
+    }
+
+    /// <summary>
+    /// AGT-5633: writes the route and makes the next run start fresh when the
+    /// route leaves the provider of the card's last session. The reason is saved
+    /// first and withdrawn when the route write fails, so a stored route never
+    /// lacks it. A route back to the session's provider withdraws it as well.
+    /// </summary>
+    private bool WriteRouteWithSessionChoice(TaskInfo card, string cli, Dictionary<string, object> fields)
+    {
+        var pending = SessionContinuationLedgerStore.PeekFreshReason(card.FolderPath);
+        var leavesSession = CodingSelectionCalls.LastSessionRoute(card) is { } session
+            && !string.Equals(CliTypes.Normalize(session.SessionCli), cli, StringComparison.OrdinalIgnoreCase);
+        // Another pending reason already starts the next run fresh and keeps its own meaning.
+        var saved = leavesSession && pending is null;
+        if (saved)
+            SessionContinuationLedgerStore.SaveFreshReason(card.FolderPath,
+                SessionContinuationLedgerStore.RouteProviderChangedReason);
+        var written = false;
+        try
+        {
+            written = WriteRoutingFields(card, fields);
+        }
+        finally
+        {
+            var obsolete = written
+                ? !leavesSession && pending == SessionContinuationLedgerStore.RouteProviderChangedReason
+                : saved;
+            if (obsolete) SessionContinuationLedgerStore.ConsumeFreshReason(card.FolderPath);
+        }
+        return written;
     }
 
     /// <summary>

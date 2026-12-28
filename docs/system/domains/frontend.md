@@ -448,21 +448,35 @@ lives in `features/mobile/`:
   `card-text.ts` holds the wording. `app-mobile-steps`, `models/card-steps.ts`
   and `app-mobile-pictures` are shared with the sheet of Operations and with Decide. A
   step nobody recorded reads "Not measured" once the work is past it.
-- The Decide page (AGT-5395) lives in `pages/decide/`; its two services and their
+  `app-mobile-decide-card-link` leads there from a waiting item of Decide.
+- The Decide page (AGT-5395, AGT-5592) lives in `pages/decide/`; its two services and their
   models are in `features/decide/`, shared with the morning round. What a list keeps
   on the phone and the count on the tab go through `DECIDE_LIST_HOST`
   (`MobileDecideListHost`); without a host nothing is kept. `DecideListService`
   reads `GET /api/operator/attention/brief` once for the whole phone view, sets
-  the tab count (questions and stuck cards) and holds the walk; the address of
-  a question is `#/m/decide/<occurrence>`, and `MobileRouteService.replace()`
-  moves to the next one, so Back returns to the list. `DecideQuestionService`
+  the tab count (questions and stuck cards) and holds the walk and the round.
+  `decide-order.ts` sorts the list: "Due today" (a date within 24 hours), "Work
+  waits for it" (most held cards first) and "When you have time" (longest wait
+  first). More than ten finished results move to `#/m/decide/results`. The round
+  walks the first five; it can stop and continue. The address of a question is
+  `#/m/decide/<occurrence>`, and `MobileRouteService.replace()` moves to the next
+  one, so Back returns to where the first one was opened: Today, the list, a
+  document or a goal. `DecideQuestionService`
   reads the detail with `view: "brief"` and sends the answer through the
   desktop's calls: `decideCard`, `WorkbenchDecisionStore`,
   `DecisionActionService`, the operator approval and decision record routes,
   and `continueJob` for a stuck card. A repeat after a lost connection reuses
-  the idempotency key. A question of a document or a card takes a comment in
-  `app-comment-field` (`components/comment-field/`, four rows that grow to
-  twelve), which the decision rail uses, too.
+  the idempotency key. A question that the detail marks with `acceptsOwnAnswer`
+  also takes the person's own words, and every answer can carry a comment. It is
+  written in `app-comment-field` (`components/comment-field/`, four rows that grow
+  to twelve), which the decision rail uses, too; a question of a document or a
+  card shows the field at once, the others after "Add a comment". After
+  a sent answer `decide-done` repeats it and shows what `DecideQuestionService.effect()`
+  reads: `progress` of the document decision when the server sends it, else the
+  started or waiting cards. "Change the answer" reopens a decision card, or
+  confirms the document decision again; a new comment on an option is then added
+  below the recorded one. `DecideOutboxService` keeps unsent
+  answers and, until the app closes, what the person entered.
 - The Team page (AGT-5397) lives in `pages/team/`: `team.ts` chooses between the
   list, `#/m/team/archive` (the ended goals, AGT-5558),
   `#/m/team/goal/<project>/<key>` and `#/m/team/member/<instance>`.

@@ -8,7 +8,7 @@ import { RoundObjectionsComponent } from './round-objections';
 const NAMES: Readonly<Record<string, string>> = { 'quality-lead': 'Jordan', 'review-lead': 'Riley' };
 const STOPS: readonly RoundStop[] = ROUND_ROLES.map(role => ({
   seat: { role, figure: { state: 'loading' }, member: NAMES[role.id]
-    ? { state: 'ready', value: { id: role.id, name: NAMES[role.id], report: { state: 'loading' } } } : { state: 'failed' } },
+    ? { state: 'ready', value: { id: role.id, name: NAMES[role.id], line: null, portraitUrl: null, report: { state: 'loading' } } } : { state: 'failed' } },
   href: '', current: false, open: 0,
 }));
 const context = { project: { id: 'PROJ-001', name: 'One', shortCode: 'ONE', workspaceId: 'ws', workspaceName: 'Main', segment: 'one' }, memberId: 'I3', cards: [] };

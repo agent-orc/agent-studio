@@ -75,14 +75,38 @@ describe('DecideListService', () => {
     expect(list.walk()).toHaveLength(3);
   });
 
-  it('walks the cards only the Owner may accept on their own', async () => {
-    const owner = (id: string): DecideItem => ({ ...item(id, 'accept'), ownerReason: { sentence: 'There is no proof.', selectable: true } });
-    const [o1, a1, o2] = [owner('o1'), item('a1', 'accept'), owner('o2')];
-    await load([o1, a1, o2]);
-    list.startWalk(o1);
-    expect(list.walk()).toEqual(['o1', 'o2']);
-    list.startWalk(a1);
-    expect(list.walk()).toEqual(['a1']);
+  it('walks in the order of the list, the most held cards first', async () => {
+    const held = (id: string, heldCards: number): DecideItem => ({ ...item(id, 'questions'), heldCards });
+    await load([item('q1', 'questions', '2026-12-20T10:00:00Z'), held('q2', 1), held('q3', 4)]);
+    list.startWalk(list.find('q2')!);
+    expect(list.walk()).toEqual(['q3', 'q2', 'q1']);
+    expect(list.after('q2')).toBe('q1');
+  });
+
+  it('starts a round over five, goes on where it stopped, and ends it', async () => {
+    const all = Array.from({ length: 7 }, (_, index) => item(`q${index + 1}`, 'questions', `2026-12-2${index + 1}T10:00:00Z`));
+    await load(all);
+    expect(list.round()).toBeNull();
+    expect(list.startRound()).toBe('q1');
+    expect(list.walk()).toEqual(['q1', 'q2', 'q3', 'q4', 'q5']);
+    expect(list.inRound()).toBe(true);
+    list.hide(all[0]);
+    list.passRound('q3');
+    expect(list.round()).toEqual({ size: 5, left: 4, next: 'q3' });
+    // Another walk in between does not touch the round.
+    list.startWalk(all[6]);
+    expect(list.inRound()).toBe(false);
+    list.passRound('q7');
+    list.endRound();
+    expect(list.startRound()).toBe('q3');
+    expect(list.inRound()).toBe(true);
+    // The questions before the last one were left for later.
+    all.slice(2, 5).forEach(row => list.hide(row));
+    expect(list.round()).toEqual({ size: 5, left: 1, next: 'q2' });
+    list.endRound();
+    expect(list.round()).toBeNull();
+    expect(list.startRound()).toBe('q2');
+    expect(list.walk()).toEqual(['q2', 'q6', 'q7']);
   });
 
   it('shares one running read and keeps the list when a later read fails', async () => {

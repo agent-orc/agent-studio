@@ -78,6 +78,9 @@ every answer whose option or comment changed:
   that still waits there goes back to `1-preparation`. It stays when the new
   option or another answer of the document names it, or when it was moved to
   `2-ready` again later. A running or finished card is never stopped.
+- An answer in the Owner's own words (`ownAnswer: true` with the text in
+  `comment` and no `selectedOptionIds`) chooses no option, so it starts no
+  card. Cards that an earlier option started go back by the rule above.
 - The person needs `project.cards.write` in the project. Without it the answer
   is saved, no card moves and no brief changes.
 - A repeat with the same `operationId` and the same answers changes nothing.

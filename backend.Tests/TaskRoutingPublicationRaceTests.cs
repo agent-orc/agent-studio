@@ -1,4 +1,5 @@
 using AgentStudio.Operator;
+using AgentStudio.Runner;
 using AgentStudio.TaskServer.Contracts;
 using System.Text.Json;
 using Microsoft.Extensions.Configuration;
@@ -241,6 +242,39 @@ public sealed class TaskRoutingPublicationRaceTests : IDisposable
         Assert.DoesNotContain(timeline.ReadAll(fixture.Folder), row => row.Kind == TimelineEventKinds.RouteChanged);
         Assert.Equal(CardRouteWriteStatus.NotFound, mutations.SetJobRoute("missing", CliTypes.Claude, null, null, "hard",
             fixture.WatchPath).Status);
+    }
+
+    /// <summary>AGT-5633: only a route on another provider than the last session starts the next run fresh.</summary>
+    [Fact]
+    public void OperatorRoute_SavesAFreshReasonOnlyWhileTheRouteLeavesTheSessionsProvider()
+    {
+        var fixture = CreateFixture($$"""
+            {"id":"routing","key":"TST-41","title":"Routing","state":"2-ready","order":10,
+             "agent":"codex","cliType":"codex","model":"{{ModelIds.Gpt6Sol}}","thinkingLevel":"medium"}
+            """);
+        SessionContinuationLedgerStore.Append(fixture.Folder, new SessionContinuationLedgerEntry(
+            "run-1", "TST-41", CliTypes.Codex, "repo", "/worktree", "branch", null, null, null, null, "session-1",
+            "fresh-run", null, false, 0, null, null, null, null, null, Clock.GetUtcNow().UtcDateTime,
+            Model: ModelIds.Gpt6Sol, ThinkingLevel: "medium"));
+        var mutations = Mutations(fixture);
+        string? Reason() => SessionContinuationLedgerStore.PeekFreshReason(fixture.Folder);
+        void Route(string cli, string model) => Assert.Equal(CardRouteWriteStatus.Applied, mutations.SetJobRoute(
+            "routing", cli, model, "high", "preference", fixture.WatchPath).Status);
+
+        Route(CliTypes.Codex, ModelIds.Gpt62Sol);
+        Assert.Null(Reason());
+        Route(CliTypes.Claude, ModelIds.ClaudeOpus55);
+        Assert.Equal("route-provider-changed", Reason());
+        // The session is still the Codex one, so a second Claude route stays fresh.
+        Route(CliTypes.Claude, ModelIds.ClaudeSonnet55);
+        Assert.Equal("route-provider-changed", Reason());
+        Route(CliTypes.Codex, ModelIds.Gpt6Sol);
+        Assert.Null(Reason());
+
+        SessionContinuationLedgerStore.SaveFreshReason(fixture.Folder, "semantic-conflict");
+        Route(CliTypes.Claude, ModelIds.ClaudeOpus55);
+        Route(CliTypes.Codex, ModelIds.Gpt6Sol);
+        Assert.Equal("semantic-conflict", Reason());
     }
 
     [Fact]
