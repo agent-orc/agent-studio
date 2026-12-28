@@ -1,0 +1,12 @@
+@switch (state()) {
+  @case ('loading') { <p class="m-card m-note" role="status">Loading</p> }
+  @case ('failed') {
+    <div class="m-card" role="alert" data-testid="today-block-failed">
+      <p>{{ failure() }}</p>
+      <button type="button" class="btn" data-testid="today-block-retry" (click)="retry.emit()">Try again</button>
+    </div>
+  }
+  @default {
+    @if (oldAge(); as age) { <p class="m-meta" role="status" data-testid="today-block-old">Could not refresh. This is from {{ age }}.</p> }
+  }
+}
