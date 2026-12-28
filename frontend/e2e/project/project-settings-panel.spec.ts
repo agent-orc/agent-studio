@@ -22,7 +22,7 @@ const topics = [
 ] as const;
 const blocks = {
   general: ['app-project-basics-card', 'app-morning-round-speech-settings', 'app-project-detail'],
-  repository: ['app-project-basics-card', 'app-project-repository-card', 'app-server-checkout-notice'],
+  repository: ['app-project-basics-card', 'app-project-repository-card'],
   agents: ['app-project-basics-card', 'app-project-cli-environment-section', 'app-autonomy-slider', 'app-project-detail', 'app-voice-conversation-settings'],
   execution: ['app-project-execution-definition', 'app-execution-assignment-card', 'app-parallel-execution-card', 'app-project-detail'],
   review: ['app-quality-studio-connection-settings', 'app-acceptance-rail-settings', 'app-green-deploy-release-settings', 'app-batch-settings', 'app-brief-check-settings-card', 'app-project-detail'],
@@ -100,8 +100,9 @@ test('the tab strip scrolls inside the bar and reveals the active topic', async 
 
 for (const [key, topic, field] of [
   ['repository-url', 'repository', 'project-basics-repository-url'],
-  ['repository-path', 'repository', 'project-basics-repository-path'],
-  ['server-checkout', 'repository', 'project-basics-repository-path'],
+  ['project-name', 'general', 'project-basics-display-name'],
+  ['short-code', 'general', 'project-basics-short-code'],
+  ['project-workspace', 'general', 'project-basics-workspace'],
   ['integration-branch', 'repository', 'project-integration-branch-input'],
   ['commit-co-author', 'repository', 'project-commit-co-author-name'],
   ['execution-runner', 'execution', 'project-execution-host-select'],
@@ -114,12 +115,13 @@ for (const [key, topic, field] of [
   });
 }
 
-for (const [key, topic] of [['repository-visibility', 'repository'], ['verify-definition', 'execution']] as const) {
+for (const [key, topic] of [['repository-visibility', 'repository'], ['repository-path', 'repository'],
+  ['server-checkout', 'repository'], ['verify-definition', 'execution']] as const) {
   // These rows hold buttons only; focus on one of them would read as a choice.
   test(`a remedy link for ${key} focuses its row`, async ({ page }) => {
     await page.goto(`/#/projects/${slug}/settings/${topic}?field=${key}`);
     await expect(page.getByTestId('project-settings-title')).toHaveText(titles[topic]);
-    const row = page.locator(`[data-setting-key="${key}"]`);
+    const row = page.locator(`[data-setting-key~="${key}"]`).first();
     await expect(row).toBeFocused();
     await expect(row).toBeInViewport();
   });

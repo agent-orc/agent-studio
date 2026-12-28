@@ -54,8 +54,8 @@ import { GreenDeployReleaseSettingsComponent } from '../green-deploy-release-set
 import { VoiceConversationSettingsComponent } from '../voice-conversation-settings/voice-conversation-settings';
 import { MorningRoundSpeechSettingsComponent } from '../morning-round-speech-settings/morning-round-speech-settings';
 import { DeployClassSettingsComponent } from '../deploy-class-settings/deploy-class-settings';
+import { ServerCheckoutNoticeComponent, ServerCheckoutStore } from '../../../server-checkout';
 import { TeamSettingsCardComponent } from '../team-settings-card/team-settings-card';
-import { ServerCheckoutStore } from '../../../server-checkout';
 const STORAGE_DEFAULT_CLI = 'defaultCliType';
 const STORAGE_DEFAULT_MODEL_PREFIX = 'defaultModel:';
 const STORAGE_DEFAULT_THINKING_PREFIX = 'defaultThinkingLevel:';
@@ -67,10 +67,10 @@ interface CapSummaryRow {
 interface ProjectSummaryLite {
   id: string;
   displayName: string;
+  shortCode?: string;
   workspaceId: string;
   wikiSourceBranch?: string | null;
   repositoryUrl?: string | null;
-  repositoryPath?: string | null;
 }
 interface WorkspaceListItemLite {
   id: string;
@@ -102,6 +102,7 @@ interface WorkspaceListItemLite {
     ProjectUrlsPanelComponent,
     ProjectBuildProfileNoticeComponent,
     ProjectBuildProfileContradictionNoticeComponent,
+    ServerCheckoutNoticeComponent,
     RetentionRulesTableComponent,
     ProjectExecutionDefinitionComponent,
     BatchSettingsComponent,
@@ -143,19 +144,34 @@ export class ProjectSettingsPanelComponent implements OnInit, OnChanges {
     topic.key === 'settings' ? [] : [{ ...topic, value: this.topicValues()[topic.key] }]));
   readonly topicTitle = computed(() => PROJECT_SETTINGS_TOPICS.find(topic => topic.key === this.section())?.label ?? 'Overview');
   readonly repositoryUrl = signal<string | null>(null);
-  readonly repositoryPath = signal<string | null>(null);
+  readonly shortCode = signal('');
+  /** The values a project needs first; each row opens the field that changes it (AGT-5514). */
+  readonly basics = computed<{ key: ProjectSettingKey; label: string; value: string }[]>(() => [
+    { key: 'project-name', label: 'Name', value: this.projectName() },
+    { key: 'short-code', label: 'Short code', value: this.shortCode() || 'Not set' },
+    { key: 'project-workspace', label: 'Workspace', value: this.workspaceName() || 'No workspace' },
+    { key: 'repository-url', label: 'Repository', value: this.repositoryUrl() || 'No repository' },
+    { key: 'integration-branch', label: 'Integration branch', value: this.integrationBranch() || 'Default branch of the repository' },
+    { key: 'execution-runner', label: 'Runner', value: !this.executionLocation() || this.executionLocation() === 'local'
+      ? 'Local host' : this.executionLocation() },
+  ]);
+  readonly checkoutFolderMissing = computed(() => this.buildProfileGate()?.verifyDefinition?.state === 'checkout-missing');
   readonly setupItems = computed(() => {
     if (!this.projectId()) return [];
     const items: { key: ProjectSettingKey; label: string }[] = [];
     if (!this.repositoryUrl()) items.push({ key: 'repository-url', label: 'Repository URL' });
-    if (this.buildProfileGate()?.verifyDefinition?.state === 'checkout-missing')
-      items.push({ key: this.repositoryUrl() ? 'server-checkout' : 'repository-path', label: 'Repository checkout' });
+    // Without a URL the URL is the step; the checkout follows from it.
+    else if (this.checkoutFolderMissing()) items.push({ key: 'server-checkout', label: 'Server checkout' });
     if (this.localCodingAdmitted() === false && (!this.executionLocation() || this.executionLocation() === 'local'))
       items.push({ key: 'execution-runner', label: 'Coding execution host' });
     if (this.buildProfileGate()?.verifyDefinition?.state === 'missing')
       items.push({ key: 'verify-definition', label: 'Verify commands' });
     return items;
   });
+  readonly nextStep = computed(() => this.setupItems()[0]?.label ?? null);
+  /** The checkout step carries its own action and progress instead of a link. */
+  readonly checkoutOffered = computed(() => this.serverCheckout.viewFor(
+    this.serverCheckout.projectFor({ id: this.projectId(), name: this.projectName() })) !== null);
   readonly settingTopic = projectSettingTopic;
   topicHref(section: string, settingKey?: string): string {
     return `#/projects/${studioProjectSlug(this.projectName())}/${section}${settingKey ? '?field=' + settingKey : ''}`;
@@ -312,7 +328,7 @@ export class ProjectSettingsPanelComponent implements OnInit, OnChanges {
           const project = (owner.projects ?? []).find((p) => p.displayName === name || p.id === name);
           this.projectId.set(project?.id ?? null);
           this.repositoryUrl.set(project?.repositoryUrl ?? null);
-          this.repositoryPath.set(project?.repositoryPath ?? null);
+          this.shortCode.set(project?.shortCode ?? '');
           this.wikiSourceBranch.set(project?.wikiSourceBranch ?? '');
           this.loadWikiBranches();
           this.workspaceId.set(owner.id);
@@ -356,7 +372,7 @@ export class ProjectSettingsPanelComponent implements OnInit, OnChanges {
       next: project => {
         this.wikiSourceBranch.set(project.wikiSourceBranch ?? '');
         this.wikiSourceSaving.set(false);
-        this.notifications.success('Wiki source saved.');
+        this.notifySaved('Wiki source saved.');
       },
       error: err => {
         this.wikiSourceSaving.set(false);
@@ -383,13 +399,18 @@ export class ProjectSettingsPanelComponent implements OnInit, OnChanges {
     this.saveProjectQuotaWait(enabled, Math.max(1, Math.min(240, Math.round(Number(value) || 30))));
   }
 
+  private notifySaved(message: string): void {
+    const next = this.nextStep();
+    this.notifications.success(next ? `${message} Next step: ${next}.` : message);
+  }
+
   private saveProjectQuotaWait(enabled: boolean | null, thresholdMinutes: number | null): void {
     this.quotaWaitSaving.set(true);
     this.quotaApi.setProjectQuotaWaitPolicy(this.projectName(), enabled, thresholdMinutes).subscribe({
       next: policy => {
         this.projectQuotaWait.set(policy);
         this.quotaWaitSaving.set(false);
-        this.notifications.success('Quota reset wait saved.');
+        this.notifySaved('Quota reset wait saved.');
       },
       error: () => {
         this.quotaWaitSaving.set(false);

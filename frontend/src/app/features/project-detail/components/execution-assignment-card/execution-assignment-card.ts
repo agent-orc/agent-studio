@@ -6,11 +6,13 @@ import { SegmentedControlComponent } from '@studio/ui/components/segmented-contr
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
   OnInit,
   computed,
   inject,
   input,
   signal,
+  output,
 } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { catchError, firstValueFrom, of, switchMap, throwError } from 'rxjs';
@@ -74,6 +76,10 @@ export function probeCheckTone(state: ProbeState): StatusTone {
 })
 export class ExecutionAssignmentCardComponent implements OnInit {
   readonly projectName = input.required<string>();
+  /** The first setup step the settings page still misses. */
+  readonly nextStep = input<string | null>(null);
+  readonly saved = output<void>();
+  private readonly destroyRef = inject(DestroyRef);
   readonly hostTone = hostStatusIndicatorTone;
   readonly probeTone = probeCheckTone;
 
@@ -275,6 +281,7 @@ export class ExecutionAssignmentCardComponent implements OnInit {
           this.selectedHostId.set(response.executionLocation || response.executionRunner || 'local');
           this.saving.set(false);
           this.saveConfirmation.set('Execution location saved.');
+          this.emitSaved();
           this.log('assignment-saved', { hostId: this.selectedHostId() });
         },
         error: () => {
@@ -307,6 +314,7 @@ export class ExecutionAssignmentCardComponent implements OnInit {
         this.selectedHostId.set(placement.pinnedRunnerId ?? UNPINNED);
         this.saving.set(false);
         this.saveConfirmation.set('Execution location saved.');
+        this.emitSaved();
       },
       error: () => {
         this.selectedHostId.set(current.pinnedRunnerId ?? UNPINNED);
@@ -314,6 +322,11 @@ export class ExecutionAssignmentCardComponent implements OnInit {
         this.loadPlacement();
       },
     });
+  }
+
+  /** The write can end after the person left the topic. */
+  private emitSaved(): void {
+    if (!this.destroyRef.destroyed) this.saved.emit();
   }
 
   placementUnavailable(): boolean {

@@ -1,4 +1,4 @@
-import { expect, test, type Page, type Route } from '@playwright/test';
+import { expect, test, type Locator, type Page, type Route } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { dismissDevErrorDialog, setTheme, type Theme } from '../helpers/theme';
@@ -21,6 +21,7 @@ interface ProjectFixture {
   storageLocation: string;
   repositoryPath: string | null;
   rootPath: string | null;
+  repositorySubfolder?: string | null;
   repositoryUrl: string | null;
   urls: {
     id: string;
@@ -57,6 +58,7 @@ const existingProject = (): ProjectFixture => ({
   storageLocation: 'C:/AgentStudio/store/projects/PROJ-023/tasks',
   repositoryPath: 'C:/Projects/existing-project',
   rootPath: 'C:/Projects/existing-project/frontend',
+  repositorySubfolder: 'frontend',
   repositoryUrl: 'https://github.com/example/existing-project',
   urls: [{
     id: 'repo',
@@ -68,6 +70,16 @@ const existingProject = (): ProjectFixture => ({
   archived: false,
   createdAt: '2026-07-01T00:00:00Z',
 });
+
+/** The registry read, with and without the archived projects. */
+const PROJECTS = /\/api\/v1\/projects(\?.*)?$/;
+
+const REACHABLE = { connected: true, problem: null, repositories: [
+  { name: 'example/billing-service', cloneUrl: 'https://github.com/example/billing-service.git', private: true, defaultBranch: 'main' },
+  { name: 'example/existing-project', cloneUrl: 'https://github.com/example/existing-project.git', private: true, defaultBranch: 'develop' },
+  { name: 'example/quality-studio', cloneUrl: 'https://github.com/example/quality-studio.git', private: true, defaultBranch: 'main' },
+  { name: 'example/public-website', cloneUrl: 'https://github.com/example/public-website.git', private: false, defaultBranch: 'main' },
+] };
 
 function registryWith(project: ProjectFixture): RegistryFixture[] {
   return [{
@@ -90,7 +102,19 @@ async function fulfillJson(route: Route, body: unknown, status = 200): Promise<v
 }
 
 async function mockBootApis(page: Page, currentProject: () => ProjectFixture): Promise<void> {
-  await page.route('**/api/v1/studio/auth/status', (route) => fulfillJson(route, {
+  await page.route('**/hubs/v1/studio/negotiate**', (route) => fulfillJson(route, {
+    negotiateVersion: 1,
+    connectionId: 'project-onboarding',
+    connectionToken: 'project-onboarding',
+    availableTransports: [{ transport: 'WebSockets', transferFormats: ['Text', 'Binary'] }],
+  }));
+  await page.routeWebSocket('**/hubs/v1/studio**', (socket) => {
+    socket.onMessage((message) => {
+      if (typeof message === 'string' && message.includes('"protocol"')) socket.send('{}\u001e');
+    });
+  });
+  await page.route('**/healthz', (route) => fulfillJson(route, { status: 'healthy' }));
+  await page.route(/\/api\/(v1\/studio\/)?auth\/status$/, (route) => fulfillJson(route, {
     profile: 'local',
     bootstrapRequired: false,
     authenticated: true,
@@ -106,7 +130,7 @@ async function mockBootApis(page: Page, currentProject: () => ProjectFixture): P
     if (route.request().method() !== 'GET') return route.continue();
     return fulfillJson(route, registryWith(currentProject()));
   });
-  await page.route('**/api/v1/projects', (route) => {
+  await page.route(PROJECTS, (route) => {
     if (route.request().method() !== 'GET') return route.continue();
     return fulfillJson(route, [currentProject()]);
   });
@@ -120,6 +144,7 @@ async function mockBootApis(page: Page, currentProject: () => ProjectFixture): P
   await page.route('**/api/projects/execution-capability', (route) => fulfillJson(route, {
     localCodingAdmitted: true,
   }));
+  await page.route('**/api/v1/management/github-app/repositories', (route) => fulfillJson(route, REACHABLE));
   await page.route('**/api/projects/*/snapshot', (route) => fulfillJson(route, {
     settings: {
       autoCommit: false,
@@ -287,6 +312,23 @@ function runnerClient(id: string) {
   };
 }
 
+/** Captures at both review widths and in both themes, and proves that nothing scrolls sideways. */
+async function captureAll(page: Page, target: Locator, name: string, wholePage = false): Promise<void> {
+  for (const [width, height] of [[1400, 900], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    for (const theme of ['light', 'dark'] satisfies Theme[]) {
+      await setTheme(page, theme);
+      const overflow = await target.evaluate((element) => [document.documentElement, element, ...element.querySelectorAll<HTMLElement>('*')]
+        .filter(item => item.scrollWidth > item.clientWidth + 1 && ['auto', 'scroll', 'visible'].includes(getComputedStyle(item).overflowX)
+          && getComputedStyle(item).display !== 'inline' && item.clientWidth > 0)
+        .map(item => `${item.tagName}.${item.className}`));
+      expect(overflow, `${name} at ${width}`).toEqual([]);
+      await (wholePage ? page : target).screenshot({ path: join(results, `${name}-${width}-${theme}--mocked.png`), animations: 'disabled' });
+    }
+  }
+  await page.setViewportSize({ width: 1400, height: 900 });
+}
+
 test.describe('project onboarding and editable project basics', () => {
   let project: ProjectFixture;
 
@@ -313,7 +355,6 @@ test.describe('project onboarding and editable project basics', () => {
     const usage = { modelTokens: 0, modelCostUsd: 0, computeCoreHours: 0, hostingSlots: 0 };
     const reviewMetric = { median: null, p90: null, samples: 0, last7d: [], last30d: [] };
     const optionalReads: [string, unknown][] = [
-      ['**/healthz', { status: 'healthy' }],
       ['**/api/projects/*/deploy/lanes', { projectId: 'PROJ-023', releaseDepth: 0, columns: [] }],
       ['**/api/integrations/quality-studio/status**', { state: 'not-connected', configured: false, owner: true, repositoryId: null }],
       ['**/api/projects/*/quality-studio', { connected: false, repositoryId: null, state: 'not-registered', reason: null }],
@@ -363,7 +404,7 @@ test.describe('project onboarding and editable project basics', () => {
     await page.route('**/api/v1/workspaces**', route => fulfillJson(route, [{
       ...registryWith(first)[0], projects: allProjects(),
     }]));
-    await page.route('**/api/v1/projects', route => {
+    await page.route(PROJECTS, route => {
       if (route.request().method() === 'GET') return fulfillJson(route, allProjects());
       const body = route.request().postDataJSON();
       created = { ...first, ...body, id: 'PROJ-024', storageLocation: '/store/projects/PROJ-024/tasks',
@@ -401,9 +442,12 @@ test.describe('project onboarding and editable project basics', () => {
     const dialog = await openOnboarding(page);
     await dialog.getByTestId('onboard-project-display-name').fill('Second Project');
     await dialog.getByTestId('onboard-project-short-code').fill('SP');
-    await dialog.getByTestId('onboard-project-repository-path').fill('/work/second-project');
-    await dialog.getByTestId('onboard-project-runner').selectOption('agent-runner-01');
+    await dialog.getByTestId('onboard-project-repository-choice-folder').click();
+    await dialog.getByTestId('onboard-project-repository-folder').fill('/work/second-project');
+    await dialog.getByTestId('onboard-project-more').click();
+    await dialog.getByTestId('onboard-project-runner').selectOption('local');
     await dialog.getByTestId('onboard-project-submit').click();
+    await dialog.getByTestId('onboard-project-open-settings').click();
     await expect(dialog).not.toBeVisible();
     const setup = page.getByTestId('project-settings-panel');
     await expect(setup).toBeVisible();
@@ -471,7 +515,7 @@ test.describe('project onboarding and editable project basics', () => {
         runnerClient(`agent-runner-0${index + 1}`));
 
       await page.route('**/api/v1/workspaces**', (route) => {
-        if (route.request().method() !== 'GET') return route.continue();
+        if (route.request().method() !== 'GET') return route.fallback();
         if (countOpeningRequests) workspaceRequests++;
         return fulfillJson(route, registryWith(project));
       });
@@ -503,6 +547,7 @@ test.describe('project onboarding and editable project basics', () => {
       await dialog.getByTestId('onboard-project-display-name').fill('Unfinished project');
       await dialog.getByTestId('onboard-project-short-code').fill('UP');
       releaseClients();
+      await dialog.getByTestId('onboard-project-more').click();
       const runner = dialog.getByTestId('onboard-project-runner');
       if (registeredRunnerCount === 2) {
         await expect(runner.locator('option[value="agent-runner-02"]')).toBeAttached();
@@ -513,15 +558,6 @@ test.describe('project onboarding and editable project basics', () => {
       await expect(dialog.getByTestId('onboard-project-short-code')).toHaveValue('UP');
       expect(workspaceRequests).toBe(1);
       expect(clientRequests).toBe(1);
-
-      if (registeredRunnerCount === 2) {
-        for (const theme of ['light', 'dark'] satisfies Theme[]) {
-          await setTheme(page, theme);
-          await dialog.screenshot({ path: join(results, `project-dialog-open-${theme}--mocked.png`) });
-        }
-        await page.setViewportSize({ width: 390, height: 844 });
-        await dialog.screenshot({ path: join(results, 'project-dialog-open-390px--mocked.png') });
-      }
     });
   }
 
@@ -537,58 +573,118 @@ test.describe('project onboarding and editable project basics', () => {
     await expect(page.getByTestId('project-source-local-folder')).toHaveCount(0);
   });
 
-  test('large onboarding dialog groups the project basics without a source picker', async ({ page }) => {
+  test('a project needs four inputs, and the rest waits behind one closed line', async ({ page }) => {
+    test.setTimeout(120_000);
+    await page.setViewportSize({ width: 1400, height: 900 });
     const dialog = await openOnboarding(page);
+    await expect(dialog.locator('input:visible, select:visible')).toHaveCount(4);
+    await expect(dialog.getByTestId('onboard-project-workspace')).toHaveValue('ws-default');
+    await captureAll(page, dialog, 'dialog-start', true);
 
-    const box = await dialog.boundingBox();
-    expect(box).not.toBeNull();
-    expect(box!.width).toBeGreaterThanOrEqual(800);
-    expect(box!.height).toBeGreaterThanOrEqual(650);
+    // Typed key by key: a name holds spaces.
+    await dialog.getByTestId('onboard-project-display-name').pressSequentially('Quality Studio');
+    await expect(dialog.getByTestId('onboard-project-display-name')).toHaveValue('Quality Studio');
+    await expect(dialog.getByTestId('onboard-project-short-code')).toHaveValue('QS');
+    const repository = dialog.getByTestId('onboard-project-repository-url');
+    await repository.click();
+    const options = dialog.getByTestId('onboard-project-repository-option');
+    await expect(options).toHaveCount(4);
+    await expect(options.filter({ hasText: 'example/existing-project' })).toContainText('In project Existing Project');
+    await captureAll(page, dialog, 'dialog-repositories', true);
+    await repository.fill('quality');
+    await expect(options).toHaveCount(1);
+    await repository.press('ArrowDown');
+    await repository.press('Enter');
+    await expect(repository).toHaveValue('https://github.com/example/quality-studio.git');
+    await expect(dialog.getByTestId('onboard-project-repository-list')).toHaveCount(0);
+    await expect(dialog.getByTestId('onboard-project-more-summary')).toHaveText('main, runner agent-runner-01, Claude Code');
+    await captureAll(page, dialog, 'dialog-filled', true);
+    await dialog.getByTestId('onboard-project-more').click();
+    await captureAll(page, dialog, 'dialog-more-options', true);
+  });
 
-    await expect(dialog.getByTestId('onboard-project-form')).toBeVisible();
-    for (const heading of ['Identity', 'Code location', 'Default coding agent', 'Execution location']) {
-      await expect(dialog.getByRole('heading', { name: heading, exact: true })).toBeVisible();
-    }
-    for (const field of [
-      'workspace',
-      'display-name',
-      'short-code',
-      'color',
-      'repository-path',
-      'root-path',
-      'repository-url',
-      'agent',
-      'runner',
-    ]) {
-      await expect(dialog.getByTestId(`onboard-project-${field}`)).toBeAttached();
-    }
-
-    await expect(dialog.getByTestId('onboard-project-source')).toHaveCount(0);
-    await expect(dialog.getByText('Project source', { exact: true })).toHaveCount(0);
-    await expect(dialog.getByTestId('onboard-project-preview')).toContainText(
-      'Task storage stays in the Agent Studio store, never in the product repository.',
-    );
-
-    const controlsFitWidth = await dialog.evaluate((element) => {
-      const dialogBox = element.getBoundingClientRect();
-      return [...element.querySelectorAll('input, select')].every((control) => {
-        const controlBox = control.getBoundingClientRect();
-        return controlBox.left >= dialogBox.left && controlBox.right <= dialogBox.right;
-      });
+  test('progress shows the copy running, failed with one action, and done with the first card next', async ({ page }) => {
+    test.setTimeout(120_000);
+    let state: Record<string, unknown> = { state: 'running', step: 'clone', error: null, repositoryPath: null };
+    let starts = 0;
+    let created: ProjectFixture | null = null;
+    const url = 'https://github.com/example/quality-studio.git';
+    await page.route('**/api/v1/workspaces**', route => fulfillJson(route, [{
+      ...registryWith(project)[0], projects: created ? [project, created] : [project],
+    }]));
+    await page.route(PROJECTS, route => {
+      if (route.request().method() === 'GET') return fulfillJson(route, created ? [project, created] : [project]);
+      created = { ...existingProject(), id: 'PROJ-024', displayName: 'Quality Studio', shortCode: 'QS', repositoryPath: null, rootPath: null,
+        repositorySubfolder: null, repositoryUrl: url, urls: [], storageLocation: '/store/projects/PROJ-024/tasks' };
+      return fulfillJson(route, created, 201);
     });
-    expect(controlsFitWidth).toBe(true);
+    await page.route('**/api/projects/PROJ-024/server-checkout', route => {
+      if (route.request().method() === 'POST') {
+        starts++;
+        state = { state: 'running', step: 'clone', error: null, repositoryPath: null };
+      }
+      return fulfillJson(route, { projectId: 'PROJ-024', repositoryUrl: url, branch: 'main', ...state });
+    });
+    const dialog = await openOnboarding(page);
+    await dialog.getByTestId('onboard-project-display-name').fill('Quality Studio');
+    await dialog.getByTestId('onboard-project-repository-url').fill(url);
+    await dialog.getByTestId('onboard-project-submit').click();
+    const copy = dialog.getByTestId('onboard-project-step-repository');
+    await expect(dialog.getByTestId('onboard-project-step-project')).toHaveAttribute('data-state', 'done');
+    await expect(copy).toHaveAttribute('data-state', 'running');
+    await expect(dialog.getByTestId('onboard-project-step-runner')).toHaveAttribute('data-state', 'done');
+    await captureAll(page, dialog, 'progress-running', true);
 
-    for (const theme of ['dark', 'light'] satisfies Theme[]) {
-      await setTheme(page, theme);
-      await dialog.screenshot({
-        path: join(results, `onboarding-large-grouped-basics-${theme}--mocked.png`),
-      });
-    }
+    state = { state: 'failed', step: null, repositoryPath: null, error: 'The GitHub App has no access to example/quality-studio. Give it access on GitHub, then try again.' };
+    await expect(copy).toHaveAttribute('data-state', 'failed');
+    await expect(copy).toContainText('The GitHub App has no access');
+    await expect(dialog.locator('.btn--primary')).toHaveText(['Try again']);
+    await captureAll(page, dialog, 'progress-failed', true);
+    await copy.getByRole('button').click();
+    await expect.poll(() => starts).toBe(2);
+
+    state = { state: 'ready', step: null, error: null, repositoryPath: '/store/repository-checkouts/PROJ-024' };
+    await expect(copy).toHaveAttribute('data-state', 'done');
+    await expect(dialog.locator('.btn--primary')).toHaveText(['Create the first card']);
+    await captureAll(page, dialog, 'progress-done', true);
+    await dialog.getByTestId('onboard-project-first-card').click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByTestId('create-title')).toBeVisible();
+    await expect(page.getByTestId('create-project-select').locator('option:checked')).toHaveText('Quality Studio');
+  });
+
+  test('the settings show the missing step and all basics without scrolling', async ({ page }) => {
+    test.setTimeout(120_000);
+    project = { ...project, repositoryPath: null, rootPath: null, repositorySubfolder: null };
+    await page.route('**/api/projects/*/build-profile', route => fulfillJson(route, {
+      profile: null, gateApplicable: false, verifyPlan: { source: 'none', commands: [] },
+      verifyDefinition: { state: 'checkout-missing', path: '.agent-studio/project.yml', message: null,
+        exampleStack: null, exampleDefinition: null, examplePrepareScript: null },
+    }));
+    await page.route('**/api/projects/PROJ-023/server-checkout', route => fulfillJson(route, { projectId: 'PROJ-023', state: 'missing',
+      step: null, repositoryUrl: project.repositoryUrl, repositoryPath: null, branch: null, error: null }));
+    await page.setViewportSize({ width: 1400, height: 900 });
+    await page.goto('/#/projects/existing-project/settings');
+    await dismissDevErrorDialog(page);
+    const panel = page.getByTestId('project-settings-panel');
+    const step = panel.getByTestId('server-checkout-notice');
+    await expect(step.getByTestId('server-checkout-create')).toBeInViewport({ ratio: 1 });
+    const rows = panel.getByTestId('project-settings-basics').getByRole('link');
+    await expect(rows).toHaveCount(6);
+    for (const row of await rows.all()) await expect(row).toBeInViewport({ ratio: 1 });
+    expect((await step.boundingBox())!.y).toBeLessThan((await rows.first().boundingBox())!.y);
+    await captureAll(page, panel, 'settings-overview', true);
+
+    await rows.filter({ hasText: 'Repository' }).first().click();
+    await expect(panel.getByTestId('project-basics-repository-url')).toBeFocused();
+    await expect(panel.getByTestId('server-checkout-notice')).toHaveCount(1);
+    await expect(panel.getByTestId('project-basics-checkout-state')).toContainText('No server checkout');
+    await captureAll(page, panel, 'settings-repository-missing', true);
   });
 
   test('fresh checkout requires a coding runner before the first card', async ({ page }) => {
     let projectCreated = false;
-    await page.route('**/api/v1/projects', route => {
+    await page.route(PROJECTS, route => {
       if (route.request().method() === 'POST') projectCreated = true;
       return fulfillJson(route, [project]);
     });
@@ -599,40 +695,32 @@ test.describe('project onboarding and editable project basics', () => {
     await page.route('**/api/clients', route => fulfillJson(route, []));
     await page.route('**/api/v1/management/remote-hosts', route => fulfillJson(route, []));
     const dialog = await openOnboarding(page);
-    const runner = dialog.getByTestId('onboard-project-runner');
-    await expect(runner).not.toHaveValue('local');
     await dialog.getByTestId('onboard-project-display-name').fill('Fresh Checkout');
-    await dialog.getByTestId('onboard-project-repository-path').fill('C:/Projects/fresh-checkout');
-    await dialog.getByTestId('onboard-project-root-path').fill('C:/Projects/fresh-checkout');
+    await dialog.getByTestId('onboard-project-repository-url').fill('https://github.com/example/quality-studio.git');
+    await expect(dialog.getByTestId('onboard-project-runner')).toHaveCount(0);
+    await dialog.getByTestId('onboard-project-submit').click();
+    const runner = dialog.getByTestId('onboard-project-runner');
+    await expect(runner).toBeFocused();
     await expect(runner.locator('option[value="local"]')).toHaveJSProperty('disabled', true);
     await expect(runner.locator('option[value="local"]')).toHaveText('Local host (Local coding is disabled)');
-    await expect(dialog.getByTestId('onboard-project-runner-required')).toContainText(
-      'Start a runner host next to the source checkout');
-    await expect(dialog.getByTestId('onboard-project-submit')).toBeDisabled();
+    await expect(dialog.getByTestId('onboard-project-runner-required')).toContainText('Start a runner host');
     expect(projectCreated).toBe(false);
-
-    const execution = dialog.locator('section[aria-labelledby="onboard-project-execution-title"]');
-    for (const theme of ['light', 'dark'] satisfies Theme[]) {
-      await setTheme(page, theme);
-      await execution.screenshot({ path: join(results, `onboarding-runner-required-${theme}--mocked.png`) });
-    }
-    await page.setViewportSize({ width: 390, height: 844 });
-    await execution.screenshot({ path: join(results, 'onboarding-runner-required-390px--mocked.png') });
+    await captureAll(page, dialog, 'dialog-runner-required', true);
   });
 
   test('new repository mode submits owner, visibility and template without local paths', async ({ page }) => {
     test.setTimeout(120_000);
     let submitted: Record<string, unknown> | null = null;
-    await page.route('**/api/v1/projects', async (route) => {
-      if (route.request().method() !== 'POST') return route.continue();
+    await page.route(PROJECTS, async (route) => {
+      if (route.request().method() !== 'POST') return route.fallback();
       submitted = route.request().postDataJSON() as Record<string, unknown>;
       await fulfillJson(route, { ...existingProject(), id: 'PROJ-024', displayName: 'Fresh Site' }, 201);
     });
     await (await defaultWorkspaceAddProject(page)).dispatchEvent('click');
     const dialog = page.getByTestId('onboard-project-dialog');
     await expect(dialog).toBeVisible({ timeout: 30_000 });
-    await dialog.getByTestId('onboard-project-repository-mode').selectOption('create');
-    await expect(dialog.getByTestId('onboard-project-repository-path')).toHaveCount(0);
+    await dialog.getByTestId('onboard-project-repository-choice-create').click();
+    await expect(dialog.getByTestId('onboard-project-repository-folder')).toHaveCount(0);
     await dialog.getByTestId('onboard-project-display-name').fill('Fresh Site');
     await dialog.getByTestId('onboard-project-repository-owner').fill('my-org');
     await dialog.getByTestId('onboard-project-repository-name').fill('fresh-site');
@@ -643,14 +731,7 @@ test.describe('project onboarding and editable project basics', () => {
     ]);
     await templates.selectOption('web-app');
     await expect(dialog.getByTestId('onboard-project-submit')).toBeEnabled();
-    for (const theme of ['dark', 'light'] satisfies Theme[]) {
-      await setTheme(page, theme);
-      await dialog.screenshot({ path: join(results, `onboarding-new-repository-${theme}--mocked.png`) });
-      await page.setViewportSize({ width: 390, height: 844 });
-      await templates.scrollIntoViewIfNeeded();
-      await dialog.screenshot({ path: join(results, `onboarding-new-repository-${theme}-390px--mocked.png`) });
-      await page.setViewportSize({ width: 1440, height: 900 });
-    }
+    await captureAll(page, dialog, 'dialog-new-repository', true);
     await dialog.getByTestId('onboard-project-submit').click();
     await expect.poll(() => submitted).not.toBeNull();
     expect(submitted).toMatchObject({
@@ -662,47 +743,38 @@ test.describe('project onboarding and editable project basics', () => {
     expect(submitted).not.toHaveProperty('repositoryUrl');
   });
 
-  test('invalid short code, local paths, and repository URL show field errors', async ({ page }) => {
+  test('wrong entries name their field, and Create project leads to the first of them', async ({ page }) => {
     const dialog = await openOnboarding(page);
-    await dialog.getByTestId('onboard-project-display-name').fill('Quality Studio');
-
-    const shortCode = dialog.getByTestId('onboard-project-short-code');
-    const repositoryPath = dialog.getByTestId('onboard-project-repository-path');
-    const rootPath = dialog.getByTestId('onboard-project-root-path');
-    const repositoryUrl = dialog.getByTestId('onboard-project-repository-url');
-
-    await shortCode.fill('1');
-    await shortCode.blur();
-    await repositoryPath.fill('../quality-studio');
-    await repositoryPath.blur();
-    await rootPath.fill('frontend');
-    await rootPath.blur();
-    await repositoryUrl.fill('ssh://git@example.com/quality-studio.git');
-    await repositoryUrl.blur();
-
-    for (const field of [shortCode, repositoryPath, rootPath, repositoryUrl]) {
-      await expect(field).toHaveAttribute('aria-invalid', 'true');
-    }
-    await expect(dialog.getByRole('alert').filter({ hasText: 'Use 2-6 characters' })).toBeVisible();
-    await expect(dialog.getByRole('alert').filter({ hasText: 'absolute local Windows or POSIX path' })).toHaveCount(2);
-    await expect(dialog.getByRole('alert').filter({ hasText: 'absolute http or https URL' })).toBeVisible();
-    await expect(dialog.getByTestId('onboard-project-submit')).toBeDisabled();
-
-    await shortCode.fill('QS');
-    await repositoryPath.fill('C:/Projects/quality-studio');
-    await rootPath.fill('C:/Projects/quality-studio/frontend');
-    await repositoryUrl.fill('https://github.com/example/quality-studio');
-
-    for (const field of [shortCode, repositoryPath, rootPath, repositoryUrl]) {
-      await expect(field).not.toHaveAttribute('aria-invalid', 'true');
-    }
-    await expect(dialog.getByTestId('onboard-project-submit')).toBeEnabled();
+    const field = (id: string) => dialog.getByTestId(`onboard-project-${id}`);
+    await field('display-name').fill('Quality Studio');
+    await field('short-code').fill('1');
+    await field('repository-url').fill('ssh://git@example.com/quality-studio.git');
+    await field('repository-url').blur();
+    await field('more').click();
+    await field('subfolder').fill('../frontend');
+    await field('subfolder').blur();
+    await field('integration-branch').fill('bad..name');
+    for (const id of ['short-code', 'repository-url', 'subfolder', 'integration-branch'])
+      await expect(field(id)).toHaveAttribute('aria-invalid', 'true');
+    await field('submit').click();
+    await expect(field('short-code')).toBeFocused();
+    await field('short-code').fill('QS');
+    await field('submit').click();
+    await expect(field('repository-url')).toBeFocused();
+    await field('repository-url').fill('https://github.com/example/quality-studio');
+    await field('more').click();
+    await field('submit').click();
+    await expect(field('integration-branch')).toBeFocused();
+    await field('integration-branch').fill('develop');
+    await field('subfolder').fill('frontend');
+    for (const id of ['short-code', 'repository-url', 'subfolder', 'integration-branch'])
+      await expect(field(id)).not.toHaveAttribute('aria-invalid', 'true');
   });
 
   test('POST sends project basics and runner but never chooses task-store placement', async ({ page }) => {
     let submitted: Record<string, unknown> | null = null;
-    await page.route('**/api/v1/projects', async (route) => {
-      if (route.request().method() !== 'POST') return route.continue();
+    await page.route(PROJECTS, async (route) => {
+      if (route.request().method() !== 'POST') return route.fallback();
       submitted = route.request().postDataJSON() as Record<string, unknown>;
       await fulfillJson(route, {
         ...existingProject(),
@@ -714,8 +786,8 @@ test.describe('project onboarding and editable project basics', () => {
         cliDefault: submitted.cliDefault,
         modelDefault: submitted.modelDefault,
         storageLocation: 'C:/AgentStudio/store/projects/PROJ-024/tasks',
-        repositoryPath: submitted.repositoryPath,
-        rootPath: submitted.rootPath,
+        repositoryPath: '/store/repository-checkouts/PROJ-024',
+        rootPath: '/store/repository-checkouts/PROJ-024/frontend',
         repositoryUrl: submitted.repositoryUrl,
         urls: [{
           id: 'repo', label: 'Repository', url: String(submitted.repositoryUrl), sortOrder: 0, startRule: null,
@@ -726,18 +798,12 @@ test.describe('project onboarding and editable project basics', () => {
     const dialog = await openOnboarding(page);
     await dialog.getByTestId('onboard-project-display-name').fill('Quality Studio');
     await dialog.getByTestId('onboard-project-short-code').fill('QS');
-    await dialog.getByTestId('onboard-project-repository-path').fill('C:/Projects/quality-studio');
-    await dialog.getByTestId('onboard-project-root-path').fill('C:/Projects/quality-studio/frontend');
-    await dialog.getByTestId('onboard-project-repository-url').fill('https://github.com/example/quality-studio');
-    await dialog.getByTestId('onboard-project-runner').selectOption('agent-runner-01');
-
-    await expect(dialog.getByTestId('onboard-project-preview')).toContainText(
-      'Task storage stays in the Agent Studio store, never in the product repository.',
-    );
-    await dialog.screenshot({ path: join(results, 'onboarding-api-payload--mocked.png') });
+    await dialog.getByTestId('onboard-project-repository-url').fill('https://git.example.test/quality-studio');
+    await dialog.getByTestId('onboard-project-more').click();
+    await dialog.getByTestId('onboard-project-subfolder').fill('frontend');
     await dialog.getByTestId('onboard-project-submit').click();
 
-    await expect(dialog).not.toBeVisible();
+    await expect(dialog.getByTestId('onboard-project-first-card')).toBeVisible();
     expect(submitted).toMatchObject({
       workspaceId: 'ws-default',
       displayName: 'Quality Studio',
@@ -745,11 +811,12 @@ test.describe('project onboarding and editable project basics', () => {
       color: '#569cd6',
       cliDefault: 'claude',
       modelDefault: null,
-      repositoryPath: 'C:/Projects/quality-studio',
-      rootPath: 'C:/Projects/quality-studio/frontend',
-      repositoryUrl: 'https://github.com/example/quality-studio',
+      repositorySubfolder: 'frontend',
+      repositoryUrl: 'https://git.example.test/quality-studio',
       executionRunner: 'agent-runner-01',
     });
+    expect(submitted).not.toHaveProperty('repositoryPath');
+    expect(submitted).not.toHaveProperty('rootPath');
     expect(submitted).not.toHaveProperty('sourceType');
     expect(submitted).not.toHaveProperty('storageLocation');
     expect(submitted).not.toHaveProperty('taskPath');
@@ -762,7 +829,7 @@ test.describe('project onboarding and editable project basics', () => {
       let finishSave!: () => void;
       const pendingSave = new Promise<void>(resolve => { finishSave = resolve; });
       await page.route('**/api/projects/PROJ-023', async (route) => {
-        if (route.request().method() !== 'PUT') return route.continue();
+        if (route.request().method() !== 'PUT') return route.fallback();
         submitted = route.request().postDataJSON() as Record<string, unknown>;
         await pendingSave;
         project = {
@@ -771,8 +838,8 @@ test.describe('project onboarding and editable project basics', () => {
           displayName: String(submitted.displayName),
           shortCode: String(submitted.shortCode),
           color: String(submitted.color),
-          repositoryPath: String(submitted.repositoryPath),
-          rootPath: String(submitted.rootPath),
+          rootPath: `${project.repositoryPath}/${submitted.repositorySubfolder}`,
+          repositorySubfolder: String(submitted.repositorySubfolder),
           repositoryUrl: String(submitted.repositoryUrl),
           urls: [{
             id: 'repo', label: 'Repository', url: String(submitted.repositoryUrl), sortOrder: 0, startRule: null,
@@ -786,14 +853,16 @@ test.describe('project onboarding and editable project basics', () => {
 
       const card = page.getByTestId('project-basics-card');
       await expect(card).toBeVisible();
-      await expect(card.getByTestId('project-basics-repository-path')).toHaveValue('C:/Projects/existing-project');
-      await expect(card.getByTestId('project-basics-root-path')).toHaveValue('C:/Projects/existing-project/frontend');
+      const path = card.getByTestId('project-basics-checkout-path');
+      await expect(path).toHaveText('C:/Projects/existing-project');
+      await expect(card.getByTestId('project-basics-checkout-copy')).toBeVisible();
+      await expect(card.getByTestId('project-basics-more-options-summary')).toHaveText('Subfolder frontend');
       await expect(card.getByTestId('project-basics-repository-url')).toHaveValue(
         'https://github.com/example/existing-project',
       );
 
-      await card.getByTestId('project-basics-repository-path').fill('D:/Work/quality-studio-next');
-      await card.getByTestId('project-basics-root-path').fill('D:/Work/quality-studio-next/apps/web');
+      await card.getByTestId('project-basics-more-options').click();
+      await card.getByTestId('project-basics-subfolder').fill('apps/web');
       await card.getByTestId('project-basics-repository-url').fill('https://github.com/example/quality-studio-next');
 
       const save = card.getByTestId('project-basics-save');
@@ -812,17 +881,15 @@ test.describe('project onboarding and editable project basics', () => {
         displayName: 'Existing Project',
         shortCode: project.shortCode,
         color: '#569cd6',
-        repositoryPath: 'D:/Work/quality-studio-next',
-        clearRepositoryPath: false,
-        rootPath: 'D:/Work/quality-studio-next/apps/web',
-        clearRootPath: false,
+        repositorySubfolder: 'apps/web',
         repositoryUrl: 'https://github.com/example/quality-studio-next',
         clearRepositoryUrl: false,
         cliDefault: 'claude',
       });
-      expect(submitted).not.toHaveProperty('storageLocation');
+      for (const key of ['storageLocation', 'repositoryPath', 'clearRepositoryPath', 'rootPath', 'clearRootPath'])
+        expect(submitted).not.toHaveProperty(key);
 
-      await expect(card.getByTestId('project-basics-repository-path')).toHaveValue('D:/Work/quality-studio-next');
+      await expect(path).toHaveText('C:/Projects/existing-project');
       await expect(page.getByTestId('notification-message').filter({ hasText: 'Project basics saved.' })).toBeHidden({ timeout: 10000 });
       await page.setViewportSize({ width: 1440, height: 1100 });
       await card.scrollIntoViewIfNeeded();
@@ -873,17 +940,6 @@ test.describe('project onboarding and editable project basics', () => {
     test.setTimeout(90_000);
     let syncRequests = 0;
     let synced = false;
-    await page.route('**/hubs/v1/studio/negotiate**', (route) => fulfillJson(route, {
-      negotiateVersion: 1,
-      connectionId: 'project-checkout-sync',
-      connectionToken: 'project-checkout-sync',
-      availableTransports: [{ transport: 'WebSockets', transferFormats: ['Text', 'Binary'] }],
-    }));
-    await page.routeWebSocket('**/hubs/v1/studio**', (socket) => {
-      socket.onMessage((message) => {
-        if (typeof message === 'string' && message.includes('"protocol"')) socket.send('{}\u001e');
-      });
-    });
     await page.route('**/api/projects/*/checkout/status', (route) => fulfillJson(route, {
       status: synced ? 'up-to-date' : 'behind', branch: 'develop', behind: synced ? 0 : 7,
       dirtyFiles: [], lockFile: null, reason: synced ? null : 'Checkout has not been synced.',
@@ -915,17 +971,6 @@ test.describe('project onboarding and editable project basics', () => {
   test('Project Settings switches a clean default-branch checkout to develop', async ({ page }) => {
     test.setTimeout(90_000);
     let switchRequests = 0;
-    await page.route('**/hubs/v1/studio/negotiate**', (route) => fulfillJson(route, {
-      negotiateVersion: 1,
-      connectionId: 'project-checkout-switch',
-      connectionToken: 'project-checkout-switch',
-      availableTransports: [{ transport: 'WebSockets', transferFormats: ['Text', 'Binary'] }],
-    }));
-    await page.routeWebSocket('**/hubs/v1/studio**', (socket) => {
-      socket.onMessage((message) => {
-        if (typeof message === 'string' && message.includes('"protocol"')) socket.send('{}\u001e');
-      });
-    });
     await page.route('**/api/projects/*/checkout/status', route => fulfillJson(route, {
       status: 'not-checked-out', branch: 'develop', behind: 0,
       dirtyFiles: [], lockFile: null, reason: 'No checkout holds this branch.',

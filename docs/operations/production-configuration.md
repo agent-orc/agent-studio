@@ -408,6 +408,7 @@ Task Server bootstrap reads `LISTEN_URL`, `STORE_PATH`, `BACKUP_PATH`, and `AUTH
 | <code>QualityStudio:CheckoutPathTemplate</code> | <code>"${RUNNER_WORKDIR}/{projectId}/repo"</code> | Default | Default | Default | [QualityStudioRegistrationService.cs](../../backend/Features/QualityStudio/QualityStudioRegistrationService.cs) |
 | <code>QualityStudio:ClientId</code> | <code>"agent-studio"</code> / <code>unset</code> | Default | Default | Default | [QualityAnalysisStepRunner.cs](../../backend/Features/Pipeline/QualityAnalysis/QualityAnalysisStepRunner.cs), [QualityStudioRegistrationService.cs](../../backend/Features/QualityStudio/QualityStudioRegistrationService.cs) |
 | <code>QualityStudio:RunnerWorkdir</code> | <code>Environment.GetEnvironmentVariable("RUNNER_WORKDIR")</code> | Default | Default | Default | [QualityStudioRegistrationService.cs](../../backend/Features/QualityStudio/QualityStudioRegistrationService.cs) |
+| <code>QUICK_WARM</code> | <code>unset</code> | Default | Default | Default | [QuickWarmCopy.cs](../../backend/Features/Gates/QuickCheck/QuickWarmCopy.cs) |
 | <code>Quota:ClaudePlan</code> | <code>unset</code> | Default | Default | Default | [ClaudeQuotaProbe.cs](../../backend/Features/Cli/Quota/ClaudeQuotaProbe.cs) |
 | <code>Quota:DemoAnchorUtc</code> | <code>unset</code> | Default | Default | Default | [DemoQuotaSnapshots.cs](../../backend/Features/Cli/Quota/DemoQuotaSnapshots.cs) |
 | <code>Quota:Mode</code> | <code>unset</code> | Default | Default | Default | [DemoQuotaSnapshots.cs](../../backend/Features/Cli/Quota/DemoQuotaSnapshots.cs) |
@@ -626,6 +627,7 @@ Task Server bootstrap reads `LISTEN_URL`, `STORE_PATH`, `BACKUP_PATH`, and `AUTH
 | <code>TaskSpawnerStep:DefaultThinkingLevel</code> | <code>unset</code> | Default | Default | Default | [PipelineStepModelDefaults.cs](../../backend/Features/Pipeline/PipelineStepModelDefaults.cs) |
 | <code>TaskWatcher:ArchiveReconcileSeconds</code> | <code>unset</code> | Default | Default | Default | [TaskWatcherService.cs](../../backend/Features/Tasks/TaskWatcherService.cs) |
 | <code>TaskWatcher:DebounceMs</code> | <code>unset</code> | Default | Default | Default | [TaskWatcherService.cs](../../backend/Features/Tasks/TaskWatcherService.cs) |
+| <code>TeamPresentation:Write</code> | <code>false</code> | <code>false</code> | Default | Default | [TeamDefinitionEditor.cs](../../backend/Features/TeamMembers/TeamDefinitionEditor.cs) |
 | <code>Telemetry:Enabled</code> | <code>unset (enabled)</code> | Default | Default | Default | [ProjectsRegistration.cs](../../backend/Features/Projects/ProjectsRegistration.cs), [TelemetryRegistration.cs](../../backend/Features/Telemetry/TelemetryRegistration.cs), [EndpointMapping.cs](../../backend/Host/EndpointMapping.cs) |
 | <code>Telemetry:LogMaxBytesPerEnvironment</code> | <code>256L * 1024 * 1024</code> | Default | Default | Default | [TelemetryOptions.cs](../../backend/Features/Telemetry/TelemetryOptions.cs) |
 | <code>Telemetry:LogRetentionDays</code> | <code>7</code> | Default | Default | Default | [TelemetryOptions.cs](../../backend/Features/Telemetry/TelemetryOptions.cs) |

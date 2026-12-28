@@ -20,6 +20,10 @@ public sealed record ChatRecipient(string InstanceId, string Handle, string Name
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ChatModelRoute? ChatModel { get; init; }
 
+    /// <summary>The picture the team file sets for the member (AGT-5549); without one the chat shows the monogram.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PortraitUrl { get; init; }
+
     internal static ChatRecipient FromMember(TeamMemberActivationV1 member) =>
         new(member.InstanceId ?? member.TeamMemberId, member.Handle!,
             member.Name ?? member.DisplayName ?? member.Descriptor.Title, member.Descriptor.Title);
@@ -88,11 +92,21 @@ internal sealed record ChatRecipientSelection(
 }
 
 public sealed partial class ChatRecipientResolver(ProjectRegistry projects, TeamMemberActivationStore team,
-    TaskScannerService cards, WorkbenchCatalogueService dossiers, GoalService goals, ITeamMemberChatModels chatModels)
+    TaskScannerService cards, WorkbenchCatalogueService dossiers, GoalService goals, ITeamMemberChatModels chatModels,
+    ITeamMemberPresentations presentations)
 {
     /// <summary>The chat model the project or workspace team file sets for the member, if any (AGT-5166).</summary>
     internal ChatModelChoice? MemberChatModel(ChatRecipientContext context, string instanceId)
         => chatModels.Find(context.Project.WorkspaceId, context.Project.Id, instanceId);
+
+    /// <summary>The note about the member's wording in the chat, from the same team file lookup (AGT-5549).</summary>
+    internal string? StyleNote(ChatRecipientContext context, string instanceId) =>
+        presentations.For(context.Project.WorkspaceId, context.Project.Id).StyleNote(instanceId, TeamMemberPlaceOfAnswer.Chat);
+
+    /// <summary>The member pictures for one chat response of a project.</summary>
+    internal ChatMemberPortraits Portraits(string projectName, string watchPath) =>
+        new((projects.FindByStorageLocation(watchPath) ?? projects.FindByIdOrDisplayName(projectName)) is { } project
+            ? () => presentations.For(project.WorkspaceId, project.Id) : null);
 
     internal ChatRecipientContext? ReadContext(string projectName, string watchPath, OrchestratorContextKey? key)
     {

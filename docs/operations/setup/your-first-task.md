@@ -77,11 +77,12 @@ Choose **Create project** in the checklist, or **Add project** on a workspace
 row in **Workspace settings > Workspaces**. If the one-box has no workspace,
 choose **Create workspace**, give it a name, then open **Create project** again.
 
-Select the workspace, enter the display name and short code, and enter the
-existing repository's credential-free clone URL and integration branch.
-Choose the coding runner under **Execution location** and select **Create
-project**. Studio registers the origin and pins coding work to the selected
-runner. The confirmation includes the stable project ID. You can find it
+Enter the name, check the suggested short code and the workspace, and enter the
+existing repository's credential-free clone URL. The closed line of **More
+options** names the integration branch and the runner the project gets; open it
+to change them. Select **Create project**. Studio registers the origin and pins
+coding work to the runner. The dialog then shows each setup step with its state,
+and the first step names the stable project ID. You can find it
 again under **Environment > Installation** by hovering over the project name.
 
 On an authenticated installation, a host with no project policy cannot claim
@@ -91,10 +92,10 @@ coding role on the chosen host, and expand **Capacity and leases**. Under
 project ID in **Project IDs**, and select **Apply**. Keep existing IDs when
 adding to a policy. The saved allowlist names the projects the host can claim.
 
-The monolith dialog also offers repository provisioning, checkout paths,
-project colour, and a default coding agent.
+The monolith dialog also offers a new repository, and under **More options** a
+subfolder, project colour, and a default coding agent.
 
-![Create a project dialog with Identity, Code location, Default coding agent, and Execution location, where distributed-runner is selected as the execution runner](./images/your-first-task/create-project-dialog.png)
+![Create a project dialog with name, short code, workspace and repository, and More options opened below them](./images/your-first-task/create-project-dialog.png)
 
 The project appears on the board immediately. For the API form, see
 [onboard-a-project.md](./onboard-a-project.md).

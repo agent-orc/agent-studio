@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { LiveFigure } from './round-figures';
-import { cardKeys, dayBefore, entryOf, filled, madeBy, oldFigures, pageText, reasonText, roundTime, roundTitle, runStateOf, sourceLinks } from './round-page';
+import { cardKeys, dayBefore, entryOf, filled, madeBy, objectionsTo, oldFigures, pageText, reasonText, roundTime, roundTitle, runStateOf, sourceLinks } from './round-page';
 import type { RoundProject } from './round-project';
 import type { RoundEntry, RoundRun, RoundStoredText } from './round-record';
 
@@ -37,6 +37,21 @@ describe('the words of a stored text', () => {
     const questions = [{ question: 'q', answer: 'a', mark: 'derived' as const, sources: [{ kind: 'card', ref: 'ONE-2' }, { kind: 'card', ref: 'ONE-1' }, { kind: 'goal', ref: 'G' }] }];
     expect(cardKeys(pageText(text({ questions })))).toEqual(['ONE-1', 'ONE-2']);
     expect(cardKeys(null)).toEqual([]);
+  });
+});
+
+describe('objections', () => {
+  const objection = { toInstanceId: 'I2', text: '{f:bugs.open} bugs are missing.', sources: [{ kind: 'card', ref: 'ONE-9' }], facts: [{ id: 'bugs.open', value: '5' }] };
+  const answer = { date: '2026-12-28', members: [
+    entry({ text: text({ objection }) }), entry({ instanceId: 'I2', roleId: 'chief-of-staff', text: text({ objection: null }) }),
+    entry({ instanceId: 'I3', roleId: 'review-lead', state: 'failed', text: null }),
+  ] };
+
+  it('stand with the member they are about and keep their own values', () => {
+    expect(objectionsTo(answer, 'I2')).toEqual([{ roleId: 'quality-lead', instanceId: 'I1', text: '5 bugs are missing.', sources: objection.sources }]);
+    expect(objectionsTo(answer, 'I1')).toEqual([]);
+    expect(objectionsTo(null, 'I2')).toEqual([]);
+    expect(cardKeys(pageText(text()), objectionsTo(answer, 'I2'))).toEqual(['ONE-1', 'ONE-9']);
   });
 });
 

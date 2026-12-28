@@ -22,6 +22,7 @@
           · <span data-testid="morning-round-report-date">{{ latest.age ? 'last report ' + inSentence(latest.date) + ', ' + latest.age : 'reported ' + inSentence(latest.date) }}</span>
         }
       </p>
+      <p class="headline__line" data-testid="morning-round-line">{{ line() }}</p>
       @if (text(); as shown) {
         <p class="headline__text" data-testid="morning-round-headline">{{ shown.headline }}</p>
       } @else if (absent()) {
@@ -84,6 +85,7 @@
     <div class="column">
       @if (text(); as shown) {
         <app-round-report-text [text]="shown" [old]="oldFigures()" [figureReadAt]="figure()?.readAt ?? null" [context]="sources()" [now]="now()" />
+        @if (objections().length) { <app-round-objections [objections]="objections()" [stops]="stops()" [context]="sources()" /> }
         @if (spoken()) {
           <section #listenCard class="listen" tabindex="-1" aria-labelledby="round-listen-title" data-testid="morning-round-listen-card">
             <h2 id="round-listen-title">Listen to {{ member()!.name }}</h2>

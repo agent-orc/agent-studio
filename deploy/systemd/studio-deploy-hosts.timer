@@ -1,0 +1,10 @@
+[Unit]
+Description=Look every five minutes for runner hosts that must follow the live Agent Studio version
+
+[Timer]
+OnBootSec=5min
+OnUnitInactiveSec=5min
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

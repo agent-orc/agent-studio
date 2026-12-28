@@ -9,19 +9,20 @@ import { StudioTabStateService } from '../../../../core/navigation/studio-tab-st
 import { studioProjectSlug } from '../../../../core/navigation/studio-project-slug.util';
 import { WorkspaceScopeService } from '../../../../services/workspace-scope.service';
 import { ImprovementsService } from '../../services/improvements.service';
-import { changeText, dayLabel, figure, outcomeBadge, reasonLabel, redText, resultText, targetText, waitText } from './improvements-format';
+import { ImprovementWayComponent } from '../improvement-way/improvement-way.component';
+import { changeText, dayLabel, figure, outcomeBadge, reasonLabel, redText, waitText } from './improvements-format';
 
 const FIRST_ROWS = 8;
 const CLOSED_CHECKS = 10;
 
 /**
  * Improvements of one project (AGT-5423): where the time goes, which cards
- * change it, what helped, and why the tests of a card missed a fault (AGT-5584).
+ * change it, what helped, each card in six steps (AGT-5598), and why the tests of a card missed a fault (AGT-5584).
  * Read-only; each request is sent once per project and fails and retries on its own.
  */
 @Component({
   selector: 'app-improvements-page',
-  imports: [DisclosureMarkerComponent, FilterSelectComponent, IconComponent, StatusIndicatorComponent, WorkspaceViewComponent],
+  imports: [DisclosureMarkerComponent, FilterSelectComponent, IconComponent, ImprovementWayComponent, StatusIndicatorComponent, WorkspaceViewComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './improvements-page.component.html',
   styleUrl: './improvements-page.component.scss',
@@ -73,10 +74,10 @@ export class ImprovementsPageComponent {
 
   private readonly allCards = computed(() => this.cards.hasValue() ? this.cards.value().cards : []);
   protected readonly inWork = computed(() => this.allCards().filter(card => card.state !== 'closed')
-    .map(card => ({ card, figures: targetText(card), wait: waitText(card) })));
+    .map(card => ({ card, wait: waitText(card) })));
   /** The route lists closed checks newest first. */
   protected readonly closed = computed(() => this.allCards().filter(card => card.state === 'closed').slice(0, CLOSED_CHECKS)
-    .map(card => ({ card, figures: resultText(card), badge: outcomeBadge(card.outcome) })));
+    .map(card => ({ card, badge: outcomeBadge(card.outcome) })));
 
   protected readonly missedList = computed(() => this.missed.hasValue() ? this.missed.value() : null);
   protected readonly reasons = computed(() => (this.missedList()?.reasons ?? []).map(({ reason, count, faults }) => ({

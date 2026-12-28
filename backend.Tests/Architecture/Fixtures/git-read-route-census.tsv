@@ -179,6 +179,7 @@
 /api/integrations/quality-studio/open	free	-	-	-
 /api/integrations/quality-studio/status	free	-	-	-
 /api/operations/deploy-records	free	-	-	-
+/api/operations/studio-version	free	-	-	-
 /api/operator/access	free	-	-	-
 /api/operator/approvals/{id}	free	-	-	-
 /api/operator/attention	free	-	-	-
@@ -628,6 +629,7 @@
 /api/v1/management/diagnostics	free	-	-	-
 /api/v1/management/environment	free	-	-	-
 /api/v1/management/github-app/	free	-	-	-
+/api/v1/management/github-app/repositories	free	-	-	-
 /api/v1/management/host-releases	free	-	-	-
 /api/v1/management/host-releases/off-stable-grades	free	-	-	-
 /api/v1/management/links	free	-	-	-
@@ -731,6 +733,7 @@
 /api/workspaces/{workspaceId}/skills/{skillNamespace}/{skillName}/export	free	-	-	-
 /api/workspaces/{workspaceId}/skills/{skillNamespace}/{skillName}/outcomes	free	-	-	-
 /api/workspaces/{workspaceId}/skills/{skillNamespace}/{skillName}/revision-proposal	free	-	-	-
+/api/workspaces/{workspaceId}/portraits/{sha256}	free	-	-	-
 /git/{workspace}/{project}.git/info/refs	free	-	-	-
 /healthz	free	-	-	-
 /healthz/container	free	-	-	-

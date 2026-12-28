@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
 import { expectNoHorizontalOverflow } from '../helpers/mobile-phone';
+import { mockPortraits } from '../helpers/member-portraits';
 import { setTheme } from '../helpers/theme';
 
 /**
@@ -26,7 +27,14 @@ type State = 'working' | 'ending' | 'ended';
 
 const people = ['Riley', 'Jordan', 'Casey', 'Quinn', 'Mara', 'Sam', 'Noa', 'Iris'];
 const id = (name: string) => `prs_${name.toLowerCase()}`;
-const person = (name: string) => ({ name });
+const person = (name: string) => ({ name, member: id(name) });
+const ROLE = { id: 'reliability-engineer', title: 'Reliability engineer', aspect: 'operations', charter: '', revision: '1', cadence: { report: 'P7D' },
+  attributes: {}, budget: { tokensPerWeek: 500_000 }, triggers: [], kpis: [], scope: { areas: [] } };
+const instance = (name: string, portraitUrl: string) => ({
+  teamMemberId: 'reliability-engineer', instanceId: id(name), roleId: 'reliability-engineer', name, displayName: name, handle: `@${name.toLowerCase()}`,
+  state: 'active', place: { kind: 'workspace', id: 'ws-default' }, activationRevision: 1, descriptorRevision: '1', attributes: {}, settings: {},
+  allowance: { tokensPerWeek: 500_000 }, history: [], descriptor: ROLE, presentation: { portraitUrl },
+});
 const target = (kind: string, title: string, key: string, document?: string) =>
   ({ kind, title, project: PROJECT.project, key, ...(document ? { id: document } : {}) });
 const goals = [
@@ -56,7 +64,8 @@ const next = [
   { member: id('Quinn'), at: at(48.5), running: false, kind: 'asked' },
 ];
 
-interface Backend { state: State; canRenew: boolean; empty: boolean; fail: boolean; hold: boolean; verified: boolean; renewals: number; reads: string[] }
+interface Backend { state: State; canRenew: boolean; empty: boolean; fail: boolean; hold: boolean; verified: boolean; renewals: number; reads: string[];
+  portraits: Readonly<Record<string, string>> }
 
 function work(backend: Backend) {
   const stands = backend.state === 'ended';
@@ -73,7 +82,7 @@ function work(backend: Backend) {
 }
 
 async function open(page: Page, values: Partial<Backend> = {}): Promise<Backend> {
-  const backend: Backend = { state: 'working', canRenew: true, empty: false, fail: false, hold: false, verified: false, renewals: 0, reads: [], ...values };
+  const backend: Backend = { state: 'working', canRenew: true, empty: false, fail: false, hold: false, verified: false, renewals: 0, reads: [], portraits: {}, ...values };
   const json = (route: Route, body: unknown, status = 200) => route.fulfill({ status, json: body });
   await page.clock.setFixedTime(NOW);
   await page.route(url => url.pathname.startsWith('/api/'), route => json(route, []));
@@ -107,7 +116,9 @@ async function open(page: Page, values: Partial<Backend> = {}): Promise<Backend>
       backend.state = 'working';
       return json(route, { grants: people.map(name => ({ principalId: id(name), expiresAt: at(168) })), skipped: [] });
     }
-    if (path === '') return json(route, { workspaceId: 'ws-default', teamMembers: [], instances: [], modelCategories: [] });
+    if (path === '') return json(route, { workspaceId: 'ws-default', modelCategories: [],
+      teamMembers: Object.keys(backend.portraits).length ? [{ ...ROLE, source: 'catalogue', descriptor: ROLE, activation: null }] : [],
+      instances: Object.entries(backend.portraits).map(([name, portraitUrl]) => instance(name, portraitUrl)) });
     return json(route, path === '/budget' ? { poolTokens: 4_000_000, usedTokens: 1_040_000, teamMembers: {} } : []);
   });
   await page.route(url => url.pathname.endsWith('/auth/step-up'), route => { backend.verified = true; return route.fulfill({ status: 204 }); });
@@ -175,6 +186,23 @@ for (const size of SIZES) {
       await expectNoHorizontalOverflow(page, 'working team');
       await capture(page, 'working', size.width);
       expect(errors).toEqual([]);
+    });
+
+    test('a member shows the picture of the team file, and the first letter without one', async ({ page }) => {
+      const backend = await open(page);
+      const portraits = await mockPortraits(page, 'ws-default');
+      await expect(page.getByTestId('work-goal').first().locator('.avatar')).toHaveText('J', { timeout: 60_000 });
+      await expect(page.getByTestId('member-picture')).toHaveCount(0);
+      Object.assign(backend, { portraits: { Jordan: portraits.first, Quinn: portraits.second, Mara: portraits.missing } });
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await expect(page.getByTestId('work-goal').first().getByTestId('member-picture')).toHaveAttribute('src', portraits.first, { timeout: 60_000 });
+      await expect(page.getByTestId('work-goal').nth(1).getByTestId('member-picture')).toHaveAttribute('src', portraits.second);
+      await expect(page.getByTestId('work-activity-row').first().getByTestId('member-picture')).toHaveAttribute('src', portraits.second);
+      await expect(page.getByTestId('work-activity-row').nth(1).locator('.avatar'), 'a picture that does not load').toHaveText('M');
+      await expect(page.getByTestId('work-next-row').nth(1).getByTestId('member-picture')).toHaveAttribute('src', portraits.first);
+      await expect(page.getByTestId('work-next-row').first().locator('.avatar')).toHaveText('R');
+      await expectNoHorizontalOverflow(page, 'team with pictures');
+      await capture(page, 'look', size.width);
     });
 
     test('the filters show proposals and problems, and a failed session says why and when it tries again', async ({ page }) => {

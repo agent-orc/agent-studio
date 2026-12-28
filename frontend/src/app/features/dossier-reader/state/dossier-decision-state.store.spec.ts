@@ -68,6 +68,30 @@ describe('DossierDecisionStateStore', () => {
     ]);
   });
 
+  it('counts the recommendation as chosen once the person picks it, on either side', () => {
+    store.mark('Demo App', DOCUMENT, 'ER-D2', ['A']);
+    expect(store.states('Demo App', DOCUMENT).map(item => item.status)).toEqual(['open', 'marked']);
+    const answer = (id: string) => [{ decisionId: 'window', kind: 'single', selectedOptionIds: [id], comment: null }];
+    store.fromReport('Demo App', DOCUMENT, answer('window-7'));
+    store.fromReport('Demo App', DOCUMENT, answer('window-30'));
+    expect(store.states('Demo App', DOCUMENT).map(item => item.status)).toEqual(['marked', 'marked']);
+  });
+
+  it('keeps a comment of the rail when the document has no comment field for the question', () => {
+    store.note('Demo App', DOCUMENT, 'window', 'Ask legal.');
+    store.fromReport('Demo App', DOCUMENT, [{ decisionId: 'window', kind: 'single', selectedOptionIds: ['window-7'], comment: null }]);
+    expect(store.states('Demo App', DOCUMENT)[0]).toMatchObject({ choice: ['window-7'], note: 'Ask legal.' });
+  });
+
+  it('adds a paragraph to the recorded comment without the own draft choice', () => {
+    const recorded = { ...DOCUMENT, workbench: { ...DOCUMENT.workbench,
+      recordedResponses: [{ decisionId: 'window', kind: 'single', selectedOptionIds: ['window-30'], comment: 'A month.' }] } } as WorkbenchDocument;
+    store.mark('Demo App', recorded, 'window', ['window-7']);
+    store.addComment('Demo App', recorded, 'window', ' Until June. ', 'Ada').subscribe();
+    expect(recordChoices).toHaveBeenCalledWith('Demo App', 'export-retention', expect.objectContaining({ outcome: 'record-only', actor: 'Ada',
+      responses: [{ decisionId: 'window', kind: 'single', selectedOptionIds: ['window-30'], comment: 'A month.\n\nUntil June.' }] }));
+  });
+
   it('confirms the given questions through the workbench routes with the whole answer set', () => {
     store.mark('Demo App', DOCUMENT, 'window', ['window-7']);
     store.confirm('Demo App', DOCUMENT, ['window'], 'Owner').subscribe();

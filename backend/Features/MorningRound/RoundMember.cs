@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace AgentStudio.MorningRound;
 
 public static class RoundMemberStates
@@ -13,10 +15,29 @@ public static class RoundMemberStates
 public sealed record RoundMember(string RoleId, string? InstanceId, string State, DateTime ChangedAtUtc,
     string? Reason = null, RoundTextV1? Text = null);
 
+public static class RoundObjectionStates
+{
+    /// <summary>At least one text of the round has an objection.</summary>
+    public const string Raised = "raised";
+    /// <summary>The members were asked and nobody objects.</summary>
+    public const string None = "none";
+    /// <summary>Nobody was asked; the reason says why.</summary>
+    public const string Skipped = "skipped";
+    /// <summary>Nobody objected, but not every member could answer; the reason is the one of the last failed session.</summary>
+    public const string Failed = "failed";
+}
+
+/// <summary>What asking for objections led to (AGT-5547).</summary>
+public sealed record RoundObjections(string State, string? Reason = null);
+
 /// <summary>The stored round of one project and local day.</summary>
 public sealed record RoundDay(int SchemaVersion, string WorkspaceId, string ProjectId, DateOnly Date, IReadOnlyList<RoundMember> Members)
 {
     public const int CurrentSchemaVersion = 1;
+
+    /// <summary>Null while nobody was asked, and in a round from before AGT-5547.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public RoundObjections? Objections { get; init; }
 }
 
 /// <summary>The pure rules of a round's member entries.</summary>
@@ -46,4 +67,26 @@ internal static class RoundMemberPolicy
         return [.. members.Except(replaced).Append(next)
             .OrderBy(member => member.RoleId, StringComparer.Ordinal).ThenBy(member => member.InstanceId, StringComparer.Ordinal)];
     }
+
+    /// <summary>
+    /// The day after a member wrote a text. The text of another session ends the objections to the one it replaces.
+    /// The member's own objection belongs to the text of a colleague and stays until the member is asked again.
+    /// </summary>
+    internal static RoundDay WithText(RoundDay day, RoundMember next)
+    {
+        var before = day.Members.FirstOrDefault(member => member.InstanceId == next.InstanceId)?.Text;
+        if (before is null) return day with { Members = Apply(day.Members, next)! };
+        var written = next with { Text = next.Text! with { Objection = next.Text.Objection ?? before.Objection } };
+        var members = Apply(day.Members, written)!;
+        if (before.OccurrenceKey == next.Text.OccurrenceKey) return day with { Members = members };
+        members = members.Select(member => member.Text?.Objection?.ToInstanceId == next.InstanceId
+            ? member with { Text = member.Text! with { Objection = null } } : member).ToArray();
+        return day with
+        {
+            Members = members,
+            Objections = day.Objections is { State: RoundObjectionStates.Raised } && !HasObjection(members) ? null : day.Objections,
+        };
+    }
+
+    internal static bool HasObjection(IReadOnlyList<RoundMember> members) => members.Any(member => member.Text?.Objection is not null);
 }

@@ -314,6 +314,15 @@ public static class RoutePermissionCatalog
         foreach (var path in new[] { records, records + "/import" })
             rules.Add(new Rule("POST", Split(path), new RequiredPermissionMetadata(
                 IamPermissions.WorkspaceSettingsWrite, OperatorTokenReport: true)));
+        // AGT-5537: the handlers require the installation Owner. The deploy service may only ask and turn the hold on.
+        const string studioVersion = AgentStudio.Deploy.StudioVersionStartEndpoints.Path;
+        Add("GET", IamPermissions.WorkspaceRead, studioVersion);
+        foreach (var (method, path) in new[] { ("POST", studioVersion + "/question"), ("PUT", studioVersion + "/hold") })
+            rules.Add(new Rule(method, Split(path), new RequiredPermissionMetadata(
+                IamPermissions.WorkspaceOperate, OperatorTokenReport: true)));
+        Add("PUT", IamPermissions.WorkspaceAdminister, studioVersion + "/refused/{}");
+        Add("DELETE", IamPermissions.WorkspaceAdminister, studioVersion + "/refused/{}");
+        Add("POST", IamPermissions.WorkspaceAdminister, studioVersion + "/start");
         // Instance deploy records (AGT-3879): the report routes check their own
         // deploy reporter token; issuing or revoking one is an Owner action.
         Add("POST", IamPermissions.Anonymous, "/api/instance/deploy/runs", "/api/instance/deploy/runs/{}/finish");
@@ -583,8 +592,8 @@ public static class RoutePermissionCatalog
             "exclusive",
             // AGT-5565: the quick mark; the handler also requires the deploy right for the target.
             "quick",
-            // AGT-5422: the loss a card should reduce and its target.
-            "improvement");
+            // AGT-5422: the loss a card should reduce and its target. AGT-5598: the lesson of its check.
+            "improvement", "improvement/lesson");
         Under("POST", IamPermissions.ProjectRunsOperate, "/api/tasks/{}",
             "review-observations", "review-observations/{}/later-evidence", "review-observations/{}/finding-outcomes");
         Under("W", IamPermissions.ProjectCardsWrite, "/api/projects/{}", "auto-tag/backfill", "auto-tag/backfill-jobs", "tag-maintenance/**");

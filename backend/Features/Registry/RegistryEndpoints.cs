@@ -307,6 +307,7 @@ public static class RegistryEndpoints
                 // follow a successful persistence step and a failed refresh.
                 var refreshRequested = body.DisplayName != null || body.RepositoryPath != null
                     || body.ClearRepositoryPath == true || body.RootPath != null || body.ClearRootPath == true
+                    || body.RepositorySubfolder != null || body.ClearRepositorySubfolder == true
                     || body.Archived != null;
                 var savedMode = updateExecutionRunner ? projectSettings.Get(result.DisplayName).RunnerMode : null;
                 var pendingJobs = refreshRequested || updateExecutionRunner
@@ -742,6 +743,10 @@ public sealed record RegistryCreateProjectRequest
     /// <see cref="ProjectRecord.RootPath"/>).
     /// </summary>
     public string? RootPath { get; init; }
+    /// <summary>Folder inside the repository where the CLI starts, instead of an absolute <see cref="RootPath"/>.</summary>
+    public string? RepositorySubfolder { get; init; }
+    /// <summary>Integration branch; empty follows the default branch of the repository.</summary>
+    public string? IntegrationBranch { get; init; }
 }
 
 /// <summary>AGT-2180 — POST /api/projects/{id}/urls/test payload (quick setup validation).</summary>
@@ -777,6 +782,9 @@ public sealed record UpdateProjectRequest
     /// <summary>Absolute CLI working directory; see <see cref="ProjectRecord.RootPath"/>.</summary>
     public string? RootPath { get; init; }
     public bool? ClearRootPath { get; init; }
+    /// <summary>Folder inside the repository where the CLI starts; not together with <see cref="RootPath"/>.</summary>
+    public string? RepositorySubfolder { get; init; }
+    public bool? ClearRepositorySubfolder { get; init; }
     /// <summary>Browser/clone URL maintained as the well-known <c>repo</c> project URL.</summary>
     public string? RepositoryUrl { get; init; }
     public bool? ClearRepositoryUrl { get; init; }
@@ -830,6 +838,8 @@ public sealed record ProjectSummary
     public string StorageLocation { get; init; } = "";
     public string? RepositoryPath { get; init; }
     public string? RootPath { get; init; }
+    /// <summary><see cref="RootPath"/> relative to <see cref="RepositoryPath"/>; null for the repository itself.</summary>
+    public string? RepositorySubfolder { get; init; }
     /// <summary>Local cards retaining their starting configuration after this update.</summary>
     public IReadOnlyList<string> ConfigurationAppliesAfterJobIds { get; init; } = [];
     /// <summary>Well-known repository URL projected from <see cref="Urls"/>.</summary>
@@ -855,6 +865,7 @@ public sealed record ProjectSummary
         StorageLocation = p.StorageLocation,
         RepositoryPath = p.RepositoryPath,
         RootPath = p.RootPath,
+        RepositorySubfolder = Registry.RepositorySubfolder.Of(p),
         RepositoryUrl = RemoteProjectRepositoryResolver.ResolveRepositoryUrl(p),
         Urls = [.. p.Urls.OrderBy(u => u.SortOrder)],
         OwnershipMappings = p.OwnershipMappings,

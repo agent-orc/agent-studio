@@ -54,6 +54,22 @@ describe('TeamWorkComponent', () => {
     http.verify();
   });
 
+  it('shows the pictures of the team file, and the first letter of a member without one', () => {
+    const { fixture, request } = render();
+    const at = '2026-12-28T08:00:00Z';
+    const member = (id: string, name: string) => ({ id, name, role: 'Lead', department: 'team', state: 'working' });
+    fixture.componentRef.setInput('portraits', new Map([['q', '/q.svg']]));
+    const goal = (key: string, lead: object) => ({ project: 'P', projectName: 'P', key, title: key, kind: 'goal', state: 'running', lead });
+    request().flush({ ...answer(1), members: [member('q', 'Quinn'), member('m', 'Mara')],
+      goals: [goal('G1', { name: 'Quinn', member: 'q' }), goal('G2', { name: 'Mara', member: 'm' }), goal('G3', { name: 'Owner' })],
+      activity: ['q', 'm'].map(id => ({ at, member: id, text: id, result: 'accepted' })),
+      next: ['q', 'm'].map(id => ({ member: id, at, running: true, kind: 'asked' })) });
+    fixture.detectChanges();
+    const frames = [...(fixture.nativeElement as HTMLElement).querySelectorAll('.avatar')]
+      .map(frame => frame.querySelector('img')?.getAttribute('src') ?? frame.textContent!.trim());
+    expect(frames).toEqual(['/q.svg', 'M', 'O', '/q.svg', 'M', '/q.svg', 'M']);
+  });
+
   it('keeps the earlier answer when a refresh fails and says so', () => {
     const { fixture, find, request } = render();
     request().flush(answer(3));

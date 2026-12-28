@@ -65,6 +65,7 @@ export const SUB_APPS: readonly SubAppManifest[] = [
       'GET /api/v1/projects',
       'GET /api/workspaces/{workspaceId}/team-members/instances',
       'GET /api/workspaces/{workspaceId}/team-members/reports',
+      'GET /api/workspaces/{workspaceId}/portraits/{sha256}',
       'GET /api/operator/attention/brief',
       'GET /api/projects/{project}/deploy/deployments/page',
       'GET /api/projects/{project}/deploy/operations',
