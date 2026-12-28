@@ -19,7 +19,7 @@ function question(kind: DecideKind, detail: Partial<DecisionDetail> = {}, item: 
     item: { ...base, ...item }, kind, title: 'Which path?', text: '', options: [{ id: 'cold', label: 'Cold host' }],
     facts: [], checks: [], pictures: [], files: [], fileCount: 0,
     detail: { ...base, revision: 'r1', owner: { label: 'Card', href: '/api/tasks/ALPHA-1?project=PROJ-1' }, evidence: [],
-      delivery: { cardRevision: 'c1' }, recommendation: { state: 'unavailable' }, ...detail } as unknown as DecisionDetail,
+      delivery: { cardRevision: 'c1' }, recommendation: { state: 'unavailable' }, permittedActions: [], ...detail } as unknown as DecisionDetail,
   };
 }
 
@@ -67,6 +67,16 @@ describe('DecideQuestionService', () => {
     expect(keys[2]).not.toBe(keys[1]);
     expect(outcomes.map(outcome => outcome.kind)).toEqual(['failed', 'failed', 'sent']);
     expect(outcomes[1]).toMatchObject({ message: 'Another problem must be solved first.' });
+  });
+
+  it('sends the reason of the Owner group when the server only permits an acceptance with a reason', async () => {
+    const accept = question('delivery', { permittedActions: [{ id: 'accept-with-reason', owner: { label: '', href: '' }, requiresReason: true }] },
+      { group: 'accept', ownerReason: { sentence: 'There is no proof.', selectable: true } });
+    const sending = service.send(accept, { optionIds: ['accept'], instruction: '' });
+    const request = await next('/api/operator/attention/PROJ-1/cards/ALPHA-1/accept-with-reason');
+    expect(request.request.body).toMatchObject({ reason: 'Chosen in the phone view. There is no proof.' });
+    request.flush({ id: 'x', status: 'applied', intent: {}, evidence: [] });
+    expect(await sending).toEqual({ kind: 'sent' });
   });
 
   it('does not continue a stuck card whose question changed', async () => {

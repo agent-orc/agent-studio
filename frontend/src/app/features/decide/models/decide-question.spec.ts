@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { DecisionDetail } from '../../operator-attention';
 import type { OperatorApproval } from '../../access';
 import { askedText, heldText, readDecideAnswer, waitingText, type DecideItem } from './decide-item';
-import { OWN_INSTRUCTION, approvalQuestion, detailQuestion, memberQuestion, proofText, recordQuestion, type DecideMemberItem } from './decide-question';
+import { OWN_INSTRUCTION, approvalQuestion, deliveryAcceptance, detailQuestion, memberQuestion, proofText, recordQuestion, type DecideMemberItem } from './decide-question';
 
 const NOW = Date.parse('2026-12-27T12:00:00Z');
 const item: DecideItem = {
@@ -83,6 +83,20 @@ describe('Decide questions', () => {
     expect(held.checks[0].label).toBe('Review has open points');
     expect(held.pictures.map(picture => picture.name)).toEqual(['A']);
     expect(proofText(held)).toBe('2 files');
+  });
+
+  it('accepts a card of the Owner with a reason, and only opens one with an open question', () => {
+    const ownerReason = { sentence: 'The last review found a problem: a link is broken.', selectable: true };
+    const owner: DecideItem = { ...item, group: 'accept', ownerReason };
+    const withReason = detail({ options: [], ...delivery('review-concerns', 'fail'),
+      permittedActions: [{ id: 'accept-with-reason', owner: { label: '', href: '' }, requiresReason: true }] });
+    expect(deliveryAcceptance(owner, withReason)).toBe('accept-with-reason');
+    expect(detailQuestion(owner, withReason)).toMatchObject({ kind: 'delivery', blocked: undefined });
+    // Outside the group, and without the permission of the server, the acceptance stays closed.
+    expect(deliveryAcceptance({ ...item, group: 'accept' }, withReason)).toBeNull();
+    expect(detailQuestion(owner, detail({ options: [], ...delivery('review-concerns', 'fail'), permittedActions: [] })).options[0].disabled).toBe(true);
+    expect(detailQuestion({ ...owner, ownerReason: { ...ownerReason, selectable: false } }, withReason))
+      .toMatchObject({ kind: 'elsewhere', page: { name: 'Open card', href: '#/tasks/ALPHA-1' } });
   });
 
   it('offers the prepared choices of a stuck card and an own instruction', () => {

@@ -1105,16 +1105,21 @@ public sealed class WorkspaceArtifactCommitServiceTests : IDisposable
     public void TrackedSweep_CommitsOrdinaryDriftButLeavesRuntimeStateUnstaged()
     {
         const string round = ".metadata/morning-rounds/ws-default/PROJ-001/2026-12-28.json";
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(_root, round))!);
-        File.WriteAllText(Path.Combine(_root, round), "{}\n");
+        const string budget = ".metadata/speech/budget.json";
+        foreach (var runtime in new[] { round, budget })
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(_root, runtime))!);
+            File.WriteAllText(Path.Combine(_root, runtime), "{}\n");
+        }
         Directory.CreateDirectory(Path.Combine(_root, "logs", "bus"));
         File.WriteAllText(Path.Combine(_root, "logs", "bus", "events.jsonl"), "one\n");
         File.WriteAllText(Path.Combine(_root, "tracked.txt"), "one\n");
-        RunGit(_root, "add", "-f", round, "logs/bus/events.jsonl", "tracked.txt");
+        RunGit(_root, "add", "-f", round, budget, "logs/bus/events.jsonl", "tracked.txt");
         RunGit(_root, "commit", "-q", "-m", "tracked files");
         File.AppendAllText(Path.Combine(_root, "logs", "bus", "events.jsonl"), "two\n");
         File.AppendAllText(Path.Combine(_root, "tracked.txt"), "two\n");
         File.AppendAllText(Path.Combine(_root, round), "{}\n");
+        File.AppendAllText(Path.Combine(_root, budget), "{}\n");
 
         var result = _service.TryCommitTrackedSweep(_root);
 
@@ -1123,6 +1128,7 @@ public sealed class WorkspaceArtifactCommitServiceTests : IDisposable
         Assert.Contains("tracked.txt", committed);
         Assert.DoesNotContain("logs/bus", committed);
         Assert.DoesNotContain("morning-rounds", committed);
+        Assert.DoesNotContain("speech", committed);
         Assert.Contains("logs/bus/events.jsonl", RunGitCapture(_root, "status", "--short").Replace('\\', '/'));
     }
 

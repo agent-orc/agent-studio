@@ -4,7 +4,7 @@ import type { GoalView } from '../goals-view/goals.model';
 import { GoalCardComponent } from './goal-card';
 
 const outcome: GoalView = {
-  key: 'AGT-G9', type: 'outcome', title: 'Goals are visible', state: 'achieved', owner: 'product-manager',
+  key: 'AGT-G9', type: 'outcome', title: 'Goals are visible', state: 'achieved', owner: 'product-manager', responsible: { name: 'Pat', filled: true },
   contributors: ['design-lead', 'quality-lead'], measure: 'The Goals page ships', targetDate: '2027-01-31', health: null,
   heldAs: 'AGT-G10', check: null, threshold: null, consequence: null, reviewDate: null, rank: null, hardLimit: false,
   continuesOutcome: null, history: [], lastStateChange: null, documents: [], path: 'docs/goals/AGT-G9.json', revision: 'r1',

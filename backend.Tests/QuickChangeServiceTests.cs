@@ -25,7 +25,7 @@ namespace AgentStudio.Tests;
 /// starts Git processes, hence MachineBound.
 /// </summary>
 [Trait("Category", "MachineBound")]
-public sealed class QuickChangeServiceTests : IDisposable
+public sealed partial class QuickChangeServiceTests : IDisposable
 {
     private const string Project = "demo";
     private const string Page = "src/app/page.html";

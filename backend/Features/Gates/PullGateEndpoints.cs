@@ -2,8 +2,10 @@ using AgentStudio.Security;
 
 namespace AgentStudio.Gates;
 
-public sealed record PullGateRegistration(string Name, AgentStudio.TaskServer.Contracts.RuntimeReaderIdentity? RuntimeReader = null);
-public sealed record PullGateClaimRequest(AgentStudio.TaskServer.Contracts.RuntimeReaderIdentity? RuntimeReader = null);
+public sealed record PullGateRegistration(string Name, AgentStudio.TaskServer.Contracts.RuntimeReaderIdentity? RuntimeReader = null,
+    IReadOnlyList<string>? RunKinds = null);
+public sealed record PullGateClaimRequest(AgentStudio.TaskServer.Contracts.RuntimeReaderIdentity? RuntimeReader = null,
+    IReadOnlyList<string>? RunKinds = null);
 public sealed record PullGateHeartbeat(string? Progress);
 
 public static class PullGateEndpoints
@@ -16,7 +18,7 @@ public static class PullGateEndpoints
         {
             var principal = GatePrincipal(context, security);
             return principal is null ? Results.Unauthorized()
-                : Safe(() => Results.Ok(store.Register(principal.RunnerId, request.Name, request.RuntimeReader)));
+                : Safe(() => Results.Ok(store.Register(principal.RunnerId, request.Name, request.RuntimeReader, request.RunKinds)));
         });
         gates.MapPost("/claim", ([Microsoft.AspNetCore.Mvc.FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)]
             PullGateClaimRequest? request, HttpContext context, PullGateStore store,
@@ -24,7 +26,7 @@ public static class PullGateEndpoints
         {
             var principal = GatePrincipal(context, security);
             return principal is null ? Results.Unauthorized()
-                : ClaimResult(store.Claim(principal.RunnerId, request?.RuntimeReader));
+                : ClaimResult(store.Claim(principal.RunnerId, request?.RuntimeReader, request?.RunKinds));
         });
         gates.MapPost("/runs/{runId}/heartbeat", (HttpContext context, string runId,
             PullGateHeartbeat request, PullGateStore store, AccessSecurityStore security) =>

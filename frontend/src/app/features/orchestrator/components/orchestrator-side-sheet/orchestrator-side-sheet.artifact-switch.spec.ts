@@ -5,7 +5,7 @@ import { TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { provideRouter } from '@angular/router';
 import { ChatComponent } from 'coding-agent-chat/composer';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OrchestratorComposerModelService } from '../../state/orchestrator-composer-model.service';
 import { OrchestratorPanelStateService } from '../../state/orchestrator-panel-state.service';
 import { OrchestratorSideSheetComponent } from './orchestrator-side-sheet.component';
@@ -46,12 +46,12 @@ describe('OrchestratorSideSheetComponent Artifact switch', () => {
     const placeholder = () => (fixture.debugElement.query(By.directive(ChatComponent)).injector.get(ChatComponent)).placeholder();
     const send = async (project: string, text: string) => {
       void fixture.componentInstance.onSubmit({ text, attachments: [] });
-      for (let attempt = 0; attempt < 50; attempt++) {
+      // The first send loads the lazy send-body chunk. On a busy host that takes longer than any fixed number of ticks.
+      return vi.waitFor(() => {
         const [request] = http.match(item => item.method === 'POST' && item.url === `/api/runner/project:${project}/orchestrator-chat/turns`);
-        if (request) return request.request.body as Record<string, unknown>;
-        await new Promise(resolve => setTimeout(resolve, 0));
-      }
-      throw new Error('No send');
+        if (!request) throw new Error('No send');
+        return request.request.body as Record<string, unknown>;
+      }, { timeout: 15_000, interval: 5 });
     };
     return { fixture, load, query, placeholder, send };
   }

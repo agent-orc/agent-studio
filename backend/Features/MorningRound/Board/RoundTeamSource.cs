@@ -7,7 +7,7 @@ namespace AgentStudio.MorningRound;
 
 /// <summary>Reads the questions, the goals and the staffed roles. The answers do not change what they read.</summary>
 internal sealed class RoundTeamSource(DecisionBriefList decisions, TaskScannerService scanner, GoalService goals,
-    GoalStateService goalStates, TeamMemberActivationStore activations, TeamMemberItemStore memberItems)
+    GoalStateService goalStates, TeamMemberActivationStore activations)
 {
     /// <summary>The questions of the round page.</summary>
     internal async Task<QuestionFacts> Questions(ProjectRecord project, AccessViewer viewer)
@@ -31,8 +31,7 @@ internal sealed class RoundTeamSource(DecisionBriefList decisions, TaskScannerSe
 
     /// <summary>The decision of a card and the request of a team member have a due time.</summary>
     private DateTime? Due(DecisionBriefItem item, ProjectRecord project)
-        => item.Member is { } member
-            ? memberItems.Find(member.WorkspaceId, item.SubjectKey)?.DeadlineUtc is { } deadline ? Utc(deadline) : null
+        => item.Member is not null ? item.DueAt
             : item.SubjectKind == "card" && item.CardKey is { } key
             && scanner.FindJob(key, project.StorageLocation)?.Decision?.DueDate is { } due ? Utc(due) : null;
 

@@ -17,6 +17,7 @@ import { ProjectDocsService } from '../../../../services/project-docs.service';
 import { TaskService } from '../../../../services/task.service';
 import { ProjectGitService } from '../../../../services/project-git.service';
 import type { GitBranchEntry } from '../../../git';
+import { ProjectMorningRoundComponent } from '../project-morning-round/project-morning-round';
 import { ProjectPublishPanelComponent } from '../project-publish-panel/project-publish-panel';
 import { ProjectOverviewUrlsComponent } from '../project-overview-urls/project-overview-urls';
 import { ProjectVisualEvidenceQueueComponent } from '../project-visual-evidence-queue/project-visual-evidence-queue';
@@ -49,6 +50,7 @@ export function syncDirectionTone(hasUpstream: boolean, count: number): StatusTo
   standalone: true,
   imports: [
     StudioIconComponent,
+    ProjectMorningRoundComponent,
     ProjectPublishPanelComponent,
     ProjectOverviewUrlsComponent,
     ProjectVisualEvidenceQueueComponent,

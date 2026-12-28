@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DecideItem, DecideQuestion } from '../../../decide';
-import { consequenceText, isRoundQuestion, isSendable, isUnanswered, minutesTitle, roleOfQuestion, sameQuestion, type RoundRow } from './round-question';
+import { consequenceText, isRoundQuestion, isSendable, isUnanswered, minutesTitle, notesFor, roleOfQuestion, sameQuestion, type NoteAuthor, type RoundRow } from './round-question';
 import { ROUND_ROLES } from './round-role';
 
 const PROJECT = { id: 'P-1', name: 'Alpha', shortCode: 'A', workspaceId: 'ws', workspaceName: 'W', segment: 'alpha' };
@@ -92,5 +92,23 @@ describe('questions of the round', () => {
     expect(minutesTitle([row({ chosen }), row()])).toBe('1 of 2 decisions answered.');
     expect(minutesTitle([sent, row()])).toBe('1 sent, 1 still open.');
     expect(minutesTitle([sent, sent])).toBe('All sent. Have a good day.');
+  });
+});
+
+describe('notesFor', () => {
+  const author = (name: string, subjectKey: string, optionId: string, consequence: string) =>
+    ({ name, text: { facts: [{ id: 'n', value: '3' }], decisionNotes: [{ subjectKey, optionId, consequence }] } as unknown as NoteAuthor['text'] });
+
+  it('gives each option the note of the first author, with the values filled in', () => {
+    const authors = [author('Rowan', 'A-1', 'b', '{f:n} cards wait.'), author('Sam', 'A-1', 'b', 'Other.'), author('Sam', 'A-1', 'a', 'Fast.'), author('Sam', 'A-2', 'a', 'No.')];
+    expect(notesFor(row(), [row()], authors)).toEqual([
+      { optionId: 'b', name: 'Rowan', consequence: '3 cards wait.' }, { optionId: 'a', name: 'Sam', consequence: 'Fast.' }]);
+  });
+
+  it('gives none when the note could mean another question of the same document', () => {
+    const one = row({ id: '1', item: item('dossier|plan|x', 'X?', { subjectKind: 'dossier', subjectKey: 'plan' }) });
+    const two = row({ id: '2', item: item('dossier|plan|y', 'Y?', { subjectKind: 'dossier', subjectKey: 'plan' }) });
+    expect(notesFor(one, [one], [author('Rowan', 'plan', 'a', 'Fast.')])).toHaveLength(1);
+    expect(notesFor(one, [one, two], [author('Rowan', 'plan', 'a', 'Fast.')])).toEqual([]);
   });
 });

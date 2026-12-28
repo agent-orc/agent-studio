@@ -56,7 +56,7 @@ internal sealed partial class TeamBriefReadModel(TeamMemberActivationStore activ
             || view.GoalList(project).FirstOrDefault(goal => goal.Key == key) is not { } goal) return null;
         var standing = states.Standings(project.Id, [goal], view.CanRead)[goal.Key];
         var entries = journal.Read(project.Id, goal, null, JournalEntries, view.CanRead).Entries;
-        return new(Goal(view, project, goal, standing), Who(view, goal, standing),
+        return new(Goal(view, project, goal, standing), goal.Responsible, Who(view, goal, standing),
             goal.Milestones.OrderBy(step => step.Due, StringComparer.Ordinal)
                 .Select(step => new TeamBriefStep(view.Text.Title(step.Title), step.Due, step.DisplayState)
                     { ReachedAt = GoalStanding.Date(step.ReachedAt) }).ToArray(),

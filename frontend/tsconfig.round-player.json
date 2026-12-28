@@ -1,0 +1,8 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "outDir": "./out-tsc/round-player",
+    "types": []
+  },
+  "files": ["src/mockups/round-player/main.ts"]
+}

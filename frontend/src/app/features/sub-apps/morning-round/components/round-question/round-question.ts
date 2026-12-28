@@ -4,7 +4,7 @@ import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator
 import { NowTickService } from '../../../../../services/now-tick.service';
 import { PublicDemoModeService } from '../../../../../services/public-demo-mode.service';
 import { askedText, heldText, sentenceStart, waitingText } from '../../../../decide';
-import { answerable, blockedText, titleOf, type RoundRow } from '../../models/round-question';
+import { answerable, blockedText, titleOf, type RoundNote, type RoundRow } from '../../models/round-question';
 import { RoundAnswersService } from '../../services/round-answers.service';
 
 /** One question on the page of a member. Choosing an option keeps the answer in the open page; the minutes send it. */
@@ -22,6 +22,8 @@ export class RoundQuestionComponent {
   protected readonly answers = inject(RoundAnswersService);
 
   readonly row = input.required<RoundRow>();
+  /** What members say about options that do not say themselves what they lead to. */
+  readonly notes = input<readonly RoundNote[]>([]);
 
   protected readonly detailsOpen = signal(false);
   protected readonly title = computed(() => titleOf(this.row()));
@@ -65,6 +67,10 @@ export class RoundQuestionComponent {
 
   protected retry(): void {
     void this.answers.read(this.row().item);
+  }
+
+  protected noteOn(optionId: string): RoundNote | undefined {
+    return this.notes().find(note => note.optionId === optionId);
   }
 
   protected chosen(optionId: string): boolean {

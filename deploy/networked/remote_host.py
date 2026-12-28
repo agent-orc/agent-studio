@@ -1283,7 +1283,7 @@ def release_zip(source, root, role, prefix=""):
                     info.external_attr = (0o755 if member.mode & 0o111 else 0o644) << 16
                     with stream.extractfile(member) as content, archive.open(info, "w") as target:
                         shutil.copyfileobj(content, target)
-                    if name in ("build-manifest.json", "RELEASE-SHA"):
+                    if name in ("build-manifest.json", "RELEASE-SHA", "version-facts.json"):
                         with stream.extractfile(member) as content:
                             identity[name] = content.read(64 * 1024)
         sha256 = digest(temporary)

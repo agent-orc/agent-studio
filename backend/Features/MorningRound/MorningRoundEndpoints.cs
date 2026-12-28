@@ -4,7 +4,8 @@ namespace AgentStudio.MorningRound;
 
 internal static class MorningRoundEndpoints
 {
-    internal static void AddMorningRound(this IServiceCollection registrations)
+    internal static void AddMorningRound(this IServiceCollection registrations, bool publicDemoExecutionProfile,
+        StartupServiceRegistrationOrder registrationOrder)
     {
         registrations.AddSingleton<MorningRoundStore>();
         registrations.AddSingleton<MorningRoundService>();
@@ -17,6 +18,10 @@ internal static class MorningRoundEndpoints
         registrations.AddSingleton<RoundFigureStore>();
         registrations.AddSingleton<RoundChoiceStore>();
         registrations.AddSingleton<RoundBoardService>();
+        registrations.AddSingleton<RoundSpeechSignal>();
+        registrations.AddSingleton<RoundSpeechService>();
+        if (!publicDemoExecutionProfile)
+            registrationOrder.Add(1449, () => registrations.AddHostedService<RoundSpeechWorker>());
     }
 
     internal static void MapMorningRoundEndpoints(this IEndpointRouteBuilder app)

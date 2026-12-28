@@ -6,10 +6,11 @@ namespace AgentStudio.Goals;
 
 /// <summary>
 /// The authored entries of the goal journals (decision D3 of 21 December 2026,
-/// AGT-5284): team-lead reports and operator entries are event data in one
+/// AGT-5284): team-lead reports, operator entries and the card results of
+/// saved Dossier answers (AGT-5556) are event data in one
 /// SQLite file under <c>.metadata/goals/</c> of the installation task
-/// repository, next to the milestones. State, milestone and decision entries
-/// are not stored here; <see cref="GoalJournal"/> derives them at read time.
+/// repository, next to the milestones. State, milestone and other decision
+/// entries are not stored here; <see cref="GoalJournal"/> derives them at read time.
 /// </summary>
 public sealed class GoalJournalStore(IConfiguration configuration)
 {

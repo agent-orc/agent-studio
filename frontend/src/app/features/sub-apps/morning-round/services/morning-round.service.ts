@@ -1,25 +1,30 @@
-import { HttpClient, HttpParams } from '@angular/common/http';
+import { HttpClient, HttpErrorResponse, HttpParams } from '@angular/common/http';
 import { DestroyRef, Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
 import { rxResource } from '@angular/core/rxjs-interop';
-import { forkJoin, map, type Observable } from 'rxjs';
-import type { GoalList } from '../../../../models/project-goals.model';
+import { catchError, concatMap, first, forkJoin, map, of, range, throwError, type Observable } from 'rxjs';
 import { NowTickService } from '../../../../services/now-tick.service';
-import { ProjectGoalsService } from '../../../../services/project-goals.service';
 import { TaskService } from '../../../../services/task.service';
 import { readStoredWorkspaceScope } from '../../../../services/workspace-scope.service';
 import { DecideListService } from '../../../decide';
+import type { RoundBoard } from '../../../report-widgets';
 import {
   MAX_ROWS, bugsFigure, deploysFigure, environmentsFigure, questionsFigure, quotaFigure, reviewFigure,
-  type BugsAnswer, type CycleTimeAnswer, type DeployRunPage, type FigureId, type OperationsAnswer, type QuotaAnswer, type RoundFigure,
+  type BugsAnswer, type CycleTimeAnswer, type DeployRunPage, type FigureId, type LiveFigure, type OperationsAnswer, type QuotaAnswer, type RoundFigure,
 } from '../models/round-figures';
+import { dayBefore, entryOf, localDay } from '../models/round-page';
 import { roundProjects, type RoundProject } from '../models/round-project';
+import type { RoundAnswer, RoundRun, RoundStoredText } from '../models/round-record';
 import { ROUND_ROLES, type RoundRole } from '../models/round-role';
 import type { Part, RoundMember, RoundSeat } from '../models/round-seat';
-import { goalsOf, idOf, latestReport, memberOf, nameOf, type RoundInstance, type RoundReportRecord } from '../models/round-team';
+import { idOf, latestReport, memberOf, nameOf, type RoundInstance, type RoundReportRecord } from '../models/round-team';
 import { DAY_MS } from '../models/round-text';
 
 /** Answers older than this are read again when the person returns to the page. */
 const STALE_MS = 60_000;
+/** While a member writes, its new report is looked for this often. */
+const WRITING_MS = 30_000;
+/** The last text of a member is looked for in the rounds of so many earlier days. */
+const EARLIER_DAYS = 7;
 
 interface PartSource<T> {
   hasValue(): boolean;
@@ -38,15 +43,32 @@ function list<T>(value: readonly T[]): readonly T[] {
   return value;
 }
 
+function live(figure: RoundFigure): LiveFigure {
+  return { ...figure, readAt: Date.now() };
+}
+
+/** The answers with one entry per member. */
+function withMembers<T extends { readonly members: readonly unknown[] }>(answer: T): T {
+  list(answer?.members);
+  return answer;
+}
+
 /** The data of the morning round for one project. It only reads, and every part loads on its own. */
 @Injectable()
 export class MorningRoundService {
   private readonly http = inject(HttpClient);
   private readonly tasks = inject(TaskService);
-  private readonly goalReads = inject(ProjectGoalsService);
   private readonly list = inject(DecideListService);
   private readonly now = inject(NowTickService).now;
   private readAt = Date.now();
+
+  /**
+   * Whether the live figures are read. The overview of a project leaves them
+   * out while the board has the figures.
+   */
+  readonly details = signal(true);
+  /** Counts how often everything was read again; other reads of the page follow it. */
+  readonly rereads = signal(0);
 
   /** The project shown; null until the address names one. */
   readonly project = signal<RoundProject | null>(null);
@@ -58,30 +80,53 @@ export class MorningRoundService {
     this.http.get<RoundInstance[]>(`${this.team(project)}/instances`).pipe(map(list)));
   private readonly reports = this.read(project =>
     this.http.get<RoundReportRecord[]>(`${this.team(project)}/reports`).pipe(map(list)));
-  private readonly goals = this.read(project =>
-    this.goalReads.list(project.name).pipe(map((goals: GoalList) => list(goals.items))));
   private readonly figures = {
-    deploys: this.read(project => forkJoin([this.deploys(project, 'succeeded'), this.deploys(project, 'failed')])
-      .pipe(map(([succeeded, failed]) => deploysFigure(succeeded, failed, project, Date.now())))),
-    environments: this.read(project => this.http.get<OperationsAnswer>(`${this.root(project)}/deploy/operations`)
-      .pipe(map(answer => environmentsFigure(answer, project)))),
-    bugs: this.read(project => this.http.get<BugsAnswer>(`${this.root(project)}/bugs`, {
+    deploys: this.readDetail(project => forkJoin([this.deploys(project, 'succeeded'), this.deploys(project, 'failed')])
+      .pipe(map(([succeeded, failed]) => live(deploysFigure(succeeded, failed, project, Date.now()))))),
+    environments: this.readDetail(project => this.http.get<OperationsAnswer>(`${this.root(project)}/deploy/operations`)
+      .pipe(map(answer => live(environmentsFigure(answer, project))))),
+    bugs: this.readDetail(project => this.http.get<BugsAnswer>(`${this.root(project)}/bugs`, {
       // The server counts bugs per UTC day.
       params: { from: new Date(Date.now() - 7 * DAY_MS).toISOString().slice(0, 10), to: new Date().toISOString().slice(0, 10) },
-    }).pipe(map(answer => bugsFigure(answer, project)))),
-    review: this.read(project => this.http.get<CycleTimeAnswer>(`${this.root(project)}/cycle-time`, { params: { window: '7d' } })
-      .pipe(map(answer => reviewFigure(answer, project)))),
-    quota: this.read(project => this.http.get<QuotaAnswer>('/api/usage/cockpit', { params: { workspaceId: project.workspaceId } })
-      .pipe(map(answer => quotaFigure(answer, Date.now())))),
+    }).pipe(map(answer => live(bugsFigure(answer, project))))),
+    review: this.readDetail(project => this.http.get<CycleTimeAnswer>(`${this.root(project)}/cycle-time`, { params: { window: '7d' } })
+      .pipe(map(answer => live(reviewFigure(answer, project))))),
+    quota: this.readDetail(project => this.http.get<QuotaAnswer>('/api/usage/cockpit', { params: { workspaceId: project.workspaceId } })
+      .pipe(map(answer => live(quotaFigure(answer, Date.now()))))),
   } satisfies Record<Exclude<FigureId, 'questions'>, unknown>;
   /** Counted from the list the decisions of the round stand on, so both agree. */
-  private readonly questions = computed<Part<RoundFigure>>(() => {
+  private readonly questions = computed<Part<LiveFigure>>(() => {
     const project = this.project();
     const state = this.list.state();
     if (!project || state === 'loading') return { state: 'loading' };
-    return state === 'ready' ? { state: 'ready', value: questionsFigure(this.list.items(), this.list.unread(), project, this.now()) } : { state: 'failed' };
+    return state === 'ready' ? { state: 'ready', value: { ...questionsFigure(this.list.items(), this.list.unread(), project, this.now()), readAt: this.now() } } : { state: 'failed' };
   });
-  private readonly parts = [this.instances, this.reports, this.goals, ...Object.values(this.figures)];
+  private readonly parts = [this.instances, this.reports, ...Object.values(this.figures)];
+
+  /** True once a page of a member was opened: the tiles of the first page have their own reads in `RoundBoardService`. */
+  private readonly inReports = signal(false);
+  private readonly round = this.read(project => this.http.get<RoundAnswer>(`${this.root(project)}/morning-round`).pipe(map(withMembers)), this.inReports);
+  private readonly boardRead = this.read(project => this.http.get<RoundBoard>(`${this.root(project)}/morning-round/board`).pipe(map(withMembers)), this.inReports);
+  /** Null while this Studio has no such route. */
+  private readonly runReads = this.read(project => this.http.get<readonly RoundRun[]>(`${this.root(project)}/morning-round/runs`, { params: { limit: 20 } })
+    .pipe(map(list), catchError((error: unknown) => error instanceof HttpErrorResponse && error.status === 404 ? of(null) : throwError(() => error))), this.inReports);
+  private readonly reportParts = [this.round, this.boardRead, this.runReads];
+  /** The newest round; its date is null without one. */
+  readonly texts = computed<Part<RoundAnswer>>(() => partOf(this.round, answer => answer));
+  readonly board = computed<Part<RoundBoard>>(() => partOf(this.boardRead, answer => answer));
+  readonly runs = computed<Part<readonly RoundRun[] | null>>(() => partOf(this.runReads, runs => runs));
+  /** The day of the project's workspace, or of this device until the board says it. */
+  readonly today = computed(() => {
+    const board = this.board();
+    return board.state === 'ready' ? board.value.date : localDay(new Date(this.now()));
+  });
+  private readonly writing = computed(() => {
+    const runs = this.runs();
+    const texts = this.texts();
+    return runs.state === 'ready' && !!runs.value?.some(run => run.finishedAtUtc === null)
+      || texts.state === 'ready' && (texts.value.date ?? '') >= this.today() && texts.value.members.some(entry => entry.state === 'running');
+  });
+  private textsAt = 0;
 
   readonly seats = computed<readonly RoundSeat[]>(() => {
     const project = this.project();
@@ -106,12 +151,25 @@ export class MorningRoundService {
     effect(() => {
       if (this.project()) untracked(() => void this.list.load());
     });
+    effect(() => {
+      const now = this.now();
+      if (!this.writing() || now - this.textsAt < WRITING_MS) return;
+      const first = this.textsAt === 0;
+      this.textsAt = now;
+      if (!first) untracked(() => { this.round.reload(); this.runReads.reload(); });
+    });
     const onVisible = () => {
       // The list of questions looks after itself.
-      if (document.visibilityState === 'visible' && Date.now() - this.readAt > STALE_MS) this.reload(() => true);
+      if (document.visibilityState === 'visible' && Date.now() - this.readAt > STALE_MS) this.refresh();
     };
     document.addEventListener('visibilitychange', onVisible);
     inject(DestroyRef).onDestroy(() => document.removeEventListener('visibilitychange', onVisible));
+  }
+
+  /** Read everything but the questions again. */
+  refresh(): void {
+    this.reload(() => true);
+    this.rereads.update(count => count + 1);
   }
 
   retry(): void {
@@ -119,9 +177,22 @@ export class MorningRoundService {
     this.reload(part => part.status() === 'error');
   }
 
+  /** Read what the pages of the members need. */
+  openReports(): void {
+    this.inReports.set(true);
+  }
+
+  /** The newest text a member wrote in the days before a round, or null. */
+  earlierText(project: RoundProject, instanceId: string, before: string): Observable<RoundStoredText | null> {
+    return range(1, EARLIER_DAYS).pipe(
+      concatMap(days => this.http.get<RoundAnswer>(`${this.root(project)}/morning-round`, { params: { date: dayBefore(before, days) } })),
+      map(answer => entryOf(withMembers(answer), instanceId)?.text ?? null),
+      first(text => text !== null, null));
+  }
+
   private reload(which: (part: { status(): string }) => boolean): void {
     this.readAt = Date.now();
-    for (const part of this.parts) if (which(part)) part.reload();
+    for (const part of [...this.parts, ...this.reportParts]) if (which(part)) part.reload();
   }
 
   private member(role: RoundRole, project: RoundProject, instances: readonly RoundInstance[]): RoundMember | null {
@@ -129,12 +200,15 @@ export class MorningRoundService {
     return instance && {
       id: idOf(instance), name: nameOf(instance, role),
       report: partOf(this.reports, reports => latestReport(instance, reports, this.now())),
-      goals: partOf(this.goals, goals => goalsOf(instance, goals)),
     };
   }
 
-  private read<T>(stream: (project: RoundProject) => Observable<T>) {
-    return rxResource({ params: () => this.project() ?? undefined, stream: ({ params }) => stream(params) });
+  private read<T>(stream: (project: RoundProject) => Observable<T>, wanted: () => boolean = () => true) {
+    return rxResource({ params: () => wanted() ? this.project() ?? undefined : undefined, stream: ({ params }) => stream(params) });
+  }
+
+  private readDetail<T>(stream: (project: RoundProject) => Observable<T>) {
+    return this.read(stream, this.details);
   }
 
   private root(project: RoundProject): string {

@@ -43,7 +43,14 @@ internal sealed record DecisionBriefItem(string OccurrenceId, string SubjectKind
     public DecisionBriefMember? Member { get; init; }
     /// <summary>The options of a decision request, shortened like the title; the item has them in full.</summary>
     public IReadOnlyList<string>? Options { get; init; }
+    /// <summary>When the answer is due, for a question that has a date.</summary>
+    public DateTime? DueAt { get; init; }
+    /// <summary>AGT-5490: why a finished card waits for the Owner; null outside that group.</summary>
+    public DecisionBriefOwnerReason? OwnerReason { get; init; }
 }
+
+/// <param name="CheckHref">The page of a later green full check that contains the delivery, or null.</param>
+internal sealed record DecisionBriefOwnerReason(string Sentence, bool Selectable, string? CheckHref);
 
 internal sealed record DecisionBriefCounts(int Questions, int Accept, int Stuck);
 
@@ -73,6 +80,8 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
     private const int TitleLimit = 120;
     /// <summary>Below this title length a crowded answer leaves the options out.</summary>
     private const int OptionsFrom = 80;
+    /// <summary>The fixed owner sentences stay whole; only a quoted finding gets shorter.</summary>
+    private const int OwnerSentenceMinimum = 100;
     private static readonly (int Text, int Title)[] Limits =
         [(DecisionShortText.Limit + PlainReasonCatalog.MissingLimit, TitleLimit), (DecisionShortText.Limit, TitleLimit), (220, TitleLimit), (160, 100), (110, 90), (80, 80), (60, 60), (40, 40), (30, 30)];
     // The body is JSON for a script, never markup, so quotes and accents stay one character.
@@ -150,6 +159,8 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
                     ShortText = DecisionShortText.Cut(item.ShortText, text),
                     Recommended = item.Recommended is null ? null : DecisionShortText.Cut(item.Recommended, title),
                     Options = title < OptionsFrom ? null : item.Options?.Select(option => DecisionShortText.Cut(option, title)).ToArray(),
+                    OwnerReason = item.OwnerReason is { } reason
+                        ? reason with { Sentence = DecisionShortText.Cut(reason.Sentence, Math.Max(text, OwnerSentenceMinimum)) } : null,
                     WaitingSince = item.WaitingSince.AddTicks(-(item.WaitingSince.Ticks % TimeSpan.TicksPerSecond)),
                 }).ToArray(), unread), Wire);
             if (answer.Length <= MaxBytes) break;
@@ -179,6 +190,7 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
             Title(FirstText(native?.Question, parked?.Question, card?.Title, item.Title, item.Reason)),
             native is null ? item.PlainReason : PlainReason.OfCard(card!), item.ObservedAt)
         {
+            OwnerReason = item.OwnerAcceptance is { } owner ? new(owner.Sentence, owner.Selectable, owner.LaterCheck?.Href) : null,
             Project = project?.Id ?? item.Project,
             ProjectName = project?.DisplayName ?? item.Project,
             CardKey = item.CardKey,
@@ -188,6 +200,8 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
             Choices = item.OwnerOptions?.Count ?? native?.Options.Count ?? parked?.Options.Count
                 ?? (group == DecisionBriefGroups.Accept || item.RequiresPersonalApproval ? 2 : 0),
             Recommended = Label(advised),
+            // The desk reads the date of a card as UTC too.
+            DueAt = native?.DueDate is { } due ? DateTime.SpecifyKind(due, DateTimeKind.Utc) : null,
         };
     }
 
@@ -202,6 +216,7 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
             HeldCards = detail.WhatWaits.Value?.Count ?? 0,
             Choices = detail.Options.Count,
             Recommended = Label(detail.Options.FirstOrDefault(option => option.Id == detail.Recommendation.Value?.OptionId)?.Label),
+            DueAt = detail.DueAt?.UtcDateTime,
         };
 
     private DecisionBriefItem Record(StudioDecisionRecord record)
@@ -235,6 +250,7 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
             Project = project?.Id ?? item.Project,
             ProjectName = project?.DisplayName ?? item.Project,
             Choices = item.Options?.Count ?? 0,
+            DueAt = item.DeadlineUtc is { } due ? DateTime.SpecifyKind(due, DateTimeKind.Utc) : null,
             Recommended = Label(item.RecommendedOption),
             Options = item.Options?.Select(option => Title(option)).ToArray(),
             Member = new(workspaceId, item.InstanceId!, item.RoleId, member?.Name ?? member?.DisplayName ?? role, role),

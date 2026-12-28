@@ -32,16 +32,18 @@ const guardrails = [
 const base = { measure: null, targetDate: null, health: null, heldAs: null, check: null, threshold: null, consequence: null,
   reviewDate: null, rank: null, hardLimit: false, continuesOutcome: null, history: [seeded], lastStateChange: seeded,
   documents: [], revision: fileVersion };
+const responsible = (role: string, name: string) => ({ handle: `@${name.toLowerCase()}`, name, role, filled: true, instanceId: `prs_${name.toLowerCase()}` });
+const people = ['Otto', 'Noah', 'Robin', 'Casey', 'Quinn', 'Rowan', 'Iris', 'Drew'];
 const items = [
   ...guardrails.map(([title, owner, contributors, hardLimit], index) => ({ ...base, key: `AGT-G${index + 1}`, type: 'guardrail',
-    title, state: 'defined', owner, contributors, rank: index + 1, hardLimit,
+    title, state: 'defined', owner, responsible: responsible(owner, people[index]), contributors, rank: index + 1, hardLimit,
     check: { what: `Check that ${title.toLowerCase()}`, frequency: 'weekly' },
     threshold: { value: 'To be agreed with the Owner', status: 'proposed' },
     ...(index === 0 ? { stale: true, lastReport: { atUtc: stamp, state: 'healthy', trend: 'steady' } } : {}),
     consequence: 'Work that breaks it stops until it holds again.', reviewDate: '2027-03-01',
     path: `${dataGoals}/AGT-G${index + 1}.json` })),
   { ...base, key: 'AGT-G9', type: 'outcome', title: 'Goals are visible in the Studio', state: 'active', health: 'on-track',
-    owner: 'product-manager', contributors: ['design-lead'], measure: 'Every project shows its Guardrails and Outcomes on one page.',
+    owner: 'product-manager', responsible: responsible('product-manager', 'Pat'), contributors: ['design-lead'], measure: 'Every project shows its Guardrails and Outcomes on one page.',
     targetDate: '2027-01-31', path: `${dataGoals}/AGT-G9.json`,
     history: [seeded, { at: '2026-12-05T14:30:00Z', actor: 'Operator', reason: 'The Goals page work started.', from: 'proposed', to: 'active' }],
     lastStateChange: { at: '2026-12-05T14:30:00Z', actor: 'Operator', reason: 'The Goals page work started.', from: 'proposed', to: 'active' },
@@ -51,7 +53,7 @@ const goalList = { projectName: project.id, folder: 'docs/goals', count: items.l
 
 const proposed = { at: stamp, actor: '@quality-agt', reason: 'Proposed for Owner review.', from: null, to: 'draft' };
 const draft = { ...base, history: [proposed], lastStateChange: proposed, key: 'AGT-G10', type: 'guardrail', title: 'Keep review churn low', state: 'draft',
-  owner: '@quality-agt', ownerName: 'Quality · AGT', contributors: [], measure: 'Review rounds per card',
+  owner: '@quality-agt', ownerName: 'Quality · AGT', responsible: responsible('quality-lead', 'Quality · AGT'), contributors: [], measure: 'Review rounds per card',
   threshold: { value: 'At most two', status: 'proposed' }, path: `${dataGoals}/AGT-G10.json` };
 
 function graphNode(id: string, type: GraphNode['type'], title: string, fields: Partial<GraphNode> = {}): GraphNode {
@@ -169,7 +171,7 @@ for (const [device, viewport] of [
     await expect(goals.getByTestId('goal-AGT-G2').getByTestId('goal-hard-limit')).toBeVisible();
     await expect(goals.getByTestId('goal-AGT-G3').getByTestId('goal-hard-limit')).toHaveCount(0);
     await expect(guardrailLane.getByTestId('goal-threshold-proposed')).toHaveCount(8);
-    await expect(goals.getByTestId('goal-AGT-G1').getByTestId('goal-owner')).toHaveText('Security officer');
+    await expect(goals.getByTestId('goal-AGT-G1').getByTestId('goal-responsible-name')).toHaveText('Otto');
     await expect(goals.getByTestId('goal-AGT-G1').getByTestId('goal-contributors')).toHaveText('Operations warden, Quality lead');
     await expect(goals.getByTestId('goal-state-AGT-G1')).toContainText('Defined');
     await expect(goals.getByTestId('goal-stale-AGT-G1')).toHaveAttribute('data-tone', 'neutral');
@@ -218,7 +220,7 @@ for (const [device, viewport] of [
     await page.goto('/#/workspace/team/goals%3APROJ-002', { waitUntil: 'domcontentloaded' });
     await page.getByRole('button', { name: /Keep review churn low/ }).click();
     const card = page.getByTestId(`goal-${draft.key}`);
-    await expect(card.getByTestId('goal-owner')).toHaveText('Quality · AGT');
+    await expect(card.getByTestId('goal-responsible-name')).toHaveText('Quality · AGT');
     await expect(card.getByTestId(`goal-state-${draft.key}`)).toHaveText('Draft');
     await card.getByRole('button', { name: 'Review draft' }).click();
     await card.getByRole('combobox', { name: /Decision/ }).selectOption('rejected');
@@ -255,11 +257,12 @@ test('selects a goal and traces it on the System Canvas', async ({ page }) => {
   const table = view.getByRole('table', { name: 'Goals' });
   await expect(view.getByTestId('goals-project')).toHaveText(project.displayName);
   await expect(view).not.toContainText(project.id);
-  await expect(table.getByRole('columnheader')).toHaveText(['Goal', 'Team owner', 'Decisions', 'Cards', 'Measured trend', 'Status']);
+  await expect(table.getByRole('columnheader')).toHaveText(['Goal', 'Responsible', 'Decisions', 'Cards', 'Measured trend', 'Status']);
   await expect(table.locator('tbody tr')).toHaveCount(items.length);
   const detail = view.getByRole('complementary', { name: 'Goal details' });
   const secure = table.getByRole('row', { name: /The software is secure/ });
-  await expect(secure.getByRole('cell')).toHaveText(['Security officer', '1', '1', 'Steady', 'Defined']);
+  await expect(secure.getByTestId('goal-responsible-name')).toHaveText('Otto');
+  await expect(secure.getByRole('cell')).toHaveText([/Otto/, '1', '1', 'Steady', 'Defined']);
   await expect(detail.getByText('Measured trend')).toBeVisible();
   await expect(detail.getByTestId('goal-threshold')).toContainText('To be agreed with the Owner');
   await expect(detail.getByRole('link', { name: /Verify every restore/ })).toBeVisible();

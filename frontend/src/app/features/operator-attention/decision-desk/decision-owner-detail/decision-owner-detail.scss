@@ -1,0 +1,65 @@
+@use '../../../../../styles/mixins' as m;
+
+:host {
+  @include m.action-buttons;
+
+  display: grid;
+  gap: var(--studio-spacing-3);
+  min-width: 0;
+  padding-block: var(--studio-spacing-1) var(--studio-spacing-2);
+  overflow-wrap: anywhere;
+}
+
+section {
+  display: grid;
+  gap: var(--studio-spacing-1);
+  min-width: 0;
+}
+
+h4, p, ul { margin: 0; }
+
+h4 {
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-font-size-md);
+  font-weight: 600;
+}
+
+ul {
+  padding: 0;
+  list-style: none;
+}
+
+a {
+  color: var(--studio-link-ink);
+
+  &:focus-visible {
+    outline: 2px solid var(--studio-accent);
+    outline-offset: 2px;
+  }
+}
+
+.muted { color: var(--studio-fg-muted); }
+
+// The recorded words of the review keep their line breaks.
+.finding { white-space: pre-line; }
+
+.pictures {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr));
+  gap: var(--studio-spacing-2);
+
+  a {
+    overflow: hidden;
+    border: 1px solid var(--studio-border);
+    border-radius: var(--studio-card-radius);
+    background: var(--studio-bg-elevated);
+  }
+
+  img {
+    display: block;
+    width: 100%;
+    height: 9rem;
+    object-fit: cover;
+    object-position: left top;
+  }
+}

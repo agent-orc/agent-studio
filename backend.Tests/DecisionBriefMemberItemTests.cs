@@ -25,6 +25,7 @@ public sealed class DecisionBriefMemberItemTests
         var known = DecisionBriefList.MemberItem("ws-1", Request("Harbor"), Member(TeamMemberStates.Active, "Jordan"), Harbor)!;
         Assert.Equal(("PROJ-1", "Harbor", "Jordan", "TMI-4"), (known.Project, known.ProjectName, known.Member!.Name, known.Member.InstanceId));
         Assert.Equal((2, "A"), (known.Choices, known.Recommended));
+        Assert.Equal(Now.AddDays(1), known.DueAt);
 
         var unknown = DecisionBriefList.MemberItem("ws-1", Request("Gone") with { Options = null, RecommendedOption = null }, null, null)!;
         Assert.Equal(("Gone", "Gone", "quality-lead", "quality-lead"), (unknown.Project, unknown.ProjectName, unknown.Member!.Name, unknown.Member.Role));
@@ -57,7 +58,7 @@ public sealed class DecisionBriefMemberItemTests
 
     private static TeamMemberItemV1 Request(string project) => new("pit_1", "quality-lead", "quality-lead", TeamMemberItemKinds.DecisionRequest,
         "Which test first?", "Without an answer nothing changes.", project, [], 3, 3, 0.5, 0, 30, "print", "open", Now, Now, [],
-        Options: ["A", "B"], RecommendedOption: "A") { InstanceId = "TMI-4" };
+        Now.AddDays(1), Options: ["A", "B"], RecommendedOption: "A") { InstanceId = "TMI-4" };
 
     private static TeamMemberActivationV1 Member(string state, string name)
     {
