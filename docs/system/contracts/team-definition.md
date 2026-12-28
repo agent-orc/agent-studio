@@ -212,7 +212,10 @@ the workspace names it.
 **Who and how.** Only the Owner changes these fields, through `POST /publish`
 with its version check and [change record](decision-records.md#team-changes). A
 team top with `team.edit` gets HTTP 403 `team-presentation-owner-only`; its
-other edits keep the look of every member that stays in the team.
+other edits keep the look of every member that stays in the team. A member can
+propose a change of its own line, tone, habit and answer length in the chat;
+it applies when the Owner approves it
+([own look and voice](../../concepts/orchestrator-chat.md#own-look-and-voice-of-a-member-agt-5580)).
 
 **Installation setting.** Studio writes these fields only while
 `TeamPresentation:Write` is `true`. It is off by default, because a Studio
@@ -237,11 +240,12 @@ refuses them. While it is off:
 - `POST /load` answers `savesPresentation: false`, and the page
   [Look and voice](../domains/frontend.md#look-and-voice-agt-5550) says so.
 
-**Style text.** The page makes `voice` from tone and habit as
+**Style text.** Studio makes `voice` from tone and habit as
 `Tone: <words>. Habit: <habit>.` A slider from 0 to 34 gives the word of its
 low end, one from 66 to 100 the word of its high end, and the middle none. The
-rule is `presentationStyleText`; its cases are in
-`testdata/presentation-style-text.json`.
+rule is `presentationStyleText` on the page and
+`TeamPresentationProposal.StyleText` for the proposals of members; both pass the
+cases in `testdata/presentation-style-text.json`.
 
 **Where Studio shows them.** The lookup is the one of the chat model: the
 project team file, else the workspace team file, each only for the members it

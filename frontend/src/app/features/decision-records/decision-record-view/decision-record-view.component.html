@@ -45,7 +45,7 @@
         }
       </section>
     }
-    @if (revertProposal(); as proposal) { <app-revert-proposal [recordId]="value.id" [proposal]="proposal" [canDecide]="!!context()?.canOverride && value.status === 'open'" (decided)="record.set($event)" /> } @if (team(); as flow) { <app-team-decision-flow [flow]="flow" /> }
+    @if (presentation(); as proposal) { <section aria-labelledby="presentation-proposal"><h2 id="presentation-proposal">Proposed look and voice</h2><app-member-presentation-approval [recordId]="value.id" [args]="proposal.args" [canDecide]="!!context()?.canOverride && value.status === 'open'" (decided)="reload()" /></section> } @if (revertProposal(); as proposal) { <app-revert-proposal [recordId]="value.id" [proposal]="proposal" [canDecide]="!!context()?.canOverride && value.status === 'open'" (decided)="record.set($event)" /> } @if (team(); as flow) { <app-team-decision-flow [flow]="flow" /> }
     <div class="decision-evidence">
       <section aria-labelledby="decision-flow">
         <h2 id="decision-flow">Decision flow</h2>

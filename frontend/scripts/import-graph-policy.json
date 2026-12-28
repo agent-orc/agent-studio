@@ -57,6 +57,9 @@
     "hover-inspector": [
       "features/hover-inspector/index.ts"
     ],
+    "member-presentation": [
+      "features/member-presentation/index.ts"
+    ],
     "operator-attention": [
       "features/operator-attention/index.ts"
     ],
