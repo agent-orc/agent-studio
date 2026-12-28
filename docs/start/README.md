@@ -128,6 +128,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Develop stop from an environment fault: recognise a red post-merge run without the reference test envelope, the Owner's "Lift develop stop: environment fault", `studio-op post-merge lift-stop` and `run-again` (AGT-4760) | [operations/develop-stop-environment-fault.md](../operations/develop-stop-environment-fault.md) |
 | Deploy without lost work: host drain, quiet point, server then hosts one by one, resume; review relaunch and gate refund across restarts (AGT-3647) | [operations/deploy-drain-procedure.md](../operations/deploy-drain-procedure.md) |
 | Commit-driven Docker deployment for the Studio installation, with the preparation (AGT-5499), the switch and its way back after a restart (AGT-5533), and the checks with the 30 minute watch and the hold (AGT-5534) as systemd units on the Studio server | [operations/setup/studio-deploy.md](../operations/setup/studio-deploy.md) |
+| Hold, refuse and start a new version of Studio, and the rule for the switch | [operations/studio-versions.md](../operations/studio-versions.md) |
 | Deployment attempt history, chain reports and historical import | [operations/deploy-records.md](../operations/deploy-records.md) |
 | Deploy report member concept (AGT-5158) | [deploy-report-member/README.md](../deploy-report-member/README.md) |
 | Route usage counter: per-route call counts by caller class, audit-log seed, retention and the Owner report to read before a route removal card (AGT-4739) | [operations/route-usage.md](../operations/route-usage.md) |

@@ -214,6 +214,7 @@ public static class EndpointMapping
         app.MapProjectOperatorDashboardEndpoints();
         app.MapDeployEndpoints();
         app.MapDeployRecordEndpoints();
+        app.MapStudioVersionStartEndpoints();
         app.MapInstanceDeployEndpoints();
         app.MapProdPromotionEndpoints();
         app.MapStudioReleasesEndpoints();
