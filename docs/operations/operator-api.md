@@ -1081,6 +1081,9 @@ failed [check](setup/studio-deploy.md#checks-and-watch) of the new version start
 next version of Studio and whether it may be switched now. The installation
 Owner changes them with `PUT .../hold`, `PUT` and `DELETE .../refused/{commit}`
 and `POST .../start`. See [Hold, refuse and start a new version](studio-versions.md).
+The deploy service reads the texts for its message about a version with
+`POST .../message-content` and stores the message with `POST .../messages`. See
+[Texts for a message](studio-versions.md#texts-for-a-message).
 
 `POST /api/operator/preflight/{restart|deploy}/override` is a T2 operation.
 An operator session with installation scope first receives `approval-required`;

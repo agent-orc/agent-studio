@@ -53,7 +53,7 @@ Keep the stable attempt ID and the saved record for replay if reporting fails.
 The deploy service sends the Owner a short message about each version. It uses
 the plain-language texts of the cards. To say it better, write one text for the
 commit before the switch, see
-[Texts for a message](../../docs/operations/studio-versions.md#texts-for-a-message).
+[Summary of the Release manager](../../docs/operations/studio-versions.md#summary-of-the-release-manager).
 The switch does not wait for it.
 
 ## How to roll back

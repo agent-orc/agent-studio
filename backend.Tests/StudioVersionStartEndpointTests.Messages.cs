@@ -57,7 +57,12 @@ public sealed partial class StudioVersionStartEndpointTests
         var people = new People(host);
         using var deploy = people.Bearer(people.ApiToken(StudioRoles.Operator));
         var message = new { id = "one-live", @event = "live", text = "Text", atUtc = _clock.GetUtcNow() };
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await deploy.PostAsJsonAsync(Route + "/messages", message)).StatusCode);
+        using (var refused = await deploy.PostAsJsonAsync(Route + "/messages", message))
+        {
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, refused.StatusCode);
+            Assert.Equal("message-not-stored",
+                (await refused.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
+        }
         File.Delete(folder);
         await Ok(deploy.PostAsJsonAsync(Route + "/messages", message));
         var feed = await deploy.GetFromJsonAsync<JsonElement>("/api/runner/orchestrator-feed");
@@ -86,6 +91,92 @@ public sealed partial class StudioVersionStartEndpointTests
             (await deploy.PostAsJsonAsync(Route + "/message-content", new { commit = "abc", liveCommit = Live })).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest,
             (await owner.PostAsJsonAsync(SummaryRoute, new { commit = Next, text = new string('x', 501) })).StatusCode);
+    }
+
+    /// <summary>The answers that docs/operations/studio-versions.md names for the message routes.</summary>
+    [Fact]
+    public async Task The_message_routes_answer_as_documented()
+    {
+        await using var host = Factory();
+        var people = new People(host);
+        using var owner = people.Owner();
+        using var deploy = people.Bearer(people.ApiToken(StudioRoles.Operator));
+        async Task<string> Answer(HttpClient client, string path, object body, HttpStatusCode status = HttpStatusCode.OK)
+        {
+            using var response = await client.PostAsJsonAsync(path, body);
+            Assert.Equal(status, response.StatusCode);
+            return await response.Content.ReadAsStringAsync();
+        }
+        static string Error(string body) => JsonDocument.Parse(body).RootElement.GetProperty("error").GetString()!;
+
+        var message = new { id = "one-live", @event = "live", text = " First. ", atUtc = _clock.GetUtcNow() };
+        Assert.Equal("""{"id":"one-live"}""", await Answer(deploy, Route + "/messages", message));
+        Assert.Equal("""{"id":"one-live"}""", await Answer(deploy, Route + "/messages", message with { text = "Other." }));
+        var feed = await deploy.GetFromJsonAsync<JsonElement>("/api/runner/orchestrator-feed");
+        Assert.Equal("First.", Assert.Single(feed.GetProperty("entries").EnumerateArray(),
+            entry => entry.GetProperty("topic").GetString() == OrchestratorLogTopics.StudioVersion).GetProperty("summary").GetString());
+        Assert.Equal("deploy-service-required", Error(await Answer(owner, Route + "/messages", message, HttpStatusCode.Forbidden)));
+
+        Assert.Equal($$"""{"commit":"{{Next}}","text":"Tabs."}""",
+            await Answer(owner, SummaryRoute, new { commit = Next.ToUpperInvariant(), text = " Tabs. " }));
+        Assert.Equal("""{"timeZone":"UTC","summary":"Tabs.","cards":null,"backup":null}""",
+            await Answer(deploy, Route + "/message-content", new { commit = Next, liveCommit = Live }));
+        Assert.Equal("This project is not the source of Studio.", Error(await Answer(owner,
+            SummaryRoute.Replace("demo", "other"), new { commit = Next, text = "Tabs." }, HttpStatusCode.NotFound)));
+    }
+
+    [Fact]
+    public async Task A_summary_is_added_to_a_state_file_from_before_the_messages_and_keeps_its_hold()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(StatePath)!);
+        await File.WriteAllTextAsync(StatePath, """{"hold":{"on":true,"by":"human:owner","reason":"holiday"},"versionsPerDay":2}""");
+        await using var host = Factory();
+        var people = new People(host);
+        using var owner = people.Owner();
+        // Built at runtime, so that no source file holds a value that looks like a credential.
+        var credential = "ghp_" + new string('a', 36);
+        await Ok(owner.PostAsJsonAsync(SummaryRoute, new { commit = Next, text = $"Tabs {credential}" }));
+        var state = host.Services.GetRequiredService<StudioVersionStore>().Read();
+        Assert.Equal((true, "holiday", 2), (state.Hold.On, state.Hold.Reason, state.VersionsPerDay));
+        Assert.StartsWith("Tabs ", Assert.Single(state.Summaries).Text);
+        Assert.DoesNotContain(credential, await File.ReadAllTextAsync(StatePath));
+    }
+
+    [Fact]
+    public async Task A_team_member_without_a_live_grant_may_not_write_a_summary()
+    {
+        await using var host = Factory();
+        var security = host.Services.GetRequiredService<AccessSecurityStore>();
+        bool May(ServiceAccountPrincipal? principal)
+        {
+            var context = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+            context.Items[AccessSecurityMiddleware.ServiceAccountPrincipalItem] = principal;
+            return DeployRecordEndpoints.MayRecord(context, security);
+        }
+        Assert.False(May(new("account", "Release manager", "token", ServiceAccountOrigins.TeamMember,
+            TeamMemberWorkspaceId: "workspace", TeamMemberId: "release-manager")));
+        // The route permission decides about everyone else.
+        Assert.True(May(new("account", "studio-deploy", "token")));
+        Assert.True(May(null));
+    }
+
+    [Fact]
+    public async Task A_refused_message_or_summary_stores_nothing()
+    {
+        await using var host = Factory();
+        var people = new People(host);
+        using var owner = people.Owner();
+        using var deploy = people.Bearer(people.ApiToken(StudioRoles.Operator));
+        object Message(string id, string text) => new { id, @event = "live", text, atUtc = _clock.GetUtcNow() };
+        foreach (var invalid in new[] { Message("", "Text"), Message(new('x', 201), "Text"), Message("one", new('x', 4_001)) })
+            Assert.Equal(HttpStatusCode.BadRequest, (await deploy.PostAsJsonAsync(Route + "/messages", invalid)).StatusCode);
+        foreach (var invalid in new object[] { new { commit = "abc", text = "Text" }, new { commit = Next, text = " " }, new { commit = Next } })
+            Assert.Equal(HttpStatusCode.BadRequest, (await owner.PostAsJsonAsync(SummaryRoute, invalid)).StatusCode);
+        Assert.False(File.Exists(StatePath));
+        var feed = await deploy.GetFromJsonAsync<JsonElement>("/api/runner/orchestrator-feed");
+        Assert.DoesNotContain(feed.GetProperty("entries").EnumerateArray(),
+            entry => entry.GetProperty("topic").GetString() == OrchestratorLogTopics.StudioVersion);
+        await Ok(deploy.PostAsJsonAsync(Route + "/messages", Message(new('x', 200), new('x', 4_000))));
     }
 
     [Fact]
