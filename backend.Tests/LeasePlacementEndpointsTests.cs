@@ -173,6 +173,9 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
         var first = await ClaimWithSuccessfulPreflightAsync(client, Claim("sequential-1"));
         Assert.Equal(RClaimStatus.Claimed, first.Status);
         Assert.True(first.RunSpec?.AllowWebAccess);
+        Assert.Equal(AgentStudio.TaskServer.Contracts.RunWebAccess.MayChangeFiles, first.RunSpec?.WebAccess);
+        // This claim is one of a runner that does not enforce the level, so the record names none.
+        Assert.Null(LatestRun("LP-SEQ-1").WebAccess);
 
         var held = await client.ClaimAsync(Claim("sequential-2"), CancellationToken.None);
         Assert.Equal(RClaimStatus.Empty, held.Status);
@@ -183,6 +186,36 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
         await SetMaxParallelismAsync(http, 2);
         var second = await client.ClaimAsync(Claim("sequential-3"), CancellationToken.None);
         Assert.Contains(second.Status, new[] { RClaimStatus.Claimed, RClaimStatus.PreflightRequired });
+    }
+
+    [Theory]
+    [InlineData(TaskModes.Coding, false, "no web")]
+    [InlineData(TaskModes.Research, true, "web, read only")]
+    [InlineData(TaskModes.Coding, true, "web, may change files")]
+    public async Task Claim_writes_the_web_access_level_into_the_run_record(string mode, bool allowWebAccess, string level)
+    {
+        SeedTask(TaskStates.Ready, "LP-WEB-1", allowWebAccess: allowWebAccess, mode: mode);
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId);
+        await RegisterCodingRunnerAsync(client, http, platformClass: null);
+        await AssignAsync(http, ProjectName);
+        await AddRepositoryUrlAsync(http, "https://github.com/example/lease-placement.git");
+
+        var claimed = await ClaimWithSuccessfulPreflightAsync(client, Claim("web-1") with { EnforcesWebAccess = true });
+
+        Assert.Equal(RClaimStatus.Claimed, claimed.Status);
+        Assert.Equal(level, claimed.RunSpec?.WebAccess);
+        Assert.Equal(level, LatestRun("LP-WEB-1").WebAccess);
+    }
+
+    private AgentStudio.Runner.RunRecord LatestRun(string key)
+    {
+        var log = Path.Combine(_watchPath, TaskStates.Progress, key, "logs", "session-events.jsonl");
+        var events = File.ReadAllLines(log).Where(line => line.Length > 0)
+            .Select(line => System.Text.Json.JsonSerializer.Deserialize<SessionEvent>(line,
+                new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!).ToList();
+        return AgentStudio.Runner.RunTimelineBuilder.Build(events, [], events[^1].Ts).Runs[^1];
     }
 
     [Fact]
@@ -505,7 +538,8 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
     }
 
     private void SeedTask(
-        string state, string key, int order = 1, string prompt = "Do the placed work.", bool allowWebAccess = false)
+        string state, string key, int order = 1, string prompt = "Do the placed work.", bool allowWebAccess = false,
+        string mode = TaskModes.Coding)
     {
         var dir = Path.Combine(_watchPath, state, key);
         Directory.CreateDirectory(dir);
@@ -519,6 +553,7 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
             kind = TaskKinds.Task,
             cliType = CliTypes.Claude,
             allowWebAccess,
+            mode,
         }));
         File.WriteAllText(Path.Combine(dir, "prompt.md"), prompt);
         File.WriteAllText(Path.Combine(dir, "status.md"), "Result: pending.");

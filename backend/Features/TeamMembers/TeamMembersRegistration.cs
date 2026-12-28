@@ -32,6 +32,7 @@ internal static partial class TeamMembersRegistration
         registrations.AddSingleton<TeamDefinitionReader>();
         registrations.AddSingleton<ITeamMemberChatModels, TeamMemberChatModels>();
         registrations.AddSingleton<ITeamMemberPresentations, TeamMemberPresentations>();
+        registrations.AddSingleton<PresentationSamples>();
         registrations.AddTeamDecisions();
         registrations.AddChronicler(publicDemoExecutionProfile, registrationOrder);
         registrations.AddSingleton<TeamChangeLog>();
@@ -63,6 +64,8 @@ internal static partial class TeamMembersRegistration
             registrationOrder.Add(1435, () => registrations.AddHostedService<TeamMemberNotesWorker>());
         if (!publicDemoExecutionProfile)
             registrationOrder.Add(1434, () => registrations.AddHostedService<TeamMemberRunNowWorker>());
+        if (!publicDemoExecutionProfile)
+            registrationOrder.Add(1433, () => registrations.AddHostedService<TeamMemberRoleUpdateWorker>());
         registrations.AddSingleton<TeamMemberItemStore>();
         registrations.AddSingleton<TeamMemberManagerService>();
         registrations.AddSingleton<TeamMemberProposalLifecycle>();

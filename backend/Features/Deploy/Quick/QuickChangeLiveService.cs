@@ -137,8 +137,8 @@ public sealed class QuickChangeLiveService(DeployService deploy, DeployStore sto
                     && string.Equals(record.BaseCommit, below.QuickCommit, StringComparison.OrdinalIgnoreCase)).ToArray()
                 .Select(record => (record, QuickChangeWatchPolicy.BuiltOn(below.CardKey))));
         }
-        var result = deploy.TakeBackQuickReleases(root.Project, affected.Select(item => item.Record.Live!.ReleaseId).ToHashSet(),
-            root.Live!.PreviousReleaseId, $"Quick change {root.CardKey} taken back: {root.Reason}");
+        var result = deploy.TakeBackQuickReleases(root.Project, affected.Select(item => item.Record.Live!.ReleaseId!).ToHashSet(),
+            root.Live!.PreviousReleaseId!, $"Quick change {root.CardKey} taken back: {root.Reason}");
         if (result is { Kind: DeployOutcomeKind.Ok, Value: null })
         {
             // The root goes last: after a stop in between, the next round finds the rest through it.
@@ -180,9 +180,14 @@ public sealed class QuickChangeLiveService(DeployService deploy, DeployStore sto
             Save(record, QuickChangeStates.Refused, outcome.Error);
     }
 
+    /// <summary>
+    /// A change that is live without a release was switched by studio-quick. It stays out also when
+    /// the project is no longer known as the source of Studio: there is no release to take back.
+    /// </summary>
     private IEnumerable<QuickChangeRecord> Records(string project)
         => store.ReadQuickChanges(project).Where(record => record.QuickCommit is not null
-            && (record.Target == QuickMarkTargets.Beta || !live.IsStudio(project)));
+            && (record.Target == QuickMarkTargets.Beta || !live.IsStudio(project))
+            && (record.State is not (QuickChangeStates.Live or QuickChangeStates.Tested) || record.Live?.ReleaseId is not null));
 
     private void Save(QuickChangeRecord record, string state, string? reason)
     {

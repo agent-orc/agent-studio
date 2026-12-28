@@ -5,8 +5,8 @@ import { EmptyStateComponent } from '@studio/ui/components/empty-state/empty-sta
 import type { MenuItem } from '@studio/ui/components/menu/index';
 import { OverflowMenuComponent } from '../../../../components/overflow-menu/overflow-menu.component';
 import { PageSectionComponent } from '../../../../components/page-section/page-section.component';
-import { groupBindingsByScope, principalKindLabel, principalName, scopeLabel, type IamScopeKind, type RoleBinding } from '../../models/access.model';
-import { accessColumns, isApiToken, roleName } from '../../models/access-view.model';
+import { groupBindingsByScope, principalKindLabel, principalName, scopeLabel, type IamScopeKind, type RoleBinding, roleName } from '../../models/access.model';
+import { accessColumns, isApiToken } from '../../models/access-view.model';
 import { AccessSelectionService, type AccessDetailKind } from '../../services/access-selection.service';
 import { AccessService } from '../../services/access.service';
 

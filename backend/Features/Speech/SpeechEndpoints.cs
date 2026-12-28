@@ -4,7 +4,7 @@ using AgentStudio.Security;
 namespace AgentStudio.Speech;
 
 internal sealed record SpeechSampleRequest(string? Voice, string? Style);
-internal sealed record SpeechSampleResponse(string Url, double Seconds);
+internal sealed record SpeechSampleResponse(string Url, double Seconds, string Text);
 internal sealed record SpeechLimitRequest(decimal? MonthlyLimitUsd);
 
 /// <param name="Calculated">Always true: the amount is a calculation from the list price, not a bill of Google.</param>
@@ -81,7 +81,7 @@ internal static class SpeechEndpoints
                     clock.GetUtcNow().UtcDateTime + SampleRetention, mayWait: false, permitted: null, lifetime.ApplicationStopping);
                 return result switch
                 {
-                    { Sound: { } sound } => Results.Ok(new SpeechSampleResponse(sound.Url, sound.Seconds)),
+                    { Sound: { } sound } => Results.Ok(new SpeechSampleResponse(sound.Url, sound.Seconds, SampleText)),
                     { Outcome: SpeechOutcome.NoKey } => Results.Conflict(new { errorCode = "no-key", error = "The workspace has no Gemini key that Google accepts." }),
                     { Outcome: SpeechOutcome.Limit } => Results.Conflict(new { errorCode = "limit", error = "The monthly limit for speech is reached." }),
                     _ => Results.Json(new { errorCode = "speech-failed", error = "Google returned no sound. Try again in a minute." },

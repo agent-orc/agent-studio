@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using AgentRunner;
+using AgentStudio.TaskServer.Contracts;
 using Xunit;
 
 namespace AgentRunner.Tests;
@@ -28,6 +29,24 @@ public sealed class DurableAgentProcessTests
 
         Assert.Equal(image, spec.CodexImageEnabled);
         Assert.Equal(web, spec.CodexWebEnabled);
+    }
+
+    [Theory]
+    [InlineData("codex", "coding", RunWebAccess.NoWeb, "*", RunWebAccess.NoWeb)]
+    [InlineData("codex", "coding", null, "*", RunWebAccess.MayChangeFiles)]
+    [InlineData("codex", "research", null, "AGT-34", RunWebAccess.ReadOnly)]
+    [InlineData("claude", "research", null, "*", RunWebAccess.NoWeb)]
+    [InlineData("claude", "coding", RunWebAccess.MayChangeFiles, null, RunWebAccess.MayChangeFiles)]
+    public void Web_access_of_the_claim_wins_over_the_host_task_list(
+        string cli, string mode, string? claimed, string? webTasks, string expected)
+    {
+        var (options, _, _, _) = RunnerOptions.Parse([], name => name == "RUNNER_CODEX_WEB_TASKS" ? webTasks : null);
+
+        var spec = DurableAgentProcess.BuildSpec(options, Path.GetTempPath(), "fixture", Path.GetTempPath(),
+            new RunSpecDto(CliType: cli, CardMode: mode, WebAccess: claimed), cleanContextKey: "AGT-34");
+
+        Assert.Equal(expected, spec.WebAccess);
+        Assert.Equal(expected != RunWebAccess.NoWeb, spec.CodexWebEnabled);
     }
 
     [Fact]

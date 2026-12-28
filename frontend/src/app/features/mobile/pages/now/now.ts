@@ -14,7 +14,9 @@ import { SERVERS_ROUTE } from '../../models/mobile-route';
 import { serversLead } from '../../models/server-brief';
 import { MobileNowSheetComponent } from './components/now-sheet/now-sheet';
 import type { NowRunningCard } from './models/now.model';
-import { dayViews, recoveryLine, reviewLine, technologyRows, technologyTitle, waitingLine, workLine } from './models/now-text';
+import {
+  dayViews, openChangesLine, recoveryLine, reviewLine, surenessLine, technologyRows, technologyTitle, waitingLine, workLine,
+} from './models/now-text';
 import { MobileNowService } from './services/mobile-now.service';
 
 /**
@@ -63,6 +65,17 @@ export class MobileNowPageComponent {
     const response = this.response();
     const recoveries = response?.recoveries ?? null;
     return recoveries === null && !response?.unavailable.includes('recoveries') ? null : recoveryLine(recoveries);
+  });
+
+  /** Null hides the section: no project has quick changes, or the answer is older than the figure. Empty means unavailable. */
+  protected readonly sureness = computed(() => {
+    const response = this.response();
+    if (response?.unavailable.includes('quickChanges')) return [];
+    if (!response?.quickChanges?.length) return null;
+    const clock = new Date(this.clock());
+    return response.quickChanges.map(row => ({
+      name: `${row.project}, ${row.target}`, sure: surenessLine(row), open: openChangesLine(row, clock, response.timeZone),
+    }));
   });
 
   protected readonly title = computed(() => {

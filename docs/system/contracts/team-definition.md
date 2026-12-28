@@ -173,10 +173,10 @@ them reads and shows as before.
       "tone": { "warmth": 40, "directness": 80, "scepticism": 75, "humour": 10, "length": 25, "formality": 50 },
       "habit": "Names the source of every number.",
       "voice": "Short, calm sentences. Says first what is missing.",
-      "answerLength": { "chat": 2, "alert": 1, "round": 1 },
+      "answerLength": { "chat": 2, "alert": 1, "round": 1, "report": 4 },
       "portrait": "<SHA-256 of the stored picture>",
       "recipe": { "seed": 7 },
-      "speech": { "voice": "Alto", "rate": 1.0, "pitch": 1.0 }
+      "speech": { "voice": "Gacrux", "rate": 1.0, "pitch": 1.0 }
     }
   }
 }
@@ -191,10 +191,10 @@ them reads and shows as before.
 | `presentation.tone` | Sliders `warmth`, `directness`, `scepticism`, `humour`, `length`, `formality` | 0 to 100 each |
 | `presentation.habit` | What one recognises the member by | 1 to 160 characters |
 | `presentation.voice` | The style text made from tone and habit; the only one of these texts the model gets | 1 to 240 characters |
-| `presentation.answerLength` | `chat`, `alert` and `round`; `chat` and `alert` are required in it | 1 (one line) to 4 (full) |
+| `presentation.answerLength` | `chat`, `alert`, `round` and `report`; `chat` and `alert` are required in it. Without `round` the morning round decides, without `report` a report has length 4 | 1 (one line) to 4 (full) |
 | `presentation.portrait` | Name of the [stored picture](studio-data-repository.md#member-portraits) | Lowercase SHA-256 of the file |
 | `presentation.recipe` | Values from which the picture was drawn | JSON object of at most 2048 bytes |
-| `presentation.speech` | `voice` (name of at most 100 characters), `rate` and `pitch`; stored, Studio does not speak yet | 0.5 to 2 for `rate` and `pitch` |
+| `presentation.speech` | `voice` (name of at most 100 characters) and `rate` for the [spoken round](filesystem.md#speech-agt-5606); a name Studio does not have leaves the voice of the role. `pitch` is stored and not used | 0.5 to 2 for `rate` and `pitch` |
 
 Every text is one line without control characters. Sliders are whole numbers.
 
@@ -257,11 +257,44 @@ lists. The first file with a `presentation` for the member counts as a whole.
 | Team page (Work, People) | Picture | Monogram |
 | Chat (answers, recipient, mentions, second opinions) | Picture | Monogram |
 
-**Style note.** The instructions of a member in the chat get one line from
+**Style note.** The instructions of a member in the chat and in every session of
+the [morning round](filesystem.md#runs-of-the-morning-round-agt-5544) get one line from
 `TeamMemberStyleNote.For`: the `voice`, the answer length of the place, and
 "This note is about wording only. It changes no fact, number, right or mark."
 A member with neither value gets no line. The rest of the instructions, the
-rights and the tools are the same with and without it.
+rights and the tools are the same with and without it. In the round the line
+also says that the language, the format, the fields and the limits come first.
+
+**Try a tone (AGT-5579).** `POST
+/api/workspaces/{id}/team-members/{memberId}/presentation/samples` asks a member
+three fixed questions with fixed example facts, each once in the stored and once
+in a draft tone. Only the Owner may call it. It writes neither the team file nor
+a chat.
+
+- Request: `{ "voice": "<style text>", "projectId": "PROJ-001" }`. An empty or
+  missing `voice` is a member without a style text. `projectId` names the project
+  whose team file counts, without it the project the member is placed in. The
+  stored answer length of the chat applies to all answers.
+- Answer: `tokens`, the sum of all calls that reported their usage, and three
+  `samples`. Each has `question`, `facts`, `current` and `draft` with `text` or
+  `error` (`time-limit`, `no-quota`, `no-host`, `model-failed`), and `comparison`
+  with `sameFacts`, `missingInCurrent` and `missingInDraft`. `comparison` is null
+  when one of the two answers is missing.
+- The comparison (`SampleFacts`) is a pure function. Every number, time and state
+  word (red, green, blocked, nothing to do) of the facts must be in both answers.
+  It knows other forms, such as `2:20 pm` or "three", but not the meaning of a
+  sentence. It is a hint and blocks no save.
+- The answers come from the chat model of the member, as one-shot calls in an
+  empty folder. Claude gets no tools. Codex has no switch for that: it keeps the
+  read-only sandbox of the chat, and the instructions forbid tools.
+- Limits: six answers, 60 seconds for all of them together, one try at a time per
+  person. A host that takes one call after another may leave the last answers with
+  `time-limit`; such a call can still end on the host and use tokens that the
+  answer does not count. The usage of the workspace has the calls under the
+  source `tone-sample`.
+- Refusals: 400 `invalid-voice`; 404 `workspace-not-found`, `project-not-found` or
+  `team-member-instance-not-found`; 409 `team-member-retired`, `samples-running`
+  or `sample-model-unsupported`, when the chat model cannot answer without a chat.
 
 ## Naming strategy
 
@@ -538,7 +571,7 @@ as resolution.
 | Method and suffix | Request | Successful response |
 |---|---|---|
 | `POST /load` | No body | `scope`, the `owner` display name, `definition`, the active file `version`, and the workspace's `members`, Agent `roles`, decision `operations` and `workspaceMembers` eligible as cross-team escalation targets. An unpublished scope returns an empty schema-1 definition and null version. `members` includes stable IDs, current and previous handles, role revisions, and grantable operations. `roles` includes available activation slots at the requested place. `operations` marks the decisions reserved for the Owner. `installationNamingStrategy` is the installation default strategy as `{kind, theme, names, order}`, which the editor shows as the preselected value. `savesPresentation` says whether this installation writes [look and voice](#look-and-voice). |
-| `POST /presentation/versions` | No body | `versions`: the last ten changes of [look and voice](#look-and-voice) in the history of the team file, newest first, each with `version`, `atUtc`, `person`, `style` and `members` (the `presentation` per member). Commits that change something else are left out. Owner only. |
+| `POST /presentation/versions` | No body | `versions`: the last ten changes of [look and voice](#look-and-voice) in the history of the team file, newest first, each with `version`, `atUtc`, `person`, `style` and `members` (the `presentation` per member). Commits that change something else are left out. Studio reads at most 200 commits of the file; when there are more, the oldest change in this window is left out, because the state before it is not known. Owner only. |
 | `POST /check` | The draft definition in file format | `issues` from the fixed limits. Every issue has `severity`, `code`, `message` and `memberIds` with the affected instance IDs when available. Resolution warnings also include `memberIds`. A workspace check includes errors in dependent project teams. |
 | `POST /publish` | `definition` plus `baseVersion` copied from the read, including null for a first publication, and optional `reason` | `version` and `issues`. The server checks again and commits under the caller's name through the data repository. An identical active definition returns its existing version, including on retry after an interrupted response. Use the returned `version` as the base for the next edit. |
 | `POST /members/{memberId}/retire` | Stable instance ID and optional body with `reason`, `successor` and `relations` | The retired member, with its identity and history retained. The handover removes it from the team files, reassigns or empties the relations and rights it holds, and moves its notes and goals ([retirement with handover](people-partner-review.md#retirement-with-handover)). An unknown member in this team returns 404; repeating the retirement of a member the handover already removed returns it. A retirement that would violate a fixed limit of the team checks, as the handover leaves the teams, returns 422 `change-fixed-limit` ([change impact](change-impact.md)). |

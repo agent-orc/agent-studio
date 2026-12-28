@@ -4,7 +4,7 @@ import { toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { catchError, of, switchMap } from 'rxjs';
 
 import type { RegistryWorkspaceListItem } from '../../models/task.model';
-import type { LiveBuild } from './components/live-state-control/live-state-control';
+import { quickInterface, type LiveBuild } from './components/live-state-control/live-state-control';
 import { StudioTabStateService } from '../../core/navigation/studio-tab-state.service';
 import { ShellAccessService } from '../../services/shell-access.service';
 import { clearVisibleInterval, setVisibleInterval } from '../../utils/visible-interval';
@@ -43,8 +43,9 @@ export class StudioHeaderCockpit {
   ));
   readonly liveDeploy = computed(() => {
     const build = this.build();
+    const quick = quickInterface(build);
     return build?.commit && /^[a-f0-9]{7,40}$/i.test(build.commit)
-      ? `Live${build.version ? ' ' + build.version : ''} · ${build.commit.slice(0, 9)}`
+      ? `Live${build.version ? ' ' + build.version : ''} · ${quick ? `Interface ${quick.interface}, server ${quick.server}` : build.commit.slice(0, 9)}`
       : null;
   });
   private currentWorkspaceId: string | null | undefined;

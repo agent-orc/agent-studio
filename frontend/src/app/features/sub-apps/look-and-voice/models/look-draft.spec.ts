@@ -9,7 +9,7 @@ const MEMBERS: LookMember[] = [
 const SHA = 'c'.repeat(64);
 const stored = {
   line: 'A line', tone: { warmth: 80, directness: 50, scepticism: 50, humour: 50, length: 50, formality: 50, later: 3 }, habit: 'A habit', voice: 'Written by a person.',
-  answerLength: { chat: 1, alert: 1 }, portrait: SHA, recipe: { set: 'toys', picture: 'Train', colour: 'Green' }, speech: { voice: 'x' },
+  answerLength: { chat: 1, alert: 1 }, portrait: SHA, recipe: { set: 'toys', picture: 'Train', colour: 'Green' }, speech: { voice: 'Of a later version', pitch: 1.1 },
 } as MemberPresentation;
 const team = (presentation?: MemberPresentation, set?: string) => ({
   members: ['a', 'b'], rights: ['kept'], ...(set ? { presentationStyle: { set } } : {}),
@@ -20,7 +20,7 @@ const publish = (definition: ReturnType<typeof team>, draft: ReturnType<typeof s
 describe('look draft', () => {
   it('starts with the suggestion of the role, or in the middle for any other role', () => {
     const draft = startDraft(team(), MEMBERS, 'flowers', null);
-    expect(draft.members['a']).toMatchObject({ habit: 'Stays calm and names first what stops without the Owner', answerLength: { chat: 3, alert: 2 } });
+    expect(draft.members['a']).toMatchObject({ habit: 'Stays calm and names first what stops without the Owner', answerLength: { chat: 2, alert: 1, report: 4 }, speech: { voice: 'Gacrux', rate: 1 } });
     expect(draft.members['b']).toMatchObject({ line: '', habit: '', tone: { warmth: 50, formality: 50 } });
     expect(hasSuggestions(team(), MEMBERS)).toBe(true);
   });
@@ -31,6 +31,8 @@ describe('look draft', () => {
     expect(draft.members['b'].pictures['toys']).toEqual(stored.recipe);
     const saved = publish(definition, draft);
     expect(saved).toMatchObject({ rights: ['kept'], presentationStyle: { set: 'toys' }, memberSettings: { b: { attributes: 'kept', presentation: { ...stored, portrait: 'new' } } } });
+    // A team file without a report length means the full report.
+    expect(saved.memberSettings.b.presentation).toMatchObject({ answerLength: { report: 4 }, speech: { voice: 'Of a later version', rate: 1, pitch: 1.1 } });
     expect(saved.memberSettings.b.presentation!.answerLength).not.toHaveProperty('round');
     expect(hasSuggestions(saved, MEMBERS)).toBe(false);
   });
@@ -60,11 +62,32 @@ describe('look draft', () => {
 
   it('puts an earlier version over the present team', () => {
     const start = startDraft(team(), MEMBERS, 'flowers', null);
-    const draft = withVersion(start, { style: { set: 'toys' }, members: { b: stored, gone: stored } }, MEMBERS, 'toys', null);
+    const draft = withVersion(start, { style: { set: 'toys' }, members: { b: stored, gone: stored } }, team(), MEMBERS, 'toys', null);
     expect(Object.keys(draft.members)).toEqual(['a', 'b']);
     expect(draft.members['b']).toMatchObject({ line: 'A line', pictures: { toys: stored.recipe } });
     expect(draft.members['a'].habit).toBe(start.members['a'].habit);
     expect(pictureKey(draft.members['a'].pictures['flowers'])).toBe(pictureKey(start.members['a'].pictures['flowers']));
+  });
+
+  it('takes a member the version does not know from the team file, not from the draft', () => {
+    const definition = team(stored, 'toys');
+    const start = startDraft(definition, MEMBERS, 'toys', null);
+    const edited = withSet({ ...start, members: { ...start.members,
+      b: { ...start.members['b'], line: 'Not saved', habit: 'Not saved', speech: { voice: 'Puck', rate: 1.3 }, pictures: { toys: { set: 'toys', picture: 'Robot', colour: 'Blue' } } } } }, MEMBERS, 'flowers', null);
+    const draft = withVersion(edited, { style: { set: 'toys' }, members: { a: { line: 'An earlier line' } } }, definition, MEMBERS, 'toys', null);
+    expect(draft.members['a'].line).toBe('An earlier line');
+    const { pictures, ...values } = draft.members['b'];
+    const { pictures: storedPictures, ...storedValues } = start.members['b'];
+    expect(values).toEqual(storedValues);
+    expect(pictures['toys']).toEqual(storedPictures['toys']);
+    expect(pictures['flowers'], 'what was tried out in another set stays').toEqual(edited.members['b'].pictures['flowers']);
+
+    // In another set than the stored one the member has no picture yet.
+    const birds = withVersion(edited, { style: { set: 'birds' }, members: {} }, definition, MEMBERS, 'birds', null);
+    expect(birds.members['b'].pictures['birds']).toMatchObject({ set: 'birds' });
+    expect(birds.members['b'].line).toBe('A line');
+    // A version without a style leaves the one of the team file.
+    expect(withVersion({ ...edited, baseStyle: null }, { style: null, members: {} }, definition, MEMBERS, 'toys', null).baseStyle).toEqual({ set: 'toys' });
   });
 
   it('starts anew for a set of a later version', () => {

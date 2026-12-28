@@ -106,10 +106,12 @@ AgentStudio.Deploy.ProdPromotionService | Singleton | AgentStudio.Deploy.ProdPro
 AgentStudio.Deploy.ProductStateService | Singleton | AgentStudio.Deploy.ProductStateService
 AgentStudio.Deploy.ProductionReleaseEvidence | Singleton | AgentStudio.Deploy.ProductionReleaseEvidence
 AgentStudio.Deploy.QuickChangeEvidence | Singleton | AgentStudio.Deploy.QuickChangeEvidence
+AgentStudio.Deploy.QuickChangeFigures | Singleton | AgentStudio.Deploy.QuickChangeFigures
 AgentStudio.Deploy.QuickChangeLiveService | Singleton | AgentStudio.Deploy.QuickChangeLiveService
 AgentStudio.Deploy.QuickChangeLiveVersion | Singleton | AgentStudio.Deploy.QuickChangeLiveVersion
 AgentStudio.Deploy.QuickChangeService | Singleton | AgentStudio.Deploy.QuickChangeService
 AgentStudio.Deploy.QuickCheckService | Singleton | AgentStudio.Deploy.QuickCheckService
+AgentStudio.Deploy.QuickMasterService | Singleton | AgentStudio.Deploy.QuickMasterService
 AgentStudio.Deploy.ReleaseArtifactRegistry | Singleton | AgentStudio.Deploy.ReleaseArtifactRegistry
 AgentStudio.Deploy.ReleaseCandidateEvidence | Singleton | AgentStudio.Deploy.ReleaseCandidateEvidence
 AgentStudio.Deploy.ReleaseCandidateGate | Singleton | AgentStudio.Deploy.ReleaseCandidateGate
@@ -312,6 +314,7 @@ AgentStudio.Integration.DeliveryIntegrationQueueBoard | Singleton | AgentStudio.
 AgentStudio.Integration.IArtifactUploadAfterSettlementAlarm | Singleton | factory -> AgentStudio.Integration.IArtifactUploadAfterSettlementAlarm
 AgentStudio.Integration.IDevelopCoverageGit | Singleton | AgentStudio.Integration.DevelopCoverageGit
 AgentStudio.Integration.IEvidenceFlushAlarm | Singleton | factory -> AgentStudio.Integration.IEvidenceFlushAlarm
+AgentStudio.Integration.IFullCheckPriority | Singleton | factory -> AgentStudio.Integration.IFullCheckPriority
 AgentStudio.Integration.IIntegrationBranchHistory | Singleton | AgentStudio.Integration.GitIntegrationBranchHistory
 AgentStudio.Integration.IIntegrationLaneStallAlarm | Singleton | factory -> AgentStudio.Integration.IIntegrationLaneStallAlarm
 AgentStudio.Integration.IManagedProjectArtifactCommitService | Singleton | AgentStudio.Integration.ManagedProjectArtifactCommitService
@@ -328,6 +331,7 @@ AgentStudio.Integration.PostMergeGateScheduler | Singleton | AgentStudio.Integra
 AgentStudio.Integration.PostMergeIncidentService | Singleton | AgentStudio.Integration.PostMergeIncidentService
 AgentStudio.Integration.PostMergeModeService | Singleton | AgentStudio.Integration.PostMergeModeService
 AgentStudio.Integration.PostMergeRunStore | Singleton | AgentStudio.Integration.PostMergeRunStore
+AgentStudio.Integration.ProjectFaultRates | Singleton | AgentStudio.Integration.ProjectFaultRates
 AgentStudio.Integration.PublishedGateEvidenceBackfill | Singleton | AgentStudio.Integration.PublishedGateEvidenceBackfill
 AgentStudio.Integration.RemoteDeliveryIntegrationCoordinator | Singleton | AgentStudio.Integration.RemoteDeliveryIntegrationCoordinator
 AgentStudio.Integration.ResultPushJournal | Singleton | AgentStudio.Integration.ResultPushJournal
@@ -1004,6 +1008,7 @@ AgentStudio.TeamMembers.OrganisationDepartment | Singleton | AgentStudio.TeamMem
 AgentStudio.TeamMembers.PeoplePartner | Singleton | AgentStudio.TeamMembers.PeoplePartner
 AgentStudio.TeamMembers.PeoplePartnerReviews | Singleton | AgentStudio.TeamMembers.PeoplePartnerReviews
 AgentStudio.TeamMembers.PerformanceEngineerSources | Singleton | factory -> AgentStudio.TeamMembers.PerformanceEngineerSources
+AgentStudio.TeamMembers.PresentationSamples | Singleton | AgentStudio.TeamMembers.PresentationSamples
 AgentStudio.TeamMembers.ProjectSkillPinService | Singleton | AgentStudio.TeamMembers.ProjectSkillPinService
 AgentStudio.TeamMembers.ProjectSkillPinStore | Singleton | AgentStudio.TeamMembers.ProjectSkillPinStore
 AgentStudio.TeamMembers.QuotaStewardRounds | Singleton | factory -> AgentStudio.TeamMembers.QuotaStewardRounds
@@ -1305,6 +1310,7 @@ Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Tasks.AcceptanceCandidateObserver
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Gates.GateEnvironmentRetryHostedService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Runner.OperatorSweepHostedService
+Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.MorningRound.MorningRoundService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Watcher.WatcherHostedService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMembers.InstallationAssignmentRunner
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Operator.CapacityTrialMonitor
@@ -1316,6 +1322,7 @@ Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Operator.P
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Operator.ServerHistoryWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMembers.FleetOperatorSubscriber
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMembers.SteeringCaseSubscriber
+Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMembers.TeamMemberRoleUpdateWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMembers.TeamMemberRunNowWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMembers.TeamMemberNotesWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMembers.PeoplePartnerWorker

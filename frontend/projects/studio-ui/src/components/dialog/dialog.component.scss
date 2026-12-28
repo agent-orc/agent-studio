@@ -12,6 +12,8 @@
   z-index: 1000;
   background: var(--studio-scrim);
   display: grid;
+  /* A track that grows with the panel would push it off-centre on a phone. */
+  grid-template-columns: 100%;
   place-items: center;
   padding: var(--studio-spacing-5);
 }

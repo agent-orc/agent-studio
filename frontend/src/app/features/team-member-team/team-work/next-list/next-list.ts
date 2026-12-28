@@ -1,13 +1,13 @@
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
-import { teamHref } from '../../../../core/navigation/studio-route';
 import { initial, type TeamMember } from '../../../../domain/team/team-brief';
+import { MemberButtonComponent } from '../../../member-menu';
 import { MemberPictureComponent } from '../../member-picture/member-picture';
 import { clockText, type WorkSession } from '../team-work.model';
 
 /** The sessions that run now and the next ones of the week. */
 @Component({
   selector: 'app-work-next-list',
-  imports: [MemberPictureComponent],
+  imports: [MemberButtonComponent, MemberPictureComponent],
   templateUrl: './next-list.html',
   styleUrl: './next-list.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -23,9 +23,8 @@ export class NextListComponent {
   protected readonly rows = computed(() => this.sessions().map(session => {
     const name = this.members().find(member => member.id === session.member)?.name ?? 'A member';
     return {
-      id: `${session.member} ${session.at} ${session.kind} ${session.target ?? ''}`, at: session.at, running: session.running,
+      id: `${session.member} ${session.at} ${session.kind} ${session.target ?? ''}`, at: session.at, running: session.running, member: session.member,
       name, initial: initial(name), portraitUrl: this.portraits().get(session.member), when: when(session, this.now()), text: subject(session, this.now()),
-      href: teamHref({ kind: 'team', teamMemberId: session.member, workspaceId: this.workspaceId() }),
     };
   }));
 }

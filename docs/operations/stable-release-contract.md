@@ -61,6 +61,9 @@ runs the ordered `release.restore` commands from that same definition, so the
 project, not the updater, owns its lock and restore paths. The
 backend copies the manifest beside the published assembly and exposes the
 same identity from `GET /api/system/about` and `GET /api/system/version`.
+Both also return `interfaceCommit`: the commit of a
+[quick interface change](quick-changes.md#live-in-master-of-agent-studio) that is live
+over the published frontend, and null when the interface is the one of `commit`.
 `GET /healthz` remains body-compatible and adds a tag response header. It adds
 `X-Agent-Studio-Commit` when a published artifact commit is available.
 
@@ -75,7 +78,10 @@ returns from a backend restart. If
 the commits differ, it shows **Agent Studio was updated – reload to continue**
 with a Reload button. The notice stays visible until dismissed or reloaded; after a
 reconnect it appears again if the tab is still stale. Reload the tab to use the
-new frontend. Composer drafts persist per tab through the reload.
+new frontend. Composer drafts persist per tab through the reload. Before the notice
+appears, the tab reads `GET /api/system/version` once. A tab whose own commit is the
+`interfaceCommit` runs the live interface, so it shows no notice until another server
+commit answers.
 
 Development builds without a published commit do not show this notice.
 

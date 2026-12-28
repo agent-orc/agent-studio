@@ -32,7 +32,10 @@
     <app-look-members [chosen]="chosen.id" (memberChosen)="chooseMember($event)" />
     <div class="cards">
       <app-look-picture [member]="chosen" />
-      <app-look-voice [member]="chosen" />
+      <div class="cards__words">
+        <app-look-voice [member]="chosen" />
+        <app-look-speech [member]="chosen" />
+      </div>
     </div>
   </div>
   <section class="save" aria-label="Save" data-testid="look-save-bar">

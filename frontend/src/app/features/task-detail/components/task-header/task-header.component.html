@@ -150,6 +150,9 @@
           <app-icon [name]="badge.icon" /> {{ badge.label }}
         </span>
       }
+      @if (webAccessNotice(); as notice) {
+        <sui-status-indicator tone="info" [label]="notice" [compact]="true" [wrap]="true" testId="detail-web-access" />
+      }
     </div>
 
     <div class="td-header__telemetry" data-testid="task-header-telemetry">

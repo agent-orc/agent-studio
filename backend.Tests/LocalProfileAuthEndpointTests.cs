@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
 namespace AgentStudio.Tests;
@@ -93,15 +94,8 @@ public sealed class LocalProfileAuthEndpointTests : IDisposable
         await BootstrapOwner(owner);
 
         const string operatorPassword = "temporary operator password!";
-        var create = await owner.PostAsJsonAsync("/api/auth/users", new
-        {
-            username = "local.operator",
-            displayName = "Local Operator",
-            role = StudioRoles.Operator,
-            projects = Array.Empty<string>(),
-            temporaryPassword = operatorPassword
-        });
-        create.EnsureSuccessStatusCode();
+        factory.Services.GetRequiredService<AccessSecurityStore>().CreateUser(
+            new CreateUserRequest("local.operator", "Local Operator", StudioRoles.Operator, [], operatorPassword));
 
         using var operatorClient = CreateClient(factory);
         var login = await operatorClient.PostAsJsonAsync("/api/auth/login", new

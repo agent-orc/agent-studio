@@ -19,4 +19,18 @@ internal sealed record RoundVoice(string Voice, string Style = SpeechVoices.Defa
         "cost-controller" => "Schedar",
         _ => "Charon",
     });
+
+    /// <summary>
+    /// The default of a role with what the team file sets for the member. The file may name a voice this version
+    /// does not have; the member then speaks with the voice of the role.
+    /// </summary>
+    internal static RoundVoice Of(string roleId, string? voice, decimal? rate, int? parts)
+    {
+        var role = Of(roleId);
+        return role with
+        {
+            Voice = voice is not null && SpeechVoices.All.Contains(voice) ? voice : role.Voice,
+            Rate = (double)(rate ?? 1), FixedParts = parts,
+        };
+    }
 }

@@ -20,14 +20,11 @@ h3 {
 
 legend { margin-block-end: var(--studio-spacing-2); }
 
-.sliders,
-.lengths {
+.sliders {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--studio-spacing-4) var(--studio-spacing-6);
 }
-
-.lengths { gap: var(--studio-spacing-3); }
 
 .slider {
   display: grid;
@@ -76,8 +73,7 @@ legend { margin-block-end: var(--studio-spacing-2); }
 }
 
 @media (width < 768px) {
-  .sliders,
-  .lengths { grid-template-columns: minmax(0, 1fr); }
+  .sliders { grid-template-columns: minmax(0, 1fr); }
 
   .slider input { height: var(--studio-target-coarse-min); }
 }
