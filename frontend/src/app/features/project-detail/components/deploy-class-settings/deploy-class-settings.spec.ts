@@ -25,7 +25,7 @@ describe('DeployClassSettingsComponent', () => {
 
   it('loads the effective settings and saves the Owner selection, hold and quick changes', () => {
     const { fixture, http, host, quick } = render({
-      deployClass: 'K2', holdAutomatic: false, quickChanges: 'off', quickChangesNote: null, canEdit: true,
+      deployClass: 'K2', holdAutomatic: false, quickChanges: 'off', quickChangesNote: null, betaReleaseBy: 'release-manager', canEdit: true,
     });
     const select = host.querySelector<HTMLSelectElement>('#deploy-class-select')!;
     const hold = host.querySelector('input')!;
@@ -40,12 +40,40 @@ describe('DeployClassSettingsComponent', () => {
     host.querySelector('button')!.click();
     const request = http.expectOne(url);
     expect(request.request.method).toBe('PUT');
-    expect(request.request.body).toEqual({ deployClass: 'K1', holdAutomatic: true, quickChanges: 'beta-and-master' });
-    request.flush({ deployClass: 'K1', holdAutomatic: true, quickChanges: 'beta-and-master', quickChangesNote: note });
+    expect(request.request.body).toEqual({ deployClass: 'K1', holdAutomatic: true, quickChanges: 'beta-and-master',
+      betaReleaseBy: 'release-manager' });
+    request.flush({ deployClass: 'K1', holdAutomatic: true, quickChanges: 'beta-and-master', quickChangesNote: note,
+      betaReleaseBy: 'release-manager' });
     fixture.detectChanges();
     expect(quick.value).toBe('beta-and-master');
     expect(host.textContent).toContain(note);
     expect(host.textContent).toContain('Deploy settings saved.');
+    http.verify();
+  });
+
+  it('saves who releases the Beta and shows the Owner for class K3', () => {
+    const { fixture, http, host } = render({
+      deployClass: 'K2', holdAutomatic: false, quickChanges: 'off', quickChangesNote: null, betaReleaseBy: 'owner', canEdit: true,
+    });
+    const releaseBy = host.querySelector<HTMLSelectElement>('#beta-release-by-select')!;
+    const pick = (select: HTMLSelectElement, value: string) => {
+      select.value = value;
+      select.dispatchEvent(new Event('change'));
+      fixture.detectChanges();
+    };
+    expect(releaseBy.value).toBe('owner');
+    expect([...releaseBy.options].map(option => option.text)).toEqual(['Owner', 'Release manager']);
+    pick(releaseBy, 'release-manager');
+    pick(host.querySelector<HTMLSelectElement>('#deploy-class-select')!, 'K3');
+    expect(releaseBy.value).toBe('owner');
+    expect(releaseBy.disabled).toBe(true);
+    expect(host.textContent).toContain('Class K3 stays with the Owner.');
+    pick(host.querySelector<HTMLSelectElement>('#deploy-class-select')!, 'K2');
+    expect(releaseBy.value).toBe('release-manager');
+    host.querySelector('button')!.click();
+    const request = http.expectOne(url);
+    expect(request.request.body).toEqual({ deployClass: 'K2', holdAutomatic: false, quickChanges: 'off', betaReleaseBy: 'release-manager' });
+    request.flush({ deployClass: 'K2', holdAutomatic: false, quickChanges: 'off', quickChangesNote: null, betaReleaseBy: 'release-manager' });
     http.verify();
   });
 

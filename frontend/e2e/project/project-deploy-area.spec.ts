@@ -43,6 +43,7 @@ const MISSING = Symbol('missing route');
 // AGT-3879 running Studio instance fixtures; imports hoist, so this sits apart from the shared import block.
 import { instanceDeployFixture } from '../../src/app/features/project-detail/testing/instance-deploy-fixtures';
 import { openProjectDestination } from '../helpers/studio-nav';
+import { betaNotReadyFixture, betaReleaseFixture } from '../../src/app/features/project-detail/testing/beta-release-fixtures';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
 /** Refreshes the area after moving the pinned clock: the AGT-3879 instance section re-reads when the area clock moves. */
 async function refreshLater(page: Page, seconds: number): Promise<void> {
@@ -275,6 +276,70 @@ const fullMocks = (extra: Partial<DeployMocks> = {}): DeployMocks => ({
 });
 
 test.describe('Project Deploy area (mocked)', () => {
+  test('the Owner releases the Beta to Master, sees what is missing, and holds releases', async ({ page }) => {
+    let view = betaReleaseFixture({ releaseBy: 'release-manager', decision: {
+      id: 'DEC-WEB-9', status: 'wait', reason: 'Card WEB-35 has an open report about the login.',
+      decidedBy: 'Release manager Riley', atUtc: '2026-10-19T08:00:00Z',
+    } });
+    const sent: unknown[] = [];
+    // Later routes win, so these sit in front of the mocked area.
+    const routes = async () => {
+      await page.route(`**${DEPLOY}/beta-release`, route => {
+        if (route.request().method() === 'POST') {
+          sent.push(route.request().postDataJSON());
+          view = betaReleaseFixture({ ...view, state: 'releasing', canRelease: false });
+        }
+        return route.fulfill(json(view));
+      });
+      await page.route(`**${DEPLOY}/settings`, route => {
+        const body = route.request().postDataJSON() as { holdAutomatic: boolean };
+        sent.push(body);
+        view = { ...view, held: body.holdAutomatic, canRelease: !body.holdAutomatic };
+        return route.fulfill(json({ deployClass: 'K2', ...body }));
+      });
+    };
+    const shots = async (name: string) => {
+      for (const [width, height] of [[1440, 900], [390, 844]]) {
+        await page.setViewportSize({ width, height });
+        for (const theme of ['light', 'dark'] as const) {
+          await setTheme(page, theme);
+          expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+          await page.screenshot({ path: path.join(results, `beta-release-${name}-${width}-${theme}.png`), animations: 'disabled' });
+        }
+      }
+      await page.setViewportSize({ width: 1440, height: 900 });
+    };
+    await openDeploy(page, fullMocks());
+    await expect(page.getByTestId('beta-release')).toHaveCount(0);
+    await routes();
+    await refreshLater(page, 1);
+    const section = page.getByTestId('beta-release');
+    await expect(section.getByTestId('beta-release-state')).toContainText('Ready for Master');
+    await expect(section.getByRole('button', { name: 'Release to Master' })).toBeVisible();
+    fs.mkdirSync(results, { recursive: true });
+    await shots('ready');
+
+    await section.getByRole('button', { name: 'Hold releases' }).click();
+    await expect(section.getByTestId('beta-release-held')).toHaveText('Releases are on hold');
+    await expect(section.getByRole('button', { name: 'Release to Master' })).toHaveCount(0);
+    await shots('on-hold');
+    await section.getByRole('button', { name: 'Remove hold' }).click();
+    await expect(section.getByTestId('beta-release-held')).toHaveCount(0);
+
+    const ready = view;
+    view = betaNotReadyFixture({ releaseBy: 'release-manager' });
+    await refreshLater(page, 2);
+    await expect(section.getByTestId('beta-release-missing').getByRole('listitem')).toHaveCount(3);
+    await expect(section.getByRole('button', { name: 'Release to Master' })).toHaveCount(0);
+    await shots('not-ready');
+
+    view = ready;
+    await refreshLater(page, 3);
+    await section.getByRole('button', { name: 'Release to Master' }).click();
+    await expect(section.getByTestId('beta-release-state')).toContainText('Going to Master');
+    expect(sent).toEqual([{ holdAutomatic: true }, { holdAutomatic: false }, { releaseId: 'rel-2' }]);
+  });
+
   test('Stop and Remove explain retention and require a later host confirmation', async ({ page }) => {
     const environments: ProjectEnvironments = deployEnvironmentsFixture();
     const calls: string[] = [];
