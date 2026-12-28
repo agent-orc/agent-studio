@@ -95,7 +95,7 @@ A sub-app is another way to look at the same work, next to the normal Studio pag
 | Open at start | The arrow beside "Studio" holds "Open at start on this device". Studio then opens the sub-app when the link has no address. Leaving through "Studio" keeps the choice; the same menu entry clears it |
 | Unknown address | An address without a known sub-app opens the normal Studio |
 
-The morning round shows where one project stands, through the six people who answer for it, and collects your answers to their open decisions. Nothing is sent before "Send" on the last page.
+The morning round shows where one project stands, through the six people who answer for it, and collects your answers to their open decisions. No decision is sent before "Send" on the last page. A question you type to a member is sent at once.
 
 | Element | Behaviour |
 |---|---|
@@ -104,6 +104,7 @@ The morning round shows where one project stands, through the six people who ans
 | One person | The report of one member: all six people at the top, the headline with a button to the matching Studio page, three key figures, the charts the member chose, the text in four parts ("What happened", "Why", "What I do next", "What I do not know"), the comparison, and "How this report was made". "Previous" and "Next" lead through all six |
 | Marks and sources | The text and each prepared answer say "Proven", "Derived" or "Unknown" and link their sources. A card shows the lane it is in now |
 | Prepared questions | A tap opens the answer the member wrote with the report. It asks no model and saves nothing |
+| Ask a member | Type a question on the page of a member. The question and the answer are messages in the chat of the project, so "Open in the chat" shows them there later. The steps and the text appear as they arrive, "Stop" ends the answer. While another answer runs in that chat, the question "waits for the answer before it" and can be taken back. The answer says "Proven", "Derived" or "Unknown" with its sources, or "Not marked" when the member gave no valid mark. A member can propose a colleague with "Continue with". The page lists the questions of this visit only. When the member cannot answer, for example because it is paused, the page gives the reason instead of the input |
 | Older figure | Figures and decisions are always live. When a figure changed after the text was written, the page says "The text is older than the figure" with both values and times |
 | New report | While a member writes, the last report stays. When a report failed, the picture is grey and the page gives the reason, the time and the last text with its date. On a day without a round the title names the last one, for example "Round of Friday" |
 | Decisions | The open questions of the project and of the whole workspace stand on the page of a member: releases and deploys with the release manager, an incident of an environment with deployment and hosting, all else with the chief of staff. Each shows its options, what an option leads to and the recommended one; none is chosen for you. A question Studio answers elsewhere has a link. Questions a member asks in a report stay on the Team page |

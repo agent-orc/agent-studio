@@ -15,6 +15,7 @@ import { ROUND_ROLES } from './models/round-role';
 import { counted } from './models/round-text';
 import { MorningRoundService } from './services/morning-round.service';
 import { RoundAnswersService } from './services/round-answers.service';
+import { RoundAskService } from './services/round-ask.service';
 
 /** Project shown last on this device. */
 export const ROUND_PROJECT_KEY = 'atp.studio.morning-round.project';
@@ -35,13 +36,13 @@ function writeLastProject(id: string): void {
  * The morning round: six figures and six people on one page
  * (`#/apps/morning-round/<project>/all`), one page per role with its report and open
  * questions (`/<role>`), and the minutes that send the answers (`/minutes`).
- * Nothing is written before "Send" in the minutes.
+ * No decision is written before "Send" in the minutes; a question to a member goes to the project chat at once.
  */
 @Component({
   selector: 'app-morning-round',
   imports: [EmptyStateComponent, LoadingSurfaceComponent, RoundMemberComponent, RoundMinutesComponent, RoundRailComponent, RoundStartComponent, StudioIconComponent],
-  // Per visit: chosen answers live as long as the open page.
-  providers: [DecideListService, DecideQuestionService, MorningRoundService, RoundAnswersService],
+  // Per visit: chosen answers and the questions to members live as long as the open page.
+  providers: [DecideListService, DecideQuestionService, MorningRoundService, RoundAnswersService, RoundAskService],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './morning-round.html',
   styleUrl: './morning-round.scss',

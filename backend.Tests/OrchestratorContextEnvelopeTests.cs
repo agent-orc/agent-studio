@@ -491,6 +491,27 @@ public sealed class OrchestratorContextEnvelopeTests : IDisposable
         Assert.Equal(
             new OrchestratorChatHandoverDto("member-1", "member-2", "Needs design input", "Reviewed the proposal."),
             turn.Handover);
+        Assert.Equal("derived", turn.Mark!.Mark);
+        Assert.Equal([new("goal", "GOAL-1")], turn.Mark.Sources);
+    }
+
+    [Fact]
+    public async Task TaskServerPersistence_SendsTheMarkOfAnAnswer()
+    {
+        using var handler = new AppendHandler();
+        var persistence = new TaskServerOrchestratorChatPersistence(new TestHttpClientFactory(handler));
+
+        await persistence.AppendAsync("project-a", _watchPath, null, new OrchestratorChatTurn
+        {
+            Id = "member_reply", Role = OrchestratorChatRoles.Orchestrator, Text = "FIX-31 first.",
+            Mark = new("proven", [new("card", "FIX-31")]),
+        }, default);
+
+        using var document = JsonDocument.Parse(handler.Body);
+        var mark = document.RootElement.GetProperty("turn").GetProperty("mark");
+        Assert.Equal("proven", mark.GetProperty("mark").GetString());
+        var source = Assert.Single(mark.GetProperty("sources").EnumerateArray());
+        Assert.Equal(("card", "FIX-31"), (source.GetProperty("kind").GetString(), source.GetProperty("ref").GetString()));
     }
 
     [Fact]
@@ -694,6 +715,22 @@ public sealed class OrchestratorContextEnvelopeTests : IDisposable
             };
     }
 
+    private sealed class AppendHandler : HttpMessageHandler
+    {
+        internal string Body { get; private set; } = "";
+
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Body = await request.Content!.ReadAsStringAsync(cancellationToken);
+            using var document = JsonDocument.Parse(Body);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(document.RootElement.GetProperty("turn").GetRawText()),
+            };
+        }
+    }
+
     private sealed class TranscriptHandler : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(
@@ -723,7 +760,8 @@ public sealed class OrchestratorContextEnvelopeTests : IDisposable
                                 "toInstanceId": "member-2",
                                 "reason": "Needs design input",
                                 "summary": "Reviewed the proposal."
-                            }
+                            },
+                            "mark": { "mark": "derived", "sources": [{ "kind": "goal", "ref": "GOAL-1" }] }
                         }]
                     }
                     """),

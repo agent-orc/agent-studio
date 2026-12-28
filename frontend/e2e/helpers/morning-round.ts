@@ -121,6 +121,9 @@ export async function mockRound(page: Page, absent: readonly string[] = []): Pro
     { cliId: 'claude', subscriptionKey: 'a', primary: true, fetchedAt: '2026-12-28T08:05:00Z', ttlSeconds: 600, suspicious: false, availability: { status: 'complete' },
       windows: [{ id: 'claude/weekly', label: 'Current week (all models)', usedPct: 64, resetAtUtc: '2026-12-31T08:00:00Z', resetLabel: null, suspiciousReason: null }] },
   ] }));
+  // Every member can answer in the project chat.
+  await page.route('**/api/runner/*/orchestrator-chat/recipient', route => json(route, { recipient: null, reason: 'multiple', unavailable: [],
+    candidates: instances(absent).map(({ instanceId, name, handle, roleId }) => ({ instanceId, name, handle: `@${handle}`, role: roleId })) }));
   // Without a round of the texts, and on a Studio without the board and the runs.
   await page.route(/\/morning-round(?:\?.*)?$/, route => json(route, { projectId: 'PROJ-001', date: null, members: [] }));
   await page.route('**/api/projects/*/morning-round/{board,runs}**', route => route.fulfill({ status: 404, body: '' }));
