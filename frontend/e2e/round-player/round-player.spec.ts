@@ -8,8 +8,8 @@ import { PHONES, expectNoHorizontalOverflow, json, phoneCapture } from '../helpe
 import { silence, sounding, trackSound } from '../helpers/round-sound';
 
 /**
- * AGT-5607: the player of the morning round. No Studio page holds it yet
- * (AGT-5609 places it), so the real components stand on the empty page of the
+ * AGT-5607: the player of the morning round on its own; `morning-round-board.spec.ts`
+ * covers it on the pages of Studio. The real components stand on the empty page of the
  * `round-player-mockup` app, which this spec builds itself. The route of the
  * spoken round is mocked and every sound is a short silent file. Screenshots at
  * 1440 and 390 px in light and dark go to `JOB_RESULTS_DIR/round-player/`.
@@ -159,7 +159,7 @@ test.describe('playing', () => {
     await expect.poll(() => sounding(page)).toBe(1);
 
     await page.getByTestId('close-page').click();
-    expect(await sounding(page), 'the sound stops with the page').toBe(0);
+    await expect.poll(() => sounding(page), 'the sound stops with the page').toBe(0);
     expect(heard.errors).toEqual([]);
   });
 

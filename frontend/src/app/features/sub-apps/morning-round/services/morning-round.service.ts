@@ -11,8 +11,9 @@ import {
   MAX_ROWS, bugsFigure, deploysFigure, environmentsFigure, questionsFigure, quotaFigure, reviewFigure,
   type BugsAnswer, type CycleTimeAnswer, type DeployRunPage, type FigureId, type LiveFigure, type OperationsAnswer, type QuotaAnswer, type RoundFigure,
 } from '../models/round-figures';
+import { SETUP, roundSubPath } from '../models/round-address';
 import { dayBefore, entryOf, localDay } from '../models/round-page';
-import { roundProjects, type RoundProject } from '../models/round-project';
+import { findRoundProject, roundProjects, type RoundProject } from '../models/round-project';
 import type { RoundAnswer, RoundRun, RoundStoredText } from '../models/round-record';
 import { ROUND_ROLES, type RoundRole } from '../models/round-role';
 import type { Part, RoundMember, RoundSeat } from '../models/round-seat';
@@ -62,6 +63,8 @@ export class MorningRoundService {
   private readonly now = inject(NowTickService).now;
   private readAt = Date.now();
 
+  /** False until the page around it may be shown; nothing is read then. */
+  readonly open = signal(false);
   /**
    * Whether the live figures are read. The overview of a project leaves them
    * out while the board has the figures.
@@ -74,8 +77,11 @@ export class MorningRoundService {
   readonly project = signal<RoundProject | null>(null);
 
   readonly projects = rxResource({
+    params: () => this.open() || undefined,
     stream: () => this.tasks.getRegistryWorkspaces().pipe(map(workspaces => roundProjects(list(workspaces), readStoredWorkspaceScope()))),
   });
+  /** A project has the name of the page "Schedule and skills", so the address of that page names its project. */
+  private readonly setupTaken = computed(() => this.projects.hasValue() && findRoundProject(this.projects.value(), SETUP) !== null);
   private readonly instances = this.read(project =>
     this.http.get<RoundInstance[]>(`${this.team(project)}/instances`).pipe(map(list)));
   private readonly reports = this.read(project =>
@@ -140,7 +146,7 @@ export class MorningRoundService {
 
   constructor() {
     effect(() => {
-      if (this.project()) untracked(() => void this.list.load());
+      if (this.open() && this.project()) untracked(() => void this.list.load());
     });
     effect(() => {
       const now = this.now();
@@ -166,6 +172,11 @@ export class MorningRoundService {
   retry(): void {
     if (this.list.pageState().failed) void this.list.load();
     this.reload(part => part.status() === 'error');
+  }
+
+  /** The complete address of a page of a project. */
+  subPath(project: RoundProject, page: string, member: string | null = null): string[] {
+    return roundSubPath(project.segment, page, member, this.setupTaken());
   }
 
   /** Read what the pages of the members need. */
@@ -195,7 +206,7 @@ export class MorningRoundService {
   }
 
   private read<T>(stream: (project: RoundProject) => Observable<T>, wanted: () => boolean = () => true) {
-    return rxResource({ params: () => wanted() ? this.project() ?? undefined : undefined, stream: ({ params }) => stream(params) });
+    return rxResource({ params: () => this.open() && wanted() ? this.project() ?? undefined : undefined, stream: ({ params }) => stream(params) });
   }
 
   private readDetail<T>(stream: (project: RoundProject) => Observable<T>) {

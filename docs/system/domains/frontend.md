@@ -354,15 +354,15 @@ other controls, and Shift+F10 opens its task actions menu.
 
 ### Phone view (AGT-5394)
 
-`#/m/<page>` is a separate phone view with the pages Today, Decide, Read and
-Team, and Operations at `#/m/now` below Today; the design is the [phone Dossier](../../mobile-app/index.html). The code
+`#/m/<page>` is a separate phone view with the pages Today, Decide, Projects, Read and
+Team, Operations at `#/m/now` below Today, and one project at `#/m/project/<id>` below Projects; the design is the [phone Dossier](../../mobile-app/index.html). The code
 lives in `features/mobile/`:
 
 - `MobileRouteService` (`index.ts`) reads the hash: `active`, `page` and
   `subPath`. `#/m` and an unknown page rewrite to `#/m/today`; `open()` pushes
   a history entry and notes the page it came from. `up()` goes back to that
   page, or to `parentRoute()` when the browser opened the address directly:
-  one segment up, and Today for Operations. It is created before the app
+  one segment up, Today for Operations, and Projects for one project. It is created before the app
   root, after `SubAppRouteService`, so what the Studio opens is decided before
   any desktop service reads the hash or sends a request.
 - What the Studio opens (AGT-5586) is in `models/mobile-entry.ts`. The path `/m`
@@ -408,6 +408,23 @@ lives in `features/mobile/`:
   with `heldCards`, or a permission this person can renew that has ended or ends within
   24 hours. `TodayVisitService` keeps what the last visit saw in `DeviceCopyStore`
   and compares with it; a visit after more than 30 minutes counts as a new one.
+- Projects (`pages/projects/`) and one project (`pages/project/`), AGT-5590, read
+  [`GET /api/operator/projects/brief`](../../operations/operator-api.md#read-how-every-project-is-doing)
+  through `ProjectBriefService`, which Today shares for "Your studio in numbers".
+  The addresses are `#/m/projects`, `#/m/projects/<stage>`, `#/m/project/<id>` and
+  `#/m/project/<id>/<stage>` with the stages of `models/brief-stage.ts`;
+  `parseMobileRoute()` leaves out an unknown stage. The stages of one project
+  replace each other in the history. The service reads again after five minutes
+  while a page is open. 403 and 404 mean that this person or this server has no
+  numbers: the copy goes, and Today leaves the block out. `models/project-brief.ts`
+  holds all wording. The server decides states and verdicts, the page only shows them.
+  `app-mobile-loop` is the ring and carries the text for screen readers;
+  `app-mobile-loop-track` is the line with names, which `LoopViewService` keeps
+  under `atp.studio.mobile.stages`. `app-mobile-line-chart` draws one number per
+  week; `lineShape()` holds its scale. The choice of the measure of success shows
+  only with `canSetMeasure`. The goals come from `GET /api/projects/{p}/goals`;
+  `TeamBriefService.goal()` asks the project's own workspace when the team's
+  workspace does not know the goal.
 - `app-mobile-usage` (`kit/mobile-usage/`) shows the subscriptions of
   `MobileNowService`, which reads again for it after five minutes. `models/usage.ts`
   computes the part of the week that is over from the seven days before
@@ -437,9 +454,10 @@ lives in `features/mobile/`:
   `app-comment-field` (`components/comment-field/`, four rows that grow to
   twelve), which the decision rail uses, too.
 - The Team page (AGT-5397) lives in `pages/team/`: `team.ts` chooses between the
-  list, `#/m/team/goal/<project>/<key>` and `#/m/team/member/<instance>`.
+  list, `#/m/team/archive` (the ended goals, AGT-5558),
+  `#/m/team/goal/<project>/<key>` and `#/m/team/member/<instance>`.
   `TeamBriefService` reads `GET /api/workspaces/{id}/team-members/brief` and its
-  two details for the workspace selected on this device, else the first one with
+  three details for the workspace selected on this device, else the first one with
   members, and sends `POST .../renew-grants` after `app-owner-step-up`. The words
   for every state are in `models/team-brief.ts`, and those of the renewal follow
   `team.permissionDuration`. A goal names the decisions of its document that wait
@@ -465,13 +483,14 @@ lives in `features/mobile/`:
 #### Copy on the device, connection and updates (AGT-5399)
 
 - `DeviceCopyStore` keeps the last answers of `attention/brief`,
-  `workbenches?view=brief`, `operator/now` and `team-members/brief`, the last ten
+  `workbenches?view=brief`, `operator/now`, `team-members/brief` and `operator/projects/brief`, the
+  titles of the goals per opened project, the last ten
   opened documents, the last visit of Today and the answers that were not sent, in the IndexedDB database
   `atp.studio.mobile.copy`. A page asks the server and reads its copy at the
   same time, shows the copy first and replaces it when the server answers.
   `MobileScrollService.keep()` holds the first visible card in its place
   meanwhile. It is one instance for the whole app, because the stores of the
-  Operations, Read and Team pages outlive the phone view that attaches the scroll area.
+  Operations, Projects, Read and Team pages outlive the phone view that attaches the scroll area.
   The Team copy also names the workspace choice of this device it was read for
   and is shown only while that choice stays (AGT-5529). The details of one goal
   or member have no copy, and renewing the permission needs a connection.
@@ -585,8 +604,9 @@ session and the routes of Studio. The design is the
   code. The frame scrolls to the top and focuses the page when the sub-path changes.
 - `frontend/e2e/sub-apps/sub-apps.spec.ts` covers the frame.
 
-The morning round (`features/sub-apps/morning-round/`) is the first sub-app. It
-writes nothing before "Send" on its last page.
+The morning round (`features/sub-apps/morning-round/`) is the first sub-app. Its
+round pages write no decision before "Send" on the last one. A question typed to a
+member goes to the project chat at once, and "Schedule and skills" saves at once.
 
 - Addresses: `#/apps/morning-round/<project>/all`, `/<role>` and `/minutes`. An incomplete
   address is completed with the project shown last on this device
@@ -599,6 +619,12 @@ writes nothing before "Send" on its last page.
 - `RoundBoardService` reads the round, `/board`, `/settings` and `/runs`. A route that answers
   404 or 403 leaves its part out: without a board the tiles show the live figures, without
   `/runs` there is no "Run again". An unfinished run is read again every five seconds.
+- The board places the players (AGT-5629): `<app-round-player>` in its head and one
+  `<app-member-player>` in each tile, both restyled through `::ng-deep` because the player has one
+  layout. Who speaks stands below the tiles for the round, and in the tile for one member. The
+  tile takes its progress and "Heard" from `RoundPlayerService`; "Heard" lasts while the page is
+  open, and a member passed with "Next" counts as heard. Only the head shows the notice of the
+  player. During a run the players leave the page, and read the spoken round again after it.
 - `domain/morning-round/round-roles.ts` holds the six roles with their order, title
   and portrait (`src/assets/portraits/<role>.svg`, served as
   `assets/portraits/`, only through `<img>`). `models/round-role.ts` adds the line
@@ -639,19 +665,52 @@ writes nothing before "Send" on its last page.
   question loses its answer and is read again; a failed answer stays and can be
   sent again. An answer in a document gives the document a new revision, so the next question
   of the same document is read again, and sent only when it still says the same.
+- `components/round-ask/` takes a question to the member (AGT-5546). `RoundAskService`
+  sends it through `TaskService` as a turn of the project chat, or into the chat's queue
+  while another answer runs, and follows it in the chat's own
+  `OrchestratorChatTurnStreamStore`, so the side sheet goes on with the same turn. It
+  keeps the list of asked questions for the visit only; the chat keeps the questions
+  and answers. `models/round-ask.ts` holds the page context, the refusal and the search for
+  a queued question as pure functions. The mark comes from the stored reply, see
+  [Marked answers](../../concepts/orchestrator-chat.md#marked-answers-in-the-morning-round-agt-5546).
+- `data-reference-chips="off"` on an element keeps `RenderedReferenceHydrator` from turning card
+  keys in it into chips. The answers of the round use it, because a chip opens its card
+  on the board, which a sub-app does not load.
+- While no Google Gemini key is stored, the first page shows the Owner one line with a
+  link to Settings > Google Gemini (AGT-5605). Every page with speech uses the same
+  `GeminiKeyLinkComponent` from `features/secrets`.
 - `reads` and `actions` in `sub-app.registry.ts` list every route the page requests;
-  `POST /api/operator/attention/detail`, `POST /api/tasks/reference-status` and
-  `POST .../morning-round/runs/plan` only read.
+  `POST /api/operator/attention/detail`, `POST /api/tasks/reference-status`,
+  `POST .../morning-round/runs/plan` and
+  `POST /api/runner/{chat}/orchestrator-chat/recipient` only read.
   `frontend/e2e/sub-apps/morning-round.spec.ts`, `morning-round-report.spec.ts`,
-  `morning-round-board.spec.ts` and `morning-round-decisions.spec.ts` fail for a request that is not listed.
+  `morning-round-board.spec.ts`, `morning-round-decisions.spec.ts` and `morning-round-ask.spec.ts`
+  fail for a request that is not listed.
+- "Schedule and skills" (AGT-5610, `round-setup/`) has the address
+  `#/apps/morning-round/setup`, or `/setup/<role>` with the skill of that role open.
+  `/<project>/setup[/<role>]` chooses the project first and is then shortened.
+  `models/round-address.ts` reads and builds all addresses. A project whose name is the
+  word of a page wins over that page; one called "Setup" keeps the long form. The general settings of
+  a project link to it from the card "Team" (`team-settings-card`).
+- That page is for the Owner (`AuthSessionState.owner`). Anybody else gets a sentence, and
+  `MorningRoundService.open` stays false, so no round route is requested. The server decides as well.
+- `RoundSetupService` reads `settings`, `runs`, `skills` and `board` below
+  `/api/projects/{project}/morning-round/` on their own; a 404 shows "Not available in
+  this version" in that card only. While members write it reads runs and settings
+  again every ten seconds.
+- `SaveQueue` sends the schedule and the widget choices one request at a time, only the
+  newest waiting value, and goes back to the stored value when the server refuses.
+- A suggestion becomes a card through `POST /api/tasks`, in the backlog of the project.
+  `frontend/e2e/sub-apps/morning-round-setup.spec.ts` covers the page.
 
 ### Round player (AGT-5607)
 
 `features/round-player/` speaks the texts of the morning round. A page places
 `<app-round-player [project] [names]>` for the whole round or
 `<app-member-player [project] [instanceId] [name]>` for one member; `project` is the
-project name, `names` maps an instance id to a name. The report page of a
-member in the morning round places the member player (AGT-5619).
+project name, `names` maps an instance id to a name. The board of the
+morning round places both (AGT-5629). The report page of a member in the
+morning round places the member player (AGT-5619).
 
 - `RoundSpeechService` reads `GET /api/projects/{project}/morning-round/speech` once
   per project, however many players show it, and again every ten seconds while its

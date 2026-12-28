@@ -10,6 +10,7 @@ import { TaskDefaultsControlComponent } from '../../../../components/task-defaul
 import { CliAdminPanelComponent } from '../../../cli/lazy';
 import { RemoteHostsPanelComponent } from '../../../remote-hosts/lazy';
 import { CredentialInventoryComponent } from '../../../credentials/credential-inventory/credential-inventory.component';
+import { GeminiKeyCardComponent } from '../../../secrets/lazy';
 import { SecretsPanelComponent } from '../../../secrets/secrets-panel/secrets-panel.component';
 import { TaskServerPanelComponent } from '../../../task-server';
 import { DecisionRulesPanelComponent, OrchestratorLogicPanelComponent, PromptAdminPanelComponent, TransitionRolloutPanelComponent } from '../../../orchestrator/lazy';
@@ -46,6 +47,7 @@ const SECTION_LABELS = {
   credentials: 'Credentials',
   secrets: 'Secrets',
   github: 'GitHub',
+  gemini: 'Google Gemini',
   'remote-hosts': 'Environment',
   'task-server': 'Task Server',
   workspaces: 'Workspaces',
@@ -59,7 +61,7 @@ const SETTINGS_GROUPS = [
   { id: 'guardrails', label: 'Quota and Guardrails (G4)', sections: ['guardrails', 'tokens'] },
   { id: 'automation', label: 'Review and Automation', sections: ['orchestrator', 'operations', 'screenshots'] },
   { id: 'notifications', label: 'Notifications', sections: ['notifications'] },
-  { id: 'security', label: 'Security and T2', sections: ['credentials', 'secrets', 'github', 'remote-hosts', 'task-server', 'workspaces', 'retention'] },
+  { id: 'security', label: 'Security and T2', sections: ['credentials', 'secrets', 'github', 'gemini', 'remote-hosts', 'task-server', 'workspaces', 'retention'] },
   { id: 'appearance', label: 'Appearance and Shortcuts', sections: ['appearance', 'updates'] },
 ] as const satisfies readonly {
   id: string;
@@ -73,6 +75,7 @@ const SETTINGS_GROUPS = [
   standalone: true,
   imports: [TaskDefaultsControlComponent,
     GitHubAppPanelComponent,
+    GeminiKeyCardComponent,
     TokenUsageSectionComponent,
     WorkspaceScreenshotsComponent,
     CliAdminPanelComponent,
@@ -172,6 +175,7 @@ export class WorkspaceOverlaysComponent {
       case 'credentials': return 'workspace-credentials-overlay';
       case 'secrets': return 'workspace-secrets-overlay';
       case 'github': return 'workspace-github-overlay';
+      case 'gemini': return 'workspace-gemini-overlay';
       case 'remote-hosts': return 'workspace-remote-hosts-overlay';
       case 'operations': return 'workspace-operations-overlay';
       case 'first-run': return 'workspace-first-run-overlay';

@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, ElementRef, Injector, afterNextRender, computed, inject, input, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, Injector, afterNextRender, computed, inject, input, linkedSignal, viewChild } from '@angular/core';
 import { rxResource } from '@angular/core/rxjs-interop';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { teamHref } from '../../../../../core/navigation/studio-route';
@@ -9,14 +9,17 @@ import { TaskService } from '../../../../../services/task.service';
 import { ReportWidgetCardComponent } from '../../../../report-widgets';
 import { MemberPlayerComponent } from '../../../../round-player';
 import { SubAppRouteService } from '../../../services/sub-app-route.service';
+import { SETUP } from '../../models/round-address';
 import { studioPageOf } from '../../models/round-figures';
 import { cardKeys, entryOf, madeBy, oldFigures, pageText, roundTime, roundTitle, runStateOf, type RoundRunState, type SourceContext } from '../../models/round-page';
+import type { AskedMember, PreparedAnswer } from '../../models/round-ask';
 import type { RoundProject } from '../../models/round-project';
 import { notesFor, type NoteAuthor, type RoundRow } from '../../models/round-question';
 import { notStaffed, ready, seatLabel, type RoundSeat, type RoundStop } from '../../models/round-seat';
 import { counted, inSentence, stampText } from '../../models/round-text';
 import { MorningRoundService } from '../../services/morning-round.service';
 import { RoundAnswersService } from '../../services/round-answers.service';
+import { RoundAskComponent } from '../round-ask/round-ask';
 import { RoundComparisonComponent } from '../round-comparison/round-comparison';
 import { RoundKeyFiguresComponent } from '../round-key-figures/round-key-figures';
 import { RoundLiveFigureComponent } from '../round-live-figure/round-live-figure';
@@ -36,7 +39,7 @@ function sameQuery(a: TextQuery | undefined, b: TextQuery | undefined): boolean 
 @Component({
   selector: 'app-round-member',
   imports: [
-    MemberPlayerComponent, ReportWidgetCardComponent, RoundComparisonComponent, RoundKeyFiguresComponent, RoundLiveFigureComponent, RoundMadeComponent,
+    MemberPlayerComponent, ReportWidgetCardComponent, RoundAskComponent, RoundComparisonComponent, RoundKeyFiguresComponent, RoundLiveFigureComponent, RoundMadeComponent,
     RoundPeopleComponent, RoundPreparedComponent, RoundQuestionComponent, RoundReportTextComponent, StatusIndicatorComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -66,8 +69,8 @@ export class RoundMemberComponent {
     const { label, route } = studioPageOf(this.seat().role.figure, this.project());
     return { label, href: withRouteSegment(window.location.hash, route) };
   });
-  protected readonly setupHref = this.route.href(['setup']);
-  protected readonly roleSetupHref = computed(() => this.route.href(['setup', this.seat().role.id]));
+  protected readonly setupHref = computed(() => this.route.href(this.round.subPath(this.project(), SETUP)));
+  protected readonly roleSetupHref = computed(() => this.route.href(this.round.subPath(this.project(), SETUP, this.seat().role.id)));
 
   // The round and the text of this member.
   private readonly texts = computed(() => ready(this.round.texts()));
@@ -141,6 +144,21 @@ export class RoundMemberComponent {
     return player?.['host'].ready() ? player['time']() : '';
   });
 
+  // A question to the member.
+  protected readonly asked = computed<AskedMember | null>(() => {
+    const member = this.member();
+    const { id, title } = this.seat().role;
+    return member && { id: member.id, name: member.name, roleId: id, roleTitle: title };
+  }, { equal: (a, b) => a?.id === b?.id && a?.name === b?.name && a?.roleId === b?.roleId });
+  /** Every prepared question opened on this page, also when it is closed again; a new text starts over. */
+  protected readonly opened = linkedSignal<string, readonly number[]>({
+    source: () => `${this.member()?.id} ${this.text()?.writtenAtUtc}`, computation: () => [],
+  });
+  protected readonly openedAnswers = computed<readonly PreparedAnswer[]>(() => {
+    const questions = this.text()?.questions ?? [];
+    return this.opened().map(index => questions[index]);
+  });
+
   // Figures and charts.
   protected readonly board = computed(() => ready(this.round.board())?.members.find(row => row.roleId === this.seat().role.id) ?? null);
   protected readonly widgets = computed(() => {
@@ -177,6 +195,10 @@ export class RoundMemberComponent {
 
   constructor() {
     this.round.openReports();
+  }
+
+  protected noteOpened(index: number): void {
+    this.opened.update(opened => [...opened.filter(other => other !== index), index]);
   }
 
   protected notes(row: RoundRow) {

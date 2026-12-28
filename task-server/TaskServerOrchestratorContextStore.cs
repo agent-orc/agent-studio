@@ -695,6 +695,7 @@ public sealed partial class TaskServerStore
             Verdict = member?.Verdict,
             Opinion = member?.Opinion,
             SendContext = member?.SendContext,
+            Mark = member?.Mark,
         };
     }
 
@@ -716,23 +717,26 @@ public sealed partial class TaskServerStore
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<OrchestratorChatArtifactDto>? Artifacts = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] OrchestratorChatVerdictDto? Verdict = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] OrchestratorChatOpinionDto? Opinion = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SendContext = null)
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SendContext = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] OrchestratorChatMarkDto? Mark = null)
     {
         internal static MemberTurnFields? FromTurn(OrchestratorContextTurnDto turn) =>
             turn is { MemberInstanceId: null, MemberHandle: null, MemberName: null, MemberRole: null,
                 RecipientReason: null, RunId: null, Handover: null, Decisions: null, Noted: null,
                 Question: null, Answer: null, ArtifactTurn: false, Artifacts: null,
-                Verdict: null, Opinion: null, SendContext: null }
+                Verdict: null, Opinion: null, SendContext: null, Mark: null }
                 ? null
                 : new(turn.MemberInstanceId, turn.MemberHandle, turn.MemberName, turn.MemberRole,
                     turn.RecipientReason, turn.RunId, turn.Handover, turn.Decisions, turn.Noted,
                     turn.Question, turn.Answer, turn.ArtifactTurn, turn.Artifacts,
-                    turn.Verdict, turn.Opinion, turn.SendContext);
+                    turn.Verdict, turn.Opinion, turn.SendContext, turn.Mark);
 
         internal static bool Matches(MemberTurnFields? left, MemberTurnFields? right) =>
             left is null || right is null ? left == right :
-                left with { Decisions = null, Noted = null, Question = null, Artifacts = null }
-                    == right with { Decisions = null, Noted = null, Question = null, Artifacts = null }
+                left with { Decisions = null, Noted = null, Question = null, Artifacts = null, Mark = null }
+                    == right with { Decisions = null, Noted = null, Question = null, Artifacts = null, Mark = null }
+                && left.Mark?.Mark == right.Mark?.Mark
+                && (left.Mark?.Sources ?? []).SequenceEqual(right.Mark?.Sources ?? [])
                 && (left.Artifacts ?? []).SequenceEqual(right.Artifacts ?? [])
                 && SameQuestion(left.Question, right.Question)
                 && (left.Decisions ?? []).SequenceEqual(right.Decisions ?? [])
@@ -805,6 +809,7 @@ public sealed partial class TaskServerStore
                 Verdict = null,
                 Opinion = null,
                 SendContext = null,
+                Mark = null,
             };
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
             JsonSerializer.Serialize(payload)))).ToLowerInvariant();
