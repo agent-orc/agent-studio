@@ -47,11 +47,11 @@
           } @else if (proposal.kind === 'team.edit' && proposal.origin === 'model') {
             <pre class="proposal__change">{{ proposal.args['definition'] | json }}</pre>
           }
-          @if (verifying() === proposal.id) {
-            <app-owner-step-up (verified)="verified(proposal.id)" />
+          @if (stepUpFor(proposal); as purpose) {
+            <app-owner-step-up [purpose]="purpose" (verified)="verified(proposal.id)" />
           }
           <app-change-preview [request]="proposal.impactPreview!" confirmLabel="Approve" cancelLabel="Reject"
-            [embedded]="true" [busy]="busy() !== null" [confirmDisabled]="verifying() === proposal.id"
+            [embedded]="true" [busy]="busy() !== null" [confirmDisabled]="!!stepUpFor(proposal)"
             (confirmed)="decide(proposal, 'approve', $event)" (cancelled)="decide(proposal, 'reject')" />
         } @else if (proposal.status === 'proposed' || canUndo(proposal) || canOpen(proposal)) {
           <div class="proposal__actions" role="group" [attr.aria-label]="title(proposal) + ' actions'">

@@ -9,9 +9,9 @@
           <p><span class="muted">Reason:</span> {{ value.rationale }}</p>
           @if (error()) { <p role="alert">{{ error() }}</p> }
           @if (value.status === 'proposed' && value.impactPreview) {
-            @if (verifying()) { <app-owner-step-up [disabled]="busy()" (verified)="verifying.set(false)" /> }
+            @if (verifying(); as purpose) { <app-owner-step-up [purpose]="purpose" [disabled]="busy()" (verified)="verifying.set(null)" /> }
             <app-change-preview [request]="value.impactPreview" confirmLabel="Approve" cancelLabel="Reject" [embedded]="true"
-              [busy]="busy()" [confirmDisabled]="verifying()" (confirmed)="approve(value, $event)" (cancelled)="reject(value)" />
+              [busy]="busy()" [confirmDisabled]="!!verifying()" (confirmed)="approve(value, $event)" (cancelled)="reject(value)" />
           }
         }
       }

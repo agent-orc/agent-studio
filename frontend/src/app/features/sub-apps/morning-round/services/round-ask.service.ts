@@ -14,7 +14,7 @@ const CONNECTED_EVERY = 5;
 /**
  * The questions the person types in the round. Each one is a message in the project chat, so the chat
  * keeps question and answer; this service only follows them while the round is open. One question per
- * member is open at a time. The stores of the chat hold the running turn, so the chat goes on with it
+ * page is open at a time. The stores of the chat hold the running turn, so the chat goes on with it
  * when the person opens it there.
  */
 @Injectable()
@@ -43,9 +43,9 @@ export class RoundAskService {
     });
   }
 
-  /** The questions to one member in one project chat, oldest first. */
-  of(chat: string, memberId: string): readonly RoundAsk[] {
-    return this.rows().filter(ask => ask.chat === chat && ask.member.id === memberId);
+  /** The questions of one page in one project chat, oldest first. */
+  of(chat: string, page: string): readonly RoundAsk[] {
+    return this.rows().filter(ask => ask.chat === chat && ask.member.page === page);
   }
 
   /** Whether another question of this visit was asked after this one; then its handover is outdated. */
@@ -53,12 +53,12 @@ export class RoundAskService {
     return this.rows().filter(row => row.chat === ask.chat && row.state !== 'unsent').at(-1)?.id === ask.id;
   }
 
-  draft(chat: string, memberId: string): string {
-    return this.drafts().get(`${chat} ${memberId}`) ?? '';
+  draft(chat: string, page: string): string {
+    return this.drafts().get(`${chat} ${page}`) ?? '';
   }
 
-  write(chat: string, memberId: string, text: string): void {
-    this.drafts.update(drafts => new Map(drafts).set(`${chat} ${memberId}`, text));
+  write(chat: string, page: string, text: string): void {
+    this.drafts.update(drafts => new Map(drafts).set(`${chat} ${page}`, text));
   }
 
   /** The running turn of a question with its steps and text. */
@@ -68,7 +68,7 @@ export class RoundAskService {
 
   /** Send a question to the chat, or into its queue while another answer runs there. */
   async ask(chat: string, member: AskedMember, body: FollowUpSendBody): Promise<void> {
-    if (!body.text || this.of(chat, member.id).some(isOpen)) return;
+    if (!body.text || this.of(chat, member.page).some(isOpen)) return;
     const id = ++this.lastId;
     this.rows.update(rows => [...rows, {
       id, chat, member, body, state: 'sending', queued: null, stuck: false, turnId: null, turn: null, reply: null, unread: false, error: null,
@@ -90,7 +90,7 @@ export class RoundAskService {
 
   /** Ask a question once more that was refused or got no answer. */
   again(ask: RoundAsk): void {
-    if (this.of(ask.chat, ask.member.id).some(isOpen)) return;
+    if (this.of(ask.chat, ask.member.page).some(isOpen)) return;
     if (ask.state === 'unsent') this.drop(ask.id);
     void this.ask(ask.chat, ask.member, ask.body);
   }
@@ -99,11 +99,11 @@ export class RoundAskService {
     this.stream.stop(ask.chat);
   }
 
-  /** Take a waiting question out of the queue; its text returns to the input. */
+  /** Take a waiting question out of the queue; its text returns to the input. A handover returns to its button. */
   async takeBack(ask: RoundAsk): Promise<void> {
     if (!ask.queued || !await this.change(ask, this.tasks.removeOrchestratorChatFollowUp(ask.chat, ask.queued.id))) return;
     this.drop(ask.id);
-    if (!this.draft(ask.chat, ask.member.id).trim()) this.write(ask.chat, ask.member.id, ask.body.text);
+    if (!ask.body.handover && !this.draft(ask.chat, ask.member.page).trim()) this.write(ask.chat, ask.member.page, ask.body.text);
   }
 
   /** The turn before the question failed, so the person sends it. */

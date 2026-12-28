@@ -83,7 +83,7 @@ public sealed partial class AccessSecurityStore
             var next = Copy(StateLocked());
             if (!ActiveOwnerIds(next.Users, next.RoleBindings, next.Groups).Contains(owner.User.Id))
                 throw new SecurityOperationException(403, "owner-required", "Only an active Owner changes a confirmation level.");
-            ConsumeStepUpLocked(next, owner, "Verify a second factor before changing a confirmation level.");
+            ConsumeStepUpLocked(next, owner, StepUpActions.ConfirmationLevelChange, "Verify a second factor before changing a confirmation level.");
             var audits = new List<(string Operation, string Before, string Level)>();
             foreach (var (operation, level) in changes)
             {

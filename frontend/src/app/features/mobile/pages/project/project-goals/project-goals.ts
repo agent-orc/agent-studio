@@ -3,7 +3,7 @@ import { MobileLinkDirective } from '../../../kit/mobile-link/mobile-link';
 import { MobileConnectionService } from '../../../services/mobile-connection.service';
 import { ProjectBriefService } from '../../../services/project-brief.service';
 import { ProjectGoalTitlesService, type ProjectGoalTitles } from '../../../services/project-goal-titles.service';
-import { age } from '../../now/models/now-text';
+import { age } from '../../../models/moment';
 
 /** The open goals of one project; each leads to its page. */
 @Component({

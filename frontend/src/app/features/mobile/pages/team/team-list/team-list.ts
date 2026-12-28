@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, input, signal, vi
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import { SegmentedControlComponent, type SegmentedOption } from '@studio/ui/components/segmented-control/segmented-control.component';
 import { OwnerStepUpComponent } from '../../../../../components/owner-step-up/owner-step-up';
+import type { StepUpTarget } from '../../../../../models/step-up.model';
 import { PublicDemoModeService } from '../../../../../services/public-demo-mode.service';
 import { MobilePageComponent } from '../../../kit/mobile-page/mobile-page';
 import { MobileSheetComponent } from '../../../../../components/mobile-sheet/mobile-sheet';
@@ -13,7 +14,7 @@ import { OFFLINE_REASON } from '../../../models/state-line';
 import { MobileConnectionService } from '../../../services/mobile-connection.service';
 import { MobileRouteService } from '../../../services/mobile-route.service';
 import { TeamBriefService } from '../../../services/team-brief.service';
-import { age } from '../../now/models/now-text';
+import { age } from '../../../models/moment';
 import { TeamGoalsComponent } from '../team-goals/team-goals';
 import { TeamPeopleComponent } from '../team-people/team-people';
 
@@ -45,7 +46,8 @@ export class TeamListComponent {
   private readonly factorSheet = viewChild<MobileSheetComponent>('factorSheet');
 
   protected readonly busy = signal(false);
-  protected readonly factorOpen = signal(false);
+  /** The renewal the second factor confirms; the sheet is open while it is set. */
+  protected readonly factor = signal<StepUpTarget | null>(null);
   protected readonly message = signal<string | null>(null);
   protected readonly renewed = signal(false);
 
@@ -85,7 +87,11 @@ export class TeamListComponent {
     if (outcome.kind === 'renewed') this.renewed.set(true);
     else if (outcome.kind === 'failed') this.message.set(outcome.message);
     else if (verified) this.message.set('The second factor was not accepted. Please try again.');
-    else this.factorOpen.set(true);
+    else this.factor.set(outcome.target);
+  }
+
+  protected factorClosed(open: boolean): void {
+    if (!open) this.factor.set(null);
   }
 
   protected verified(): void {

@@ -37,7 +37,7 @@
       <h3 class="entry__label">Also in this change</h3>
       <ul class="entry__list" data-testid="journal-cards">
         @for (card of entry().cards; track card.key) {
-          <li><a class="entry__link" [href]="cardHref(card.key)"><span class="entry__key">{{ card.key }}</span> {{ card.title === card.key ? '' : card.title }}</a></li>
+          <li><a class="entry__link" [href]="cardHref(card.key, phone())"><span class="entry__key">{{ card.key }}</span> {{ card.title === card.key ? '' : card.title }}</a></li>
         }
       </ul>
     </section>

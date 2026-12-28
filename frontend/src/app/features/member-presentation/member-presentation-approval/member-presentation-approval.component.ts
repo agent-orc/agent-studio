@@ -4,7 +4,8 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/index';
 import type { Observable } from 'rxjs';
 import { OwnerStepUpComponent } from '../../../components/owner-step-up/owner-step-up';
-import { stepUpErrorCode } from '../../../services/step-up-error';
+import { STEP_UP_ACTIONS, type StepUpTarget } from '../../../models/step-up.model';
+import { refusedStepUp } from '../../../services/step-up-error';
 import { TaskService } from '../../../services/task.service';
 import { ChangePreviewComponent, changePreviewHeaders, type ChangePreviewRequest } from '../../change-impact';
 import { presentationDecisionUrl } from '../member-presentation.model';
@@ -47,7 +48,8 @@ export class MemberPresentationApprovalComponent {
   /** `missing`: the decision is open but its chat has no proposal, so it can only be rejected. */
   protected readonly state = signal<'loading' | 'ready' | 'missing' | 'failed'>('loading');
   protected readonly busy = signal(false);
-  protected readonly verifying = signal(false);
+  /** What the Owner confirms with a second factor before the refused request can be sent again. */
+  protected readonly verifying = signal<StepUpTarget | null>(null);
   protected readonly error = signal('');
   private readonly attempt = signal(0);
 
@@ -59,7 +61,7 @@ export class MemberPresentationApprovalComponent {
       untracked(() => {
         this.state.set('loading');
         this.error.set('');
-        this.verifying.set(false);
+        this.verifying.set(null);
       });
       const request = this.http.get<PresentationProposal>(url).subscribe({
         next: proposal => {
@@ -76,15 +78,17 @@ export class MemberPresentationApprovalComponent {
   protected retry(): void { this.attempt.update(value => value + 1); }
 
   protected approve(proposal: PresentationProposal, previewId: string): void {
-    this.send(this.tasks.decideChatActionProposal(proposal.contextKey, proposal.id, 'approve', changePreviewHeaders(previewId)));
+    this.send(this.tasks.decideChatActionProposal(proposal.contextKey, proposal.id, 'approve', changePreviewHeaders(previewId)),
+      'You confirm: approve the proposed look and voice.');
   }
 
   protected reject(proposal: PresentationProposal | null): void {
     this.send(proposal ? this.tasks.decideChatActionProposal(proposal.contextKey, proposal.id, 'reject')
-      : this.http.post(presentationDecisionUrl(this.recordId()) + '/resolve-chat-proposal', { choice: 'reject' }));
+      : this.http.post(presentationDecisionUrl(this.recordId()) + '/resolve-chat-proposal', { choice: 'reject' }),
+      'You confirm: reject the proposed look and voice.');
   }
 
-  private send(request: Observable<unknown>): void {
+  private send(request: Observable<unknown>, sentence: string): void {
     if (this.busy()) return;
     this.busy.set(true);
     this.error.set('');
@@ -95,7 +99,7 @@ export class MemberPresentationApprovalComponent {
       },
       error: (error: HttpErrorResponse) => {
         this.busy.set(false);
-        this.verifying.set(stepUpErrorCode(error) === 'step-up-required');
+        this.verifying.set(refusedStepUp(error, STEP_UP_ACTIONS.teamMemberChange, sentence));
         // A refused save closes the proposal; the message stays and the buttons go.
         const answer = error.error as { error?: string; proposal?: PresentationProposal | null } | null;
         if (answer?.proposal) this.proposal.set(answer.proposal);

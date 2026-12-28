@@ -500,7 +500,7 @@ public sealed class ChatActionService(
         var now = Now;
         // The editor refused before writing. Leave the proposal available after verification.
         var presentation = approved.Kind == ChatActionKinds.MemberPresentationSet;
-        if (failureCode == "step-up-required" || presentation && failureCode == "team-data-changed")
+        if (failureCode is "step-up-required" or "step-up-other-action" || presentation && failureCode == "team-data-changed")
         {
             var (pending, _) = store.Update(watchPath, approved.ContextKey, approved.Id, proposal =>
                 proposal.Status == ChatActionStatuses.Approved

@@ -91,7 +91,7 @@ internal sealed class RoundSpeechService(MorningRoundService rounds, SpeechServi
     }
 
     /// <summary>Project settings are stored under the name of the watch path.</summary>
-    private string SettingName(ProjectRecord project) => scanner.GetWatchPaths()
+    internal string SettingName(ProjectRecord project) => scanner.GetWatchPaths()
         .FirstOrDefault(path => projects.FindByStorageLocation(path.Path)?.Id == project.Id)?.Name ?? project.DisplayName;
 
     private Round? Newest(ProjectRecord project)

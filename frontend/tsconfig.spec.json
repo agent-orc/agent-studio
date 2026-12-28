@@ -10,6 +10,7 @@
     "src/test-locale.ts",
     "src/test-lazy-imports.ts",
     "src/test-browser-storage-guard.ts",
+    "src/test-browser-address-guard.ts",
     "src/test-dom-prototype-guard.ts",
     "src/test-overlay-cleanup.ts",
     "src/**/*.d.ts"

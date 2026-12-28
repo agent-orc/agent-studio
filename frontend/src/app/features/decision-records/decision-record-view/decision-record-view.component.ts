@@ -8,7 +8,8 @@ import { Subscription } from 'rxjs';
 import { magazineHref, teamHref } from '../../studio-shell/services/studio-route';
 import { OwnerStepUpComponent } from '../../../components/owner-step-up/owner-step-up';
 import { DecisionVersionsComponent } from '../decision-versions/decision-versions.component';
-import { stepUpErrorCode } from '../../../services/step-up-error';
+import { STEP_UP_ACTIONS, type StepUpTarget } from '../../../models/step-up.model';
+import { refusedStepUp } from '../../../services/step-up-error';
 import { decisionChoice, decisionRecordUrl, sourceRows, teamFlow, type DecisionContext, type DecisionCost, type DecisionRecord } from '../decision-record';
 import { ChangeConsequencesComponent } from '../../change-impact/change-consequences/change-consequences.component';
 import { ChangeComparisonComponent } from '../change-comparison/change-comparison.component';
@@ -51,7 +52,7 @@ export class DecisionRecordViewComponent {
   protected readonly saveError = signal('');
   protected readonly saved = signal(false);
   protected readonly approvalError = signal('');
-  protected readonly verification = signal(false);
+  protected readonly verification = signal<StepUpTarget | null>(null);
   protected readonly teamChange = computed(() => this.record()?.timeline[0]?.teamChange);
   protected readonly teamApproval = computed(() => this.record()?.timeline[0]?.teamHireApproval);
   protected readonly consequences = computed(() => this.record()?.timeline[0]?.consequencesShown ?? null);
@@ -111,7 +112,7 @@ export class DecisionRecordViewComponent {
       this.saved.set(false);
       this.saveError.set('');
       this.approvalError.set('');
-      this.verification.set(false);
+      this.verification.set(null);
       const requests = new Subscription();
       requests.add(this.http.get<DecisionRecord>(url).subscribe({
         next: value => {
@@ -193,7 +194,8 @@ export class DecisionRecordViewComponent {
         error: (error: HttpErrorResponse) => {
           this.saving.set(false);
           if (this.record()?.id !== record.id) return;
-          this.verification.set(stepUpErrorCode(error) === 'step-up-required');
+          this.verification.set(refusedStepUp(error, STEP_UP_ACTIONS.teamMemberChange,
+            `You confirm: hire ${this.teamApproval()?.candidate ?? 'this candidate'}.`));
           this.approvalError.set(error.error?.message ?? 'The hire could not be approved.');
         },
       });

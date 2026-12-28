@@ -1,3 +1,4 @@
+import { sendConfirmed, type StepUpRequestContent } from '../../../models/step-up.model';
 import { stepUpMessage } from '../../../services/step-up-error';
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject, signal } from '@angular/core';
@@ -27,11 +28,17 @@ export class OperatorSessionLimitsService {
     catch { this.error.set('Session limits could not be loaded.'); }
   }
 
+  /** The installation limits, or with an agent id that agent's own lifetime limit. */
+  request(limits: OperatorSessionLimits, agentId?: string, hours?: number | null): StepUpRequestContent {
+    return agentId
+      ? { method: 'PUT', url: `/api/auth/iam/operator-agents/${encodeURIComponent(agentId)}/lifetime-limit`, body: { lifetimeHours: hours } }
+      : { method: 'PUT', url: LIMITS, body: limits };
+  }
+
   async save(limits: OperatorSessionLimits, agentId?: string, hours?: number | null): Promise<boolean> {
     this.busy.set(true); this.error.set(null);
     try {
-      const route = agentId ? `/api/auth/iam/operator-agents/${encodeURIComponent(agentId)}/lifetime-limit` : LIMITS;
-      await firstValueFrom(this.http.put(route, agentId ? { lifetimeHours: hours } : limits));
+      await firstValueFrom(sendConfirmed(this.http, this.request(limits, agentId, hours)));
       await this.load();
       return true;
     } catch (error: unknown) {

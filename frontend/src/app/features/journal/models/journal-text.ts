@@ -71,13 +71,13 @@ export function decisionHref(entry: JournalEntry, phone: boolean): string | null
   return decision ? phone ? `#/m/decide/${encodeURIComponent(decision.id)}` : '#/decisions' : null;
 }
 
-export function cardHref(key: string): string {
-  return `#/tasks/${encodeURIComponent(key)}`;
+export function cardHref(key: string, phone: boolean): string {
+  return `${phone ? '#/m/card' : '#/tasks'}/${encodeURIComponent(key)}`;
 }
 
 function studioHref(entry: JournalEntry, { kind, id }: JournalLink): string | null {
   switch (kind) {
-    case 'card': return cardHref(id);
+    case 'card': return cardHref(id, false);
     case 'deploy': return '#/delivery/history';
     case 'milestone': return entry.project ? `#/progress/${studioProjectSlug(entry.project)}` : '#/progress';
     case 'decision-record': return `#/decisions/${encodeURIComponent(id)}`;
@@ -86,9 +86,10 @@ function studioHref(entry: JournalEntry, { kind, id }: JournalLink): string | nu
   }
 }
 
-/** The phone keeps the pages of one card and one decision record; the other pages have no phone form. */
+/** The phone has a page for one card and keeps the one of a decision record; the other pages have no phone form. */
 function phoneHref(entry: JournalEntry, link: JournalLink): string | null {
-  if (link.kind === 'card' || link.kind === 'decision-record') return studioHref(entry, link);
+  if (link.kind === 'card') return cardHref(link.id, true);
+  if (link.kind === 'decision-record') return studioHref(entry, link);
   return link.kind === 'dossier' && entry.projectId
     ? `#/m/read/${encodeURIComponent(entry.projectId)}/${encodeURIComponent(link.id)}` : null;
 }

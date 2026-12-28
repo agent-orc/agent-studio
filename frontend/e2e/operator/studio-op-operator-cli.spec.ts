@@ -4,6 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileS
 import { tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { test, expect, request as playwrightRequest, type APIRequestContext } from '@playwright/test';
+import { purposeOf } from '../helpers/step-up';
 
 /**
  * OP-8 (Dossier operator-agent-level): every operation of the operator's
@@ -371,9 +372,11 @@ test('studio-op runs the operator working set against the prebuilt stack', async
       const pending = ((await (await owner.get('/api/auth/iam/operator-approvals')).json()) as any[])
         .find(item => item.operation === 'data.delete' && item.state === 'pending');
       if (!pending) return false;
-      expect((await owner.post('/api/auth/step-up', { data: { code: recoveryCodes[0] } })).ok()).toBeTruthy();
-      const decision = await owner.post(`/api/auth/iam/operator-approvals/${encodeURIComponent(pending.id)}/approve`,
-        { data: { note: 'Unstarted duplicate.' } });
+      const path = `/api/auth/iam/operator-approvals/${encodeURIComponent(pending.id)}/approve`;
+      const data = { note: 'Unstarted duplicate.' };
+      expect((await owner.post('/api/auth/step-up',
+        { data: { code: recoveryCodes[0], purpose: purposeOf('operator-approval.decide', path, data) } })).ok()).toBeTruthy();
+      const decision = await owner.post(path, { data });
       expect(decision.ok(), await decision.text()).toBeTruthy();
       approved = true;
       return true;

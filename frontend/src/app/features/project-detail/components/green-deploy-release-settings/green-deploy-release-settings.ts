@@ -5,7 +5,8 @@ import { PendingButtonDirective } from '@studio/ui/components/async-feedback/ind
 import { SettingGroupComponent } from '@studio/ui/components/setting-group/setting-group.component';
 import { SettingRowComponent } from '@studio/ui/components/setting-row/setting-row.component';
 import { OwnerStepUpComponent } from '../../../../components/owner-step-up/owner-step-up';
-import { stepUpErrorCode, stepUpMessage } from '../../../../services/step-up-error';
+import { STEP_UP_ACTIONS, type StepUpTarget } from '../../../../models/step-up.model';
+import { refusedStepUp, stepUpMessage } from '../../../../services/step-up-error';
 
 interface GreenDeployReleaseSetting {
   enabled: boolean;
@@ -27,7 +28,7 @@ export class GreenDeployReleaseSettingsComponent {
   readonly setting = signal<GreenDeployReleaseSetting | null>(null);
   readonly draft = signal(false);
   readonly saving = signal(false);
-  readonly verification = signal(false);
+  readonly verification = signal<StepUpTarget | null>(null);
   readonly message = signal('');
   readonly error = signal('');
 
@@ -36,7 +37,7 @@ export class GreenDeployReleaseSettingsComponent {
       const project = this.projectName();
       this.setting.set(null);
       this.saving.set(false);
-      this.verification.set(false);
+      this.verification.set(null);
       this.message.set('');
       this.error.set('');
       const read = this.http.get<GreenDeployReleaseSetting>(this.url(project)).subscribe({
@@ -52,7 +53,7 @@ export class GreenDeployReleaseSettingsComponent {
     this.message.set('');
     this.error.set('');
     // Back at the saved value there is nothing left to verify.
-    if (enabled === this.setting()?.enabled) this.verification.set(false);
+    if (enabled === this.setting()?.enabled) this.verification.set(null);
   }
 
   save(): void {
@@ -62,20 +63,23 @@ export class GreenDeployReleaseSettingsComponent {
     this.saving.set(true);
     this.error.set('');
     this.message.set('');
-    this.http.put<GreenDeployReleaseSetting>(this.url(project), { enabled: this.draft() })
+    const enabled = this.draft();
+    this.http.put<GreenDeployReleaseSetting>(this.url(project), { enabled })
       .pipe(takeUntilDestroyed(this.destroy)).subscribe({
         next: value => {
           if (this.setting() !== current) return;
           this.apply(value);
           this.saving.set(false);
-          this.verification.set(false);
+          this.verification.set(null);
           this.message.set('Release setting saved.');
         },
         error: (failure: unknown) => {
           if (this.setting() !== current) return;
           this.saving.set(false);
           // The first save asks for the factor; the prompt itself says what to do next.
-          if (stepUpErrorCode(failure) === 'step-up-required' && !this.verification()) this.verification.set(true);
+          const target = refusedStepUp(failure, STEP_UP_ACTIONS.greenDeployReleaseSet,
+            `You confirm: turn ${enabled ? 'on' : 'off'} automatic release after a green deploy for ${project}.`);
+          if (target) this.verification.set(target);
           else this.error.set(stepUpMessage(failure, 'The release setting could not be saved.'));
         },
       });

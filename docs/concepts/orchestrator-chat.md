@@ -1446,6 +1446,30 @@ question from the round gets the field: second opinions and lookups do not.
 **Storage.** `mark` is an optional turn field in local JSONL and in the Task
 Server's `member_turn_json`. Earlier turns load unchanged.
 
+### A question to the whole team (AGT-5551)
+
+On the start page of the morning round the Owner asks the whole team. One
+question is one turn: the chief of staff answers, and a colleague is asked only
+when the Owner taps the handover offer. No route is added.
+
+**Request.** `recipient` names the chief of staff. Without one that can answer
+it is `{ "instanceId": null }`, the Studio chat, and the page says so.
+`navigationContext.pageRef` is `apps/morning-round/<project>/all`; only this
+form asks the team. `pageExcerpt` holds one line for each member with a text in
+today's round: name, role, main sentences, mark and sources. All lines together
+stay within the 4,000 characters a turn reads.
+
+**Instructions.** Such a turn asks for at most five short sentences. A member
+also reads that it may name at most two colleagues who know more. The
+[handover block](#handover-between-team-members-agt-5102) offers the first one
+and its summary names the second, because one reply holds one offer; the first
+colleague can then offer the second. The mark is asked for as on a member's
+page. The Studio chat gets the short form only: it neither hands over nor marks.
+
+**Tap.** "Ask <name>" sends the stored offer as `handover: { turnId }` with the
+same `navigationContext`, so the colleague answers under the same instructions.
+The page shows no further offer after two colleagues.
+
 ### Lookups (AGT-5519)
 
 A lookup sends one self-contained question to one team member's chat model and

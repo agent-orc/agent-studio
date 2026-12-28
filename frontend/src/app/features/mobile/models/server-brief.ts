@@ -1,4 +1,4 @@
-import { moment } from '../pages/now/models/now-text';
+import { moment } from './moment';
 import type { BriefState } from './project-brief';
 import { numberWord } from './words';
 

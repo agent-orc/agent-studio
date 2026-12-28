@@ -186,7 +186,8 @@ public sealed partial class OperatorDpopEndpointTests
             Assert.Equal("step-up-required", (await refused.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
         }
         clock.Advance(TimeSpan.FromSeconds(30));
-        store.VerifyStepUp(store.AuthenticateSession(login.SessionToken)!, SecondFactorCodes.CurrentTotp(human.User.TotpSecret!, clock.GetUtcNow().UtcDateTime));
+        await store.ConfirmRequestAsync(store.AuthenticateSession(login.SessionToken)!, SecondFactorCodes.CurrentTotp(human.User.TotpSecret!, clock.GetUtcNow().UtcDateTime),
+            HttpMethod.Put, "/api/auth/iam/session-limits", new OperatorSessionLimits(24, 168, 24, 12));
         using (var accepted = await Put()) Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
         using (var reused = await Put()) Assert.Equal(HttpStatusCode.Forbidden, reused.StatusCode);
         Assert.Equal(12, store.GetOperatorSessionLimits().IdleHours);
