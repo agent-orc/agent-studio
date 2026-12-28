@@ -44,6 +44,7 @@ internal static class DeployRegistration
         registrations.AddSingleton<ProductionReleaseEvidence>();
         registrations.AddSingleton<RunbookVerifier>();
         registrations.AddSingleton<RunbookService>();
+        registrations.AddSingleton<QuickChangeContainment>();
         registrations.AddSingleton<QuickChangeLiveVersion>();
         registrations.AddSingleton<QuickChangeService>();
         registrations.AddSingleton<QuickCheckService>();

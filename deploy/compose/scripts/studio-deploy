@@ -1183,7 +1183,7 @@ class Installation:
 
         def send():
             with self.http.open(request, timeout=20) as response:
-                return json.load(response)
+                return None if getattr(response, "status", 200) == 204 else json.load(response)
 
         # A lost answer to a POST does not say whether the change happened. "again" marks one that is safe to repeat.
         return (send() if once or post and not again
@@ -1280,8 +1280,39 @@ class Installation:
                 raise Refusal("image revision mismatch")
             self.ids[role] = image
 
+    def goes_back(self):
+        """Whether the commit is an earlier version than the live one."""
+        return self.commit != self.previous and subprocess.run(
+            ["git", "-C", SOURCE, "merge-base", "--is-ancestor", self.commit, self.previous],
+            capture_output=True, timeout=30).returncode == 0
+
+    def require_quick_changes(self):
+        """Stop while this version lacks a quick change that is live. Going back is never stopped by this rule."""
+        if self.goes_back():
+            return
+        path = (f"/api/projects/{quote(self.config['project'], safe='')}/deploy/quick-changes/missing"
+                f"?target=master&commit={self.commit}")
+        try:
+            answer = self.api(path, seconds=ANSWER_SECONDS)
+            # Studio before AGT-5568 takes "missing" for a card without a quick change and answers 204.
+            missing = [] if answer is None else answer["missing"]
+            if not isinstance(missing, list):
+                raise ValueError("invalid answer")
+        except (*ERRORS, HTTPException) as error:
+            if isinstance(error, Abort) and not isinstance(error, Unreachable):
+                raise
+            # A missing route has an empty body. For an unknown project Studio names the error.
+            if isinstance(error, HTTPError) and error.code == 404 and not error.read():
+                return
+            raise Refusal(f"Studio did not say whether a live quick change is missing in {self.commit}: {error}") from error
+        if missing:
+            raise Refusal(f"{self.commit} does not contain these live quick changes: {', '.join(map(str, missing))}. "
+                          "Integrate these cards, then deploy a commit that contains them")
+
     def builds(self):
         self.observe_live()
+        if "switch" in self.actions:
+            self.require_quick_changes()
         self.check_builds()
         if self.prepared:
             images = {role: image["id"] for role, image in self.prepared["images"].items()}
@@ -1979,6 +2010,7 @@ class Installation:
             if not self.healthy(self.stack, "api", self.base_images["api"]):
                 raise Refusal("live API is unhealthy before the switch")
             self.select_images()
+            self.require_quick_changes()
             self.assert_original()
             if self.web_root is not None:
                 claim_web_releases(self.web_root, self.web_releases)
@@ -3182,6 +3214,7 @@ class ServerOnly(Builder):
         return self.judge(result_of(check, self.commit), reason)
 
     def builds(self):
+        self.require_quick_changes()
         self.remove_old_artifacts()
         self.require_space()
         with tempfile.TemporaryDirectory(dir=self.journal) as scratch:

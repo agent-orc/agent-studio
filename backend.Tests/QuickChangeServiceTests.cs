@@ -274,6 +274,11 @@ public sealed partial class QuickChangeServiceTests : IDisposable
                 services.AddSingleton<TimeProvider>(_clock);
                 services.RemoveAll<PostMergeRunStore>();
                 services.AddSingleton(new PostMergeRunStore(Path.Combine(_root, "post-merge")));
+                if (_onLiveRead is { } observe)
+                {
+                    services.RemoveAll<QuickChangeLiveVersion>();
+                    services.AddSingleton<QuickChangeLiveVersion>(provider => new ObservedLive(provider, observe));
+                }
                 if (!changeLiveVersion) return;
                 services.RemoveAll<QuickChangeLiveVersion>();
                 services.AddSingleton<QuickChangeLiveVersion>(provider => new DeployAfterFirstRead(provider, this));

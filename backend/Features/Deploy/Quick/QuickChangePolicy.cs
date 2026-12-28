@@ -18,6 +18,9 @@ public static class QuickChangePolicy
 {
     public const int MaxFiles = 5;
 
+    /// <summary>How many quick changes of one project may be open per target (AGT-5568).</summary>
+    public const int MaxOpen = 5;
+
     public static readonly IReadOnlyList<string> InterfaceFolders =
         ["frontend/src/", "src/app/", "src/assets/", "public/"];
 

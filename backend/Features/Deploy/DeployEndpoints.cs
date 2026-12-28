@@ -1,5 +1,6 @@
 using AgentStudio.DecisionRecords;
 using AgentStudio.Projects;
+using AgentStudio.Review;
 
 namespace AgentStudio.Deploy;
 
@@ -23,6 +24,21 @@ public static class DeployEndpoints
         // AGT-5565: the quick changes of the project and how far each one came, newest first.
         project.MapGet("/quick-changes", (string projectName, QuickChangeService quick) =>
             quick.Records(projectName) is { } value ? Results.Ok(value) : UnknownProject(projectName));
+
+        // AGT-5568: the live quick changes a commit lacks; studio-deploy asks before it replaces a container.
+        project.MapGet("/quick-changes/missing", (string projectName, string? target, string? commit, DeployService deploy) =>
+        {
+            if (!QuickMarkTargets.IsValid(target))
+                return Results.BadRequest(new { error = "target must be beta or master." });
+            if (!ReviewSubjectStore.IsValidResultSha(commit))
+                return Results.BadRequest(new { error = "commit must be a full 40-character commit SHA." });
+            return deploy.MissingQuickChanges(projectName, target!, commit!) switch
+            {
+                null => UnknownProject(projectName),
+                { Error: { } error } => Results.Json(new { error }, statusCode: StatusCodes.Status503ServiceUnavailable),
+                { } read => Results.Ok(new { target, commit, missing = read.CardKeys }),
+            };
+        });
 
         // AGT-5566: the quick change of one card, 204 while there is none, and the pictures of its short check.
         project.MapGet("/quick-changes/{cardKey}", (string projectName, string cardKey, QuickChangeService quick) =>

@@ -56,6 +56,9 @@ public static class DeployRefusalReasons
 
     /// <summary>The configured release card attribution source (the Task Server, AGT-3320) could not answer.</summary>
     public const string AttributionUnavailable = "attribution-unavailable";
+
+    /// <summary>The commit lacks a quick change that is live at the target (AGT-5568).</summary>
+    public const string QuickChangeMissing = "quick-change-missing";
 }
 
 public static class EnvironmentHealth

@@ -55,6 +55,7 @@ public sealed partial class DeployService
     private readonly ILogger<DeployService> _logger;
     private readonly TaskMutationService? _mutations;
     private readonly ReleaseCardAttributionSource _attribution;
+    private readonly QuickChangeContainment _quickContainment;
     private readonly PostMergeRunStore? _postMerge;
     private readonly TestQuarantineStore? _postMergeQuarantines;
     private readonly ProjectRegistry? _registry;
@@ -97,7 +98,7 @@ public sealed partial class DeployService
         AgentStudio.Projects.HealthCheckStore? health = null,
         IncidentActions? incidentActions = null, TestQuarantineStore? postMergeQuarantines = null,
         IDeployResponsibleMembers? responsibleMembers = null, DeployClassEvidence? classEvidence = null, DeployRecordStore? deployRecords = null,
-        AgentStudio.Benchmarks.BenchRunStore? benchRuns = null)
+        AgentStudio.Benchmarks.BenchRunStore? benchRuns = null, QuickChangeContainment? quickContainment = null)
     {
         _benchRuns = benchRuns;
         _responsibleMembers = responsibleMembers;
@@ -111,6 +112,7 @@ public sealed partial class DeployService
         _logger = logger;
         _mutations = mutations;
         _attribution = attribution ?? new ReleaseCardAttributionSource(scanner);
+        _quickContainment = quickContainment ?? new QuickChangeContainment(store, git, _attribution, clock);
         _postMerge = postMerge;
         _postMergeQuarantines = postMergeQuarantines ?? (postMerge is null ? null
             : new TestQuarantineStore(Path.Combine(postMerge.Root, "..", "test-quarantines")));
@@ -194,11 +196,13 @@ public sealed partial class DeployService
     /// commit order for every release the lifecycle compares. Git reads and
     /// the archive-inclusive card scan run before the global lock; the
     /// ancestry check repeats under the lock only when another release was
-    /// created meanwhile.
+    /// created meanwhile. With <paramref name="keepQuickChanges"/> the release is
+    /// refused while it lacks a quick change that is live in Beta (AGT-5568); the
+    /// lock keeps the next one from going live in between.
     /// </summary>
     public DeployOutcome<Release> CreateRelease(string project, string artifact, string commit, string actor,
         string? versionTag = null, string? branch = null, string? requestedChannel = null, bool mayOverride = false,
-        ReleaseSuiteVerdict? preDeliveryVerdict = null)
+        ReleaseSuiteVerdict? preDeliveryVerdict = null, bool keepQuickChanges = false)
     {
         const string invalid = "Artifact, commit, or stage and production declarations are invalid.";
         if (preDeliveryVerdict is { } verdict && (verdict.Status != "green"
@@ -309,6 +313,12 @@ public sealed partial class DeployService
             if (newest?.Id != newestSeen?.Id && OrderRejection(repo, newest, id, commit,
                     current.Any(item => item.Release.Id == id)) is { } raced)
                 return DeployOutcome<Release>.Conflict(raced.Error, raced.Reason);
+            if (keepQuickChanges && !directProduction && benchmarkLifecycle is null
+                && MissingQuickChanges(project, QuickMarkTargets.Beta, commit) is { } quick
+                && (quick.Error is not null || quick.CardKeys.Count > 0))
+                return DeployOutcome<Release>.Conflict(
+                    quick.Error ?? $"Live quick changes are missing: {string.Join(", ", quick.CardKeys)}.",
+                    DeployRefusalReasons.QuickChangeMissing);
             var now = _clock.GetUtcNow().UtcDateTime;
             var (record, created) = FindOrCreateRelease(project, id, commit, [artifact], declarations, definition,
                 channel?.Name ?? ReleaseSnapshot.DefaultChannel, lifecycle, repo, integrated, now, preDeliveryVerdict);
@@ -570,6 +580,8 @@ public sealed partial class DeployService
         var action = intent == DeployIntent.Redeploy ? DeployActionKinds.Redeploy : DeployActionKinds.Deploy;
         if (QuickReleasePolicy.StartRefusal(release, environment.Kind, intent) is { } quickRefusal)
             return new(environment.Id, action, release.Id, release.Version, false, false, quickRefusal);
+        if (MissingInProduction(project, release, environment.Kind, intent) is { } missingQuick)
+            return new(environment.Id, action, release.Id, release.Version, false, false, missingQuick);
         if (!snapshot.Records.TryGetValue(release.Id, out var record)
             || record.Environments.All(item => item.Id != environment.Id))
             return new(environment.Id, action, release.Id, release.Version, false, false,
@@ -1242,6 +1254,8 @@ public sealed partial class DeployService
             var intent = StandardLifecyclePolicy.IntentFor(run.Trigger);
             if (QuickReleasePolicy.StartRefusal(release, environment.Kind, intent) is { } quickRefusal)
                 return DeployOutcome<Deployment>.Conflict(quickRefusal);
+            if (MissingInProduction(project, release, environment.Kind, intent) is { } missingQuick)
+                return DeployOutcome<Deployment>.Conflict(missingQuick, DeployRefusalReasons.QuickChangeMissing);
             var admission = ProductionAdmission(project, snapshot, record, environment, run.Tenant,
                 run.ApprovalRequest is null ? null : run.DeployClass);
             if (admission is not null && actor.ApprovalRole != "Owner")
@@ -1356,6 +1370,10 @@ public sealed partial class DeployService
             {
                 var target = release!.Environments.FirstOrDefault(item => item.Id == run.EnvironmentId);
                 if (target is null) return DeployOutcome<Deployment>.Conflict("The release has no environment snapshot.");
+                if (MissingInProduction(project, release.Release,
+                        snapshot!.Environments.FirstOrDefault(item => item.Id == run.EnvironmentId)?.Kind ?? "",
+                        StandardLifecyclePolicy.IntentFor(run.Trigger)) is { } missingQuick)
+                    return DeployOutcome<Deployment>.Conflict(missingQuick, DeployRefusalReasons.QuickChangeMissing);
                 var job = _environments.QueueRetry(project, target with { GuidedFailure = run.GuidedFailure },
                     release.Release.ArtifactDigests[0], actor.Id, run.JobId!,
                     retryStep: run.FailedStep == DeployStepNames.Health && run.SshStepNames.Count == 0
@@ -1509,6 +1527,8 @@ public sealed partial class DeployService
         var release = record.Release;
         if (QuickReleasePolicy.StartRefusal(release, environment.Kind, intent) is { } quickRefusal)
             return DeployOutcome<Deployment>.Conflict(quickRefusal);
+        if (MissingInProduction(project, release, environment.Kind, intent) is { } missingQuick)
+            return DeployOutcome<Deployment>.Conflict(missingQuick, DeployRefusalReasons.QuickChangeMissing);
         if (tenant is not null && !record.Tenants.Any(item => item.Name == tenant
                 && item.Environments.Contains(environment.Kind, StringComparer.Ordinal)))
             return DeployOutcome<Deployment>.Invalid($"Tenant '{tenant}' does not participate in {environment.Name} for this release.");

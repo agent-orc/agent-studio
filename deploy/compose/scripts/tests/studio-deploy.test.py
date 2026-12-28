@@ -640,6 +640,7 @@ class ServerTransactionFixture(unittest.TestCase):
         driver.web_root, driver.web_releases = None, []
         driver.assert_original = Mock()
         driver.check_candidate_images = Mock()
+        driver.require_quick_changes = Mock()
         driver.gate_is_quiet = Mock(return_value=True)
         driver.lane_is_idle = Mock(return_value=True)
         driver.healthy = Mock(return_value=True)
@@ -1528,6 +1529,18 @@ def studio_version(path, body):
     return Answer({"settings": {"hold": hold}, "next": {"commit": body["commit"]}, "decision": decision, "canWrite": False})
 def studio(path, body):
     if path.startswith("/api/operations/studio-version"): return studio_version(path, body)
+    if "/quick-changes/missing?" in path:
+        # One entry for each question: missing cards, a status without a body, or "down". The last one stays.
+        answers = options.get("quick", [[]])
+        answer = answers.pop(0) if len(answers) > 1 else answers[0]
+        if answer == "down": raise URLError("reset")
+        if answer == 204:
+            empty = Answer(b"")
+            empty.status = 204
+            return empty
+        if isinstance(answer, int): raise HTTPError("https://studio.example.invalid" + path, answer, "refused", {}, io.BytesIO())
+        if isinstance(answer, dict): raise HTTPError("https://studio.example.invalid" + path, 404, "Not Found", {}, io.BytesIO(json.dumps(answer).encode()))
+        return Answer({"target": "master", "commit": "", "missing": answer})
     if path == "/": return Answer(b'<link href="styles-ABCDEFGH.css"><script src="main-ABCDEFGH.js"></script><a href="/help">', "text/html")
     if path.endswith((".js", ".css")): return Answer(b"content", "text/html" if fails("asset") else "text/javascript")
     if path == "/api/system/version":
@@ -1777,6 +1790,73 @@ class SwitchTests(SwitchFixture):
         self.assertEqual(len(list(self.journal.glob("deploy-*"))), 1)
         (self.root / "hold").unlink()
         self.assertEqual(self.finish(first), 0, self.output)
+        self.assert_version("new")
+
+
+class QuickChangeTests(SwitchFixture):
+    """A switch never removes a quick change that is live."""
+
+    def questions(self):
+        return [path for path, *_ in self.requests() if "/quick-changes/missing?" in path]
+
+    def assert_no_container_command(self):
+        """Docker is only read, to learn which version is live."""
+        verbs = (" up ", " create", " start", " stop", " restart", " rm", " run", " build", " pull", " exec")
+        self.assertEqual([call for call in self.calls() if any(verb in call + " " for verb in verbs)], [])
+        self.assert_version("old")
+        self.assertEqual(self.record()["outcome"], "stopped-before-switch")
+
+    def record(self):
+        paths = self.journal.glob("deploy-*/deploy-record.json")
+        return json.loads(max(paths, key=lambda path: path.stat().st_mtime_ns).read_text())
+
+    def test_nothing_missing_asks_twice_and_switches(self):
+        self.assertEqual(self.switch(), 0, self.output)
+        self.assertEqual(self.questions(), [
+            f"/api/projects/Studio/deploy/quick-changes/missing?target=master&commit={self.commit}"] * 2)
+        self.assert_version("new")
+
+    def test_missing_change_stops_in_step_1(self):
+        self.assertEqual(self.switch(quick=[["AGT-1", "AGT-2"]]), 1, self.output)
+        self.assertIn(f"{self.commit} does not contain these live quick changes: AGT-1, AGT-2.", self.output)
+        self.assertEqual([step["name"] for step in self.record()["steps"]], ["Builds"])
+        self.assertFalse(any("switch-window" in path for path, *_ in self.requests()))
+        self.assert_no_container_command()
+
+    def test_change_that_appears_just_before_the_switch_stops_it(self):
+        self.assertEqual(self.switch(quick=[[], ["AGT-3"]]), 1, self.output)
+        self.assertIn("does not contain these live quick changes: AGT-3.", self.output)
+        self.assertEqual([step["name"] for step in self.record()["steps"] if step["outcome"] == "failed"], ["Server switch"])
+        self.assertEqual(self.phase(), ("prepared", None))
+        self.assert_no_container_command()
+
+    def test_no_answer_stops(self):
+        for answers in (["down"], [503], [403], [{"error": "Unknown project 'Studio'"}], [None], [[], "down"]):
+            with self.subTest(answers=answers):
+                self.assertEqual(self.switch(quick=answers), 1, self.output)
+                self.assertIn("Studio did not say whether a live quick change is missing", self.output)
+                self.assert_no_container_command()
+
+    def test_server_without_the_route_counts_as_nothing_missing(self):
+        # A server from AGT-5565 to AGT-5567 reads "missing" as a card key and answers 204.
+        for status in (404, 204):
+            with self.subTest(status=status):
+                self.assertEqual(self.switch(quick=[status], stop="switching"), -signal.SIGKILL, self.output)
+                self.assertEqual(self.resume(), 0, self.output)
+        self.assertEqual(self.switch(quick=[404]), 0, self.output)
+        self.assert_version("new")
+
+    def test_going_back_to_an_earlier_version_asks_nothing(self):
+        (self.root / "source/later").write_text("later")
+        self.git("add", ".")
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "later")
+        later = self.git("rev-parse", "HEAD")
+        for name in ("api", "web", "engine"):
+            (self.root / f"images/{name}_old").write_text(f"id-{name}:old {later}\n")
+        path = self.journal / self.prepared["id"] / "prepared.json"
+        path.write_text(json.dumps({**json.loads(path.read_text()), "liveCommit": later}))
+        self.assertEqual(self.switch(quick=[["AGT-1"]]), 0, self.output)
+        self.assertEqual(self.questions(), [])
         self.assert_version("new")
 
 
@@ -2329,9 +2409,9 @@ class ServerOnlyFixture(SwitchFixture):
     def last(self, name="deploy-record.json"):
         return json.loads(max(self.journal.glob(f"deploy-*/{name}"), key=lambda path: path.stat().st_mtime_ns).read_text())
 
-    def assert_refused(self, *messages, args=()):
+    def assert_refused(self, *messages, args=(), **options):
         """The attempt ends before any build and before admission closes."""
-        self.assertEqual(self.server_only(*args), 1, self.output)
+        self.assertEqual(self.server_only(*args, **options), 1, self.output)
         for message in messages:
             self.assertIn(message, self.output)
         self.assertFalse(any(call.startswith("docker build") for call in self.calls()), self.output)
@@ -2428,6 +2508,10 @@ class ServerOnlyRefusalTests(ServerOnlyFixture):
 
 
 class ServerOnlySwitchTests(ServerOnlyFixture):
+    def test_missing_quick_change_stops_before_the_build(self):
+        self.full_check()
+        self.assert_refused("does not contain these live quick changes: AGT-1.", quick=[["AGT-1"]])
+
     def test_order_and_only_the_api_container(self):
         self.full_check()
         self.assertEqual(self.server_only(), 0, self.output)

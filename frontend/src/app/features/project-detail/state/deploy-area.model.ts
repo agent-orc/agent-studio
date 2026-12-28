@@ -24,7 +24,7 @@ export interface DeployEnvironment {
  */
 export interface IntegrationReleaseStatus {
   project: string;
-  state: 'unconfigured' | 'promotion-train' | 'waiting-for-gate' | 'ready' | 'released' | 'blocked';
+  state: 'unconfigured' | 'promotion-train' | 'waiting-for-gate' | 'waiting-for-quick-change' | 'ready' | 'released' | 'blocked';
   message: string;
   nextStep: string | null;
   commit: string | null;

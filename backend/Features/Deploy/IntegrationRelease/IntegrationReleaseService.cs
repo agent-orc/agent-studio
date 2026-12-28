@@ -23,6 +23,8 @@ public static class IntegrationReleaseStates
     public const string PromotionTrain = "promotion-train";
     /// <summary>The integration branch tip has no green gate verdict yet.</summary>
     public const string WaitingForGate = "waiting-for-gate";
+    /// <summary>The tip lacks a quick change that is live in Beta (AGT-5568); the message names the cards.</summary>
+    public const string WaitingForQuickChange = "waiting-for-quick-change";
     /// <summary>The tip passed its gate and has no release yet.</summary>
     public const string Ready = "ready";
     /// <summary>The tip already has a release.</summary>
@@ -252,6 +254,9 @@ public sealed class IntegrationReleaseService
                     "Publish a green full-suite verdict for this commit, or set delivery.fullSuite to optional.", tip);
             verdict = candidate.Verdict;
         }
+        if (_deploy.DeploySettings(project)?.DeployClass is not (DeployClasses.K1 or DeployClasses.K3)
+            && _deploy.BenchmarkHasLifecycle(project, atTip) is null && WaitsForQuickChange(project, tip) is { } waiting)
+            return new(waiting, null, null, null, null);
         return new(new(project, IntegrationReleaseStates.Ready,
                 $"The tip {Short(tip)} of {branch} passed its gate and has no release yet.",
                 "Studio creates its release automatically; Create release does it now.", tip, null, true),
@@ -285,7 +290,9 @@ public sealed class IntegrationReleaseService
                     $"The package of commit {Short(commit)} could not be registered, or the commit left {facts.Branch}.",
                     "Try again; the next green integration also creates a release.");
             var outcome = _deploy.CreateRelease(project, artifact, commit, actor,
-                branch: "refs/heads/" + facts.Branch, preDeliveryVerdict: facts.Verdict);
+                branch: "refs/heads/" + facts.Branch, preDeliveryVerdict: facts.Verdict, keepQuickChanges: true);
+            if (outcome.Reason == DeployRefusalReasons.QuickChangeMissing && WaitsForQuickChange(project, commit) is { } waiting)
+                return waiting;
             if (outcome.Kind != DeployOutcomeKind.Ok)
                 return Blocked(project, commit, outcome.Error ?? "The release was refused.",
                     outcome.Reason switch
@@ -319,6 +326,18 @@ public sealed class IntegrationReleaseService
                 { _logger.LogDebug(ex, "Integration release work file {Path} stays", file); }
             }
         }
+    }
+
+    /// <summary>The waiting status while the commit lacks a quick change that is live in Beta; null when it lacks none.</summary>
+    private IntegrationReleaseStatus? WaitsForQuickChange(string project, string commit)
+    {
+        var missing = _deploy.MissingQuickChanges(project, QuickMarkTargets.Beta, commit);
+        if (missing is null or { Error: null, CardKeys.Count: 0 }) return null;
+        return new(project, IntegrationReleaseStates.WaitingForQuickChange, missing.Error
+                ?? $"The release waits. These quick changes are live in Beta and not in the tip {Short(commit)} yet: "
+                    + $"{string.Join(", ", missing.CardKeys)}.",
+            missing.Error is null ? "Studio creates the release by itself after these cards are integrated and the gate is green."
+                : "Studio tries again by itself.", commit, null, false);
     }
 
     /// <summary>

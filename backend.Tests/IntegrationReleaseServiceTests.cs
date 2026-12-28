@@ -224,6 +224,39 @@ public sealed class IntegrationReleaseServiceTests : IDisposable
         Assert.Empty(environments.Read("demo")?.Jobs ?? []);
     }
 
+    [Fact]
+    public async Task Release_waits_for_a_live_quick_change_and_is_created_after_its_integration()
+    {
+        var (_, _, store, _) = Build();
+        var projects = new ProjectRegistry(_configuration!, NullLogger<ProjectRegistry>.Instance);
+        projects.EnsureProjectForStorage(_watch, "demo", DefaultWorkspace.Id, _clock);
+        var service = WithPostMerge(projects, new PostMergeRunStore(Path.Combine(_root, "post-merge")));
+        var live = Head();
+        Git("checkout", "-q", "-b", "quick");
+        var delivery = Commit("quick.html");
+        Git("checkout", "-q", "develop");
+        store.SaveQuickChange(new("demo", "DEMO-9", QuickMarkTargets.Beta, delivery, delivery, live,
+            QuickChangeStates.Live, null, [new(QuickChangeStates.Live, _clock.GetUtcNow().UtcDateTime)]));
+        Card("DEMO-1", Commit("other.html"));
+
+        await service.ReconcileAllAsync(default);
+
+        Assert.Empty(store.ReadReleases("demo"));
+        var waiting = (await service.StatusAsync("demo", default))!;
+        Assert.Equal((IntegrationReleaseStates.WaitingForQuickChange, false), (waiting.State, waiting.CanCreate));
+        Assert.Contains("DEMO-9", waiting.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("DEMO-1", waiting.Message, StringComparison.Ordinal);
+
+        Git("merge", "-q", "--no-ff", "-m", "Integrate the change", "quick");
+        Card("DEMO-9", Head());
+        _parts.Scanner.InvalidateCache();
+        await service.ReconcileAllAsync(default);
+
+        var release = Assert.Single(store.ReadReleases("demo"));
+        Assert.Equal(Head(), release.CommitSha);
+        Assert.Equal("stage", Assert.Single(store.ReadDeployments("demo")).EnvironmentId);
+    }
+
     /// <summary>Commits a schema 1 project.yml whose delivery section sets the AGT-3966 opt-in.</summary>
     private void DeliveryOptIn(bool deploy)
     {

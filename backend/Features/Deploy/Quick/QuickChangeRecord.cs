@@ -3,6 +3,12 @@ namespace AgentStudio.Deploy;
 /// <summary>How far one quick change came.</summary>
 public static class QuickChangeStates
 {
+    /// <summary>
+    /// Five other changes for the same target are open (AGT-5568). The quick
+    /// commit is created when a place is free.
+    /// </summary>
+    public const string Waiting = "waiting";
+
     /// <summary>The quick commit exists on top of the live version; nothing is live yet.</summary>
     public const string Prepared = "prepared";
 
@@ -29,6 +35,9 @@ public static class QuickChangeStates
 
     /// <summary>The Beta no longer runs the change. The reason says why.</summary>
     public const string TakenBack = "taken-back";
+
+    /// <summary>An open change takes one of the places of its target until all its tests passed or it ended.</summary>
+    public static bool IsOpen(string state) => state is Prepared or Checking or CheckGreen or Live;
 }
 
 public sealed record QuickChangeStateEntry(string State, DateTime AtUtc);
