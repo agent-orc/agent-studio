@@ -839,6 +839,24 @@ project grant if that grant expired. It can use its persisted custody owner
 to recover its current run before the four-hour or fourteen-hour takeover
 bounds. A changed terminal receipt cannot replace recorded evidence.
 
+An interrupted run also ends on a host that stays busy (AGT-5652). A stored
+terminal result needs no coding slot: the next poll stops leftover processes of
+the run and delivers the result with a placement-only grant, for window and
+nightly runs. Studio accepts it only for the active run of the project, from
+its execution host, with the owner and fence of its custody. Every other write
+of a run still requires an execution grant. After a `5xx` answer or a connection
+error the journal stays and the next poll delivers again. If Studio had
+recorded the result and only the acknowledgement was lost, that poll reads this
+from the project state and archives the journal.
+
+A journal without a terminal result, or one whose start Studio never
+acknowledged, needs a coding slot. With a placement-only grant the host reserves
+one as for a due window, under the same bounds, and logs
+`recovery of run <id> waits for a coding slot: <reason>`. It logs again when the
+reason changes; a new number in the same reason is not a change. While another
+project's run is active, the host reports that run as the reason and reserves
+nothing. An interrupted nightly does not preempt an active nightly.
+
 Recovery reconstructs the original plan and per-test ledger from saved raw
 command results. It reuses completed commands only when the saved workspace
 content digest (including ignored outputs and detached HEAD) and command inputs

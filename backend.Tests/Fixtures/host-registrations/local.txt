@@ -110,6 +110,7 @@ AgentStudio.Deploy.QuickChangeLiveService | Singleton | AgentStudio.Deploy.Quick
 AgentStudio.Deploy.QuickChangeLiveVersion | Singleton | AgentStudio.Deploy.QuickChangeLiveVersion
 AgentStudio.Deploy.QuickChangeService | Singleton | AgentStudio.Deploy.QuickChangeService
 AgentStudio.Deploy.QuickCheckService | Singleton | AgentStudio.Deploy.QuickCheckService
+AgentStudio.Deploy.QuickMasterService | Singleton | AgentStudio.Deploy.QuickMasterService
 AgentStudio.Deploy.ReleaseArtifactRegistry | Singleton | AgentStudio.Deploy.ReleaseArtifactRegistry
 AgentStudio.Deploy.ReleaseCandidateEvidence | Singleton | AgentStudio.Deploy.ReleaseCandidateEvidence
 AgentStudio.Deploy.ReleaseCandidateGate | Singleton | AgentStudio.Deploy.ReleaseCandidateGate

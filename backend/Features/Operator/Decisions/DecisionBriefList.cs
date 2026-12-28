@@ -118,13 +118,16 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
         return Write(waiting.Items, waiting.Unread, Answered(context));
     }
 
-    /// <summary>What became of the last answers, newest first, from the projects this person may read.</summary>
+    /// <summary>
+    /// What became of the last answers, newest first, from the projects this person may read. A project whose
+    /// cards or documents cannot be read shows none, so its answers never hide what waits.
+    /// </summary>
     private DecisionBriefAnswered[] Answered(AccessViewer viewer)
     {
         if (personSteps.UsesStandalone) return [];
         var since = clock.GetUtcNow().UtcDateTime - RecentAnswers;
         return projects.List().Where(project => !project.Archived && desk.CanRead(viewer, project))
-            .SelectMany(project => progress.Recent(project, since).Select(answer => new DecisionBriefAnswered(
+            .SelectMany(project => (DecisionDeskBrief.ReadOptional(() => progress.Recent(project, since)) ?? []).Select(answer => new DecisionBriefAnswered(
                 $"{project.Id}|{answer.Document.Id}|{answer.DecisionId}", project.Id, project.DisplayName,
                 Title(answer.Title), Title(answer.Answer), answer.AnsweredAtUtc, answer.Step)))
             .OrderByDescending(answer => answer.AnsweredAt).ToArray();

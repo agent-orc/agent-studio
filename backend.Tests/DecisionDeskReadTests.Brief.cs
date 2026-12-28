@@ -395,6 +395,43 @@ public sealed partial class DecisionDeskReadTests
     }
 
     [Fact]
+    public async Task Brief_list_still_shows_what_waits_when_the_card_of_an_answer_cannot_be_read()
+    {
+        WriteCard("ALPHA-71", TaskStates.Escalated, TaskModes.Coding);
+        WriteCard("ALPHA-72", TaskStates.Archive, TaskModes.Coding);
+        using var factory = Build();
+        WriteDossier(factory);
+        var at = factory.Services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime.AddDays(-1).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'");
+        File.WriteAllText(Path.Combine(Repository, "docs", "restore-plan", "workbench.json"), $$"""
+            {
+              "schemaVersion": 1, "id": "restore-plan", "title": "Restore plan", "summary": "Compare restore paths.", "status": "decision-pending",
+              "entrypoint": "index.html", "updatedAt": "{{at}}",
+              "openDecisions": [{ "id": "D-1", "title": "Which host?", "options": { "A": "Cold host" }, "optionCards": { "A": ["ALPHA-72"] } }],
+              "decision": { "outcome": "record-only", "action": "recorded", "state": "succeeded", "operationId": "operation-zero",
+                "sourceFingerprint": "{{new string('a', 64)}}", "preparedAt": "{{at}}", "preparedBy": "Ada", "confirmedAt": "{{at}}",
+                "confirmedBy": "Ada", "decidedAt": "{{at}}", "spawnedTaskKeys": [],
+                "responses": [{ "decisionId": "D-1", "kind": "single", "selectedOptionIds": ["A"] }] }
+            }
+            """);
+        factory.Services.GetRequiredService<ProjectDocsService>().InvalidateWikiContent(Project);
+        Assert.NotNull(factory.Services.GetRequiredService<ProjectDocsService>().ListWikiWorkbenchPreviews(Project, "restore-plan"));
+        using var http = LocalClient(factory);
+        http.DefaultRequestHeaders.Add("X-Client-Id", "local-default");
+        Assert.Single((await Body(await http.GetAsync(BriefRoute)))["answers"]!.AsArray());
+
+        // A link to itself exists but fails to open, also for a test that runs as root.
+        var card = factory.Services.GetRequiredService<TaskScannerService>().FindJob("ALPHA-72")!;
+        var timeline = TaskPaths.TimelineLog(card.FolderPath);
+        Directory.CreateDirectory(Path.GetDirectoryName(timeline)!);
+        File.Delete(timeline);
+        File.CreateSymbolicLink(timeline, timeline);
+        var answer = await Body(await http.GetAsync(BriefRoute));
+
+        Assert.Empty(answer["answers"]!.AsArray());
+        Assert.Contains(answer["items"]!.AsArray(), item => Value(item!, "cardKey") == "ALPHA-71");
+    }
+
+    [Fact]
     public void Brief_list_drops_old_answers_before_it_exceeds_its_size()
     {
         var answers = Enumerable.Range(0, 1000).Select(index => new DecisionBriefAnswered($"alpha|plan|{index}", "alpha", "Alpha",
