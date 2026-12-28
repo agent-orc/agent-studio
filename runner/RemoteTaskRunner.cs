@@ -435,9 +435,10 @@ public sealed partial class RemoteTaskRunner
         // A slot whose worker died still owns the only copy of that attempt's
         // work. Salvage it under the attempt's own generation ref before the
         // lease goes: after the release the next claim can only quarantine it.
-        var handoff = authorityExhausted
-            ? LostWorkerHandoff.None
-            : await SalvageLostWorkerAsync(slot, WorkspaceFor(slot), reason, shipper: null, ct);
+        // An exhausted deadline is the normal case after a host outage. The ref
+        // carries the attempt and its fence, so a late publication replaces nothing.
+        var handoff = await SalvageLostWorkerAsync(
+            slot, WorkspaceFor(slot), reason, shipper: null, ct, discardCleanWorktree: true);
         var outcome = authorityExhausted
             ? "authority-deadline-exhausted"
             : LostWorkerRecoveryPolicy.ReleaseOutcome;
@@ -593,9 +594,11 @@ public sealed partial class RemoteTaskRunner
         GitWorkspace workspace,
         string detail,
         LogShipper? shipper,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        bool discardCleanWorktree = false)
     {
         ct.ThrowIfCancellationRequested();
+        var recorded = LostWorkerHandoff.ReadRecorded(slot.WorkerDirectory);
         var attemptId = slot.RunId ?? slot.Lease.AttemptId ?? slot.AttemptId;
         var evidence = WorkerCrashEvidenceReader.Read(slot.WorkerDirectory);
         foreach (var line in evidence.Describe(attemptId, detail))
@@ -617,34 +620,65 @@ public sealed partial class RemoteTaskRunner
             readOnlyCheckout: false,
             hasFencedGeneration: true);
         if (action == LostWorkerRecoveryAction.None)
-            return new LostWorkerHandoff(null, null, evidence.HandoffDetail);
+            return recorded ?? new LostWorkerHandoff(null, null, evidence.HandoffDetail);
+
+        UndeliveredWork? work = null;
+        if (discardCleanWorktree)
+        {
+            try
+            {
+                work = await workspace.InspectUndeliveredWorkAsync(ct);
+                if (work is { IsClean: true })
+                {
+                    await workspace.RemoveCleanWorktreeAsync(work, ct);
+                    _log($"worker-lost-worktree-clean task={slot.TaskKey} attempt={attemptId}; nothing to save");
+                    return new LostWorkerHandoff(null, null, evidence.HandoffDetail);
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // Only the file count is lost. The worktree is saved below.
+                _log($"worker-lost-inspection-failed task={slot.TaskKey} attempt={attemptId} error={OneLine(ex.Message)}");
+            }
+        }
+
+        LostWorkerHandoff Handoff(WorktreeTeardownResult result) => new(
+            result.Reconciliation?.RecoveryBranch ?? result.Branch,
+            result.Reconciliation?.RecoveryCommitSha ?? result.ResultSha,
+            evidence.HandoffDetail,
+            work?.ChangedFiles);
 
         try
         {
             var teardown = await workspace.TeardownAsync(
                 LostWorkerRecoveryPolicy.Outcome,
                 attemptId,
-                ct);
-            var branch = teardown.Reconciliation?.RecoveryBranch ?? teardown.Branch;
-            var sha = teardown.Reconciliation?.RecoveryCommitSha ?? teardown.ResultSha;
+                ct,
+                beforeRemoval: secured =>
+                {
+                    if (Handoff(secured) is { HasSalvage: true } published) published.Record(slot.WorkerDirectory);
+                });
+            var handoff = Handoff(teardown);
+            var (branch, sha) = (handoff.SalvageBranch, handoff.SalvageCommitSha);
             if (string.IsNullOrWhiteSpace(branch) || string.IsNullOrWhiteSpace(sha))
             {
                 _log(
                     $"worker-lost-salvage-empty task={slot.TaskKey} attempt={attemptId}; " +
                     "the worktree held no work to continue from");
-                return new LostWorkerHandoff(null, null, evidence.HandoffDetail);
+                return recorded ?? new LostWorkerHandoff(null, null, evidence.HandoffDetail);
             }
             _log(
                 $"worker-lost-salvaged task={slot.TaskKey} attempt={attemptId} " +
                 $"fence={slot.Lease.FencingToken} ref=refs/heads/{branch} sha={sha}");
-            return new LostWorkerHandoff(branch, sha, evidence.HandoffDetail);
+            // The rest of an interrupted removal says nothing about the saved files.
+            return recorded is not null && recorded.SalvageCommitSha == sha ? recorded : handoff;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             _log(
                 $"worker-lost-salvage-failed task={slot.TaskKey} attempt={attemptId} " +
                 $"path={workspace.RepoPath} error={ex.Message}; worktree retained");
-            return new LostWorkerHandoff(null, null, evidence.HandoffDetail);
+            return recorded ?? new LostWorkerHandoff(null, null, evidence.HandoffDetail);
         }
     }
 
@@ -3669,7 +3703,8 @@ public sealed partial class RemoteTaskRunner
                 outcome,
                 handoff?.SalvageBranch,
                 handoff?.SalvageCommitSha,
-                detail ?? handoff?.Detail), ct);
+                detail ?? handoff?.Detail,
+                handoff?.ChangedFiles), ct);
             _log($"lease released: {resp.Outcome}");
             return IsSettledRelease(resp.Outcome);
         }

@@ -66,9 +66,36 @@ public static class LostWorkerRecoveryPolicy
 public sealed record LostWorkerHandoff(
     string? SalvageBranch,
     string? SalvageCommitSha,
-    string? Detail)
+    string? Detail,
+    int? ChangedFiles = null)
 {
+    private const string FileName = "lost-worker-handoff.json";
+
     public static LostWorkerHandoff None { get; } = new(null, null, null);
+
+    /// <summary>
+    /// Keeps the published salvage beside the slot until the release is settled.
+    /// The worktree is removed right after the publication, so a release that is
+    /// repeated after a restart could not name the ref any more.
+    /// </summary>
+    internal void Record(string workerDirectory)
+    {
+        Directory.CreateDirectory(workerDirectory);
+        DurableRunOutbox.WriteAtomic(Path.Combine(workerDirectory, FileName), JsonSerializer.Serialize(this));
+    }
+
+    internal static LostWorkerHandoff? ReadRecorded(string workerDirectory)
+    {
+        try
+        {
+            var path = Path.Combine(workerDirectory, FileName);
+            return File.Exists(path) ? JsonSerializer.Deserialize<LostWorkerHandoff>(File.ReadAllText(path)) : null;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return null;
+        }
+    }
 
     public bool HasSalvage
         => !string.IsNullOrWhiteSpace(SalvageBranch) && !string.IsNullOrWhiteSpace(SalvageCommitSha);
