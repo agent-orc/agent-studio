@@ -23,9 +23,7 @@ describe('WorkspaceCreateDialogComponent (smoke)', () => {
       ],
     }).compileComponents();
     const fixture = TestBed.createComponent(WorkspaceCreateDialogComponent);
-    try { fixture.detectChanges(); } catch (e) {
-      console.warn('[smoke] WorkspaceCreateDialogComponent initial render skipped:', (e as Error).message);
-    }
+    fixture.detectChanges();
     expect(fixture.componentInstance).toBeTruthy();
   });
 });

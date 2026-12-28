@@ -13,6 +13,7 @@ public sealed class BatchFlightFixtureProgressGuardTests
         RegexOptions.CultureInvariant);
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Flight_and_crash_fixtures_await_acknowledgements_instead_of_counting_ticks_or_sleeps()
     {
         var root = CSharpSourceScanner.RepoRoot();

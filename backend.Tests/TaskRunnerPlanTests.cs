@@ -24,6 +24,7 @@ namespace AgentStudio.Tests;
 public class TaskRunnerPlanTests
 {
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData(false)]
     [InlineData(true)]
     public void OrchestratorDecisionPrompt_QuotesPreservedQuestionSeparatelyFromClassifier(bool resume)
@@ -46,6 +47,7 @@ public class TaskRunnerPlanTests
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData(false, "[TASK_NEEDS_INPUT:choose-target]")]
     [InlineData(true, "[TASK_NEEDS_INPUT:choose-target]")]
     [InlineData(false, null)]
@@ -72,6 +74,7 @@ public class TaskRunnerPlanTests
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData(false)]
     [InlineData(true)]
     public void OrchestratorDecisionPrompt_ReportsMissingQuestionWithoutQuotingOlderEvidence(bool resume)
@@ -95,6 +98,7 @@ public class TaskRunnerPlanTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void OrchestratorDecisionPrompt_BoundsFallbackTextWithoutSplittingUnicode()
     {
         const string question = "Which target should I update? ";

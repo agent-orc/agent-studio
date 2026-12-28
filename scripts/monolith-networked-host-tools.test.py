@@ -2,7 +2,7 @@
 """Unprivileged host-tool rehearsal. Run directly with Python 3.12+.
 
 Without arguments all parts run at the same time, each on its own fixture.
-Name parts to run only those: preflights, reverse_starts, stops, shadows, prune.
+Name parts to run only those: preflights, reverse_starts, way_back, stops, shadows, prune.
 """
 import json
 import os
@@ -185,6 +185,7 @@ def fake(program, args, root):
                 assert (root / "copy-api.stopped").exists()
                 if os.getenv("FAIL_LIVE_RUN"):
                     return 1
+            assert not (root / name).exists(), "Two API versions ran on one copy"
             assert args[args.index("--memory") + 1] == "12g"
             if args[args.index("--network") + 1] == "none":
                 assert args[args.index("--cpus") + 1] == "6"
@@ -212,7 +213,7 @@ def fake(program, args, root):
             (root / "removing").touch()
             time.sleep(1)
     elif args[0] == "stop":
-        assert args[1:3] == ["-t", "30"]
+        assert args[1:3] == ["-t", "30"] and (root / args[-1]).exists()
         if os.getenv("FAIL_STOP"):
             return 1
         (root / f"{args[-1]}.stopped").touch()
@@ -222,6 +223,8 @@ def fake(program, args, root):
         print(json.dumps(answer), status, sep="\n", end="")
     elif args[0] == "logs":
         print("startup-phase", os.environ["CANARY"])
+        projects = os.getenv("LIVE_PROJECTS", "7") if args[-1] == "copy-live" else "7"
+        print(f"registry-bootstrap-complete workspaces=2 projectsDiscovered=0 projectsTotal={projects} skipped=0")
     elif args[0] == "stats":
         print("32MiB cpu=0.1%")
     else:
@@ -340,6 +343,7 @@ def reverse_starts(base):
         ("exited", "live exits", {"LIVE_HEALTH": "false starting"}),
         ("unhealthy", "live hangs", {"LIVE_HEALTH": "true starting"}),
         ("unreadable", "live loses the prompt", {"LOSE_PROMPT": "1"}),
+        ("unreadable", "live reads fewer projects", {"LIVE_PROJECTS": "0"}),
         ("unreadable", "live refuses the card", {"FAIL_REQUEST": "copy-live GET 500"}),
         ("not-written", "candidate refuses the change", {"FAIL_REQUEST": "copy-api PUT 500"}),
         ("not-written", "candidate refuses the card", {"FAIL_REQUEST": "copy-api POST 403"}),
@@ -406,6 +410,36 @@ def isolated(root, *needles):
         assert needle in trace, needle
     assert os.environ["CANARY"] not in trace
     assert not any(os.environ["CANARY"] in log.read_text() for log in (root / "state").rglob("*.log"))
+
+
+def way_back(root):
+    """With --then-live a live version that does not pass on the same copy fails the preflight."""
+    preflight = TOOLS / "preflight-start.sh"
+
+    def attempt(code, last, **env):
+        (root / "calls").unlink(missing_ok=True)
+        out = call(preflight, "candidate", "0", "--then-live", code=code, **env)
+        assert out.splitlines()[-1].startswith(f"result={last} seconds="), out
+        assert not left_over(root)
+        return out, [json.loads(line) for line in (root / "calls").read_text().splitlines()]
+
+    out, calls = attempt(0, "healthy")
+    assert "reverse=healthy" in out and "reverse-start=healthy" in out
+    mounts = [args for program, *args in calls if program == "mount"]
+    assert len(mounts) == 3, "The second start must use the same copy"
+    steps = [args for program, *args in calls if program == "docker" and args[0] in ("run", "stop", "rm")]
+    assert [args[0] for args in steps] == ["run", "stop", "run", "rm"], steps
+    assert steps[0][-1].endswith("/release/api:candidate") and steps[2][-1] == "id-of-live-backend-fixture"
+    # Apart from the image both starts are the same, including the limits and the mounts.
+    assert steps[0][:-1] == steps[2][:-1]
+    for env in ({"LIVE_HEALTH": "false"}, {"LIVE_HEALTH": "true starting"}, {"LIVE_PROJECTS": "0"},
+                {"LOSE_PROMPT": "1"}, {"FAIL_REQUEST": "copy-api PUT 500"}, {"FAIL_STOP": "1"}):
+        assert "reverse=no-way-back" in attempt(1, "no-way-back", **env)[0]
+    # A failed new version ends the trial, and the live version does not start.
+    out, calls = attempt(1, "exited", HEALTH="false")
+    assert "reverse" not in out and not any("id-of-live-backend-fixture" in args[-1:] and "run" in args for args in calls)
+    call(preflight, "candidate", "0", "--then-live", NO_LIVE="1", code=2)
+    call(preflight, "candidate", "0", "--other", code=2)
 
 
 def preflights(root):
@@ -509,7 +543,7 @@ def prune(root):
     call(tool, "absent", **opts)
 
 
-PARTS = {part.__name__: part for part in (preflights, reverse_starts, stops, shadows, prune)}
+PARTS = {part.__name__: part for part in (preflights, reverse_starts, way_back, stops, shadows, prune)}
 
 
 def main():

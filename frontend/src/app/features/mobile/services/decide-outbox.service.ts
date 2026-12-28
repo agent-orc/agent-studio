@@ -1,8 +1,7 @@
 import { Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
-import type { DecideItem } from '../models/decide-item';
-import type { DecideQuestion, DecideReply } from '../models/decide-question';
-import { DecideListService } from './decide-list.service';
-import { DecideQuestionService, type DecideOutcome } from './decide-question.service';
+import {
+  DecideListService, DecideQuestionService, type DecideItem, type DecideOutcome, type DecideQuestion, type DecideReply,
+} from '../../decide';
 import { DeviceCopyStore } from './device-copy.store';
 import { MobileUpdateService } from './mobile-update.service';
 

@@ -105,6 +105,10 @@ internal static class JsonSchemaSubsetValidator
                     if (value.ValueKind == JsonValueKind.String && value.GetString()!.Length > rule.GetInt32())
                         errors.Add($"{path}: longer than {rule.GetInt32()} characters.");
                     break;
+                case "maxItems":
+                    if (value.ValueKind == JsonValueKind.Array && value.GetArrayLength() > rule.GetInt32())
+                        errors.Add($"{path}: has more than {rule.GetInt32()} items.");
+                    break;
                 case "minimum":
                     if (value.ValueKind == JsonValueKind.Number && value.GetDecimal() < rule.GetDecimal())
                         errors.Add($"{path}: below {rule.GetDecimal()}.");

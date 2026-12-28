@@ -2,7 +2,7 @@
 
 | Use | Command from the installed stack directory | Success means |
 | --- | --- | --- |
-| Before switching a release | `sudo ./preflight-start.sh IMAGE-TAG [DEADLINE-SECONDS]` | The candidate API passed its image health check against the installation's data and cleanup succeeded. The line `reverse-start` says whether the live version can read the data afterwards. |
+| Before switching a release | `sudo ./preflight-start.sh IMAGE-TAG [DEADLINE-SECONDS [--then-live]]` | The candidate API passed its image health check against the installation's data and cleanup succeeded. The line `reverse-start` says whether the live version can read the data afterwards. With `--then-live`, success also means that it can. |
 | Inspect owner pages or compare two releases | `sudo ./shadow-studio.sh start [IMAGE-TAG]` | The API is healthy. The web container is healthy if its image defines a health check, or running if it has none. Forward the printed web address over SSH. |
 | Recover runner disk space between attempts | `sudo env RUNNER_WORKDIR="$RUNNER_WORKDIR" ./prune-prep-runs.sh PROJECT` | The sweep completed for that project's preparation cache. |
 
@@ -28,7 +28,9 @@ A failed container health inspection reports `unknown` in shadow status. Preflig
 
 ### Start of the live version on the same copy
 
-When the candidate is healthy, the tool checks the way back. It writes one card through the candidate's API on the copy, stops the candidate, starts the image of the running API container on the same copy, and reads the card. The deadline applies to each start. Writing and reading have 60 seconds each. The line before the last one gives the result, for example `reverse-start=healthy seconds=41`. The [deploy runbook](setup/studio-deploy.md#way-back-on-the-copy) lists all results. The exit status and the `result` line describe only the candidate, so read both lines before a switch. The `reverse-start` line is missing when the candidate itself failed.
+When the candidate is healthy, the tool checks the way back. It writes one card through the candidate's API on the copy, stops the candidate, starts the image of the running API container on the same copy, and reads the card. The live version must also log at least as many workspaces and projects as the candidate did. The deadline applies to each start. Writing and reading have 60 seconds each. The line before the last one gives the result, for example `reverse-start=healthy seconds=41`. The [deploy runbook](setup/studio-deploy.md#way-back-on-the-copy) lists all results. Without `--then-live`, the exit status and the `result` line describe only the candidate, so read both lines before a switch. The `reverse-start` line is missing when the candidate itself failed.
+
+With `--then-live` the way back decides too. If its result is `healthy`, the output also has `reverse=healthy seconds=N` before the `reverse-start` line. With any other result, that line is `reverse=no-way-back`, the final line is `result=no-way-back seconds=N`, and the exit status is 1. The seconds of the final line are those of the candidate. If there is no running live container, the tool stops with exit status 2 before it makes a copy. [`studio-deploy --server-only`](setup/studio-deploy.md#switch-only-the-server) uses this option.
 
 The copy keeps the live security profile, which answers no request without a credential. Therefore the tool adds a service account with a random token to the access state of the copy before the first start. It has the role `developer` and expires after one hour. The live access state does not change. The token is not logged, is not passed as a command argument, and is removed with the copy. The tool calls the API with `curl` inside the container, because the copy has no network.
 

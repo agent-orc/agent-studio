@@ -29,6 +29,7 @@ public sealed class ZonePolicyVerifierTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Applied_rules_pass_every_reachable_blocked_control_and_inbound_check()
     {
         var (policy, rules, resolver) = await CheckedInAsync();
@@ -67,6 +68,7 @@ public sealed class ZonePolicyVerifierTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Private_probes_require_a_reject_and_public_positive_control_must_connect()
     {
         var (policy, rules, resolver) = await CheckedInAsync();
@@ -92,6 +94,7 @@ public sealed class ZonePolicyVerifierTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Missing_rules_fail_every_blocked_probe()
     {
         var (policy, rules, resolver) = await CheckedInAsync();
@@ -108,6 +111,7 @@ public sealed class ZonePolicyVerifierTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task An_unreachable_target_cannot_pass_when_its_deny_rule_is_missing()
     {
         var (policy, rules, resolver) = await CheckedInAsync();
@@ -160,6 +164,7 @@ public sealed class ZonePolicyVerifierTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task An_allowlist_without_the_destination_fails_the_reachable_probe()
     {
         var (policy, _, resolver) = await CheckedInAsync();
@@ -183,6 +188,7 @@ public sealed class ZonePolicyVerifierTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task The_allowed_set_follows_rotating_answers_and_keeps_earlier_ones_until_the_set_timeout()
     {
         var resolver = new FakeZoneResolver();
@@ -219,6 +225,7 @@ public sealed class ZonePolicyVerifierTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Blocked_probes_connect_to_resolved_addresses_so_dns_cannot_fake_a_block()
     {
         var (policy, rules, resolver) = await CheckedInAsync();
@@ -234,6 +241,7 @@ public sealed class ZonePolicyVerifierTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Inconclusive_probes_and_published_ports_fail_the_verification()
     {
         var (policy, rules, resolver) = await CheckedInAsync();
@@ -253,6 +261,7 @@ public sealed class ZonePolicyVerifierTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task A_probe_image_that_cannot_be_prepared_fails_before_any_probe()
     {
         var (policy, rules, resolver) = await CheckedInAsync();
@@ -268,6 +277,7 @@ public sealed class ZonePolicyVerifierTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Unresolved_names_fail_their_checks_without_a_probe()
     {
         var resolver = new FakeZoneResolver();
@@ -291,6 +301,7 @@ public sealed class ZonePolicyVerifierTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task A_name_the_zone_resolver_refuses_is_unresolved_in_the_work_zone()
     {
         var (_, rules, resolver) = await CheckedInAsync();
@@ -303,6 +314,7 @@ public sealed class ZonePolicyVerifierTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task A_reset_from_the_destination_does_not_pass_as_blocked()
     {
         var (policy, rules, resolver) = await CheckedInAsync();
@@ -318,6 +330,7 @@ public sealed class ZonePolicyVerifierTests
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData(ZoneProbeOutcome.Connected, true)]
     [InlineData(ZoneProbeOutcome.Refused, true)]
     [InlineData(ZoneProbeOutcome.TimedOut, false)]
@@ -342,6 +355,7 @@ public sealed class ZonePolicyVerifierTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Each_blocked_target_gets_one_control_probe_however_many_networks_probe_it()
     {
         var json = System.Text.Json.Nodes.JsonNode.Parse(ZonePolicyTestFiles.CheckedInPolicy,

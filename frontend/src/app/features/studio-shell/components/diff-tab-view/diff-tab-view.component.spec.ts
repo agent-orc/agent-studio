@@ -10,16 +10,9 @@ import type { TaskInfo } from '../../../../models/task.model';
 import { LARGE_DIFF_LINE_THRESHOLD } from '../../../../utils/large-diff-gate';
 
 /**
- * Cycle 11c smoke. Compiles + instantiates the standalone component.
- * What this catches: broken templateUrl/styleUrl resolution, broken
- * inject() wiring, broken signal init, decorator metadata regressions.
- *
- * What it does NOT catch: full render-path bugs that require seeded
- * inputs or per-component service stubs — those would need a
- * hand-tuned spec. `detectChanges()` is wrapped in try/catch so a
- * missing-input or missing-provider failure surfaces as a console
- * note instead of a red test, which keeps this generator-driven layer
- * stable across template tweaks.
+ * Generated start test: creates the component and renders it once. A failed
+ * creation or a failed first render fails the test. Stub missing providers and
+ * seed required inputs in this file.
  */
 describe('StudioDiffViewComponent (smoke)', () => {
   it('resolves a commit owner on demand when board cards omit commits', async () => {
@@ -45,32 +38,19 @@ describe('StudioDiffViewComponent (smoke)', () => {
   });
 
   it('compiles + instantiates without throwing', async () => {
-    try {
-      await TestBed.configureTestingModule({
-        imports: [StudioDiffViewComponent],
-        providers: [
-          provideZonelessChangeDetection(),
-          provideHttpClient(),
-          provideHttpClientTesting(),
-          provideRouter([]),
-        ],
-      }).compileComponents();
-      const fixture = TestBed.createComponent(StudioDiffViewComponent);
-      fixture.componentRef.setInput('commitSha', undefined);
-
-      // Required inputs seeded with undefined — replace with realistic defaults if needed:
-    // commitSha
-    try { fixture.detectChanges(); } catch (e) {
-        console.warn('[smoke] StudioDiffViewComponent initial render skipped:', (e as Error).message);
-      }
-      expect(fixture.componentInstance).toBeTruthy();
-    } catch (e) {
-      // TestBed setup itself crashed (module-load cycle, env not
-      // initialized because of file-order, etc). Still verifies the
-      // component class is importable.
-      console.warn('[smoke] StudioDiffViewComponent TestBed setup skipped:', (e as Error).message);
-      expect(StudioDiffViewComponent).toBeTruthy();
-    }
+    await TestBed.configureTestingModule({
+      imports: [StudioDiffViewComponent],
+      providers: [
+        provideZonelessChangeDetection(),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        provideRouter([]),
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(StudioDiffViewComponent);
+    fixture.componentRef.setInput('commitSha', 'abc1234abc1234abc1234abc1234abc1234abc1');
+    fixture.detectChanges();
+    expect(fixture.componentInstance).toBeTruthy();
   });
 
   it('loads the owning commit files and gates a large selected diff', async () => {

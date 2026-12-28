@@ -424,6 +424,17 @@ def read_records(client, records):
         raise CommandFailure(f"GET {path} gave another content")
 
 
+def registry_size(container):
+    """Workspaces and projects that a started API read from its data, or None if its log does not say."""
+    try:
+        result = subprocess.run(["docker", "logs", container], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                timeout=90, check=True, text=True, errors="replace")
+    except (OSError, subprocess.SubprocessError):
+        raise CommandFailure("docker logs failed") from None
+    found = re.findall(r"registry-bootstrap-complete workspaces=(\d+) .*?projectsTotal=(\d+)", result.stdout)
+    return tuple(map(int, found[-1])) if found else None
+
+
 def reverse_start(run, service, live, mounts, candidate, token, deadline, log):
     """Start the live version on the copy that the candidate has written to."""
     if token is None or live is None:
@@ -434,7 +445,9 @@ def reverse_start(run, service, live, mounts, candidate, token, deadline, log):
         log(f"The candidate wrote no records: {error}")
         return "not-written", 0
     try:
-        # Both versions must never write to the copy at the same time.
+        written = registry_size(candidate)
+        # Both versions must never write to the copy at the same time. A normal stop, as in a real
+        # way back, lets the candidate write what it still holds.
         command("docker", "stop", "-t", "30", candidate)
         container = launch(service, run, live, "none", "12g", "6", [*environment_file(run, service, False), *mounts])
     except CommandFailure as error:
@@ -445,6 +458,9 @@ def reverse_start(run, service, live, mounts, candidate, token, deadline, log):
     if result == "healthy":
         try:
             read_records(RecordClient(container, service, token), records)
+            read = registry_size(container)
+            if written and (not read or any(old < new for old, new in zip(read, written))):
+                raise CommandFailure(f"it reads {read} workspaces and projects instead of {written}")
         except (CommandFailure, KeyError, TypeError) as error:
             log(f"The live version did not read the records: {error}")
             result = "unreadable"
@@ -452,7 +468,9 @@ def reverse_start(run, service, live, mounts, candidate, token, deadline, log):
     return result, elapsed
 
 
-def preflight(copies, tag, deadline):
+def preflight(copies, tag, deadline, option=None):
+    if option not in (None, "--then-live"):
+        raise Failure("The only option after the deadline is --then-live", 2)
     log_key = tag[7:] if re.fullmatch(r"sha256:[a-f0-9]{64}", tag) else image_tag(tag)
     deadline = 0 if deadline == "0" else positive(deadline, "Deadline")
     with copies.lock(blocking=False), (copies.root / f"preflight-{log_key}.log").open("w") as logfile:
@@ -463,12 +481,12 @@ def preflight(copies, tag, deadline):
         services, api, _ = load_services(copies.stack, False)
         service = services[api]
         image = image_for(copies.stack, api, service, tag)
-        live = token = None
+        live = token = reverse = None
         try:
             live = image_for(copies.stack, api, service, None)
-        except Interrupted:
-            raise
         except Failure as error:
+            if option or isinstance(error, Interrupted):
+                raise
             log(f"No live version to start: {error}")
         run = copies.begin()
         try:
@@ -493,7 +511,13 @@ def preflight(copies, tag, deadline):
             finally:
                 cleanup(run)
         log(f"Preflight {result} after {elapsed}s")
-        if result == "healthy":
+        if reverse:
+            if option:
+                if reverse != "healthy":
+                    result = "no-way-back"
+                    print(f"No way back: the start of the live version on the copy ended as {reverse}",
+                          file=sys.stderr, flush=True)
+                log(f"reverse={result} seconds={reverse_elapsed}")
             log(f"reverse-start={reverse} seconds={reverse_elapsed}")
         log(f"result={result} seconds={elapsed}")
         return 0 if result == "healthy" else 1

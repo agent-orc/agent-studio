@@ -546,6 +546,7 @@ public sealed partial class BriefCheckTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void System_creation_sources_match_the_card_writing_guide()
     {
         var guide = File.ReadAllText(Path.Combine(AgentStudio.TestSupport.RepositoryRoot.Find(),

@@ -10,6 +10,7 @@ namespace AgentStudio.Tests;
 public sealed class PromptAdminServiceTests
 {
     [Fact]
+    [Trait("Category", "Guard")]
     public void EveryShippedPrompt_HasAReviewCompanion()
     {
         var promptDirectory = Path.Combine(

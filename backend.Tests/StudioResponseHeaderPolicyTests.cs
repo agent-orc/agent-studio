@@ -111,6 +111,7 @@ public sealed class StudioResponseHeaderPolicyTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Frontend_shell_policy_matches_the_named_shell_constant_and_stays_out_of_the_api()
     {
         var frontend = File.ReadAllText(Path.Combine(Stack, "Caddyfile.frontend"));
@@ -123,6 +124,7 @@ public sealed class StudioResponseHeaderPolicyTests
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData("Caddyfile.public")]
     [InlineData("Caddyfile.private")]
     [InlineData("Caddyfile.cloudflare")]
@@ -135,6 +137,7 @@ public sealed class StudioResponseHeaderPolicyTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Proxy_trust_chain_matches_the_compose_addresses()
     {
         var compose = File.ReadAllText(Path.Combine(Stack, "compose.yaml"));
@@ -149,6 +152,7 @@ public sealed class StudioResponseHeaderPolicyTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Cloudflare_mode_trusts_only_the_versioned_ranges_and_refuses_other_peers()
     {
         var cloudflare = File.ReadAllText(Path.Combine(Stack, "Caddyfile.cloudflare"));
