@@ -50,6 +50,7 @@ public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpoin
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData("waive", AspectStatus.Pass)]
     [InlineData("accept", AspectStatus.Pass)]
     [InlineData("changes-required", AspectStatus.Block)]
@@ -165,6 +166,7 @@ public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpoin
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Missing_design_holder_resolves_owner_only_and_owner_can_waive_the_cited_rule()
     {
         using var factory = BuildFactory();

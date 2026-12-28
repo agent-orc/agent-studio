@@ -25,6 +25,7 @@ public sealed class DispatchReviewTests : IDisposable
         }, .7, true, []);
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void November_reference_replay_projects_the_four_published_gated_values()
     {
         var folder = Path.Combine(CSharpSourceScanner.RepoRoot(), "docs/dispatcher-personas/replay");

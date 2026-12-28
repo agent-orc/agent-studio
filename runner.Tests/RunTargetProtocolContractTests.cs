@@ -115,6 +115,7 @@ public sealed class RunTargetProtocolContractTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void RunTargetSource_OpensNoListener_AndCallsNoHostBack()
     {
         var root = RepositoryRoot.Find();

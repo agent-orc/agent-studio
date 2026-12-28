@@ -2,6 +2,7 @@ import { test, expect, type Locator, type Page } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { liveSourcesFixture, liveStructureFixture, multiHostBackupFixture, projectedCapacityFixture, sharedRunnerSourcesFixture, sharedRunnerStructureFixture } from '../../src/app/features/structure/live/live-structure.fixtures';
+import { chooseFullStudio } from '../helpers/mobile-phone';
 
 // AGT-4024: the live structure view in Operations, Structure. Mocked; role-named fixtures only.
 const results = process.env['JOB_RESULTS_DIR'] ?? path.join(process.cwd(), 'test-results');
@@ -562,6 +563,7 @@ test('live structure: reads that fail show as not observed, and the classic draw
 
 test.describe('phone', () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } });
+  test.beforeEach(({ page }) => chooseFullStudio(page));
 
   test('live structure at phone width: layers, tap to select, details as a sheet, no sideways scroll', async ({ page }) => {
     test.setTimeout(120_000);

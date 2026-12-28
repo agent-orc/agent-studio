@@ -28,6 +28,8 @@ export interface AcceptanceReadinessItem {
   readiness: AcceptanceReadinessClass;
   headline: string;
   reason: string;
+  /** AGT-5405: what is missing, for a person who does not know the code. */
+  plainReason?: string;
   stage: string;
   refusal: string;
   /** Whether the completion admission checks permit a written operator override. */

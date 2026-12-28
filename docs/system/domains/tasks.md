@@ -315,6 +315,14 @@ missing or multi-line reason `exclusive-reason-required`. The route needs
 `project.cards.write`; an operator session uses it as `card.exclusive` (T1,
 like `card.route`).
 
+### Quick mark
+
+`PUT /api/tasks/{id}/quick` marks a coding card as a quick change for Beta or
+Master until its coding run has delivered (AGT-5565). It stores
+`task.json.quick` and appends one `quick_mark_changed` timeline row per change.
+Rights, refusals and what Studio does with the delivery are in
+[Quick changes](../../operations/quick-changes.md).
+
 ### Improvement
 
 A card can name one loss it should reduce and a target in minutes per finished
@@ -456,6 +464,9 @@ title of a fulfilled edge. The client restores them on the parsed grouped cards
 (`restoreBoardCardDefaults` in `task.service.ts`). The production-shaped Human
 Review fixture in `BoardCardSummaryTests` holds the card to 2 KB on average. ETag
 validation remains a separate HTTP optimization from the card contract.
+Escalated and Ready cards carry `plainReason` when the stored reason
+(`parkedBlocker.reason` or `waitingReason`) is not already plain text; see
+[Plain reasons](../../operations/operator-api.md#plain-reasons).
 Ready cards also carry `waitingReason`, a short server-computed line selected
 from unresolved dependencies, pickup or dispatch holds, then recorded runner
 waits (slot capacity or quota). With no recorded hold it is absent. This is a
@@ -3384,6 +3395,8 @@ from completion backfill, cycle time, throughput, and environment flow metrics.
   `TaskScopedTestEvidenceReader.cs`: project-wide test-run lifecycle plus the
   read-time card evidence projection derived from the latest task-owned commit,
   Git ancestry, Remote Review build-tests grades, and deterministic gate logs.
+  `TaskEvidenceFileStore.cs` keeps the parsed result of each report and gate
+  log until its length or last write time changes, for at most 20,000 files.
 - [`backend/Features/Tasks/ReviewEvidenceLog.cs`](../../../backend/Features/Tasks/ReviewEvidenceLog.cs) and
   `ScreenshotIndexService.cs`: review evidence and visual proof.
 - `backend/Features/TeamMembers/`: team member descriptor, catalogue, workspace

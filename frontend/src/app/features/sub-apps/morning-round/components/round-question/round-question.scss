@@ -1,0 +1,174 @@
+@use '../../../../../../styles/mixins' as m;
+
+@include m.action-buttons;
+
+:host { display: block; }
+
+h4,
+p,
+dl,
+dd,
+pre,
+blockquote { margin: 0; }
+
+.question {
+  display: grid;
+  gap: var(--studio-spacing-2);
+  overflow-wrap: anywhere;
+}
+
+.question__title {
+  scroll-margin-block-start: var(--studio-spacing-4);
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-mobile-card);
+  font-weight: 650;
+  line-height: 1.35;
+
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
+}
+
+.question__undo {
+  color: var(--studio-fg-strong);
+  font-weight: 600;
+}
+
+.question__meta,
+.question__note {
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-md);
+}
+
+.question__note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--studio-spacing-3);
+
+  .btn {
+    min-height: var(--studio-target-coarse-min);
+    font-family: inherit;
+    font-size: var(--studio-font-size-md);
+  }
+
+  .btn--ghost { margin-inline-start: calc(var(--studio-spacing-3) * -1); }
+}
+
+// The agent's own words sit on a muted block, apart from what Studio says.
+.question__agent {
+  display: grid;
+  gap: var(--studio-spacing-1);
+  padding: var(--studio-spacing-3);
+  border-radius: 8px;
+  background: var(--studio-bg-elevated);
+
+  p {
+    color: var(--studio-fg-muted);
+    font-size: var(--studio-mobile-small);
+  }
+}
+
+.question__warning {
+  padding: var(--studio-spacing-3) var(--studio-spacing-4);
+  border: 1px solid color-mix(in srgb, var(--studio-status-warning) 40%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--studio-status-warning) 8%, var(--studio-bg-surface));
+  font-size: var(--studio-mobile-small);
+}
+
+.option {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: var(--studio-spacing-3);
+  padding: var(--studio-spacing-3) var(--studio-spacing-4);
+  border: 1px solid var(--studio-border);
+  border-radius: 8px;
+  background: var(--studio-bg-surface);
+  cursor: pointer;
+
+  &:hover { border-color: var(--studio-border-strong); }
+  &:has(input:focus-visible) { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
+
+  &:has(input:checked) {
+    border-color: var(--studio-accent);
+    background: var(--studio-accent-soft);
+  }
+
+  input {
+    width: 18px;
+    height: 18px;
+    margin: calc(var(--studio-spacing-1) * 0.75) 0 0;
+    accent-color: var(--studio-accent);
+    cursor: inherit;
+  }
+}
+
+.option--locked {
+  cursor: not-allowed;
+
+  &:hover { border-color: var(--studio-border); }
+}
+
+.option__body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--studio-spacing-2);
+}
+
+.option__label {
+  color: var(--studio-fg-strong);
+  font-weight: 600;
+}
+
+.option__text {
+  flex-basis: 100%;
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-mobile-small);
+}
+
+.question__link {
+  min-height: var(--studio-target-coarse-min);
+  display: inline-flex;
+  align-items: center;
+  border-radius: 4px;
+  color: var(--studio-accent-strong);
+  font-weight: 600;
+  text-underline-offset: 2px;
+
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: -2px; }
+}
+
+.question__more {
+  @include m.disclosure-control;
+
+  width: fit-content;
+  margin-inline-start: calc(var(--studio-spacing-2) * -1);
+  min-height: var(--studio-target-coarse-min);
+  font-size: var(--studio-mobile-small);
+
+  // The marker keeps its own height beside the larger text.
+  app-disclosure-marker { line-height: 0; }
+}
+
+.question__facts {
+  display: grid;
+  gap: var(--studio-spacing-3);
+  padding-inline: var(--studio-spacing-2);
+
+  dt {
+    color: var(--studio-fg-muted);
+    font-size: var(--studio-font-size-md);
+  }
+
+  dd { font-size: var(--studio-mobile-small); }
+}
+
+.question__request {
+  max-height: 40dvh;
+  padding: var(--studio-spacing-3);
+  overflow: auto;
+  border-radius: 8px;
+  background: var(--studio-bg-elevated);
+  font-size: var(--studio-mobile-small);
+  white-space: pre-wrap;
+}

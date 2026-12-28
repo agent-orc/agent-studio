@@ -284,6 +284,7 @@ public sealed class CarWorkerExecutionTests : IDisposable
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData("before-decision")]
     [InlineData("before-launch")]
     [InlineData("kept")]

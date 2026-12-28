@@ -2,7 +2,7 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { BreakpointObserver } from '@angular/cdk/layout';
 import { FocusGraphComponent } from '../focus-graph';
 import { UpdateVersionBadgeComponent } from '../update';
-import { SUB_APPS, SubAppRouteService } from '../sub-apps';
+import { SUB_APP_MENU } from '../../core/navigation/sub-app-menu.port';
 import { DossierCatalogueService } from '../../services/dossier-catalogue.service';
 import { UpdateClientService } from '../../services/update.service';
 import {
@@ -171,6 +171,7 @@ export class StudioShellComponent {
   private readonly projectLookup = inject(ProjectLookupService);
   protected readonly r3 = inject(R3CountsService);
   private readonly operatorAttention = inject(OperatorAttentionService);
+  readonly attentionItems = this.operatorAttention.items;
   private readonly milestoneDigest = inject(MilestoneDigestStore);
   readonly attentionControl = viewChild<AttentionControlComponent>('attentionControl');
   private readonly decisionsArea = viewChild<DecisionsAreaComponent>('decisionsArea');
@@ -250,8 +251,7 @@ export class StudioShellComponent {
   /** AGT-5394: "Phone view" in the compact header's More menu opens `#/m/decide`. */
   readonly phoneViewRequested = output<void>();
   /** AGT-5495: the sub-apps the More menu lists after the phone view; wider headers list them in the account menu. */
-  readonly subAppList = SUB_APPS;
-  readonly subApps = inject(SubAppRouteService);
+  readonly subApps = inject(SUB_APP_MENU);
   readonly toggleAuto = output<string>();
   readonly headerCockpit = new StudioHeaderCockpit(this);
 

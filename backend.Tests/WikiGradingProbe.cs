@@ -23,6 +23,7 @@ namespace AgentStudio.Tests;
 /// spending tokens. The production run wires <see cref="CliWikiPageGrader"/>
 /// through the same one-shot CLI rail the drift post-step uses.</para>
 /// </summary>
+[Trait("Category", "Guard")]
 public class WikiGradingProbe : IDisposable
 {
     private readonly string _tempDir;

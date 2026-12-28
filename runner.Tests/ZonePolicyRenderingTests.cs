@@ -28,6 +28,7 @@ public sealed class ZonePolicyRenderingTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Checked_in_policy_renders_the_golden_rules_and_plan()
     {
         var policy = await ZonePolicyTestFiles.ResolveAsync(ZonePolicyTestFiles.CheckedInPolicy);
@@ -41,6 +42,7 @@ public sealed class ZonePolicyRenderingTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Ipv6_payload_drops_every_packet_on_each_zone_bridge()
     {
         var rules = ZonePolicyRules.Render(await ZonePolicyTestFiles.ResolveAsync(ZonePolicyTestFiles.CheckedInPolicy));
@@ -62,6 +64,7 @@ public sealed class ZonePolicyRenderingTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Work_zone_has_no_inbound_and_ends_in_a_default_deny_on_both_chains()
     {
         var rules = ZonePolicyRules.Render(await ZonePolicyTestFiles.ResolveAsync(ZonePolicyTestFiles.CheckedInPolicy));
@@ -98,6 +101,7 @@ public sealed class ZonePolicyRenderingTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task A_literal_address_stays_a_literal_rule_next_to_the_set_of_the_names()
     {
         var environment = new Dictionary<string, string>(ZonePolicyTestFiles.Environment)
@@ -118,6 +122,7 @@ public sealed class ZonePolicyRenderingTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Run_zone_denies_control_plane_and_secret_store_and_isolates_tenants()
     {
         var json = JsonNode.Parse(ZonePolicyTestFiles.CheckedInPolicy, documentOptions: new() { CommentHandling = System.Text.Json.JsonCommentHandling.Skip })!;
@@ -156,6 +161,7 @@ public sealed class ZonePolicyRenderingTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Private_ranges_and_zerotier_are_denied_after_own_subnet_and_bridge_isolation()
     {
         var policy = await ZonePolicyTestFiles.ResolveAsync(ZonePolicyTestFiles.CheckedInPolicy,
@@ -179,6 +185,7 @@ public sealed class ZonePolicyRenderingTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Tenant_private_allowance_is_audited_scoped_and_cannot_override_named_denials()
     {
         var json = Policy();
@@ -200,6 +207,7 @@ public sealed class ZonePolicyRenderingTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Run_zone_denial_covers_every_port_of_the_control_plane_and_secret_store()
     {
         var resolver = new FakeZoneResolver();
@@ -228,6 +236,7 @@ public sealed class ZonePolicyRenderingTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Run_zone_denial_holds_after_docker_forwards_a_published_port()
     {
         var resolver = new FakeZoneResolver();
@@ -247,6 +256,7 @@ public sealed class ZonePolicyRenderingTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Established_run_connections_are_denied_after_a_private_allowance_is_revoked()
     {
         var json = Policy();
@@ -288,6 +298,7 @@ public sealed class ZonePolicyRenderingTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Rendering_is_deterministic_and_allowed_names_do_not_depend_on_apply_time_dns()
     {
         var first = ZonePolicyRules.Render(await ZonePolicyTestFiles.ResolveAsync(ZonePolicyTestFiles.CheckedInPolicy));
@@ -310,6 +321,7 @@ public sealed class ZonePolicyRenderingTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Resolver_configuration_serves_the_work_bridges_and_maps_each_name_to_its_set()
     {
         var rules = ZonePolicyRules.Render(await ZonePolicyTestFiles.ResolveAsync(ZonePolicyTestFiles.CheckedInPolicy));
@@ -342,6 +354,7 @@ public sealed class ZonePolicyRenderingTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task The_zone_resolver_refuses_a_name_the_work_zone_does_not_allow_without_forwarding_it()
     {
         var resolver = new FakeZoneResolver();
@@ -373,6 +386,7 @@ public sealed class ZonePolicyRenderingTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task The_cache_ttl_follows_the_set_timeout()
     {
         var json = Policy();
@@ -385,6 +399,7 @@ public sealed class ZonePolicyRenderingTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task A_name_two_destinations_list_fills_both_sets()
     {
         var json = Policy();
@@ -395,6 +410,7 @@ public sealed class ZonePolicyRenderingTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Zone_filter_resolves_only_the_destinations_the_selected_zone_uses()
     {
         var environment = ZonePolicyTestFiles.Environment
@@ -415,6 +431,7 @@ public sealed class ZonePolicyRenderingTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Resolution_rejects_ipv6_unresolvable_denied_hosts_and_non_canonical_ranges()
     {
         var resolver = new FakeZoneResolver();
@@ -441,6 +458,7 @@ public sealed class ZonePolicyRenderingTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Names_that_do_not_resolve_leave_out_their_denial_or_probe_but_keep_every_other_rule()
     {
         var resolver = new FakeZoneResolver();
@@ -465,6 +483,7 @@ public sealed class ZonePolicyRenderingTests
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData("control-plane", "AGENT_ZONE_CONTROL_PLANE_HOSTS", "task-server.example.internal")]
     [InlineData("secret-store", "AGENT_ZONE_SECRET_STORE_HOSTS", "vault.example.internal")]
     public async Task Unresolved_protected_denial_removes_tenant_private_allowance(
@@ -572,6 +591,7 @@ public sealed class ZonePolicyRenderingTests
     };
 
     [Theory]
+    [Trait("Category", "Guard")]
     [MemberData(nameof(InvalidPolicies))]
     public void Validation_names_the_broken_rule(string path, string value, string expected)
     {
@@ -584,6 +604,7 @@ public sealed class ZonePolicyRenderingTests
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData("git\"hosts", "git\\\"hosts")]
     [InlineData("git\nhosts", "git\\nhosts")]
     [InlineData("git-hosts\n", "git-hosts\\n")]
@@ -603,6 +624,7 @@ public sealed class ZonePolicyRenderingTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void An_allowed_destination_name_must_fit_the_ipset_name_limit()
     {
         var json = Policy();
@@ -617,6 +639,7 @@ public sealed class ZonePolicyRenderingTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Blocked_probe_without_a_port_covers_every_port_of_the_destination()
     {
         var policy = await ZonePolicyTestFiles.ResolveAsync(ZonePolicyTestFiles.CheckedInPolicy, new FakeZoneResolver());
@@ -631,6 +654,7 @@ public sealed class ZonePolicyRenderingTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Private_allowance_rejects_public_ranges_and_a_strict_probe_requires_a_denied_range()
     {
         var json = Policy();
@@ -649,6 +673,7 @@ public sealed class ZonePolicyRenderingTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Checked_in_policy_is_valid_and_every_zone_proves_both_directions()
     {
         var document = ZonePolicyParser.Parse(ZonePolicyTestFiles.CheckedInPolicy);

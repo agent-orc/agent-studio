@@ -7,6 +7,7 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
+[Trait("Category", "Guard")]
 public sealed class DemoSeedTokenUsageTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "demo-token-seed-" + Guid.NewGuid().ToString("N"));

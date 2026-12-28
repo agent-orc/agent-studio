@@ -680,6 +680,14 @@
   <strong>AGT-4929 · Hosted project Operations prototype</strong>
   <span>Delivered: a clickable Angular review of example runtime journeys, resource load, incident replay and recovery evidence, with links to fixed-revision CI, releases, deployment attempts and installation settings.</span>
 </li>
+<li data-implementation-entry="" data-task-key="AGT-5523" data-delivered-at="2026-12-28" data-slice="One workspace checksum per post-merge command">
+  <strong>AGT-5523 · One workspace checksum per post-merge command</strong>
+  <span>Delivered: after a serial post-merge command that passed, the runner calculates the checksum of its work folder once and keeps it in memory for the step checkpoint. A new command, a retry, another runner write, a given-up checksum or a restart calculates it again. Focused recovery tests cover these cases, and the before and after measurements are in the AGT-5523 results.</span>
+</li>
+<li data-implementation-entry="" data-task-key="AGT-5524" data-delivered-at="2026-12-28" data-slice="Start tests that can fail">
+  <strong>AGT-5524 · Start tests that can fail</strong>
+  <span>Delivered: 82 generated frontend start tests, including the three of the short check that runs with every card, fail when their component cannot be created or rendered. The structure lint rejects the former catch-all.</span>
+</li>
 <!-- agent-studio:implementation-log:end -->
   </ol>
 </section>

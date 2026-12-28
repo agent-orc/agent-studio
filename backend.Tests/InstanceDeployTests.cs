@@ -226,6 +226,23 @@ public sealed class InstanceDeployTests : IDisposable
         Assert.Equal(3, history.Total);
         Assert.Equal(new[] { "failed", "rolled-back", "succeeded" }, history.Items.Select(row => row.Outcome).Order());
         Assert.All(history.Items, row => Assert.Equal("deploy-scripts", row.Responsible));
+        Assert.All(history.Items, row => Assert.True(row is { Kind: null, UnchangedVersions: null }));
+
+        // AGT-5575: a server-only run shows its kind and records the parts that kept their versions.
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        var serverOnly = Start("run-server-only", Head()) with { Kind = "engine-only" };
+        using var unknownKind = await client.PostAsJsonAsync(InstanceDeployEndpoints.RunsPath, serverOnly);
+        Assert.Equal(HttpStatusCode.BadRequest, unknownKind.StatusCode);
+        using var started = await client.PostAsJsonAsync(InstanceDeployEndpoints.RunsPath,
+            serverOnly with { Kind = DeployKinds.ServerOnly });
+        started.EnsureSuccessStatusCode();
+        using var finished = await client.PostAsJsonAsync(InstanceDeployEndpoints.RunsPath + "/run-server-only/finish",
+            new InstanceDeployFinishRequest("succeeded"));
+        finished.EnsureSuccessStatusCode();
+        Assert.Equal(DeployKinds.ServerOnly, instance.View("demo")!.LatestRun!.Kind);
+        var recorded = Assert.Single(records.Page(0, 25).Items, row => row.Id == "run-server-only");
+        Assert.Equal(DeployKinds.ServerOnly, recorded.Kind);
+        Assert.Equal(new Dictionary<string, string> { ["engine"] = "0.9.5" }, recorded.UnchangedVersions);
 
         Assert.True(InstanceDeployEndpoints.IsReportRoute("POST", "/api/instance/deploy/runs"));
         Assert.True(InstanceDeployEndpoints.IsReportRoute("PUT", "/api/instance/deploy/runs/r/steps/build:server"));

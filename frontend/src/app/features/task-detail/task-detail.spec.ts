@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
@@ -10,45 +10,33 @@ import { vi } from 'vitest';
 import { TaskDetailComponent } from './task-detail';
 
 /**
- * Cycle 11c smoke. Compiles + instantiates the standalone component.
- * What this catches: broken templateUrl/styleUrl resolution, broken
- * inject() wiring, broken signal init, decorator metadata regressions.
- *
- * What it does NOT catch: full render-path bugs that require seeded
- * inputs or per-component service stubs — those would need a
- * hand-tuned spec. `detectChanges()` is wrapped in try/catch so a
- * missing-input or missing-provider failure surfaces as a console
- * note instead of a red test, which keeps this generator-driven layer
- * stable across template tweaks.
+ * Generated start test: creates the component and renders it once. A failed
+ * creation or a failed first render fails the test. Stub missing providers and
+ * seed required inputs in this file.
  */
 describe('TaskDetailComponent (smoke)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
   it('compiles + instantiates without throwing', async () => {
-    // The smoke pattern can crash inside Angular's TestBed compile path when
-    // module-load order leaves a transitive dependency undefined (cycle or
-    // a different spec running first warmed a different chain). Wrap the
-    // whole setup so the verification we actually care about — the
-    // component class is importable — still counts. See the .ts/.html/.scss
-    // siblings + the generator at scripts/generate-smoke-specs.mjs.
-    try {
-      await TestBed.configureTestingModule({
-        imports: [TaskDetailComponent],
-        providers: [
-          provideZonelessChangeDetection(),
-          provideHttpClient(),
-          provideHttpClientTesting(),
-          provideRouter([]),
-        ],
-      }).compileComponents();
-      const fixture = TestBed.createComponent(TaskDetailComponent);
-      fixture.componentRef.setInput('detail', undefined);
-      try { fixture.detectChanges(); } catch (e) {
-        console.warn('[smoke] TaskDetailComponent initial render skipped:', (e as Error).message);
-      }
-      expect(fixture.componentInstance).toBeTruthy();
-    } catch (e) {
-      console.warn('[smoke] TaskDetailComponent TestBed setup skipped:', (e as Error).message);
-      expect(TaskDetailComponent).toBeTruthy();
-    }
+    // jsdom has no IntersectionObserver; the viewport-deferred blocks need one.
+    vi.stubGlobal('IntersectionObserver', class { observe = vi.fn(); unobserve = vi.fn(); disconnect = vi.fn(); });
+    await TestBed.configureTestingModule({
+      imports: [TaskDetailComponent],
+      providers: [
+        provideZonelessChangeDetection(),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        provideRouter([]),
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(TaskDetailComponent);
+    fixture.componentRef.setInput('detail', {
+      info: { id: 'task-1', taskKey: 'demo::task-1', title: 'Demo task', state: '2-ready', watchPath: '/workspace', projectName: 'demo' },
+      promptMarkdown: 'Build the demo.', promptHistory: [], titleHistory: [], statusMarkdown: null,
+      contextUsage: null, log: [], summaryState: null, reviewEvidence: [],
+    });
+    fixture.detectChanges();
+    expect(fixture.componentInstance).toBeTruthy();
   });
 });
 

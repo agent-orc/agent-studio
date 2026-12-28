@@ -23,6 +23,7 @@ public sealed class DispatchReplayHarnessTests(ITestOutputHelper output)
         cards, [], DispatchLedgerSummary.Empty, "index-at-start");
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void FixtureIsExactCopyAndAllFiveStrategiesUsePolicyPlans()
     {
         Assert.Equal(File.ReadAllBytes(Path.Combine(CSharpSourceScanner.RepoRoot(),

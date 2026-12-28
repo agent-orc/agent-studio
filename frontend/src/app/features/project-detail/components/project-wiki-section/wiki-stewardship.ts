@@ -12,7 +12,7 @@ import type {
  * and the folder view share them.
  */
 
-export const WIKI_DOCUMENT_KINDS: readonly WikiDocumentKind[] = ['plan', 'decision', 'research', 'guide', 'story'];
+export const WIKI_DOCUMENT_KINDS: readonly WikiDocumentKind[] = ['plan', 'decision', 'research', 'guide', 'story', 'goal'];
 
 export const WIKI_KIND_LABELS: Readonly<Record<WikiDocumentKind, string>> = {
   plan: 'Plan',
@@ -20,6 +20,7 @@ export const WIKI_KIND_LABELS: Readonly<Record<WikiDocumentKind, string>> = {
   research: 'Research',
   guide: 'Guide',
   story: 'Story',
+  goal: 'Goal',
 };
 
 /** Filter value for pages without a kind or owner. */

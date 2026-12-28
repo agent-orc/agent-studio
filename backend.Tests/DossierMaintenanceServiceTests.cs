@@ -67,6 +67,7 @@ public sealed class DossierMaintenanceServiceTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void RemoteRunFraming_CarriesTheResolvedDossierContract()
     {
         WriteWorkbench("context-chat", "ASW-W8", ["AGT-42"]);
