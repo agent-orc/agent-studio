@@ -96,6 +96,9 @@
     "retention": [
       "features/retention/index.ts"
     ],
+    "round-player": [
+      "features/round-player/index.ts"
+    ],
     "run-timeline": [
       "features/run-timeline/index.ts"
     ],

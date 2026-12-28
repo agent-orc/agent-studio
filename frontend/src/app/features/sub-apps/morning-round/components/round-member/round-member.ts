@@ -3,7 +3,7 @@ import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator
 import { goalHref, teamHref } from '../../../../../core/navigation/studio-route';
 import { withRouteSegment } from '../../../../../core/navigation/url-hash.util';
 import type { RoundProject } from '../../models/round-project';
-import { portraitOf } from '../../models/round-role';
+import { portraitOf } from '../../../../../domain/morning-round/round-roles';
 import { notStaffed, ready, seatLabel, type RoundSeat, type RoundStop } from '../../models/round-seat';
 import { inSentence } from '../../models/round-text';
 
