@@ -60,10 +60,14 @@ public sealed record RoundQuestion(string Question, string Answer, string Mark)
 /// <summary>What an option of an open decision leads to, in the words of the member.</summary>
 public sealed record RoundDecisionNote(string SubjectKey, string OptionId, string Consequence);
 
-/// <summary>An objection to the text of a colleague.</summary>
+/// <summary>An objection to the text of a colleague (AGT-5547).</summary>
 public sealed record RoundObjection(string ToInstanceId, string Text)
 {
     public IReadOnlyList<RoundSource> Sources { get; init => field = value ?? []; } = [];
+    /// <summary>
+    /// The facts the objection uses, set by Studio. It is written after the text, so a figure can have another value here.
+    /// </summary>
+    public IReadOnlyList<RoundFact> Facts { get; init => field = value ?? []; } = [];
 }
 
 /// <summary>The written report behind the main sentence (AGT-5544).</summary>

@@ -592,6 +592,9 @@ writes nothing before "Send" on its last page.
   without a text today keeps the last one of the seven days before; without any, the
   page shows the sentence of the team report. While the board cannot be read, the page
   shows the one figure of the first page with the entries behind it.
+- `components/round-objections/` (AGT-5547) shows on that page what colleagues object to in the
+  text of today, each with its sources. `objectionNote` in `models/round-day.ts` writes the
+  line under the title of the tiles when nobody objected or nobody was asked.
 - `models/round-page.ts` holds the rules of that page as pure functions: the state of
   the run, filled placeholders, marks, source links and a stored value that differs
   from the live one. The prepared questions open in place, without a request.
@@ -617,7 +620,7 @@ writes nothing before "Send" on its last page.
   `POST /api/operator/attention/detail`, `POST /api/tasks/reference-status` and
   `POST .../morning-round/runs/plan` only read.
   `frontend/e2e/sub-apps/morning-round.spec.ts`, `morning-round-report.spec.ts`,
-  `morning-round-board.spec.ts` and `morning-round-decisions.spec.ts` fail for a request that is not listed.
+  `morning-round-board.spec.ts`, `morning-round-objections.spec.ts` and `morning-round-decisions.spec.ts` fail for a request that is not listed.
 
 ### Round player (AGT-5607)
 

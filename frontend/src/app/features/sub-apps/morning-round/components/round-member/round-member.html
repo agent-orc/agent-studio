@@ -79,6 +79,7 @@
     <div class="column">
       @if (text(); as shown) {
         <app-round-report-text [text]="shown" [old]="oldFigures()" [figureReadAt]="figure()?.readAt ?? null" [context]="sources()" [now]="now()" />
+        @if (objections().length) { <app-round-objections [objections]="objections()" [stops]="stops()" [context]="sources()" /> }
         @if (shown.questions.length) { <app-round-prepared [name]="member()!.name" [text]="shown" [context]="sources()" /> }
       }
       <section class="decisions" aria-labelledby="round-decisions-title" data-testid="morning-round-decisions">

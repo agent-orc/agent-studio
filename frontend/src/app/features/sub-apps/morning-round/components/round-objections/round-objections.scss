@@ -1,0 +1,40 @@
+@use '../round-shared' as round;
+
+:host { display: block; }
+
+.objections { @include round.panel; }
+
+.objections__list {
+  display: grid;
+  gap: var(--studio-spacing-4);
+  margin: var(--studio-spacing-3) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.objection {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr);
+  gap: var(--studio-spacing-3);
+}
+
+.objection__face {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+}
+
+.objection__words { overflow-wrap: anywhere; }
+
+.objection__who {
+  margin: 0;
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-md);
+}
+
+.objection__text {
+  max-width: 62ch;
+  margin: var(--studio-spacing-1) 0 0;
+  font-size: var(--studio-mobile-body);
+  line-height: 1.6;
+}

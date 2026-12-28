@@ -9,7 +9,7 @@ import { TaskService } from '../../../../../services/task.service';
 import { ReportWidgetCardComponent } from '../../../../report-widgets';
 import { SubAppRouteService } from '../../../services/sub-app-route.service';
 import { studioPageOf } from '../../models/round-figures';
-import { cardKeys, entryOf, madeBy, oldFigures, pageText, roundTime, roundTitle, runStateOf, type RoundRunState, type SourceContext } from '../../models/round-page';
+import { cardKeys, entryOf, madeBy, objectionsTo, oldFigures, pageText, roundTime, roundTitle, runStateOf, type RoundRunState, type SourceContext } from '../../models/round-page';
 import type { RoundProject } from '../../models/round-project';
 import { notesFor, type NoteAuthor, type RoundRow } from '../../models/round-question';
 import { notStaffed, ready, seatLabel, type RoundSeat, type RoundStop } from '../../models/round-seat';
@@ -20,6 +20,7 @@ import { RoundComparisonComponent } from '../round-comparison/round-comparison';
 import { RoundKeyFiguresComponent } from '../round-key-figures/round-key-figures';
 import { RoundLiveFigureComponent } from '../round-live-figure/round-live-figure';
 import { RoundMadeComponent } from '../round-made/round-made';
+import { RoundObjectionsComponent } from '../round-objections/round-objections';
 import { RoundPeopleComponent } from '../round-people/round-people';
 import { RoundPreparedComponent } from '../round-prepared/round-prepared';
 import { RoundQuestionComponent } from '../round-question/round-question';
@@ -36,7 +37,7 @@ function sameQuery(a: TextQuery | undefined, b: TextQuery | undefined): boolean 
   selector: 'app-round-member',
   imports: [
     ReportWidgetCardComponent, RoundComparisonComponent, RoundKeyFiguresComponent, RoundLiveFigureComponent, RoundMadeComponent,
-    RoundPeopleComponent, RoundPreparedComponent, RoundQuestionComponent, RoundReportTextComponent, StatusIndicatorComponent,
+    RoundObjectionsComponent, RoundPeopleComponent, RoundPreparedComponent, RoundQuestionComponent, RoundReportTextComponent, StatusIndicatorComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './round-member.html',
@@ -115,8 +116,13 @@ export class RoundMemberComponent {
     const stored = this.stored();
     return stored ? oldFigures(stored, this.figure()) : [];
   });
+  /** They belong to the text of this round, never to one of an earlier day. */
+  protected readonly objections = computed(() => {
+    const entry = this.entry();
+    return entry?.text && entry.instanceId ? objectionsTo(this.texts(), entry.instanceId) : [];
+  });
   private readonly cards = rxResource({
-    params: () => cardKeys(this.text()).join(' ') || undefined, stream: ({ params }) => this.tasks.getReferenceStatuses(params.split(' ')),
+    params: () => cardKeys(this.text(), this.objections()).join(' ') || undefined, stream: ({ params }) => this.tasks.getReferenceStatuses(params.split(' ')),
   });
   protected readonly sources = computed<SourceContext>(() => ({
     project: this.project(), memberId: this.member()?.id ?? '', cards: this.cards.hasValue() ? this.cards.value() : [],
