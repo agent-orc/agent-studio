@@ -20,6 +20,8 @@ export interface DecideItem {
   readonly heldCards?: number;
   readonly choices?: number;
   readonly recommended?: string;
+  /** When the answer is due; midnight UTC stands for the whole day. */
+  readonly dueAt?: string;
   /** AGT-5490: why this finished card waits for the Owner; only the Owner receives it. */
   readonly ownerReason?: DecideOwnerReason;
 }

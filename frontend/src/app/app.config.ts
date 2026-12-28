@@ -20,7 +20,7 @@ import { MediaLightboxService } from '@studio/ui/services/media-lightbox.service
 import { loadReferenceHydratorsOnFirstDocument } from './services/reference-hydrator-loader';
 import { ProviderAuthStatusService } from './features/remote-hosts';
 import { mobileHomeRoute } from './features/mobile';
-import { STUDIO_HOME_ROUTE, SUB_APP_MENU_PROVIDER, SubAppRouteService } from './features/sub-apps';
+import { ROUND_OVERVIEW_PROVIDER, STUDIO_HOME_ROUTE, SUB_APP_MENU_PROVIDER, SubAppRouteService } from './features/sub-apps';
 import { ShellAccessService } from './services/shell-access.service';
 import { WORKSPACE_DIRECTORY_PROVIDER } from './services/workspace-directory.provider';
 
@@ -51,6 +51,7 @@ export const appConfig: ApplicationConfig = {
     // A sub-app left without a page before it opens what this device opens without an address.
     { provide: STUDIO_HOME_ROUTE, useValue: () => mobileHomeRoute() },
     SUB_APP_MENU_PROVIDER,
+    ROUND_OVERVIEW_PROVIDER,
     {
       provide: ENVIRONMENT_INITIALIZER,
       multi: true,

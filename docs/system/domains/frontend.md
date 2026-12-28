@@ -567,7 +567,15 @@ writes nothing before "Send" on its last page.
 
 - Addresses: `#/apps/morning-round/<project>/all`, `/<role>` and `/minutes`. An incomplete
   address is completed with the project shown last on this device
-  (`atp.studio.morning-round.project`), else the first one.
+  (`atp.studio.morning-round.project`), else the first one. A page without a project,
+  such as `#/apps/morning-round/quality-lead`, is completed the same way.
+- `app-round-board` (AGT-5609) shows the six tiles on the start page and at the top of
+  `project-overview-dashboard`. The overview loads it through the port `ROUND_OVERVIEW`
+  (`core/navigation/`), for the Owner only, when `GET .../morning-round` has a date or
+  `.../settings` is enabled. `roundTile` in `models/round-tile.ts` decides what a tile shows.
+- `RoundBoardService` reads the round, `/board`, `/settings` and `/runs`. A route that answers
+  404 or 403 leaves its part out: without a board the tiles show the live figures, without
+  `/runs` there is no "Run again". An unfinished run is read again every five seconds.
 - `domain/morning-round/round-roles.ts` holds the six roles with their order, title
   and portrait (`src/assets/portraits/<role>.svg`, served as
   `assets/portraits/`, only through `<img>`). `models/round-role.ts` adds the line
@@ -606,9 +614,10 @@ writes nothing before "Send" on its last page.
   sent again. An answer in a document gives the document a new revision, so the next question
   of the same document is read again, and sent only when it still says the same.
 - `reads` and `actions` in `sub-app.registry.ts` list every route the page requests;
-  `POST /api/operator/attention/detail` and `POST /api/tasks/reference-status` only read.
-  `frontend/e2e/sub-apps/morning-round.spec.ts`, `morning-round-report.spec.ts` and
-  `morning-round-decisions.spec.ts` fail for a request that is not listed.
+  `POST /api/operator/attention/detail`, `POST /api/tasks/reference-status` and
+  `POST .../morning-round/runs/plan` only read.
+  `frontend/e2e/sub-apps/morning-round.spec.ts`, `morning-round-report.spec.ts`,
+  `morning-round-board.spec.ts` and `morning-round-decisions.spec.ts` fail for a request that is not listed.
 
 ### Round player (AGT-5607)
 

@@ -35,6 +35,8 @@ internal sealed record DecisionBriefItem(string OccurrenceId, string SubjectKind
     public int Choices { get; init; }
     /// <summary>Label of the recommended choice.</summary>
     public string? Recommended { get; init; }
+    /// <summary>When the answer is due, for a question that has a date.</summary>
+    public DateTime? DueAt { get; init; }
     /// <summary>AGT-5490: why a finished card waits for the Owner; null outside that group.</summary>
     public DecisionBriefOwnerReason? OwnerReason { get; init; }
 }
@@ -178,6 +180,8 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
             Choices = item.OwnerOptions?.Count ?? native?.Options.Count ?? parked?.Options.Count
                 ?? (group == DecisionBriefGroups.Accept || item.RequiresPersonalApproval ? 2 : 0),
             Recommended = Label(advised),
+            // The desk reads the date of a card as UTC too.
+            DueAt = native?.DueDate is { } due ? DateTime.SpecifyKind(due, DateTimeKind.Utc) : null,
         };
     }
 
@@ -192,6 +196,7 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
             HeldCards = detail.WhatWaits.Value?.Count ?? 0,
             Choices = detail.Options.Count,
             Recommended = Label(detail.Options.FirstOrDefault(option => option.Id == detail.Recommendation.Value?.OptionId)?.Label),
+            DueAt = detail.DueAt?.UtcDateTime,
         };
 
     private DecisionBriefItem Record(StudioDecisionRecord record)

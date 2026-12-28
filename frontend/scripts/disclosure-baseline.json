@@ -70,6 +70,10 @@
     "src/app/features/work-area/work-workspaces/work-workspaces.html"
   ],
   "documented": {
+    "src/app/features/sub-apps/morning-round/components/round-run/round-run.html": {
+      "kind": "popup-trigger",
+      "reason": "Run again opens a popover with the choices of a run over the tiles; nothing expands in place."
+    },
     "src/app/features/project-detail/components/project-phone-nav/project-phone-nav.component.html": {
       "kind": "popup-trigger",
       "reason": "The project menu button of the phone layout opens the shared bottom sheet; nothing expands in place."
