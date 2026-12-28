@@ -671,6 +671,13 @@ export interface ExclusiveMark {
   at: string;
 }
 
+/** AGT-5565: who marked a card as a quick change, when and for which target. Mirrors backend `QuickMark`. */
+interface QuickMark {
+  target: 'beta' | 'master';
+  at: string;
+  by: string;
+}
+
 export interface TaskInfo {
   attentionHolder?: string | null;
   qualityStudioVerdict?: 'pass' | 'concerns' | 'block' | string | null;
@@ -861,6 +868,8 @@ export interface TaskInfo {
    * card of its project runs. Null when not marked.
    */
   exclusive?: ExclusiveMark | null;
+  /** AGT-5565: the mark of a quick change. Null when the card is not marked. */
+  quick?: QuickMark | null;
   /**
    * Auto-mode "stuck loop" snapshot - populated only while the orchestrator is
    * actively answering NEEDS_INPUT for this job. Mirrors backend

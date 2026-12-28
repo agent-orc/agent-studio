@@ -182,6 +182,10 @@ public class TaskFolderAccessIsolationTest
                 "Evicts only SHA-keyed host gate source caches under local application data, never task folders.",
             ["backend/Features/Gates/BuildTestGateRunner.cs"] =
                 "Deletes only disposable diagnostic clones and cache entries under the gate's temp roots, never task folders.",
+            ["backend/Features/Gates/QuickCheck/QuickCheckTransport.cs"] =
+                "AGT-5566: deletes the temporary folder with the source bundle of one short check; never a job folder.",
+            ["backend/Features/Gates/QuickCheck/QuickCheckOutputStore.cs"] =
+                "AGT-5566: publishes the output files of one short check inside its own run folder; never a job folder.",
             ["backend/Features/Gates/RemoteGateTransport.cs"] =
                 "Deletes only its generated GUID directory and sweeps abandoned GUID-named run folders under the fixed OS-temp transport root, never task storage.",
             ["backend/Features/Gates/GateHostCachePruner.cs"] =

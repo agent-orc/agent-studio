@@ -1,0 +1,108 @@
+import { provideHttpClient } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { provideZonelessChangeDetection } from '@angular/core';
+import { TestBed } from '@angular/core/testing';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { TaskInfo } from '../../../../models/task.model';
+import { QuickChangePanelComponent, type QuickChange } from './quick-change-panel.component';
+
+const URL = '/api/projects/demo/deploy/quick-changes/QC-1';
+const START = '2026-12-28T10:00:00Z';
+
+function change(state: QuickChange['state'], more: Partial<QuickChange> = {}): QuickChange {
+  return { state, states: [{ state: 'prepared', atUtc: START }], ...more };
+}
+
+describe('QuickChangePanelComponent', () => {
+  let http: HttpTestingController;
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-28T10:02:05Z'));
+    TestBed.configureTestingModule({
+      imports: [QuickChangePanelComponent],
+      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting()],
+    });
+    http = TestBed.inject(HttpTestingController);
+  });
+
+  afterEach(() => {
+    TestBed.resetTestingModule();
+    vi.useRealTimers();
+  });
+
+  function render(quick: TaskInfo['quick'] = { target: 'beta', at: START, by: 'owner' }) {
+    const fixture = TestBed.createComponent(QuickChangePanelComponent);
+    fixture.componentRef.setInput('task', { id: 'id-1', key: 'QC-1', projectName: 'demo', state: '4-auto-review', quick } as TaskInfo);
+    fixture.detectChanges();
+    const element: HTMLElement = fixture.nativeElement;
+    const text = (id: string) => element.querySelector(`[data-testid="${id}"]`)?.textContent?.trim();
+    const answer = (value: QuickChange | null) => {
+      http.expectOne(URL).flush(value);
+      fixture.detectChanges();
+    };
+    return { fixture, element, text, answer };
+  }
+
+  it('asks nothing for a card without the quick mark', () => {
+    const { element } = render(null);
+    vi.advanceTimersByTime(20_000);
+    http.expectNone(() => true);
+    expect(element.querySelector('section')).toBeNull();
+  });
+
+  it('shows the running check with its time and follows it until it passed', () => {
+    const { fixture, element, text, answer } = render();
+    answer(null);
+    expect(element.querySelector('section')).toBeNull();
+    vi.advanceTimersByTime(5_000);
+    answer(change('checking'));
+    expect(text('quick-change-state')).toBe('Short check is running');
+    expect(text('quick-change-time')).toBe('Started 2m 10s ago');
+
+    vi.advanceTimersByTime(5_000);
+    answer(change('check-green', { check: { pictures: [{ name: 'board-1440.png', width: 1440 }, { name: 'board-390.png', width: 390 }] } }));
+    expect(text('quick-change-state')).toBe('Short check passed');
+    const pictures = [...element.querySelectorAll<HTMLElement>('[data-testid="quick-change-pictures"] li')];
+    expect(pictures.map(item => item.querySelector('img')?.getAttribute('src')))
+      .toEqual([`${URL}/pictures/board-1440.png`, `${URL}/pictures/board-390.png`]);
+    expect(pictures[0].textContent).toContain('1440 px');
+    expect(pictures[1].textContent).toContain('390 px');
+
+    vi.advanceTimersByTime(20_000);
+    fixture.detectChanges();
+    http.expectNone(URL);
+    expect(text('quick-change-time')).toBe('Started 2m 35s ago');
+  });
+
+  it('shows the failed step, its reason and the pictures the check still left', () => {
+    const { element, text, answer } = render();
+    answer(change('check-red', {
+      reason: 'The step "pages" of the short check failed.',
+      check: { failedStep: 'pages', pictures: [{ name: 'board-390.png', width: 390 }] },
+    }));
+    expect(text('quick-change-state')).toBe('Short check failed. The card continues as a normal card.');
+    expect(text('quick-change-failed-step')).toBe('Failed step: pages');
+    expect(text('quick-change-reason')).toBe('The step "pages" of the short check failed.');
+    expect(element.querySelectorAll('img').length).toBe(1);
+  });
+
+  it('keeps the last state when a read fails and never shows the change of another card', () => {
+    const { fixture, element, text, answer } = render();
+    answer(change('checking'));
+    vi.advanceTimersByTime(5_000);
+    http.expectOne(URL).flush('down', { status: 502, statusText: 'Bad Gateway' });
+    fixture.detectChanges();
+    expect(text('quick-change-state')).toBe('Short check is running');
+
+    vi.advanceTimersByTime(5_000);
+    const late = http.expectOne(URL);
+    fixture.componentRef.setInput('task', { id: 'id-2', key: 'QC-2', projectName: 'demo', state: '4-auto-review',
+      quick: { target: 'beta', at: START, by: 'owner' } } as TaskInfo);
+    fixture.detectChanges();
+    late.flush(change('check-green'));
+    fixture.detectChanges();
+    expect(element.querySelector('section')).toBeNull();
+    http.expectOne('/api/projects/demo/deploy/quick-changes/QC-2').flush(null);
+  });
+});

@@ -1,4 +1,4 @@
-# Quick changes (AGT-5565)
+# Quick changes (AGT-5565, AGT-5566)
 
 A quick change is a card whose change goes live after a short check, while its
 normal review, integration and all tests follow afterwards. It contains only
@@ -8,8 +8,8 @@ version, so unfinished work on `develop` does not come along.
 Beta is the declared environment of kind Staging, Master is the environment of
 kind Production.
 
-Today Studio prepares the commit and stores its state. Nothing goes live yet:
-AGT-5566 adds the short check and AGT-5567 the way to Beta.
+Today Studio prepares the commit, builds it, opens it in a browser and shows the
+pictures on the card. Nothing goes live yet: AGT-5567 adds the way to Beta.
 
 ## Mark a card
 
@@ -104,6 +104,9 @@ A card has one record per project, in
 |---|---|
 | `prepared` | The quick commit exists. Nothing is live yet. |
 | `refused` | The change does not qualify. `reason` says why. The card goes on as a normal card. |
+| `checking` | The [short check](#the-short-check) waits for a gate host or runs there. |
+| `check-green` | The short check passed. The built files and pictures of its run are stored. |
+| `check-red` | The short check failed. `reason` says why. The card goes on as a normal card. |
 
 Besides the rule, these cases give `refused`: the change conflicts with the live
 version or is already live, another version went live while Studio prepared the
@@ -116,3 +119,94 @@ first, and needs `project.read`. Each record has `project`, `cardKey`, `target`,
 `deliveryCommit`, `quickCommit`, `baseCommit`, `state`, `reason` and `states`, a
 list of `{ state, atUtc }`. `quickCommit` is null for a refused change. An
 unknown project is 404.
+
+`GET /api/projects/{projectName}/deploy/quick-changes/{cardKey}` returns the record
+of one card, or 204 when the card has none. It needs `project.read` as well.
+
+Once the short check has begun, a record also has `check`. In records from before
+AGT-5566 it is null.
+
+| Field of `check` | Value |
+|---|---|
+| `runId` | The gate run. Null while none was offered to a gate host |
+| `siteSha256` | SHA-256 of `site.tar.gz` |
+| `failedStep` | The step that ended a red check, when it is known |
+| `steps` | List of `{ name, result, durationMs }` from `result.json` |
+| `pictures` | List of `{ name, width }`; the width is read from the picture |
+
+`GET /api/projects/{projectName}/deploy/quick-changes/{cardKey}/pictures/{name}`
+returns one of these pictures as `image/png`, and 404 for any other name.
+
+## The short check
+
+The short check builds the quick commit and opens it in a browser. It starts on
+its own as soon as the record is `prepared` and runs beside the normal review. It
+never changes the card: review, integration and all tests start and end the same
+way with a green, a red and no short check.
+
+The card detail shows the state, the time since the quick change started, the
+failed step with its reason, and the pictures with their width.
+
+### The run kind `quick-check`
+
+- Each quick commit gets one gate run with the single command
+  `bash scripts/quick-check.sh`. There is no second try, also not after a restart
+  of Studio: the run ID is stored before a gate host can start the run, and a
+  restarted Studio waits for that same run.
+- The run goes over the pull way when a gate host asks Studio for work, and over
+  SSH (`RemoteGate:SshHost`) otherwise.
+- It is offered before waiting runs of other kinds, and it takes the next free
+  gate slot on the host. A running gate is never stopped for it.
+- The gate worker checks out exactly the quick commit and runs `commands.prepare`
+  of `.agent-studio/project.yml`, as for every gate. The script may rely on what
+  that step installs. It gets the memory reservation and the environment
+  variables of the largest declared build stage of the project.
+
+### The contract of `scripts/quick-check.sh`
+
+The script of this repository builds the interface, checks the templates and takes
+the pictures (steps `build`, `templates` and `pages`). Every other project adds
+its own script with the same contract.
+
+| | |
+|---|---|
+| Runs | From the root of the checkout, with `bash` |
+| Input | `QUICK_OUTPUT_DIR`, the absolute path of an empty folder |
+| Limit | 10 minutes. Then the script and everything it started is stopped |
+
+| Output in `QUICK_OUTPUT_DIR` | Content |
+|---|---|
+| `site/` | The built files, as a web server would serve them |
+| `pages/<name>-<width>.png` | One picture per page and width. The name consists of letters, digits, `.`, `_` and `-` |
+| `result.json` | `{ "steps": [ { "name": "build", "result": "passed", "durationMs": 61000 } ] }`. `result` is `passed` or `failed` |
+
+| Exit code | Meaning |
+|---|---|
+| 0 | All steps passed |
+| 1 | A step failed. `result.json` names it |
+| 2 | The script could not run, for example because a tool is missing |
+
+Studio treats every code other than 0 as red. The script prints
+`quick-check: <step>` before it starts a step, so the card can name the step also
+when the script was stopped before it wrote `result.json`.
+
+The worker packs the content of `site/` as `site.tar.gz` and returns it with the
+pictures and `result.json`. Links are left out. Studio stores the files of a run
+in one folder below `quick-checks` in its local instance storage, no matter which
+way they came. Nothing removes them automatically yet.
+
+### When it is red
+
+| Case | `reason` |
+|---|---|
+| The quick commit has no script; no run is created | This project has no short check yet. Add scripts/quick-check.sh. |
+| A step failed | The step "pages" of the short check failed. |
+| Another exit code than 0 without a failed step | The short check ended with exit code 2. |
+| The limit was reached | The short check did not finish within 10 minutes. |
+| An output file is missing | The short check left out the pictures. |
+| No host took the run within 10 minutes | No gate host took the short check within 10 minutes. |
+| The host started the run and then stopped answering | The gate host stopped answering during the short check. |
+| Every reachable gate host has an older worker | The gate host is too old for short checks. |
+
+The remaining reasons name a problem outside the script: the gate host could not
+prepare the commit, or Studio could not read the commit or store the files.
