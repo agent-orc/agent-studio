@@ -19,7 +19,7 @@ namespace AgentStudio.Tests;
 public sealed class DeployQuickChangesTests : IDisposable
 {
     private const string Existing = "demo";
-    private const string Note = "Quick changes are not available yet. Studio stores your choice.";
+    private const string Note = "This application has no Beta. Declare one in the deploy settings.";
     private readonly string _root = Path.Combine(Path.GetTempPath(), "studio-quick-changes-" + Guid.NewGuid().ToString("N"));
 
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 12, 27, 9, 0, 0, TimeSpan.Zero));
@@ -48,6 +48,31 @@ public sealed class DeployQuickChangesTests : IDisposable
         var kept = await Read(client, Existing);
         AssertQuick(kept, "off", null);
         Assert.Equal("K2", kept.GetProperty("deployClass").GetString());
+    }
+
+    [Theory]
+    [InlineData("static", null)]
+    [InlineData("container", "Quick changes work only for applications with static files.")]
+    public async Task The_note_follows_the_declared_Beta(string template, string? note)
+    {
+        var declarations = Path.Combine(_root, "repo", "docs", "deployments", "environments");
+        Directory.CreateDirectory(declarations);
+        await File.WriteAllTextAsync(Path.Combine(declarations, "stage.json"), JsonSerializer.Serialize(new
+        {
+            id = "stage", name = "Beta", kind = "stage", targetHostId = "stage-host", address = "https://beta.example",
+            template, destination = template == "static" ? "/srv/www/beta" : "8081",
+            healthUrl = "https://beta.example/health", approval = "person", secretRefs = Array.Empty<string>(),
+        }));
+        await using var factory = Factory(Path.Combine(_root, "repo"));
+        using var client = await OwnerClient(factory);
+        foreach (var value in new[] { "beta", "beta-and-master" })
+        {
+            using var saved = await Put(client, new { deployClass = "K2", quickChanges = value });
+            AssertQuick(await saved.Content.ReadFromJsonAsync<JsonElement>(), value, note);
+            AssertQuick(await Read(client, Existing), value, note);
+        }
+        (await Put(client, new { deployClass = "K2", quickChanges = "off" })).EnsureSuccessStatusCode();
+        AssertQuick(await Read(client, Existing), "off", null);
     }
 
     [Fact]
@@ -159,7 +184,7 @@ public sealed class DeployQuickChangesTests : IDisposable
     }
 
     /// <summary>One project exists before Studio starts: a watch path the first start registers.</summary>
-    private WebApplicationFactory<Program> Factory()
+    private WebApplicationFactory<Program> Factory(string? repository = null)
     {
         var tasks = Path.Combine(_root, "demo-tasks");
         Directory.CreateDirectory(tasks);
@@ -170,6 +195,11 @@ public sealed class DeployQuickChangesTests : IDisposable
             builder.UseSetting("TaskRepository", Path.Combine(_root, "workspace"));
             builder.UseSetting("WatchPaths:0:Name", Existing);
             builder.UseSetting("WatchPaths:0:Path", tasks);
+            if (repository is not null)
+            {
+                builder.UseSetting("WatchPaths:0:RootPath", repository);
+                builder.UseSetting("WatchPaths:0:RepositoryPath", repository);
+            }
             builder.UseSetting("Logging:BackendFile:LogDirectory", Path.Combine(_root, "logs"));
             builder.ConfigureTestServices(services =>
             {

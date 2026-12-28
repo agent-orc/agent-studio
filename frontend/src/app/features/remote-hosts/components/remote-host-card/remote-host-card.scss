@@ -162,7 +162,8 @@
   .host__disclosure span { transition-duration: var(--studio-compat-duration-2); }
 }
 
-@media (max-width: 650px) { .host-detail__facts { grid-template-columns: 1fr; } .detail__facts > div { grid-template-columns: 7rem minmax(0, 1fr); } }
+/* The end padding keeps the focus ring of a full-width indicator inside the panel. */
+@media (max-width: 650px) { .host-detail__facts { grid-template-columns: 1fr; padding-inline-end: var(--studio-spacing-1); } .detail__facts > div { grid-template-columns: 7rem minmax(0, 1fr); } }
 
 /* AGT-3689: running and expected review image digests side by side. */
 .host__image { display: flex; flex-wrap: wrap; align-items: center; gap: var(--studio-spacing-1) var(--studio-spacing-3); }

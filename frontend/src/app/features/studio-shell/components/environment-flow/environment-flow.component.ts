@@ -12,7 +12,7 @@ import { attemptCleanupTone, attemptOccupancyDisplay, minutes, providerStatusTon
   type EnvironmentFlowSnapshot } from './environment-flow.model';
 import { EnvironmentHealthOverviewComponent } from '../../../environment-health';
 import { ServerReadinessPanelComponent } from '../../../server-readiness';
-import { claimLoadGateLabel } from '../../../remote-hosts/models/claim-load-gate';
+import { claimLoadGateDetail, claimLoadGateLabel } from '../../../remote-hosts/models/claim-load-gate';
 import { laneName } from '../../../../models/lane-presentation';
 
 interface DecisionReceipt {
@@ -105,6 +105,7 @@ export class EnvironmentFlowComponent implements OnInit, OnDestroy {
     }).join(', ') || 'not linked';
   }
   readonly claimLoadGateLabel = claimLoadGateLabel;
+  readonly claimLoadGateDetail = claimLoadGateDetail;
   hostAttempts(host: RemoteHost): readonly AttemptVisibility[] {
     const hostId = host.hostAdmission?.hostId ?? host.id;
     return this.attempts().filter(item => item.hostId === hostId);

@@ -1,0 +1,57 @@
+@use '../../../../../../styles/mixins' as m;
+
+// Shared by the cards of "Schedule and skills".
+@mixin card {
+  :host { display: block; min-width: 0; }
+
+  .card {
+    @include m.deck-panel;
+
+    min-width: 0;
+    background: var(--studio-bg-surface);
+  }
+
+  .head {
+    @include m.deck-panel-head;
+
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: var(--studio-spacing-1) var(--studio-spacing-3);
+
+    h2 { font-size: var(--studio-mobile-card); }
+    h3 { font-size: var(--studio-mobile-body); }
+  }
+
+  h2,
+  h3,
+  p { margin: 0; }
+
+  .quiet {
+    color: var(--studio-fg-muted);
+    font-size: var(--studio-font-size-md);
+  }
+
+  .problem {
+    color: var(--studio-status-danger);
+    font-size: var(--studio-font-size-md);
+  }
+
+  .link {
+    color: var(--studio-link-ink);
+    font-size: var(--studio-font-size-md);
+
+    &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
+  }
+
+  .btn { font-family: inherit; }
+
+  @media (width < 768px) {
+    .btn { min-height: var(--studio-target-coarse-min); }
+
+    .link {
+      min-height: var(--studio-target-coarse-min);
+      display: inline-flex;
+      align-items: center;
+    }
+  }
+}

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
-import type { RoundAnswer, RoundEntry, RoundObjection } from '../../src/app/features/sub-apps/morning-round/models/round-record';
+import type { RoundAnswer, RoundEntry, RoundObjection, RoundObjections } from '../../src/app/features/sub-apps/morning-round/models/round-record';
+import type { RoundSpeech } from '../../src/app/features/round-player/models/round-speech';
 import type { RoundBoard } from '../../src/app/features/report-widgets/models/round-widget';
 import { CHARTS, widgetOf } from '../../src/app/features/report-widgets/testing/round-widgets.fixture';
 import { PHONES, expectNoHorizontalOverflow, json, phoneCapture, setTheme } from '../helpers/mobile-phone';
@@ -57,7 +58,7 @@ const SETTINGS = { enabled: true, days: 'working', start: '07:00', tokenLimit: 1
 
 const texts = (objections: Record<number, RoundObjection> = {}) => TEAM.map((_, index) => written(index, objections[index]));
 
-async function open(page: Page, address: string, round: Omit<RoundAnswer, 'date'> & { date?: string }, runs: object[] = []) {
+async function open(page: Page, address: string, round: Omit<RoundAnswer, 'date'> & { date?: string }, runs: object[] = [], speech?: RoundSpeech) {
   const traffic = await mockRound(page);
   await page.route(/\/morning-round(?:\?.*)?$/, route => json(route, { date: TODAY, ...round }));
   await page.route('**/api/projects/*/morning-round/board', route => json(route, BOARD));
@@ -67,7 +68,11 @@ async function open(page: Page, address: string, round: Omit<RoundAnswer, 'date'
     const { keys } = route.request().postDataJSON() as { keys: string[] };
     return json(route, { items: keys.map(key => ({ key, exists: true, taskKey: key, title: key, lane: '2-ready', projectId: 'PROJ-001' })) });
   });
+  if (speech) await page.route('**/api/projects/*/morning-round/speech', route => json(route, speech));
+  const again = page.url() !== 'about:blank';
   await openRound(page, address);
+  // The same address again keeps the page and its answers.
+  if (again) await page.reload();
   return traffic;
 }
 
@@ -151,4 +156,24 @@ test.describe('desktop at 1440 px', () => {
     await open(page, START, { members: texts() }, [{ id: 'RUN-1', finishedAtUtc: null, startedBy: { kind: 'schedule', name: 'schedule' }, members }]);
     await expect(page.getByTestId('round-board-times')).toHaveText('Written, the members read each other');
   });
+
+  for (const width of [1100, 1440]) {
+    test(`the reason why nobody was asked leaves the player its room at ${width} px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      const parts = ['The night was quiet.', 'I look again at noon.'].map((text, part) => ({ text, seconds: 5, levels: [40, 100, 60], url: `/api/speech/sounds/${part}` }));
+      const speech: RoundSpeech = { state: 'ready', members: TEAM.map((member, index) => ({ instanceId: `TMI-${index + 1}`, roleId: member.role, voice: 'calm', rate: 1, fixedParts: null, parts })) };
+      const controls = page.locator('app-round-player .controls');
+      const widthWith = async (objections: RoundObjections, words: string) => {
+        await page.unrouteAll();
+        await open(page, START, { members: texts(), objections }, [], speech);
+        await expect(note(page)).toContainText(words);
+        await expect(controls).toBeVisible();
+        return (await controls.boundingBox())!.width;
+      };
+      const short = await widthWith({ state: 'none' }, 'Nobody objected today.');
+      const long = await widthWith({ state: 'skipped', reason: 'over-limit' }, 'used up for the day.');
+      await store(page, `start-skipped-${width}-light`);
+      expect(long, 'width of the player beside the long note').toBeGreaterThan(short - 120);
+    });
+  }
 });

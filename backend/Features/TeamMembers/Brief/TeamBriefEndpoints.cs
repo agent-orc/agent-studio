@@ -17,6 +17,9 @@ public static class TeamBriefEndpoints
             Results.Bytes(view == WorkView ? TeamBriefWire.WriteWork(team.ReadWork(context, id))
                 : TeamBriefWire.Write(team.Read(context, id)), "application/json; charset=utf-8")))
             .RequirePermission(IamPermissions.WorkspaceRead);
+        teamMembers.MapGet("/brief/archive", (string id, HttpContext context, TeamBriefReadModel team) => Answer(context, () =>
+            Results.Json(team.ReadArchive(context, id), TeamBriefWire.Json)))
+            .RequirePermission(IamPermissions.WorkspaceRead);
         teamMembers.MapGet("/brief/goals/{projectId}/{key}", (string id, string projectId, string key, HttpContext context,
             TeamBriefReadModel team) => Answer(context, () => team.ReadGoal(context, id, projectId, key) is { } goal
                 ? Results.Json(goal, TeamBriefWire.Json)
