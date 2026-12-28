@@ -1,0 +1,9 @@
+<div [appChartPoints]="1">
+  <div class="squares" [class.squares--large]="large()" [appChartPoint]="tip()" [appTooltipDelay]="0">
+    @for (open of squares(); track $index) { <i [class.open]="open"></i> }
+  </div>
+</div>
+@if (large()) {
+  <app-chart-legend [entries]="legend()" />
+  @if (scale(); as text) { <p class="scale">{{ text }}.</p> }
+}
