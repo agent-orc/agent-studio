@@ -461,6 +461,7 @@ lives in `features/mobile/`:
   `card-text.ts` holds the wording. `app-mobile-steps`, `models/card-steps.ts`
   and `app-mobile-pictures` are shared with the sheet of Operations and with Decide. A
   step nobody recorded reads "Not measured" once the work is past it.
+  `app-mobile-decide-card-link` leads there from a waiting item of Decide.
 - The Decide page (AGT-5395, AGT-5592) lives in `pages/decide/`; its two services and their
   models are in `features/decide/`, shared with the morning round. What a list keeps
   on the phone and the count on the tab go through `DECIDE_LIST_HOST`
