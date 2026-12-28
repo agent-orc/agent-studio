@@ -474,7 +474,7 @@ price of the day applies; Google doubles it on 1 January 2027. The month is the
 calendar month in UTC. The limit is checked before each request, so the last
 sound may pass it.
 
-A stored round text wakes `RoundSpeechWorker`. It speaks what is missing of the
+A stored round text wakes `RoundSpeechWorker`, and so does a read that answers `preparing`. It speaks what is missing of the
 newest round of every project with the setting on: the `spoken` texts, or for a
 text without them the main sentence and the details in up to four parts, a fifth
 sentence joined to the last part. Every `{f:<fact id>}` is replaced by its stored
@@ -482,13 +482,19 @@ value, and signs such as "%" and card keys are written out. A failure is logged
 and leaves the round as it is. A sound whose three requests failed is tried again
 after a restart or when the Owner switches the setting on.
 
+The voice, the speed and the length of a member come from its
+[`presentation`](team-definition.md#look-and-voice) in the team file:
+`speech.voice`, `speech.rate` and `answerLength.round`. Without them the member has
+the voice of its role, `rate` 1 and `fixedParts` null. A new voice needs new
+sounds; a new speed or length does not.
+
 | Route | Answer |
 |---|---|
 | `GET /api/projects/{projectName}/morning-round/speech` | `{state, members: [{instanceId, roleId, voice, rate, fixedParts, parts: [{text, seconds, levels, url}]}]}` for the newest round. `text` is the text as it was spoken. A part appears when its sound is stored |
 | `GET` and `PUT /api/projects/{projectName}/morning-round/speech/setting` | `{enabled, canEdit}`; the write takes `{enabled}`. The project setting "Read the morning round aloud", off by default and stored in `project-settings.json` as `readMorningRoundAloud`. Everyone who reads the project reads it |
 | `GET /api/workspace/speech` | `{keyStored, month, monthlyLimitUsd, usedUsd, calculated}` with `calculated` always true. `keyStored` is false too while a refused key pauses |
 | `PUT /api/workspace/speech/limit` | Takes `{monthlyLimitUsd}`, 0 to 1000, 5 by default; answers like the route above. Another amount is 400 `invalid-limit` |
-| `POST /api/workspace/speech/sample` | Takes `{voice, style?}`, speaks one fixed sentence and answers `{url, seconds}`. It needs the key, not the project setting, and counts against the limit. 400 `unknown-voice` or `invalid-style`, 409 `no-key` or `limit`, 502 `speech-failed` |
+| `POST /api/workspace/speech/sample` | Takes `{voice, style?}`, speaks one fixed sentence and answers `{url, seconds, text}`, where `text` is that sentence. It needs the key, not the project setting, and counts against the limit. 400 `unknown-voice` or `invalid-style`, 409 `no-key` or `limit`, 502 `speech-failed` |
 | `GET /api/workspace/speech/sounds/{id}` | The `url` of a part or a sample: `audio/wav`, range requests, private cache |
 
 The state is the first of these that holds:

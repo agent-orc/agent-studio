@@ -338,6 +338,7 @@ test.describe('one-line header', () => {
     await expect(page.locator('html')).toHaveAttribute('data-studio-theme', 'light');
     await account.click();
     await page.getByTestId('studio-account-menu-item-theme-system').click();
-    expect(await page.evaluate(() => localStorage.getItem('atp.studio.theme'))).toBe('system');
+    // An effect stores the choice after the click.
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('atp.studio.theme'))).toBe('system');
   });
 });

@@ -6,7 +6,14 @@
         <h3><a class="link" [href]="goal.href">{{ goal.title }}</a></h3>
         <sui-status-indicator [tone]="goal.state.tone" [label]="goal.state.label" testId="work-goal-state" />
       </div>
-      <p class="people"><span class="avatar" aria-hidden="true"><app-member-picture [monogram]="goal.initial" [url]="goal.portraitUrl" /></span>{{ goal.people }}</p>
+      <div class="people">
+        @if (goal.lead; as lead) {
+          <span class="avatar"><app-member-button class="member-picture" [picture]="true" [id]="lead.id" [name]="lead.name" [workspaceId]="workspaceId()" [project]="goal.project"><app-member-picture [monogram]="goal.initial" [url]="goal.portraitUrl" /></app-member-button></span>
+          <p><app-member-button [id]="lead.id" [name]="lead.name" [workspaceId]="workspaceId()" [project]="goal.project">{{ lead.name }}</app-member-button> {{ goal.people }}</p>
+        } @else {
+          <span class="avatar" aria-hidden="true"><app-member-picture [monogram]="goal.initial" /></span><p>{{ goal.people }}</p>
+        }
+      </div>
       @if (goal.steps.length) {
         <ol class="steps" aria-label="Steps">
           @for (step of goal.steps; track step.index) {

@@ -324,6 +324,35 @@ test.describe('listening', () => {
     await expect(listen(page, 1)).toBeVisible({ timeout: 10_000 });
     await expect(listen(page, 0)).toHaveCount(0);
   });
+
+  test('the players return while the members read each other, and the new sound is read once', async ({ page }) => {
+    const traffic = await mockRound(page);
+    const server = await mockBoard(page);
+    await openTiles(page);
+    const reads = () => traffic.sent.filter(request => request.path.endsWith('/morning-round/speech')).length;
+    expect(reads()).toBe(1);
+    await page.getByTestId('round-run').click();
+    await page.getByTestId('round-run-changed').click();
+    await expect(page.getByTestId('round-player')).toHaveCount(0);
+    server.runs = [run(['written', 'written', 'written', 'failed', 'running', 'waiting'])];
+    await expect(page.getByTestId('round-board-times')).toHaveText('Writing, 4 of 6 done', { timeout: 10_000 });
+    await expect(page.getByTestId('round-player')).toHaveCount(0);
+
+    server.speech = speech('ready', [3]);
+    server.runs = [run(['written', 'written', 'written', 'failed', 'written', 'written'])];
+    await expect(page.getByTestId('round-board-times')).toHaveText('Written, the members read each other', { timeout: 10_000 });
+    await expect(page.getByTestId('round-play')).toBeVisible();
+    await expect(listen(page, 3), 'the member without a new text').toHaveCount(0);
+    await listen(page, 1).click();
+    await expect.poll(() => sounding(page)).toBe(1);
+
+    // The end of the run changes no text: what plays goes on, and nothing is read again.
+    server.runs = [run(['written', 'written', 'written', 'failed', 'written', 'written'], '2026-12-28T08:12:00Z')];
+    await expect(page.getByTestId('round-board-times')).toContainText('Today', { timeout: 10_000 });
+    expect(await sounding(page)).toBe(1);
+    expect(reads()).toBe(2);
+    expect(traffic.errors).toEqual([]);
+  });
 });
 
 test.describe('"Run again"', () => {
@@ -485,6 +514,11 @@ for (const [width, options] of [[1440, DESKTOP], [390, PHONE]] as const) {
         await page.getByTestId('round-next').click();
         await expect.poll(() => covered(page, 1)).toBeGreaterThan(0.25);
         await expectNoHorizontalOverflow(page, `round plays ${width} px`);
+        const [controls, words, firstTile, lastTile] = await Promise.all([page.getByTestId('round-time'), page.getByTestId('round-speaker-text'), tile(page, 0), tile(page, 5)].map(part => part.boundingBox()));
+        if (width === 390) {
+          expect(words!.y, 'who speaks is below the controls').toBeGreaterThan(controls!.y);
+          expect(words!.y + words!.height, 'and above the tiles').toBeLessThan(firstTile!.y);
+        } else expect(words!.y, 'who speaks is below the tiles').toBeGreaterThan(lastTile!.y);
         await capture(page, `round-plays-${width}--${theme}`, width === 390 ? 2900 : 1300);
         await listen(page, 3).click();
         await expect.poll(() => covered(page, 3)).toBeGreaterThan(0.25);

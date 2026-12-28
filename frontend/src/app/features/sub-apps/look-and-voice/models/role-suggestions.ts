@@ -48,5 +48,5 @@ export function voiceSuggestion(roleId: string): VoiceSuggestion {
   return SUGGESTIONS[roleId as RoundRoleId] ?? { line: '', tone: EVEN, habit: '' };
 }
 
-/** Normal in the chat, short in an alert, and the round decides for itself. */
-export const SUGGESTED_LENGTH: MemberAnswerLength = { chat: 3, alert: 2 };
+/** Short in the chat, one line in an alert, a full report, and the round decides for itself. */
+export const SUGGESTED_LENGTH: MemberAnswerLength & { readonly report: number } = { chat: 2, alert: 1, report: 4 };

@@ -86,5 +86,5 @@
   color: var(--studio-fg-strong);
 }
 
-// The counts of the open quick changes compare down the list.
-.now-open { font-variant-numeric: tabular-nums; }
+// The percentages and counts of the quick changes compare down the list.
+.now-figure { font-variant-numeric: tabular-nums; }

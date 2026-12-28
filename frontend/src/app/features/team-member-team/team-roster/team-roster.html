@@ -93,9 +93,15 @@
   @if (selected(); as member) {
     <aside class="inspector" aria-label="Member details" data-testid="team-member-details">
       <header class="inspector-heading">
-        <span class="initials" aria-hidden="true"><app-member-picture [monogram]="initials(member.name)" [url]="member.card?.entry?.activation?.presentation?.portraitUrl" /></span>
+        <span class="initials">
+          @if (member.card) {
+            <app-member-button class="member-picture" [picture]="true" [id]="member.id" [name]="member.name" [workspaceId]="workspace().id">
+              <app-member-picture [monogram]="initials(member.name)" [url]="member.card.entry.activation?.presentation?.portraitUrl" />
+            </app-member-button>
+          } @else { <app-member-picture aria-hidden="true" [monogram]="initials(member.name)" /> }
+        </span>
         <div>
-          <h2>{{ member.name }}</h2>
+          <h2>@if (member.card) { <app-member-button [id]="member.id" [name]="member.name" [workspaceId]="workspace().id">{{ member.name }}</app-member-button> } @else { {{ member.name }} }</h2>
           <p>{{ member.role }}@if (place(member); as location) { · {{ location }} }</p>
         </div>
         @if (member.card) { <sui-status-indicator [tone]="status(member).tone" [label]="status(member).label" /> }

@@ -42,6 +42,13 @@ public sealed class TeamMemberPresentationLookup
     /// <summary>The note about wording for a place; null when the member has no voice and no answer length there.</summary>
     public string? StyleNote(string instanceId, TeamMemberPlaceOfAnswer place) => TeamMemberStyleNote.For(Find(instanceId), place);
 
+    /// <summary>The voice, the speed and the length a member has in the spoken round; null for what the team file leaves open.</summary>
+    internal (string? Voice, decimal? Rate, int? Parts) Speech(string instanceId)
+    {
+        var presentation = Find(instanceId);
+        return (presentation?.Speech?.Voice, presentation?.Speech?.Rate, presentation?.AnswerLength?.Round);
+    }
+
     private TeamMemberPresentation? Find(string instanceId) => _settings.Find(instanceId, settings => settings.Presentation);
 }
 
