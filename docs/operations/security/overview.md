@@ -285,6 +285,13 @@ that is already allowed to edit that project's checkout.
   appears in no answer, log or file outside the secret store. The
   [speech contract](../../system/contracts/filesystem.md#speech-agt-5606)
   lists the routes.
+- The project setting **Daily update to listen to** (AGT-5594) sends the script
+  of the daily update to Google, which may use it in the free tier. It is off by
+  default, and only the Owner changes it, signed in as a person. One project of
+  the update that is switched off stops the sound of the whole update. A person
+  gets an episode only with the right to read every project in it. The
+  [daily update contract](../../system/contracts/filesystem.md#daily-update-agt-5594)
+  lists the routes.
 - On the networked monolith, `GET /api/auth/status` returns the signed-in
   user's factor capabilities in `user.hasFactor` and `user.hasPasskey`.
   Both are booleans. An enrolled authenticator or at least one registered
@@ -2022,7 +2029,7 @@ script policy.
 
 Only the shell may use the microphone (`FrontendShellPermissionsPolicy`,
 `microphone=(self)`) and connect to `wss://generativelanguage.googleapis.com`, for
-the [voice conversation](../setup/voice-conversation.md) (AGT-5520). API
+the [voice conversation](../setup/voice-conversation.md) (AGT-5520, AGT-5595). API
 responses, the control plane and the public demo keep `microphone=()` and no
 foreign connection. An edge that serves shell and API sets the policy per path.
 
@@ -2061,7 +2068,8 @@ stream that API tokens may read. SignalR stays closed to tokens.
   to one sweep interval.
 - `GET /api/operator/attention/brief` returns the same person's waiting
   decisions, open Dossier questions, team decisions and decision requests of team
-  members as short plain text. It declares `project.read` and applies the same
+  members as short plain text, and the document answers of the last seven days
+  with the step of their cards. It declares `project.read` and applies the same
   project scope; team decisions and requests of members appear only for the Owner. It starts no Git process and publishes nothing.
 - `GET /api/operator/projects/brief` returns the stages and numbers of the
   projects the person can read. It declares `project.read`, applies the same

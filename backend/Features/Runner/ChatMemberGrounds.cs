@@ -31,7 +31,16 @@ public sealed class ChatMemberGrounds(TeamMemberNotesService notes, TeamMemberIt
                 (item.Area is null || TeamMemberGroundsPolicy.AllowsArea(member, item.Area)))
             .Select(TeamMemberDecisionV1.FromItem)
             .Concat(goals.DraftDecisions(member, [project]));
-        return Compose(context, member, [.. availableNotes, .. notes.DecisionLessons(member, [project])], decisions, now);
+        var memory = Compose(context, member, [.. availableNotes, .. notes.DecisionLessons(member, [project])], decisions, now);
+        if (versions.ChatProposals(TeamPresentationProposal.Kind, member.InstanceId ?? member.TeamMemberId).FirstOrDefault() is not { } last)
+            return memory;
+        // Outside the budget of the other decisions: without it the member would repeat a rejected proposal.
+        var line = JsonSerializer.Serialize(TeamPresentationProposal.Ground(last), Json);
+        return memory with
+        {
+            Text = memory.Text + line + "\n",
+            Sources = [.. memory.Sources, new(last.Id, "decision", null, null, "current", line.Length, 0, "included")],
+        };
     }
 
     internal bool CanWriteNotes(TeamMemberActivationV1 member) => notes.IsAvailable(member);

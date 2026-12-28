@@ -589,7 +589,7 @@ export class TaskDetailComponent implements OnDestroy {
     const info = this.detail().info;
     if (this.outputLoadedFor === info.taskKey || !this.cliPoll.canReadOutput()) return;
     this.outputLoadedFor = info.taskKey;
-    this.outputRead = this.jobService.getJobOutput(info.id, info.watchPath).subscribe({
+    this.outputRead = this.jobService.getJobOutputAfter(info.id, info.watchPath, null).subscribe({
       next: (output) => this.cliPoll.hydrateOutput(output, info.execution?.startedAt ?? null),
       error: (err) => {
         this.outputLoadedFor = null;

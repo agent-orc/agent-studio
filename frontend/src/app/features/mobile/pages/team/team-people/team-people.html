@@ -1,3 +1,4 @@
+<app-mobile-talk-button [topic]="teamTopic()" label="Talk to the team" />
 @if (members().length > 0) {
   <div class="m-list">
     @for (row of members(); track row.member.id) {
@@ -10,7 +11,8 @@
           }
           <p class="m-clamp">{{ row.text }}</p>
         </div>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+        @if (row.topic) { <app-mobile-talk-button [topic]="row.topic" [small]="true" /> }
+        @else { <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg> }
       </div>
     }
   </div>

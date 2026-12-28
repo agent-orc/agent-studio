@@ -32,17 +32,22 @@ internal sealed class OperatorNowReader(TaskScannerService scanner, TimelineLog 
 
     private sealed record CardPart(IReadOnlyList<NowRunningCard> Running, int Waiting, int InReview, int Ready);
 
-    public async Task<OperatorNowResponse> ReadAsync(HttpContext context, CancellationToken ct)
+    public Task<OperatorNowResponse> ReadAsync(HttpContext context, CancellationToken ct)
+        => ReadAsync(context, context.Items[AccessSecurityMiddleware.RequestAccessItem] is not RequestAccess access
+                || access.Allows(IamPermissions.WorkspaceOperate, PermissionTarget.WorkspaceWide),
+            project => ProjectAccessAuthorization.AllowsTasks(context, [project], IamPermissions.ProjectRead, projects), ct);
+
+    /// <summary>The same answer for a reader without a request (AGT-5594): the cards of the projects it allows.</summary>
+    /// <param name="installation">Whether the facts of the installation belong to the answer: its version, hosts and subscriptions.</param>
+    internal async Task<OperatorNowResponse> ReadAsync(AccessViewer viewer, bool installation, Func<string, bool> allowsProject, CancellationToken ct)
     {
         var now = clock.GetUtcNow().UtcDateTime;
-        var installation = context.Items[AccessSecurityMiddleware.RequestAccessItem] is not RequestAccess access
-            || access.Allows(IamPermissions.WorkspaceOperate, PermissionTarget.WorkspaceWide);
         var unavailable = new List<string>();
         var allowed = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         bool Allows(string project)
         {
             if (!allowed.TryGetValue(project, out var allows))
-                allowed[project] = allows = ProjectAccessAuthorization.AllowsTasks(context, [project], IamPermissions.ProjectRead, projects);
+                allowed[project] = allows = allowsProject(project);
             return allows;
         }
 
@@ -51,7 +56,7 @@ internal sealed class OperatorNowReader(TaskScannerService scanner, TimelineLog 
         var cards = Part("running", () => board is null ? null : Cards(board, Allows, now), unavailable);
         if (cards is null) unavailable.Add("counts");
         var days = Part("days", () => board is null ? null : Days(board, Allows, now, zone), unavailable);
-        var health = await HealthAsync(context, installation, cards?.Ready ?? 0, now, unavailable, ct);
+        var health = await HealthAsync(viewer, installation, cards?.Ready ?? 0, now, unavailable, ct);
         var version = Part("version", () => OperatorNowProjection.Version(
             instance.SourceProject is { } source && (installation || Allows(source)) ? instance.View(source) : null,
             identity.Version, identity.Commit), unavailable);
@@ -122,14 +127,14 @@ internal sealed class OperatorNowReader(TaskScannerService scanner, TimelineLog 
         return completedAt;
     }
 
-    private async Task<NowHealth?> HealthAsync(HttpContext context, bool installation, int ready, DateTime now,
+    private async Task<NowHealth?> HealthAsync(AccessViewer viewer, bool installation, int ready, DateTime now,
         List<string> unavailable, CancellationToken ct)
     {
         var missing = new List<string>();
         IReadOnlyList<OperatorAttentionItem>? items = null;
         try
         {
-            items = (await attention.Read(context, ct)).Items;
+            items = (await attention.Read(viewer, ct)).Items;
         }
         // A source's own timeout is a missing part; only a caller that left ends the read.
         catch (Exception exception) when (!ct.IsCancellationRequested)

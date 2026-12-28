@@ -198,6 +198,13 @@ public sealed record WorkbenchDecisionResponse
     /// <summary>Who wrote which part of the comment and when. Written by the server only.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<WorkbenchDecisionComment>? CommentEntries { get; init; }
+    /// <summary>
+    /// When the chosen options or the own answer were confirmed, an ISO UTC timestamp; a later comment on
+    /// an option does not move it.
+    /// Absent without an answer. Written by the server only.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? AnsweredAt { get; init; }
 }
 
 /// <summary>One part of a comment on an answer; <see cref="At"/> is an ISO UTC timestamp.</summary>

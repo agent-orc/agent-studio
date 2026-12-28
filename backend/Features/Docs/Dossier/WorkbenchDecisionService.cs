@@ -188,7 +188,7 @@ public sealed class WorkbenchDecisionService
         }).Select(response => response.DecisionId).ToArray();
 
     private static bool SameAnswer(WorkbenchDecisionResponse saved, WorkbenchDecisionResponse sent) =>
-        saved.SelectedOptionIds.ToHashSet(StringComparer.Ordinal).SetEquals(sent.SelectedOptionIds)
+        SameOptions(saved, sent)
         && (saved.Comment ?? "").Trim() == (sent.Comment ?? "").Trim()
         // A client without own answers sends the saved text back as a plain comment.
         && (saved.OwnAnswer || !sent.OwnAnswer);
@@ -199,6 +199,27 @@ public sealed class WorkbenchDecisionService
         sent.Select(response => !response.OwnAnswer && saved.Any(old => old.OwnAnswer
             && old.DecisionId == response.DecisionId && SameAnswer(old, response))
             ? response with { OwnAnswer = true } : response).ToList();
+
+    /// <summary>
+    /// When an answer was given. The request carries every answer of the document, so an
+    /// unchanged one keeps its time, also one that only the register has confirmed. The caller's value is never read.
+    /// </summary>
+    private static string? AnsweredAt(WorkbenchListItem item, WorkbenchDecisionResponse response, string at)
+    {
+        if (!response.IsAnswered) return null;
+        if (item.RecordedResponses.FirstOrDefault(saved => saved.DecisionId == response.DecisionId) is { IsAnswered: true } saved)
+            return SameChoice(saved, response) ? saved.AnsweredAt : at;
+        return DocumentDecisionEntries.Find(item.DecisionEntries, response.DecisionId)
+            is { Status: "decided", SelectedOption: { } selected } entry && response.SelectedOptionIds.SequenceEqual([selected])
+            ? entry.ConfirmedAt : at;
+    }
+
+    /// <summary>The text of an own answer is the answer itself; the text beside an option is only a comment.</summary>
+    private static bool SameChoice(WorkbenchDecisionResponse saved, WorkbenchDecisionResponse sent) =>
+        saved.OwnAnswer || sent.OwnAnswer ? saved.OwnAnswer == sent.OwnAnswer && SameAnswer(saved, sent) : SameOptions(saved, sent);
+
+    private static bool SameOptions(WorkbenchDecisionResponse left, WorkbenchDecisionResponse right) =>
+        left.SelectedOptionIds.ToHashSet(StringComparer.Ordinal).SetEquals(right.SelectedOptionIds);
 
     private static string[] Words(string? text) =>
         (text ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
@@ -723,6 +744,7 @@ public sealed class WorkbenchDecisionService
         if (commentError != null)
             return new(Failure(id, operationId, "validation", commentError));
 
+        written = written.ConvertAll(response => response with { AnsweredAt = AnsweredAt(snapshot.Item, response, UtcText(at)) });
         return new(null, snapshot, draft, written, at);
     }
 

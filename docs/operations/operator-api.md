@@ -263,7 +263,7 @@ item to the Owner. See
 
 The page speed measurement publishes `page-speed.over-limit` (AGT-5639), one per
 main page and deploy that moved a value of the page over its limit. The event is
-installation-wide, suggests no operation, and names the page, the deploy, both
+installation-wide, suggests `owner.decide`, and names the page, the deploy, both
 values and the limit in `reason`. The `evidence` link opens Insights. The event
 stays the same while the value stays over its limit and clears when a later
 deploy measures it within. See
@@ -660,6 +660,13 @@ members. Notices are not part of it.
       "dueAt": "2026-12-28T00:00:00Z", "dueReason": "The question asks for an answer by then."
     }
   ],
+  "answers": [
+    {
+      "id": "PROJ-1|cluster-plan|D-1", "project": "PROJ-1", "projectName": "Agent Studio",
+      "title": "When do the wikis move?", "answer": "On a weekday evening",
+      "answeredAt": "2026-12-27T06:00:00Z", "step": "in-work"
+    }
+  ],
   "unread": 0
 }
 ```
@@ -673,11 +680,13 @@ members. Notices are not part of it.
 | `heldCards`, `choices`, `recommended` | Other cards that wait for the answer and are not finished, the number of choices and the label of the recommended one. Absent when there is none. The recommendation for finished work is in the detail only. |
 | `dueAt`, `dueReason` | The date the server knows for the answer, as UTC time, and one short sentence that says what the date means. The sources are the due date of a decision card, document question or request of a team member, the planned milestone that an open waiting card works for, the end of the team permission (also for a team that stands still) and the expiry of an operator approval; the earliest one counts. A day without a time is midnight. Both are absent when the server knows no date; the age of a question is never one. |
 | `ownerReason` | Only for a finished card that the reader, as the Owner, must accept: the reason `sentence`, `selectable` (false while the card has an open question) and `checkHref`, the page of a later green full check. |
+| `answers` | The document questions answered in the last seven days, newest first, with the [step](decision-cards.md#how-far-the-cards-of-an-answer-are) of their cards. They wait for nobody and are in no count. The live state comes from the background refresh of the delivery facts; until it has run, a live answer reads as `checked`. A project whose cards or documents cannot be read shows no answers; `unread` does not count it for this. |
 | `unread` | Projects and documents that could not be read for this answer, for example before the wiki is loaded. Their questions are missing. |
 
 The answer stays below 60 KB. With many items it shortens the titles and texts
 together, and leaves `options` out when the titles get shorter than 80
-characters; it never drops an item.
+characters; it never drops an item. Old `answers` are left out when they do not
+fit beside the items.
 
 Read a decision request in full, with `optionNotes` for what each option leads
 to, from `GET /api/workspaces/{member.workspaceId}/team-members/items/{subjectKey}`.
@@ -910,14 +919,15 @@ lists only goals of projects the person can read. It starts no Git process.
 | `goals[].state` | The [computed state](goals.md) of a goal, or the stored state of a limit. |
 | `members[].state` | `working` or a code of `team.reason`. `nextRunAt` is present only for a member that works; a time in the past means that the run waits for a free place. |
 | `members[].session` | The session the member works in now: `at` (its start), `kind` as in `next[].kind` below, and `target`, the title of the goal or the name of the member's project. Absent while none runs. |
+| `members[].chat` | `handle` and `projectName` of the chat the member answers in, as in the detail of a member. Absent while it cannot answer. |
 | `lastRun`, `activity` | Results only: completed reports, entries of goal sessions, checked cards and proposed milestones. A planned run that did not happen is not a result. `activity` holds the last 20. |
 
 The answer stays below 40 KB with 30 members and 20 goals: with many entries it
 shortens the texts together and never drops one.
 
 With `?view=work` the same address adds what the tab Work of the Team page
-shows, and leaves out `waitsForKeys`, `responsible` and `session`, which `lead`
-and `next` cover. Every other value of `view` gives the answer above.
+shows, and leaves out `waitsForKeys`, `responsible`, `session` and `chat`; `lead`
+and `next` cover the first ones. Every other value of `view` gives the answer above.
 
 | Field with `view=work` | Meaning |
 | --- | --- |

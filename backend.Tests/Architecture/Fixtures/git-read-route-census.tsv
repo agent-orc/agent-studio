@@ -98,6 +98,7 @@
 /api/decision-records/citations	free	-	-	-
 /api/decision-records/team-changes	free	-	-	-
 /api/decision-records/{id}	free	-	-	-
+/api/decision-records/{id}/chat-proposal	free	-	-	-
 /api/decision-records/{id}/comparison	free	-	-	-
 /api/decision-records/{id}/context	free	-	-	-
 /api/decision-records/{id}/cost	free	-	-	-
@@ -194,6 +195,10 @@
 /api/operator/cards/{key}/brief	reachable	measured-zero	-	-
 /api/operator/claim-decisions	free	-	-	-
 /api/operator/coding-capacity	free	-	-	-
+/api/operator/daily-update/episodes/	free	-	-	-
+/api/operator/daily-update/episodes/{id}	free	-	-	-
+/api/operator/daily-update/episodes/{id}/chapters/{chapter:int}/sound	free	-	-	-
+/api/operator/daily-update/settings	free	-	-	-
 /api/operator/decisions	free	-	-	-
 /api/operator/decisions/stream	free	-	-	-
 /api/operator/hosts	free	-	-	-
@@ -350,6 +355,7 @@
 /api/projects/{projectName}/dispatch/overlap-window	free	-	-	-
 /api/projects/{projectName}/dossier-item-references	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
 /api/projects/{projectName}/dossiers/{id}	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
+/api/projects/{projectName}/daily-update/setting	free	-	-	-
 /api/projects/{projectName}/focus-graph	reachable	measured-zero	-	-
 /api/projects/{project}/dispatch/conflicts	free	-	-	-
 /api/projects/{project}/dispatch/forecasts	free	-	-	-

@@ -126,7 +126,7 @@ describe('AttentionControlComponent', () => {
   it('opens Insights for a page that became too slow', async () => {
     const item: OperatorAttentionItem = { id: 'page-speed.over-limit|board|Deploy 100', type: 'page-speed.over-limit', project: null,
       cardKey: null, cards: [], title: 'Board became too slow', reason: 'Board became too slow with Deploy 100: readable after 2.6 s, before 1.8 s, limit 2 s.',
-      observedAt: '2026-12-28T09:06:00Z', suggestedOperations: [], evidence: [{ label: 'Speed of the pages', href: '/#/insights' }] };
+      observedAt: '2026-12-28T09:06:00Z', suggestedOperations: ['owner.decide'], evidence: [{ label: 'Speed of the pages', href: '/#/insights' }] };
     const { fixture, http, openTab } = await setup('ok', 0, [item]);
     fixture.componentInstance.toggle();
     http.expectOne('/api/operator/attention').flush({ items: [item], count: 1 });

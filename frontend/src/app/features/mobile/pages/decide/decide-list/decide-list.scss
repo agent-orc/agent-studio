@@ -5,23 +5,6 @@
   flex-direction: column;
 }
 
-// Its own 48 px target above the hit area of the title, which opens the question.
-.m-open .decide-item__card {
-  position: relative;
-  z-index: 1;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-height: var(--studio-mobile-tap);
-  margin-bottom: calc(var(--studio-spacing-3) * -1);
-  border-top: 1px solid var(--studio-border);
-  font-size: var(--studio-mobile-small);
-  color: var(--studio-fg-muted);
-  text-decoration: none;
-
-  svg { width: 18px; height: 18px; }
-}
-
 .decide-group {
   display: grid;
   gap: var(--studio-spacing-3);

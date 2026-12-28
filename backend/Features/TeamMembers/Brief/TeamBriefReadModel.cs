@@ -43,7 +43,7 @@ internal sealed partial class TeamBriefReadModel(TeamMemberActivationStore activ
             view.Projects.SelectMany(project => Goals(view, project)).OrderBy(goal => goal.Kind == TeamBriefGoalKinds.Limit)
                 .ThenBy(goal => Order(goal.State)).ThenBy(goal => goal.Since ?? DateTime.MaxValue)
                 .ThenBy(goal => goal.Key, StringComparer.Ordinal).ToArray(),
-            view.Members.Select(member => Member(view, member, last.GetValueOrDefault(member.InstanceId!)))
+            view.Members.Select(member => Member(view, member, last.GetValueOrDefault(member.InstanceId!)) with { Chat = Chat(view, member) })
                 .OrderBy(member => member.Name, StringComparer.OrdinalIgnoreCase).ToArray(),
             results.Take(ActivityLimit).Select(result => result.Resolve()).ToArray());
     }
@@ -88,15 +88,20 @@ internal sealed partial class TeamBriefReadModel(TeamMemberActivationStore activ
         var results = Results(view, [member]).Take(MemberResults).Select(result => result.Resolve()).ToArray();
         var budget = scheduling.Budget(view.WorkspaceId, view.Now, quota.Snapshot(view.WorkspaceId).Limits?.ModelTokensPerWeek,
             view.Members).TeamMembers.GetValueOrDefault(member.InstanceId!);
-        // The chat answers in the context of one project: the member's own, or the first it covers.
-        var project = member.State != TeamMemberStates.Active ? null
-            : member.Place is { Kind: TeamMemberPlaces.Project } place ? view.Projects.FirstOrDefault(row => row.Id == place.Id)
-            : view.Projects.FirstOrDefault(row => TeamMemberGroundsPolicy.AllowsProject(member, row.Id, row.DisplayName));
         return new(Member(view, member, results.FirstOrDefault()), view.Text.Sentence(member.Descriptor.Charter), results,
             new(budget?.UsedTokens ?? 0, budget?.AllowanceTokens ?? member.Allowance.TokensPerWeek))
         {
-            Chat = project is not null && member.Handle is { } handle ? new(handle, project.DisplayName) : null,
+            Chat = Chat(view, member),
         };
+    }
+
+    /// <summary>The chat answers in the context of one project: the member's own, or the first it covers.</summary>
+    private static TeamBriefChat? Chat(TeamView view, TeamMemberActivationV1 member)
+    {
+        var project = member.State != TeamMemberStates.Active ? null
+            : member.Place is { Kind: TeamMemberPlaces.Project } place ? view.Projects.FirstOrDefault(row => row.Id == place.Id)
+            : view.Projects.FirstOrDefault(row => TeamMemberGroundsPolicy.AllowsProject(member, row.Id, row.DisplayName));
+        return project is not null && member.Handle is { } handle ? new(handle, project.DisplayName) : null;
     }
 
     private TeamView View(HttpContext context, string workspaceId)

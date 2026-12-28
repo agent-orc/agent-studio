@@ -22,11 +22,7 @@
               <p class="m-meta"><svg viewBox="0 0 24 24" aria-hidden="true"><path [attr.d]="icon(item)" /></svg>{{ text(item) }}</p>
               <h2><a appMobileLink="decide" [subPath]="[item.occurrenceId]" (opening)="list.startWalk(item)">{{ item.title }}</a></h2>
               <p data-testid="decide-due">{{ due(item) }}</p>
-              @if (cardKeyOf(item); as key) {
-                <a class="decide-item__card" appMobileLink="card" [subPath]="[key]" [attr.aria-label]="'Open the card: ' + item.title" data-testid="decide-item-card">
-                  Open the card<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
-                </a>
-              }
+              @if (cardKeyOf(item); as key) { <app-mobile-decide-card-link [cardKey]="key" [title]="item.title" /> }
             </article>
           }
           @if (group.more > 0) {
@@ -52,6 +48,24 @@
       </div>
     }
     @if (groups().length === 0 && results() === 0) { <app-mobile-state kind="empty" message="You are done. New questions appear here." /> }
+    @if (list.recentAnswers().length) {
+      <section class="decide-group" aria-labelledby="decide-answered-title">
+        <h2 class="m-section" id="decide-answered-title">Answered in the last 7 days</h2>
+        <ul class="m-list">
+          @for (answer of list.recentAnswers(); track answer.id) {
+            <li class="m-row" data-testid="decide-answered">
+              <div>
+                <h3>{{ answer.title }}</h3>
+                <p>{{ answer.answer }}</p>
+              </div>
+              <span class="m-meta">
+                <app-status-indicator [tone]="step(answer).tone" [label]="step(answer).label" [compact]="true" testId="decide-answered-step" />
+              </span>
+            </li>
+          }
+        </ul>
+      </section>
+    }
     @if (list.unread() > 0) {
       <p class="m-meta" data-testid="decide-unread">Some documents could not be read yet, so questions may be missing here.</p>
     }
