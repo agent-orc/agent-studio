@@ -1,0 +1,58 @@
+@if (entryId() !== null) {
+  @if (entry(); as entry) {
+    <app-mobile-page [title]="entry.fullTitle" [back]="true" context="Journal" (backRequest)="back()">
+      <app-journal-entry [entry]="entry" [now]="store.clock()" [phone]="true" />
+      @if (decision(); as href) { <a mobileActions class="btn btn--primary" data-testid="journal-decide" [href]="href">Go to the decision</a> }
+    </app-mobile-page>
+  } @else {
+    <app-mobile-page title="Journal" [back]="true" (backRequest)="back()">
+      @switch (missing()) {
+        @case (null) { <app-mobile-state kind="loading" /> }
+        @case ('missing') { <app-mobile-state kind="empty" message="This entry is no longer in the journal. An answered decision leaves it." /> }
+        @case ('denied') { <app-mobile-state kind="empty" message="You may not read this entry." /> }
+        @case ('offline') { <app-mobile-state kind="offline" (retry)="load()" /> }
+        @default { <app-mobile-state kind="error" (retry)="load()" /> }
+      }
+    </app-mobile-page>
+  }
+} @else {
+  <app-mobile-page title="Journal" [back]="true" lead="What changed, what the team learned and what waits for you." (backRequest)="back()">
+    @if (store.steps(); as steps) { <app-journal-steps [steps]="steps" /> }
+    <div class="m-segments">
+      <app-segmented-control ariaLabel="Kind of entry" [options]="filters" [value]="store.filter()" (valueChange)="filter($event)" />
+    </div>
+    @if (store.unread().length) {
+      <p class="m-meta" role="status" data-testid="journal-unread">Not everything could be read, so entries may be missing: {{ store.unread().join(', ') }}.</p>
+    }
+    @if (store.entries(); as entries) {
+      @for (section of store.sections(); track section.id) {
+        @if (section.title; as title) { <h2 class="m-section" [attr.data-testid]="'journal-line-' + section.id">{{ title }}</h2> }
+        <div class="m-list">
+          @for (entry of section.entries; track entry.id) {
+            <div class="m-row m-open journal-row" data-testid="journal-row" [attr.data-entry]="entry.id" [attr.data-kind]="entry.kind">
+              <app-journal-thumb class="journal-row__picture" [entry]="entry" />
+              <div>
+                <h3><a appMobileLink="journal" [subPath]="[entry.id]">{{ entry.title }}</a></h3>
+                @if (entry.sentence; as sentence) { <p class="m-clamp">{{ sentence }}</p> }
+                <p>{{ meta(entry) }}</p>
+              </div>
+            </div>
+          }
+        </div>
+      } @empty { <app-mobile-state kind="empty" [message]="empty()" /> }
+      @if (store.moreFailed()) { <p class="m-meta" role="alert">Older entries could not be loaded.</p> }
+      @if (store.hasMore()) {
+        <button type="button" class="btn" data-testid="journal-more" [disabled]="store.loadingMore()" (click)="store.more()">
+          {{ store.loadingMore() ? 'Loading…' : 'Show older entries' }}
+        </button>
+      }
+    } @else {
+      @switch (store.failure()) {
+        @case (null) { <app-mobile-state kind="loading" /> }
+        @case ('denied') { <app-mobile-state kind="empty" message="You may not read the journal." /> }
+        @case ('offline') { <app-mobile-state kind="offline" (retry)="load()" /> }
+        @default { <app-mobile-state kind="error" (retry)="load()" /> }
+      }
+    }
+  </app-mobile-page>
+}

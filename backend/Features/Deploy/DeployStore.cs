@@ -223,7 +223,7 @@ public sealed class DeployStore
     }
 
     private sealed record StoredDeploySettings(string DeployClass, bool HoldAutomatic, IReadOnlyList<DeployAuditEntry> Changes,
-        string? QuickChanges = null);
+        string? QuickChanges = null, string? BetaReleaseBy = null);
 
     private StoredDeploySettings LoadSettings(string project)
     {
@@ -237,42 +237,52 @@ public sealed class DeployStore
     internal DeploySettingsResponse ReadSettings(string project)
     {
         var settings = LoadSettings(project);
-        return new(DeployClasses.Effective(settings.DeployClass), settings.HoldAutomatic,
-            QuickChangeModes.Effective(settings.QuickChanges));
+        var deployClass = DeployClasses.Effective(settings.DeployClass);
+        return new(deployClass, settings.HoldAutomatic, QuickChangeModes.Effective(settings.QuickChanges),
+            BetaReleaseModes.Effective(settings.BetaReleaseBy, deployClass));
     }
 
     /// <summary>
-    /// Sets the quick changes value while Studio creates a project, without an
-    /// audit entry because nobody changed a setting. Returns the value before,
-    /// so a failed creation can put it back.
+    /// Sets the choices of a project while Studio creates it, without an audit
+    /// entry because nobody changed a setting. Returns the choices before, so a
+    /// failed creation can put them back.
     /// </summary>
-    internal string InitializeQuickChanges(string project, string quickChanges)
+    internal DeployProjectChoices InitializeChoices(string project, DeployProjectChoices choices)
     {
         lock (_auditGate)
         {
             var old = LoadSettings(project);
-            WriteSettings(project, old with { QuickChanges = quickChanges });
-            return QuickChangeModes.Effective(old.QuickChanges);
+            WriteSettings(project, old with { QuickChanges = choices.QuickChanges, BetaReleaseBy = choices.BetaReleaseBy });
+            return new(QuickChangeModes.Effective(old.QuickChanges),
+                BetaReleaseModes.Effective(old.BetaReleaseBy, DeployClasses.Effective(old.DeployClass)));
         }
     }
 
-    internal DeploySettingsResponse SaveSettings(string project, string deployClass, bool? hold,
-        string? quickChanges, string actor, DateTime now)
+    /// <summary>
+    /// Saves the settings with their audit entry. A class K3 project stores the
+    /// Owner as <c>betaReleaseBy</c>, so a later change of the class does not
+    /// bring an earlier choice back.
+    /// </summary>
+    internal DeploySettingsResponse SaveSettings(string project, DeploySettingsRequest request, string actor, DateTime now)
     {
         lock (_auditGate)
         {
             var old = LoadSettings(project);
-            var held = hold ?? old.HoldAutomatic;
+            var held = request.HoldAutomatic ?? old.HoldAutomatic;
             var oldClass = DeployClasses.Effective(old.DeployClass);
+            var deployClass = request.DeployClass ?? oldClass;
             var oldQuick = QuickChangeModes.Effective(old.QuickChanges);
-            var quick = quickChanges ?? oldQuick;
-            var saved = new DeploySettingsResponse(deployClass, held, quick);
-            if (oldClass == deployClass && old.HoldAutomatic == held && oldQuick == quick) return saved;
+            var quick = request.QuickChanges ?? oldQuick;
+            var oldReleaseBy = BetaReleaseModes.Effective(old.BetaReleaseBy, oldClass);
+            var releaseBy = BetaReleaseModes.Effective(request.BetaReleaseBy ?? oldReleaseBy, deployClass);
+            var saved = new DeploySettingsResponse(deployClass, held, quick, releaseBy);
+            if (oldClass == deployClass && old.HoldAutomatic == held && oldQuick == quick && oldReleaseBy == releaseBy)
+                return saved;
 
             var entry = new DeployAuditEntry(now, actor, "deploy-settings-changed", null, null, null,
                 $"Deploy class {oldClass} to {deployClass}. Automatic hold {old.HoldAutomatic} to {held}. "
-                + $"Quick changes {oldQuick} to {quick}.");
-            WriteSettings(project, new(deployClass, held, [.. old.Changes, entry], quick));
+                + $"Quick changes {oldQuick} to {quick}. Beta release by {oldReleaseBy} to {releaseBy}.");
+            WriteSettings(project, new(deployClass, held, [.. old.Changes, entry], quick, releaseBy));
             return saved;
         }
     }

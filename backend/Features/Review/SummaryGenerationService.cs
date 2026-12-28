@@ -729,7 +729,7 @@ public sealed class SummaryGenerationService
         AdHocClaudeInvoker.Record(_usage, AdHocUsageSources.SummaryGeneration, result.Model, result.Usage,
             result.DurationMs, ok: result.Ok, cliType: result.EffectiveCliType ?? selection.Cli,
             project: info.ProjectName, jobId: info.Id, thinkingLevel: selection.ThinkingLevel);
-        if (result.Ok) return new(ShortVersionOutcome.Generated, result.Summary?.Trim() ?? "");
+        if (result.Ok) return CardShortVersion.ReadReply(result.Summary);
         return new(result.Deferral is null ? ShortVersionOutcome.Failed : ShortVersionOutcome.Deferred, Error: result.Error);
     }
 

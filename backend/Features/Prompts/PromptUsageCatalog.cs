@@ -34,7 +34,11 @@ internal static class PromptUsageCatalog
     {
         ["prod-promotion-verdict.md"] = new[]
         {
-            new PromptUsageRef("ProdPromotionVerdictRunner", "ReadAsync", "Requests a read-only verdict on an exact production promotion candidate."),
+            new PromptUsageRef("ReleaseVerdictRunner", "ReadAsync", "Requests a read-only verdict on an exact production promotion candidate."),
+        },
+        ["beta-release-verdict.md"] = new[]
+        {
+            new PromptUsageRef("ReleaseVerdictRunner", "ReadAsync", "Asks the release manager whether the ready Beta version of a project goes to Master."),
         },
         ["runner-fresh-start.md"] = new[]
         {
@@ -68,6 +72,10 @@ internal static class PromptUsageCatalog
         ["card-short-version.md"] = new[]
         {
             new PromptUsageRef("SummaryGenerationService", "GenerateShortVersionAsync", "Writes the plain-language introduction to an open card."),
+        },
+        ["morning-round-voice.md"] = new[]
+        {
+            new PromptUsageRef("VoiceSessionService", "StartAsync", "Instructs the voice conversation of the Owner with one team member."),
         },
         ["summary-protocol.md"] = new[]
         {

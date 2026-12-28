@@ -1,5 +1,5 @@
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
-import type { ImprovementCard, ImprovementLesson } from '../../models/improvements.model';
+import type { ImprovementLesson } from '../../models/improvements.model';
 import { figure } from '../improvements-page/improvements-format';
 
 /** A card summary often tells the fault first and then starts the change with one of these words. */
@@ -26,7 +26,7 @@ export interface ResultBar {
 }
 
 /** The two measured weeks as bars on one scale, or none before the check closed or without any value. */
-export function resultBars({ beforeMinutesPerCard: before, afterMinutesPerCard: after }: ImprovementCard): readonly ResultBar[] {
+export function resultBars(before: number | null, after: number | null): readonly ResultBar[] {
   if (before === null && after === null) return [];
   const largest = Math.max(before ?? 0, after ?? 0) || 1;
   const bar = (label: ResultBar['label'], value: number | null): ResultBar =>

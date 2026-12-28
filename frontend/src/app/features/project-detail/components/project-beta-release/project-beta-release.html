@@ -1,0 +1,61 @@
+@if (panel(); as panel) {
+  @if (panel.status === 'error') {
+    <p class="beta-release__notice" role="status" data-testid="beta-release-notice">Beta to Master: {{ panel.message }}</p>
+  }
+}
+@if (view(); as view) {
+  <section class="beta-release" aria-labelledby="beta-release-title" data-testid="beta-release">
+    <header class="beta-release__head">
+      <h2 id="beta-release-title">Beta to Master</h2>
+      @if (status(); as status) {
+        <app-status-indicator [tone]="status.tone" [label]="status.label" testId="beta-release-state" />
+      }
+    </header>
+    @if (view.held) {
+      <p class="beta-release__held" role="status" data-testid="beta-release-held">Releases are on hold</p>
+    }
+    <dl class="beta-release__facts">
+      <dt>Live in Beta</dt>
+      <dd>
+        @if (view.version) { <strong>Release {{ view.version }}</strong> } @else { No version }
+        @if (view.commit; as commit) { <code>{{ commit.slice(0, 7) }}</code> }
+      </dd>
+      <dt>Released by</dt>
+      <dd>
+        {{ view.releaseBy === 'release-manager' ? 'Release manager' : 'Owner' }}
+        @if (view.note && view.releaseBy === 'release-manager') {
+          <span class="beta-release__note" data-testid="beta-release-note">{{ view.note }}</span>
+        }
+      </dd>
+      @if (view.decision; as decision) {
+        <dt>Answer</dt>
+        <dd data-testid="beta-release-answer">
+          <a [href]="decisionHref(decision.id)">{{ answer(decision) }}</a>
+          @if (decision.decidedBy) { <span class="beta-release__by">{{ decision.decidedBy }}</span> }
+          @if (decision.reason && decision.status !== 'owner') { <span class="beta-release__note">{{ decision.reason }}</span> }
+        </dd>
+      }
+    </dl>
+    @if (view.missing.length) {
+      <div class="beta-release__missing" data-testid="beta-release-missing">
+        <h3>Still missing for Master</h3>
+        <ul>
+          @for (condition of view.missing; track condition.code + condition.text) { <li>{{ condition.text }}</li> }
+        </ul>
+      </div>
+    }
+    @if (error()) { <p class="beta-release__error" role="alert" data-testid="beta-release-error">{{ error() }}</p> }
+    @if (view.canRelease || view.canHold) {
+      <div class="beta-release__actions">
+        @if (view.canRelease && view.releaseId; as releaseId) {
+          <button type="button" class="studio-button studio-button--primary" data-testid="beta-release-button"
+                  [disabled]="busy() !== null" (click)="release(releaseId)">{{ busy() === 'release' ? 'Releasing…' : 'Release to Master' }}</button>
+        }
+        @if (view.canHold) {
+          <button type="button" class="studio-button" data-testid="beta-release-hold" [disabled]="busy() !== null"
+                  (click)="hold(!view.held)">{{ busy() === 'hold' ? 'Saving…' : view.held ? 'Remove hold' : 'Hold releases' }}</button>
+        }
+      </div>
+    }
+  </section>
+}

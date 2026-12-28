@@ -113,8 +113,15 @@ public sealed partial class TeamMemberEndpointsTeamChangeTests : TeamMemberEndpo
         Assert.Equal(next.Candidates[1].WeeklyUsd, approval.Approval!.EstimatedWeeklyUsd);
         await ReadOk(currentOwner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
         var approvePath = $"/api/decision-records/{pending.DecisionId}/approve-team-hire";
+        using (var tooLong = await currentOwner.PostAsJsonAsync(approvePath, new { reason = new string('x', 4001) }))
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, tooLong.StatusCode);
+            Assert.Equal("reason-too-long", (await Body(tooLong)).GetProperty("error").GetString());
+        }
+        Assert.DoesNotContain(activations.Instances(scope.WorkspaceId), member => member.Hiring?.ShortlistId == next.Id);
+        await ReadOk(currentOwner.PostAsJsonAsync(approvePath, new { reason = "Start with the open documents." }));
         await ReadOk(currentOwner.PostAsync(approvePath, null));
-        await ReadOk(currentOwner.PostAsync(approvePath, null));
+        Assert.Contains(records.Read(pending.DecisionId)!.Timeline, entry => entry.Reasons?.EndsWith("Start with the open documents.", StringComparison.Ordinal) == true);
         Assert.Single(activations.Instances(scope.WorkspaceId), member => member.Hiring?.ShortlistId == next.Id);
         Assert.DoesNotContain(await Entries(), row => row.Id == pending.DecisionId);
 

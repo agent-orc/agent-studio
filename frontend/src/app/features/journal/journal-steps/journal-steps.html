@@ -1,0 +1,11 @@
+<section class="steps" aria-labelledby="journal-steps-title" data-testid="journal-steps">
+  <h2 class="steps__title" id="journal-steps-title">{{ total() === 1 ? '1 improvement' : total() + ' improvements' }}</h2>
+  <ol class="steps__list">
+    @for (step of steps(); track step.id) {
+      <li class="steps__step" [class.steps__step--taken]="step.count" [attr.data-step]="step.id">
+        <span class="steps__count">{{ step.count }}</span>
+        <span class="steps__name">{{ names[step.id] }}</span>
+      </li>
+    }
+  </ol>
+</section>

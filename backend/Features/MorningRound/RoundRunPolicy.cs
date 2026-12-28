@@ -3,11 +3,19 @@ using AgentStudio.TeamMembers;
 
 namespace AgentStudio.MorningRound;
 
+/// <summary>What the rules of the objections read: the setting, the members with a text of the day, and the tokens of the day.</summary>
+internal sealed record RoundObjectionFacts(bool Enabled, IReadOnlyList<string> Authors, long TokensUsed);
+
 /// <summary>The pure rules of a run: when it starts, who is due, and what a session made of its member.</summary>
 internal static class RoundRunPolicy
 {
     /// <summary>The chief of staff starts this long after the others at the latest.</summary>
     internal static readonly TimeSpan ChiefDelay = TimeSpan.FromMinutes(20);
+    /// <summary>
+    /// No session for an objection starts later than this after the start of the run. The round is then ready after
+    /// 40 minutes: a session takes at most five, and the run looks every 30 seconds.
+    /// </summary>
+    internal static readonly TimeSpan ObjectionsStartWithin = TimeSpan.FromMinutes(34);
     private static readonly string[] Starts = ["06:00", "07:00", "08:00"];
 
     /// <summary>The settings to store, or null when a field is missing or unknown.</summary>
@@ -64,7 +72,61 @@ internal static class RoundRunPolicy
     }
 
     internal static StoredRoundRun Replace(StoredRoundRun run, StoredRoundMember changed)
-        => run with { Members = run.Members.Select(member => member.InstanceId == changed.InstanceId ? changed : member).ToArray() };
+    {
+        IReadOnlyList<StoredRoundMember> In(IReadOnlyList<StoredRoundMember> sessions)
+            => sessions.Select(session => session.InstanceId == changed.InstanceId && session.Step == changed.Step ? changed : session).ToArray();
+        return changed.Step is null ? run with { Members = In(run.Members) } : run with { ObjectionSessions = In(run.ObjectionSessions!) };
+    }
+
+    /// <summary>Why the sessions of a run that have not started may not start any more; null while they may.</summary>
+    internal static string? StopReason(StoredRoundRun run, bool enabled, DateTime now)
+        => !enabled ? RoundOccurrence.SwitchedOff
+            : run.ObjectionSessions is not null && ObjectionsOver(run, now) ? RoundOccurrence.TimeOver : null;
+
+    /// <summary>
+    /// The next step after the texts. Every member with a text of this run is asked once for an objection. When all
+    /// have none, the quality lead looks once more for the weakest proof. A run without the chief of staff or
+    /// with nobody to object to asks nobody.
+    /// </summary>
+    internal static StoredRoundRun WithObjections(StoredRoundRun run, RoundObjectionFacts facts, DateTime now)
+    {
+        if (!run.IsOpen || run.Objections is not null || run.Sessions.Any(session => session.IsOpen)) return run;
+        if (run.ObjectionSessions is not { } sessions)
+        {
+            var asked = facts.Authors.Count < 2 || run.Members.All(member => member.RoleId != RoundTeam.ChiefOfStaff) ? []
+                : run.Members.Where(member => member.State == RoundRunMemberStates.Written && facts.Authors.Contains(member.InstanceId)).ToArray();
+            if (asked.Length == 0) return run;
+            return Held(asked.Length) is { } reason
+                ? run with { ObjectionSessions = [], Objections = new(RoundObjectionStates.Skipped, reason) }
+                : run with { ObjectionSessions = asked.Select(member => Ask(member, RoundSteps.Objection)).ToArray() };
+        }
+
+        if (sessions.Any(session => session.State == RoundRunMemberStates.Objected)) return run with { Objections = new(RoundObjectionStates.Raised) };
+        var proof = sessions.FirstOrDefault(session => session.Step == RoundSteps.Proof);
+        if (proof is null && sessions.Any(session => session.State == RoundRunMemberStates.None)
+            && sessions.FirstOrDefault(session => session.RoleId == RoundTeam.QualityLead) is { } quality && Held(1) is null)
+            return run with { ObjectionSessions = [.. sessions, Ask(quality, RoundSteps.Proof)] };
+        var nobody = proof?.State == RoundRunMemberStates.None
+            || sessions.Where(session => session.Step == RoundSteps.Objection).All(session => session.State == RoundRunMemberStates.None);
+        return run with
+        {
+            Objections = nobody ? new(RoundObjectionStates.None)
+                : new(RoundObjectionStates.Failed, sessions.Last(session => session.State == RoundRunMemberStates.Failed).Reason),
+        };
+
+        StoredRoundMember Ask(StoredRoundMember member, string step) => new(member.InstanceId, member.RoleId, now) { Step = step };
+
+        string? Held(int count) => !facts.Enabled ? RoundOccurrence.SwitchedOff
+            : ObjectionsOver(run, now) ? RoundOccurrence.TimeOver
+            : !run.OverLimit && facts.TokensUsed + count * RoundOccurrence.ObjectionTokens > RoundOccurrence.TokensPerDay ? RoundOccurrence.LimitReason
+            : null;
+    }
+
+    /// <summary>Whether nothing of the run is left to do; read it after <see cref="WithObjections"/>.</summary>
+    internal static bool IsDone(StoredRoundRun run)
+        => !run.Sessions.Any(session => session.IsOpen) && (run.ObjectionSessions is null || run.Objections is not null);
+
+    private static bool ObjectionsOver(StoredRoundRun run, DateTime now) => now >= run.StartedAtUtc + ObjectionsStartWithin;
 
     /// <summary>Whether a member's session may still start at this time.</summary>
     internal static bool MayStart(StoredRoundMember member, DateTime now)
@@ -99,11 +161,12 @@ internal static class RoundRunPolicy
         => last is null || current.Count != last.Values.Count
             || current.Any(entry => !last.Values.TryGetValue(entry.Key, out var before) || before != entry.Value);
 
-    /// <summary>What a run of so many sessions is expected to use, by the last sessions of the project.</summary>
-    internal static long Estimate(int sessions, IReadOnlyList<StoredRoundRun> runs)
+    /// <summary>What a run of so many members is expected to use, by the last sessions of the project; with the chief of staff they may object.</summary>
+    internal static long Estimate(int members, bool withChief, IReadOnlyList<StoredRoundRun> runs)
     {
         var used = runs.SelectMany(run => run.Members).Where(member => member is { State: RoundRunMemberStates.Written, Tokens: > 0 })
             .Take(12).Select(member => member.Tokens).ToArray();
-        return sessions * (used.Length == 0 ? RoundOccurrence.SessionTokens : (long)Math.Ceiling(used.Average()));
+        return members * ((used.Length == 0 ? RoundOccurrence.SessionTokens : (long)Math.Ceiling(used.Average()))
+            + (withChief ? RoundOccurrence.ObjectionTokens : 0));
     }
 }

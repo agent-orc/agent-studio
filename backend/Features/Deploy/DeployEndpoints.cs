@@ -13,12 +13,14 @@ public static class DeployEndpoints
         project.MapGet("/settings", (HttpContext context, string projectName, DeployService deploy) =>
             deploy.DeploySettings(projectName) is { } settings
                 ? Results.Ok(new { settings.DeployClass, settings.HoldAutomatic,
-                    settings.QuickChanges, settings.QuickChangesNote,
+                    settings.QuickChanges, settings.QuickChangesNote, settings.BetaReleaseBy,
                     CanEdit = Actor(context, projectName).ApprovalRole == "Owner" })
                 : UnknownProject(projectName));
 
         project.MapPut("/settings", (HttpContext context, string projectName, DeploySettingsRequest request,
             DeployService deploy) => Respond(deploy.SaveDeploySettings(projectName, request, Actor(context, projectName))));
+
+        project.MapBetaReleaseEndpoints();
 
         // AGT-5565: the quick changes of the project and how far each one came, newest first.
         project.MapGet("/quick-changes", (string projectName, QuickChangeService quick) =>
@@ -419,7 +421,7 @@ public static class DeployEndpoints
         return proceed(names);
     }
 
-    private static IResult UnknownProject(string project)
+    internal static IResult UnknownProject(string project)
         => Results.NotFound(new { error = $"Unknown project '{project}'" });
 
     private static IResult Respond<T>(DeployOutcome<T> outcome, bool accepted = false) => outcome.Kind switch
@@ -431,7 +433,7 @@ public static class DeployEndpoints
         _ => Results.Conflict(new { error = outcome.Error }),
     };
 
-    private static IResult RespondApproval<T>(HttpContext context, DeployOutcome<T> outcome)
+    internal static IResult RespondApproval<T>(HttpContext context, DeployOutcome<T> outcome)
     {
         if (outcome.Kind == DeployOutcomeKind.Forbidden &&
             DeployApprovalAuthority.SignedInUser(context,

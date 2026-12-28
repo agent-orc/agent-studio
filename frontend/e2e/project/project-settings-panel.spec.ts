@@ -23,7 +23,7 @@ const topics = [
 const blocks = {
   general: ['app-project-basics-card', 'app-morning-round-speech-settings', 'app-project-detail'],
   repository: ['app-project-basics-card', 'app-project-repository-card'],
-  agents: ['app-project-basics-card', 'app-project-cli-environment-section', 'app-autonomy-slider', 'app-project-detail'],
+  agents: ['app-project-basics-card', 'app-project-cli-environment-section', 'app-autonomy-slider', 'app-project-detail', 'app-voice-conversation-settings'],
   execution: ['app-project-execution-definition', 'app-execution-assignment-card', 'app-parallel-execution-card', 'app-project-detail'],
   review: ['app-quality-studio-connection-settings', 'app-acceptance-rail-settings', 'app-green-deploy-release-settings', 'app-batch-settings', 'app-brief-check-settings-card', 'app-project-detail'],
   deploy: ['app-deploy-class-settings', 'app-incident-webhook-settings', 'app-workload-trust-settings', 'app-project-urls-panel'],
@@ -222,8 +222,8 @@ test('owner can configure and test a production incident webhook', async ({ page
 });
 
 
-test('Owner changes the deploy class, automatic hold and quick changes', async ({ page }) => {
-  let settings = { deployClass: 'K2', holdAutomatic: false, quickChanges: 'off' };
+test('Owner changes the deploy class, hold, quick changes and who releases the Beta', async ({ page }) => {
+  let settings = { deployClass: 'K2', holdAutomatic: false, quickChanges: 'off', betaReleaseBy: 'owner' };
   const note = 'This application has no Beta. Declare one in the deploy settings.';
   const response = () => ({ ...settings, quickChangesNote: settings.quickChanges === 'off' ? null : note });
   await page.route(/\/api\/projects\/[^/]+\/deploy\/settings$/, async route => {
@@ -237,13 +237,14 @@ test('Owner changes the deploy class, automatic hold and quick changes', async (
   const section = page.getByTestId('deploy-class-settings');
   await expect(section.getByLabel('Deploy class')).toHaveValue('K2');
   await section.getByLabel('Deploy class').selectOption('K1');
-  await section.getByLabel('Hold automatic K1 deployment').check();
+  await section.getByLabel('Hold releases').check();
   await expect(section.getByLabel('Quick changes')).toHaveValue('off');
   await expect(section.getByTestId('quick-changes-note')).toHaveCount(0);
   await section.getByLabel('Quick changes').selectOption({ label: 'Beta only' });
+  await section.getByLabel('Beta release by').selectOption({ label: 'Release manager' });
   await section.getByRole('button', { name: 'Save deploy settings' }).click();
   await expect(section.getByRole('status')).toHaveText('Deploy settings saved.');
-  expect(settings).toEqual({ deployClass: 'K1', holdAutomatic: true, quickChanges: 'beta' });
+  expect(settings).toEqual({ deployClass: 'K1', holdAutomatic: true, quickChanges: 'beta', betaReleaseBy: 'release-manager' });
   await expect(section.getByTestId('quick-changes-note')).toHaveText(note);
   const dir = process.env.JOB_RESULTS_DIR ?? results;
   fs.mkdirSync(dir, { recursive: true });
@@ -392,6 +393,50 @@ test('Owner switches the release after a green deploy on with a second factor', 
   await expect(section.getByTestId('green-deploy-release-refusal')).toHaveText('Only the Owner can change this setting, with a verified second factor.');
   await expect(section.getByRole('button')).toHaveCount(0);
   expect(pageErrors).toEqual([]);
+});
+
+test('the voice conversation is off, says what goes to Google and is switched by the Owner', async ({ page }) => {
+  let setting = { enabled: false, keyStored: false, canEdit: true };
+  const writes: unknown[] = [];
+  await page.route(/\/api\/projects\/[^/]+\/voice-conversation$/, async route => {
+    if (route.request().method() === 'PUT') {
+      writes.push(route.request().postDataJSON());
+      setting = { ...setting, ...route.request().postDataJSON() };
+    }
+    await route.fulfill({ json: setting });
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`/#/projects/${slug}/settings/agents`);
+  const voice = page.getByTestId('voice-conversation-settings');
+  const toggle = voice.getByRole('switch', { name: 'Voice conversation in the morning round' });
+  await expect(toggle).not.toBeChecked();
+  await expect(voice).toContainText('go to Google');
+  await expect(voice.getByTestId('voice-conversation-save')).toBeDisabled();
+  await toggle.check();
+  await voice.getByTestId('voice-conversation-save').click();
+  await expect(voice.getByRole('status')).toHaveText('Voice setting saved.');
+  await expect(voice.getByTestId('voice-conversation-no-key')).toContainText('gemini-api-key');
+  expect(writes).toEqual([{ enabled: true }]);
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      expect(await voice.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+      await voice.evaluate(element => element.scrollIntoView({ block: 'center' }));
+      if (width === 390) {
+        for (const control of [toggle, voice.getByTestId('voice-conversation-save')]) {
+          expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+        }
+      }
+      await page.screenshot({ path: path.join(results, `voice-conversation-${width}-${theme}.png`), animations: 'disabled' });
+    }
+  }
+
+  setting = { ...setting, canEdit: false };
+  await page.reload();
+  await expect(toggle).toBeDisabled();
+  await expect(voice.getByTestId('voice-conversation-refusal')).toHaveText('Only the Owner can change this setting.');
+  await expect(voice.getByRole('button')).toHaveCount(0);
 });
 
 test('Owner switches the spoken morning round on and changes the monthly limit', async ({ page }) => {

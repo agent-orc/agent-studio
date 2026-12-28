@@ -836,17 +836,24 @@ public sealed partial class DeployService
     {
         if (actor is not { IsApprover: true, ApprovalRole: "Owner" })
             return DeployOutcome<DeploySettingsResponse>.Forbidden("Deploy settings require the Owner.");
-        if (!DeployClasses.IsValid(request.DeployClass))
+        if (request.DeployClass is not null && !DeployClasses.IsValid(request.DeployClass))
             return DeployOutcome<DeploySettingsResponse>.Invalid("Deploy class must be K1, K2 or K3.");
         if (request.QuickChanges is not null && !QuickChangeModes.IsValid(request.QuickChanges))
             return DeployOutcome<DeploySettingsResponse>.Invalid(
                 $"Quick changes must be {QuickChangeModes.Off}, {QuickChangeModes.Beta} or {QuickChangeModes.BetaAndMaster}.");
+        if (request.BetaReleaseBy is not null && !BetaReleaseModes.IsValid(request.BetaReleaseBy))
+            return DeployOutcome<DeploySettingsResponse>.Invalid(
+                $"Beta release by must be {BetaReleaseModes.Owner} or {BetaReleaseModes.ReleaseManager}.");
         lock (_gate)
         {
-            var name = ResolveDeploySettingsProject(project);
-            return name is null ? DeployOutcome<DeploySettingsResponse>.NotFound($"Unknown project '{project}'.")
-                : DeployOutcome<DeploySettingsResponse>.Ok(WithNote(name, _store.SaveSettings(name, request.DeployClass!,
-                    request.HoldAutomatic, request.QuickChanges, actor.Id, _clock.GetUtcNow().UtcDateTime)));
+            if (ResolveDeploySettingsProject(project) is not { } name)
+                return DeployOutcome<DeploySettingsResponse>.NotFound($"Unknown project '{project}'.");
+            if (request.BetaReleaseBy == BetaReleaseModes.ReleaseManager
+                && (request.DeployClass ?? _store.ReadSettings(name).DeployClass) == DeployClasses.K3)
+                return DeployOutcome<DeploySettingsResponse>.Invalid(BetaReleasePolicy.OwnerOnlyClass);
+            var saved = _store.SaveSettings(name, request, actor.Id, _clock.GetUtcNow().UtcDateTime);
+            if (saved.HoldAutomatic) StopHeldBetaRelease(name);
+            return DeployOutcome<DeploySettingsResponse>.Ok(WithNote(name, saved));
         }
     }
 
@@ -1232,7 +1239,7 @@ public sealed partial class DeployService
     /// Queuing the run closes the waiting runs it makes invalid.
     /// </summary>
     public DeployOutcome<Deployment> Approve(string project, string deploymentId, DeployActor actor,
-        bool? guidedFailure = null, IReadOnlyList<string>? confirmedMissingSecrets = null)
+        bool? guidedFailure = null, IReadOnlyList<string>? confirmedMissingSecrets = null, string? triggeredBy = null)
     {
         lock (_gate)
         {
@@ -1253,7 +1260,7 @@ public sealed partial class DeployService
                 return DeployOutcome<Deployment>.Conflict(quickRefusal);
             var admission = ProductionAdmission(project, snapshot, record, environment, run.Tenant,
                 run.ApprovalRequest is null ? null : run.DeployClass);
-            if (admission is not null && actor.ApprovalRole != "Owner")
+            if (admission is not null && !admission.Decision.Admits(actor))
                 return DeployOutcome<Deployment>.Forbidden("Deployment approval requires the Owner.");
             if (admission is null && _classEvidence is not null && _classEvidence.Check(project, release) is null)
                 return DeployOutcome<Deployment>.Conflict("A green check for this commit is required.");
@@ -1275,7 +1282,8 @@ public sealed partial class DeployService
             var approved = run with
             {
                 State = DeploymentStates.Queued, ApprovedBy = actor.Id, ApprovedAtUtc = now, JobId = job.Id,
-                GuidedFailure = guided,
+                GuidedFailure = guided, TriggeredBy = triggeredBy ?? run.TriggeredBy,
+                ReleasedByDecision = actor.ApprovalRole == BetaReleasePolicy.ApprovalRole,
                 DeployClass = admission?.DeployClass ?? run.DeployClass,
                 ApprovalRequest = run.ApprovalRequest ?? admission?.Request,
             };
@@ -1644,7 +1652,11 @@ public sealed partial class DeployService
                 backups = _classEvidence.Backups(project, target, finished);
         }
         var decision = DeployClassPolicy.Decide(deployClass, check is not null, stage is not null,
-            backups.Count > 0, settings.HoldAutomatic);
+            backups.Count > 0, settings.HoldAutomatic) with
+        {
+            ReleaseManagerApproves = deployClass == DeployClasses.K2 && !settings.HoldAutomatic
+                && settings.BetaReleaseBy == BetaReleaseModes.ReleaseManager,
+        };
         var request = decision.Outcome == DeployClassOutcome.RequestApproval
             ? new DeployApprovalDetails(release.CommitSha, release.CardKeys, new(check!, stage?.Id, backups)) : null;
         return new(deployClass, decision, request);
