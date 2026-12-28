@@ -112,6 +112,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Product installer for Windows and Linux (for published releases; none exists yet) | [operations/setup/install.md](../operations/setup/install.md) |
 | Hosted app database binding, retained volumes, scheduled backups and restore (IP-D5 option A) | [operations/hosted-data/](../operations/hosted-data/README.md) |
 | Managed PostgreSQL databases for hosted apps: project.yml `databases`, run-zone provisioning, generated credentials, retention and owner deletion (IP-D5 option B, AGT-3877); backups, restore runbook, liveness, size and connection metrics (AGT-3878) | [operations/managed-databases/](../operations/managed-databases/README.md) |
+| Voice conversation in the morning round: Google key, project setting, cost and what goes to Google | [operations/setup/voice-conversation.md](../operations/setup/voice-conversation.md) |
 | Studio website on a dedicated VM | [operations/setup/studio-website.md](../operations/setup/studio-website.md) |
 | Studio outage watch from a second host, outage messages, and the host service report after an unclean stop | [operations/setup/studio-outage-watch.md](../operations/setup/studio-outage-watch.md) |
 | Release startup preflight, SSH screenshot shadow and preparation copy cleanup | [operations/studio-host-tools.md](../operations/studio-host-tools.md) |
@@ -132,6 +133,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Deployment attempt history, chain reports and historical import | [operations/deploy-records.md](../operations/deploy-records.md) |
 | Deploy report member concept (AGT-5158) | [deploy-report-member/README.md](../deploy-report-member/README.md) |
 | Route usage counter: per-route call counts by caller class, audit-log seed, retention and the Owner report to read before a route removal card (AGT-4739) | [operations/route-usage.md](../operations/route-usage.md) |
+| Journal: the page with changes, improvements and open questions, its entries, the read model and its routes (AGT-5599) | [operations/journal.md](../operations/journal.md) |
 | Quick changes: the mark on a card, which files qualify, the excluded areas, the quick commit on top of the live version, the short check with its gate run kind and script contract, how a green change goes live in Beta, how a red result takes it back, and the states (AGT-5565, AGT-5566, AGT-5567) | [operations/quick-changes.md](../operations/quick-changes.md) |
 | Report Studio deploys to the Studio: deploy reporter token, `curl` recipe for start, steps and end, live release and "integrated, not live yet" in Bereitstellung (AGT-3879) | [operations/instance-deploy-records.md](../operations/instance-deploy-records.md) |
 | Studio website scheduled encrypted backups, off-host copy (rclone, SFTP, S3, mounted directory), Operations page state, root key escrow and rotation, restore onto a new host (AGT-3574), and the host-level timer (AGT-3365) | [operations/setup/studio-backup-restore.md](../operations/setup/studio-backup-restore.md) |

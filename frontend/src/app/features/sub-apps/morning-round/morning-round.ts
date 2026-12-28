@@ -35,7 +35,8 @@ function writeLastProject(id: string): void {
  * (`#/apps/morning-round/<project>/all`), one page per role with its report and open
  * questions (`/<role>`), and the minutes that send the answers (`/minutes`).
  * No decision is written before "Send" in the minutes; a question to a member goes to
- * the project chat at once. "Schedule and skills"
+ * the project chat at once, and the Owner's conversation with a member starts lookups.
+ * "Schedule and skills"
  * (`#/apps/morning-round/setup[/<role>]`) is for the Owner and saves at once.
  */
 @Component({

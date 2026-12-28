@@ -21,7 +21,8 @@ AGT-3228 and its follow-up, not IP-9 storage adapters.
 The platform reads its own root material through `GetForPlatformAsync`, limited
 to the workspace scope and audited like a workload read: today the
 [GitHub App](../setup/github-app.md) private key and client secret, and the
-[Google Gemini key](#google-gemini-key-agt-5605) of the workspace. No workload
+[Google Gemini key](#google-gemini-key-agt-5605) of the workspace, which also
+serves the [voice conversation](../setup/voice-conversation.md). No workload
 receives these secrets.
 
 ## External stores and selection
@@ -529,9 +530,10 @@ and operators can add, rotate and revoke there. Viewers see metadata only.
 ## Google Gemini key (AGT-5605)
 
 The workspace has one Gemini key, stored as `secret://workspace/gemini-api-key`.
-It has two uses, both on the server in `backend/Features/Speech/` and both
-audited with their purpose: `SpeechService` turns texts into
-[speech](../../system/contracts/filesystem.md#speech-agt-5606), and the test
+It has three uses, all on the server and all audited with their purpose:
+`SpeechService` turns texts into
+[speech](../../system/contracts/filesystem.md#speech-agt-5606), `VoiceSessionService`
+opens a [voice conversation](../setup/voice-conversation.md), and the test
 below checks the key. On the server the name is written once, in
 `SecretAccessPolicy.GeminiApiKeyName`. The name is reserved for the platform, so
 no workload receives a secret with this name, at any scope.

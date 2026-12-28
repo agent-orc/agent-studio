@@ -36,6 +36,8 @@ export type StudioRoute =
   | { kind: 'structure'; projectSlug?: string }
   /** AGT-5026: `#/progress` shows the scoped project, `#/progress/<project>` names one. */
   | { kind: 'progress'; projectSlug?: string }
+  /** AGT-5599: `#/journal` covers the header workspace, `#/journal/<project>` one project. */
+  | { kind: 'journal'; projectSlug?: string }
   /** AGT-5023: the Run pages `#/development`, `#/delivery`, `#/operations`, each tab at `#/<area>/<view>`. */
   | RunPageTab
   | TeamTab
@@ -84,8 +86,8 @@ export function parseStudioRoute(hash: string): StudioRoute | null {
   if (segments.length === 1 && segments[0] === 'overview') {
     return { kind: 'welcome' };
   }
-  if (segments[0] === 'progress' && segments.length <= 2) {
-    return segments[1] ? { kind: 'progress', projectSlug: segments[1] } : { kind: 'progress' };
+  if ((segments[0] === 'progress' || segments[0] === 'journal') && segments.length <= 2) {
+    return segments[1] ? { kind: segments[0], projectSlug: segments[1] } : { kind: segments[0] };
   }
   if (isRunArea(segments[0]) && segments.length <= 2) {
     const area = segments[0];
@@ -239,7 +241,8 @@ export function studioRouteForTab(
     case 'structure':
       return tab.projectName ? `/projects/${studioProjectSlug(tab.projectName)}/operations/structure` : '/workspace/operations/structure';
     case 'welcome':
-      if (tab.page === 'progress') return tab.projectName ? `/progress/${studioProjectSlug(tab.projectName)}` : '/progress';
+      if (tab.page === 'progress' || tab.page === 'journal')
+        return tab.projectName ? `/${tab.page}/${studioProjectSlug(tab.projectName)}` : `/${tab.page}`;
       if (tab.page === 'development' || tab.page === 'delivery' || tab.page === 'operations')
         return tab.view === RUN_AREA_VIEWS[tab.page][0] ? `/${tab.page}` : `/${tab.page}/${tab.view}`;
       return tab.page ? `/${tab.page}` : '/overview';
