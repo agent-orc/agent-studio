@@ -3151,7 +3151,10 @@ unreported claim expires with its lease and is queued again.
   identity. Each persisted Coding slot emits one startup reconciliation line:
   `reattached`, `purged` with the process-proof reason, or fail-closed
   `retained`. Missing or mismatched coding processes are actively released and
-  returned to Ready. A review whose worker is gone while its lease is still
+  returned to Ready. Their unfinished files are saved on a branch first, and the
+  next run's prompt names it
+  ([saved work](../../concepts/platform-architecture/fencing-leases-and-authority.md#work-of-a-run-that-died-with-its-host)).
+  A review whose worker is gone while its lease is still
   valid is relaunched within the same attempt and resumes from
   `review-progress.json`; a stop during workspace preparation hands the slot
   over and the replacement prepares again (AGT-3647). Only after

@@ -9125,7 +9125,8 @@ public partial class ProjectRunner
         if (plan.PromptOverride != null)
         {
             var rewrittenOverride = RewriteMainCheckoutPathsForRun(
-                DeliveryFailureEvidence.Append(info.FolderPath, plan.PromptOverride), runWorkingDir, worktreeCheckout);
+                WithInterruptedWork(info.FolderPath, DeliveryFailureEvidence.Append(info.FolderPath, plan.PromptOverride)),
+                runWorkingDir, worktreeCheckout);
             if (dossierFraming.Length > 0)
                 rewrittenOverride = rewrittenOverride.TrimEnd() + "\n\n" + dossierFraming;
             rewrittenOverride = PromptEnrichmentService.AppendContext(
@@ -9143,7 +9144,8 @@ public partial class ProjectRunner
         var promptPath = Path.Combine(info.FolderPath, "prompt.md");
         var repositoryPath = string.IsNullOrWhiteSpace(Entry.RepositoryPath) ? Entry.RootPath : Entry.RepositoryPath;
         var effectiveRepositoryPath = IsWorktreePath(runWorkingDir) ? worktreeCheckout : repositoryPath;
-        var promptText = DeliveryFailureEvidence.Append(info.FolderPath, ReadPromptText(promptPath));
+        var promptText = WithInterruptedWork(info.FolderPath,
+            DeliveryFailureEvidence.Append(info.FolderPath, ReadPromptText(promptPath)));
         // Transition cards already carry an authored summary. Keep that brief at
         // the start of the actual launch, ahead of the generated title and framing.
         var authoredSummaryBrief = info.Summary is not null && TaskSummaryText.StartsWithSection(promptText)
@@ -9183,6 +9185,9 @@ public partial class ProjectRunner
             ? authoredSummaryBrief.TrimStart().TrimEnd() + "\n\n" + rendered
             : TaskSummaryText.PrependToLaunch(rendered, info.Summary);
     }
+
+    private string WithInterruptedWork(string folderPath, string prompt)
+        => _timeline is null ? prompt : InterruptedRunWork.AppendSection(prompt, _timeline.ReadAll(folderPath));
 
     internal static RunPlan BuildReissueChangePlan(
         RunPlan plan,
