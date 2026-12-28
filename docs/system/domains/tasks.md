@@ -247,6 +247,14 @@ answer, stale generated text clears so readers see the first sentence of the
 planning summary. Unavailable calls retry in later rounds. If the model answers
 with blank or invalid text, Studio stores the input hash with null text and
 leaves the generated flag false. It calls again only when the input changes.
+The prompt encloses the card as material and asks for a JSON reply with
+`shortVersion` and `cannotSummarize`. Studio refuses a reply that leaves this
+form, says the card cannot be summarized, or addresses the caller, for example by
+asking for the text. A refused reply counts as a failed call, but the earlier
+generated text stays. The phrase check covers English. A stored generated text that it
+refuses reads as absent in every lane, and the next successful call for an open
+card replaces it. Authored text is never checked this way. An application-wide
+override of `card-short-version.md` must ask for the same form.
 A manual write takes precedence, including during a call.
 Completed and archived cards skip generation. The short version is for readers.
 The brief check reads only the existing summary and brief.
