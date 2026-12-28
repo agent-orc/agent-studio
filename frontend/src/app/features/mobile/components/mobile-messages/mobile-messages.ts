@@ -2,7 +2,7 @@ import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, model, signal, untracked } from '@angular/core';
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import { SegmentedControlComponent, type SegmentedOption } from '@studio/ui/components/segmented-control/segmented-control.component';
-import { MobileSheetComponent } from '../../kit/mobile-sheet/mobile-sheet';
+import { MobileSheetComponent } from '../../../../components/mobile-sheet/mobile-sheet';
 import { MobileStateComponent } from '../../kit/mobile-state/mobile-state';
 import type { MessageMode, QuietTime } from '../../models/message-device';
 import { OFFLINE_REASON } from '../../models/state-line';
