@@ -1,0 +1,19 @@
+@if (acceptance(); as facts) {
+  @if (facts.shortVersion) { <p class="owner-short" data-testid="owner-short-version">{{ facts.shortVersion }}</p> }
+  <p data-testid="owner-reason">{{ facts.sentence }}</p>
+  @if (facts.laterCheck; as check) {
+    <p data-testid="owner-later-check">{{ check.sentence }}
+      @if (checkHref(); as href) { <a [href]="href">Open the check</a> }
+    </p>
+  }
+  <button type="button" class="owner-more" data-testid="owner-more" [attr.aria-expanded]="open()"
+          [attr.aria-controls]="open() ? 'owner-detail-' + row().id : null" (click)="open.set(!open())">
+    <app-disclosure-marker [open]="open()" /> Result, pictures and finding<span class="sr-only"> of {{ row().key }}</span>
+  </button>
+  @if (open()) {
+    <div class="owner-detail" [id]="'owner-detail-' + row().id">
+      @defer (on immediate) { <app-decision-owner-detail [item]="item()" /> }
+      @placeholder { <p role="status">Loading the delivery…</p> }
+    </div>
+  }
+}

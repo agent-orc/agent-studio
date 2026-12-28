@@ -1,0 +1,19 @@
+@use '../../../../../styles/mixins' as m;
+
+:host { @include m.action-buttons; }
+
+.owner-confirm, section {
+  display: grid;
+  gap: var(--studio-spacing-3);
+  min-width: 0;
+}
+
+.owner-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-2);
+}
+
+p { margin: 0; }
+.owner-confirm-error { color: var(--studio-status-danger); }

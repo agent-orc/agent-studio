@@ -427,6 +427,13 @@ lives in `features/mobile/`:
   dock open until its composer took the text.
 - `a[appMobileLink]` links to another phone page. `.m-open`, which Decide and Team
   share, lets the link of a card or row cover all of it.
+- Cards that only the Owner may accept (AGT-5490) carry `ownerReason` in the
+  phone list and `ownerAcceptance` in the attention list. On Decisions,
+  `decisionWaitingGroups` puts them in their own group of `decision-waiting-list`;
+  `decision-owner-reason` shows the sentence and opens `decision-owner-detail`
+  in place, and `decision-owner-confirm` is the one confirmation. It shares
+  `decision-member-list` with `decision-batch`, and `OwnerAcceptanceService`
+  sends each card through `DecisionActionService`.
 - `ConnectionStatusService` reports an outage only for a live connection that
   was started and then lost. The phone view starts none, so the offline guard
   lets its writes through; `MobileConnectionService` (next section) reports an
