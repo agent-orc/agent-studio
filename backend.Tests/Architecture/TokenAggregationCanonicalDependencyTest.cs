@@ -17,6 +17,7 @@ public sealed class TokenAggregationCanonicalDependencyTest
         RegexOptions.Compiled);
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void RuntimeServices_DoNotInjectLegacyTokenAggregators()
     {
         var repoRoot = ResolveRepoRoot();

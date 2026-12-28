@@ -66,6 +66,9 @@
       </div>
     </header>
 
+    <!-- The before and after pictures come first (AGT-5597). -->
+    <ng-content select="[resultPictures]" />
+
     @if (inconsistencies().length > 0) {
       <section class="result__inconsistencies"
                role="note"

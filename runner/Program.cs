@@ -723,6 +723,12 @@ static void PrintUsage()
           --state-dir <path>      Durable slot/process state  (RUNNER_STATE_DIR)
           RUNNER_CLAIM_MAX_LOAD_PER_CORE                      Bootstrap load/core threshold (default 1.5);
                                                               a central value in Studio wins
+          --post-merge-max-load-per-core <n>
+                                  Load/core up to which an after-merge check
+                                  starts here, 0.1 to 4.0, default 0.5
+                                             (RUNNER_POST_MERGE_MAX_LOAD_PER_CORE)
+          --post-merge-dedicated  Set this host aside for after-merge checks
+                                             (RUNNER_POST_MERGE_DEDICATED)
           RUNNER_LOAD_GATE_SUSTAINED_SECONDS                  High-load window (default 120)
           --cli-type <type>       Default provider            (RUNNER_CLI_TYPE, claude|codex)
           --claude-cli <bin>      Claude card binary           (RUNNER_CLAUDE_CLI_BIN)

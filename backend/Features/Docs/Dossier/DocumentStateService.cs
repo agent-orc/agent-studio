@@ -91,7 +91,7 @@ public sealed class DocumentStateService
                 return null;
             Apply(snapshot, kind, target, body.Reason, body.Actor);
             return null;
-        });
+        }, snapshot => GoalDocumentPolicy.IsArchived(snapshot.Item) ? GoalDocumentPolicy.Refusal(_catalogue, snapshot) : null);
     }
 
     public DocumentStateResult SetKind(string projectName, string id, SetDocumentKindRequest body)
@@ -114,7 +114,7 @@ public sealed class DocumentStateService
             var note = $"Kind {from ?? "unset"} -> {kind}: {body.Reason.Trim()}";
             Apply(snapshot, kind, target, note, body.Actor);
             return null;
-        });
+        }, snapshot => GoalDocumentPolicy.Refusal(_catalogue, snapshot));
     }
 
     public DocumentStateResult SetPeople(string projectName, string id, SetDocumentPeopleRequest body)
@@ -181,13 +181,16 @@ public sealed class DocumentStateService
     /// One gated read-modify-write. <paramref name="change"/> edits the fresh
     /// descriptor and returns a refusal, or null to persist; a change that
     /// leaves the descriptor as it was is answered as idempotent without a write.
+    /// <paramref name="goalRule"/> names why the changed descriptor breaks a rule
+    /// of goal documents; it runs again under the repository gate.
     /// </summary>
     private DocumentStateResult Write(
         string projectName,
         string id,
         string operation,
         string commitSubject,
-        Func<WorkbenchMutationSnapshot, DocumentStateResult?> change)
+        Func<WorkbenchMutationSnapshot, DocumentStateResult?> change,
+        Func<WorkbenchMutationSnapshot, string?>? goalRule = null)
     {
         var initial = _catalogue.ResolveCanonicalForMutation(projectName, id);
         if (initial == null)
@@ -207,6 +210,8 @@ public sealed class DocumentStateService
             if (refusal != null) return refusal;
             if (snapshot.Descriptor.ToJsonString() == before)
                 return Result(snapshot, snapshot.Revision, idempotent: true);
+            if (goalRule?.Invoke(snapshot) is { } broken)
+                return Failure(id, broken, GoalDocumentPolicy.ErrorCode);
             var mutation = _mutations.Execute(
                 projectName,
                 snapshot.Root,
@@ -216,7 +221,7 @@ public sealed class DocumentStateService
                 () => _writer.Write(snapshot.DescriptorPath, RepositoryTextLayout.IndentedJsonFor(
                     snapshot.DescriptorPath, snapshot.Descriptor)),
                 precondition: () => Unchanged(snapshot)
-                    ? null
+                    ? goalRule?.Invoke(snapshot)
                     : "The descriptor changed while the write was being applied.");
             if (mutation.PreconditionFailed)
                 return Failure(id, mutation.Error ?? "The document changed before the write.", "stale-revision");

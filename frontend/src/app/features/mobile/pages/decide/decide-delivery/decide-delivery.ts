@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, input } from '@angular/core';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
-import type { DecideCheck, DecideFile } from '../../../models/decide-question';
+import type { DecideCheck, DecideFile } from '../../../../decide';
 
 /** What a finished card delivered: review and tests, and its result pictures. */
 @Component({

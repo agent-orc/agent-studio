@@ -38,6 +38,15 @@ public sealed record DeployRecordRollout(
     private static string[]? CleanList(string[]? values) => values?.Select(value => Clean(value) ?? "").ToArray();
 }
 
+/// <summary>Kinds of a deploy that switched only a part. A full deploy has no kind.</summary>
+public static class DeployKinds
+{
+    /// <summary>AGT-5575: only the API container was switched.</summary>
+    public const string ServerOnly = "server-only";
+
+    internal static bool IsKnown(string? kind) => kind is null or ServerOnly;
+}
+
 /// <summary>The cumulative observations supplied by the chain or by one import row.</summary>
 public record DeployRecordReport
 {
@@ -59,6 +68,10 @@ public record DeployRecordReport
     public string? EnvironmentId { get; init; }
     public string? Responsible { get; init; }
     public DeployRecordRollout? Rollout { get; init; }
+    /// <summary>One of <see cref="DeployKinds"/>, or null for a full deploy.</summary>
+    public string? Kind { get; init; }
+    /// <summary>The parts that a partial deploy did not switch, with the versions they keep.</summary>
+    public Dictionary<string, string>? UnchangedVersions { get; init; }
 
     internal string? Validate()
     {
@@ -70,6 +83,9 @@ public record DeployRecordReport
         if (EndedAtUtc < StartedAtUtc) return "endedAtUtc precedes startedAtUtc.";
         if (Outcome is not (null or "succeeded" or "rolled-back" or "stopped-before-switch" or "partial" or "failed"))
             return "outcome must be succeeded, rolled-back, stopped-before-switch, partial or failed.";
+        if (!DeployKinds.IsKnown(Kind)) return $"kind must be {DeployKinds.ServerOnly}, or absent for a full deploy.";
+        if (UnchangedVersions?.Any(part => string.IsNullOrWhiteSpace(part.Key) || string.IsNullOrWhiteSpace(part.Value)) == true)
+            return "Each unchanged part needs a name and a version.";
         if (Rollout is { } rollout && (!(rollout.DurationSeconds >= 0)
                 || rollout.PreflightSeconds < 0 || rollout.DispatchRejections < 0))
             return "Rollout observations need nonnegative durations and counts.";
@@ -126,6 +142,8 @@ public sealed record DeployRecord : DeployRecordReport
     {
         Note = Note is null ? null : CredentialRedactor.Redact(Note),
         Rollout = Rollout?.Redact(),
+        UnchangedVersions = UnchangedVersions?.GroupBy(part => CredentialRedactor.Redact(part.Key), StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => CredentialRedactor.Redact(group.Last().Value), StringComparer.Ordinal),
         Steps = Steps?.Select(step => step?.Note is { } note
             ? step with { Note = CredentialRedactor.Redact(note) }
             : step).ToArray(),

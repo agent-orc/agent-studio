@@ -44,4 +44,4 @@ public sealed record TaskImprovementEffect
 }
 
 /// <summary>Body of <c>PUT /api/tasks/{id}/improvement</c> and the field <c>improvement</c> of a create request.</summary>
-public sealed record SetImprovementRequest(string? LossKey, double? TargetMinutesPerCard);
+public sealed record SetImprovementRequest(string? LossKey = null, double? TargetMinutesPerCard = null);

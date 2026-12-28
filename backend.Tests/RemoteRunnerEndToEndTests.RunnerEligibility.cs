@@ -589,7 +589,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         SeedTask(TaskStates.Ready, "AGT-SPEC-CLAUDE", "Spec on the wire", "Prompt.",
             cliType: "claude", model: "claude-opus-4-8", thinkingLevel: "max", order: 1);
         SeedTask(TaskStates.Ready, "AGT-SPEC-CODEX", "Spec on the wire, other CLI", "Prompt.",
-            cliType: "codex", model: "gpt-5.6-codex", thinkingLevel: "max", order: 2);
+            cliType: "codex", model: ModelIds.Gpt55, thinkingLevel: "max", order: 2);
 
         using var factory = BuildFactory();
         using var http = factory.CreateClient();
@@ -646,7 +646,7 @@ public sealed partial class RemoteRunnerEndToEndTests
             $"Expected the second card to be claimed, got {codexClaim.Status}: {codexClaim.Message}; admission={codexClaim.AdmissionReason}");
         Assert.Equal("AGT-SPEC-CODEX", codexClaim.JobId);
         Assert.Equal("codex", codexClaim.RunSpec!.CliType);
-        Assert.Equal("gpt-5.6-codex", codexClaim.RunSpec.Model);
+        Assert.Equal(ModelIds.Gpt55, codexClaim.RunSpec.Model);
         Assert.Contains("### Waiting for builds and tests", codexClaim.RunSpec.ModeFraming);
         Assert.Contains("### Check your own diff before you deliver", codexClaim.RunSpec.ModeFraming);
         Assert.Contains("### Waiting inside the tool script", codexClaim.RunSpec.ModeFraming);
@@ -657,7 +657,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         var codexInvocation = Runner::AgentRunner.CliSelection.Resolve(
             RunnerOptions("claude"), codexClaim.RunSpec);
         Assert.Equal("codex", codexInvocation.FileName);
-        Assert.Equal("gpt-5.6-codex", codexInvocation.Model);
+        Assert.Equal(ModelIds.Gpt55, codexInvocation.Model);
         Assert.Equal("xhigh", codexInvocation.ThinkingLevel);
     }
 

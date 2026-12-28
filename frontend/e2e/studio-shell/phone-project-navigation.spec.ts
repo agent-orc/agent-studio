@@ -3,6 +3,7 @@ import { mkdirSync } from 'node:fs';
 import * as path from 'node:path';
 import { api } from '../helpers/api';
 import { createJob, getJob, moveJob } from '../helpers/jobs';
+import { chooseFullStudio } from '../helpers/mobile-phone';
 import { toggleProjectChat } from '../helpers/studio-nav';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
 
@@ -53,7 +54,7 @@ async function openSettings(page: Page): Promise<void> {
 }
 
 /** A touch device without a route opens the phone view, unless the person chose the full Studio. */
-test.beforeEach(({ page }) => page.addInitScript(() => localStorage.setItem('atp.studio.mobile.full-studio', '1')));
+test.beforeEach(({ page }) => chooseFullStudio(page));
 
 const menuButton = (page: Page) => page.getByTestId('project-phone-nav-button');
 const sheet = (page: Page) => page.getByTestId('project-phone-nav-sheet');

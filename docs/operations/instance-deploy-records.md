@@ -128,6 +128,11 @@ are retried by the instance worker.
 A body may also name `kind`, `startedAtUtc`, `finishedAtUtc` and a `message` of
 at most 512 characters.
 
+The `kind` of a step is one of the kinds above. In the start body, `kind` can
+only be `server-only`: the run switched only the API, and `components` holds the
+new server and the versions that the other parts keep. Another value is `400`.
+The run view and the deploy history show the kind. A full deploy sends none.
+
 ## Repeating a call
 
 - **Start** with the same `runId`, commit and version answers the stored run;

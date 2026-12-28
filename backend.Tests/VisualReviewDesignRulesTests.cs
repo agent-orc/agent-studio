@@ -14,6 +14,7 @@ namespace AgentStudio.Tests;
 /// the rule id. The fixture repository carries the real rules file, route
 /// mapping and reference image of this repository.
 /// </summary>
+[Trait("Category", "Guard")]
 public sealed class VisualReviewDesignRulesTests : IDisposable
 {
     private const string Screenshot = "board/after-1440-light.png";

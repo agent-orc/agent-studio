@@ -38,6 +38,9 @@ public sealed record TeamMemberItemDraftV1(string Kind, string Title, string Bod
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? EnvironmentPaths { get; init; }
     public string? Summary { get; init; }
+    /// <summary>AGT-5424: the loss and target the card of an accepted draft carries.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SetImprovementRequest? Improvement { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? GoalKeys { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
@@ -67,6 +70,9 @@ public sealed record TeamMemberItemV1(string Id, string TeamMemberId, string Rol
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<string>? EnvironmentPaths { get; init; }
     public string? Summary { get; init; }
+    /// <summary>AGT-5424: the loss and target the card of an accepted draft carries.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SetImprovementRequest? Improvement { get; init; }
     public int ActivationRevision { get; init; }
     public DateTime? FirstPublishedAtUtc { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -249,6 +255,7 @@ public sealed class TeamMemberItemStore
                     FirstPublishedAtUtc = now,
                     Summary = draft.Summary,
                     DesignWalk = draft.DesignWalk,
+                    Improvement = draft.Improvement,
                 };
                 items.Add(item);
             }
@@ -300,6 +307,7 @@ public sealed class TeamMemberItemStore
         DraftPrompt = draft.DraftPrompt, Area = draft.Area, Summary = draft.Summary,
         DraftCard = draft.DraftCard, Options = draft.Options, RecommendedOption = draft.RecommendedOption,
         DeadlineUtc = draft.DeadlineUtc, DesignWalk = draft.DesignWalk, EnvironmentPaths = draft.EnvironmentPaths,
+        Improvement = draft.Improvement,
     };
 
     public TeamMemberItemV1? Find(string workspaceId, string itemId)

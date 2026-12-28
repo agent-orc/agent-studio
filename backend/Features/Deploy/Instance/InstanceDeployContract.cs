@@ -52,8 +52,9 @@ public static class InstanceDeployStepKinds
 
 /// <param name="RunId">Chosen by the script, so a retried start names the same run.</param>
 /// <param name="Components">Component name to built version: server image, orchestrator engine, runner host package, gate worker release, review host image.</param>
+/// <param name="Kind">One of <see cref="DeployKinds"/>, or null for a full deploy.</param>
 public sealed record InstanceDeployStartRequest(string? RunId, string? TargetCommit, string? Version,
-    IReadOnlyDictionary<string, string>? Components = null, DateTime? StartedAtUtc = null);
+    IReadOnlyDictionary<string, string>? Components = null, DateTime? StartedAtUtc = null, string? Kind = null);
 
 public sealed record InstanceDeployStepRequest(string? State, string? Kind = null, DateTime? StartedAtUtc = null,
     DateTime? FinishedAtUtc = null, string? Message = null);
@@ -78,6 +79,7 @@ public sealed record InstanceDeployRun
     public required string Id { get; init; }
     public required string TargetCommit { get; init; }
     public required string Version { get; init; }
+    public string? Kind { get; init; }
     public Dictionary<string, string> Components { get; init; } = new(StringComparer.Ordinal);
     public required DateTime StartedAtUtc { get; init; }
     public DateTime LastReportAtUtc { get; init; }
@@ -123,7 +125,7 @@ public sealed record InstanceDeployState
 public sealed record InstanceDeployRunView(string Id, string ReleaseId, string Version, string TargetCommit,
     string State, DateTime StartedAtUtc, DateTime? FinishedAtUtc, DateTime LastReportAtUtc, string? LastStep,
     string? FailedStep, IReadOnlyDictionary<string, string> Components, IReadOnlyList<InstanceDeployStep> Steps,
-    bool FromVersionRoute, string? Message);
+    bool FromVersionRoute, string? Message, string? Kind = null);
 
 public sealed record InstanceCardView(string Key, string? Title, string? LandedCommit);
 

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Deploy;
@@ -16,6 +17,7 @@ public sealed class DeployStore
     private const int MaxLogLinesRead = 2000;
     private readonly IConfiguration _configuration;
     private readonly object _auditGate = new();
+    private readonly object _quickChangeGate = new();
     private readonly JsonSerializerOptions _json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
     private static readonly JsonSerializerOptions ReleaseChangesJson = new(JsonSerializerDefaults.Web)
     {
@@ -297,6 +299,32 @@ public sealed class DeployStore
                     .Select(line => JsonSerializer.Deserialize<DeployAuditEntry>(line, _line)!).Reverse()
                 : Enumerable.Empty<DeployAuditEntry>();
             return runs.Concat(settings).OrderByDescending(entry => entry.AtUtc).Take(limit).ToArray();
+        }
+    }
+
+    /// <summary>The quick changes of a project in the order they were recorded (AGT-5565).</summary>
+    public IReadOnlyList<QuickChangeRecord> ReadQuickChanges(string project)
+    {
+        var path = Path.Combine(ProjectRoot(project), "quick-changes.json");
+        return File.Exists(path)
+            ? JsonSerializer.Deserialize<List<QuickChangeRecord>>(File.ReadAllText(path), _json) ?? []
+            : [];
+    }
+
+    /// <summary>Adds the record of a card, or replaces it: a card has one quick change.</summary>
+    public void SaveQuickChange(QuickChangeRecord record)
+    {
+        lock (_quickChangeGate)
+        {
+            var records = ReadQuickChanges(record.Project).ToList();
+            var index = records.FindIndex(item =>
+                string.Equals(item.CardKey, record.CardKey, StringComparison.OrdinalIgnoreCase));
+            if (index < 0) records.Add(record);
+            else records[index] = record;
+            var root = ProjectRoot(record.Project);
+            Directory.CreateDirectory(root);
+            var path = Path.Combine(root, "quick-changes.json");
+            DurableFile.Write(path, stream => JsonSerializer.Serialize(stream, records, _json));
         }
     }
 

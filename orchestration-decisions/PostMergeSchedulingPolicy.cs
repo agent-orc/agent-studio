@@ -17,6 +17,22 @@ public static class PostMergeSchedulingPolicy
         => loadPerCore is { } load && (!double.IsFinite(load) || load < 0 || load > maxLoadPerCore);
 
     /// <summary>
+    /// AGT-5583: whether the coding claim gate also holds a post-merge window. A host whose
+    /// own post-merge limit is above both the default and the gate's threshold accepts that
+    /// load, so only a closure for another reason (memory) holds its window.
+    /// </summary>
+    public static bool ClaimGateHoldsWindow(ClaimLoadGateDto? gate, double maxLoadPerCore)
+        => gate?.State == "closed"
+           && !(gate.Reason is null or ClaimGateReasons.Load
+               && maxLoadPerCore > Math.Max(gate.Threshold, PostMergeClaimProtocol.MaxLoadPerCore));
+
+    /// <summary>AGT-5583: how long a dedicated host's last request keeps a project's window for dedicated hosts.</summary>
+    public static readonly TimeSpan DedicatedRequestLifetime = TimeSpan.FromMinutes(5);
+
+    public static bool LeftToDedicatedHost(DateTimeOffset? dedicatedAskedAt, DateTimeOffset now)
+        => dedicatedAskedAt is { } asked && now - asked <= DedicatedRequestLifetime;
+
+    /// <summary>
     /// AGT-5344: how long a reservation may keep coding slots closed without its
     /// window starting, and how long the host then takes coding work before the
     /// window reserves again. Source: 437 coding runs of PROJ-002 measured from the

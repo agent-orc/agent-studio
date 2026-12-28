@@ -12,6 +12,7 @@ public sealed class DocumentLifecycleMapTests
     [InlineData(null, "draft,proposed,in-delivery,current,archived")]
     [InlineData("plan", "draft,proposed,in-delivery,current,archived")]
     [InlineData("story", "draft,proposed,in-delivery,done")]
+    [InlineData("goal", "draft,proposed,active,done")]
     [InlineData("decision", "draft,open,decided,assumed,superseded")]
     [InlineData("research", "draft,in-progress,published,outdated")]
     [InlineData("guide", "draft,current,archived")]
@@ -47,6 +48,11 @@ public sealed class DocumentLifecycleMapTests
     [InlineData("decision", "decided", "decided", "Current")]
     [InlineData("decision", "decision-pending", "open", "Proposed")]
     [InlineData("story", "documented", "done", "Archived")]
+    [InlineData("goal", "draft", "draft", "Draft")]
+    [InlineData("goal", "decision-pending", "proposed", "Proposed")]
+    [InlineData("goal", "decided", "active", "In delivery")]
+    [InlineData("goal", "documented", "active", "In delivery")]
+    [InlineData("goal", "archived", "done", "Archived")]
     [InlineData("research", "documented", "published", "Current")]
     [InlineData("decision", "archived", "superseded", "Archived")]
     public void Resolve_MapsTheStoredStatusIntoTheKindsVocabulary(
@@ -86,6 +92,10 @@ public sealed class DocumentLifecycleMapTests
     [InlineData("decision", "decided", "decision-pending", "documented")]
     [InlineData("decision", "assumed", "decision-pending", "documented")]
     [InlineData("story", "done", "decided", "archived")]
+    [InlineData("goal", "draft", "decided", "draft")]
+    [InlineData("goal", "proposed", "decided", "decision-pending")]
+    [InlineData("goal", "active", "decision-pending", "decided")]
+    [InlineData("goal", "done", "decided", "archived")]
     [InlineData("research", "draft", "decision-pending", "draft")]
     [InlineData("guide", "current", "decided", "documented")]
     public void StatusFor_WritesTheSystemStatusOfTheStatesColumn(
@@ -103,6 +113,7 @@ public sealed class DocumentLifecycleMapTests
     [InlineData("research", "in-progress", "plan", "proposed")]
     [InlineData("research", "draft", "decision", "open")]
     [InlineData("plan", "current", "guide", "current")]
+    [InlineData("plan", "current", "goal", "active")]
     [InlineData("plan", "in-delivery", "decision", "decided")]
     [InlineData(null, "in-delivery", "research", "in-progress")]
     public void StateAfterKindChange_MapsTheState(string? from, string state, string to, string expected)
@@ -117,6 +128,16 @@ public sealed class DocumentLifecycleMapTests
     {
         Assert.Equal("A Guide document has the states draft, current, archived.",
             DocumentLifecycleMap.AllowedStatesHint("guide"));
+    }
+
+    [Fact]
+    public void The_goal_kind_has_the_same_label_and_states_in_both_maps()
+    {
+        var kind = DossierKinds.Kind("goal")!;
+
+        Assert.Equal(("Goal", "Goal"), (DocumentLifecycleMap.KindLabel("goal"), kind.Label));
+        Assert.Equal(DocumentLifecycleMap.StatesFor("goal").Select(option => (option.State, option.Column)),
+            kind.States.Select(state => (state.State, state.Column)));
     }
 
     // One test per derivation rule of the card (Archived, In delivery,
@@ -179,6 +200,7 @@ public sealed class DocumentLifecycleMapTests
 
     [Theory]
     [InlineData("story", "decided", 2, 2, "done")]
+    [InlineData("goal", "decided", 2, 2, "active")]
     [InlineData("research", "decision-pending", 0, 0, "draft")]
     [InlineData("research", "documented", 3, 1, "in-progress")]
     [InlineData("decision", "decided", 3, 1, "decided")]

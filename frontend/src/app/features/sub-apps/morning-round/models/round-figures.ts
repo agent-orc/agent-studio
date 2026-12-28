@@ -1,6 +1,8 @@
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { cliLabel } from '../../../../components/task-live-status/task-live-status.util';
+import type { DecideItem } from '../../../decide';
 import type { RoundProject } from './round-project';
+import { isRoundQuestion } from './round-question';
 import { DAY_MS, amountOfTime, counted, inSentence, momentText, waitText, weekdayTime } from './round-text';
 
 export type FigureId = 'questions' | 'deploys' | 'environments' | 'bugs' | 'review' | 'quota';
@@ -39,32 +41,15 @@ function projectRoute(project: RoundProject, page: string): string {
   return `/projects/${encodeURIComponent(project.id)}/${page}`;
 }
 
-/** The fields read from `GET /api/operator/attention/brief`. */
-export interface AttentionAnswer {
-  readonly items: readonly {
-    readonly occurrenceId: string;
-    readonly subjectKind: string;
-    readonly subjectKey: string;
-    readonly group: string;
-    readonly title: string;
-    readonly waitingSince: string;
-    readonly project?: string;
-    readonly cardKey?: string;
-  }[];
-  readonly unread?: number;
-}
-
-type AttentionItem = AttentionAnswer['items'][number];
-
-function questionRoute(item: AttentionItem): string {
+function questionRoute(item: DecideItem): string {
   if (item.subjectKind === 'card') return cardRoute(item.cardKey ?? item.subjectKey);
   return item.subjectKind === 'record' ? `/decisions/${encodeURIComponent(item.subjectKey)}` : '/decisions';
 }
 
-export function questionsFigure(answer: AttentionAnswer, project: RoundProject, nowMs: number): RoundFigure {
-  const items = answer.items.filter(item => item.group === 'questions' && item.project === project.id)
+/** `unread` counts the sources the server could not read for the list. */
+export function questionsFigure(waiting: readonly DecideItem[], unread: number, project: RoundProject, nowMs: number): RoundFigure {
+  const items = waiting.filter(item => isRoundQuestion(item, project))
     .sort((a, b) => Date.parse(a.waitingSince) - Date.parse(b.waitingSince));
-  const unread = answer.unread ?? 0;
   const oldest = items.length ? nowMs - Date.parse(items[0].waitingSince) : 0;
   return {
     value: String(items.length), unit: items.length === 1 ? 'question' : 'questions',

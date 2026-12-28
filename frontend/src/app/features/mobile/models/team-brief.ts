@@ -1,6 +1,6 @@
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { dateText, momentText, type TeamBrief, type TeamFacts, type TeamGoal, type TeamMember, type TeamPermissionDuration, type TeamResult, type TeamTarget } from '../../../domain/team/team-brief';
-import { countText, sentenceStart } from './decide-item';
+import { countText, sentenceStart } from '../../decide';
 export { initial, momentText, readTeamBrief } from '../../../domain/team/team-brief';
 export type { TeamBrief, TeamFacts, TeamGoal, TeamMember, TeamResult, TeamTarget } from '../../../domain/team/team-brief';
 
@@ -18,6 +18,8 @@ export interface TeamGoalDetail {
   readonly steps: readonly TeamStep[];
   readonly journal: readonly { readonly at: string; readonly by: string; readonly text: string }[];
   readonly documents: readonly { readonly project: string; readonly key: string; readonly title: string }[];
+  /** The goal's own document (AGT-5554); absent without one. */
+  readonly page?: { readonly project: string; readonly key: string; readonly title: string };
 }
 
 export interface TeamMemberDetail {
