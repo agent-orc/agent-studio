@@ -527,7 +527,14 @@ repository, so it runs only for one of these reasons:
 - `process-start`: no full check has succeeded since the server started.
 - `empty-objects`: the search found an empty object file.
 - `git-error`: a server Git command in this repository reported a missing or
-  corrupt object since the last successful check.
+  corrupt object since the last successful check. Git prints `bad object <id>`
+  also for a commit that was never fetched. After a passed `git-error` or
+  `process-start` check, Studio remembers the full object IDs reported this way
+  as unknown, and a report that names only a remembered ID starts no check. Any
+  other damage text, or one without a full ID, always counts. Studio keeps at
+  most 1,000 IDs per repository in memory, drops the oldest first, and forgets
+  them all when a check fails, when an empty object file is found and at the
+  `interval` check, which finds damage behind a remembered ID.
 - `remaining-damage`: damage was found and no later check has succeeded. This
   repeats at every call until the repository is repaired.
 - `interval`: the last successful check is six hours old.
@@ -535,7 +542,10 @@ repository, so it runs only for one of these reasons:
 
 At most one full check runs at a time over all repositories. Each one writes one
 Information log line:
-`checkout-full-check repository=<path> reason=<reason> durationMs=<ms> result=<passed|failed|cancelled|error>`.
+`checkout-full-check repository=<path> reason=<reason> durationMs=<ms> result=<passed|failed|cancelled|error> command=<git command|none> object=<id|none>`.
+For `git-error`, `command` and `object` name the first report the last successful
+check did not cover; `object` is `none` when that error named no single full ID.
+Every other reason logs `none` for both.
 A failed Git connectivity check is reported as a project-scoped
 `server-checkout.damaged` Needs you occurrence with the checkout path and
 object diagnostics. Studio attempts object-only recovery from origin and
