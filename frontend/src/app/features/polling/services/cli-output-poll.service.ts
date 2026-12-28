@@ -10,7 +10,7 @@ interface TaskRef {
 
 /**
  * Owns the live-CLI side of the job-detail view: the rolling output
- * buffer, the elapsed-time ticker, and the 2 s output-poll loop. The
+ * buffer, the elapsed-time ticker, and the output-poll loop. The
  * component supplies the current job (via setJob) and the methods
  * below; the service drives all timers + signals from there.
  *
@@ -40,6 +40,21 @@ function capLines(lines: CliOutputLine[]): CliOutputLine[] {
   return lines.slice(-MAX_RENDERED_LINES);
 }
 
+const POLL_INTERVAL_MS = 2000;
+/** New lines make the page prepare its whole log again, so a long one is read less often. */
+const LONG_LOG_POLL_INTERVAL_MS = 5000;
+const LONG_LOG_LINES = 500;
+
+/** Compares from the tail, where a grown or rolled log differs first. */
+function sameLines(a: CliOutputLine[], b: CliOutputLine[]): boolean {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = a.length - 1; i >= 0; i--) {
+    if (a[i].text !== b[i].text || a[i].timestamp !== b[i].timestamp || a[i].stream !== b[i].stream) return false;
+  }
+  return true;
+}
+
 @Injectable()
 export class CliOutputPollService implements OnDestroy {
   private jobService = inject(TaskService);
@@ -54,7 +69,9 @@ export class CliOutputPollService implements OnDestroy {
   // the authoritative server state. We keep it separate from the optimistic
   // echo buffer so a poll round-trip never wipes the user's just-typed
   // follow-up off the screen.
-  private readonly polledOutput = signal<CliOutputLine[]>([]);
+  // An answer with the same lines keeps the current array, so nothing that
+  // derives from the log runs again while no new line arrives.
+  private readonly polledOutput = signal<CliOutputLine[]>([], { equal: sameLines });
   /** The server's name for the end of `polledOutput`; null asks for the whole output. */
   private outputPosition: string | null = null;
   private readonly pendingUserLines = signal<CliOutputLine[]>([]);
@@ -168,26 +185,32 @@ export class CliOutputPollService implements OnDestroy {
     const generation = this.pollGeneration;
     const poll = () => {
       const job = this.currentJob;
-      if (!this.isRunning() || generation !== this.pollGeneration || !job) return;
+      if (generation !== this.pollGeneration || !job) return;
       // Cycle 3: skip the fetch (but keep the timer) when the tab is
       // backgrounded - re-arm so we resume cleanly when the user comes
-      // back, without burning a request every 2 s for a buffer nobody
+      // back, without burning a request per interval for a buffer nobody
       // is reading right now.
       if (typeof document !== 'undefined' && document.hidden) {
-        this.pollTimeout = setTimeout(poll, 2000);
+        this.pollTimeout = setTimeout(poll, POLL_INTERVAL_MS);
         return;
       }
+      // The run ended since the last read: read once more for the lines it
+      // wrote in between, then let the loop end.
+      const lastRead = !this.isRunning();
       const position = this.outputPosition;
       this.jobService.getJobOutputAfter(job.id, job.watchPath, position).subscribe({
         next: (answer) => {
           if (generation !== this.pollGeneration) return;
           // Another answer moved the buffer on while this one travelled, so its
           // lines no longer follow the buffer; the next poll asks again.
-          if (position === this.outputPosition) this.applyOutput(answer);
-          this.pollTimeout = setTimeout(poll, 2000);
+          const overtaken = position !== this.outputPosition;
+          if (!overtaken) this.applyOutput(answer);
+          const interval = this.polledOutput().length >= LONG_LOG_LINES ? LONG_LOG_POLL_INTERVAL_MS : POLL_INTERVAL_MS;
+          this.pollTimeout = lastRead && !overtaken && !this.isRunning() ? null : setTimeout(poll, interval);
         },
         error: () => {
-          this.pollTimeout = setTimeout(poll, 5000);
+          if (generation !== this.pollGeneration) return;
+          this.pollTimeout = lastRead && !this.isRunning() ? null : setTimeout(poll, 5000);
         },
       });
     };
@@ -256,6 +279,7 @@ export class CliOutputPollService implements OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.pollGeneration += 1;
     this.isRunning.set(false);
     this.clearPollTimer();
     this.clearElapsedTimer();

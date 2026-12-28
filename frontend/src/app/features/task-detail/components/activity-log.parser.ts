@@ -27,10 +27,20 @@ import { sanitizeProjectionLines } from './conversation-projection';
  * wrapper - the legacy activity-log Conversation/Trace views, the live-status
  * derivation below, and the protocol pane's `buildConversationTurns` call - so
  * the guard applies uniformly. See {@link sanitizeProjectionLines}.
+ *
+ * The result is remembered per input array, so all views of one log share one
+ * parse. Callers must not change the result, nor the array after passing it in.
  */
 export function parseActivityLog(lines: CliOutputLine[]): ActivityLogGroup[] {
-  return parseActivityLogLib(sanitizeProjectionLines(lines));
+  let groups = parsedLogs.get(lines);
+  if (!groups) {
+    groups = parseActivityLogLib(sanitizeProjectionLines(lines));
+    parsedLogs.set(lines, groups);
+  }
+  return groups;
 }
+
+const parsedLogs = new WeakMap<CliOutputLine[], ActivityLogGroup[]>();
 
 export {
   buildConversationTurns,

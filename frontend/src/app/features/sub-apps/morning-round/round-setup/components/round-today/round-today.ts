@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, linkedSignal, output, signal } from '@angular/core';
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import { DialogComponent } from '@studio/ui/components/dialog/dialog.component';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
@@ -53,15 +53,20 @@ export class RoundTodayComponent {
   /** The member whose request is on its way. */
   protected readonly asked = signal<string | null>(null);
   protected readonly refused = signal<{ readonly instanceId: string; readonly sentence: string } | null>(null);
-  protected readonly over = signal<OverLimit | null>(null);
+  private readonly projectId = computed(() => this.project().id);
+  /** The question belongs to one project; another project closes it. */
+  protected readonly over = linkedSignal<string, OverLimit | null>({ source: this.projectId, computation: () => null });
 
   protected async writeAgain(instanceId: string, who: string, allowOverLimit = false): Promise<void> {
     if (this.asked()) return;
     this.over.set(null);
     this.refused.set(null);
     this.asked.set(instanceId);
+    const project = this.projectId();
     const answer = await this.setup.writeAgain(instanceId, allowOverLimit);
     this.asked.set(null);
+    // The answer for the project shown before.
+    if (this.projectId() !== project) return;
     if (answer.kind === 'refused') this.refused.set({ instanceId, sentence: answer.sentence });
     else if (answer.kind === 'over-limit') {
       this.over.set({ instanceId, who, needed: tokenText(answer.estimatedTokens), left: tokenText(answer.tokensLeft) });

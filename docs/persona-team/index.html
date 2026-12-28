@@ -1643,10 +1643,12 @@ importance = clamp(importance + managerAdjustment, floor, 100)    adjustment wit
 <tr><td><code>#/workspace/team/&lt;id&gt;</code></td><td>Team member page for one instance, with Feed, Reports, Proposals, Budget, Sheet, Charter and History. The Charter tab lets the Owner edit its display name and handle. Header controls: Ask, Run now, Pause or Resume, Deactivate. Ask opens the in-app chat. The composer location context of this tab carries the reference <code>team member:&lt;id&gt;</code>.</td></tr>
 </tbody></table>
 <h3>Decision endpoint</h3>
-<p><code>POST /api/workspaces/{id}/team-members/items/{itemId}/decision</code> with body <code>{ "outcome": …, "reason"?: string, "reviewAtUtc"?: ISO date }</code>. Outcomes are case-insensitive:</p>
-<pre>proposal               → accepted | rejected | deferred
-finding, decision-request, report-line → resolved
+<p><code>POST /api/workspaces/{id}/team-members/items/{itemId}/decision</code> with body <code>{ "outcome": …, "reason"?: string, "reviewAtUtc"?: ISO date, "chosenOption"?: string }</code>. Outcomes are case-insensitive:</p>
+<pre>proposal               → accepted | rejected | changed | deferred
+decision-request, objection → accepted | rejected | changed | resolved
+finding, report-line   → resolved
 decidable states       = open | draft | deferred</pre>
+<p><code>chosenOption</code> is the exact text of one option of a <code>decision-request</code>. It implies the outcome <code>accepted</code> and is stored with the decision; the member reads it in its next grounds.</p>
 <p>Proposals go through the improvement scout's lifecycle. The scout has no code of its own yet, so <code>TeamMemberProposalLifecycle</code> adapts the pieces that lifecycle is made of:</p>
 <ul>
 <li><b>accepted</b>: the proposal's <code>dossierKey</code> must name a concept card in sight review or completed whose Dossier passes the <code>promote-concept</code> plan. The proposal becomes one coding card in Preparation through the promote-concept spawn ledger, with ledger reason <code>team-member-proposal:&lt;itemId&gt;</code>. It carries the Dossier provenance and section, and a prompt that names the team member, role, item and occurrence. The item records <code>promotedTaskKey</code>. Repeating the request returns the same card.</li>

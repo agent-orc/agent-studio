@@ -82,6 +82,6 @@ test('a running card appends the later lines it asks for', async ({ page }) => {
   mkdirSync(RESULTS, { recursive: true });
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(page, theme);
-    await page.screenshot({ path: join(RESULTS, `running-output-position-${theme}--mocked.png`) });
+    await page.screenshot({ path: join(RESULTS, `running-output-position-${theme}--mocked.png`), animations: 'disabled' });
   }
 });

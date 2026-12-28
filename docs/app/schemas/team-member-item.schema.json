@@ -36,6 +36,13 @@
     "deadlineUtc": {"type": ["string", "null"], "format": "date-time"},
     "draftCard": {"type": "boolean"},
     "options": {"type": ["array", "null"], "minItems": 2, "maxItems": 4, "items": {"type": "string"}},
+    "optionNotes": {
+      "description": "What each option of a decision request leads to, in the order of options.",
+      "type": ["array", "null"],
+      "minItems": 2,
+      "maxItems": 4,
+      "items": {"type": "string", "minLength": 1, "maxLength": 300}
+    },
     "recommendedOption": {"type": ["string", "null"]},
     "dossierKey": {"type": ["string", "null"], "maxLength": 100},
     "dossierSection": {"type": ["string", "null"], "maxLength": 100},
@@ -48,6 +55,7 @@
       "required": ["outcome", "reason", "actor", "atUtc"],
       "properties": {
         "outcome": {"enum": ["accepted", "rejected", "changed"]},
+        "chosenOption": {"type": "string", "minLength": 1},
         "reason": {"type": "string"},
         "actor": {"type": ["string", "null"]},
         "atUtc": {"type": "string", "format": "date-time"}

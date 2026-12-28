@@ -277,13 +277,17 @@ public static class SystemEndpoints
             return Results.Ok();
         });
 
-        app.MapGet("/healthz", (HttpContext context, PublishedArtifactSha published,
+        app.MapGet("/healthz", (HttpContext context, PublishedArtifactSha published, MergeIntoDevelopRunner integration,
             IConfiguration configuration, AgentStudio.Security.NetworkedLoginAddressHealth loginAddressHealth) =>
         {
             var identity = ReadBuildIdentity();
             context.Response.Headers["X-Agent-Studio-Tag"] = identity.Tag;
             if (published.Value is not null)
                 context.Response.Headers["X-Agent-Studio-Commit"] = published.Value;
+            // AGT-5539: a deploy closes integration admission before it replaces the server. The outage watch
+            // on the second host reads this and waits with its alarm.
+            if (integration.IsSpeculativeAdmissionHeld)
+                context.Response.Headers[AgentStudio.TaskServer.Contracts.HostRecoveryRoutes.PlannedSwitchHeader] = "true";
             IResult result = AgentStudio.Security.SecurityProfiles.IsNetworked(configuration) && !loginAddressHealth.Healthy
                 ? Results.Problem("A login resolved to a trusted proxy or private address.", statusCode: 503)
                 : Results.Ok("ok");

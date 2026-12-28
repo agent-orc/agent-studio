@@ -458,7 +458,11 @@ lives in `features/mobile/`:
   reads the detail with `view: "brief"` and sends the answer through the
   desktop's calls: `decideCard`, `WorkbenchDecisionStore`,
   `DecisionActionService`, the operator approval and decision record routes,
-  and `continueJob` for a stuck card. A repeat after a lost connection reuses
+  and `continueJob` for a stuck card. A question of a team member (kind
+  `team-member-item`) is read from its item and answered with `chosenOption` on the
+  decision route of the item. That route takes no revision, so the service reads the
+  item again first and sends nothing when the question changed; a comment is
+  sent as `reason`. A repeat after a lost connection reuses
   the idempotency key. A question that the detail marks with `acceptsOwnAnswer`
   also takes the person's own words, and every answer can carry a comment. It is
   written in `app-comment-field` (`components/comment-field/`, four rows that grow
@@ -470,16 +474,21 @@ lives in `features/mobile/`:
   confirms the document decision again; a new comment on an option is then added
   below the recorded one. `DecideOutboxService` keeps unsent
   answers and, until the app closes, what the person entered.
-- The Team page (AGT-5397) lives in `pages/team/`: `team.ts` chooses between the
-  list, `#/m/team/archive` (the ended goals, AGT-5558),
-  `#/m/team/goal/<project>/<key>` and `#/m/team/member/<instance>`.
+- The Team page (AGT-5397, AGT-5593) lives in `pages/team/`: `team.ts` chooses between
+  `team-list` with its tabs People (`#/m/team`, `team-people`) and Goals
+  (`#/m/team/goals`, `team-goals`), `#/m/team/archive` (the ended goals, AGT-5558,
+  linked from Goals), `#/m/team/goal/<project>/<key>` and `#/m/team/member/<instance>`.
+  The notice about the permission stands above both tabs. `isSubPath()` in `mobile-route.ts` says that the address of a tab is no
+  sub-page, so the navigation bar stays; a tab replaces the history entry of the
+  other one. `team-goal-question` finds the question a goal waits for in
+  `DecideListService` by `waitsForKeys` and opens it under `#/m/decide`.
   `TeamBriefService` reads `GET /api/workspaces/{id}/team-members/brief` and its
   three details for the workspace selected on this device, else the first one with
   members, and sends `POST .../renew-grants` after `app-owner-step-up`. The words
-  for every state are in `models/team-brief.ts`, and those of the renewal follow
-  `team.permissionDuration`. A goal names the decisions of its document that wait
-  for the person; `DecideListService.startDocumentWalk()` opens Decide with these
-  only (AGT-5555). "Write to" hands `@handle` to
+  for every state are in `models/team-brief.ts` and `models/goal-text.ts`,
+  and those of the renewal follow `team.permissionDuration`. A goal names the decisions of
+  its document that wait for the person; `DecideListService.startDocumentWalk()` opens
+  Decide with these only (AGT-5555). "Write to" hands `@handle` to
   `ChatComposerHandoffService.address()` and opens the member's project in the
   full Studio; `OrchestratorPanelStateService.closeOnNavigation()` keeps the chat
   dock open until its composer took the text.
@@ -681,7 +690,9 @@ conversation (below) starts lookups. "Schedule and skills" saves at once.
   project and for the whole workspace (operator approvals name no project).
   `roleOfQuestion` in `models/round-question.ts` picks the page: release and deploy
   for the release manager, `environment.incident-open` for deployment and hosting,
-  all else for the chief of staff.
+  all else for the chief of staff. A question of a team member stands on the page of
+  that member, whatever its title says; one of a member without a page in this round
+  goes to the chief of staff.
 - `RoundAnswersService` keeps the chosen answers in memory, for as long as the round
   is open, and sends them one after the other through `DecideQuestionService`, so the
   requests are those of the Decide page. An answer the server refuses with `step-up-required`

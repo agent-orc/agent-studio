@@ -709,4 +709,6 @@ public static class OrchestratorLogTopics
     public const string HostPauseBegan = "host-pause-began";
     /// <summary>AGT-5478: that pause ended.</summary>
     public const string HostPauseEnded = "host-pause-ended";
+    /// <summary>AGT-5539: a message of the deploy service about a new version of Studio.</summary>
+    public const string StudioVersion = "studio-version";
 }
