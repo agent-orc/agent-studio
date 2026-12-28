@@ -181,6 +181,47 @@ describe('ProjectOperationsComponent', () => {
     }
   });
 
+  it('marks the after-merge run that a link names and says when it is gone', async () => {
+    const previousHash = window.location.hash;
+    window.history.replaceState(null, '', '#/projects/PROJ-002/deploy?view=operations&run=run-2');
+    const previousScroll = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
+    const scrolled: (string | null)[] = [];
+    Object.defineProperty(Element.prototype, 'scrollIntoView', {
+      configurable: true, value(this: Element) { scrolled.push(this.getAttribute('data-run')); },
+    });
+    try {
+      const fixture = TestBed.createComponent(ProjectOperationsComponent);
+      fixture.componentRef.setInput('projectName', 'demo');
+      fixture.detectChanges();
+      const run = (id: string) => ({ id, kind: 'window', status: 'red', tipSha: 'a'.repeat(40), startedAtUtc: '2026-12-24T09:00:00Z', executionHost: null });
+      TestBed.inject(HttpTestingController).expectOne('/api/projects/demo/post-merge-runs').flush([run('run-1'), run('run-2')]);
+      fixture.detectChanges();
+      const host = fixture.nativeElement as HTMLElement;
+      expect([...host.querySelectorAll('tr[aria-current]')].map(row => row.getAttribute('data-run'))).toEqual(['run-2']);
+      expect(host.querySelector('[data-testid="after-merge-run-missing"]')).toBeNull();
+      expect(scrolled).toEqual(['run-2']);
+
+      // A refresh builds the rows again and keeps the mark, but does not move the page.
+      fixture.componentInstance.load('demo');
+      fixture.detectChanges();
+      TestBed.inject(HttpTestingController).expectOne('/api/projects/demo/post-merge-runs').flush([run('run-3'), run('run-2')]);
+      fixture.detectChanges();
+      expect(host.querySelector('tr[aria-current]')?.getAttribute('data-run')).toBe('run-2');
+      expect(scrolled).toEqual(['run-2']);
+
+      window.history.replaceState(null, '', '#/projects/PROJ-002/deploy?view=operations&run=run-9');
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+      fixture.detectChanges();
+      expect(host.querySelector('tr[aria-current]')).toBeNull();
+      expect(host.querySelector('[data-testid="after-merge-run-missing"]')?.textContent).toContain('run-9');
+      fixture.destroy();
+    } finally {
+      if (previousScroll) Object.defineProperty(Element.prototype, 'scrollIntoView', previousScroll);
+      else Reflect.deleteProperty(Element.prototype, 'scrollIntoView');
+      window.history.replaceState(null, '', previousHash || '/');
+    }
+  });
+
   it('loads another log page without losing the first page and names a failed store read', async () => {
     const fixture = TestBed.createComponent(ProjectOperationsComponent);
     fixture.componentRef.setInput('projectName', 'demo');

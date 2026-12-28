@@ -183,8 +183,10 @@ deleted file only loses the history. Writers use
 `POST /api/v1/failure-fingerprints`; see
 [the API](../domains/tasks.md#without-a-standalone-task-server).
 
-`<TaskRepository>/.metadata/morning-rounds/` holds the texts of the morning
-round; see [Morning rounds](#morning-rounds-agt-5543).
+`<TaskRepository>/.metadata/morning-rounds/` holds the texts and the daily values
+of the morning round, `<TaskRepository>/.metadata/morning-round-choices/` the
+widgets the Owner chose; see [Morning rounds](#morning-rounds-agt-5543) and
+[Morning round board](#morning-round-board-agt-5603).
 
 `<TaskRepository>/.metadata/migrations/superseded-commits-v1.json` is the
 durable report and completion marker for the one-time historical delivery-round
@@ -280,6 +282,61 @@ is empty. The route needs the Owner role (`workspace.administer`); any other
 signed-in person gets 403. An unknown project answers 404 `not-found`, another date format 400
 `invalid-date`, and an unreadable file 500 `round-unreadable`. No route writes a
 round; the sessions of the members do that inside Studio.
+
+### Morning round board (AGT-5603)
+
+`GET /api/projects/{projectName}/morning-round/board` returns `{date, members}`
+with one member per role, in the order of the page. A member has three key
+figures, a comparison, all widgets of the role with their chart data, and the
+chosen widget ids `overview` and `report`. Studio computes every figure from
+stored facts (`backend/Features/MorningRound/Board/`); a member never writes one.
+The records are in `RoundBoardContract.cs`, the widgets in `RoundWidgetCatalog.cs`.
+
+- A widget nobody measures has `state` `not-measured`, `chart` null and a `reason`
+  in plain words. A failing source does this to its own widgets only.
+- The comparison is today, yesterday and last week; for the release manager it is
+  the last three deploys. A value that is not stored is "–".
+- `judgement` says whether a value or its change is good for the project.
+- Every source is kept for 60 seconds. The answer waits at most
+  `MorningRound:SourceBudgetMs` (1500) for them. A slower source shows its last
+  reading, or that it is still being read, and comes with a later answer.
+
+`<TaskRepository>/.metadata/morning-rounds/<workspace id>/<project id>/figures/<yyyy-MM-dd>.json`
+keeps the values of a local day that no other store has a history of. The first
+read of the day writes them. The end of a round, when every role has a text, has
+failed or is not staffed, replaces them, except the open questions, which belong to
+the person who asks. A file is kept for 35 days. A missing or unreadable day
+counts as not stored.
+
+```json
+{
+  "schemaVersion": 1, "date": "2026-12-28",
+  "values": { "goals.on-course": 5, "goals.watch": 1, "questions.due": 1, "questions.open": 3, "quota.expected": 93.5, "systems.running": 2 },
+  "expiredQuotas": [{ "subscription": "claude", "resetUtc": "2026-12-24T06:00:00Z", "unusedPercent": 12.5 }]
+}
+```
+
+`expiredQuotas` goes from day to day, up to eight resets per subscription,
+because the quota readings themselves are kept for two weeks.
+
+`PUT /api/projects/{projectName}/morning-round/board/{roleId}/choice` with
+`{"overview": "test-grid", "report": ["test-grid", "open-bugs"]}` stores the
+widgets of one role and returns them. The choices of a project are in
+`<TaskRepository>/.metadata/morning-round-choices/<workspace id>/<project id>.json`
+as `{schemaVersion, roles}`. This is a setting, so workspace commits keep it.
+Without a choice the overview shows the first widget and the report the first
+three, for the quality lead four.
+
+Both routes need the Owner role (`workspace.administer`). The choice is refused with:
+
+| Status and code | Refused |
+|---|---|
+| 404 `not-found` | An unknown project or role |
+| 400 `choice-incomplete` | No widget for the overview, or an empty report |
+| 400 `unknown-widget` | An id that is not a widget of the role |
+| 400 `duplicate-widget` | A widget twice in the report |
+| 400 `too-many-widgets` | More than four widgets for the report |
+| 500 `choice-not-stored` | The file could not be read or written; the earlier choice stays |
 
 ## Operational Boundary
 

@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, input } from '@angular/core';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
-import { portraitOf } from '../../models/round-role';
+import { portraitOf } from '../../../../../domain/morning-round/round-roles';
 import { notStaffed, ready, type RoundStop } from '../../models/round-seat';
 
 /** All six members in one row; the current one is marked, and a sign says who needs the Owner. */

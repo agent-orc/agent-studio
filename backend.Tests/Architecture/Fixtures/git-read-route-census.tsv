@@ -371,10 +371,12 @@
 /api/projects/{projectName}/green-deploy-release	free	-	-	-
 /api/projects/{projectName}/improvements	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/improvements/losses	free	-	-	-
+/api/projects/{projectName}/improvements/missed-faults	free	-	-	-
 /api/projects/{projectName}/incident-webhook	free	-	-	-
 /api/projects/{projectName}/lane-sort-strategies	free	-	-	-
 /api/projects/{projectName}/milestones	free	-	-	-
 /api/projects/{projectName}/morning-round	free	-	-	-
+/api/projects/{projectName}/morning-round/board	reachable	measured-zero	-	-
 /api/projects/{projectName}/operator-sweeps	free	-	-	-
 /api/projects/{projectName}/post-work/shadow	free	-	-	-
 /api/projects/{projectName}/pipeline-definition	reachable	gap	Pipeline	Pipeline reads from the Git fact store
