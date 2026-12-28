@@ -273,3 +273,21 @@ function line(text: string, stream = 'stdout', timestamp = '2026-04-26T12:00:00.
   };
 }
 
+describe('parseActivityLog shared result', () => {
+  const log = (): CliOutputLine[] => [
+    { timestamp: '2026-12-28T10:00:00.000Z', stream: 'stdout', text: 'Looking at the log.' },
+  ];
+
+  it('parses the same array once', () => {
+    const lines = log();
+    expect(parseActivityLog(lines)).toBe(parseActivityLog(lines));
+  });
+
+  it('parses a new array again', () => {
+    const lines = log();
+    const first = parseActivityLog(lines);
+    const second = parseActivityLog([...lines, { ...lines[0], stream: 'user', text: 'Thanks' }]);
+    expect(second).not.toBe(first);
+    expect(second.length).toBe(first.length + 1);
+  });
+});
