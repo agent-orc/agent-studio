@@ -6,6 +6,7 @@ using AgentStudio.Registry;
 using AgentStudio.Security;
 using AgentStudio.Shared;
 using AgentStudio.Tasks;
+using AgentStudio.TeamMembers;
 
 namespace AgentStudio.Operator;
 
@@ -16,9 +17,13 @@ internal static class DecisionBriefGroups
     internal const string Stuck = "stuck";
 }
 
+/// <summary>The team member that asks: its instance, the workspace that holds its items, its name and the title of its role.</summary>
+internal sealed record DecisionBriefMember(string WorkspaceId, string InstanceId, string RoleId, string Name, string Role);
+
 /// <summary>
 /// One waiting item. <see cref="SubjectKind"/>, <see cref="SubjectKey"/>, <see cref="Project"/> and
-/// <see cref="DecisionId"/> select its detail; kind <c>record</c> names a decision record instead.
+/// <see cref="DecisionId"/> select its detail; kind <c>record</c> names a decision record and kind
+/// <c>team-member-item</c> a decision request of <see cref="Member"/> instead.
 /// The occurrence ID starts with the occurrence type of the attention list.
 /// </summary>
 internal sealed record DecisionBriefItem(string OccurrenceId, string SubjectKind, string SubjectKey, string Group,
@@ -35,6 +40,9 @@ internal sealed record DecisionBriefItem(string OccurrenceId, string SubjectKind
     public int Choices { get; init; }
     /// <summary>Label of the recommended choice.</summary>
     public string? Recommended { get; init; }
+    public DecisionBriefMember? Member { get; init; }
+    /// <summary>The options of a decision request, shortened like the title; the item has them in full.</summary>
+    public IReadOnlyList<string>? Options { get; init; }
 }
 
 internal sealed record DecisionBriefCounts(int Questions, int Accept, int Stuck);
@@ -51,16 +59,20 @@ internal sealed record WaitingDecisions(IReadOnlyList<DecisionBriefItem> Items, 
 
 /// <summary>
 /// AGT-5395: <c>GET /api/operator/attention/brief</c>, everything that waits for this person in plain
-/// text, longest wait first. It joins the decisions of the attention list, the open Dossier questions
-/// and the team decisions; notices are not part of it.
+/// text, longest wait first. It joins the decisions of the attention list, the open Dossier questions,
+/// the team decisions and the decision requests of team members; notices are not part of it.
 /// </summary>
 internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, DecisionDeskReadModel desk,
     StudioDecisionStore records, ProjectRegistry projects, TaskScannerService scanner, AccessSecurityStore security,
-    DecisionDeskPersonSteps personSteps)
+    DecisionDeskPersonSteps personSteps, WorkspaceRegistry workspaces, TeamMemberItemStore memberItems,
+    TeamMemberActivationStore activations)
 {
     /// <summary>The answer shortens its titles and texts together until it fits; the detail has the full text.</summary>
     internal const int MaxBytes = 58_000;
+    internal const string MemberRequest = "team-member-item";
     private const int TitleLimit = 120;
+    /// <summary>Below this title length a crowded answer leaves the options out.</summary>
+    private const int OptionsFrom = 80;
     private static readonly (int Text, int Title)[] Limits =
         [(DecisionShortText.Limit + PlainReasonCatalog.MissingLimit, TitleLimit), (DecisionShortText.Limit, TitleLimit), (220, TitleLimit), (160, 100), (110, 90), (80, 80), (60, 60), (40, 40), (30, 30)];
     // The body is JSON for a script, never markup, so quotes and accents stay one character.
@@ -111,6 +123,13 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
                 .Where(entry => owner && entry.Pinned && (entry.Approval is not null || entry.AddresseeKind == "owner"))
                 .Select(entry => records.Read(entry.Id)).OfType<StudioDecisionRecord>()
                 .Where(record => record.Status == StudioDecisionStatuses.Open).Select(Record));
+            // Only the Owner can answer a request, so nobody else sees it here.
+            foreach (var workspace in owner ? workspaces.List() : [])
+            {
+                var requests = DecisionDeskBrief.ReadOptional(() => MemberRequests(workspace.Id));
+                if (requests is null) unread++;
+                items.AddRange(requests ?? []);
+            }
         }
         return new(items.OrderBy(item => item.WaitingSince).ThenBy(item => item.OccurrenceId, StringComparer.Ordinal).ToArray(),
             unread, unreadProjects);
@@ -130,6 +149,7 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
                     Title = DecisionShortText.Cut(item.Title, title),
                     ShortText = DecisionShortText.Cut(item.ShortText, text),
                     Recommended = item.Recommended is null ? null : DecisionShortText.Cut(item.Recommended, title),
+                    Options = title < OptionsFrom ? null : item.Options?.Select(option => DecisionShortText.Cut(option, title)).ToArray(),
                     WaitingSince = item.WaitingSince.AddTicks(-(item.WaitingSince.Ticks % TimeSpan.TicksPerSecond)),
                 }).ToArray(), unread), Wire);
             if (answer.Length <= MaxBytes) break;
@@ -194,6 +214,30 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
             Project = project?.Id,
             ProjectName = project?.DisplayName,
             Choices = record.Options.Count,
+        };
+    }
+
+    private DecisionBriefItem[] MemberRequests(string workspaceId)
+        => memberItems.List(workspaceId)
+            .Where(item => item.Kind == TeamMemberItemKinds.DecisionRequest && TeamMemberItemStates.IsDecidable(item.State))
+            .Select(item => MemberItem(workspaceId, item, activations.FindByRecordKey(workspaceId, item.TeamMemberId),
+                item.Project is null ? null : projects.FindByIdOrDisplayName(item.Project)))
+            .OfType<DecisionBriefItem>().ToArray();
+
+    /// <summary>Null when the request cannot be answered any more: its member is retired or its project archived.</summary>
+    internal static DecisionBriefItem? MemberItem(string workspaceId, TeamMemberItemV1 item, TeamMemberActivationV1? member, ProjectRecord? project)
+    {
+        if (member?.State == TeamMemberStates.Retired || project?.Archived == true) return null;
+        var role = member?.Descriptor.Title ?? item.RoleId;
+        return new($"{MemberRequest}|{item.Id}", MemberRequest, item.Id, DecisionBriefGroups.Questions,
+            Title(item.Title), DecisionShortText.Of(item.Summary ?? item.Body, item.Title), item.CreatedAtUtc)
+        {
+            Project = project?.Id ?? item.Project,
+            ProjectName = project?.DisplayName ?? item.Project,
+            Choices = item.Options?.Count ?? 0,
+            Recommended = Label(item.RecommendedOption),
+            Options = item.Options?.Select(option => Title(option)).ToArray(),
+            Member = new(workspaceId, item.InstanceId!, item.RoleId, member?.Name ?? member?.DisplayName ?? role, role),
         };
     }
 

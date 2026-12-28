@@ -14,6 +14,8 @@ const QUESTION: DecideQuestion = {
   options: [{ id: 'a', label: 'One', text: 'It is fast.', recommended: true }, { id: 'b', label: 'Two', text: ' ' }],
 };
 
+const MEMBER = { workspaceId: 'ws', instanceId: 'TMI-4', roleId: 'quality-lead', name: 'Jordan', role: 'Quality lead' };
+
 function row(more: Partial<RoundRow> = {}): RoundRow {
   return { id: 'card|A-1', item: QUESTION.item, role: 'chief-of-staff', question: QUESTION, read: 'ready', chosen: [], result: null, waiting: true, ...more };
 }
@@ -31,8 +33,15 @@ describe('roleOfQuestion', () => {
     ['decision-card.opened|P-1|A-2', 'Should both servers form one cluster?', 'chief-of-staff'],
     ['provider.sign-in-required|s-1', 'Sign in again on two machines', 'chief-of-staff'],
   ])('%s "%s" goes to %s', (id, title, role) => {
-    expect(roleOfQuestion(item(id, title))).toBe(role);
+    expect(roleOfQuestion(item(id, title), new Map())).toBe(role);
     expect(ROUND_ROLES.map(({ id: known }) => known)).toContain(role);
+  });
+
+  it('puts the question of a member on its own page, whatever its title says', () => {
+    const asked = item('team-member-item|pit_1', 'Does the next release wait?', { subjectKind: 'team-member-item', member: MEMBER });
+    expect(roleOfQuestion(asked, new Map([['quality-lead', 'TMI-4']]))).toBe('quality-lead');
+    expect(roleOfQuestion(asked, new Map([['quality-lead', 'TMI-9']])), 'another member stands on that page').toBe('chief-of-staff');
+    expect(roleOfQuestion(asked, new Map([['quality-lead', null]]))).toBe('chief-of-staff');
   });
 });
 
@@ -42,6 +51,8 @@ describe('questions of the round', () => {
     expect(isRoundQuestion(item('a', 'A', { project: undefined }), PROJECT)).toBe(true);
     expect(isRoundQuestion(item('a', 'A', { project: 'P-2' }), PROJECT)).toBe(false);
     expect(isRoundQuestion(item('a', 'A', { group: 'accept' }), PROJECT)).toBe(false);
+    expect(isRoundQuestion(item('a', 'A', { project: undefined, member: MEMBER }), PROJECT)).toBe(true);
+    expect(isRoundQuestion(item('a', 'A', { project: undefined, member: { ...MEMBER, workspaceId: 'ws-2' } }), PROJECT)).toBe(false);
   });
 
   it('count as unanswered until something is chosen, and again when it was not taken', () => {

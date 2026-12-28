@@ -27,7 +27,7 @@ public static class TeamMemberGroundsPolicy
         foreach (var row in ordered)
         {
             var entry = new TeamMemberGroundDecisionV1(row.Id, row.Kind, row.Title,
-                row.OwnerDecision?.Outcome ?? row.State, row.OwnerDecision?.Reason);
+                row.OwnerDecision?.Outcome ?? row.State, row.OwnerDecision?.Reason) { ChosenOption = row.OwnerDecision?.ChosenOption };
             var cost = JsonSerializer.SerializeToUtf8Bytes(entry, json).Length + (selected.Count == 0 ? 0 : 1);
             if (bytes + cost > budget || omitted?.Count > omittedBefore)
             {

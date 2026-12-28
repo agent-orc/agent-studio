@@ -39,7 +39,7 @@ export class RoundMinutesComponent {
     const sent = rows.filter(row => row.result?.kind === 'sent').length;
     if (rows.length === 0) return `No question of ${this.project().name} or its workspace is open.`;
     if (sent === rows.length) return 'The answers are recorded where each question came from.';
-    return sent > 0 ? 'What was not sent stays open in Decisions.' : 'Check them once, then send them together. An open one stays in Decisions.';
+    return sent > 0 ? 'What was not sent stays open.' : 'Check them once, then send them together. An open one keeps waiting.';
   });
   protected readonly sendLabel = computed(() => `Send ${counted(this.answers.toSend().length, 'answer', 'answers')}`);
   /** "Send" stays until the first answers went out, and as long as one can be sent. */

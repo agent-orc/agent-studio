@@ -3,11 +3,20 @@ import { attentionAge } from '../../operator-attention';
 export const DECIDE_GROUPS = ['questions', 'accept', 'stuck'] as const;
 export type DecideGroup = (typeof DECIDE_GROUPS)[number];
 
+/** The team member that asks; its items are in the named workspace. */
+interface DecideMember {
+  readonly workspaceId: string;
+  readonly instanceId: string;
+  readonly roleId: string;
+  readonly name: string;
+  readonly role: string;
+}
+
 /** One waiting item of `GET /api/operator/attention/brief`. */
 export interface DecideItem {
   readonly occurrenceId: string;
-  /** `record` names a decision record; the other kinds select a detail of the attention list. */
-  readonly subjectKind: 'card' | 'attention' | 'dossier' | 'record';
+  /** `record` names a decision record and `team-member-item` a question of `member`; the other kinds select a detail of the attention list. */
+  readonly subjectKind: 'card' | 'attention' | 'dossier' | 'record' | 'team-member-item';
   readonly subjectKey: string;
   readonly group: DecideGroup;
   readonly title: string;
@@ -20,6 +29,10 @@ export interface DecideItem {
   readonly heldCards?: number;
   readonly choices?: number;
   readonly recommended?: string;
+  /** Set for a question a team member asks. */
+  readonly member?: DecideMember;
+  /** The options of that question, shortened by the server. */
+  readonly options?: readonly string[];
 }
 
 export interface DecideAnswer {
@@ -45,6 +58,11 @@ export function waitingText(item: DecideItem, nowMs: number): string {
 export function heldText(item: DecideItem): string {
   const held = item.heldCards ?? 0;
   return held === 0 ? '' : held === 1 ? 'holds 1 card' : `holds ${held} cards`;
+}
+
+/** "asked by Casey, Release manager", or an empty text when no team member asks. */
+export function askedText({ member }: DecideItem): string {
+  return !member ? '' : 'asked by ' + (member.name === member.role ? member.name : `${member.name}, ${member.role}`);
 }
 
 export function countText(count: number, one: string, many: string): string {

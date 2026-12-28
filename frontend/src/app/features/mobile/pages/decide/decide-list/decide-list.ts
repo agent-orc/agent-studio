@@ -4,7 +4,7 @@ import { MobilePageComponent } from '../../../kit/mobile-page/mobile-page';
 import { MobileNotSentComponent } from '../../../kit/mobile-not-sent/mobile-not-sent';
 import { MobileStateComponent } from '../../../kit/mobile-state/mobile-state';
 import {
-  DECIDE_GROUPS, DecideListService, countText, sentenceStart, waitingText, type DecideGroup, type DecideItem,
+  DECIDE_GROUPS, DecideListService, askedText, countText, sentenceStart, waitingText, type DecideGroup, type DecideItem,
 } from '../../../../decide';
 import { mobileRoutePath } from '../../../models/mobile-route';
 import { DecideOutboxService } from '../../../services/decide-outbox.service';
@@ -56,7 +56,7 @@ export class DecideListComponent {
   }
 
   protected meta(item: DecideItem): string {
-    return sentenceStart([item.projectName, waitingText(item, Date.now())].filter(Boolean).join(' · '));
+    return sentenceStart([item.projectName, askedText(item), waitingText(item, Date.now())].filter(Boolean).join(' · '));
   }
 
   protected href(item: DecideItem): string {

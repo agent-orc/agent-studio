@@ -287,6 +287,7 @@ public sealed class TeamMemberGoals(GoalService goals, TaskScannerService cards,
                     DeadlineUtc = draft.DeadlineUtc > now ? draft.DeadlineUtc : now.AddDays(7),
                     Options = ["Hold the hard limit", "Owner decides how to proceed"],
                     RecommendedOption = "Hold the hard limit",
+                    OptionNotes = null,
                     DraftCard = false, DossierKey = null, DossierSection = null,
                     DraftTitle = null, DraftPrompt = null, Summary = null, Improvement = null,
                 });

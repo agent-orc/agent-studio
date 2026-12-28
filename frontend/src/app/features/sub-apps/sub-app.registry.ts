@@ -76,6 +76,7 @@ export const SUB_APPS: readonly SubAppManifest[] = [
       'POST /api/operator/attention/detail',
       'GET /api/auth/iam/operator-approvals',
       'GET /api/decision-records/{id}',
+      'GET /api/workspaces/{workspaceId}/team-members/items/{item}',
     ],
     actions: [
       'POST /api/tasks/{card}/decision',
@@ -85,6 +86,7 @@ export const SUB_APPS: readonly SubAppManifest[] = [
       'POST /api/auth/iam/operator-approvals/{approval}/reject',
       'POST /api/decision-records/{id}/approve-team-hire',
       'POST /api/decision-records/{id}/revert',
+      'POST /api/workspaces/{workspaceId}/team-members/items/{item}/decision',
       // The second factor; which address answers depends on the server.
       'POST /api/auth/step-up',
       'POST /api/auth/passkeys/step-up-options',

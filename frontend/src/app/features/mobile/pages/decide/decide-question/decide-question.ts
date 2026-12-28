@@ -13,7 +13,7 @@ import { MobileSheetComponent } from '../../../../../components/mobile-sheet/mob
 import { MobileStateComponent } from '../../../kit/mobile-state/mobile-state';
 import { MobileUndoComponent } from '../../../kit/mobile-undo/mobile-undo';
 import {
-  DecideListService, DecideQuestionService, heldText, proofText, sentenceStart, waitingText, type DecideOption, type DecideQuestion, type DecideReply,
+  DecideListService, DecideQuestionService, askedText, heldText, proofText, sentenceStart, waitingText, type DecideOption, type DecideQuestion, type DecideReply,
 } from '../../../../decide';
 import { OFFLINE_REASON } from '../../../models/state-line';
 import { ANSWER_CHANGED, ANSWER_NEEDS_FACTOR, DecideOutboxService, type UnsentAnswer } from '../../../services/decide-outbox.service';
@@ -103,7 +103,7 @@ export class DecideQuestionComponent {
   protected readonly meta = computed(() => {
     const question = this.question();
     if (!question) return '';
-    return sentenceStart([waitingText(question.item, Date.now()), heldText(question.item), question.changeable ? 'can be changed later' : '']
+    return sentenceStart([askedText(question.item), waitingText(question.item, Date.now()), heldText(question.item), question.changeable ? 'can be changed later' : '']
       .filter(Boolean).join(' · '));
   });
   protected readonly blocked = computed(() => this.readOnly() ? 'This is the public demo. You cannot answer here.' : this.question()?.blocked ?? null);
