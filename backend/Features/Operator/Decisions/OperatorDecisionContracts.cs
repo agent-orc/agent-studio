@@ -142,6 +142,8 @@ public static class OperatorOperations
         OperatorDecisionTypes.PostMergeRunsMissing => [OwnerDecide],
         // Revert, fix forward or strict are the owner's answers; the repair card is the evidence (RT-1).
         OperatorDecisionTypes.PostMergeRedIncident => [OwnerDecide, CardInspect],
+        // No operator operation repairs a slow page; the owner decides what follows (AGT-5639).
+        OperatorDecisionTypes.PageTooSlow => [OwnerDecide],
         OperatorDecisionTypes.CapacityUnderused => [CapacityRead, CardInspect],
         // Studio does not act on the head (AGT-5229); the owner takes the step the head needs.
         OperatorDecisionTypes.ChainHeadHolding => [CardInspect, CapacityRead],

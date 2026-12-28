@@ -263,7 +263,7 @@ item to the Owner. See
 
 The page speed measurement publishes `page-speed.over-limit` (AGT-5639), one per
 main page and deploy that moved a value of the page over its limit. The event is
-installation-wide, suggests no operation, and names the page, the deploy, both
+installation-wide, suggests `owner.decide`, and names the page, the deploy, both
 values and the limit in `reason`. The `evidence` link opens Insights. The event
 stays the same while the value stays over its limit and clears when a later
 deploy measures it within. See
