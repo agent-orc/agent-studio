@@ -28,6 +28,7 @@
            [attr.aria-labelledby]="comments() !== null ? 'dossier-rail-panel-tab-' + tab() : null">
         <div class="workspace__pane" [hidden]="tab() !== 'decisions'">
           <app-dossier-decision-rail [states]="states()" [locked]="locked()" [busy]="busy()" [active]="active()"
+            [cardStarts]="cardStarts()"
             (mark)="mark($event)" (note)="note($event)" (confirm)="confirm($event)" (reveal)="reveal($event)">
             <ng-content select="[railFoot]" />
           </app-dossier-decision-rail>
