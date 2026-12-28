@@ -17,29 +17,22 @@ internal sealed record DotNetReviewFile(string Project, string Path, string[] Cl
         var costs = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var (name, paths) in optional)
         {
-            // A class filter runs all partial declarations and inherited facts.
-            var pending = new Stack<string>([name]);
-            var seen = new HashSet<string>(StringComparer.Ordinal);
-            var startsHost = false;
-            var rows = new Dictionary<string, int>(StringComparer.Ordinal);
-            while (pending.TryPop(out var current))
+            // The outer filter also runs nested classes. Resolve each class's partial
+            // declarations and inherited facts separately so only its own host rate applies.
+            var classes = Declarations(name).ToLookup(part => part.Type.Name, StringComparer.Ordinal);
+            var fallback = OrdinaryCaseMilliseconds;
+            var estimates = new Dictionary<string, int>(StringComparer.Ordinal);
+            foreach (var group in classes)
             {
-                if (!seen.Add(current)) continue;
-                foreach (var file in byType[current])
-                {
-                    foreach (var declaration in file.ReviewSource.CaseDeclarations.Where(type => type.Name == current))
-                    {
-                        startsHost |= declaration.StartsHost;
-                        var path = paths.Contains(file.Path, StringComparer.Ordinal) ? file.Path : paths[0];
-                        rows[path] = rows.GetValueOrDefault(path) + declaration.Cases.Sum(test => test.Rows);
-                        foreach (var parent in declaration.Bases) pending.Push(parent);
-                    }
-                }
+                if (group.All(part => part.Type.Abstract)) continue;
+                var (rows, rate) = Estimate(group.Key, classes, paths);
+                if (group.Key == name) fallback = rate;
+                foreach (var (path, count) in rows)
+                    if (count > 0) estimates[path] = estimates.GetValueOrDefault(path) + count * rate;
             }
             // Custom facts can be visible to the index but absent from the xUnit row estimate.
             foreach (var path in paths)
-                costs[path] = costs.GetValueOrDefault(path)
-                    + Math.Max(1, rows.GetValueOrDefault(path)) * (startsHost ? HostCaseMilliseconds : OrdinaryCaseMilliseconds);
+                costs[path] = costs.GetValueOrDefault(path) + estimates.GetValueOrDefault(path, fallback);
         }
 
         return optional.SelectMany(pair => pair.Value.Select(path => (Path: path, Class: pair.Key)))
@@ -52,6 +45,38 @@ internal sealed record DotNetReviewFile(string Project, string Path, string[] Cl
                 return new DotNetReviewFile(project, group.Key, names, direct.Length > 0 ? direct : tokens,
                     costs[group.Key]);
             }).ToArray();
+
+        IEnumerable<(string Path, DotNetReviewCase.ClassCases Type)> Declarations(string owner)
+            => byType[owner].SelectMany(file => file.ReviewSource.CaseDeclarations
+                .Where(type => type.Owner == owner).Select(type => (file.Path, type)));
+
+        (Dictionary<string, int> Rows, int Rate) Estimate(string name,
+            ILookup<string, (string Path, DotNetReviewCase.ClassCases Type)> classes, string[] paths)
+        {
+            var pending = new Stack<string>([name]);
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var startsHost = false;
+            var rows = new Dictionary<string, int>(StringComparer.Ordinal);
+            while (pending.TryPop(out var current))
+            {
+                if (!seen.Add(current)) continue;
+                var parts = classes.Contains(current) ? classes[current]
+                    : Declarations(current).Where(part => part.Type.Name == current);
+                foreach (var (source, declaration) in parts)
+                {
+                    startsHost |= declaration.StartsHost;
+                    var path = paths.Contains(source, StringComparer.Ordinal) ? source : paths[0];
+                    rows[path] = rows.GetValueOrDefault(path) + declaration.Cases.Sum(test => test.Rows);
+                    var scope = current.LastIndexOf('.');
+                    foreach (var parent in declaration.Bases)
+                    {
+                        var sibling = scope < 0 ? parent : current[..(scope + 1)] + parent;
+                        pending.Push(classes.Contains(sibling) ? sibling : parent);
+                    }
+                }
+            }
+            return (rows, startsHost ? HostCaseMilliseconds : OrdinaryCaseMilliseconds);
+        }
     }
 }
 
@@ -110,9 +135,10 @@ internal sealed record DotNetReviewBudget(DotNetReviewFile[] Selected, DotNetRev
             file.Classes.All(name => planned.Contains((file.Project, name))));
         var selected = files[true].ToArray();
         var deferred = files[false].ToArray();
-        var seconds = Selected.Sum(file => file.Milliseconds) / 1000m;
+        var selectedSeconds = selected.Sum(file => (long)file.Milliseconds) / 1000m;
+        var deferredSeconds = deferred.Sum(file => (long)file.Milliseconds) / 1000m;
         yield return FormattableString.Invariant(
-            $"{SummaryPrefix} selected {selected.Length} optional files, {deferred.Length} deferred to the post-merge routine suite (budget estimate {seconds:F1} s of {LimitMilliseconds / 1000} s).");
+            $"{SummaryPrefix} selected {selected.Length} optional files (estimated {selectedSeconds:F1} s), {deferred.Length} deferred to the post-merge routine suite (estimated {deferredSeconds:F1} s), limit {LimitMilliseconds / 1000} s.");
         foreach (var file in selected) yield return Detail(file, "selected");
         foreach (var file in deferred) yield return Detail(file, "deferred");
     }

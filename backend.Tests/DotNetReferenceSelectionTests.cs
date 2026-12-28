@@ -163,6 +163,42 @@ public sealed class DotNetReferenceSelectionTests : IDisposable
         Assert.Equal(plan.Audit.Digest, replay.Audit.Digest);
     }
 
+    [Theory]
+    [InlineData(248, true, "597.8")]
+    [InlineData(249, false, "600.2")]
+    public void Fast_review_charges_nested_cases_to_the_outer_filter_at_their_own_rates(
+        int inlineRows, bool selected, string seconds)
+    {
+        BackendRepository();
+        const string path = "backend/Change.cs";
+        Write(path, "public class Change { }");
+        Write("backend.Tests/Container.cs", $$"""
+            public class Container
+            {
+                public abstract class ServerBase
+                {
+                    private TestHostFactory _host = new();
+                    [Fact] public void Inherited() { }
+                }
+                public class Hosted : ServerBase
+                {
+                    [Theory]{{string.Concat(Enumerable.Repeat("[InlineData(0)]", inlineRows))}}
+                    public void Runs(int value) => _ = typeof(Change);
+                }
+                public class Local
+                {
+                    [Fact] public void Runs() { }
+                }
+            }
+            """);
+
+        var plan = FastScope([path]);
+
+        Assert.Equal(selected, plan.Audit.SelectedTestClasses.Contains("Container"));
+        var decision = selected ? "selected" : "deferred";
+        Assert.Contains($"fast .NET review: {decision} backend.Tests/Container.cs (estimated {seconds} s)", plan.Audit.Reasons);
+    }
+
     [Fact]
     public void Fast_review_skips_an_oversized_inherited_host_and_continues_to_an_exact_fit()
     {
