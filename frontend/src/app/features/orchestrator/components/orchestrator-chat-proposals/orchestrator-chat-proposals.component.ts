@@ -1,6 +1,7 @@
 import { JsonPipe } from '@angular/common';
 import { OwnerStepUpComponent } from '../../../../components/owner-step-up/owner-step-up';
 import { stepUpErrorCode } from '../../../../services/step-up-error';
+import { MemberPresentationChangesComponent } from '../../../member-presentation';
 import { ChangePreviewComponent, changePreviewHeaders } from '../../../change-impact';
 import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
@@ -23,6 +24,7 @@ const KIND_TITLES: Readonly<Record<string, string>> = {
   'document.move': 'Move document',
   'goal.set': 'Edit goal',
   'member.model.set': 'Change member model',
+  'member.presentation.set': 'Change own look and voice',
   'agent-rule.set': 'Edit agent rule',
   'team.edit': 'Edit team',
 };
@@ -89,7 +91,7 @@ export function visibleChatProposals(turns: readonly OrchestratorChatTurn[]): Ch
   selector: 'app-orchestrator-chat-proposals',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [StatusIndicatorComponent, OrchestratorChatDocumentDraftComponent, ChangePreviewComponent, OwnerStepUpComponent, JsonPipe],
+  imports: [StatusIndicatorComponent, OrchestratorChatDocumentDraftComponent, ChangePreviewComponent, MemberPresentationChangesComponent, OwnerStepUpComponent, JsonPipe],
   templateUrl: './orchestrator-chat-proposals.component.html',
   styleUrl: './orchestrator-chat-proposals.component.scss',
 })

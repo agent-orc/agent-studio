@@ -19,7 +19,10 @@
         @if (proposal.decisionId; as decisionId) {
           <a class="proposal__decision-link" [href]="decisionHref(decisionId)">Decision {{ decisionId }}</a>
         }
-        @if (proposal.rationale) {
+        @if (proposal.kind === 'member.presentation.set') {
+          <app-member-presentation-changes [args]="proposal.args" />
+          <p class="proposal__rationale">Reason: {{ proposal.rationale }}</p>
+        } @else if (proposal.rationale) {
           <p class="proposal__rationale">{{ proposal.rationale }}</p>
         }
         @if (errorFor(proposal); as error) {

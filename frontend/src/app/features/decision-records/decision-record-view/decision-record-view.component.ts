@@ -15,6 +15,7 @@ import { ChangeComparisonComponent } from '../change-comparison/change-compariso
 import { ChangeEffectComponent } from '../change-effect/change-effect.component';
 import { TeamDecisionFlowComponent } from '../team-decision-flow/team-decision-flow.component';
 import { RevertProposalComponent } from '../revert-proposal/revert-proposal.component';
+import { MemberPresentationApprovalComponent, PRESENTATION_PROPOSAL } from '../../member-presentation';
 import { ChangeWatchStepComponent } from '../change-watch-step/change-watch-step.component';
 
 @Component({
@@ -23,7 +24,7 @@ import { ChangeWatchStepComponent } from '../change-watch-step/change-watch-step
   imports: [DatePipe, TitleCasePipe, DecimalPipe, CurrencyPipe, JsonPipe, NgTemplateOutlet,
     LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, OwnerStepUpComponent, DecisionVersionsComponent,
     ChangeConsequencesComponent, ChangeComparisonComponent, ChangeEffectComponent, TeamDecisionFlowComponent,
-    RevertProposalComponent, ChangeWatchStepComponent],
+    RevertProposalComponent, ChangeWatchStepComponent, MemberPresentationApprovalComponent],
   templateUrl: './decision-record-view.component.html',
   styleUrl: './decision-record-view.component.scss',
 })
@@ -56,6 +57,11 @@ export class DecisionRecordViewComponent {
   protected readonly consequences = computed(() => this.record()?.timeline[0]?.consequencesShown ?? null);
   /** AGT-4980: an open revert proposal of the Organisation department, answered by its addressee. */
   protected readonly revertProposal = computed(() => this.record()?.timeline[0]?.revertProposal ?? null);
+  /** AGT-5580: a member's proposal for its own look and voice. */
+  protected readonly presentation = computed(() => {
+    const proposal = this.record()?.timeline[0]?.chatProposal;
+    return proposal?.kind === PRESENTATION_PROPOSAL ? proposal : null;
+  });
 
   /** AGT-4978: change and team-change records measure their effect before and after. */
   protected readonly isChange = computed(() => ['change', 'team-change'].includes(this.record()?.timeline[0]?.kind ?? ''));
