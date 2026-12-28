@@ -115,6 +115,56 @@ public sealed class HostMemoryAdmissionTests
         Assert.Equal(ClaimGateReasons.Load, ClaimGateSnapshot.WithMemory(loadClosed, missing).Reason);
     }
 
+    // --------------------------------- pressure explained by a worker (AGT-5623)
+
+    private const string Heavy = "agent-runner.service/worker-heavy";
+
+    [Fact]
+    public void Pressure_of_one_throttled_worker_leaves_the_gate_open_and_names_the_worker()
+    {
+        var sample = Sample(available: 36 * GiB, pressure: 66.0);
+        WorkerMemoryPressure[] workers = [new(Heavy, 65.5, true), new("agent-runner.service/worker-calm", 0.4, false)];
+
+        var decision = HostMemoryAdmission.Decide(sample, workers);
+        var coding = Decide(sample, workers);
+        var review = ReviewSlotAdmissionPolicy.Decide(sample, 0, 4, 1.5, now: Now, workers: workers);
+        var gate = ClaimGateSnapshot.WithMemory(new ClaimLoadGateDto("open", 0.4, 1.5, 0, null, 1), decision);
+
+        Assert.False(decision.Closed);
+        Assert.Equal("worker-throttled: memory pressure 66.0% (some avg10) comes from "
+            + $"{Heavy} (65.5%) at its own memory limit, 36.0GiB available", decision.Detail);
+        Assert.True(coding.Admitted);
+        Assert.Contains(decision.Detail, coding.Reason);
+        Assert.True(review.Admitted);
+        Assert.Equal((ClaimGateReasons.WorkerThrottled, Heavy, 66.0), (gate.Reason, gate.ThrottledWorker, gate.MemoryPressureAvg10));
+    }
+
+    public static TheoryData<string, double, WorkerMemoryPressure[]> UnexplainedPressure => new()
+    {
+        { "no worker known", 36, [] },
+        { "worker under pressure but not throttled", 36, [new(Heavy, 65.5, false)] },
+        { "two throttled workers", 36, [new(Heavy, 65.5, true), new("agent-runner.service/worker-b", 5, true)] },
+        { "another worker stalls too", 36, [new(Heavy, 65.5, true), new("agent-runner.service/worker-b", 10, false)] },
+        { "ten percent left unexplained", 36, [new(Heavy, 56, true)] },
+        { "at the memory minimum", 62 * HostMemoryAdmission.MinimumAvailableFraction, [new(Heavy, 65.5, true)] },
+    };
+
+    [Theory]
+    [MemberData(nameof(UnexplainedPressure))]
+    public void Pressure_one_throttled_worker_does_not_explain_closes_the_gate(
+        string situation, double availableGiB, WorkerMemoryPressure[] workers)
+    {
+        var decision = HostMemoryAdmission.Decide(Sample(available: (long)(availableGiB * GiB), pressure: 66.0), workers);
+
+        Assert.True(decision.Reason == ClaimGateReasons.MemoryPressure, situation);
+        Assert.Null(decision.ThrottledWorker);
+    }
+
+    [Fact]
+    public void Too_little_available_memory_closes_the_gate_whatever_explains_the_pressure()
+        => Assert.Equal(ClaimGateReasons.MemoryAvailable, HostMemoryAdmission.Decide(
+            Sample(available: 9 * GiB, pressure: 66.0), [new(Heavy, 65.5, true)]).Reason);
+
     [Fact]
     public void Telemetry_carries_available_memory_swap_and_the_three_pressure_values()
     {
@@ -164,9 +214,10 @@ public sealed class HostMemoryAdmissionTests
         if (waits) Assert.Equal($"coding slots {active}/{max} in use, above the post-merge share of 50%", reason);
     }
 
-    private static HostResourceAdmissionDecision Decide(HostTelemetrySample sample)
+    private static HostResourceAdmissionDecision Decide(
+        HostTelemetrySample sample, IReadOnlyList<WorkerMemoryPressure>? workers = null)
         => HostAdmissionPolicy.DecideResources(sample, 0, 4, 1.5, envelope: null, roleQuotaCores: null,
-            diskPressure: null, isReview: false, Now);
+            diskPressure: null, isReview: false, Now, workers: workers);
 
     private static HostTelemetrySample Sample(long? available, double? pressure, long? total = 62 * GiB)
         => new(Now, 20, 2.0, 2.0, 2.0, available is { } free && total is { } all ? all - free : null, total,

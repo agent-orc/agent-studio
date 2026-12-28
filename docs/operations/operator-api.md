@@ -413,7 +413,10 @@ like the rest of the installation-wide runner facts. The answer is
   gate), `loadPerCore`, `threshold`, `thresholdSource` (`central` or
   `bootstrap`), `since`, `sustainedSeconds` and `observedAt` of the heartbeat,
   and `reason`, what closed a closed gate: `load`, `memory-available` or
-  `memory-pressure` (AGT-4234; null while open or from an older runner);
+  `memory-pressure` (AGT-4234; null while open or from an older runner). An open
+  gate has the reason `worker-throttled` while `throttledWorker`
+  (`<unit>/<cgroup>`, else null) alone explains the host's memory pressure
+  (AGT-5623, see [Memory next to load](setup/linux-runner-host.md#claim-load-threshold));
 - `claimHold`: a current coding heartbeat hold with `code`, `reason`,
   `since` and `observedAt`, or null when absent or expired;
 - `acceptance[]`: `cli`, `model`, `status` (`ready`, `unavailable` or

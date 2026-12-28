@@ -33,7 +33,7 @@
     <div><dt>Slots</dt><dd class="host__number" data-testid="remote-host-machine-slots" [attr.title]="runSlotsTooltip()">{{ machineSlotsLabel() }}
       @if (h.claimLoadGate; as gate) {
         <app-status-indicator [tone]="gate.state === 'closed' ? 'warning' : 'success'"
-          [label]="claimLoadGateLabel(gate)" [compact]="true" [wrap]="true"
+          [label]="claimLoadGateLabel(gate)" [detail]="claimLoadGateDetail(gate)" [compact]="true" [wrap]="true"
           testId="remote-host-claim-load-gate" />
       }
     </dd></div>

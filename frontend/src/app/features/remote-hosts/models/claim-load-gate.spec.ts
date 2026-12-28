@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { claimGateEventDetail, claimGateEventTitle, claimLoadGateLabel, hostsNotClaiming, notClaimingLabel } from './claim-load-gate';
+import { claimGateEventDetail, claimGateEventTitle, claimLoadGateDetail, claimLoadGateLabel, hostsNotClaiming, notClaimingLabel } from './claim-load-gate';
 import type { RemoteHost } from './remote-host.model';
 
 describe('claimLoadGateLabel', () => {
@@ -18,6 +18,18 @@ describe('claimLoadGateLabel', () => {
     expect(claimLoadGateLabel({ ...closed, reason: 'memory-pressure',
       memoryPressureAvg10: 42.25, maximumMemoryPressureAvg10: 10 }))
       .toBe('Not claiming: memory pressure 42.3% at or above 10%');
+  });
+
+  it('says that one worker causes the memory pressure of an open gate', () => {
+    const open = { state: 'open' as const, loadPerCore: 0.6, threshold: 1.5, sustainedSeconds: 0, since: null, activeSlots: 7 };
+    const throttled = { ...open, reason: 'worker-throttled' as const, memoryPressureAvg10: 66,
+      throttledWorker: 'agent-runner.service/worker-heavy' };
+    expect(claimLoadGateLabel(throttled))
+      .toBe('Claiming: load 0.6 per core below 1.5; one worker is at its memory limit');
+    expect(claimLoadGateDetail(throttled)).toBe('The memory pressure of 66.0% comes from '
+      + 'agent-runner.service/worker-heavy at its own memory limit. The host keeps claiming work.');
+    expect(claimLoadGateLabel(open)).toBe('Claiming: load 0.6 per core below 1.5');
+    expect(claimLoadGateDetail(open)).toBeNull();
   });
 
   it('keeps the open state accurate during a rising load window', () => {
