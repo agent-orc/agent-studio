@@ -3,6 +3,7 @@ import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/in
 import { EmptyStateComponent } from '@studio/ui/components/empty-state/empty-state.component';
 import { StudioIconComponent } from '@studio/ui/components/studio-icon/studio-icon.component';
 import { DecideListService, DecideQuestionService } from '../../decide';
+import { AuthSessionState } from '../../../services/auth.service';
 import { SubAppBar } from '../services/sub-app-bar';
 import { SubAppLeaveGuard } from '../services/sub-app-leave-guard';
 import { SubAppRouteService } from '../services/sub-app-route.service';
@@ -10,18 +11,15 @@ import { RoundMemberComponent } from './components/round-member/round-member';
 import { RoundMinutesComponent } from './components/round-minutes/round-minutes';
 import { RoundRailComponent } from './components/round-rail/round-rail';
 import { RoundStartComponent } from './components/round-start/round-start';
+import { ALL, MINUTES, SETUP, parseRoundAddress, roundSubPath } from './models/round-address';
 import { findRoundProject } from './models/round-project';
-import { ROUND_ROLES } from './models/round-role';
 import { counted } from './models/round-text';
 import { MorningRoundService } from './services/morning-round.service';
 import { RoundAnswersService } from './services/round-answers.service';
+import { RoundSetupComponent } from './round-setup/round-setup';
 
 /** Project shown last on this device. */
 export const ROUND_PROJECT_KEY = 'atp.studio.morning-round.project';
-/** Last segment of the page with all six people. */
-const ALL = 'all';
-/** Last segment of the page that sends the answers. */
-const MINUTES = 'minutes';
 
 function readLastProject(): string | null {
   try { return localStorage.getItem(ROUND_PROJECT_KEY); } catch { return null; }
@@ -35,11 +33,12 @@ function writeLastProject(id: string): void {
  * The morning round: six figures and six people on one page
  * (`#/apps/morning-round/<project>/all`), one page per role with its open
  * questions (`/<role>`), and the minutes that send the answers (`/minutes`).
- * Nothing is written before "Send" in the minutes.
+ * None of them writes before "Send" in the minutes. "Schedule and skills"
+ * (`#/apps/morning-round/setup[/<role>]`) is for the Owner and saves at once.
  */
 @Component({
   selector: 'app-morning-round',
-  imports: [EmptyStateComponent, LoadingSurfaceComponent, RoundMemberComponent, RoundMinutesComponent, RoundRailComponent, RoundStartComponent, StudioIconComponent],
+  imports: [EmptyStateComponent, LoadingSurfaceComponent, RoundMemberComponent, RoundMinutesComponent, RoundRailComponent, RoundSetupComponent, RoundStartComponent, StudioIconComponent],
   // Per visit: chosen answers live as long as the open page.
   providers: [DecideListService, DecideQuestionService, MorningRoundService, RoundAnswersService],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -51,25 +50,28 @@ export class MorningRoundComponent {
   private readonly bar = inject(SubAppBar);
   private readonly guard = inject(SubAppLeaveGuard);
   private readonly answers = inject(RoundAnswersService);
+  private readonly session = inject(AuthSessionState);
   private readonly subject = viewChild.required<TemplateRef<unknown>>('subject');
   private readonly navigation = viewChild.required<TemplateRef<unknown>>('navigation');
   protected readonly round = inject(MorningRoundService);
 
   protected readonly projects = computed(() => this.round.projects.hasValue() ? this.round.projects.value() : []);
-  private readonly address = computed(() => this.route.route()?.subPath ?? []);
+  private readonly address = computed(() => parseRoundAddress(this.route.route()?.subPath ?? []));
+  /** The page is for the Owner and this person is not: it says so, and nothing is read. */
+  protected readonly closed = computed(() => this.address().page === SETUP && !this.session.owner());
   /** The project the address names; the one shown last, or the first one, while it names none. */
   protected readonly project = computed(() => {
-    const [segment] = this.address();
+    if (this.closed()) return null;
+    const segment = this.address().project;
     const projects = this.projects();
     if (segment) return findRoundProject(projects, segment);
-    const last = readLastProject();
+    const last = untracked(this.round.project)?.id ?? readLastProject();
     return projects.find(project => project.id === last) ?? projects[0] ?? null;
   });
-  protected readonly unknownProject = computed(() => this.projects().length && !this.project() ? this.address()[0] : null);
-  private readonly page = computed(() => {
-    const page = this.address()[1];
-    return page === MINUTES || ROUND_ROLES.some(role => role.id === page) ? page : ALL;
-  });
+  protected readonly unknownProject = computed(() => this.projects().length && !this.project() ? this.address().project : null);
+  private readonly page = computed(() => this.address().page);
+  /** Set on the page "Schedule and skills": the role whose skill is open, null for the shared one. */
+  protected readonly setup = computed(() => this.page() === SETUP ? { member: this.address().member } : null);
 
   protected readonly stops = computed(() => this.round.seats().map(seat => ({
     seat, href: this.href(seat.role.id), current: seat.role.id === this.page(), open: this.answers.unanswered(seat.role.id),
@@ -100,16 +102,18 @@ export class MorningRoundComponent {
       this.bar.subject.set(this.subject());
       this.bar.navigation.set(this.navigation());
     });
+    effect(() => this.round.open.set(!this.closed()));
     effect(() => {
       const project = this.project();
-      const page = this.page();
-      const address = this.address().join('/');
+      const { page, member } = this.address();
+      const address = this.route.route()?.subPath.join('/');
       untracked(() => {
         // An answer that lists the same project again does not start the reads again.
         if (project?.id !== this.round.project()?.id) this.round.project.set(project);
         if (!project) return;
         writeLastProject(project.id);
-        if (address !== `${project.segment}/${page}`) this.route.open([project.segment, page], true);
+        const complete = roundSubPath(project.segment, page, member);
+        if (address !== complete.join('/')) this.route.open(complete, true);
       });
     });
     inject(DestroyRef).onDestroy(() => {
@@ -120,7 +124,9 @@ export class MorningRoundComponent {
   }
 
   protected choose(event: Event): void {
-    this.route.open([(event.target as HTMLSelectElement).value, this.page()]);
+    const { page, member } = this.address();
+    // The address of the setup names no project, so the step adds no entry of its own.
+    this.route.open([(event.target as HTMLSelectElement).value, page, ...(member ? [member] : [])], page === SETUP);
   }
 
   private href(page: string): string {

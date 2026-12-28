@@ -76,6 +76,11 @@ export const SUB_APPS: readonly SubAppManifest[] = [
       'POST /api/operator/attention/detail',
       'GET /api/auth/iam/operator-approvals',
       'GET /api/decision-records/{id}',
+      // Schedule and skills, for the Owner.
+      'GET /api/projects/{project}/morning-round/settings',
+      'GET /api/projects/{project}/morning-round/runs',
+      'GET /api/projects/{project}/morning-round/skills',
+      'GET /api/projects/{project}/morning-round/board',
     ],
     actions: [
       'POST /api/tasks/{card}/decision',
@@ -90,6 +95,11 @@ export const SUB_APPS: readonly SubAppManifest[] = [
       'POST /api/auth/passkeys/step-up-options',
       'POST /api/v1/studio/auth/step-up',
       'POST /api/v1/studio/auth/passkeys/step-up-options',
+      'PUT /api/projects/{project}/morning-round/settings',
+      'POST /api/projects/{project}/morning-round/runs',
+      'PUT /api/projects/{project}/morning-round/board/{role}/choice',
+      // A suggestion becomes a card.
+      'POST /api/tasks',
     ],
     phone: true,
     load: () => import('./morning-round/morning-round').then(m => m.MorningRoundComponent),

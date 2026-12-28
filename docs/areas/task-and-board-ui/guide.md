@@ -95,7 +95,7 @@ A sub-app is another way to look at the same work, next to the normal Studio pag
 | Open at start | The arrow beside "Studio" holds "Open at start on this device". Studio then opens the sub-app when the link has no address. Leaving through "Studio" keeps the choice; the same menu entry clears it |
 | Unknown address | An address without a known sub-app opens the normal Studio |
 
-The morning round shows where one project stands, through the six people who answer for it, and collects your answers to their open decisions. Nothing is sent before "Send" on the last page.
+The morning round shows where one project stands, through the six people who answer for it, and collects your answers to their open decisions. In the round, nothing is sent before "Send" on the last page.
 
 | Element | Behaviour |
 |---|---|
@@ -109,6 +109,10 @@ The morning round shows where one project stands, through the six people who ans
 | Old report | A report older than one day is shown as "Last report" with its date and age, not as the text of today |
 | Not staffed | Nobody holds this role in the project or its workspace. The figure stays |
 | Not available | Studio could not read this part. The other parts stay; "Load missing parts again" repeats only what failed |
+| Schedule and skills | For the Owner, at `#/apps/morning-round/setup` or through project settings, General, Team, "Morning round". Everybody else reads "Only the Owner can open this page" |
+| Schedule | Switches the automatic start on or off, for working days or every day, at 06:00, 07:00 or 08:00. A change is saved at once. The bar shows the tokens used today against the limit |
+| Run of today | Who wrote when, with which skills and tokens, and why a report is missing. "Write again" lets one member write again; when the tokens of the day are not enough, Studio asks first. "Earlier runs" lists every run with its cost |
+| Skills and widgets | The text of each skill, and below the skill of a role its widgets with today's figures: one stands on the overview, one to four in the report. Skills are not edited here: "Suggest a change" and "Ask for a new widget" put a card into the backlog. A trial report comes before the change counts |
 | Weekly quota used | Belongs to the subscriptions of the installation, not to one project. The figure is the most used subscription; the page of the cost controller lists all |
 
 ## How it fits together

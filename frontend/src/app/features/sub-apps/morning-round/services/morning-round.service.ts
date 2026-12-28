@@ -48,10 +48,13 @@ export class MorningRoundService {
   private readonly now = inject(NowTickService).now;
   private readAt = Date.now();
 
+  /** False while the page may not be shown; nothing is read then. */
+  readonly open = signal(false);
   /** The project shown; null until the address names one. */
   readonly project = signal<RoundProject | null>(null);
 
   readonly projects = rxResource({
+    params: () => this.open() || undefined,
     stream: () => this.tasks.getRegistryWorkspaces().pipe(map(workspaces => roundProjects(list(workspaces), readStoredWorkspaceScope()))),
   });
   private readonly instances = this.read(project =>
