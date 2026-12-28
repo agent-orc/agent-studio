@@ -8,6 +8,7 @@ import { STUDIO_HELP_LOADER, type HelpDocument } from '@studio/ui/components/inf
 import { TooltipController } from 'coding-agent-chat/shared';
 import { CHAT_MEDIA_LIGHTBOX } from 'coding-agent-chat/shared';
 import { ModalErrorHandler } from './services/error-dialog.service';
+import { projectSettingsInterceptor } from './services/project-settings-reads.service';
 import { clientIdInterceptor } from './services/client-id.interceptor';
 import { offlineGuardInterceptor } from './services/offline-guard.interceptor';
 import { publicDemoGuardInterceptor } from './services/public-demo-guard.interceptor';
@@ -39,6 +40,7 @@ export const appConfig: ApplicationConfig = {
       shellReadInterceptor,
       sessionSecurityInterceptor,
       clientIdInterceptor,
+      projectSettingsInterceptor,
       buildIdentityInterceptor,
       serverConnectionInterceptor,
     ])),

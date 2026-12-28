@@ -115,6 +115,7 @@ public sealed class ScopedOperatorAuthorizationTests : IDisposable
     [InlineData("POST", "/api/tasks/reorder", "?project={foreign}")]
     [InlineData("GET", "/api/tasks", "?project={foreign}")]
     [InlineData("GET", "/api/projects/settings", "?project={foreign}")]
+    [InlineData("GET", "/api/git/inventory", "?project={foreign}&view=branches")]
     public async Task A_project_query_never_replaces_the_route_project(string method, string pathTemplate, string queryTemplate)
     {
         var fixture = NewTaskFixture();

@@ -58,6 +58,13 @@ history documents are shortened first. `project` and the access rules work as in
 the full list. Without `view`, or with any other value, the answer is the full
 list described next.
 
+**Index.** `GET /api/workbenches?view=index` answers what every Studio page needs
+to name, link and count documents (AGT-5641): `{ count, items: [...] }` in the
+order of the full list. Each item has `projectName`, `id`, `key`, `title`,
+`status`, `stateLabel`, `column`, `phase`, `pattern`, `valid`, `entryPath`,
+`updatedAtUtc` and `openDecisionCount`, with the same values as in the full
+list. `project` and the access rules work as in the full list.
+
 **Derived state.** The list (`GET /api/workbenches`,
 `GET /api/projects/{project}/workbenches`) and detail
 (`GET /api/projects/{project}/workbenches/{id}`) endpoints return per document

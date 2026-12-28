@@ -394,13 +394,15 @@ public sealed class PersistedBoardReadTests : IDisposable
     [Fact]
     public async Task After_a_restart_the_board_answers_from_the_persisted_board_marked_restored_while_the_first_scan_runs()
     {
-        byte[] liveList, liveGrouped, liveFixtures;
+        byte[] liveList, liveGrouped, liveFixtures, liveBrief;
+        const string briefBoard = "/api/v1/studio/board?view=brief";
         await using (var first = Host(new ScanGate()))
         {
             using var client = Client(first);
             liveGrouped = (await Get(client, "/api/tasks/grouped")).Body;
             liveList = (await Get(client, "/api/tasks/")).Body;
             liveFixtures = (await Get(client, "/api/tasks/?includeFixtures=true")).Body;
+            liveBrief = (await Get(client, briefBoard)).Body;
             Assert.Equal(1, first.Services.GetRequiredService<BoardSummaryPersister>().PersistPublished());
         }
 
@@ -423,6 +425,12 @@ public sealed class PersistedBoardReadTests : IDisposable
             Assert.Equal(["pb-auto"], JsonDocument.Parse(grouped.Body).RootElement.GetProperty("review")
                 .EnumerateArray().Select(card => card.GetProperty("id").GetString()));
             Assert.True(JsonDocument.Parse(grouped.Body).RootElement.GetProperty("stale").GetBoolean());
+
+            // The small board of a page without cards (AGT-5641) comes from the same cards.
+            var brief = await Get(restartedClient, briefBoard);
+            Assert.Equal(RestoredBoard.Restored, brief.State);
+            AssertSameLanes(liveBrief, brief.Body, "restored brief read");
+            Assert.False(JsonDocument.Parse(brief.Body).RootElement.GetProperty("review")[0].TryGetProperty("shortVersion", out _));
 
             // The list body is the live body, byte for byte, under the same tag rule.
             var list = await Get(restartedClient, "/api/tasks/");

@@ -109,7 +109,7 @@ export async function installSyntheticBoard(page: Page, size: number, crossLaneS
   await page.route('**/api/operator/backups', route => route.fulfill({ json: {
     state: 'disabled', stale: false, warnings: [], backups: [], offHost: {},
   } }));
-  await page.route('**/api/workbenches', route => route.fulfill({ json: {
+  await page.route('**/api/workbenches*', route => route.fulfill({ json: {
     projectName: null, count: 0, currentCount: 0, historyCount: 0, items: [],
   } }));
   await page.route('**/hubs/v1/studio/negotiate**', route => route.fulfill({ json: {

@@ -194,30 +194,29 @@ export class OperatorAttentionService {
 
   refresh(forceDossiers = false): void {
     if (!this.dossierInFlight && (forceDossiers || Date.now() - this.lastDossierRead >= 30_000)) {
-      const refreshOverview = forceDossiers || (this.readinessActive && this.lastDossierRead > 0);
+      const refreshList = forceDossiers || (this.readinessActive && this.lastDossierRead > 0);
       this.dossierInFlight = true;
       this.lastDossierRead = Date.now();
-      this.docs.getWorkbenchOverview(null, { refresh: refreshOverview }).subscribe({
-        next: overview => {
+      this.docs.getDossierList({ refresh: refreshList }).subscribe({
+        next: list => {
           this.dossierInFlight = false;
-          if (!Array.isArray(overview?.items)) {
+          if (!Array.isArray(list?.items)) {
             this.recordRead('dossiers', false);
             this.lastDossierRead = 0;
             return;
           }
           this.recordRead('dossiers', true);
-          const dossiers = overview.items
-            .filter(({ workbench }) => workbench.status === 'decision-pending'
-              && (workbench.openDecisionCount ?? 1) > 0)
-            .map(({ projectName, workbench }) => {
-              const count = workbench.openDecisionCount;
+          const dossiers = list.items
+            .filter(dossier => dossier.status === 'decision-pending' && (dossier.openDecisionCount ?? 1) > 0)
+            .map(dossier => {
+              const { projectName, openDecisionCount: count } = dossier;
               return {
-                id: `dossier|${projectName}|${workbench.id}`, type: 'dossier.decision-open',
-                project: projectName, cardKey: workbench.key ?? null, cards: [],
-                title: workbench.title, dossierId: workbench.id,
+                id: `dossier|${projectName}|${dossier.id}`, type: 'dossier.decision-open',
+                project: projectName, cardKey: dossier.key ?? null, cards: [],
+                title: dossier.title, dossierId: dossier.id,
                 reason: count == null ? 'Decision count not observed. Open the Dossier to inspect its questions.'
                   : `${count} open ${count === 1 ? 'decision' : 'decisions'}`,
-                observedAt: workbench.updatedAtUtc, suggestedOperations: [],
+                observedAt: dossier.updatedAtUtc, suggestedOperations: [],
               };
             });
           if (!sameRows(this._dossiers(), dossiers)) this._dossiers.set(dossiers);

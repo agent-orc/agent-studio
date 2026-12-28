@@ -94,7 +94,7 @@ test('shows only the live protected step and re-reads its owning state', async (
   await context.route('**/api/usage/cockpit*', route => route.fulfill({ json: {
     clis: [], runs: [], slots: [], sources: {}, cost: { currency: 'USD', todayUsd: null, weekUsd: null, projects: [] },
   } }));
-  await context.route('**/api/workbenches', route => route.fulfill({ json: { items: [] } }));
+  await context.route('**/api/workbenches*', route => route.fulfill({ json: { items: [] } }));
   /** Built at runtime: a one-time code is never a source literal. */
   const code = String(100_000 + Math.floor(Math.random() * 899_999));
   const decided: string[] = [];

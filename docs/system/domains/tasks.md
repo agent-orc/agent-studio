@@ -4342,6 +4342,10 @@ disk for runner state.
 
 ## Project Git inventory contract
 
+- `GET /api/git/inventory?project=X&view=branches` answers only
+  `{ branches: [{ name, upstream }] }` of that snapshot, for a branch picker
+  (AGT-5641). Project settings read it when General opens. Any other `view`
+  value answers 400.
 - `GET /api/git/inventory` and `GET /api/git/history` return an in-memory
   snapshot and never start Git on the request path. `GitInventoryRefreshHostedService`
   warms every configured project at startup. A cold read returns an explicit

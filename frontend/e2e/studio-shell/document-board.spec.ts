@@ -94,7 +94,7 @@ test('Documents opens the workspace lifecycle board and reloads a shared board f
 
   const project = studioProjectSlug(target.projectName);
   const other = { projectName: 'Second project', workbench };
-  await page.route(/\/api\/workbenches$/, route => route.fulfill({
+  await page.route(/\/api\/workbenches(\?view=index)?$/, route => route.fulfill({
     json: { ...catalogue, count: catalogue.count + 1, items: [...catalogue.items, other] },
   }));
   const firstWorkspaceRequest = page.waitForRequest(request => new URL(request.url()).pathname === '/api/workbenches');

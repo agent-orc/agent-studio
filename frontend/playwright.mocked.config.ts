@@ -70,6 +70,7 @@ export default defineConfig({
       '**/task-detail/exclusive-mark.spec.ts',
       '**/perf/board-bundle-lazy.spec.ts',
       '**/perf/board-window-benchmark.spec.ts',
+      '**/perf/page-load-api-budget.spec.ts',
       '**/batch-gate/batch-flight-queue.spec.ts',
       '**/mobile/mobile-shell.spec.ts',
       '**/mobile/mobile-today.spec.ts',

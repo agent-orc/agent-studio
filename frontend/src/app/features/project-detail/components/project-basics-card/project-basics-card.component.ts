@@ -366,7 +366,7 @@ export class ProjectBasicsCardComponent {
     this.loadError.set(null);
     forkJoin({
       workspaces: this.tasks.getRegistryWorkspaces({ includeArchived: true }),
-      settings: this.tasks.getAllProjectSettings().pipe(catchError(() => of({}))),
+      settings: this.tasks.getProjectSettings(projectName).pipe(catchError(() => of(undefined))),
     }).subscribe({
       next: ({ workspaces, settings }) => {
         this.workspaces.set(workspaces ?? []);
@@ -380,10 +380,7 @@ export class ProjectBasicsCardComponent {
           this.loadError.set('Project basics could not be resolved from the registry.');
           return;
         }
-        const projectSettings = Object.entries(settings).find(([name]) =>
-          name.toLowerCase() === project.displayName.toLowerCase(),
-        )?.[1];
-        this.remoteExecutionLocation.set(projectSettings?.executionLocation ?? null);
+        this.remoteExecutionLocation.set(settings?.executionLocation ?? null);
         this.seed(project);
         this.loadCheckout(project);
         this.loading.set(false);
