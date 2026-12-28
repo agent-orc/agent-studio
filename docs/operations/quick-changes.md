@@ -1,4 +1,4 @@
-# Quick changes (AGT-5565, AGT-5566)
+# Quick changes (AGT-5565, AGT-5566, AGT-5567)
 
 A quick change is a card whose change goes live after a short check, while its
 normal review, integration and all tests follow afterwards. It contains only
@@ -8,8 +8,11 @@ version, so unfinished work on `develop` does not come along.
 Beta is the declared environment of kind Staging, Master is the environment of
 kind Production.
 
-Today Studio prepares the commit, builds it, opens it in a browser and shows the
-pictures on the card. Nothing goes live yet: AGT-5567 adds the way to Beta.
+Studio prepares the commit, builds it, opens it in a browser and shows the
+pictures on the card. With the target `beta` and a green short check the change
+then [goes live in Beta](#live-in-beta) without another question. A red result of
+the normal way takes it back. A change with the target `master` ends after the
+short check for now; it does not go live yet.
 
 ## Mark a card
 
@@ -103,12 +106,16 @@ A card has one record per project, in
 | State | Meaning |
 |---|---|
 | `prepared` | The quick commit exists. Nothing is live yet. |
-| `refused` | The change does not qualify. `reason` says why. The card goes on as a normal card. |
+| `refused` | The change does not qualify or did not go live. `reason` says why. The card goes on as a normal card. |
 | `checking` | The [short check](#the-short-check) waits for a gate host or runs there. |
 | `check-green` | The short check passed. The built files and pictures of its run are stored. |
 | `check-red` | The short check failed. `reason` says why. The card goes on as a normal card. |
+| `live` | The change is live in Beta and its tests are still running. A `reason` on this state means that Studio is taking the change back for that reason. |
+| `tested` | The change is live in Beta or part of a later version there, and all tests passed. |
+| `taken-back` | A red result took the change back. `reason` says why. |
 
-Besides the rule, these cases give `refused`: the change conflicts with the live
+Besides the rule and the reasons under [Live in Beta](#live-in-beta), these cases
+give `refused`: the change conflicts with the live
 version or is already live, another version went live while Studio prepared the
 commit, the setting was turned off, nothing is live any more, the delivery is
 already part of `develop` or contains work of other cards, or the card was coded
@@ -136,6 +143,16 @@ AGT-5566 it is null.
 
 `GET /api/projects/{projectName}/deploy/quick-changes/{cardKey}/pictures/{name}`
 returns one of these pictures as `image/png`, and 404 for any other name.
+
+Once the change went live, a record also has `live`. In records from before
+AGT-5567, and for a change that never went live, it is null.
+
+| Field of `live` | Value |
+|---|---|
+| `releaseId` | The quick release |
+| `atUtc` | When the healthy deploy finished |
+| `previousReleaseId` | The release that was live before |
+| `address` | The address of the Beta |
 
 ## The short check
 
@@ -210,3 +227,90 @@ way they came. Nothing removes them automatically yet.
 
 The remaining reasons name a problem outside the script: the gate host could not
 prepare the commit, or Studio could not read the commit or store the files.
+
+## Live in Beta
+
+Every ten seconds Studio takes the records with the target `beta` one step
+further. Each step reads the stored releases, deployments and evidence again, so a
+restart continues where the last round stopped.
+
+### The switch
+
+1. Studio reads the setting, the hold and the declared Beta.
+2. It stores `site.tar.gz` of the gate run as a release artifact with the builder
+   identity `studio-quick`. This needs a record in `check-green` with the same
+   commit and the same digest. No other way accepts a commit outside the
+   integration branch.
+3. It checks under the deploy lock that the live commit of the Beta is still
+   `baseCommit`.
+4. It creates a release of the kind `quick`, which names the quick commit, the base
+   commit and the card, and queues the deploy job for the Beta.
+5. After the healthy deploy the state becomes `live`.
+
+While another deploy to the Beta runs, Studio waits and then checks again.
+
+| Case | `reason` of `refused` |
+|---|---|
+| Another version went live in Beta | The Beta changed during the check. Start the quick change again. |
+| The setting is `off` | Quick changes are off for this application. |
+| Automatic deployment is on hold | The Owner placed automatic deployment on hold. |
+| No Beta is declared | This application has no Beta. Declare one in the deploy settings. |
+| The Beta is a container | Quick changes work only for applications with static files. |
+| The Beta is protected or asks for an approval | The Beta needs an approval for each deploy. |
+| The health check failed; the host restores the version before | The Beta did not start with this change. Studio puts the version before back. |
+
+A result that would take the change back also stops it before the switch. The
+remaining reasons name a stored file, a declaration or a deploy job that Studio
+could not read or create, or a cancelled deploy.
+
+### The quick release
+
+- It goes only to Staging. Every request to deploy it to Production is refused with
+  "A quick release goes only to Beta. Production needs a normal release."
+- It goes live only through the quick change of its card. A person can redeploy it
+  while it is live.
+- In the order of releases it counts as its base commit. The next normal release
+  from the integration branch is accepted and replaces it. If that release does not
+  contain the change yet, the Beta runs without it until the card is integrated;
+  the state stays `live` meanwhile.
+
+### Taken back
+
+Studio takes a `live` change back when one of these happens:
+
+| Case | `reason` |
+|---|---|
+| The newest build and test gate of the card is red because of the code | The build and test gate of this card is red. |
+| The integration is finally refused | The integration was refused: <reason of the integration>. |
+| A test run after integration names the card as the cause | A test run after the integration named this card as the cause of a failure. |
+| A change below it was taken back | It was built on <card key>, which was taken back. |
+
+- A failure of the host or of the quota, and a test that is red without the change
+  as well, do not count.
+- An integration is finally refused when the card waits in Escalated or Human
+  Review and either the failure judges the delivery itself or the automatic rebase
+  rounds are used up.
+- Studio stores the reason first and then queues the rollback to the release in
+  `live.previousReleaseId`. The state becomes `taken-back` when the Beta no longer
+  runs the change. If the host fails the rollback, Studio tries again after ten
+  minutes, and the state stays `live` until then.
+- Changes that were built on top go back in the same rollback, also when they are
+  already `tested`. The Beta ends on the release before the first of them.
+- When a normal release has replaced the change, nothing is rolled back. The
+  record still becomes `taken-back`.
+
+### Tested
+
+A change becomes `tested` when it is integrated and a green test run after
+integration contains it. The run must have run all tests: a run that left out a
+test suite does not count.
+
+### On the card
+
+| State | Text |
+|---|---|
+| `live` | Live in Beta since <time>, tests are still running |
+| `tested` | Live in Beta, all tests passed |
+| `taken-back` | Taken back: <reason> |
+
+All three have a link to the Beta.
