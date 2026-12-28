@@ -47,7 +47,7 @@ async function chooseWorkspace(page: Page, name: string): Promise<void> {
   const trigger = page.getByTestId('studio-workspace-picker-trigger');
   await trigger.click();
   await page.getByRole('menu', { name: 'Workspace picker' }).getByRole('menuitem', { name, exact: true }).click();
-  await expect(trigger).toContainText(name);
+  await expect(page.getByTestId('studio-titlebar-active-workspace')).toHaveText(name);
 }
 
 async function openCards(page: Page): Promise<number> {

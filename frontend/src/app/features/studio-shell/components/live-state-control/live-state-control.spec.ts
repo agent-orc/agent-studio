@@ -49,15 +49,42 @@ describe('LiveStateControlComponent', () => {
     expect(host.querySelector('[data-testid="studio-live-update-center"]')).toBeNull();
   });
 
-  it('says Develop stopped on the button and keeps the reason in the panel', async () => {
-    const { fixture, host, trigger } = await setup({ version: '0.9.5', commit: COMMIT },
-      [{ project: 'demo', developState: 'running', lineStop: 'Base suite failed twice', lastGreenSha: null }]);
-    expect(trigger()?.textContent?.trim()).toBe('Live 0.9.5 · Develop stopped');
+  const text = (host: HTMLElement, id: string) => host.querySelector(`[data-testid="${id}"]`)?.textContent?.trim();
+  const STOPPED = { project: 'demo', developState: 'running', lineStop: 'Legacy red receipt', lastGreenSha: null };
+  const LAST_RED = { runId: 'red-run', tipSha: '66802627d0aabbccddeeff001122334455667788', finishedAtUtc: '2026-12-27T08:57:00Z',
+    failedCommands: ['npm run test:unit', 'npm run test:ui', 'npm run test:chat'], failedCommandCount: 3 };
+
+  it('names the failed command, the run and the effect of a line stop without its internal text', async () => {
+    const { fixture, host, trigger } = await setup({ version: '0.9.5', commit: COMMIT }, [{ ...STOPPED, lastRed: LAST_RED }]);
+    expect(trigger()?.textContent?.trim()).toBe('Live 0.9.5 · Last full run failed');
     expect(host.querySelector('[data-testid="studio-live-state"]')?.getAttribute('data-tone')).toBe('danger');
     trigger()!.click();
     await fixture.whenStable();
-    expect(host.querySelector('[data-testid="board-develop-state"]')?.textContent?.trim())
-      .toBe('Develop stopped · Base suite failed twice');
+    expect(text(host, 'board-develop-state')).toBe('Last full run failed');
+    expect(host.querySelector('[data-testid="board-develop-state"]')?.getAttribute('data-tone')).toBe('danger');
+    expect(text(host, 'studio-live-develop-failed')).toBe('Failed: npm run test:unit and 2 more');
+    expect(text(host, 'studio-live-develop-run')).toMatch(/^Run of Dec 27, 2026, .+ on 66802627d0aa$/);
+    expect(text(host, 'studio-live-develop-effect')).toBe('Blocks new releases until a full run is green.');
+    expect(host.textContent).not.toContain('Legacy red receipt');
+    expect(fixture.componentInstance.developDetail()).toContain('Legacy red receipt');
+  });
+
+  it('names a single failed command without a count', async () => {
+    const { fixture, host, trigger } = await setup({ version: '0.9.5', commit: COMMIT },
+      [{ ...STOPPED, lastRed: { ...LAST_RED, failedCommands: ['npm run test:unit'], failedCommandCount: 1 } }]);
+    trigger()!.click();
+    await fixture.whenStable();
+    expect(text(host, 'studio-live-develop-failed')).toBe('Failed: npm run test:unit');
+  });
+
+  it('keeps the label and the effect of a line stop without a red run', async () => {
+    const { fixture, host, trigger } = await setup({ version: '0.9.5', commit: COMMIT }, [{ ...STOPPED, lastRed: null }]);
+    trigger()!.click();
+    await fixture.whenStable();
+    expect(text(host, 'board-develop-state')).toBe('Last full run failed');
+    expect(text(host, 'studio-live-develop-effect')).toBe('Blocks new releases until a full run is green.');
+    expect(host.querySelector('[data-testid="studio-live-develop-failed"]')).toBeNull();
+    expect(host.querySelector('[data-testid="studio-live-develop-run"]')).toBeNull();
   });
 
   it('says Version differs when the Update Center expects another version and keeps its entry in the panel', async () => {
@@ -101,7 +128,6 @@ describe('LiveStateControlComponent', () => {
     lastGreenSha: '8e942d64d731aec8a95568eea5f67f2616426fb4',
     pendingWindow: { tipSha: 'a441d473b2abab1d759de416146a045b3513441f', openedAtUtc: '2026-12-26T20:23:51+00:00',
       admissionReason: 'Waiting 00.11:22:08: coding slots 4/5 in use, above the post-merge share of 50%', starved: true } };
-  const text = (host: HTMLElement, id: string) => host.querySelector(`[data-testid="${id}"]`)?.textContent?.trim();
 
   it('says that develop is not verified and why the next full run waits, without alarming the button', async () => {
     const { fixture, host, trigger } = await setup({ version: '0.9.5', commit: COMMIT }, [UNVERIFIED]);

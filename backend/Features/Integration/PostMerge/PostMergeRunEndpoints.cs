@@ -32,7 +32,7 @@ public static class PostMergeRunEndpoints
                     {
                         Quarantines = incidents.ActiveQuarantines(project), LineStop = state.LineStop,
                         ClosedWindow = state.ClosedWindow, GateSubjectId = state.GateSubjectId,
-                        InconclusiveReason = state.InconclusiveReason,
+                        InconclusiveReason = state.InconclusiveReason, LastRed = DevelopLastRedRun.From(state),
                     };
                 }).ToArray());
         });
@@ -349,7 +349,23 @@ public sealed record DevelopStateSummary(string Project, string? DevelopState, s
     public int QuarantinedCount => Quarantines.Count;
     public int HeldCount => Quarantines.Count(entry => entry.Kind == "held");
     public string? LineStop { get; init; }
+    /// <summary>The latest red run while <see cref="LineStop"/> is set; null otherwise.</summary>
+    public DevelopLastRedRun? LastRed { get; init; }
     public string? InconclusiveReason { get; init; }
     public PostMergeWindowClosure? ClosedWindow { get; init; }
     public string? GateSubjectId { get; init; }
+}
+
+/// <summary>What failed in the latest red run. <see cref="FailedCommands"/> is capped; the count is not.</summary>
+public sealed record DevelopLastRedRun(string RunId, string TipSha, DateTimeOffset? FinishedAtUtc,
+    IReadOnlyList<string> FailedCommands, int FailedCommandCount)
+{
+    private const int MaxCommands = 3;
+
+    internal static DevelopLastRedRun? From(PostMergeProjectState state)
+    {
+        if (state.LineStop is null || state.Runs.LastOrDefault(run => run.Status == "red") is not { } red) return null;
+        var failed = red.Verdicts.Where(verdict => verdict.ExitCode != 0).Select(verdict => verdict.Command).ToArray();
+        return new(red.Id, red.TipSha, red.FinishedAtUtc, failed.Take(MaxCommands).ToArray(), failed.Length);
+    }
 }

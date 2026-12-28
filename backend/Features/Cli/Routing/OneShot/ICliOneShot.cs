@@ -164,6 +164,12 @@ public sealed record CliOneShotRequest(
     /// a Codex call must use it as <see cref="WorkingDirectory"/>. Null keeps the usual posture.
     /// </summary>
     public string? ArtifactScratch { get; init; }
+
+    /// <summary>
+    /// AGT-5519: set for a lookup, which reads and never writes. It stays on the request when quota
+    /// admission changes the CLI. Null keeps the usual posture.
+    /// </summary>
+    public CliLookupPosture? Lookup { get; init; }
 }
 
 /// <summary>

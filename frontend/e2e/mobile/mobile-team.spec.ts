@@ -3,6 +3,7 @@ import { mkdirSync } from 'fs';
 import * as path from 'path';
 import { fixtureMilestoneList } from '../../src/app/features/progress-story/testing/milestone-fixtures';
 import { installOrchestratorChatBootstrap } from '../helpers/orchestrator-chat-bootstrap';
+import { emptyCopy } from '../helpers/mobile-phone';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
@@ -304,6 +305,7 @@ test('no goals, no members and a server error say what is missing', async ({ pag
   ]);
   await expect(page.getByTestId('team-notice')).toHaveCount(0);
   backend.briefStatus = 500;
+  await emptyCopy(page);
   await page.reload();
   await expect(page.getByTestId('mobile-state-error')).toBeVisible();
   Object.assign(backend, { briefStatus: 200, empty: false });
@@ -370,6 +372,8 @@ async function gallery(page: Page, theme: 'light' | 'dark') {
     await open(page);
     await page.reload();
     await expect(page.getByTestId('team-goal')).toHaveCount(2);
+    // The copy of this device stands there first.
+    await expect(page.getByTestId('team-copy-age')).toHaveCount(0);
   };
   return { backend, shoot, show };
 }
@@ -457,6 +461,7 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(page.getByTestId('mobile-state-empty').first()).toBeVisible();
     await shoot('18-empty');
     backend.briefStatus = 500;
+    await emptyCopy(page);
     await page.reload();
     await expect(page.getByTestId('mobile-state-error')).toBeVisible();
     await shoot('19-error');

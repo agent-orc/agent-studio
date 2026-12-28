@@ -5,9 +5,9 @@
     {
       "path": "docs/operations/operator-api.md",
       "status": "measured-backlog",
-      "strategy": "Every card that adds an operator route or attention field documents it here. Split by feature into linked pages under docs/operations/operator-api/: capacity with the shared Claude limit, runner hosts with claim decisions and queue evidence, attention with the Needs you and Decision Desk reads and decisions, and deploy preflight with batch triage. Keep studio-op, access and confirmation levels, and the route index in operator-api.md, with links at the existing headings.",
-      "lines": 975,
-      "bytes": 61432
+      "strategy": "Move the route groups into linked pages under docs/operations/operator-api/: capacity and the shared Claude limit, runner hosts and claim decisions, attention with the team brief and card decisions, and magazine, deploy preflight and batch triage. Keep the introduction, access and confirmation levels and a linked route overview here, and preserve existing anchor targets.",
+      "lines": 988,
+      "bytes": 62818
     },
     {
       "path": "docs/operations/goals.md",
@@ -558,9 +558,9 @@
     {
       "path": "docs/operations/operator-api.md",
       "status": "split-by-feature",
-      "strategy": "AGT-5446: keep the shared conventions and the existing route sections in this page. Put a feature contract with its own routes or store in a sibling page linked from a short section here, starting with operator-push-messages.md; move an existing section, such as the shared Claude limit or the team brief, to its own page when a card next changes it.",
-      "lines": 973,
-      "bytes": 60983
+      "strategy": "AGT-5446: keep the shared conventions, the need-to-command table, Access and confirmation levels and the existing route sections in this page as the entry point. Put a feature contract with its own routes or store in a sibling page linked from a short section here, starting with operator-push-messages.md; move an existing section to its own page when a card next changes it, such as Capacity with the Shared Claude limit, Queue evidence with Claim decisions and Ready queue order, Runner hosts, the team brief, or Attention with the Decision Desk sections. Preserve the existing section anchors.",
+      "lines": 974,
+      "bytes": 61227
     }
   ]
 }

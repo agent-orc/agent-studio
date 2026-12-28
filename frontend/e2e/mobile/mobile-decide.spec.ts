@@ -568,7 +568,7 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(page.getByTestId('decide-instruction')).toBeVisible();
     await shoot('14-stuck');
     await question('decision-card.opened|PROJ-1|GONE');
-    await expect(page.getByTestId('mobile-state-empty')).toBeVisible();
+    await expect(page.getByTestId('decide-already-answered')).toBeVisible();
     await shoot('15-already-answered');
     backend.items = [];
     await open(page);

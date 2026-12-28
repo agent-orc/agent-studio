@@ -144,6 +144,9 @@ public sealed class ScopedOperatorAuthorizationTests : IDisposable
     [InlineData("POST", "/api/runner/task:{project}/{task}/orchestrator-chat/opinions/ask")]
     [InlineData("POST", "/api/runner/workbench:{project}/DOS-1/orchestrator-chat/opinions/preview")]
     [InlineData("POST", "/api/runner/task:{project}/{task}/orchestrator-chat/opinions/DEC-DF-1/override")]
+    [InlineData("POST", "/api/runner/project:{project}/orchestrator-chat/lookups")]
+    [InlineData("GET", "/api/runner/project:{project}/orchestrator-chat/lookups/look-1/events")]
+    [InlineData("POST", "/api/runner/project:{project}/orchestrator-chat/lookups/look-1/stop")]
     public async Task Context_routes_authorize_the_project_id_before_the_task_or_workbench_key(
         string method, string pathTemplate)
     {

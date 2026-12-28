@@ -18,7 +18,8 @@ describe('DevelopStateIndicatorComponent', () => {
     requests.expectOne('/api/develop-states').flush([{ project: 'demo', developState: 'running', lineStop: 'Prepare failed', quarantinedCount: 2 }]);
     await fixture.whenStable();
     expect(fixture.componentInstance.tone()).toBe('danger');
-    expect(fixture.componentInstance.label()).toBe('Develop stopped · Prepare failed');
+    expect(fixture.componentInstance.label()).toBe('Last full run failed');
+    expect(fixture.componentInstance.detail()).toContain('Prepare failed');
     requests.verify();
     fixture.destroy();
   });

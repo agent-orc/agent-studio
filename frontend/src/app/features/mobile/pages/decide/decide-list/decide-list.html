@@ -1,4 +1,5 @@
 <app-mobile-page title="Decide" [lead]="lead()" data-testid="mobile-page-decide">
+  @if (list.openedAnswered()) { <p class="m-card" role="status" data-testid="decide-already-answered">This question is already answered.</p> }
   @for (entry of outbox.unsent(); track entry.question.item.occurrenceId) {
     <app-mobile-not-sent data-testid="decide-failure" [message]="entry.message" [repeatable]="entry.repeatable" (retry)="outbox.retry(entry)">
       <h2 class="m-open"><a [href]="href(entry.question.item)" (click)="open($event, entry.question.item)">{{ entry.question.item.title }}</a></h2>

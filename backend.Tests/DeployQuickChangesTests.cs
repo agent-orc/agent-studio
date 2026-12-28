@@ -1,0 +1,182 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using AgentStudio.Clients;
+using AgentStudio.Deploy;
+using AgentStudio.Registry;
+using AgentStudio.TestSupport;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Time.Testing;
+using Xunit;
+
+namespace AgentStudio.Tests;
+
+/// <summary>The quick changes choice in the deploy settings of a project (AGT-5563), through the real routes.</summary>
+public sealed class DeployQuickChangesTests : IDisposable
+{
+    private const string Existing = "demo";
+    private const string Note = "Quick changes are not available yet. Studio stores your choice.";
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "studio-quick-changes-" + Guid.NewGuid().ToString("N"));
+
+    private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 12, 27, 9, 0, 0, TimeSpan.Zero));
+
+    public void Dispose() => TestTempRoot.TryDelete(_root);
+
+    [Fact]
+    public async Task Owner_saves_each_value_with_its_note_and_an_unknown_value_is_refused()
+    {
+        await using var factory = Factory();
+        using var client = await OwnerClient(factory);
+        foreach (var (value, note) in new[] { ("beta", Note), ("beta-and-master", Note), ("off", null) })
+        {
+            using var saved = await Put(client, new { deployClass = "K2", quickChanges = value });
+            Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+            AssertQuick(await saved.Content.ReadFromJsonAsync<JsonElement>(), value, note);
+            AssertQuick(await Read(client, Existing), value, note);
+        }
+
+        foreach (var unknown in new[] { "production", "Beta", "" })
+        {
+            using var refused = await Put(client, new { deployClass = "K1", quickChanges = unknown });
+            Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+            Assert.Contains("off, beta or beta-and-master", await refused.Content.ReadAsStringAsync());
+        }
+        var kept = await Read(client, Existing);
+        AssertQuick(kept, "off", null);
+        Assert.Equal("K2", kept.GetProperty("deployClass").GetString());
+    }
+
+    [Fact]
+    public async Task Missing_file_and_old_file_read_as_off_and_the_old_request_keeps_the_stored_value()
+    {
+        await using var factory = Factory();
+        using var client = await OwnerClient(factory);
+        Assert.False(File.Exists(SettingsFile(Existing)));
+        AssertQuick(await Read(client, Existing), "off", null);
+
+        Directory.CreateDirectory(Path.GetDirectoryName(SettingsFile(Existing))!);
+        await File.WriteAllTextAsync(SettingsFile(Existing),
+            """{"deployClass":"K3","holdAutomatic":true,"changes":[]}""");
+        var old = await Read(client, Existing);
+        AssertQuick(old, "off", null);
+        Assert.Equal("K3", old.GetProperty("deployClass").GetString());
+        Assert.True(old.GetProperty("holdAutomatic").GetBoolean());
+
+        (await Put(client, new { deployClass = "K3", quickChanges = "beta-and-master" })).EnsureSuccessStatusCode();
+        (await Put(client, new { deployClass = "K1", holdAutomatic = false })).EnsureSuccessStatusCode();
+        var updated = await Read(client, Existing);
+        AssertQuick(updated, "beta-and-master", Note);
+        Assert.Equal("K1", updated.GetProperty("deployClass").GetString());
+    }
+
+    [Fact]
+    public async Task A_change_writes_one_audit_entry_and_a_repeat_writes_none()
+    {
+        await using var factory = Factory();
+        using var client = await OwnerClient(factory);
+        for (var i = 0; i < 2; i++)
+            (await Put(client, new { deployClass = "K2", quickChanges = "beta" })).EnsureSuccessStatusCode();
+
+        var entry = Assert.Single(factory.Services.GetRequiredService<DeployStore>().ReadAudit(Existing, 20));
+        Assert.Equal("deploy-settings-changed", entry.Action);
+        Assert.Contains("Quick changes off to beta.", entry.Detail);
+        Assert.False(string.IsNullOrWhiteSpace(entry.Actor));
+        Assert.Equal(_clock.GetUtcNow().UtcDateTime, entry.AtUtc);
+    }
+
+    [Fact]
+    public async Task Someone_who_is_not_the_Owner_is_refused_and_nothing_is_stored()
+    {
+        await using var factory = Factory();
+        using var client = Client(factory);
+        using var refused = await Put(client, new { deployClass = "K2", quickChanges = "beta" });
+        Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+        var maintainer = factory.Services.GetRequiredService<DeployService>().SaveDeploySettings(Existing,
+            new("K2", null, "beta"), new("maintainer", true, "Maintainer"));
+        Assert.Equal(DeployOutcomeKind.Forbidden, maintainer.Kind);
+
+        Assert.False(File.Exists(SettingsFile(Existing)));
+        var settings = await Read(client, Existing);
+        AssertQuick(settings, "off", null);
+        Assert.False(settings.GetProperty("canEdit").GetBoolean());
+    }
+
+    [Fact]
+    public async Task A_created_project_reads_beta_and_a_name_the_deploy_store_cannot_hold_is_still_created()
+    {
+        await using var factory = Factory();
+        using var client = await OwnerClient(factory);
+        using var created = await Create(client, "Fresh App");
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        AssertQuick(await Read(client, "Fresh App"), "beta", Note);
+        AssertQuick(await Read(client, Existing), "off", null);
+        Assert.Empty(factory.Services.GetRequiredService<DeployStore>().ReadAudit("Fresh App", 20));
+
+        using var slash = await Create(client, "Web/App");
+        Assert.Equal(HttpStatusCode.Created, slash.StatusCode);
+    }
+
+    private static void AssertQuick(JsonElement settings, string value, string? note)
+    {
+        Assert.Equal(value, settings.GetProperty("quickChanges").GetString());
+        Assert.Equal(note, settings.GetProperty("quickChangesNote").GetString());
+    }
+
+    private string SettingsFile(string project)
+        => Path.Combine(_root, "workspace", "deployments", "projects", project, "deploy-settings.json");
+
+    private static Task<JsonElement> Read(HttpClient client, string project)
+        => client.GetFromJsonAsync<JsonElement>($"/api/projects/{Uri.EscapeDataString(project)}/deploy/settings");
+
+    private static Task<HttpResponseMessage> Put(HttpClient client, object body)
+        => client.PutAsJsonAsync($"/api/projects/{Existing}/deploy/settings", body);
+
+    private static Task<HttpResponseMessage> Create(HttpClient client, string name)
+        => client.PostAsJsonAsync("/api/projects", new { displayName = name, workspaceId = DefaultWorkspace.Id });
+
+    private static HttpClient Client(WebApplicationFactory<Program> factory)
+    {
+        var client = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = true });
+        client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+        return client;
+    }
+
+    private static async Task<HttpClient> OwnerClient(WebApplicationFactory<Program> factory)
+    {
+        var client = Client(factory);
+        using var bootstrap = await client.PostAsJsonAsync("/api/auth/bootstrap", new
+        {
+            username = "local.owner", password = $"test-{Guid.NewGuid():N}!", displayName = "Local Owner",
+        });
+        bootstrap.EnsureSuccessStatusCode();
+        var auth = await bootstrap.Content.ReadFromJsonAsync<JsonElement>();
+        client.DefaultRequestHeaders.Add("X-CSRF-Token", auth.GetProperty("csrfToken").GetString());
+        return client;
+    }
+
+    /// <summary>One project exists before Studio starts: a watch path the first start registers.</summary>
+    private WebApplicationFactory<Program> Factory()
+    {
+        var tasks = Path.Combine(_root, "demo-tasks");
+        Directory.CreateDirectory(tasks);
+        Directory.CreateDirectory(Path.Combine(_root, "workspace"));
+        return new TestHostFactory().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Test");
+            builder.UseSetting("TaskRepository", Path.Combine(_root, "workspace"));
+            builder.UseSetting("WatchPaths:0:Name", Existing);
+            builder.UseSetting("WatchPaths:0:Path", tasks);
+            builder.UseSetting("Logging:BackendFile:LogDirectory", Path.Combine(_root, "logs"));
+            builder.ConfigureTestServices(services =>
+            {
+                services.RemoveAll<TimeProvider>();
+                services.AddSingleton<TimeProvider>(_clock);
+                TestHostFactory.RemoveBackgroundHostedServices(services);
+            });
+        });
+    }
+}

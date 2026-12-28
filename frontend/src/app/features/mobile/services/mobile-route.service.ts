@@ -57,6 +57,9 @@ function sameRoute(a: MobileRoute | null, b: MobileRoute | null): boolean {
 export class MobileRouteService {
   private readonly state = signal<MobileRoute | null>(null, { equal: sameRoute });
   readonly route = this.state.asReadonly();
+  private readonly outside = signal(true);
+  /** The browser opened this address and not the app: a push message, a link, a start or Back. */
+  readonly openedOutside = this.outside.asReadonly();
   /** True while the address names the phone view; the desktop shell stays unmounted then. */
   readonly active = computed(() => this.state() !== null);
   readonly page = computed(() => this.state()?.page ?? null);
@@ -65,7 +68,12 @@ export class MobileRouteService {
   constructor() {
     this.applyEntryRule();
     this.sync();
-    const follow = () => this.sync();
+    this.outside.set(true);
+    const follow = () => {
+      // A sheet that closes goes back in history and keeps the address.
+      if (!sameRoute(parseMobileRoute(window.location.hash), this.state())) this.outside.set(true);
+      this.sync();
+    };
     window.addEventListener('popstate', follow);
     window.addEventListener('hashchange', follow);
     inject(DestroyRef).onDestroy(() => {
@@ -136,6 +144,7 @@ export class MobileRouteService {
 
   private write(path: string | null, method: 'pushState' | 'replaceState', state: unknown): void {
     window.history[method](state, '', this.url(path));
+    this.outside.set(false);
     this.sync();
   }
 

@@ -553,6 +553,8 @@ public static class RoutePermissionCatalog
             "/api/runner/project:{}/orchestrator-chat/opinions/**", "/api/runner/task:{}/{}/orchestrator-chat/opinions/**",
             "/api/runner/workbench:{}/{}/orchestrator-chat/opinions/**",
             "/api/orchestrator/**");
+        // AGT-5519: reading a lookup needs the right to ask one.
+        Add("*", IamPermissions.ProjectChatWrite, "/api/runner/project:{}/orchestrator-chat/lookups/**");
 
         // --- Cards ---------------------------------------------------------
         Add("POST", IamPermissions.ProjectRead, "/api/tasks/reference-status");
@@ -639,6 +641,8 @@ public static class RoutePermissionCatalog
 
         // --- Project reads -------------------------------------------------
         Add("GET", IamPermissions.WorkspaceRead, "/api/projects/execution-capability");
+        // AGT-5543: the members write the round for the Owner.
+        Add("GET", IamPermissions.WorkspaceAdminister, "/api/projects/{}/morning-round");
         Add("GET", IamPermissions.ProjectRead,
             "/api/projects/{}/review-packages",
             "/api/projects/{}/review-packages/formation",

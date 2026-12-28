@@ -24,6 +24,9 @@ public static class HostOneShotIsolation
         }
     }
 
+    /// <summary>The flag a local Claude call starts with. Only this class adds it; a narrower posture finds and replaces it.</summary>
+    internal const string SkipPermissions = "--dangerously-skip-permissions";
+
     public static void AddClaudeArguments(ICollection<string> arguments, string model,
         IReadOnlyList<string>? extraArgs = null, bool networked = true)
     {

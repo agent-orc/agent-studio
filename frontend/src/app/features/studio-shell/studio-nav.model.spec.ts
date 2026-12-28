@@ -19,6 +19,17 @@ describe('Increment 3 shell mapping (AGT-5019)', () => {
     ]);
   });
 
+  it('lists Workspaces before Projects only when the header has no workspace name (AGT-5561)', () => {
+    const ids = (groups: typeof STUDIO_NAV_GROUPS) => groups.flatMap(group => group.items.map(entry => entry.id));
+    expect(ids(visibleNavGroups(true))).not.toContain('workspaces');
+    for (const operator of [true, false]) {
+      const work = visibleNavGroups(operator, true)[0].items.map(entry => entry.id);
+      expect(work.indexOf('workspaces')).toBe(work.indexOf('projects') - 1);
+    }
+    expect(studioNavStartTarget('workspaces')).toEqual({ kind: 'workspaces' });
+    expect(resolveStudioNav({ kind: 'welcome', page: 'workspaces' }, '')).toEqual({ item: 'workspaces', view: 'workspaces' });
+  });
+
   it('puts Goals in the Work group for every session (AGT-5288, U9)', () => {
     const groupOf = (groups: typeof STUDIO_NAV_GROUPS) => groups.find(group => group.items.some(entry => entry.id === 'goals'))?.id;
     expect(groupOf(STUDIO_NAV_GROUPS)).toBe('work');

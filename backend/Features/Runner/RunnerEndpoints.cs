@@ -704,6 +704,7 @@ public static class RunnerEndpoints
 
         // AGT-5103: second opinions through the team decision coordinator.
         runnerGroup.MapOrchestratorChatOpinionEndpoints();
+        runnerGroup.MapOrchestratorChatLookupEndpoints();
 
         // Attachment upload + serving for the orchestrator chat composer.
         // Files land under <watchPath>/.orchestrator/chat-attachments/.

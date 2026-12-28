@@ -29,6 +29,7 @@ are in the [operator skill](../../.agents/skills/operator/SKILL.md).
 | Lane moves and acceptance | `studio-op move <card> <lane>`, `studio-op accept <card>` (green evidence and no open decision, OA-D5) |
 | Create cards in Ready, repair titles | `studio-op create --ready`, `studio-op title` |
 | One card's run and review attempts, park, brief, delete a draft, summary | `studio-op attempts`, `studio-op park --reason`, `studio-op unpark`, `studio-op brief [--file]`, `studio-op delete --yes`, `studio-op summary` ([single-card operations](setup/studio-op.md#single-card-operations)) |
+| Name the loss a card should reduce, or remove it | `studio-op improvement <card> --loss <key> --target <minutes>`, `studio-op improvement <card> --clear` (operation `card.improvement`, [improvements](improvements.md#improvement-of-a-card)) |
 | Pin the route of cards that are not running, append a prompt section | `studio-op route <cli> <model> <level> <card>...`, `studio-op prompt append <card>... --file <section.md>` |
 | Set or undo review step models per project and category | `studio-op routing set-step --project <project> --match <regex> --cli <cli> --model <model> --thinking <level>`, `studio-op routing undo <id> --project <project>` |
 | Prefer one provider for new and waiting cards | `studio-op routing prefer claude --until <time\|N%>`, `studio-op routing prefer --off` |
@@ -639,6 +640,27 @@ lists only goals of projects the person can read. It starts no Git process.
 The answer stays below 40 KB with 30 members and 20 goals: with many entries it
 shortens the texts together and never drops one.
 
+With `?view=work` the same address adds what the tab Work of the Team page
+shows. Every other value of `view` gives the answer above.
+
+| Field with `view=work` | Meaning |
+| --- | --- |
+| `today` | Sessions that finished since midnight in the time zone of the workspace, also failed ones. |
+| `proposalsOpen` | Proposals and decision requests of the members that wait for a decision, in projects the person can read. |
+| `week` | `used` and `limit`: the tokens of the whole team in the current week. |
+| `next` | At most eight sessions: the running ones (`running` is true, `at` is the start), then the planned ones of the next seven days by time. A planned time in the past waits for a free place. `member` is the instance id, `target` the title of the goal or the name of the member's project. |
+| `next[].kind` | `goal-check`, `weekly-look`, `regular-look` (another rhythm than a week, or a time the member chose), `second-try` (it was due and could not start, or its first answer was refused) or `asked` (by a person). |
+| `goals[].lead`, `goals[].contributors` | Each has a `name`. Limits have none of the goal fields. |
+| `goals[].due`, `goals[].stepList` | Target date, and the steps by date with `title`, `due` and `state` (`planned`, `overdue`, `reached` or `missed`). The next step is `next`, or `waitsFor` while the goal waits. |
+| `goals[].lastReport` | `at`, `by` and `text` of the last report of the lead, one sentence of at most 240 characters. |
+| `activity[].result` | `waits-for-you`, `accepted`, `rejected`, `nothing-to-do` or `failed`: what became of the proposals of that session. |
+| `activity[].reason`, `activity[].nextTryAt` | Only for `failed`. The reason as a sentence, and the time of the next session about the same subject. `nextTryAt` is absent after a later session succeeded and while the member does not work. |
+| `activity[].target.id` | For a document: its id in the address of its page. |
+
+With this view a session that started and failed is part of `activity`; one that
+never started is not. The answer stays below 60 KB with 30 members and 20 goals
+of 20 steps each.
+
 `GET .../team-members/brief/goals/{projectId}/{key}` returns one goal or limit
 with `goal`, `who` (takes the next step), `steps`, the last eight `journal`
 entries and `documents`. It also answers for a finished goal; an unknown,
@@ -897,8 +919,13 @@ scope and `workspace.operate`. It accepts `untilUtc`, a future timestamp no
 more than two hours away, and returns 200 with `gateBusy`. An invalid expiry
 returns 400 with `invalid-integration-switch-window`. The outgoing coordinator
 holds speculative admission until the requested expiry or its replacement.
-Repeating the call may extend the hold. The networked deploy polls while
-`gateBusy` is true and rechecks the read-only preflight before switching.
+Repeating the call may extend the hold and never shortens it. `{"open": true}`
+without `untilUtc` ends the hold at once and also returns `gateBusy`; both
+fields together return the same 400. A coordinator from before this field
+answers it with that 400, and its hold ends at the expiry. The networked deploy
+polls while `gateBusy` is true and rechecks the read-only preflight before
+switching. The [Docker deploy](setup/studio-deploy.md#chain) holds admission
+for 15 minutes at a time while it waits, and opens it at every exit.
 
 `POST /api/operator/preflight/{restart|deploy}/override` is a T2 operation.
 An operator session with installation scope first receives `approval-required`;

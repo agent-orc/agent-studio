@@ -1,6 +1,7 @@
 import { computed, inject, Injectable, signal } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import { Observable, Subject, firstValueFrom, map, tap } from 'rxjs';
+import { Observable, Subject, catchError, defer, firstValueFrom, map, of, switchMap, tap, timeout } from 'rxjs';
+import { PushSubscriptionService } from './push-subscription.service';
 import { getPasskey, PasskeyAssertion, PasskeyOptions, PasskeyRegistration } from './webauthn';
 
 export interface AuthSessionSummary {
@@ -108,15 +109,20 @@ export const PRODUCT_NO_PROJECT_MESSAGE = 'You have no project yet; ask a worksp
 export const MOBILE_READING_STORAGE_KEY = 'atp.studio.mobile.reading.v1';
 /** Answers to Dossier questions that are not sent yet. */
 export const DECISION_DRAFTS_STORAGE_KEY = 'atp.workbench-decision-drafts.v1';
-/** The person the two entries above belong to. */
+/** The registration for push messages and its settings (AGT-5447). */
+export const MOBILE_MESSAGES_STORAGE_KEY = 'atp.studio.mobile.messages';
+/** The person the entries above belong to. */
 export const STORAGE_PERSON_KEY = 'atp.studio.person';
 
 /** Deletes what this browser keeps for one person in local storage (AGT-5399). The phone copy deletes itself. */
 export function deletePersonalStorage(): void {
-  for (const key of [MOBILE_READING_STORAGE_KEY, DECISION_DRAFTS_STORAGE_KEY, STORAGE_PERSON_KEY]) {
+  for (const key of [MOBILE_READING_STORAGE_KEY, DECISION_DRAFTS_STORAGE_KEY, MOBILE_MESSAGES_STORAGE_KEY, STORAGE_PERSON_KEY]) {
     try { localStorage.removeItem(key); } catch { /* Storage blocked: nothing was kept. */ }
   }
 }
+
+/** Ending the push subscription may not hold up a sign-out for longer. */
+const END_PUSH_LIMIT_MS = 3000;
 
 function refused(error: unknown): boolean {
   return error instanceof HttpErrorResponse && [401, 403, 404].includes(error.status);
@@ -189,6 +195,7 @@ export class AuthSessionState {
 export class AuthService {
   private readonly http = inject(HttpClient);
   private readonly session = inject(AuthSessionState);
+  private readonly push = inject(PushSubscriptionService);
   private authRoot = '/api/v1/studio/auth';
   readonly status = this.session.status;
   readonly loading = this.session.loading;
@@ -355,8 +362,12 @@ export class AuthService {
   }
 
   logout(): Observable<void> {
-    return this.http.post<void>(`${this.authRoot}/logout`, {})
-      .pipe(tap(() => {
+    const signOut = defer(() => this.http.post<void>(`${this.authRoot}/logout`, {}));
+    // A signed-out browser must not show messages, also when the desktop signs out (AGT-5447).
+    const ended = this.push.supported
+      ? defer(() => this.push.end()).pipe(timeout(END_PUSH_LIMIT_MS), catchError(() => of(undefined))) : of(undefined);
+    return ended.pipe(switchMap(() => signOut),
+      tap(() => {
         // Here and not in the phone view, so a sign-out on the desktop deletes it too.
         deletePersonalStorage();
         this.session.signedOut.next();

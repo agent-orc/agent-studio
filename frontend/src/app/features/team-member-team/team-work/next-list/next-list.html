@@ -1,0 +1,16 @@
+<section aria-labelledby="work-next">
+  <h2 id="work-next">Now and next</h2>
+  @if (rows().length) {
+    <ul class="card">
+      @for (row of rows(); track row.id) {
+        <li data-testid="work-next-row">
+          <time [class.now]="row.running" [attr.datetime]="row.at">{{ row.when }}</time>
+          <span class="avatar" aria-hidden="true">{{ row.initial }}</span>
+          <div><a class="link" [href]="row.href">{{ row.name }}</a><p>{{ row.text }}</p></div>
+        </li>
+      }
+    </ul>
+  } @else {
+    <p class="card empty" data-testid="work-next-empty">No run is planned.</p>
+  }
+</section>

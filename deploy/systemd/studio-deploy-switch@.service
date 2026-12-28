@@ -1,0 +1,27 @@
+# Switch the Studio server to a version that studio-deploy-prepare@<commit>.service has prepared.
+# The instance is the name of the prepared attempt. A person starts it, and it has no timer.
+# Install and rights: docs/operations/setup/studio-deploy.md, "Switch a prepared version".
+[Unit]
+Description=Switch Agent Studio to the prepared attempt %i
+# Only an order. A dependency such as Requires= or PartOf= would stop this unit
+# together with Docker or with a service that the chain restarts.
+After=network-online.target docker.service
+Wants=network-online.target
+# Takes back a switch whose process was killed, and repeats a failed way back.
+OnFailure=studio-deploy-resume.service
+
+[Service]
+Type=oneshot
+User=studio-deploy
+WorkingDirectory=/opt/agent-studio-deploy/current
+StateDirectory=agent-studio-deploy
+StateDirectoryMode=0700
+# STUDIO_DEPLOY_TOKEN. Owner root, mode 0600.
+EnvironmentFile=/etc/agent-studio/studio-deploy.env
+ExecStart=/opt/agent-studio-deploy/current/deploy/compose/scripts/studio-deploy --switch %i --config /etc/agent-studio/studio-deploy.json
+# The comparison, 45 minutes for the quiet moment, the switch and its way back.
+TimeoutStartSec=2h
+# A stop signal goes to the script only, which then goes back. Its docker commands must live on for that.
+KillMode=mixed
+TimeoutStopSec=20min
+NoNewPrivileges=true
