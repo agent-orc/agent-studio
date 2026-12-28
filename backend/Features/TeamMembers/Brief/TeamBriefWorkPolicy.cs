@@ -39,6 +39,6 @@ internal static class TeamBriefWorkPolicy
     internal static DateTime? NextTry(DateTime failedAt, string? goal, IEnumerable<TeamMemberOccurrenceReceipt> sessions,
         IEnumerable<TeamMemberPlannedSession> planned)
         => sessions.Any(later => later.State == TeamMemberOccurrenceStates.Completed && later.FinishedAtUtc > failedAt
-                && GoalOccurrence.Target(later) == goal) ? null
+                && !RoundOccurrence.IsRound(later.WakeCause) && GoalOccurrence.Target(later) == goal) ? null
             : planned.Where(session => session.Target == goal).Select(session => (DateTime?)session.AtUtc).Min();
 }

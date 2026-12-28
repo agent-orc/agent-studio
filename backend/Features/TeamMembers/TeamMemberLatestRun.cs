@@ -54,6 +54,7 @@ internal static class TeamMemberLatestRun
 
     private static string? Title(string workspaceId, TeamMemberOccurrenceReceipt run, TeamMemberReportStore reports)
         => GoalOccurrence.IsGoal(run.WakeCause) ? "Goal assessment"
+            : RoundOccurrence.IsRound(run.WakeCause) ? "Morning round text"
             : reports.List(workspaceId).FirstOrDefault(report => report.OccurrenceKey == run.Key && report.IsCompleted) is { } report
                 ? TeamMemberReportTemplates.Title(report.Template) : null;
 }
