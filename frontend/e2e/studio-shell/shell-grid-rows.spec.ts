@@ -8,7 +8,8 @@ const screenshots = join(process.env.JOB_RESULTS_DIR ?? 'test-results', 'shell-g
 /**
  * Increment 3 shell rows (AGT-5019): inside the main column the header comes
  * first, the optional quota banner follows it, then the view bar, then the
- * scrolling view (`studio-main`), which ends on the footer.
+ * scrolling view (`studio-main`), which ends on the footer, or on the screen edge
+ * below 768 px, where the footer is hidden (AGT-5489).
  */
 async function expectShellRows(page: import('@playwright/test').Page, banner: boolean): Promise<void> {
   const [titlebar, viewbar, main, footer, quota] = await Promise.all([
@@ -21,7 +22,8 @@ async function expectShellRows(page: import('@playwright/test').Page, banner: bo
   expect(titlebar).not.toBeNull();
   expect(viewbar).not.toBeNull();
   expect(main).not.toBeNull();
-  expect(footer).not.toBeNull();
+  const phone = page.viewportSize()!.width < 768;
+  expect(footer === null, 'footer only from 768 px').toBe(phone);
   expect(titlebar!.y, 'header starts the main column').toBeCloseTo(0, 0);
   if (banner) {
     expect(quota).not.toBeNull();
@@ -32,7 +34,7 @@ async function expectShellRows(page: import('@playwright/test').Page, banner: bo
     banner ? quota!.y + quota!.height : titlebar!.y + titlebar!.height, 0);
   expect(main!.y, 'view starts below the view bar').toBeGreaterThanOrEqual(viewbar!.y + viewbar!.height - 1);
   expect(main!.height, 'view fills the available viewport').toBeGreaterThan(500);
-  expect(main!.y + main!.height, 'view bottom meets footer').toBeCloseTo(footer!.y, 0);
+  expect(main!.y + main!.height, 'view bottom meets footer').toBeCloseTo(footer?.y ?? page.viewportSize()!.height, 0);
 }
 
 async function expectTallContentKeepsShellRows(page: import('@playwright/test').Page, banner: boolean): Promise<void> {
@@ -102,7 +104,7 @@ test('in-flow skip links cannot move the body below the quota banner', async ({ 
   }
 });
 
-test('Dossiers Review here stays above the phone footer and opens the Dossier', async ({ page }) => {
+test('Dossiers Review here stays on the phone screen and opens the Dossier', async ({ page }) => {
   const projectName = 'Layout Fixture';
   const id = 'layout-decision';
   await page.addInitScript(() => localStorage.setItem('atp.studio.tabs.v1', JSON.stringify({
@@ -126,12 +128,9 @@ test('Dossiers Review here stays above the phone footer and opens the Dossier', 
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(page, theme);
     await expectShellRows(page, false);
-    const [button, footer] = await Promise.all([
-      action.boundingBox(), page.getByTestId('studio-statusbar').boundingBox(),
-    ]);
+    const button = await action.boundingBox();
     expect(button).not.toBeNull();
-    expect(footer).not.toBeNull();
-    expect(button!.y + button!.height, 'Review here is above the footer').toBeLessThan(footer!.y);
+    expect(button!.y + button!.height, 'Review here is on screen').toBeLessThan(844);
     mkdirSync(screenshots, { recursive: true });
     await page.screenshot({ path: join(screenshots, `dossiers-390-${theme}.png`), animations: 'disabled' });
   }

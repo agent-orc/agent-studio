@@ -390,7 +390,6 @@
     "src/app/features/project-detail/components/project-proposals-panel/project-proposals-panel.component.ts#proposalSeverityTone",
     "src/app/features/project-detail/components/project-proposals-panel/project-proposals-panel.component.ts#proposalStatusTone",
     "src/app/features/project-detail/components/project-publish-panel/project-publish-panel.ts#publishRunStatus",
-    "src/app/features/project-detail/components/project-shell/project-shell.component.ts#ProjectRailNode",
     "src/app/features/project-detail/components/project-visual-evidence-queue/project-visual-evidence-queue.ts#evidenceReviewIndicator",
     "src/app/features/project-detail/components/project-wiki-section/wiki-classification.ts#WikiClassMetaStatus",
     "src/app/features/project-detail/components/project-wiki-section/wiki-search-results/wiki-search-results.component.ts#WIKI_SEARCH_ROOT_GROUP_LABEL",

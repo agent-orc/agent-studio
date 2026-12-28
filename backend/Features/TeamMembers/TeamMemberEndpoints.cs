@@ -241,8 +241,8 @@ public static class TeamMemberEndpoints
                         StatusCodes.Status422UnprocessableEntity);
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue);
 
-        teamMembers.MapGet("", (string id, AccessSecurityStore security, TeamMemberActivationStore store,
-            ITeamMemberPresentations presentations) =>
+        teamMembers.MapGet("", (string id, HttpContext context, AccessSecurityStore security, TeamMemberActivationStore store,
+            ITeamMemberPresentations presentations, TeamStandstillReader standstills) =>
             AccessSecurityEndpoints.Execute(() =>
             {
                 var team = store.List(id);
@@ -252,6 +252,7 @@ public static class TeamMemberEndpoints
                     Instances = TeamMemberPresentations.Attach(presentations, team.WorkspaceId, team.Instances),
                     PermissionEndsAtUtc = grants.EndsAtUtc, PermissionDuration = grants.Duration,
                     PermissionUntilEnded = grants.UntilEnded, PausedPermissions = grants.Paused,
+                    Standstill = standstills.Read(context, team.WorkspaceId),
                 });
             }));
 

@@ -140,9 +140,14 @@ export class OperatorAttentionService {
     this.settle([item.id]);
   }
 
-  /** Drops answered items. A read that began before the answer would bring them back, so it is repeated. */
+  /** Drops answered items. */
   private settle(ids: readonly string[]): void {
     this._facts.update(facts => facts.filter(item => !ids.includes(item.id)));
+    this.readAgain();
+  }
+
+  /** Reads the facts after a change; the answer to a read that began before it is dropped. */
+  readAgain(): void {
     this.readOutdated = this.inFlight;
     this.refresh();
   }

@@ -85,4 +85,26 @@ describe('TeamRosterComponent', () => {
     expect(node.textContent).toContain('$0.00 / wk');
     expect(node.textContent).not.toMatch(/Model|v1/);
   });
+
+  it('says why a member stands still instead of Active or Shadow, and keeps the state of every other member', () => {
+    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+    const fixture = TestBed.createComponent(TeamRosterComponent);
+    const card = (id: string, state: string) => ({ entry: { id, title: id, aspect: id, descriptor: { charter: '' },
+      activation: { teamMemberId: id, instanceId: id, name: id, state, activationRevision: 1 } },
+      used: 0, allowance: 0, report: null, highest: null, overdue: false, goals: [] }) as unknown as TeamMemberCard;
+    fixture.componentRef.setInput('workspace', { id: 'ws', displayName: 'Studio', projects: [] } as unknown as RegistryWorkspaceListItem);
+    fixture.componentRef.setInput('cards', [card('both', 'active'), card('failing', 'shadow'), card('ending', 'active'), card('paused', 'paused')]);
+    fixture.componentRef.setInput('view', 'members');
+    fixture.componentRef.setInput('standstill', { cases: [
+      { kind: 'permission-ended', text: '', instanceIds: ['both', 'paused'] },
+      { kind: 'permission-ending', text: '', instanceIds: ['ending'] },
+      { kind: 'sessions-failed', text: '', instanceIds: ['both'] }, { kind: 'sessions-failed', text: '', instanceIds: ['failing'] },
+    ] });
+    fixture.detectChanges();
+    const states = () => [...(fixture.nativeElement as HTMLElement).querySelectorAll('tbody td:last-child')].map(cell => cell.textContent?.trim());
+    expect(states()).toEqual(['Permission ended', 'Sessions fail', 'Active', 'Paused']);
+    fixture.componentRef.setInput('standstill', null);
+    fixture.detectChanges();
+    expect(states()).toEqual(['Active', 'Shadow', 'Active', 'Paused']);
+  });
 });

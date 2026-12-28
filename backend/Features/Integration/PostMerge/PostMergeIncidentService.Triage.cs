@@ -70,13 +70,13 @@ public sealed partial class PostMergeIncidentService
                 [], LiftCondition, memoryReason, run.Id, run.TipSha, "", run.Id, SystemPrincipal, _clock.GetUtcNow()));
             return;
         }
-        if (run.HasMissingEnvelopeEvidence())
+        if (run.MissingEnvelopeSignal() is { } signal)
         {
-            var test = run.TestVerdicts?.FirstOrDefault()?.Test ?? TestEnvelope.CanaryName;
+            var test = PostMergeEnvironmentFault.SignalSubject(signal);
             var facts = new RedTestTriageFacts(test, "receipt", RedTestCategory.Base)
             { EnvelopeCanary = RedTestResult.Fail, IncidentFingerprint = run.Id };
             var decision = MonolithTransitionAdapter.RedTestTriage(facts);
-            var envelopeReason = decision.Decisions.Single().Reason;
+            var envelopeReason = decision.Decisions.Single().Reason + " " + PostMergeEnvironmentFault.SignalDetail(run, signal);
             _guardian.Evaluate(project.Id, run, facts, decision, _clock.GetUtcNow(), run.Id + ":envelope");
             if (laterRuns is null)
                 _store.SetDevelopDisposition(project.Id, state.LineStop is null ? "inconclusive" : "red", state.LineStop, run.Id);

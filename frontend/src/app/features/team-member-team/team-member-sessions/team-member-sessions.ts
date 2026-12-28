@@ -20,10 +20,17 @@ export class TeamMemberSessionsComponent {
   readonly sessions = input.required<readonly TeamMemberSheetSession[]>();
   protected readonly reasonLabel = teamMemberReasonLabel;
   /** The end reason is left out when a refused answer or the last skip reason already says it. */
-  protected readonly rows = computed(() => this.sessions().map(session => ({
-    ...session,
-    endReason: session.reason === session.noCalls.at(-1)?.reason
-      || session.reason === 'response-schema-invalid' && session.refusedAnswers?.length ? null : session.reason,
-  })));
+  protected readonly rows = computed(() => this.sessions().map(session => {
+    const reasonText = session.reasonText ?? (session.reason && teamMemberReasonLabel(session.reason));
+    const since = session.waitingSinceUtc;
+    return {
+      ...session,
+      reasonText,
+      endReason: session.reason === session.noCalls.at(-1)?.reason
+        || session.reason === 'response-schema-invalid' && session.refusedAnswers?.length ? null : reasonText,
+      waitingSince: since ? { atUtc: since,
+        format: since.slice(0, 4) === new Date().toISOString().slice(0, 4) ? 'd MMMM' : 'd MMMM y' } : null,
+    };
+  }));
   protected readonly tone = (state: string): StatusTone => TONES[state] ?? 'neutral';
 }

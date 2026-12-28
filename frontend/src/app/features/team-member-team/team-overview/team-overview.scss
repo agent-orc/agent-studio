@@ -32,6 +32,12 @@ p { margin: 0; color: var(--studio-text-muted); font-size: var(--studio-font-siz
 }
 .history h2 { @include team.section-heading; }
 .history ul { display: grid; gap: var(--studio-spacing-2); margin: 0; padding-inline-start: var(--studio-spacing-4); }
+.standstill {
+  margin-block: var(--studio-spacing-3);
+  padding: var(--studio-spacing-3);
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-radius-sm);
+}
 .notice, .overview-content { margin-top: var(--studio-spacing-2); }
 
 @media (width < 700px) {

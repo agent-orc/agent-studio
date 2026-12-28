@@ -9,9 +9,10 @@ import { catchError, from, map, mergeMap, of } from 'rxjs';
 import { holdsRight, TEAM_RELATIONS, TEAM_RIGHTS, type TeamEditorState, type TeamRelation } from '../team-editor.model';
 import type { TeamMemberProfile } from '../team-member-profile/team-member-profile';
 import { goalBudgetLine, matchesMemberName, shortMemberName, type TeamMemberCard } from '../team-member-team-view/team-member-team.model';
+import { standsStillFor, type TeamStandstill } from '../../../models/team-standstill.model';
 import type { RegistryWorkspaceListItem } from '../../../models/task.model';
 import { reportingLines, relationLine, type Box, type TierBox } from './team-roster.lines';
-import { framedTiers, MEMBER_STATES, rosterMembers, rosterTiers, type RosterMember } from './team-roster.model';
+import { framedTiers, MEMBER_STATES, PERMISSION_ENDED, rosterMembers, rosterTiers, SESSIONS_FAIL, type RosterMember } from './team-roster.model';
 
 interface ChartConnector {
   path: string;
@@ -36,6 +37,7 @@ export class TeamRosterComponent {
   readonly workspace = input.required<RegistryWorkspaceListItem>();
   readonly cards = input.required<readonly TeamMemberCard[]>();
   readonly team = input<TeamEditorState | null>(null);
+  readonly standstill = input<TeamStandstill | null>(null);
   readonly departmentIds = input<ReadonlySet<string>>(new Set());
   readonly view = input.required<'chart' | 'members'>();
   readonly owner = input(false);
@@ -186,8 +188,13 @@ export class TeamRosterComponent {
       inProject && this.severalProjects() ? this.place(member) : ''].filter(Boolean).join('\u00a0· ');
   }
 
+  /** A member that stands still says why instead of Active or Shadow (AGT-5391). */
   protected status(member: RosterMember) {
     const state = member.card?.entry.activation?.state ?? 'inactive';
+    if (state === 'active' || state === 'shadow') {
+      if (standsStillFor(this.standstill(), 'permission-ended', member.id)) return PERMISSION_ENDED;
+      if (standsStillFor(this.standstill(), 'sessions-failed', member.id)) return SESSIONS_FAIL;
+    }
     return MEMBER_STATES[state] ?? { label: state, tone: 'neutral' as const };
   }
 

@@ -6,7 +6,7 @@ import type { Subscription } from 'rxjs';
 import { JobsHubClient } from '../../../services/jobs-hub-client.service';
 import { clearVisibleInterval, setVisibleInterval } from '../../../utils/visible-interval';
 import type { TeamGrantRenewal } from '../team-manage/team-manage';
-import type { TeamRightsDuration } from '../team-rights.model';
+import type { TeamRightsDuration } from '../../../models/team-standstill.model';
 import { ActivityListComponent } from './activity-list/activity-list';
 import { GoalListComponent } from './goal-list/goal-list';
 import { NextListComponent } from './next-list/next-list';
