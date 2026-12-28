@@ -32,7 +32,7 @@ public sealed partial class DecisionDeskReadTests
         {
             Question = "Which **restore path** should run?",
             Options = [new() { Id = "cold", Label = "**Cold** host", Consequences = $"Uses `{sha}` on the *spare* host." }, new() { Id = "warm", Label = "Warm host" }],
-            RecommendedOptionId = "cold", Dependants = ["ALPHA-33"],
+            RecommendedOptionId = "cold", Dependants = ["ALPHA-33"], DueDate = new DateTime(2026, 12, 30, 0, 0, 0, DateTimeKind.Utc),
         });
         using var factory = Build();
         WriteDossier(factory);
@@ -65,6 +65,8 @@ public sealed partial class DecisionDeskReadTests
         Assert.Equal("ALPHA-34", Value(decision, "shortText"));
         Assert.Equal("Cold host", Value(decision, "recommended"));
         Assert.Equal((2, 1), (Count(decision, "choices"), Count(decision, "heldCards")));
+        Assert.Equal("2026-12-30T00:00:00Z", Value(decision, "dueAt"));
+        Assert.Null(accept["dueAt"]);
 
         var dossier = Assert.Single(items, item => Value(item!, "subjectKind") == "dossier")!;
         Assert.Equal("Which restore path?", Value(dossier, "title"));

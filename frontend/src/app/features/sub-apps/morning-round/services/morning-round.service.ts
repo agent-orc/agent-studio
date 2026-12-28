@@ -62,6 +62,14 @@ export class MorningRoundService {
   private readonly now = inject(NowTickService).now;
   private readAt = Date.now();
 
+  /**
+   * Whether the live figures are read. The overview of a project leaves them
+   * out while the board has the figures.
+   */
+  readonly details = signal(true);
+  /** Counts how often everything was read again; other reads of the page follow it. */
+  readonly rereads = signal(0);
+
   /** The project shown; null until the address names one. */
   readonly project = signal<RoundProject | null>(null);
 
@@ -73,17 +81,17 @@ export class MorningRoundService {
   private readonly reports = this.read(project =>
     this.http.get<RoundReportRecord[]>(`${this.team(project)}/reports`).pipe(map(list)));
   private readonly figures = {
-    deploys: this.read(project => forkJoin([this.deploys(project, 'succeeded'), this.deploys(project, 'failed')])
+    deploys: this.readDetail(project => forkJoin([this.deploys(project, 'succeeded'), this.deploys(project, 'failed')])
       .pipe(map(([succeeded, failed]) => live(deploysFigure(succeeded, failed, project, Date.now()))))),
-    environments: this.read(project => this.http.get<OperationsAnswer>(`${this.root(project)}/deploy/operations`)
+    environments: this.readDetail(project => this.http.get<OperationsAnswer>(`${this.root(project)}/deploy/operations`)
       .pipe(map(answer => live(environmentsFigure(answer, project))))),
-    bugs: this.read(project => this.http.get<BugsAnswer>(`${this.root(project)}/bugs`, {
+    bugs: this.readDetail(project => this.http.get<BugsAnswer>(`${this.root(project)}/bugs`, {
       // The server counts bugs per UTC day.
       params: { from: new Date(Date.now() - 7 * DAY_MS).toISOString().slice(0, 10), to: new Date().toISOString().slice(0, 10) },
     }).pipe(map(answer => live(bugsFigure(answer, project))))),
-    review: this.read(project => this.http.get<CycleTimeAnswer>(`${this.root(project)}/cycle-time`, { params: { window: '7d' } })
+    review: this.readDetail(project => this.http.get<CycleTimeAnswer>(`${this.root(project)}/cycle-time`, { params: { window: '7d' } })
       .pipe(map(answer => live(reviewFigure(answer, project))))),
-    quota: this.read(project => this.http.get<QuotaAnswer>('/api/usage/cockpit', { params: { workspaceId: project.workspaceId } })
+    quota: this.readDetail(project => this.http.get<QuotaAnswer>('/api/usage/cockpit', { params: { workspaceId: project.workspaceId } })
       .pipe(map(answer => live(quotaFigure(answer, Date.now()))))),
   } satisfies Record<Exclude<FigureId, 'questions'>, unknown>;
   /** Counted from the list the decisions of the round stand on, so both agree. */
@@ -95,7 +103,7 @@ export class MorningRoundService {
   });
   private readonly parts = [this.instances, this.reports, ...Object.values(this.figures)];
 
-  /** True once a page of a member was opened: the first page needs neither texts nor charts. */
+  /** True once a page of a member was opened: the tiles of the first page have their own reads in `RoundBoardService`. */
   private readonly inReports = signal(false);
   private readonly round = this.read(project => this.http.get<RoundAnswer>(`${this.root(project)}/morning-round`).pipe(map(withMembers)), this.inReports);
   private readonly boardRead = this.read(project => this.http.get<RoundBoard>(`${this.root(project)}/morning-round/board`).pipe(map(withMembers)), this.inReports);
@@ -143,10 +151,16 @@ export class MorningRoundService {
     });
     const onVisible = () => {
       // The list of questions looks after itself.
-      if (document.visibilityState === 'visible' && Date.now() - this.readAt > STALE_MS) this.reload(() => true);
+      if (document.visibilityState === 'visible' && Date.now() - this.readAt > STALE_MS) this.refresh();
     };
     document.addEventListener('visibilitychange', onVisible);
     inject(DestroyRef).onDestroy(() => document.removeEventListener('visibilitychange', onVisible));
+  }
+
+  /** Read everything but the questions again. */
+  refresh(): void {
+    this.reload(() => true);
+    this.rereads.update(count => count + 1);
   }
 
   retry(): void {
@@ -154,7 +168,7 @@ export class MorningRoundService {
     this.reload(part => part.status() === 'error');
   }
 
-  /** Read what the pages of the members need; the first page does without it. */
+  /** Read what the pages of the members need. */
   openReports(): void {
     this.inReports.set(true);
   }
@@ -183,6 +197,10 @@ export class MorningRoundService {
 
   private read<T>(stream: (project: RoundProject) => Observable<T>, wanted: () => boolean = () => true) {
     return rxResource({ params: () => wanted() ? this.project() ?? undefined : undefined, stream: ({ params }) => stream(params) });
+  }
+
+  private readDetail<T>(stream: (project: RoundProject) => Observable<T>) {
+    return this.read(stream, this.details);
   }
 
   private root(project: RoundProject): string {
