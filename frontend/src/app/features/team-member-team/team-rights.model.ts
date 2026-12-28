@@ -1,12 +1,4 @@
-/** How long the rights of a team last, as the server names it (`permissionDuration`). */
-export type TeamRightsDuration = '7-days' | '30-days' | '90-days' | 'until-ended';
-
-export const TEAM_RIGHTS_DURATIONS: readonly { value: TeamRightsDuration; label: string; renew: string }[] = [
-  { value: '7-days', label: '7 days', renew: 'Renew for 7 days' },
-  { value: '30-days', label: '30 days', renew: 'Renew for 30 days' },
-  { value: '90-days', label: '90 days', renew: 'Renew for 90 days' },
-  { value: 'until-ended', label: 'Until I end them', renew: 'Renew now' },
-];
+import type { TeamRightsDuration } from '../../models/team-standstill.model';
 
 /** The rights of the serving members as the team list answers them. */
 export interface TeamRights {

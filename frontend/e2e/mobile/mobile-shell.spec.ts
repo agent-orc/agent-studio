@@ -1,9 +1,9 @@
 import { expect, test, type Page } from '@playwright/test';
-import { PHONES, boardTraffic, expectNoHorizontalOverflow, json, load, mockBackend, phoneCapture, setTheme } from '../helpers/mobile-phone';
+import { FULL_STUDIO_KEY, PHONES, boardTraffic, expectNoHorizontalOverflow, json, load, mockBackend, phoneCapture, setTheme } from '../helpers/mobile-phone';
 
 /**
  * AGT-5394: the phone view `#/m/<page>`. Four pages behind a navigation bar at
- * the bottom, a menu, and the entry rule that sends a touch phone to Decide.
+ * the bottom, a menu, and the rule what a phone opens for an address (AGT-5586).
  * The phone view must not load the board: no `/api/tasks`, no board read and
  * no live board connection. The backend is fully mocked; requests are recorded.
  *
@@ -11,14 +11,14 @@ import { PHONES, boardTraffic, expectNoHorizontalOverflow, json, load, mockBacke
  * `JOB_RESULTS_DIR/mobile-shell/`.
  */
 
-const DESKTOP = { width: 1440, height: 900 };
+const DESKTOP = { width: 1280, height: 800 };
+const TURNED = { width: 844, height: 390 };
 const PAGES = [
   { id: 'decide', title: 'Decide' },
   { id: 'read', title: 'Read' },
   { id: 'team', title: 'Team' },
   { id: 'now', title: 'Now' },
 ] as const;
-const FULL_STUDIO_KEY = 'atp.studio.mobile.full-studio';
 const capture = phoneCapture('mobile-shell');
 
 async function expectPage(page: Page, title: string): Promise<void> {
@@ -112,7 +112,7 @@ for (const phone of PHONES) {
       expect(boot.errors).toEqual([]);
     });
 
-    test('"Open the full Studio" starts the desktop and is remembered on this device', async ({ page }) => {
+    test('"Open the full Studio" starts the desktop and holds for this browser tab only', async ({ page, context }) => {
       const boot = await mockBackend(page);
       await page.goto('/#/m/decide');
       await expectPage(page, 'Decide');
@@ -122,28 +122,130 @@ for (const phone of PHONES) {
       await expect(page.getByTestId('mobile-root')).toHaveCount(0);
       await expect(page).not.toHaveURL(/#\/m\//);
       await expect.poll(() => boardTraffic(boot).length, { message: 'the desktop loads the board' }).toBeGreaterThan(0);
-      expect(await page.evaluate(key => localStorage.getItem(key), FULL_STUDIO_KEY)).toBe('1');
       expect(boot.errors).toEqual([]);
 
-      // The entry rule now keeps the desktop on this device.
+      // The same tab keeps the desktop, a new visit opens the phone view.
       await page.goto('/');
       await expect(page.getByTestId('app-shell')).toBeVisible();
       await expect(page.getByTestId('mobile-root')).toHaveCount(0);
-    });
-
-    test('entry rule: a touch phone without a hash route opens Decide', async ({ page }) => {
-      const boot = await mockBackend(page);
-      await page.goto('/');
-      await expectPage(page, 'Decide');
-      await expect(page).toHaveURL(/#\/m\/decide$/);
-      await expect(page.getByTestId('app-shell')).toHaveCount(0);
-      // A desktop address keeps the desktop.
-      await page.goto('/#/board');
-      await expect(page.getByTestId('app-shell')).toBeVisible();
-      expect(boot.errors).toEqual([]);
+      const visit = await context.newPage();
+      const again = await mockBackend(visit);
+      await visit.goto('/');
+      await expectPage(visit, 'Decide');
+      expect(boardTraffic(again)).toEqual([]);
+      expect(again.errors).toEqual([]);
     });
   });
 }
+
+/** Notes whether the desktop was in the page at any moment since the start of the document. */
+async function watchDesktop(page: Page): Promise<() => Promise<boolean>> {
+  await page.addInitScript(() => {
+    if (window !== window.top) return;
+    const look = () => { if (document.querySelector('[data-testid="app-shell"]')) (window as unknown as { desktop: boolean }).desktop = true; };
+    new MutationObserver(look).observe(document, { childList: true, subtree: true });
+  });
+  return () => page.evaluate(() => (window as unknown as { desktop?: boolean }).desktop === true);
+}
+
+/** Goal and document details have no fixture here; their pages say so without a page error. */
+async function mockMissingDetails(page: Page): Promise<void> {
+  for (const missing of [/\/team-members\/brief\/goals\//, /\/api\/projects\/[^/]+\/workbenches\//])
+    await page.route(missing, route => route.fulfill({ status: 404, contentType: 'application/json', body: '{}' }));
+}
+
+for (const [name, viewport] of [['upright', PHONES[0]], ['turned', TURNED]] as const) {
+  test.describe(`addresses on a phone, ${name}`, () => {
+    test.use({ viewport, hasTouch: true, isMobile: true, reducedMotion: 'reduce' });
+
+    for (const [address, title, route] of [
+      ['/', 'Decide', '/m/decide'], ['/#/board', 'Decide', '/m/decide'], ['/#/projects/alpha/wiki?page=a.md', 'Decide', '/m/decide'],
+      ['/#/workspace/settings/tokens&filters=x', 'Decide', '/m/decide&filters=x'],
+      ['/m', 'Decide', '/m/decide'], ['/m/read', 'Read', '/m/read'], ['/m/unknown', 'Decide', '/m/decide'],
+    ] as const) {
+      test(`${address} opens the phone view and never the desktop`, async ({ page }) => {
+        const boot = await mockBackend(page);
+        const desktopSeen = await watchDesktop(page);
+        await page.goto(address);
+        await expectPage(page, title);
+        await expect(page).toHaveURL(url => url.pathname + url.hash === `/#${route}`);
+        await expectNoHorizontalOverflow(page, address);
+        await page.waitForTimeout(500);
+        expect(await desktopSeen()).toBe(false);
+        expect(boardTraffic(boot), 'board, task list or live board connection').toEqual([]);
+        expect(boot.errors).toEqual([]);
+      });
+    }
+
+    test('a goal and a document open their phone page', async ({ page }) => {
+      const boot = await mockBackend(page);
+      await mockMissingDetails(page);
+      await page.goto('/#/goals/PROJ-1/ALPHA-G1');
+      await expect(page).toHaveURL(/\/#\/m\/team\/goal\/PROJ-1\/ALPHA-G1$/);
+      await expect(page.getByTestId('mobile-root')).toBeVisible();
+      // Over the open phone view only the hash changes.
+      await page.goto('/#/projects/PROJ-1/workbenches/two-servers');
+      await expect(page).toHaveURL(/\/#\/m\/read\/PROJ-1\/two-servers$/);
+      await load(page, '/#/projects/PROJ-1/workbenches/two-servers');
+      await expect(page).toHaveURL(/\/#\/m\/read\/PROJ-1\/two-servers$/);
+      await expect(page.getByTestId('mobile-root')).toBeVisible();
+      expect(boardTraffic(boot)).toEqual([]);
+      expect(boot.errors).toEqual([]);
+    });
+
+    test('a card opens the card', async ({ page }) => {
+      await mockBackend(page);
+      await page.goto('/#/tasks/ALPHA-1');
+      await expect(page.getByTestId('app-shell')).toBeVisible();
+      await expect(page.getByTestId('mobile-root')).toHaveCount(0);
+      await expect(page).toHaveURL(/#\/tasks\/ALPHA-1/);
+    });
+
+    test('the old choice of this device has no effect and is removed', async ({ page }) => {
+      await mockBackend(page);
+      await page.goto('/#/tasks/ALPHA-1');
+      await page.evaluate(key => localStorage.setItem(key, '1'), FULL_STUDIO_KEY);
+      await page.goto('/');
+      await expectPage(page, 'Decide');
+      expect(await page.evaluate(key => localStorage.getItem(key), FULL_STUDIO_KEY)).toBeNull();
+    });
+
+    for (const theme of ['light', 'dark'] as const) {
+      test(`picture of /m in ${theme}`, async ({ page }) => {
+        await mockBackend(page);
+        await setTheme(page, theme);
+        await page.goto('/m');
+        await expectPage(page, 'Decide');
+        await expect(page.getByText('No question waits for you.')).toBeVisible();
+        await capture(page, `short-address-${viewport.width}x${viewport.height}--${theme}`);
+      });
+    }
+  });
+}
+
+test('turning the phone does not switch the view', async ({ browser }) => {
+  const context = await browser.newContext({ viewport: PHONES[0], hasTouch: true, isMobile: true });
+  const page = await context.newPage();
+  await mockBackend(page);
+  await page.goto('/');
+  await expectPage(page, 'Decide');
+  await page.setViewportSize(TURNED);
+  await page.waitForTimeout(300);
+  await expectPage(page, 'Decide');
+  await expect(page.getByTestId('app-shell')).toHaveCount(0);
+  await context.close();
+});
+
+test.describe('tablet', () => {
+  test.use({ viewport: { width: 820, height: 1180 }, hasTouch: true, isMobile: true });
+
+  test('/ opens the desktop', async ({ page }) => {
+    await mockBackend(page);
+    await page.goto('/');
+    await expect(page.getByTestId('app-shell')).toBeVisible();
+    await expect(page.getByTestId('mobile-root')).toHaveCount(0);
+  });
+});
 
 test.describe('notices in the phone view', () => {
   test.use({ viewport: PHONES[0], hasTouch: true, isMobile: true });
@@ -196,6 +298,22 @@ test.describe('desktop', () => {
     await expect(page.getByTestId('studio-phone-view')).toHaveCount(0);
     expect(boot.errors).toEqual([]);
   });
+
+  test('/m opens the phone view with one page load and one history entry', async ({ page }) => {
+    const boot = await mockBackend(page);
+    const documents: string[] = [];
+    page.on('request', request => { if (request.isNavigationRequest() && request.frame() === page.mainFrame()) documents.push(request.url()); });
+    await page.goto('about:blank');
+    const before = await page.evaluate(() => history.length);
+    await page.goto('/m?lang=en');
+    await expectPage(page, 'Decide');
+    await expect(page).toHaveURL(url => url.pathname + url.search + url.hash === '/?lang=en#/m/decide');
+    expect(documents.filter(url => url.startsWith('http'))).toHaveLength(1);
+    expect(await page.evaluate(() => history.length)).toBe(before + 1);
+    expect(boardTraffic(boot)).toEqual([]);
+    expect(boot.errors).toEqual([]);
+    await capture(page, 'short-address-desktop--light');
+  });
 });
 
 test.describe('sign-in at 390 px', () => {
@@ -210,7 +328,7 @@ test.describe('sign-in at 390 px', () => {
     };
     await page.route('**/api/auth/status', route => json(route, signedOut));
     await page.route('**/api/auth/login', route => json(route, { ...signedOut, authenticated: true, user }));
-    await page.goto('/#/m/read');
+    await page.goto('/m/read');
     await expect(page.getByTestId('auth-gate')).toBeVisible();
     await expectNoHorizontalOverflow(page, 'sign-in');
     await capture(page, 'sign-in--light');

@@ -324,6 +324,7 @@ public sealed class QuotaStewardTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void QuotaSteward_descriptor_and_grants_validate_against_their_schemas()
     {
         var root = AgentStudio.TestSupport.RepositoryRoot.Find();

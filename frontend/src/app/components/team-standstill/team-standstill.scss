@@ -1,0 +1,42 @@
+@use '../../../styles/mixins' as m;
+
+:host {
+  @include m.action-buttons;
+
+  container-type: inline-size;
+  display: grid;
+  gap: var(--studio-spacing-2);
+  min-width: 0;
+  color: var(--studio-fg);
+  font-size: var(--studio-font-size-md);
+  overflow-wrap: anywhere;
+}
+
+p { margin: 0; }
+a:not(.btn) { color: var(--studio-link-ink); }
+.muted { color: var(--studio-fg-muted); }
+.error { color: var(--studio-error); }
+
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--studio-spacing-3);
+}
+
+.row > .btn { text-decoration: none; }
+
+.lines {
+  display: grid;
+  gap: var(--studio-spacing-1);
+  font-variant-numeric: tabular-nums;
+}
+
+@container (width < 32rem) {
+  .row { grid-template-columns: minmax(0, 1fr); }
+
+  .row > .btn {
+    width: 100%;
+    min-height: var(--studio-target-coarse-min);
+  }
+}

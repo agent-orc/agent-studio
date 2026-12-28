@@ -196,6 +196,7 @@
 /api/operator/now	free	-	-	-
 /api/operator/preflight/deploy	free	-	-	-
 /api/operator/preflight/restart	free	-	-	-
+/api/operator/projects/brief	free	-	-	-
 /api/operator/push/	free	-	-	-
 /api/operator/runtime-compatibility/readers	free	-	-	-
 /api/operator/task-server-cpu	free	-	-	-
@@ -307,6 +308,7 @@
 /api/projects/{projectName}/deploy/lanes	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/deploy/operations	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/deploy/operations/logs	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
+/api/projects/{projectName}/deploy/quick-changes	free	-	-	-
 /api/projects/{projectName}/deploy/release-gate	free	-	-	-
 /api/projects/{projectName}/deploy/release-knowledge	reachable	gap	Deploy and environments	Repository root from the project registry
 /api/projects/{projectName}/deploy/release-pages	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
@@ -575,6 +577,7 @@
 /api/tasks/{jobId}/git/status	reachable	frozen	AGT-3017 route ownership	AGT-3017 D2/D4 dev-seat retirement
 /api/tasks/{jobId}/git/withheld-candidates	free	-	-	-
 /api/tasks/{jobId}/output	free	-	-	-
+/api/tasks/{jobId}/picture-pairs	free	-	-	-
 /api/tasks/{jobId}/pipeline	free	-	-	-
 /api/tasks/{jobId}/plan	free	-	-	-
 /api/tasks/{jobId}/promote-concept	free	-	-	-

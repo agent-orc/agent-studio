@@ -77,6 +77,7 @@ public sealed class StructureLibraryDeclarationTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Studio_chat_pin_matches_its_lock_file()
     {
         var root = RepositoryRoot.Find();

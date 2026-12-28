@@ -78,15 +78,20 @@ public sealed class TeamGrantReview
     private static DateTime MonthEnd(DateTime at) => new DateTime(at.Year, at.Month, 1, 0, 0, 0, DateTimeKind.Utc).AddMonths(1);
 }
 
-/// <summary>Announces the end of a workspace's dated team rights three days ahead; a renewal clears it.</summary>
-internal sealed class TeamGrantEndFactSource(AccessSecurityStore security, WorkspaceRegistry workspaces) : IOperatorDecisionFactSource
+/// <summary>
+/// Announces the end of a workspace's dated team rights three days ahead; a renewal clears it. In the last
+/// 24 hours the standstill item (AGT-5391) announces the same end, so this one makes way for it.
+/// </summary>
+internal sealed class TeamGrantEndFactSource(AccessSecurityStore security, WorkspaceRegistry workspaces,
+    TeamStandstillReader standstills) : IOperatorDecisionFactSource
 {
     public IReadOnlyList<string> Types { get; } = [OperatorDecisionTypes.TeamRightsEnding];
 
     public IReadOnlyList<OperatorDecisionFact> Collect(DateTime nowUtc)
         => security.TeamGrantsEndingWithin(TeamGrantPolicy.EndNotice).Select(ending =>
         {
-            if (workspaces.Find(ending.WorkspaceId) is not { } workspace) return null;
+            if (workspaces.Find(ending.WorkspaceId) is not { } workspace
+                || standstills.Read(workspace.Id)?.Cases.Any(row => row.Kind == TeamStandstillKinds.PermissionEnding) == true) return null;
             var end = ending.EndsAtUtc;
             var members = ending.Members == 1 ? "1 team member" : $"{ending.Members} team members";
             return new OperatorDecisionFact(OperatorDecisionTypes.TeamRightsEnding,

@@ -23,6 +23,7 @@ public class PromptCoverageGuardTests
     /// exact file:line and snippet to move into a template.
     /// </summary>
     [Fact]
+    [Trait("Category", "Guard")]
     public void ProductSource_HasNoInlinePromptBlocks()
     {
         var findings = PromptCoverageScanner.ScanProductSource(RepoRoot());

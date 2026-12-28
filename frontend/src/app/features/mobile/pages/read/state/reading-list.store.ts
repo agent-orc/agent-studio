@@ -1,6 +1,7 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { Observable, Subscription, catchError, defaultIfEmpty, forkJoin, from, map, mergeMap, of, switchMap, toArray } from 'rxjs';
+import { studioProjectSlug } from '../../../../../core/navigation/studio-project-slug.util';
 import { ProjectDocsService } from '../../../../../services/project-docs.service';
 import { connectionLost } from '../../../../../services/server-connection.service';
 import { ReleasePagesService } from '../../../../release-pages';
@@ -141,10 +142,10 @@ export class ReadingListStore {
     if (this.documents() === null && (this.running === null || this.running.closed)) this.refresh();
   }
 
-  /** The document of an address; project and document may be named by id, name or key. */
+  /** The document of an address; project and document may be named by id, name or key, the project also as in a desktop address. */
   find(project: string, document: string): ReadingItem | null {
     return this.items().find(item => item.document && item.project
-      && (item.project.id === project || item.project.name === project)
+      && (item.project.id === project || item.project.name === project || studioProjectSlug(item.project.name) === project)
       && (item.document.id === document || item.document.key === document)) ?? null;
   }
 

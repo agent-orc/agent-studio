@@ -5,22 +5,13 @@ import { NotificationComponent } from './notification.component';
 
 describe('NotificationComponent (smoke)', () => {
   it('compiles + instantiates without throwing', async () => {
-    try {
-      await TestBed.configureTestingModule({
-        imports: [NotificationComponent],
-        providers: [provideZonelessChangeDetection()],
-      }).compileComponents();
-      const fixture = TestBed.createComponent(NotificationComponent);
-      try {
-        fixture.detectChanges();
-      } catch (e) {
-        console.warn('[smoke] NotificationComponent initial render skipped:', (e as Error).message);
-      }
-      expect(fixture.componentInstance).toBeTruthy();
-    } catch (e) {
-      console.warn('[smoke] NotificationComponent TestBed setup skipped:', (e as Error).message);
-      expect(NotificationComponent).toBeTruthy();
-    }
+    await TestBed.configureTestingModule({
+      imports: [NotificationComponent],
+      providers: [provideZonelessChangeDetection()],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(NotificationComponent);
+    fixture.detectChanges();
+    expect(fixture.componentInstance).toBeTruthy();
   });
 
   it('resolves default icon per kind', async () => {

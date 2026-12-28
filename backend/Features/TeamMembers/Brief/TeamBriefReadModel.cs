@@ -18,8 +18,8 @@ namespace AgentStudio.TeamMembers;
 internal sealed partial class TeamBriefReadModel(TeamMemberActivationStore activations, AccessSecurityStore security,
     TeamMemberSchedulingService scheduling, TeamMemberReportStore reports, TeamMemberItemStore items,
     WorkspaceSettingsService settings, WorkspaceQuotaService quota, ProjectRegistry projects, TaskScannerService scanner,
-    GoalService goals, GoalStateService states, GoalJournal journal, GoalJournalStore journalStore, MilestoneStore milestones,
-    ProjectDocsService docs, TimeProvider clock)
+    TeamStandingReader standings, GoalService goals, GoalStateService states, GoalJournal journal, GoalJournalStore journalStore,
+    MilestoneStore milestones, ProjectDocsService docs, TimeProvider clock)
 {
     internal const int ActivityLimit = 20;
     internal const int MemberResults = 5;
@@ -91,30 +91,12 @@ internal sealed partial class TeamBriefReadModel(TeamMemberActivationStore activ
     private TeamView View(HttpContext context, string workspaceId)
     {
         var now = clock.GetUtcNow().UtcDateTime;
-        var list = activations.List(workspaceId);
-        var open = projects.List().Where(project => !project.Archived
-            && string.Equals(project.WorkspaceId, list.WorkspaceId, StringComparison.OrdinalIgnoreCase)).ToArray();
-        // A former member does not work any more, and neither does the member of an archived project.
-        var members = list.Instances.Where(member => member.InstanceId is not null
-            && member.State is not (TeamMemberStates.Inactive or TeamMemberStates.Retired)
-            && (member.Place?.Kind != TeamMemberPlaces.Project || open.Any(project => project.Id == member.Place.Id))).ToArray();
-        var permissions = security.TeamMemberPermissions(list.WorkspaceId, now);
-        var standing = TeamStandingPolicy.Evaluate(members.Select(member => new TeamMemberStandingFacts(member.InstanceId!,
-            member.State, StateSince(member), member.Hiring is not { Onboarded: false }, NeedsPermission(member),
-            permissions.GetValueOrDefault(member.InstanceId!))).ToArray(), security.OperatorKillRequested, now);
-        return new(list.WorkspaceId, now, members, standing,
-            open.Where(project => StudioDecisionEndpoints.CanReadProject(context, project.Id, projects)).ToArray(),
+        var workspace = activations.List(workspaceId).WorkspaceId;
+        var (members, facts) = standings.Facts(workspace, now);
+        return new(workspace, now, members, TeamStandingPolicy.Evaluate(facts, security.OperatorKillRequested, now),
+            standings.OpenProjects(workspace).Where(project => StudioDecisionEndpoints.CanReadProject(context, project.Id, projects)).ToArray(),
             record => StudioDecisionEndpoints.CanRead(context, record, projects), projects, scanner, goals, docs);
     }
-
-    /// <summary>The start of the current state: a pause, or the last change into running.</summary>
-    private static DateTime StateSince(TeamMemberActivationV1 member)
-        => member is { State: TeamMemberStates.Paused, PausedAt: { } paused } ? paused
-            : member.History.LastOrDefault(change => change.Action is "activate" or "resume")?.At ?? member.ActivatedAt;
-
-    /// <summary>A member whose every operation is observation or dispatch never gets a standing grant.</summary>
-    private static bool NeedsPermission(TeamMemberActivationV1 member)
-        => member.Operations.Any(AccessSecurityStore.NeedsTeamMemberGrant);
 
     private TeamBriefMember Member(TeamView view, TeamMemberActivationV1 member, TeamBriefResult? last)
     {
@@ -318,7 +300,7 @@ internal sealed partial class TeamBriefReadModel(TeamMemberActivationStore activ
         internal Func<StudioDecisionRecord, bool> CanRead { get; }
         internal TeamBriefText Text { get; }
 
-        internal static string Name(TeamMemberActivationV1 member) => member.Name ?? member.DisplayName ?? member.Descriptor.Title;
+        internal static string Name(TeamMemberActivationV1 member) => TeamStandingReader.Name(member);
 
         internal static bool Answers(TeamMemberActivationV1 member, string handle)
             => member.Handle == handle || member.PreviousHandles.Contains(handle, StringComparer.Ordinal);

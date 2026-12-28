@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { goalHref, teamHref } from '../../../../../core/navigation/studio-route';
 import { withRouteSegment } from '../../../../../core/navigation/url-hash.util';
@@ -6,21 +6,25 @@ import type { RoundProject } from '../../models/round-project';
 import { portraitOf } from '../../../../../domain/morning-round/round-roles';
 import { notStaffed, ready, seatLabel, type RoundSeat, type RoundStop } from '../../models/round-seat';
 import { inSentence } from '../../models/round-text';
+import { RoundAnswersService } from '../../services/round-answers.service';
+import { RoundQuestionComponent } from '../round-question/round-question';
 
-/** The page of one role: who holds it, the figure with what stands behind it, the goals and the latest report. */
+/** The page of one role: who holds it, the figure with what stands behind it, the goals, the latest report and the open questions. */
 @Component({
   selector: 'app-round-member',
-  imports: [StatusIndicatorComponent],
+  imports: [RoundQuestionComponent, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './round-member.html',
   styleUrl: './round-member.scss',
 })
 export class RoundMemberComponent {
+  protected readonly answers = inject(RoundAnswersService);
+
   readonly seat = input.required<RoundSeat>();
   readonly project = input.required<RoundProject>();
   /** The next person of the round; null on the last page. */
   readonly next = input<RoundStop | null>(null);
-  readonly startHref = input.required<string>();
+  readonly minutesHref = input.required<string>();
 
   protected readonly member = computed(() => ready(this.seat().member));
   protected readonly absent = computed(() => notStaffed(this.seat()));
@@ -33,6 +37,10 @@ export class RoundMemberComponent {
     const member = this.member();
     return member && ready(member.goals);
   });
+  /** Answered elsewhere or sent: such a question stands in the minutes only. */
+  protected readonly questions = computed(() => this.answers.of(this.seat().role.id).filter(row => row.waiting));
+  /** A question Studio answers elsewhere never goes to the minutes. */
+  protected readonly answerable = computed(() => this.questions().some(row => row.question?.kind !== 'elsewhere'));
   protected readonly inSentence = inSentence;
   protected readonly portrait = computed(() => portraitOf(this.seat().role));
   protected readonly nextLabel = computed(() => {

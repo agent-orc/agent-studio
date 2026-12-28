@@ -234,8 +234,16 @@ item to a person with the production approval right. See
 Team grants publish `team-rights.ending` (AGT-5466), one per workspace whose
 dated team rights end within three days. It is installation-wide, suggests
 `owner.decide` and links to the team page. A renewal or a longer duration clears
-it. See
+it. In the last 24 hours `team-standstill` takes its place. See
 [Duration of team rights](../system/contracts/team-definition.md#duration-of-team-rights).
+
+Teams publish `team-standstill` (AGT-5391), at most one per workspace whose
+members stand still: their permission ended or ends within 24 hours, or their
+last three started sessions failed. It is installation-wide, suggests
+`owner.decide` and links to the team page. `GET /api/operator/attention` adds
+`teamStandstill` with the sentences and `canRenew`. An operator or runner token
+cannot renew; hand the item to the Owner. See
+[Team stands still](../system/domains/tasks.md#team-stands-still-agt-5391).
 
 The stall interventions publish `provider.sign-in-required` (AGT-5480), one per
 group of machines whose sign-in at one provider is confirmed invalid. The event
@@ -519,7 +527,14 @@ repository, so it runs only for one of these reasons:
 - `process-start`: no full check has succeeded since the server started.
 - `empty-objects`: the search found an empty object file.
 - `git-error`: a server Git command in this repository reported a missing or
-  corrupt object since the last successful check.
+  corrupt object since the last successful check. Git prints `bad object <id>`
+  also for a commit that was never fetched. After a passed `git-error` or
+  `process-start` check, Studio remembers the full object IDs reported this way
+  as unknown, and a report that names only a remembered ID starts no check. Any
+  other damage text, or one without a full ID, always counts. Studio keeps at
+  most 1,000 IDs per repository in memory, drops the oldest first, and forgets
+  them all when a check fails, when an empty object file is found and at the
+  `interval` check, which finds damage behind a remembered ID.
 - `remaining-damage`: damage was found and no later check has succeeded. This
   repeats at every call until the repository is repaired.
 - `interval`: the last successful check is six hours old.
@@ -527,7 +542,10 @@ repository, so it runs only for one of these reasons:
 
 At most one full check runs at a time over all repositories. Each one writes one
 Information log line:
-`checkout-full-check repository=<path> reason=<reason> durationMs=<ms> result=<passed|failed|cancelled|error>`.
+`checkout-full-check repository=<path> reason=<reason> durationMs=<ms> result=<passed|failed|cancelled|error> command=<git command|none> object=<id|none>`.
+For `git-error`, `command` and `object` name the first report the last successful
+check did not cover; `object` is `none` when that error named no single full ID.
+Every other reason logs `none` for both.
 A failed Git connectivity check is reported as a project-scoped
 `server-checkout.damaged` Needs you occurrence with the checkout path and
 object diagnostics. Studio attempts object-only recovery from origin and
@@ -601,6 +619,97 @@ for the Owner, the open team decisions. Notices are not part of it.
 
 The answer stays below 60 KB. With many items it shortens the titles and texts
 together; it never drops an item.
+
+### Read how every project is doing
+
+`GET /api/operator/projects/brief` answers for every project the person can
+read how it is doing in the five stages `build`, `release`, `run`, `use` and
+`learn`, and whether it is successful. It needs `project.read`. Like the other
+operator reads it refuses the product role, and it answers 404
+`route-not-on-task-server` where a separate Task Server holds the cards.
+
+```json
+{
+  "measuredAt": "2026-12-28T09:05:00+00:00",
+  "workspaces": [{ "id": "default", "name": "Default" }],
+  "totals": [
+    { "stage": "build", "name": "Finished cards", "value": 41, "unit": "cards" },
+    { "stage": "use", "value": null }
+  ],
+  "projects": [
+    {
+      "id": "PROJ-1", "name": "Alpha", "workspace": "default",
+      "success": {
+        "stage": "build", "id": "finished-cards", "name": "Finished cards", "value": 12,
+        "unit": "cards", "better": "higher", "target": 10, "verdict": "yes"
+      },
+      "stages": [
+        {
+          "id": "build", "state": "ok",
+          "numbers": [
+            {
+              "id": "finished-cards", "name": "Finished cards", "value": 12, "unit": "cards",
+              "target": 10, "better": "higher", "state": "ok",
+              "means": "Cards finished in seven days.", "how": "Counts completed cards.",
+              "series": [7, 9, 8, 11, 10, 12]
+            }
+          ]
+        },
+        { "id": "use", "state": "none", "numbers": [] }
+      ]
+    }
+  ]
+}
+```
+
+The example leaves out the other stages and numbers.
+
+| Field | Meaning |
+| --- | --- |
+| `measuredAt` | Time of the oldest measurement in the answer. Null before the first one. |
+| `success` | The number that measures the success of the project, or null when nobody chose one. `verdict` is `yes`, `no` or `not-measured`. |
+| `state` | `ok`, `warning` or `none`. A stage has the state of its worst number. `none` means that nobody measures it and is never a warning. |
+| `target` | Only on the chosen number. Without a target a number never warns, except `answers` while a production environment does not answer. |
+| `series` | At most eight weekly values, oldest first, the last one from the day of the measurement. Null is a week without a value. |
+| `totals` | Finished cards and versions add up over the projects; the share of answers is the mean of the projects. |
+| `unread` | Stages of this project whose data could not be read, or all three before the first measurement. A stage without a number has the state `none`. Absent when everything was read. |
+| `shortened` | What the answer left out to stay small, see below. Absent when it is complete. |
+
+| Stage | Number and unit | Source |
+| --- | --- | --- |
+| `build` | `finished-cards`; `start-to-finish` in hours; `first-round` in percent; `waiting-cards` | Cards finished in seven days with their median time and the share no review sent back; cards of the project that the attention brief lists |
+| `release` | `versions`; `versions-taken-back`; `version-check` in minutes | Successful deployments and rollbacks in production and the release checks of seven days. The project of this installation uses the [deploy records](deploy-records.md) instead. |
+| `run` | `answers` in percent; `answer-time` in ms; `last-incident.<environment>` in days | [Health checks](environment-health-checks.md) of the production environments: the weakest share of seven days, the slowest median of 24 hours and the days since the last incident |
+| `use`, `learn` | none | Nobody measures them yet |
+
+The server measures every five minutes and keeps one value per number and UTC
+day in `<TaskRepository>/project-brief/<project id>.json`. Requests read only
+these values: they scan no cards and start no Git process. The first
+measurement fills past days where cards, deployments or health samples give
+the exact value; waiting cards and incidents start with the first day.
+
+The answer stays below 60 KB. A larger one leaves out details in this order
+until it fits, and `shortened` names the last step: `series`, `how`, `means`,
+then `numbers`, which keeps only numbers that warn or measure success. Every
+project and the state of every stage stay. Projects with all ten numbers need
+about 2 KB each without the series, so 30 of them also lose sentences.
+
+#### Choose what success means
+
+`PUT /api/projects/{projectName}/success-measure` stores one number of the
+brief and its target; `DELETE` removes it and answers 204. Both need
+`project.settings.write`. The choice is part of the project settings on the
+Studio server, not of `project.yml`.
+
+```json
+{ "id": "finished-cards", "target": 10 }
+```
+
+The target uses the unit of the number. `PUT` answers 200 with `project`, `id`
+and `target`. It refuses with 400 `unknown-number` for an id that is not in
+the table, 400 `invalid-target` for a missing or negative target or more than
+100 percent, and 404 `project-not-found`. A number the project does not have
+yet is accepted; its verdict is `not-measured` until there is a value.
 
 ### Push messages to a phone
 
@@ -943,7 +1052,9 @@ fields together return the same 400. A coordinator from before this field
 answers it with that 400, and its hold ends at the expiry. The networked deploy
 polls while `gateBusy` is true and rechecks the read-only preflight before
 switching. The [Docker deploy](setup/studio-deploy.md#chain) holds admission
-for 15 minutes at a time while it waits, and opens it at every exit.
+for 15 minutes at a time while it waits, and opens it at every exit. It closes
+admission again for at most five minutes of waiting before a way back that a
+failed [check](setup/studio-deploy.md#checks-and-watch) of the new version starts.
 
 `POST /api/operator/preflight/{restart|deploy}/override` is a T2 operation.
 An operator session with installation scope first receives `approval-required`;

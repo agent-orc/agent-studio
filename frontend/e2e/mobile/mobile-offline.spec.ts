@@ -108,7 +108,8 @@ async function watchFor(page: Page, text: string): Promise<() => Promise<boolean
 test('starts without a connection, reads from the copy and says what it cannot do', async ({ page, context }) => {
   await fillCopy(page, context);
   studio.offline = true;
-  await open(page);
+  await open(page, '/m');
+  await expect(page).toHaveURL(`${studio.origin}/#/m/decide`);
   await expect(items(page)).toHaveCount(8);
   await expect(line(page)).toHaveText(OFFLINE);
   await expect(page.getByTestId('mobile-tab-decide').locator('app-count-badge')).toHaveText('8');

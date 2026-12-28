@@ -202,6 +202,7 @@ public sealed class FitOutcomesTests : IDisposable
     // ---- proposals ---------------------------------------------------------------------------------
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void FitOutcomes_proposal_creates_a_decision_record_and_changes_no_file()
     {
         var table = Path.Combine(RepositoryRoot.Find(), FitOutcomeService.TablePath);

@@ -223,6 +223,22 @@ p { margin: 0; }
   font-variant-numeric: tabular-nums;
 }
 
+.talk__hint {
+  margin-block-end: var(--studio-spacing-4);
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-mobile-small);
+}
+
+.decisions {
+  display: grid;
+  gap: var(--studio-spacing-5);
+
+  app-round-question + app-round-question {
+    padding-block-start: var(--studio-spacing-5);
+    border-block-start: 1px solid var(--studio-border);
+  }
+}
+
 .forward { display: flex; }
 
 @media (768px <= width <= 1000px) {
