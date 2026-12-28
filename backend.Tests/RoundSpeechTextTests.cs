@@ -38,6 +38,13 @@ public sealed class RoundSpeechTextTests
         Assert.Equal(["Main.", "One.", "Two.", "Three. Four."], RoundSpokenText.Parts(text with { Details = ["One.", "Two.", "Three", "Four."] }));
     }
 
+    [Fact]
+    public void The_texts_written_for_the_voice_are_read_instead_of_the_main_sentence_and_the_details()
+    {
+        var text = new RoundTextV1 { Say = "Main.", Details = ["One."], Facts = Facts, Spoken = ["Good morning.", "{f:bugs.open} bugs are open."] };
+        Assert.Equal(["Good morning.", "12 bugs are open."], RoundSpokenText.Parts(text));
+    }
+
     [Theory]
     [InlineData("chief-of-staff", "Gacrux")]
     [InlineData("release-manager", "Fenrir")]

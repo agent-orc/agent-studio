@@ -1,0 +1,68 @@
+/** The fields read from `GET /api/projects/{p}/morning-round`. */
+export interface RoundDayMember {
+  readonly roleId: string;
+  readonly instanceId: string | null;
+  readonly state: 'written' | 'running' | 'failed' | 'not-staffed';
+  readonly reason?: string | null;
+  readonly text?: RoundDayText | null;
+}
+
+interface RoundFact { readonly id: string; readonly value: string; readonly form: string }
+
+export interface RoundDayText {
+  readonly writtenAtUtc: string;
+  readonly say: string;
+  readonly facts: readonly RoundFact[];
+  /** A round written before reports were part of it has none. */
+  readonly report?: { readonly title?: string | null } | null;
+}
+
+/** The newest round; `date` is null while the project has none. */
+export interface RoundDay {
+  readonly date: string | null;
+  readonly members: readonly RoundDayMember[];
+}
+
+/** The fields read from `GET /api/projects/{p}/morning-round/settings`. */
+export interface RoundSettings {
+  readonly enabled: boolean;
+  readonly tokenLimit: number;
+  readonly nextRunUtc: string | null;
+}
+
+interface RoundRunMember {
+  readonly instanceId: string;
+  readonly roleId: string;
+  readonly state: 'waiting' | 'running' | 'written' | 'failed';
+}
+
+/** The fields read from `GET /api/projects/{p}/morning-round/runs`. */
+export interface RoundRun {
+  readonly id: string;
+  readonly finishedAtUtc: string | null;
+  readonly members: readonly RoundRunMember[];
+}
+
+/** The entry of a seat: the one of its member, else the one of its role. */
+export function entryOf<T extends { readonly roleId: string; readonly instanceId: string | null }>(
+  entries: readonly T[], roleId: string, instanceId: string | null): T | null {
+  const own = entries.filter(entry => entry.roleId === roleId);
+  return own.find(entry => instanceId !== null && entry.instanceId === instanceId) ?? own[0] ?? null;
+}
+
+/** The headline a member wrote, with the values of the facts in place of `{f:<fact id>}`. */
+export function headlineOf(text: RoundDayText): string {
+  const values = new Map(text.facts.map(fact => [fact.id, fact.value]));
+  return (text.report?.title?.trim() || text.say).replace(/\{f:([^}]+)\}/g, (_, id: string) => values.get(id) ?? '');
+}
+
+/** When the newest text of a round was written, or null while it has none. */
+export function writtenAt(day: RoundDay): Date | null {
+  const times = day.members.map(member => Date.parse(member.text?.writtenAtUtc ?? '')).filter(Number.isFinite);
+  return times.length ? new Date(Math.max(...times)) : null;
+}
+
+/** Members of a run that are through, written or not. */
+export function finishedMembers(run: RoundRun): number {
+  return run.members.filter(member => member.state === 'written' || member.state === 'failed').length;
+}

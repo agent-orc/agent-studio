@@ -1,7 +1,8 @@
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, linkedSignal, output, signal, viewChild } from '@angular/core';
 import { NotificationService } from '@studio/ui/services/notification.service';
 import { PaneTabsComponent, type PaneTabDef } from '@studio/ui/components/pane-tabs/pane-tabs.component';
-import type { WorkbenchDocument } from '../../../../models/project-docs.model';
+import { cardStartSummary } from '../../../../models/decision-card-starts.model';
+import type { DecisionCardStarts, WorkbenchDocument } from '../../../../models/project-docs.model';
 import { DECISION_OWNER, changedQuestion, reportResponses } from '../../models/decision-state.model';
 import { DossierDecisionStateStore } from '../../state/dossier-decision-state.store';
 import { DossierDecisionRailComponent } from '../dossier-decision-rail/dossier-decision-rail';
@@ -51,6 +52,9 @@ export class DossierReportWorkspaceComponent {
   readonly active = signal<string | null>(null);
   readonly busy = signal<string | null>(null);
   readonly error = signal<string | null>(null);
+  private readonly dossierId = computed(() => this.document().workbench.id);
+  /** The cards of the last confirmation; they stay while the host reloads the same Dossier. */
+  readonly cardStarts = linkedSignal<string, DecisionCardStarts | null>({ source: this.dossierId, computation: () => null });
   /** The one shared tab pattern (DR-27); the counts live in the rail itself, not in the tab label. */
   readonly tabs = computed<readonly PaneTabDef[]>(() => [
     { id: 'decisions', label: 'Decisions', testid: 'dossier-rail-tab-decisions' },
@@ -100,11 +104,13 @@ export class DossierReportWorkspaceComponent {
     this.busy.set(questionIds.length === 1 ? questionIds[0] : 'all');
     this.error.set(null);
     this.store.confirm(this.projectName(), this.document(), questionIds, this.actor()).subscribe({
-      next: () => {
+      next: result => {
         this.busy.set(null);
-        this.notifications.success(titles.length === 1
+        this.cardStarts.set(result.cardStarts ?? null);
+        const confirmed = titles.length === 1
           ? `${titles[0]}: confirmed in the Dossier.`
-          : `${titles.length} decisions confirmed in the Dossier.`);
+          : `${titles.length} decisions confirmed in the Dossier.`;
+        this.notifications.success([confirmed, cardStartSummary(result.cardStarts)].filter(Boolean).join(' '));
         this.saved.emit();
       },
       error: failure => {

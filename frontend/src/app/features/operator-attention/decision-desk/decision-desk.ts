@@ -37,6 +37,7 @@ import {
 import { TaskService } from '../../../services/task.service';
 import { DecisionListReads } from '../decisions-area/decision-list-reads';
 import { DecisionWaitingListComponent } from './decision-waiting-list/decision-waiting-list';
+import { DecisionOwnerConfirmComponent } from './decision-owner-confirm/decision-owner-confirm';
 import { DecisionRoundComponent } from './decision-round/decision-round';
 import type { decisionWaitingGroups, WaitingRow } from './decision-waiting';
 
@@ -98,7 +99,7 @@ class DecisionDeskReads {
 @Component({
   selector: 'app-decision-desk',
   standalone: true,
-  imports: [ApprovalDecisionComponent, CountBadgeComponent, FirstLoadComponent, DecisionBatchComponent, DatePipe, NgTemplateOutlet, DecisionActionComponent, DevelopStopLiftComponent, DecisionDetailComponent, DecisionEnrollmentComponent, DecisionHistoryComponent, DecisionListCountComponent, PendingReleaseComponent, PersonRequiredStepComponent, DisclosureMarkerComponent, DecisionRoundComponent, DecisionWaitingListComponent, StudioIconComponent, TeamDecisionListComponent, TechnicalDetailsComponent, ChangeDecisionListComponent],
+  imports: [ApprovalDecisionComponent, CountBadgeComponent, FirstLoadComponent, DecisionBatchComponent, DatePipe, NgTemplateOutlet, DecisionActionComponent, DevelopStopLiftComponent, DecisionDetailComponent, DecisionEnrollmentComponent, DecisionHistoryComponent, DecisionListCountComponent, PendingReleaseComponent, PersonRequiredStepComponent, DisclosureMarkerComponent, DecisionOwnerConfirmComponent, DecisionRoundComponent, DecisionWaitingListComponent, StudioIconComponent, TeamDecisionListComponent, TechnicalDetailsComponent, ChangeDecisionListComponent],
   templateUrl: './decision-desk.html',
   styleUrl: './decision-desk.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -141,6 +142,8 @@ export class DecisionDeskComponent {
     return !!round && this.panels().some(panel => panel.groups.some(group => group.rows.some(row =>
       row.id === round.id && row.since === round.since && row.action === round.action)));
   });
+  /** AGT-5490: the cards the Owner asked to accept together. */
+  protected readonly accepting = signal<readonly WaitingRow[] | null>(null);
   protected readonly teamOpen = signal(false);
   protected readonly teamEntries = signal<readonly TeamDecisionEntry[]>([]);
   protected readonly pinnedTeamEntries = computed(() => this.teamEntries().filter(entry => entry.pinned));

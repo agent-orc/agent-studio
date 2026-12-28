@@ -1,0 +1,25 @@
+<section class="board" aria-labelledby="round-board-title" data-testid="round-board">
+  <div class="head__text">
+    <h2 class="head__title" id="round-board-title">Morning round</h2>
+    <p class="head__times" role="status" data-testid="round-board-times">{{ times() }}</p>
+  </div>
+  @if (spokenProject(); as project) { <app-round-player class="player" [project]="project" [names]="names()" /> }
+  <div class="head__actions">
+    <a class="head__link" data-testid="round-board-setup" [href]="setupHref()">Schedule and skills</a>
+    @if (board.canRun()) { <app-round-run [seats]="round.seats()" /> }
+  </div>
+  @if (incomplete()) {
+    <p class="missing" data-testid="round-board-missing">
+      Some parts of the round could not be read.
+      <button type="button" class="btn" data-testid="morning-round-retry" (click)="retry()">Load missing parts again</button>
+    </p>
+  }
+  <ul class="tiles" aria-label="The team">
+    @for (entry of tiles(); track entry.tile.role.id) {
+      <li class="tiles__item">
+        <app-round-tile [tile]="entry.tile" [href]="entry.href" [loading]="board.loading()" [project]="spokenProject()"
+                        [spoken]="spoken(entry.tile.instanceId)" [heard]="heard().has(entry.tile.instanceId ?? '')" />
+      </li>
+    }
+  </ul>
+</section>

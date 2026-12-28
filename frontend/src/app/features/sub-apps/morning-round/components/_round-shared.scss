@@ -20,6 +20,19 @@
   }
 }
 
+/// The quiet actions of the round block, which also stands on a page of Studio.
+@mixin block-buttons {
+  .btn {
+    font-family: inherit;
+    font-size: var(--studio-font-size-md);
+    text-decoration: none;
+  }
+
+  @media (width < 1180px), (pointer: coarse) {
+    .btn { min-height: var(--studio-target-coarse-min); }
+  }
+}
+
 @mixin link {
   min-height: var(--studio-target-coarse-min);
   display: inline-flex;

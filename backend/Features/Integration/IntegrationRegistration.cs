@@ -26,6 +26,7 @@ internal static class IntegrationRegistration
         registrations.AddSingleton<MergeIntoDevelopRunner>();
         registrations.AddSingleton<PostMergeRunStore>();
         registrations.AddSingleton<PostMergeGateScheduler>();
+        registrations.AddSingleton<IIntegrationBranchHistory, GitIntegrationBranchHistory>();
         registrations.AddSingleton<PostMergeIncidentService>();
         registrations.AddSingleton<PostMergeModeService>();
         // AGT-3965: fast and balanced say visibly when develop gets no post-merge runs.

@@ -1,0 +1,63 @@
+@use '../../../../../styles/mixins' as m;
+
+:host { display: block; }
+
+.member-list {
+  display: grid;
+  gap: var(--studio-spacing-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+
+  li {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--studio-spacing-3);
+    padding: var(--studio-spacing-2) var(--studio-spacing-3);
+    border: 1px solid var(--studio-border);
+    border-radius: var(--studio-card-radius);
+  }
+}
+
+strong {
+  color: var(--studio-fg-strong);
+  font-weight: 600;
+}
+
+small { color: var(--studio-fg-muted); }
+
+.batch-stale { background: color-mix(in srgb, var(--studio-status-warning) 14%, transparent); }
+
+.member {
+  display: grid;
+  gap: var(--studio-spacing-1);
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.member-cause { font-size: var(--studio-font-size-sm); }
+
+.member-reason {
+  display: grid;
+  gap: var(--studio-spacing-1);
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-sm);
+
+  input { @include m.form-control; }
+}
+
+.member-check input {
+  inline-size: 1.1rem;
+  block-size: 1.1rem;
+  margin-block-start: var(--studio-spacing-1);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}

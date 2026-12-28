@@ -46,7 +46,9 @@ Both watch modes use a local lock and the server's watcher lease. See the
 Card writes take the attention lease and send `If-Match` as described below.
 `studio-op move` refuses the accepted lanes. `studio-op accept <card>` reads the
 card and its fresh review projection at `GET /api/tasks/{id}/review-projection`
-before requesting completion. Red, missing or disputed evidence, decision
+before requesting completion. The projection carries the answer of the server as
+`acceptanceHint`; see
+[Acceptance hint](../system/domains/tasks.md#acceptance-hint-and-the-owners-group-agt-5490). Red, missing or disputed evidence, decision
 cards and open decisions return `accept-refused` with exit 7. A missing card
 returns exit 5. Studio enforces its completion checks on the move. See the
 [CLI exit codes](setup/studio-op.md#exit-codes) for other outcomes.
@@ -231,6 +233,11 @@ counts and `canRelease`. An operator or runner token cannot release; hand the
 item to a person with the production approval right. See
 [Pending releases](../system/domains/tasks.md#pending-releases-agt-5389).
 
+For the Owner, `GET /api/operator/attention` adds `ownerAcceptance` to a
+`human-review.ready` item whose integrated delivery only the Owner may accept
+(AGT-5490). Tokens and operator sessions do not receive it. See
+[Acceptance hint and the Owner's group](../system/domains/tasks.md#acceptance-hint-and-the-owners-group-agt-5490).
+
 Team grants publish `team-rights.ending` (AGT-5466), one per workspace whose
 dated team rights end within three days. It is installation-wide, suggests
 `owner.decide` and links to the team page. A renewal or a longer duration clears
@@ -296,9 +303,10 @@ value in force again writes nothing. The limit inside each host is separate, see
 
 ## Now
 
-`GET /api/operator/now` (AGT-5398) answers the Now page of the
+`GET /api/operator/now` (AGT-5398) answers the page Operations of the
 [phone view](../system/domains/frontend.md#phone-view-agt-5394) in one read: is
-everything all right, and what is happening. It requires `project.read`, like
+everything all right, and what is happening. The start page Today and the usage
+rings in the page headers read it, too. It requires `project.read`, like
 the capacity route, and covers the projects the caller can read. It only reads,
 is sent with `Cache-Control: no-store` and stays below 20 KB; long titles and
 short versions are shortened to keep that size. It joins read models that exist
@@ -573,7 +581,8 @@ under "Technical details".
 - A `human-review.ready` item shows its card instead: the short version, or
   the first sentence of the summary, or the title. The limit of 240 characters
   does not apply. If something is missing for the acceptance, one more sentence
-  of at most 120 characters names it.
+  of at most 120 characters names it. An item with `ownerAcceptance` has no such
+  sentence, because `ownerAcceptance.sentence` names the gap.
 
 Send `POST /api/operator/attention/dismiss` with a group of current IDs and
 a written reason, for example `{"ids":["<occurrence-id>"],"reason":"Tracked in the handover"}`.
@@ -587,8 +596,8 @@ again, including a recurring host condition after an observed recovery.
 ### Read what waits for you
 
 `GET /api/operator/attention/brief` returns everything that waits for the
-signed-in person, in plain text and longest wait first. The phone page Decide
-reads it. It needs `project.read` and lists only projects the person can read.
+signed-in person, in plain text and longest wait first. The phone pages Decide,
+Today and Operations read it. It needs `project.read` and lists only projects the person can read.
 It joins the decisions of the attention list, the open Dossier questions and,
 for the Owner, the open team decisions. Notices are not part of it.
 
@@ -616,6 +625,8 @@ for the Owner, the open team decisions. Notices are not part of it.
 | `subjectKind`, `subjectKey`, `project`, `decisionId` | Select the detail of the item, see the next section. Kind `record` is a team decision; read it with `GET /api/decision-records/{subjectKey}`. |
 | `shortText` | Text without Markdown, commit hashes or run IDs. A card has the `plainReason` of its attention item. A decision card has its short version, the first sentence of its summary or its title. A document or team decision has the first two sentences of its summary or reason. |
 | `heldCards`, `choices`, `recommended` | Other cards that wait for the answer, the number of choices and the label of the recommended one. Absent when there is none. The recommendation for finished work is in the detail only. |
+| `dueAt` | When the answer to a decision card or document question is due, as UTC time. A day without a time is midnight. Absent when no date is set. |
+| `ownerReason` | Only for a finished card that the reader, as the Owner, must accept: the reason `sentence`, `selectable` (false while the card has an open question) and `checkHref`, the page of a later green full check. |
 | `unread` | Projects and documents that could not be read for this answer, for example before the wiki is loaded. Their questions are missing. |
 
 The answer stays below 60 KB. With many items it shortens the titles and texts
@@ -721,8 +732,8 @@ refusals and sending rules: [Push messages to a phone](operator-push-messages.md
 ### Read how the team works
 
 `GET /api/workspaces/{id}/team-members/brief` answers whether the team works,
-how far the goals are and who did what, in plain text. The phone page Team
-reads it. It needs `workspace.read`, as every read of the team members, and
+how far the goals are and who did what, in plain text. The phone pages Team
+and Today read it. It needs `workspace.read`, as every read of the team members, and
 lists only goals of projects the person can read. It starts no Git process.
 
 ```json

@@ -1,7 +1,7 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
-import { readDecideAnswer, type DecideAnswer, type DecideGroup, type DecideItem } from '../models/decide-item';
+import { readDecideAnswer, sameWalk, type DecideAnswer, type DecideGroup, type DecideItem } from '../models/decide-item';
 import { connectionLost } from '../../../services/server-connection.service';
 import { DECIDE_LIST_HOST } from './decide-list-host';
 
@@ -77,11 +77,9 @@ export class DecideListService {
       && !answer.items.some(other => other.occurrenceId === item.occurrenceId && other.waitingSince === item.waitingSince);
   }
 
-  /** Walk through the items of a group as the list shows them now. */
-  startWalk(group: DecideGroup): readonly DecideItem[] {
-    const items = this.of(group);
-    this.walk.set(items.map(item => item.occurrenceId));
-    return items;
+  /** Walk through the items the list shows together with this one now. */
+  startWalk(from: DecideItem): void {
+    this.walk.set(this.items().filter(item => sameWalk(item, from)).map(item => item.occurrenceId));
   }
 
   /** The next item of the walk that still waits, or null at its end. */

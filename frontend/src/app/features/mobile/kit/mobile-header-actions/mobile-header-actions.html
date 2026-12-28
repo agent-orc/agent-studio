@@ -1,0 +1,7 @@
+@if (usage()) { <app-mobile-usage /> }
+@if (menu; as menu) {
+  <button type="button" class="m-icon-button" aria-label="More" aria-haspopup="dialog" data-testid="mobile-menu-button"
+          (click)="menu.open()">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path class="m-icon-dots" d="M5 12h.01M12 12h.01M19 12h.01" /></svg>
+  </button>
+}

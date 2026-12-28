@@ -60,6 +60,8 @@ public sealed class TeamBriefWorkPolicyTests
         // Only a later success about the same goal was the next try already.
         Assert.Null(Next(Goal, goalCheck with { FinishedAtUtc = Now.AddMinutes(1) }));
         Assert.Equal(Now.AddHours(1), Next(null, goalCheck with { FinishedAtUtc = Now.AddMinutes(1) }));
+        // A text for the morning round is no second try of the regular look.
+        Assert.Equal(Now.AddHours(1), Next(null, Receipt(TeamMemberOccurrenceStates.Completed, RoundOccurrence.Daily, "round:PROJ-1:2026-11-10:daily-2026-11-10") with { FinishedAtUtc = Now.AddMinutes(1) }));
         Assert.Equal(Now.AddHours(3), Next(Goal, goalCheck with { FinishedAtUtc = Now.AddMinutes(-1) }));
         Assert.Equal(Now.AddHours(3), Next(Goal, goalCheck with { State = TeamMemberOccurrenceStates.Failed, FinishedAtUtc = Now.AddMinutes(1) }));
     }

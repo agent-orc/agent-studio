@@ -8,6 +8,8 @@ Inputs: options, value, ariaLabel, disabled, rovingFocus. The controller contain
 
 States: default, disabled. See the adjacent `segmented-control.catalogue.ts` for reproducible inputs.
 
+Touch: an option is 24 px high. A host with touch targets sets `--studio-segmented-option-height` on the control.
+
 Keyboard: native controls keep their keyboard behavior. Menu and tabs own arrow navigation; overlays use the shared modal stack and focus trap, and Escape returns focus to the opener. Static rows and indicators add no Tab stop.
 
 Do: use semantic tokens and projected content. Use component outputs to update host state.

@@ -38,7 +38,7 @@ export const reports = TEAM.map((member, index) => ({
 /** One waiting item of the attention brief. */
 export interface Question {
   occurrenceId: string; subjectKind: string; subjectKey: string; group: string; title: string; waitingSince: string;
-  shortText?: string; project?: string; projectName?: string; cardKey?: string; decisionId?: string; heldCards?: number;
+  shortText?: string; project?: string; projectName?: string; cardKey?: string; decisionId?: string; heldCards?: number; dueAt?: string;
 }
 
 const known = <T>(value: T) => ({ state: 'known', value });
@@ -77,6 +77,12 @@ const bugDays = [
 ];
 
 export interface Traffic { requests: string[]; errors: string[]; sent: { method: string; path: string }[] }
+
+/** `GET /api/secrets` with or without the Gemini key of the workspace. */
+export function secretsAnswer(geminiKey: boolean) {
+  return { store: 'builtin', keySource: 'key-file', canWriteWorkspace: true, unreadable: [], backends: [], backendHealth: [],
+    secrets: geminiKey ? [{ reference: 'secret://workspace/gemini-api-key', scope: 'workspace', name: 'gemini-api-key', status: 'active', versions: [] }] : [] };
+}
 
 /** Answers for one project with a full team; `absent` roles have no member. */
 export async function mockRound(page: Page, absent: readonly string[] = []): Promise<Traffic> {
@@ -124,9 +130,11 @@ export async function mockRound(page: Page, absent: readonly string[] = []): Pro
   // Every member can answer in the project chat.
   await page.route('**/api/runner/*/orchestrator-chat/recipient', route => json(route, { recipient: null, reason: 'multiple', unavailable: [],
     candidates: instances(absent).map(({ instanceId, name, handle, roleId }) => ({ instanceId, name, handle: `@${handle}`, role: roleId })) }));
-  // Without a round of the texts, and on a Studio without the board and the runs.
+  await page.route('**/api/secrets', route => json(route, secretsAnswer(true)));
+  // A server without a round, a board, a schedule and runs; `mockBoard` adds them.
   await page.route(/\/morning-round(?:\?.*)?$/, route => json(route, { projectId: 'PROJ-001', date: null, members: [] }));
-  await page.route('**/api/projects/*/morning-round/{board,runs}**', route => route.fulfill({ status: 404, body: '' }));
+  await page.route(/\/api\/projects\/[^/]+\/morning-round\/(board|settings|runs)/, route => route.fulfill({ status: 404, body: '' }));
+  await page.route('**/api/projects/*/morning-round/speech', route => json(route, { state: 'off', members: [] }));
   return { ...boot, sent };
 }
 

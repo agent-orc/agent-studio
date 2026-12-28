@@ -1,10 +1,10 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, input, output, signal } from '@angular/core';
-import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { decisionError } from '../decision-action.service';
 import { DECISION_BATCH_STORAGE_KEY, readStoredDecisionBatch, decisionBatchCandidates, type DecisionQueueRow } from '../decision-queue';
+import { DecisionMemberListComponent, type DecisionMemberRow } from '../decision-member-list/decision-member-list';
 import {
-  APPROVAL_SHEET_LIMIT, batchTotals, decisionBatchGroups, reconcileBatch,
+  APPROVAL_SHEET_LIMIT, OUTCOME_LABEL, batchTotals, decisionBatchGroups, reconcileBatch,
   type DecisionBatchEntry, type DecisionBatchGroup, type DecisionBatchOutcome, type DecisionBatchJob, type DecisionBatchPreview,
 } from './decision-batch.model';
 
@@ -28,14 +28,6 @@ const AUTHORITY_LABEL: Record<DecisionBatchGroup['authority'], string> = {
 
 const OUTCOME_ORDER: readonly DecisionBatchOutcome[] = ['applied', 'skipped', 'failed', 'not-run', 'deselected', 'pending'];
 
-const OUTCOME_TONE: Record<DecisionBatchOutcome, StatusTone> = {
-  applied: 'success', skipped: 'warning', failed: 'danger', pending: 'running', 'not-run': 'warning', deselected: 'neutral',
-};
-
-const OUTCOME_LABEL: Record<DecisionBatchOutcome, string> = {
-  applied: 'Applied', skipped: 'Skipped', failed: 'Refused', pending: 'Waiting', 'not-run': 'Not run', deselected: 'Deselected',
-};
-
 /**
  * AGT-4309 - previews the desk's Human Review occurrences as same-kind groups,
  * lets the owner edit or deselect members of a routine group, and submits the
@@ -46,7 +38,7 @@ const OUTCOME_LABEL: Record<DecisionBatchOutcome, string> = {
 @Component({
   selector: 'app-decision-batch',
   standalone: true,
-  imports: [StatusIndicatorComponent],
+  imports: [DecisionMemberListComponent],
   templateUrl: './decision-batch.html',
   styleUrl: './decision-batch.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -77,13 +69,19 @@ export class DecisionBatchComponent {
     const stored = this.stored();
     return stored?.jobId ? reconcileBatch(stored.entries, this.job()) : [];
   });
+  readonly memberRows = computed(() => this.entries().map((entry): DecisionMemberRow => ({
+    ...memberRow(entry), stale: this.stale().includes(entry.member.jobId),
+    note: [entry.member.headline, entry.member.reservation].filter(Boolean).join(' · '),
+  })));
+  readonly resultRows = computed(() => this.results().map((row): DecisionMemberRow => ({
+    ...memberRow(row), outcome: row.outcome, cause: row.cause,
+  })));
   readonly totals = computed(() => batchTotals(this.results()));
   readonly finished = computed(() => ['completed', 'failed'].includes(this.job()?.status ?? ''));
   readonly selectedCount = computed(() => this.entries().filter(entry => entry.selected).length);
   readonly authorityLabel = AUTHORITY_LABEL;
   readonly outcomeLabel = OUTCOME_LABEL;
   readonly outcomeOrder = OUTCOME_ORDER;
-  readonly outcomeTone = OUTCOME_TONE;
   readonly approvalLimit = APPROVAL_SHEET_LIMIT;
   private timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -243,6 +241,10 @@ export class DecisionBatchComponent {
 function readStored(): StoredBatch | null {
   const value = readStoredDecisionBatch();
   return value as StoredBatch | null;
+}
+
+function memberRow({ member, reason, selected }: DecisionBatchEntry): DecisionMemberRow {
+  return { id: member.jobId, key: member.key, title: member.title, reason, selected };
 }
 
 function newKey(): string {

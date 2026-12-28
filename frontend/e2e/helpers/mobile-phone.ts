@@ -91,19 +91,21 @@ export async function setTheme(page: Page, theme: 'light' | 'dark'): Promise<voi
   await page.addInitScript(value => { if (window === window.top) localStorage.setItem('atp.studio.theme', value); }, theme);
 }
 
-export async function expectNoHorizontalOverflow(page: Page, label: string): Promise<void> {
-  const overflow = await page.evaluate(() => {
+/** `scrolls` selects an area that may scroll inside itself, such as a wide table. */
+export async function expectNoHorizontalOverflow(page: Page, label: string, scrolls = ':not(*)'): Promise<void> {
+  const overflow = await page.evaluate(inside => {
     const width = window.innerWidth;
     const wide = [...document.querySelectorAll<HTMLElement>('body *')]
       .filter(element => {
         const rect = element.getBoundingClientRect();
         return rect.width > 0 && rect.height > 0 && (rect.right > width + 0.5 || rect.left < -0.5)
-          && getComputedStyle(element).position !== 'fixed' && !element.closest('[aria-hidden="true"]');
+          && getComputedStyle(element).position !== 'fixed' && !element.closest('[aria-hidden="true"]')
+          && !element.parentElement?.closest(inside);
       })
       .slice(0, 5)
       .map(element => `${element.tagName.toLowerCase()}.${element.className}`);
     return { scroll: document.documentElement.scrollWidth - width, wide };
-  });
+  }, scrolls);
   expect(overflow.scroll, `${label}: the document is not wider than the screen`).toBeLessThanOrEqual(0);
   expect(overflow.wide, `${label}: no element reaches past the screen`).toEqual([]);
 }

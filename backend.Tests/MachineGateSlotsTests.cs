@@ -55,6 +55,43 @@ public sealed class MachineGateSlotsTests : IDisposable
     }
 
     [Fact]
+    public async Task A_first_gate_takes_the_next_free_slot_before_gates_that_waited_longer()
+    {
+        var slots = Slots();
+        var running = (await slots.AcquireAsync(1, TimeSpan.FromHours(1), null, CancellationToken.None))!;
+        var order = new List<string>();
+        async Task Wait(string name, bool first, TaskCompletionSource waiting)
+        {
+            using var lease = await slots.AcquireAsync(1, TimeSpan.FromHours(1),
+                (_, _) => waiting.TrySetResult(), CancellationToken.None, first: first);
+            Assert.NotNull(lease);
+            lock (order) order.Add(name);
+        }
+        async Task Advance(int rounds)
+        {
+            for (var round = 0; round < rounds; round++)
+            {
+                _clock.Advance(TimeSpan.FromMilliseconds(500));
+                await Task.Delay(5);
+            }
+        }
+        var olderWaits = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var older = Wait("older", false, olderWaits);
+        await olderWaits.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var firstWaits = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var quick = Wait("quick", true, firstWaits);
+        await firstWaits.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await Advance(10);
+        // The running gate keeps its slot; nobody else started.
+        Assert.Empty(order);
+
+        running.Dispose();
+        for (var attempt = 0; attempt < 200 && !(older.IsCompleted && quick.IsCompleted); attempt++) await Advance(1);
+        await Task.WhenAll(older, quick).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(["quick", "older"], order);
+    }
+
+    [Fact]
     public async Task Failure_and_cancellation_release_a_slot()
     {
         var slots = Slots();
