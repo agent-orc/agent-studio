@@ -82,10 +82,46 @@ The unit ends as `inactive (dead)` after success and as `failed` after a stop. T
 | `agentHostReleaseId`, `workerCommit` | Identity of the agent-host release and of the gate worker. Null until step 1 has succeeded. |
 | `reviewImage` | Reference and image ID on the review host. Null with `--skip-kori` or before step 3 has succeeded. |
 | `verification` | `result` of the full check and `repeatedTests`, the names of the tests that were repeated. Null before step 2 has a result. |
+| `reverseStart` | `result` and `seconds` of the [start of the live version on the copy](#way-back-on-the-copy). Null before step 7 has succeeded. |
+| `ownerFacts` | Reasons why this version waits for the Owner, each with `rule`, `old` and `new`. The rule `no-way-back` names the live and the prepared commit. It is present when `reverseStart.result` is not `healthy`. Read the list only when `outcome` is `prepared`. |
 | `startedAtUtc`, `endedAtUtc`, `note` | Time and notes of the attempt. |
 | `steps` | Name, `outcome`, start, end and note of each step. |
 
 Build, verification and preflight logs are in the same directory. If the unit fails before it creates the directory, the reason is only in `journalctl`. A preparation writes no deployment history and sends no run report, because nothing was deployed. After a failure, repair the cause and start the unit again.
+
+### Way back on the copy
+
+Step 7 starts two versions one after the other on the same copy of the live data. First it starts the new version. When that is healthy, the preflight creates one card through its API, changes the title and adds a section to the prompt. Then it stops the new version, starts the live version on the same copy and reads the card back. Each start has 240 seconds, no network, 12 GB and six CPUs. Writing and reading the card have 60 seconds each. The copy and both containers are removed after success, failure and a stop. Before the first start, the tool checks in the mount options that each live directory is the read-only layer of the copy.
+
+| `reverseStart.result` | Meaning |
+| --- | --- |
+| `healthy` | The live version started and read the card with all changes. The way back is proven for this copy. |
+| `exited`, `unhealthy` | The live version stopped, or was not healthy within 240 seconds. |
+| `unreadable` | The live version is healthy, but it did not return the card as the new version wrote it. |
+| `not-written` | The new version is healthy, but it did not accept the card or a change. |
+| `not-started` | There is no running live container or no access state, the new version did not stop, or Docker did not start the live image. |
+| `not-reported` | The installed preflight is older than this check. Do the Owner step below. |
+
+`seconds` is the time until the live version was healthy, had stopped or reached its limit. It is 0 when the live version was not started. Every result except `healthy` adds the Owner fact `no-way-back`. The preparation still ends as `prepared`, because the new version itself is fine. The reason is in `preflight.log`. This service only records the fact. A person who starts the switch by hand must read `ownerFacts` first. The check covers one card and the start with all existing data. It does not try every kind of record.
+
+**Owner step.** Install both files of the preflight beside the Compose files, in the directory of `studio.preflight`. First [update the scripts of the unit](#install-or-update-the-unit). Older scripts end the preflight step after 300 seconds, which is too short for two starts. Run this from the same trusted checkout:
+
+```sh
+(
+  set -eu
+  tools=/srv/agent-studio/website
+  sudo install -o root -g root -m 0755 deploy/compose/monolith-networked/preflight-start.sh "$tools/preflight-start.sh"
+  sudo install -o root -g root -m 0644 deploy/compose/monolith-networked/studio-copy.py "$tools/studio-copy.py"
+)
+```
+
+The arguments did not change, so the sudo rule stays as it is. `shadow-studio.sh` uses the same `studio-copy.py` and needs no other change. To check the installation, set `tag` to the version tag of an API image on the host, for example the live one, and run:
+
+```sh
+sudo /srv/agent-studio/website/preflight-start.sh "$tag" 240 | tail -n 2
+```
+
+The two lines are `reverse-start=healthy seconds=<n>` and `result=healthy seconds=<n>`.
 
 ### Start the switch with the prepared attempt
 
@@ -238,7 +274,7 @@ The second command writes a complete `prepared.json` below `/tmp/studio-deploy-r
 | 4. Runtime compatibility catalog before the switch | Studio, gate and review | Read the live and target API images, the target gate worker and any separately configured live gate worker, the Studio runner and the current review readers. Package their actual release artifacts using the existing catalog format. Read legacy runner revisions from their version output or a `COMMIT` file. Publish the verified archives before replacing the catalog atomically. | Refuse a missing or inconsistent identity, unreadable catalog or bad archive. Previous catalog rows remain available across the switch and rollback. |
 | 5. Switch window | Studio API | Poll `GET /api/projects/<project>/batch-gate/state` with the environment token for up to 120 minutes. Require null `pushWait`, no queued push waits and no running batch or live flight. | Stop with `no switch window` on timeout. An API or schema failure stops the deploy. |
 | 6. Idle integration lane | Studio | Read API logs for the last 30 minutes every 20 seconds, for up to 20 minutes. The last integration-lane line must not be a `remote-delivery-integration started` line. | Stop with `integration lane busy` on timeout. A container or log inspection error stops the deploy. |
-| 7. Preflight on production data | Studio | Report installed stack differences against the live and target release. Start the target API without network on copy-on-write overlays of the live workspace, projects and home. The installed preflight runs with 12 GB memory and six CPUs and checks health within 240 seconds. Then add the [files for open tabs](#files-for-open-tabs) or report that the installed stack cannot serve them. | Stop with `preflight failed, not switched`, also when a kept file name has different content. The preflight wrapper cleans up its isolated container and overlays and keeps diagnostics. |
+| 7. Preflight on production data | Studio | Report installed stack differences against the live and target release. Start the target API without network on copy-on-write overlays of the live workspace, projects and home. The installed preflight runs with 12 GB memory and six CPUs and checks health within 240 seconds. Then start the live version on the same copy and [read back what the target wrote](#way-back-on-the-copy). A failure of this second start is a note in the step and does not stop the chain. Then add the [files for open tabs](#files-for-open-tabs) or report that the installed stack cannot serve them. | Stop with `preflight failed, not switched`, also when a kept file name has different content. The preflight wrapper cleans up its isolated container and overlays and keeps diagnostics. |
 | 8. Compose override | Studio | Save the override and both environment files in the private attempt directory. Update the SSH gate worker path, gate identity and read-only catalog mount and settings. Validate via `docker compose config -q`. | Restore the previous override if validation or writing fails. A recovery marker remains if restoration fails. |
 | 9. Server switch | Studio | Confirm the three image IDs, batch window, integration log and previous containers again. Update `STUDIO_VERSION` and `ENGINE_VERSION` and select the checked API and frontend tags in the override, including on an installation whose base Compose file uses digest references. Run `docker compose up -d --no-deps api frontend` with build and pull disabled, sample API health for up to three minutes, then switch the engine. Remove the web files of older versions. | Keep the API start log and restore the override and both environment files on failure. Recreate the prior services and verify health. If a third image or another deployment replaced the API, stop with `replaced` and preserve the recovery marker for the operator. |
 | 10. Agent host install | Studio | Copy the approved publish output into the existing agent-owned deploy incoming directory using the approved release ID. Promote with `agent-runner-deploy --restart-review-drain`. The installer verifies root-managed provenance, restarts the coding and review services, and checks restart completion. Check the release and both active units. | Stop as `partial` on a staging, promotion or service failure. Retain the successful server switch. |

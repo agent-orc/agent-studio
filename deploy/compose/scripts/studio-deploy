@@ -66,6 +66,9 @@ RETAINED_VERSIONS = 2
 RETAINED_SECONDS = 7 * 24 * 3600
 NOT_RETAINED = ("Open tabs lose their files at this switch: the frontend does not serve " + RETAINED_MOUNT
                 + ". Owner step: studio-deploy.md, Files for open tabs")
+# Two starts of 240 s, the records on the copy, the logs and the cleanup.
+PREFLIGHT_SECONDS = 900
+NO_WAY_BACK = "no-way-back"
 APPROVER = "/usr/local/sbin/studio-deploy-approve"
 RETRY_SECONDS = 600
 FREE_BYTES = 20 * 10**9
@@ -233,6 +236,27 @@ def build_result(status):
 
 
 STACK_PATH = "deploy/compose/monolith-networked"
+
+
+def reverse_start_result(output):
+    """What the preflight said about the start of the live version on the copy the candidate wrote to."""
+    found = re.findall(r"^reverse-start=([a-z-]+) seconds=([0-9]+)$", output, re.M)
+    # An older installed preflight has no second start. That proves nothing about the way back.
+    result, seconds = found[-1] if found else ("not-reported", 0)
+    return {"result": result, "seconds": int(seconds)}
+
+
+def reverse_start_note(reverse):
+    if reverse["result"] == "healthy":
+        return None
+    return f"Way back not proven: {reverse['result']}. Owner fact {NO_WAY_BACK}"
+
+
+def owner_facts(reverse, live, commit):
+    """Reasons why this version waits for the Owner. The rule for waiting is not part of this service."""
+    if reverse is None or reverse["result"] == "healthy":
+        return []
+    return [{"rule": NO_WAY_BACK, "old": live, "new": commit}]
 
 
 def release_stack(commit):
@@ -577,6 +601,7 @@ class Installation:
     needs_token = True
     prepared = None
     check = None
+    reverse_start = None
 
     def __init__(self, config, commit, skip_review):
         self.config = config
@@ -1150,9 +1175,11 @@ class Installation:
             if repository != self.studio["images"]["api"]:
                 raise Refusal("preflight API repository differs from the live stack")
             self.check_candidate_images()
-            output = run(["sudo", "-n", self.studio["preflight"], self.tag, "240"], seconds=300)
+            output = run(["sudo", "-n", self.studio["preflight"], self.tag, "240"], seconds=PREFLIGHT_SECONDS)
             (self.journal / "preflight.log").write_text(output + "\n")
-            return self.retain_web_assets(services)
+            self.reverse_start = reverse_start_result(output)
+            notes = (reverse_start_note(self.reverse_start), self.retain_web_assets(services))
+            return "\n".join(filter(None, notes)) or None
         except ERRORS as error:
             raise Refusal(f"preflight failed, not switched: {error}") from error
 
@@ -1615,6 +1642,8 @@ class Preparation(PreparedResult, Installation):
             "agentHostReleaseId": self.release_id, "workerCommit": self.worker_commit,
             "reviewImage": {"ref": self.review_ref, "id": self.review_id} if self.review_id else None,
             "verification": self.check and {key: self.check[key] for key in ("result", "repeatedTests")},
+            "reverseStart": self.reverse_start,
+            "ownerFacts": owner_facts(self.reverse_start, self.previous, self.commit),
         }
 
     def builds(self):

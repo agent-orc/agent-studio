@@ -1,16 +1,68 @@
-#!/usr/bin/env python3
-"""Unprivileged host-tool rehearsal. Run directly with Python 3.12+."""
+#!/usr/bin/env -S python3 -I -S
+"""Unprivileged host-tool rehearsal. Run directly with Python 3.12+.
+
+Without arguments all parts run at the same time, each on its own fixture.
+Name parts to run only those: preflights, reverse_starts, stops, shadows, prune.
+"""
 import json
 import os
 from pathlib import Path
 import stat
-import subprocess
 import sys
-import tempfile
+import time
 
 
 TOOLS = Path(__file__).resolve().parents[1] / "deploy/compose/monolith-networked"
-FAKES = {"docker", "mount", "umount", "mountpoint", "systemd-run", "id", "df"}
+FAKES = {"docker", "mount", "umount", "mountpoint", "findmnt", "systemd-run", "id", "df"}
+if Path(sys.argv[0]).name not in FAKES:
+    # The fake programs start hundreds of times and need none of these.
+    from concurrent.futures import ThreadPoolExecutor
+    from functools import partial
+    import signal
+    import subprocess
+    import tempfile
+CONTAINERS = ("copy-web", "copy-api", "copy-live", "other-api")
+
+
+def record_api(root, container, request):
+    """Answer like the task API, from the data directory that the container mounts."""
+    import hashlib
+    options = [line.split(" = ", 1) for line in request.splitlines()]
+    options = [(key, json.loads(value)) for key, value in options]
+    config, headers = dict(options), [value for key, value in options if key == "header"]
+    copy = Path((root / f"{container}.workspace").read_text())
+    token, = (value.removeprefix("Authorization: Bearer ") for value in headers if value.startswith("Authorization"))
+    assert "X-Forwarded-Proto: https" in headers and "Host: studio.test" in headers
+    state = json.loads((copy / ".security/access-state.json").read_text())
+    assert state["Users"] == ["owner"], "The access state lost an entry"
+    hashes = [entry["SecretHash"] for account in state["ServiceAccounts"] for entry in account["Tokens"]]
+    assert hashlib.sha256(token.encode()).hexdigest() in hashes
+    path, _, query = config["url"].removeprefix("http://127.0.0.1:5031").partition("?")
+    body, stored = json.loads(config.get("data", "null")), copy / "card.json"
+    failure = os.getenv("FAIL_REQUEST", "").split()
+    if failure[:2] == [container, config["request"]]:
+        return "", failure[2]
+    if path == "/api/projects":
+        return [{"id": "PROJ-001"}, {"id": "PROJ-002"}], 200
+    if path == "/api/tasks":
+        if body["project"] == "PROJ-001":
+            return "", 409
+        stored.write_text(json.dumps({"title": body["title"], "prompt": body["promptMarkdown"]}))
+        return {"id": body["id"]}, 200
+    assert path.startswith("/api/tasks/preflight-") and query == "project=PROJ-002"
+    card = json.loads(stored.read_text())
+    if path.endswith("/title"):
+        card["title"] = body["title"]
+    elif path.endswith("/prompt/append"):
+        card["prompt"] += body["section"]
+    elif (root / "index-warming").exists():
+        (root / "index-warming").unlink()
+        return {"state": "warming"}, 202
+    else:
+        prompt = "lost" if os.getenv("LOSE_PROMPT") else card["prompt"]
+        return {"info": {"title": card["title"]}, "promptMarkdown": prompt}, 200
+    stored.write_text(json.dumps(card))
+    return {}, 200
 
 
 def list_by_label(args, root, names):
@@ -39,7 +91,16 @@ def fake(program, args, root):
         assert str(root) in args[-2] and Path(args[-1]).is_relative_to(root)
         if os.getenv("FAIL_MOUNT") == Path(args[-1]).name:
             return 1
+        import shutil
+        shutil.copytree(paths["lowerdir"], args[-1], dirs_exist_ok=True)
         (Path(args[-1]) / "mounted").touch()
+        (Path(args[-1]).with_name("options-" + Path(args[-1]).name)).write_text("rw," + args[-2])
+    elif program == "findmnt":
+        options = Path(args[-1]).with_name("options-" + Path(args[-1]).name).read_text()
+        kind = "overlay"
+        if os.getenv("WRONG_MOUNT") == Path(args[-1]).name:
+            kind, options = "ext4", "rw,relatime"
+        print(json.dumps({"filesystems": [{"fstype": kind, "options": options}]}))
     elif program == "mountpoint":
         return 0 if (Path(args[-1]) / "mounted").exists() else 32
     elif program == "umount":
@@ -54,9 +115,10 @@ def fake(program, args, root):
         assert Path.cwd() == root / "stack"
         print((root / "compose.json").read_text())
     elif args[:2] == ["compose", "ps"]:
-        print("live-" + args[-1])
+        if not os.getenv("NO_LIVE"):
+            print("live-" + args[-1])
     elif args[0] == "ps":
-        list_by_label(args, root, ("copy-web", "copy-api", "other-api"))
+        list_by_label(args, root, CONTAINERS)
     elif args[:2] == ["image", "inspect"]:
         if os.getenv("MISSING_IMAGE"):
             return 1
@@ -86,8 +148,11 @@ def fake(program, args, root):
                 first_check.unlink()
             else:
                 print(os.getenv("WEB_HEALTH", "true healthy"))
+        elif (root / f"{args[-1]}.stopped").exists():
+            print("false")
         else:
-            print(os.getenv("HEALTH", "true healthy"))
+            (root / f"{args[-1]}.checked").touch()
+            print(os.getenv("LIVE_HEALTH" if args[-1] == "copy-live" else "HEALTH", "true healthy"))
     elif args[:2] == ["network", "create"]:
         assert "--internal" in args
         (root / "network").write_text(args[args.index("--label") + 1])
@@ -100,7 +165,7 @@ def fake(program, args, root):
         if "--env-file" in args:
             env = Path(args[args.index("--env-file") + 1])
             assert stat.S_IMODE(env.stat().st_mode) == 0o600
-            assert stat.S_IMODE(env.parent.stat().st_mode) == 0o700
+            assert env.parent.stat().st_mode & 0o777 == 0o700
             values = dict(line.split("=", 1) for line in env.read_text().splitlines())
             assert "MultipleLines" not in values
             for role, target in (("workspace", "/cards"), ("projects", "/projects"), ("home", "/home")):
@@ -114,7 +179,16 @@ def fake(program, args, root):
                 assert values["Security__PublicCloudflareEdge"] == "false"
                 assert "Security__BootstrapCode" not in values
                 assert not any("trustedproxy" in k.lower() for k in values)
-            name = "copy-api"
+            name = "copy-live" if args[-1].startswith("id-of-live-") and (root / "copy-api").exists() else "copy-api"
+            if name == "copy-live":
+                # Two versions must never write to the same copy.
+                assert (root / "copy-api.stopped").exists()
+                if os.getenv("FAIL_LIVE_RUN"):
+                    return 1
+            assert args[args.index("--memory") + 1] == "12g"
+            if args[args.index("--network") + 1] == "none":
+                assert args[args.index("--cpus") + 1] == "6"
+            (root / f"{name}.workspace").write_text(str(env.parent / "merged-workspace"))
         else:
             assert "container:copy-api" in args and "-p" not in args and "--publish" not in args
             if os.getenv("FAIL_WEB"):
@@ -132,6 +206,20 @@ def fake(program, args, root):
             return 1
         for name in args[2:]:
             (root / name).unlink()
+            for left in root.glob(f"{name}.*"):
+                left.unlink()
+        if os.getenv("SLOW_RM"):
+            (root / "removing").touch()
+            time.sleep(1)
+    elif args[0] == "stop":
+        assert args[1:3] == ["-t", "30"]
+        if os.getenv("FAIL_STOP"):
+            return 1
+        (root / f"{args[-1]}.stopped").touch()
+    elif args[0] == "exec":
+        assert args[1:] == ["-i", args[2], "curl", "--silent", "--config", "-"]
+        answer, status = record_api(root, args[2], sys.stdin.read())
+        print(json.dumps(answer), status, sep="\n", end="")
     elif args[0] == "logs":
         print("startup-phase", os.environ["CANARY"])
     elif args[0] == "stats":
@@ -151,11 +239,15 @@ def layout(root):
         if file:
             (root / source).touch()
         volumes.append(dict(type="bind", source=str(root / source), target=target, read_only=file))
+    security = root / "source workspace/.security"
+    security.mkdir()
+    (security / "access-state.json").write_text(json.dumps({"Users": ["owner"]}))
     config = {"services": {
         "backend-fixture": {"image": "example.invalid:5050/release/api@sha256:" + "f"*64, "volumes": volumes,
                             "environment": {"TaskRepository": "/cards", "HOME": "/home", "Secrets__KeyFile": "/keys/kek",
                                             "Backup__Sources__projects__Path": "/projects",
                                             "Security__BootstrapCode": os.environ["CANARY"],
+                                            "STUDIO_DOMAIN": "studio.test",
                                             "Security__Profile": "networked", "Security__PublicCloudflareEdge": "true",
                                             "Security__TrustedProxyAddresses__1": "192.0.2.1",
                                             "MultipleLines": "first\nsecond"}},
@@ -167,7 +259,7 @@ def layout(root):
 
 
 def call(*args, code=0, **env):
-    result = subprocess.run(args, capture_output=True, text=True, timeout=45, env={**os.environ, **env})
+    result = subprocess.run(args, capture_output=True, text=True, timeout=120, env={**os.environ, **env})
     output = result.stdout + result.stderr
     assert os.environ["CANARY"] not in output
     assert result.returncode == code, (args, code, result.returncode, output)
@@ -181,12 +273,146 @@ def pinned_preflight():
     assert out.splitlines()[-1].startswith("result=healthy seconds=")
 
 
-def copies(root):
+def environment(root):
+    return dict(FIXTURE=str(root), STUDIO_STACK_DIR=str(root / "stack"), STUDIO_COPY_STATE_DIR=str(root / "state"),
+                PATH=str(root / "bin") + os.pathsep + os.environ["PATH"])
+
+
+def left_over(root):
+    return [*(root / "state").glob("*/run-*"), *(root / name for name in CONTAINERS[:3] if (root / name).exists())]
+
+
+def live_data(root):
+    return {str(path.relative_to(root)): path.is_file() and path.read_bytes()
+            for name in ("source workspace", "project-data", "local-home") for path in (root / name).rglob("*")}
+
+
+def together(*cases):
+    """Run cases that have their own fixtures. Most of their time is the start of small processes."""
+    with ThreadPoolExecutor(4) as pool:
+        for done in [pool.submit(case) for case in cases]:
+            done.result()
+
+
+def reverse_starts(base):
+    """The live version starts on the copy that the candidate has written to."""
+    def outcome(name, code=0, state=None, **env):
+        root = base / name.replace(" ", "-")
+        root.mkdir()
+        layout(root)
+        (root / "index-warming").touch()
+        if state is not None:
+            path = root / "source workspace/.security/access-state.json"
+            path.write_text(state) if state else path.unlink()
+        before = live_data(root)
+        lines = call(TOOLS / "preflight-start.sh", "candidate", "0", code=code, **environment(root), **env).splitlines()
+        assert not left_over(root), (name, left_over(root))
+        assert live_data(root) == before, name
+        calls = [json.loads(line) for line in (root / "calls").read_text().splitlines()]
+        images = [call[-1] for call in calls if call[:2] == ["docker", "run"]]
+        return lines, next((line for line in lines if line.startswith("reverse-start=")), None), images
+
+    def both_fine():
+        lines, reverse, images = outcome("both fine")
+        assert reverse == "reverse-start=healthy seconds=0", lines
+        assert "Live data is mounted as the read-only layer of the copy" in lines
+        assert lines[-1].startswith("result=healthy seconds=")
+        assert images == ["example.invalid:5050/release/api:candidate", "id-of-live-backend-fixture"]
+        assert not (base / "both-fine/index-warming").exists()
+
+    def candidate_fails():
+        # The live version is not started and nothing is said about the way back.
+        lines, reverse, images = outcome("candidate fails", code=1, HEALTH="false starting")
+        assert reverse is None and lines[-1].startswith("result=exited") and len(images) == 1, lines
+
+    def wrong_mount():
+        # A mount that could write to the live data stops before the first container.
+        assert outcome("wrong mount", code=3, WRONG_MOUNT="merged-projects")[1:] == (None, [])
+
+    def no_way_back(expected, name, **env):
+        # The candidate itself is fine, so the preflight still succeeds.
+        lines, reverse, _ = outcome(name, **env)
+        assert reverse == f"reverse-start={expected} seconds=0", (name, lines)
+        assert lines[-1].startswith("result=healthy seconds="), (name, lines)
+
+    cases = [both_fine, candidate_fails, wrong_mount]
+    cases += [partial(no_way_back, expected, name, **env) for expected, name, env in (
+        ("exited", "live exits", {"LIVE_HEALTH": "false starting"}),
+        ("unhealthy", "live hangs", {"LIVE_HEALTH": "true starting"}),
+        ("unreadable", "live loses the prompt", {"LOSE_PROMPT": "1"}),
+        ("unreadable", "live refuses the card", {"FAIL_REQUEST": "copy-live GET 500"}),
+        ("not-written", "candidate refuses the change", {"FAIL_REQUEST": "copy-api PUT 500"}),
+        ("not-written", "candidate refuses the card", {"FAIL_REQUEST": "copy-api POST 403"}),
+        ("not-started", "candidate does not stop", {"FAIL_STOP": "1"}),
+        ("not-started", "live does not run", {"FAIL_LIVE_RUN": "1"}),
+        ("not-started", "no live version", {"NO_LIVE": "1"}),
+        ("not-started", "no access state", {"state": ""}),
+        ("not-started", "damaged access state", {"state": "{"}),
+        ("not-started", "access state of another shape", {"state": "[]"}))]
+    together(*cases)
+
+
+def stops(base):
+    """A stop in the middle leaves no copy and no container, also when the signal arrives twice."""
+    def wait_for(path, process):
+        end = time.monotonic() + 60
+        while not path.exists():
+            assert process.poll() is None and time.monotonic() < end, (path.name, process.communicate())
+            time.sleep(0.02)
+
+    def stopped(marker, signum, env):
+        root = base / f"{marker}-{signum}"
+        root.mkdir()
+        layout(root)
+        process = subprocess.Popen([TOOLS / "preflight-start.sh", "candidate"], stdout=subprocess.PIPE,
+                                   stderr=subprocess.STDOUT, text=True,
+                                   env={**os.environ, **environment(root), "SLOW_RM": "1", **env})
+        wait_for(root / marker, process)
+        process.send_signal(signum)
+        # A stopped unit signals the tool directly and through sudo. The second one meets the cleanup.
+        wait_for(root / "removing", process)
+        process.send_signal(signum)
+        output, _ = process.communicate(timeout=60)
+        assert not left_over(root), (marker, output)
+        assert os.environ["CANARY"] not in output
+        # Only a preflight that was already complete can still report success.
+        assert process.returncode == (0 if marker == "removing" else 3), (marker, output)
+
+    def killed():
+        # A killed preflight cannot clean up. The next one removes its running container and its copy.
+        root = base / "killed"
+        root.mkdir()
+        layout(root)
+        call(TOOLS / "preflight-start.sh", "candidate", "0", HEALTH="false", code=1, **environment(root))
+        (next((root / "state").glob("preflight-*")) / "run-killed").mkdir()
+        (root / "copy-api").write_text("studio.operator-copy=run-killed")
+        call(TOOLS / "preflight-start.sh", "candidate", "0", HEALTH="false", code=1, **environment(root))
+        assert not left_over(root)
+
+    together(killed, *(partial(stopped, marker, signum, env) for signum in (signal.SIGTERM, signal.SIGINT)
+                       for marker, env in (("copy-api.checked", {"HEALTH": "true starting"}),
+                                           ("copy-live.checked", {"LIVE_HEALTH": "true starting"}), ("removing", {}))))
+
+
+def isolated(root, *needles):
+    """Foreign containers stay, only the expected images and mounts are used, and no secret is recorded."""
+    assert not left_over(root)
+    for name in ("other-api", "other-network"):
+        assert (root / name).read_text() == "studio.operator-copy=run-other"
+    trace = (root / "calls").read_text()
+    for needle in ("example.invalid:5050/release/api:candidate", "id-of-live-backend-fixture", "target=/keys/kek,readonly",
+                   "target=/app/appsettings.Local.json,readonly", "target=/cards",
+                   "lowerdir=" + str(root / "source workspace"), *needles):
+        assert needle in trace, needle
+    assert os.environ["CANARY"] not in trace
+    assert not any(os.environ["CANARY"] in log.read_text() for log in (root / "state").rglob("*.log"))
+
+
+def preflights(root):
     preflight = TOOLS / "preflight-start.sh"
-    shadow = TOOLS / "shadow-studio.sh"
     for name in ("other-api", "other-network"):
         (root / name).write_text("studio.operator-copy=run-other")
-    for script in (preflight, shadow, TOOLS / "prune-prep-runs.sh"):
+    for script in (preflight, TOOLS / "shadow-studio.sh", TOOLS / "prune-prep-runs.sh"):
         assert "Usage:" in call(script, "--help")
     for state, code, result in [("true healthy", 0, "healthy"), ("false starting", 1, "exited"),
                                 ("true starting", 1, "unhealthy"), ("true", 1, "unhealthy")]:
@@ -200,7 +426,13 @@ def copies(root):
     call(preflight, "candidate", FAIL_MOUNT="merged-projects", BUSY="1", code=3)
     assert list((root / "state").glob("*/run-*/merged-workspace/mounted"))
     call(preflight, "candidate", FAIL_MOUNT="merged-projects", code=3)
-    assert not list((root / "state").glob("*/run-*"))
+    isolated(root)
+
+
+def shadows(root):
+    shadow = TOOLS / "shadow-studio.sh"
+    for name in ("other-api", "other-network"):
+        (root / name).write_text("studio.operator-copy=run-other")
     call(shadow, "start", FREE_PERCENT="14", code=2)
     call(shadow, "start", NO_WATCHDOG="1", code=3)
     call(shadow, "start", FAIL_WEB="1", code=3)
@@ -247,16 +479,7 @@ def copies(root):
     call(shadow, "start", ROOTFS_BYTES=str(4096 * 1024**2), code=1)
     assert "stopped" in call(shadow)
     assert not any((root / n).exists() for n in ("copy-api", "copy-web", "network"))
-    assert not list((root / "state").glob("*/run-*"))
-    for name in ("other-api", "other-network"):
-        assert (root / name).read_text() == "studio.operator-copy=run-other"
-    trace = (root / "calls").read_text()
-    for needle in ("example.invalid:5050/release/api:candidate", "example.invalid:5050/site:candidate",
-                   "id-of-live-backend-fixture", "id-of-live-site-fixture", "target=/keys/kek,readonly",
-                   "target=/app/appsettings.Local.json,readonly", "target=/cards", "lowerdir=" + str(root / "source workspace")):
-        assert needle in trace, needle
-    assert os.environ["CANARY"] not in trace
-    assert not any(os.environ["CANARY"] in log.read_text() for log in (root / "state").rglob("*.log"))
+    isolated(root, "example.invalid:5050/site:candidate", "id-of-live-site-fixture")
 
 
 def prune(root):
@@ -286,17 +509,24 @@ def prune(root):
     call(tool, "absent", **opts)
 
 
+PARTS = {part.__name__: part for part in (preflights, reverse_starts, stops, shadows, prune)}
+
+
 def main():
+    names = sys.argv[1:] or list(PARTS)
+    if len(names) > 1:
+        runs = [subprocess.Popen([sys.executable, "-B", __file__, name]) for name in names]
+        failed = [name for name, run in zip(names, runs, strict=True) if run.wait()]
+        if failed:
+            sys.exit(f"FAIL: {', '.join(failed)}")
+        print("Not exercised: real overlayfs, Docker image boot and networking, systemd scheduling, SSH/browser access or host PID visibility.")
+        return
     with tempfile.TemporaryDirectory(prefix="studio-host-tools-") as tmp:
         root = Path(tmp)
-        os.environ.update(FIXTURE=tmp, CANARY=os.urandom(16).hex(),
-                          STUDIO_STACK_DIR=str(root / "stack"), STUDIO_COPY_STATE_DIR=str(root / "state"),
-                          PATH=str(root / "bin") + os.pathsep + os.environ["PATH"])
+        os.environ.update(CANARY=os.urandom(16).hex(), **environment(root))
         layout(root)
-        copies(root)
-        prune(root)
-    print("PASS: preflight, shadow lifecycle and watchdog, disk admission, and preparation prune.")
-    print("Not exercised: real overlayfs, Docker image boot and networking, systemd scheduling, SSH/browser access or host PID visibility.")
+        PARTS[names[0]](root)
+    print(f"PASS: {names[0]}", flush=True)
 
 
 if __name__ == "__main__":
