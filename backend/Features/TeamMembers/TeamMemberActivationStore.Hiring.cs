@@ -67,7 +67,7 @@ public sealed partial class TeamMemberActivationStore
         {
             var state = StateLocked(Workspace(workspace));
             var current = ActivationOf(state, instanceId) ?? throw NotActive();
-            if (current.Hiring?.LastReviewedReport == reportId && current.History.Last().Action == "probation-" + choice)
+            if (current.Hiring?.LastReviewedReport == reportId && current.History.Last(change => change.Action != TeamMemberActivationEventV1.Adopted).Action == "probation-" + choice)
                 return current;
             if (current is not { State: TeamMemberStates.Shadow, Hiring: { Onboarded: true, Kept: false } hire })
                 throw NotActive();

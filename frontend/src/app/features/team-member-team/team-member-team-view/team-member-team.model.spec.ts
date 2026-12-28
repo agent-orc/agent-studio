@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { TeamMemberEntry, TeamMemberItem, type TeamMemberReport, goalBudgetLine, isOpenTeamMemberItem, teamMemberItemStateTone, teamMemberCards, poolTotals } from './team-member-team.model';
+import { instanceEntries, TeamMemberEntry, TeamMemberItem, type TeamMemberReport, goalBudgetLine, isOpenTeamMemberItem, teamMemberItemStateTone, teamMemberCards, poolTotals } from './team-member-team.model';
 const entry = (id: string, role: string): TeamMemberEntry => ({
   id, title: id, aspect: role, kind: 'team-member', revision: '1', adoptableRevision: null,
   descriptor: { charter: '', cadence: { report: 'P1D' }, budget: { tokensPerWeek: 100 },
@@ -72,5 +72,15 @@ describe('team member team projection', () => {
     const cards = teamMemberCards([retired], null, [], [], new Date('2026-11-13'));
     expect(cards).toHaveLength(1);
     expect(cards[0].overdue).toBe(false);
+  });
+});
+
+describe('instanceEntries', () => {
+  it('keeps the fields that wait for the Owner with the member they belong to', () => {
+    const role = { ...entry('quality-lead', 'quality-lead'), revision: '2', adoptableRevision: '2', needsOwner: [{ field: 'operations' }] };
+    const first = { ...role.activation!, instanceId: 'prs_1' };
+    const second = { ...role.activation!, instanceId: 'prs_2', needsOwner: [{ field: 'budget.tokensPerWeek', from: 1, to: 2 }] };
+    const entries = instanceEntries([{ ...role, activation: first }], [first, second, { ...first, instanceId: 'prs_3' }]);
+    expect(entries.map(row => row.needsOwner?.map(field => field.field))).toEqual([['operations'], ['budget.tokensPerWeek'], undefined]);
   });
 });
