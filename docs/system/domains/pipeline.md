@@ -1318,7 +1318,7 @@ without treating it as proof of a code regression. Raw run evidence is retained.
 
 RT-7 (AGT-4008), working choice RT-D11 B, projects this state through the shared
 header status indicator: green, green with a quarantine count, running, or
-stopped with the line-stop reason. Only the line stop uses error tone. Its
+"Last full run failed" for a line stop, with its reason in the tooltip. Only the line stop uses error tone. Its
 accessible tooltip lists quarantined tests, kinds and end times. Project
 Operations lists active isolated tests, held areas, fix cards and time remaining
 from `/api/projects/{name}/test-quarantines`, with local loading, empty and error
