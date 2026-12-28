@@ -1319,7 +1319,10 @@ clock, window and gate-phase facts. A busy coding host can obtain
 placement-only custody when a gate is connected. A host already handling a
 suite can explicitly request that custody to observe another project while the
 gate is offline. Both paths require available custody and no active run that
-must be preserved. Recovering an active coding run requires coding capacity.
+must be preserved. The execution host of an active run can also obtain
+placement-only custody for it as its custody owner. That grant may only deliver the
+run's terminal result (`PostMergeCustodyPolicy.MaySettleWithoutExecution`,
+AGT-5652). Continuing the run requires coding capacity.
 The policy also owns how long a waiting window may reserve coding slots: 50
 minutes in total, or 10 minutes of waiting for the load alone (AGT-5532). The
 coding host reports which conditions refuse and applies the bound that is

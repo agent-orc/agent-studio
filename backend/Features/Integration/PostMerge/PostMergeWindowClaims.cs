@@ -140,7 +140,10 @@ internal static class PostMergeWindowClaims
         var grant = store.ReadGrant(project.Id);
         if (Owns(context, grant, now))
         {
-            if (requiresExecution && grant!.Lease.PlacementOnly) return Refuse(context, "Window grant permits placement only.");
+            if (requiresExecution && grant!.Lease.PlacementOnly
+                && !SettlesActiveRun(context, store, project.Id, grant,
+                    invocation.Arguments.OfType<PostMergeRunRecord>().FirstOrDefault()))
+                return Refuse(context, "Window grant permits placement only.");
             context.Items[typeof(PostMergeWindowGrant)] = grant;
             return await next(invocation);
         }
@@ -159,6 +162,18 @@ internal static class PostMergeWindowClaims
                 && !GateStates.IsTerminal(attempt.State)))
             return await next(invocation);
         return Results.Conflict();
+    }
+
+    /// <summary>AGT-5652: delivering the stored result of an interrupted run needs no execution capacity.</summary>
+    private static bool SettlesActiveRun(HttpContext context, PostMergeRunStore store, string projectId,
+        PostMergeWindowGrant grant, PostMergeRunRecord? receipt)
+    {
+        if (receipt is null || !long.TryParse(context.Request.Headers["X-Post-Merge-Fence"].FirstOrDefault(), out var fence))
+            return false;
+        var custody = store.ReadCustody(projectId);
+        return MonolithTransitionAdapter.PostMergeCustodyMaySettleWithoutExecution(receipt, store.Read(projectId).ActiveRun,
+            grant.HostId, context.Request.Headers["X-Post-Merge-Owner"].FirstOrDefault(), fence,
+            custody?.RunId, custody?.Owner, custody?.Fence ?? 0);
     }
 
     public static async Task<IResult> ClaimAsync(ProjectRecord project, PostMergeProjectTarget target,
@@ -199,7 +214,7 @@ internal static class PostMergeWindowClaims
             && !MonolithTransitionAdapter.PostMergeClaimGateHoldsWindow(host.Telemetry?.ClaimLoadGate, maxLoad)
             && MonolithTransitionAdapter.PostMergeHostHasCapacity(occupied, slots, request.LoadPerCore, maxLoad);
         var canObserveAndPlace = !codingHasCapacity
-            && (request.PlacementOnly || (await gates.PostMergeHostsAsync(ct)).Gate);
+            && (request.PlacementOnly || recovering || (await gates.PostMergeHostsAsync(ct)).Gate);
         var previous = store.ReadGrant(project.Id);
         var live = previous is not null && previous.Lease.ExpiresAtUtc > now;
         var sameInstance = live && previous!.RunnerId == host.RunnerId && previous.InstanceId == host.InstanceId;
