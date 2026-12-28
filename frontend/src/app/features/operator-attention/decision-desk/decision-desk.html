@@ -1,4 +1,6 @@
-@if (allowed()) {
+@if (!allowed()) {
+  <p class="desk-state" role="status">You do not have access to the Decision Desk.</p>
+} @else {
   <div class="desk-head">
     <div class="desk-tools">
       <button type="button" class="btn" (click)="refresh()">Refresh</button>
@@ -6,10 +8,6 @@
       <button type="button" class="btn" (click)="openStandingGrants.emit()">Standing grants</button>
     </div>
   </div>
-}
-@if (!allowed()) {
-  <p class="desk-state" role="status">You do not have access to the Decision Desk.</p>
-} @else {
   @if (pinnedTeamEntries().length && view() === 'open') {
     <app-team-decision-list class="desk-history" title="Pinned team decisions" [entries]="pinnedTeamEntries()" [read]="teamRead" />
   }
@@ -74,7 +72,8 @@
     <div class="desk-grid">
       <app-decision-waiting-list [panels]="panels()" [read]="panelsRead()" [decisions]="visibleDecisions()" [selectedId]="selectedId()"
         (inspectRequested)="inspect($event)" (selectionRequested)="select($event)"
-        (roundRequested)="round.set($event)" />
+        (roundRequested)="round.set($event)" (acceptRequested)="accepting.set($event)" />
+      @defer (when accepting()) { @if (accepting(); as rows) { <app-decision-owner-confirm [rows]="rows" (dismissed)="accepting.set(null)" (settled)="refresh()" /> } }
       @if (round(); as row) {
         <app-decision-round [row]="row" [current]="roundCurrent()" (dismissed)="round.set(null)" (settled)="refresh()" />
       }

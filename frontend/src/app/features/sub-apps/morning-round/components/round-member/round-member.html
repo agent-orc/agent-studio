@@ -1,117 +1,114 @@
-<article class="member" [attr.data-testid]="'morning-round-member-' + seat().role.id">
-  <div class="side">
-    <div class="who">
-      <img class="who__face" [class.who__face--absent]="absent()" [src]="portrait()" width="288" height="288"
-           [alt]="member() ? 'Drawn portrait of ' + member()!.name : ''" />
-      <h2 class="who__name" data-testid="morning-round-name">{{ member()?.name ?? (absent() ? 'Not staffed' : seat().role.title) }}</h2>
-      @if (member() || absent()) { <p class="who__role">{{ seat().role.title }}</p> }
-      <p class="who__line">{{ seat().role.line }}</p>
-    </div>
-
-    <div class="facts">
-      <section data-testid="morning-round-own-figure">
-        <h3 class="facts__label">{{ seat().role.figureLabel }}</h3>
-        @if (figure(); as shown) {
-          <p class="facts__value">{{ shown.value }}@if (shown.unit) {<span> {{ shown.unit }}</span>}</p>
-          <p class="facts__note" [attr.data-tone]="shown.tone">{{ shown.note }}</p>
-        } @else {
-          <p class="facts__value facts__value--words">{{ seat().figure.state === 'failed' ? 'Not available' : 'Loading' }}</p>
-        }
-      </section>
-
-      @if (member(); as person) {
-        <section data-testid="morning-round-goals">
-          <h3 class="facts__label">{{ person.name }} answers for</h3>
-          @for (goal of goals() ?? []; track goal.key) {
-            <a class="goal" [href]="goalHref(goal.key)">
-              <span class="goal__title">{{ goal.title }}</span>
-              @if (goal.steps.length) {
-                <span class="goal__steps" [attr.data-tone]="goal.tone" aria-hidden="true">
-                  @for (reached of goal.steps; track $index) { <i [class.on]="reached"></i> }
-                </span>
-              }
-              <span class="goal__state">
-                <app-status-indicator [tone]="goal.tone" [label]="goal.state" [compact]="true" /> {{ goal.note }}
-              </span>
-            </a>
-          } @empty {
-            <p class="facts__note">{{ person.goals.state === 'ready' ? 'No goal of this project' : person.goals.state === 'failed' ? 'The goals could not be read' : 'Loading the goals' }}</p>
-          }
-        </section>
-      }
-    </div>
-  </div>
-
-  <div class="talk">
-    <section data-testid="morning-round-report">
-      @if (report(); as latest) {
-        @if (latest.age) {
-          <h3 class="talk__title">Last report, {{ latest.date }}</h3>
-          <p class="talk__old">{{ latest.sentence }}</p>
-        } @else {
-          <p class="talk__sentence" [class.talk__sentence--long]="latest.sentence.length > 140">{{ latest.sentence }}</p>
-        }
-        <p class="marks">
-          @if (latest.status; as status) { <app-status-indicator [tone]="status.tone" [label]="status.label" /> }
-          <span data-testid="morning-round-report-date">{{ latest.age ?? 'Reported ' + inSentence(latest.date) }}</span>
-          <a class="link" data-testid="morning-round-report-link" [href]="reportHref()">Open the report</a>
-        </p>
-      } @else if (member(); as person) {
-        <p class="talk__quiet">{{ person.report.state === 'ready' ? 'No report yet' : person.report.state === 'failed' ? 'The report could not be read' : 'Loading the report' }}</p>
-        <p class="marks"><a class="link" [href]="memberHref()">Open {{ person.name }} in the Team page</a></p>
-      } @else if (absent()) {
-        <p class="talk__quiet">Nobody holds the role {{ seat().role.title }} in {{ project().name }} or its workspace.</p>
-        <p class="marks"><a class="link" [href]="memberHref()">Open the Team page</a></p>
-      } @else {
-        <p class="talk__quiet">{{ seat().member.state === 'failed' ? 'The team could not be read' : 'Loading the team' }}</p>
-      }
-    </section>
-
-    @if (figure(); as shown) {
-      <section data-testid="morning-round-behind">
-        <h3 class="talk__title">{{ shown.rowsTitle }}</h3>
-        @if (shown.rows.length) {
-          <ul class="rows">
-            @for (row of shown.rows; track row.id) {
-              <li class="rows__row">
-                @if (row.route; as route) { <a class="link rows__label" [href]="studioHref(route)">{{ row.label }}</a> }
-                @else { <span class="rows__label">{{ row.label }}</span> }
-                <span class="rows__text">{{ row.text }}</span>
-                <span class="rows__end">
-                  @if (row.meta) { <span class="rows__meta">{{ row.meta }}</span> }
-                  @if (row.state; as state) { <app-status-indicator [tone]="state.tone" [label]="state.label" /> }
-                </span>
-              </li>
-            }
-          </ul>
-        } @else {
-          <p class="talk__none">Nothing to show</p>
-        }
-        <p class="marks"><a class="link" [href]="studioHref(shown.more.route)">{{ shown.more.label }}</a></p>
-      </section>
-    }
-
-    <section data-testid="morning-round-decisions">
-      <h3 class="talk__title">{{ questions().length > 1 ? 'Your decisions' : 'Your decision' }}</h3>
-      @if (questions().length) {
-        @if (answerable()) { <p class="talk__hint">Nothing is sent from here. Your answers go out together from the minutes.</p> }
-        <div class="decisions">
-          @for (row of questions(); track row.id) { <app-round-question [row]="row" /> }
-        </div>
-      } @else {
-        <p class="talk__none">{{ answers.state() === 'ready' ? 'No decision waits for you here.' : answers.state() === 'loading' ? 'Loading the questions' : 'The questions could not be read' }}</p>
-      }
-      @if (member(); as person) {
-        <p class="marks"><a class="link" data-testid="morning-round-team-questions" [href]="memberHref()">Questions {{ person.name }} asks in own reports are on the Team page</a></p>
-      }
-    </section>
-
-    <p class="forward">
-      @if (next(); as stop) {
-        <a class="btn btn--primary" data-testid="morning-round-next" [href]="stop.href">Next: {{ nextLabel() }}</a>
-      } @else {
-        <a class="btn btn--primary" data-testid="morning-round-next" [href]="minutesHref()">To the minutes</a>
-      }
+<article class="page" [attr.data-testid]="'morning-round-member-' + seat().role.id">
+  <header class="head">
+    <h2 class="head__title" data-testid="morning-round-title">{{ head().title }}</h2>
+    @if (head().time; as time) { <p class="head__time" data-testid="morning-round-time">{{ time }}</p> }
+    <p class="head__links">
+      <a class="btn btn--ghost" data-testid="morning-round-overview" [href]="overviewHref()">Overview</a>
+      <a class="btn" data-testid="morning-round-setup" [href]="setupHref">Schedule and skills</a>
     </p>
+  </header>
+
+  <app-round-people [stops]="stops()" />
+
+  <section class="headline" aria-label="Headline" data-testid="morning-round-report">
+    <img class="headline__face" [class.headline__face--grey]="absent() || state().kind === 'failed'" data-testid="morning-round-face" [src]="portrait()"
+         width="92" height="92" [alt]="member() ? 'Drawn portrait of ' + member()!.name : ''" />
+    <div class="headline__words">
+      <p class="headline__who">
+        <b data-testid="morning-round-name">{{ member()?.name ?? (absent() ? 'Not staffed' : seat().role.title) }}</b>
+        @if (member() || absent()) { · {{ seat().role.title }} }
+        @if (text(); as shown) { · <span data-testid="morning-round-written">written {{ stamp(shown.writtenAtUtc) }}</span> }
+        @else if (textState() !== 'loading' && report(); as latest) {
+          · <span data-testid="morning-round-report-date">{{ latest.age ? 'last report ' + inSentence(latest.date) + ', ' + latest.age : 'reported ' + inSentence(latest.date) }}</span>
+        }
+      </p>
+      @if (text(); as shown) {
+        <p class="headline__text" data-testid="morning-round-headline">{{ shown.headline }}</p>
+      } @else if (absent()) {
+        <p class="headline__quiet">Nobody holds the role {{ seat().role.title }} in {{ project().name }} or its workspace.</p>
+      } @else if (member(); as person) {
+        @if (textState() === 'loading') {
+          <p class="headline__quiet" aria-busy="true">Loading the report</p>
+        } @else if (report(); as latest) {
+          <p class="headline__text" [class.headline__text--long]="latest.sentence.length > 140" [class.headline__text--old]="latest.age" data-testid="morning-round-headline">{{ latest.sentence }}</p>
+        } @else {
+          <p class="headline__quiet">{{ person.report.state === 'ready' ? 'No report yet' : person.report.state === 'failed' ? 'The report could not be read' : 'Loading the report' }}</p>
+        }
+      } @else {
+        <p class="headline__quiet">{{ seat().member.state === 'failed' ? 'The team could not be read' : 'Loading the team' }}</p>
+      }
+      <p class="headline__actions">
+        @if (open()) { <app-status-indicator tone="warning" [label]="counted(open(), 'decision waits for you', 'decisions wait for you')" /> }
+        <a class="btn" data-testid="morning-round-studio-page" [href]="page().href">{{ page().label }}</a>
+        @if (absent()) {
+          <a class="link" [href]="memberHref()">Open the Team page</a>
+        } @else if (!text() && report(); as latest) {
+          <a class="link" data-testid="morning-round-report-link" [href]="reportHref()">Open the report</a>
+        }
+      </p>
+    </div>
+  </section>
+
+  @if (member(); as person) {
+    @if (state().kind === 'running') {
+      <p class="notice" role="status" data-testid="morning-round-running">{{ person.name }} writes a new report.@if (text() || report()) { You see the last one until then.}</p>
+    }
+    @if (failure(); as failed) {
+      <p class="notice" data-testid="morning-round-failed"><app-status-indicator tone="danger" label="No new report" /> {{ failed.reason }} Stopped {{ failed.time }}.</p>
+    }
+  }
+  @if (textState() === 'failed' && !absent()) {
+    <p class="notice" data-testid="morning-round-texts-failed">The texts of the round could not be read. <button type="button" class="btn" (click)="retry()">Try again</button></p>
+  }
+
+  @if (board(); as figures) {
+    <app-round-key-figures [figures]="figures.key" />
+    @if (widgets().length) {
+      <div class="widgets" [class.widgets--odd]="widgets().length % 2 === 1" data-testid="morning-round-widgets">
+        @for (widget of widgets(); track widget.id) { <app-report-widget-card [widget]="widget" /> }
+      </div>
+    }
+  } @else if (round.board().state === 'loading') {
+    <p class="notice" aria-busy="true">Loading the figures</p>
+  } @else {
+    <p class="notice" data-testid="morning-round-board-failed">The key figures, charts and the comparison could not be read. <button type="button" class="btn" (click)="retry()">Try again</button></p>
+    <app-round-live-figure [seat]="seat()" />
+  }
+
+  <div class="columns" [class.columns--one]="!board() && !made() && !runsFailed()">
+    <div class="column">
+      @if (text(); as shown) {
+        <app-round-report-text [text]="shown" [old]="oldFigures()" [figureReadAt]="figure()?.readAt ?? null" [context]="sources()" [now]="now()" />
+        @if (shown.questions.length) { <app-round-prepared [name]="member()!.name" [text]="shown" [context]="sources()" /> }
+      }
+      <section class="decisions" aria-labelledby="round-decisions-title" data-testid="morning-round-decisions">
+        <h2 id="round-decisions-title">{{ questions().length > 1 ? 'Your decisions' : 'Your decision' }}</h2>
+        @if (questions().length) {
+          @if (answerable()) { <p class="decisions__hint">Nothing is sent from here. Your answers go out together from the minutes.</p> }
+          @for (row of questions(); track row.id) { <app-round-question [row]="row" [notes]="notes(row)" /> }
+        } @else {
+          <p class="decisions__hint">{{ answers.state() === 'ready' ? 'No decision waits for you here.' : answers.state() === 'loading' ? 'Loading the questions' : 'The questions could not be read' }}</p>
+        }
+        @if (member(); as person) {
+          <a class="link" data-testid="morning-round-team-questions" [href]="memberHref()">Questions {{ person.name }} asks in own reports are on the Team page</a>
+        }
+      </section>
+    </div>
+    <div class="column">
+      @if (board(); as figures) { <app-round-comparison [comparison]="figures.comparison" /> }
+      @if (made(); as how) { <app-round-made [made]="how" [role]="seat().role" [setupHref]="setupHref" [roleSetupHref]="roleSetupHref()" /> }
+      @if (runsFailed()) {
+        <p class="notice" data-testid="morning-round-runs-failed">How this report was made could not be read. <button type="button" class="btn" (click)="retry()">Try again</button></p>
+      }
+    </div>
   </div>
+
+  <nav class="turn" aria-label="Other reports">
+    @if (previous(); as stop) { <a class="btn" data-testid="morning-round-previous" [href]="stop.href">Previous: {{ seatLabel(stop.seat) }}</a> }
+    @if (next(); as stop) {
+      <a class="btn btn--primary turn__next" data-testid="morning-round-next" [href]="stop.href">Next: {{ seatLabel(stop.seat) }}</a>
+    } @else {
+      <a class="btn btn--primary turn__next" data-testid="morning-round-next" [href]="minutesHref()">To the minutes</a>
+    }
+  </nav>
 </article>

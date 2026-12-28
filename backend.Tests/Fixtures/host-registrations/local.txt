@@ -103,6 +103,7 @@ AgentStudio.Deploy.ProductStateService | Singleton | AgentStudio.Deploy.ProductS
 AgentStudio.Deploy.ProductionReleaseEvidence | Singleton | AgentStudio.Deploy.ProductionReleaseEvidence
 AgentStudio.Deploy.QuickChangeLiveVersion | Singleton | AgentStudio.Deploy.QuickChangeLiveVersion
 AgentStudio.Deploy.QuickChangeService | Singleton | AgentStudio.Deploy.QuickChangeService
+AgentStudio.Deploy.QuickCheckService | Singleton | AgentStudio.Deploy.QuickCheckService
 AgentStudio.Deploy.ReleaseArtifactRegistry | Singleton | AgentStudio.Deploy.ReleaseArtifactRegistry
 AgentStudio.Deploy.ReleaseCandidateEvidence | Singleton | AgentStudio.Deploy.ReleaseCandidateEvidence
 AgentStudio.Deploy.ReleaseCandidateGate | Singleton | AgentStudio.Deploy.ReleaseCandidateGate
@@ -150,6 +151,7 @@ AgentStudio.Dispatch.IDispatchRecutDrafting | Singleton | AgentStudio.Dispatch.D
 AgentStudio.Dispatch.ProviderFitRegistry | Singleton | AgentStudio.Dispatch.ProviderFitRegistry
 AgentStudio.Docs.AgentDocsReadAnalyticsService | Singleton | AgentStudio.Docs.AgentDocsReadAnalyticsService
 AgentStudio.Docs.ConceptDocsService | Singleton | AgentStudio.Docs.ConceptDocsService
+AgentStudio.Docs.DecisionCardStartService | Singleton | AgentStudio.Docs.DecisionCardStartService
 AgentStudio.Docs.DecisionRecordService | Singleton | AgentStudio.Docs.DecisionRecordService
 AgentStudio.Docs.DocumentDecisionAcceptance | Singleton | AgentStudio.Docs.DocumentDecisionAcceptance
 AgentStudio.Docs.DocumentStateService | Singleton | AgentStudio.Docs.DocumentStateService
@@ -226,6 +228,8 @@ AgentStudio.Gates.PreDevelopBuildGate | Singleton | AgentStudio.Gates.PreDevelop
 AgentStudio.Gates.PreMainTestGate | Singleton | AgentStudio.Gates.PreMainTestGate
 AgentStudio.Gates.PullGateStore | Singleton | factory -> AgentStudio.Gates.PullGateStore
 AgentStudio.Gates.PullGateTransport | Singleton | AgentStudio.Gates.PullGateTransport
+AgentStudio.Gates.QuickCheckOutputStore | Singleton | AgentStudio.Gates.QuickCheckOutputStore
+AgentStudio.Gates.QuickCheckTransport | Singleton | AgentStudio.Gates.QuickCheckTransport
 AgentStudio.Gates.RefMutationLeaseService | Singleton | AgentStudio.Gates.RefMutationLeaseService
 AgentStudio.Gates.RemoteBuildTestGateRunner | Singleton | AgentStudio.Gates.RemoteBuildTestGateRunner
 AgentStudio.Gates.RemoteGateTransport | Singleton | AgentStudio.Gates.RemoteGateTransport
@@ -367,6 +371,17 @@ AgentStudio.ModelRouting.ModelRoutingPolicyRegistry | Singleton | AgentStudio.Mo
 AgentStudio.ModelRouting.ModelRoutingPolicyStateStore | Singleton | AgentStudio.ModelRouting.ModelRoutingPolicyStateStore
 AgentStudio.MorningRound.MorningRoundService | Singleton | AgentStudio.MorningRound.MorningRoundService
 AgentStudio.MorningRound.MorningRoundStore | Singleton | AgentStudio.MorningRound.MorningRoundStore
+AgentStudio.MorningRound.RoundBoardService | Singleton | AgentStudio.MorningRound.RoundBoardService
+AgentStudio.MorningRound.RoundChoiceStore | Singleton | AgentStudio.MorningRound.RoundChoiceStore
+AgentStudio.MorningRound.RoundDeploySource | Singleton | AgentStudio.MorningRound.RoundDeploySource
+AgentStudio.MorningRound.RoundFigureStore | Singleton | AgentStudio.MorningRound.RoundFigureStore
+AgentStudio.MorningRound.RoundQualitySource | Singleton | AgentStudio.MorningRound.RoundQualitySource
+AgentStudio.MorningRound.RoundQuotaSource | Singleton | AgentStudio.MorningRound.RoundQuotaSource
+AgentStudio.MorningRound.RoundReadingCache | Singleton | AgentStudio.MorningRound.RoundReadingCache
+AgentStudio.MorningRound.RoundSpeechService | Singleton | AgentStudio.MorningRound.RoundSpeechService
+AgentStudio.MorningRound.RoundSpeechSignal | Singleton | AgentStudio.MorningRound.RoundSpeechSignal
+AgentStudio.MorningRound.RoundTeamSource | Singleton | AgentStudio.MorningRound.RoundTeamSource
+AgentStudio.MorningRound.RoundWorkSource | Singleton | AgentStudio.MorningRound.RoundWorkSource
 AgentStudio.Operator.BatchTriageReader | Singleton | AgentStudio.Operator.BatchTriageReader
 AgentStudio.Operator.CapacityIdleTracker | Singleton | AgentStudio.Operator.CapacityIdleTracker
 AgentStudio.Operator.CapacityTrialAdapter | Singleton | AgentStudio.Operator.CapacityTrialAdapter
@@ -553,6 +568,7 @@ AgentStudio.Registry.WorkspaceRegistry | Singleton | AgentStudio.Registry.Worksp
 AgentStudio.Registry.WorkspaceSettingsService | Singleton | AgentStudio.Registry.WorkspaceSettingsService
 AgentStudio.Reports.ReportStore`1<AgentStudio.Analysis.AnalysisReport> | Singleton | AgentStudio.Reports.ReportStore`1<AgentStudio.Analysis.AnalysisReport>
 AgentStudio.Reports.ReportStore`1<AgentStudio.Drift.DriftReport> | Singleton | AgentStudio.Reports.ReportStore`1<AgentStudio.Drift.DriftReport>
+AgentStudio.Review.AcceptanceHintReader | Singleton | AgentStudio.Review.AcceptanceHintReader
 AgentStudio.Review.AspectRunnerService | Singleton | AgentStudio.Review.AspectRunnerService
 AgentStudio.Review.AttemptAuthorityService | Singleton | AgentStudio.Review.AttemptAuthorityService
 AgentStudio.Review.CheckReviewProtocolCompatibilityHandler | Transient | AgentStudio.Review.CheckReviewProtocolCompatibilityHandler
@@ -781,6 +797,10 @@ AgentStudio.Security.WorkloadProbeExchange | Singleton | AgentStudio.Security.Wo
 AgentStudio.SecurityReview.SecurityReviewService | Singleton | AgentStudio.SecurityReview.SecurityReviewService
 AgentStudio.Shared.AppendOnlyLogCache | Singleton | AgentStudio.Shared.AppendOnlyLogCache
 AgentStudio.Shared.ITaskScanner | Singleton | factory -> AgentStudio.Shared.ITaskScanner
+AgentStudio.Speech.GeminiSpeechClient | Singleton | AgentStudio.Speech.GeminiSpeechClient
+AgentStudio.Speech.SpeechLedger | Singleton | AgentStudio.Speech.SpeechLedger
+AgentStudio.Speech.SpeechService | Singleton | AgentStudio.Speech.SpeechService
+AgentStudio.Speech.SpeechStore | Singleton | AgentStudio.Speech.SpeechStore
 AgentStudio.StudioData.ChatArtifactStore | Singleton | factory -> AgentStudio.StudioData.ChatArtifactStore
 AgentStudio.StudioData.IStudioDataValidator | Singleton | AgentStudio.StudioData.GoalDataValidator
 AgentStudio.StudioData.IStudioDataValidator | Singleton | AgentStudio.StudioData.RuleDataValidator
@@ -1265,6 +1285,7 @@ Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMember
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMembers.ChroniclerWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMembers.DesignWalkWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Benchmarks.BenchLimitWorker
+Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.MorningRound.RoundSpeechWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Watcher.StallInterventionHostedService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Runner.OrphanReaperHostedService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Cli.CleanContextRetentionHostedService
@@ -1369,6 +1390,9 @@ Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpC
 Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
 Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
 Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
 Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Logging.Console.ConsoleFormatterOptions> | Singleton | Microsoft.Extensions.Logging.ConsoleFormatterConfigureOptions
 Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Logging.Console.ConsoleLoggerOptions> | Singleton | Microsoft.Extensions.Logging.ConsoleLoggerConfigureOptions
 Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Logging.Console.JsonConsoleFormatterOptions> | Singleton | Microsoft.Extensions.Logging.ConsoleFormatterConfigureOptions
@@ -1377,6 +1401,7 @@ Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Logging.Lo
 Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Logging.LoggerFilterOptions> | Singleton | Microsoft.Extensions.Logging.DefaultLoggerLevelConfigureOptions
 Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Logging.LoggerFilterOptions> | Singleton | Microsoft.Extensions.Logging.LoggerFilterConfigureOptions
 Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Logging.LoggerFilterOptions> | Singleton | Microsoft.Extensions.Logging.EventLogFiltersConfigureOptions
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions>
 Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions>
 Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions>
 Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions>

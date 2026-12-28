@@ -1,0 +1,44 @@
+@if (allowed()) {
+  <div class="choose" data-testid="goal-choose">
+    <button type="button" class="studio-button studio-button--secondary btn choose__toggle" [attr.aria-expanded]="open()"
+      [attr.aria-label]="'Choose who is responsible for ' + goalKey()" [disabled]="saving()" data-testid="goal-choose-toggle" (click)="toggle()">
+      <app-disclosure-marker [open]="open()" />
+      Choose
+    </button>
+    @if (open()) {
+      <div class="choose__panel" role="group" [attr.aria-label]="'Responsible for ' + goalKey()">
+        @if (groups(); as groups) {
+          @if (groups.length) {
+            <label class="choose__field">Member
+              <select data-testid="goal-choose-member" [disabled]="saving()" #member (change)="selected.set(member.value)">
+                <option value="" [selected]="!selected()">Choose a member</option>
+                @for (group of groups; track group.label) {
+                  <optgroup [label]="group.label">
+                    @for (option of group.members; track option.id) {
+                      <option [value]="option.handle" [disabled]="option.contributes" [selected]="selected() === option.handle">{{ option.label }}</option>
+                    }
+                  </optgroup>
+                }
+              </select>
+            </label>
+          } @else {
+            <p class="choose__hint" data-testid="goal-choose-empty">Neither the project team nor the workspace team has a member. Add one on the Team page.</p>
+          }
+        } @else if (!error()) {
+          <p class="choose__hint" role="status">Loading members…</p>
+        }
+        @if (error()) { <p class="choose__error" role="alert" data-testid="goal-choose-error">{{ error() }}</p> }
+        <div class="choose__actions">
+          @if (retry()) {
+            <button type="button" class="studio-button studio-button--primary btn btn--primary" [appPendingButton]="loading()" pendingLabel="Loading…"
+              data-testid="goal-choose-reload" (click)="load()">Load again</button>
+          } @else if (groups()?.length) {
+            <button type="button" class="studio-button studio-button--primary btn btn--primary" [appPendingButton]="saving()" pendingLabel="Saving…"
+              [disabled]="!selected()" data-testid="goal-choose-save" (click)="save()">Save</button>
+          }
+          <button type="button" class="studio-button studio-button--ghost btn btn--ghost" [disabled]="saving()" (click)="toggle()">Cancel</button>
+        </div>
+      </div>
+    }
+  </div>
+}

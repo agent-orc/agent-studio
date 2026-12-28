@@ -11,7 +11,7 @@ import { CHANGE_PREVIEW_URL } from '../../change-impact/change-impact.model';
 
 const seeded = { at: '2026-12-01T09:00:00Z', actor: 'Operator', reason: 'Seeded from the goal concept.', from: null, to: 'defined' };
 const goal = (key: string, overrides: Partial<GoalView>): GoalView => ({
-  key, type: 'guardrail', title: key, state: 'defined', owner: 'security-officer', contributors: ['quality-lead'],
+  key, type: 'guardrail', title: key, state: 'defined', owner: 'security-officer', responsible: { handle: '@otto', name: 'Otto', role: 'security-officer', filled: true, instanceId: 'prs_otto' }, contributors: ['quality-lead'],
   measure: null, targetDate: null, health: null, heldAs: null, check: { what: 'Audit findings', frequency: 'weekly' },
   threshold: { value: 'No open critical finding', status: 'proposed' }, consequence: null, reviewDate: null, rank: null,
   hardLimit: false, continuesOutcome: null, history: [seeded], lastStateChange: seeded, documents: [],
@@ -118,7 +118,7 @@ describe('GoalsViewComponent', () => {
     expect(host.querySelector('[data-testid="goal-stale-AGT-G2"]')).toBeNull();
     expect(host.querySelector('[data-testid="goal-AGT-G1"] [data-testid="goal-threshold-proposed"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="goal-AGT-G2"] [data-testid="goal-threshold-proposed"]')).toBeNull();
-    expect(host.querySelector('[data-testid="goal-AGT-G1"] [data-testid="goal-owner"]')?.textContent).toContain('Security officer');
+    expect(host.querySelector('[data-testid="goal-AGT-G1"] [data-testid="goal-responsible-name"]')?.textContent).toBe('Otto');
     expect(host.querySelector('[data-testid="goal-state-AGT-G4"]')?.textContent).toContain('Active');
     expect(host.querySelector('[data-testid="goal-health-AGT-G4"]')?.textContent).toContain('On track');
     expect(host.querySelector('[data-testid="goal-AGT-G1"] [data-testid="goal-last-change"]')?.textContent).toContain('Seeded from the goal concept.');
@@ -127,6 +127,43 @@ describe('GoalsViewComponent', () => {
     expect(open).toHaveBeenCalledWith(expect.objectContaining({ kind: 'workbench', projectName: 'Demo Project', projectId: 'PROJ-002',
       workbenchId: 'goal-objects', key: 'AGT-W12' }));
     http.verify();
+  });
+
+  it.each([['owner', true], ['operator', false]] as const)('puts a goal without a responsible member first in its group; the %s role sees Choose: %s', async (role, choose) => {
+    const { fixture, http, host } = setup('PROJ-002', role);
+    const responsible = { role: 'reliability-engineer', filled: false };
+    http.expectOne('/api/projects/PROJ-002/goals').flush({ ...list, items: list.items.map(item => item.key === 'AGT-G3' ? { ...item, responsible } : item) });
+    await fixture.whenStable();
+    flushLinks(http);
+    const rows = [...host.querySelectorAll<HTMLElement>('tbody tr')];
+    expect(rows.map(row => row.querySelector('.goals__key')!.textContent)).toEqual(['AGT-G3', 'AGT-G1', 'AGT-G2', 'AGT-G4']);
+    expect([...host.querySelectorAll('thead th')].map(cell => cell.textContent)).toContain('Responsible');
+    const warning = rows[0].querySelector('[data-testid="goal-responsible-missing"]')!;
+    expect(warning.textContent).toContain('No one is responsible');
+    expect(warning.getAttribute('data-tone')).toBe('warning');
+    expect(rows[0].querySelector('[data-testid="goal-choose"]') !== null).toBe(choose);
+    expect(rows[1].querySelector('[data-testid="goal-responsible-name"]')!.textContent).toBe('Otto');
+    expect(rows[1].querySelector('[data-testid="participant-avatar"]')).not.toBeNull();
+    expect(rows[1].querySelector('[data-testid="goal-choose"]')).toBeNull();
+    showBoard(host);
+    await fixture.whenStable();
+    flushLinks(http);
+    expect(testIds(host, 'goals-lane-guardrails', 'article')).toEqual(['goal-AGT-G3', 'goal-AGT-G1', 'goal-AGT-G2']);
+  });
+
+  it('keeps the shown goal selected when a chosen member moves it down the list', async () => {
+    const { fixture, http, host } = setup('PROJ-002', 'owner');
+    const items = list.items.map(item => item.key === 'AGT-G3' ? { ...item, responsible: { role: 'reliability-engineer', filled: false } } : item);
+    http.expectOne('/api/projects/PROJ-002/goals').flush({ ...list, items });
+    await fixture.whenStable();
+    flushLinks(http);
+    const current = () => host.querySelector('tbody [aria-current="true"] .goals__key')!.textContent;
+    const first = () => host.querySelector('tbody .goals__key')!.textContent;
+    expect([first(), current()]).toEqual(['AGT-G3', 'AGT-G3']);
+    fixture.componentInstance.replaceGoal(list.items.find(item => item.key === 'AGT-G3')!);
+    await fixture.whenStable();
+    flushLinks(http);
+    expect([first(), current()]).toEqual(['AGT-G1', 'AGT-G3']);
   });
 
   it('loads a project that is not in the workspace list and reports an empty lane', async () => {
@@ -158,12 +195,13 @@ describe('GoalsViewComponent', () => {
 
   it('lets the Owner reject a Draft with a reason and the displayed revision', async () => {
     const { fixture, http, host } = setup('PROJ-002', 'owner');
-    const draft = goal('AGT-G5', { state: 'draft', owner: '@quality-agt', ownerName: 'Quality · AGT' });
+    const draft = goal('AGT-G5', { state: 'draft', owner: '@quality-agt', ownerName: 'Quality · AGT',
+      responsible: { handle: '@quality-agt', name: 'Quality · AGT', role: 'quality-lead', filled: true, instanceId: 'prs_quality' } });
     http.expectOne('/api/projects/PROJ-002/goals').flush({ ...list, items: [draft], count: 1 });
     await fixture.whenStable();
     flushLinks(http);
     const card = host.querySelector('[data-testid="goal-AGT-G5"]')!;
-    expect(card.querySelector('[data-testid="goal-owner"]')?.textContent).toBe('Quality · AGT');
+    expect(card.querySelector('[data-testid="goal-responsible-name"]')?.textContent).toBe('Quality · AGT');
     const review = [...card.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Review draft');
     expect(review).toBeDefined();
     review!.click();

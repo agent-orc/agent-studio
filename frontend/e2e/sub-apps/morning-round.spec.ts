@@ -69,9 +69,8 @@ test.describe('desktop at 1440 px', () => {
     await expect(old.getByTestId('morning-round-report-date')).toHaveText(/^Report of Tuesday,? 22 December, 5 days old$/);
     await old.click();
     const report = page.getByTestId('morning-round-report');
-    await expect(report.getByRole('heading')).toHaveText(/^Last report, Tuesday,? 22 December$/);
-    await expect(report.getByTestId('morning-round-report-date')).toHaveText('5 days old');
-    await expect(report.locator('.talk__sentence')).toHaveCount(0);
+    await expect(report.getByTestId('morning-round-report-date')).toHaveText(/^last report Tuesday,? 22 December, 5 days old$/);
+    await expect(report.getByTestId('morning-round-headline')).toHaveText(TEAM.find(member => member.role === 'review-lead')!.says);
     expectOnlyListedReads(traffic);
   });
 
@@ -89,10 +88,6 @@ test.describe('desktop at 1440 px', () => {
       const link = await page.getByTestId('morning-round-report-link').getAttribute('href');
       expect(link).toContain(`TMI-${index + 1}`);
       expect(link).toContain(`TMR-${index + 1}`);
-      if (member.name === 'Jordan') {
-        await expect(page.getByTestId('morning-round-goals').getByRole('link')).toHaveAttribute('href', /#\/goals\/PROJ-001\/GOAL-1$/);
-        await expect(page.getByTestId('morning-round-goals')).toContainText('1 of 4 steps');
-      }
       await page.getByTestId('morning-round-next').click();
     }
     await expect(page.getByTestId('morning-round-minutes')).toBeVisible();

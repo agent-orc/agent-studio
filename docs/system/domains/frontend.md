@@ -427,6 +427,13 @@ lives in `features/mobile/`:
   dock open until its composer took the text.
 - `a[appMobileLink]` links to another phone page. `.m-open`, which Decide and Team
   share, lets the link of a card or row cover all of it.
+- Cards that only the Owner may accept (AGT-5490) carry `ownerReason` in the
+  phone list and `ownerAcceptance` in the attention list. On Decisions,
+  `decisionWaitingGroups` puts them in their own group of `decision-waiting-list`;
+  `decision-owner-reason` shows the sentence and opens `decision-owner-detail`
+  in place, and `decision-owner-confirm` is the one confirmation. It shares
+  `decision-member-list` with `decision-batch`, and `OwnerAcceptanceService`
+  sends each card through `DecisionActionService`.
 - `ConnectionStatusService` reports an outage only for a live connection that
   was started and then lost. The phone view starts none, so the offline guard
   lets its writes through; `MobileConnectionService` (next section) reports an
@@ -562,15 +569,31 @@ saves at once.
 - Addresses: `#/apps/morning-round/<project>/all`, `/<role>` and `/minutes`. An incomplete
   address is completed with the project shown last on this device
   (`atp.studio.morning-round.project`), else the first one.
-- `models/round-role.ts` holds the six roles: order, line under the name, figure
+- `domain/morning-round/round-roles.ts` holds the six roles with their order, title
   and portrait (`src/assets/portraits/<role>.svg`, served as
-  `assets/portraits/`, only through `<img>`).
+  `assets/portraits/`, only through `<img>`). `models/round-role.ts` adds the line
+  under the name and the figure.
 - `MorningRoundService` reads every part on its own, so one failed read shows
   "Not available" and the others stay. The member of a role is the working instance
   placed in the project, else the one in the workspace. The sentence is
   `statusReason` of its newest completed report, else the first open item.
+- The page of a member (`components/round-member/`) shows the stored text of the round
+  (`GET /api/projects/{p}/morning-round`) with the live figures, charts and comparison
+  of `.../morning-round/board`, and who made the report from `.../morning-round/runs`
+  (hidden while that route answers 404). The service reads these three only after
+  `openReports()`, and the text again every 30 seconds while a member writes. A member
+  without a text today keeps the last one of the seven days before; without any, the
+  page shows the sentence of the team report. While the board cannot be read, the page
+  shows the one figure of the first page with the entries behind it.
+- `models/round-page.ts` holds the rules of that page as pure functions: the state of
+  the run, filled placeholders, marks, source links and a stored value that differs
+  from the live one. The prepared questions open in place, without a request.
 - The figures are pure functions in `models/round-figures.ts`. "Wait for review" is
   the median of the cycle-time stage `reviewWait`.
+- The server computes the same six figures for the
+  [board of the round](../contracts/filesystem.md#morning-round-board-agt-5603).
+  `testdata/morning-round/figures.json` holds both sides to the same words:
+  `round-figures.parity.spec.ts` and `MorningRoundBoardParityTests` read it.
 - The decisions (AGT-5497) are the group `questions` of `DecideListService`, for the
   project and for the whole workspace (operator approvals name no project).
   `roleOfQuestion` in `models/round-question.ts` picks the page: release and deploy
@@ -584,8 +607,9 @@ saves at once.
   sent again. An answer in a document gives the document a new revision, so the next question
   of the same document is read again, and sent only when it still says the same.
 - `reads` and `actions` in `sub-app.registry.ts` list every route the page requests;
-  `POST /api/operator/attention/detail` only reads. `frontend/e2e/sub-apps/morning-round.spec.ts`
-  and `morning-round-decisions.spec.ts` fail for a request that is not listed.
+  `POST /api/operator/attention/detail` and `POST /api/tasks/reference-status` only read.
+  `frontend/e2e/sub-apps/morning-round.spec.ts`, `morning-round-report.spec.ts` and
+  `morning-round-decisions.spec.ts` fail for a request that is not listed.
 - "Schedule and skills" (AGT-5610, `round-setup/`) has the address
   `#/apps/morning-round/setup`, or `/setup/<role>` with the skill of that role open.
   `/<project>/setup[/<role>]` chooses the project first and is then shortened;
@@ -601,6 +625,32 @@ saves at once.
   newest waiting value, and goes back to the stored value when the server refuses.
 - A suggestion becomes a card through `POST /api/tasks`, in the backlog of the project.
   `frontend/e2e/sub-apps/morning-round-setup.spec.ts` covers the page.
+
+### Round player (AGT-5607)
+
+`features/round-player/` speaks the texts of the morning round. A page places
+`<app-round-player [project] [names]>` for the whole round or
+`<app-member-player [project] [instanceId] [name]>` for one member; `project` is the
+project name, `names` maps an instance id to a name. No Studio page places
+them yet.
+
+- `RoundSpeechService` reads `GET /api/projects/{project}/morning-round/speech` once
+  per project, however many players show it, and again every ten seconds while its
+  state is `preparing`. The contract is `models/round-speech.ts`; the server
+  route is AGT-5606. An answer of another shape counts as a failed read, with "Try again".
+- `RoundPlayerService` holds the one audio element of Studio, so a second player
+  replaces the first. Sound starts only from a click and stops when its player leaves the
+  page. `progress` maps an instance id to 0 to 1, for tiles that show it.
+- `models/round-fit.ts` fits the round to the time: one part each, then the second to
+  fourth parts in the order of the members while the round stays within the time
+  plus 0.5 s. `fixedParts` is kept. The time is remembered per device in
+  `atp.studio.round-player.seconds` (75 at first). A member played alone is as
+  long as in that round. Moving the slider while the round plays changes only what is
+  still to come.
+- `models/spoken-words.ts` spreads the words over a part by their characters. The
+  server sends no word times, so the mark is an estimate.
+- `frontend/e2e/round-player/round-player.spec.ts` covers both players on the empty page of
+  the `round-player-mockup` app, which it builds itself.
 
 ## Manual task creation
 

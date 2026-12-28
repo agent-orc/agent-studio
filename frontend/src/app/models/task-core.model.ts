@@ -179,4 +179,4 @@ export type TaskOverviewData = Pick<TaskInfo,
   'decision' | 'planningSpawn' | 'conceptDossier' | 'olderBriefDelivery'
   | 'relatedWikiPages' | 'creationSource' | 'completionClaim' | 'parkedBlocker' | 'needsInput'
   | 'references' | 'waitsOn' | 'acceptanceAttemptGap' | 'executionLocation' | 'pendingIntent'
-  | 'waitingReason' | 'plainReason' | 'transitiveWaiters' | 'briefCheck' | 'exclusive'>;
+  | 'waitingReason' | 'plainReason' | 'transitiveWaiters' | 'briefCheck' | 'exclusive' | 'quick'>;

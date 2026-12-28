@@ -33,7 +33,7 @@
     @if (setup(); as open) {
       <app-round-setup [project]="shown" [member]="open.member" />
     } @else if (stop(); as current) {
-      <app-round-member [seat]="current.seat" [project]="shown" [next]="next()" [minutesHref]="minutes().href" />
+      <app-round-member [seat]="current.seat" [stops]="stops()" [project]="shown" [overviewHref]="start().href" [minutesHref]="minutes().href" />
     } @else if (minutes().current) {
       <app-round-minutes [project]="shown" [stops]="stops()" />
     } @else {

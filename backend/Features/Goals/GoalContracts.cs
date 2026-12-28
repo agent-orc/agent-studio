@@ -370,6 +370,16 @@ public sealed record GoalReportView(DateTime AtUtc, string State, string Trend);
 public sealed record GoalDecisionResponse(string Id, string Question, string Status, string? Choice,
     string? DecidedByKind, DateTime AtUtc);
 
+/// <summary>
+/// The one member that answers for a goal (AGT-5559): the resolved team lead of an Outcome, else the resolved
+/// owner. <see cref="Filled"/> is false when no member resolves; the role then stays named and the other fields are null.
+/// </summary>
+public sealed record GoalResponsible(string? Handle, string? Name, string? Role, bool Filled)
+{
+    /// <summary>The member's stable id, which also gives its avatar colour; null for the Owner.</summary>
+    public string? InstanceId { get; init; }
+}
+
 public sealed record GoalView
 {
     public string Key { get; init; } = "";
@@ -378,6 +388,7 @@ public sealed record GoalView
     public string State { get; init; } = "";
     public string Owner { get; init; } = "";
     public string? OwnerName { get; init; }
+    public GoalResponsible Responsible { get; init; } = new(null, null, null, false);
     public string[] ContributorNames { get; init; } = [];
     [System.Text.Json.Serialization.JsonIgnore]
     internal string? OwnerInstanceId { get; init; }

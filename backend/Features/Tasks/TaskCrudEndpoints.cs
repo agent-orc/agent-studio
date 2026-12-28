@@ -1966,6 +1966,9 @@ public static partial class TaskCrudEndpoints
     /// The handler of <c>POST /api/tasks/{jobId}/move</c>. Chat action
     /// proposals (CH-7) call it with the approving person's request, so a chat
     /// move passes the same product-role, override and lane checks as the board.
+    /// A confirmed Dossier answer (AGT-5556) calls it too and passes
+    /// <paramref name="beforeMove"/>, which runs under the claim gate, and the
+    /// <paramref name="operationId"/> of the lane-change row.
     /// </summary>
     internal static async Task<IResult> MoveRouteAsync(string jobId, ResolvedTaskProject? project, MoveJobRequest req,
         HttpContext ctx,
@@ -1975,7 +1978,8 @@ public static partial class TaskCrudEndpoints
         AttemptAuthorityService authority,
         TimelineLog timeline,
         AgentStudio.Gates.BatchIsolationGuard isolation,
-        CancellationToken ct)
+        CancellationToken ct,
+        Func<TaskInfo, Task<IResult?>>? beforeMove = null, string? operationId = null)
     {
         var watchPath = project?.WatchPath;
         if (ContributorAccessPolicy.IsProductSession(ctx)
@@ -1999,7 +2003,8 @@ public static partial class TaskCrudEndpoints
             return Results.BadRequest(new { error = OverrideReasonRequired });
 
         return await MoveOperatorWithRunIntentAsync(jobId, watchPath, req, ctx,
-            transitions, scanner, leases, authority, timeline, isolation, ct);
+            transitions, scanner, leases, authority, timeline, isolation, ct,
+            beforeMove: beforeMove, operationId: operationId);
     }
 
     internal static async Task<IResult> CreateTask(

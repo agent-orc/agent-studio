@@ -143,7 +143,7 @@ public sealed partial class AttemptAuthorityService
         TimeSpan.FromMinutes(3),
         TimeSpan.FromMinutes(9),
     ];
-    private const int CurrentSchemaVersion = 7;
+    internal const int CurrentSchemaVersion = 7;
     private const int ArchiveSchemaVersion = 2;
     private const string ArchiveFilePattern = "attempt-authority.archive-*.json";
     private static readonly TimeSpan MinTtl = TimeSpan.FromSeconds(30);

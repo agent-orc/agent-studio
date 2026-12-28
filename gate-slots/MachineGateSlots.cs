@@ -20,11 +20,13 @@ internal sealed class MachineGateSlots
     /// Waits for a slot that <see cref="GateSlotFairnessPolicy"/> opens to a
     /// gate of <paramref name="durationClass"/>. The eligible slots are read
     /// again on every pass, so a long gate's wait ages it into the short slot.
+    /// While a <paramref name="first"/> gate waits (AGT-5566), the other
+    /// waiting gates of this host take no slot; running gates are not touched.
     /// </summary>
     internal async Task<Lease?> AcquireAsync(int count, TimeSpan timeout,
         Action<int, int>? waiting, CancellationToken ct,
         GateDurationClass durationClass = GateDurationClass.Unknown,
-        bool reserveFirstSlot = false, bool integrationPriority = false)
+        bool reserveFirstSlot = false, bool integrationPriority = false, bool first = false)
     {
         if (count is < 1 or > 64) throw new ArgumentOutOfRangeException(nameof(count));
         if (integrationPriority)
@@ -42,14 +44,17 @@ internal sealed class MachineGateSlots
         var lastReportedBusy = -1;
         using var deadline = new CancellationTokenSource(timeout, _clock);
         using var bounded = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
+        FileStream? turn = null;
         try
         {
             while (true)
             {
                 bounded.Token.ThrowIfCancellationRequested();
+                if (first) turn ??= TryAnnounceFirst();
                 var busy = 0;
-                var eligible = GateSlotFairnessPolicy.Eligible(count, durationClass,
-                    _clock.GetElapsedTime(started)).Slots;
+                IReadOnlyList<int> eligible = !first && FirstGateWaits() ? [] : GateSlotFairnessPolicy.Eligible(count,
+                    durationClass, _clock.GetElapsedTime(started)).Slots;
+                if (eligible.Count == 0) busy = count;
                 foreach (var slot in reserveFirstSlot ? eligible.Where(slot => slot != 0) : eligible)
                 {
                     var lease = await TryTakeAsync(slot, count, started, collision, bounded.Token).ConfigureAwait(false);
@@ -66,6 +71,7 @@ internal sealed class MachineGateSlots
             }
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return null; }
+        finally { turn?.Dispose(); }
     }
 
     /// <summary>
@@ -81,6 +87,7 @@ internal sealed class MachineGateSlots
         if (count is < 1 or > 64) throw new ArgumentOutOfRangeException(nameof(count));
         var started = _clock.GetTimestamp();
         var leases = new List<Lease>();
+        if (FirstGateWaits()) return leases;
         try
         {
             foreach (var slot in GateSlotFairnessPolicy.Eligible(count, durationClass, TimeSpan.Zero).Slots)
@@ -152,14 +159,44 @@ internal sealed class MachineGateSlots
 
     internal string SlotPath(int slot) => _lockPrefix + "." + slot + ".lock";
 
+    private string FirstPath => _lockPrefix + ".first.lock";
+
+    /// <summary>Holds the marker that a gate which goes first is waiting; the system frees it when the process ends.</summary>
+    private FileStream? TryAnnounceFirst() => OpenLocked(FirstPath, FileMode.OpenOrCreate, LockExclusive);
+
+    /// <summary>Shared probes do not see each other, only the exclusive marker of a waiting first gate.</summary>
+    private bool FirstGateWaits()
+    {
+        if (OperatingSystem.IsWindows() || !File.Exists(FirstPath)) return false;
+        using var probe = OpenLocked(FirstPath, FileMode.Open, LockShared);
+        return probe is null;
+    }
+
+    private static FileStream? OpenLocked(string path, FileMode mode, int operation)
+    {
+        if (OperatingSystem.IsWindows()) return null;
+        FileStream stream;
+        // .NET takes a shared lock of its own while it opens a file, so an exclusive holder already shows here.
+        try { stream = new FileStream(path, mode, FileAccess.ReadWrite, FileShare.ReadWrite); }
+        catch (IOException) { return null; }
+        try
+        {
+            if (TryLock(stream, operation)) return stream;
+        }
+        catch { stream.Dispose(); throw; }
+        stream.Dispose();
+        return null;
+    }
+
+    private const int LockShared = 1;
     private const int LockExclusive = 2;
     private const int LockNonBlocking = 4;
     [DllImport("libc", EntryPoint = "flock", SetLastError = true)]
     private static extern int Flock(int fd, int operation);
 
-    private static bool TryLock(FileStream stream)
+    private static bool TryLock(FileStream stream, int operation = LockExclusive)
     {
-        if (Flock(stream.SafeFileHandle.DangerousGetHandle().ToInt32(), LockExclusive | LockNonBlocking) == 0)
+        if (Flock(stream.SafeFileHandle.DangerousGetHandle().ToInt32(), operation | LockNonBlocking) == 0)
             return true;
         var error = Marshal.GetLastPInvokeError();
         if (error is 4 or 11 or 35) return false;

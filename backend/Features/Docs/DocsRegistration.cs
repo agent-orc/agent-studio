@@ -36,6 +36,7 @@ internal static class DocsRegistration
         registrations.AddSingleton<WorkbenchChangeNotifier>();
         registrations.AddSingleton<IWorkbenchSpawnedCardCleanup, WorkbenchSpawnedCardCleanup>();
         registrations.AddSingleton<WorkbenchDecisionService>();
+        registrations.AddSingleton<DecisionCardStartService>();
         registrations.AddSingleton<WorkbenchRevisionRoundService>();
         registrations.AddSingleton<WorkbenchPromotionService>();
         registrations.AddSingleton<WorkbenchReviewService>();

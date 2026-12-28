@@ -45,6 +45,8 @@
   <app-older-brief-offer [task]="detail().info" (saved)="fileSaved.emit()" (failed)="showError($event)" />
   <!-- AGT-4727: the brief check verdict and its findings, with run anyway and skip. -->
   <app-brief-check-panel [task]="detail().info" (saved)="fileSaved.emit()" (failed)="showError($event)" />
+  <!-- AGT-5566: the quick change of the card and its short check. -->
+  <app-quick-change-panel [task]="detail().info" />
   <!-- AGT-2816: the park is the authoritative statement about why the card is
        not moving, so it renders ABOVE the derived escalation headline. -->
   <app-parked-blocker [detail]="detail()" />
