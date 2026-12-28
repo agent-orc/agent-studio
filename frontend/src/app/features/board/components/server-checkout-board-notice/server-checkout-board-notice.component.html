@@ -1,0 +1,43 @@
+@if (lines().length) {
+  <section class="board-checkout" data-testid="server-checkout-board-notice" [attr.data-tone]="tone()" aria-label="Server checkouts">
+    @if (lines().length > 1) {
+      <p class="board-checkout__headline" data-testid="server-checkout-board-headline">{{ headline() }}</p>
+    }
+    <ul class="board-checkout__lines">
+      @for (line of lines(); track line.id; let index = $index) {
+        @if (index === collapsedLines) {
+          <li class="board-checkout__more">
+            <button type="button" class="board-checkout__toggle" data-testid="server-checkout-board-more"
+                    [attr.aria-expanded]="expanded()" (click)="expanded.set(!expanded())">
+              <app-disclosure-marker [open]="expanded()" />
+              <span>{{ lines().length - collapsedLines }} more {{ lines().length - collapsedLines === 1 ? 'project' : 'projects' }}</span>
+            </button>
+          </li>
+        }
+        @if (index < collapsedLines || expanded()) {
+          <li class="board-checkout__line" data-testid="server-checkout-board-line"
+              [attr.data-state]="line.view.state" [attr.data-project-id]="line.id">
+            <div class="board-checkout__facts" role="status">
+              <strong class="board-checkout__project">{{ line.name }}</strong>
+              <app-status-indicator [tone]="line.view.tone" [label]="lines().length > 1 ? line.view.label : line.view.headline"
+                                    [compact]="true" testId="server-checkout-state" />
+              <span class="board-checkout__secondary" data-testid="server-checkout-detail">
+                @if (line.view.path) {
+                  <code data-testid="server-checkout-path">{{ line.view.path }}</code>
+                } @else {
+                  {{ line.secondary }}
+                }
+              </span>
+            </div>
+            @if (line.view.canStart || line.view.state === 'running') {
+              <button type="button" class="btn" data-testid="server-checkout-create"
+                      [attr.aria-label]="(line.view.state === 'failed' ? 'Try again' : 'Create server checkout') + ' for ' + line.name"
+                      [appPendingButton]="line.view.state === 'running'" pendingLabel="Creating checkout…"
+                      (click)="create(line.id)">{{ line.view.state === 'failed' ? 'Try again' : 'Create server checkout' }}</button>
+            }
+          </li>
+        }
+      }
+    </ul>
+  </section>
+}

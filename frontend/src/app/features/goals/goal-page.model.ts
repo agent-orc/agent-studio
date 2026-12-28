@@ -2,6 +2,7 @@ import type { StatusTone } from '@studio/ui/components/status-indicator/status-i
 import type {
   GoalComputedState, GoalCostAccount, GoalJournalEntry, GoalMilestone, GoalMilestoneDisplayState, GoalTeam, GoalView,
 } from '../../models/project-goals.model';
+import type { RegistryProjectSummary } from '../../models/task.model';
 import { goalStateLabel, teamMemberLabel } from '../../domain/goals/goal-labels';
 
 /** A state label and the tone of its indicator. */
@@ -22,6 +23,15 @@ const MILESTONE_STATES: Record<GoalMilestoneDisplayState, StatePresentation> = {
   reached: { label: 'Reached', tone: 'success' },
   missed: { label: 'Missed', tone: 'danger' },
 };
+
+/** The registry project a goal address names: by id, display name or short code. */
+export function resolveProject(projects: readonly RegistryProjectSummary[], address: string): RegistryProjectSummary | null {
+  const wanted = address.trim().toLowerCase();
+  return projects.find(project => project.id.toLowerCase() === wanted)
+    ?? projects.find(project => project.displayName.toLowerCase() === wanted)
+    ?? projects.find(project => project.shortCode?.toLowerCase() === wanted)
+    ?? null;
+}
 
 /** The stored lifecycle state; a proposed Outcome reads as Draft on the goal page. */
 export function lifecycleLabel(state: string): string {

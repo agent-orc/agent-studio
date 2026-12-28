@@ -911,7 +911,7 @@ public sealed partial class GoalService
         return (goals, invalid);
     }
 
-    private GoalView Project(LoadedGoal loaded, IReadOnlyDictionary<string, List<GoalDocumentLink>> documents,
+    private GoalView Project(LoadedGoal loaded, GoalDocuments documents,
         IReadOnlyList<TeamMemberActivationV1> teamMembers, ProjectRecord? project, StudioDataSnapshot snapshot)
     {
         var goal = loaded.Goal;
@@ -971,7 +971,9 @@ public sealed partial class GoalService
                 .ToArray(),
             History = history,
             LastStateChange = history.LastOrDefault(entry => entry.Field == null),
-            Documents = documents.TryGetValue(loaded.Key, out var links) ? [.. links] : [],
+            Documents = documents.Links.TryGetValue(loaded.Key, out var links) ? [.. links] : [],
+            Page = GoalDocumentPolicy.PageOf(loaded.Key, documents.Items) is { } page
+                ? new GoalPageLink(page.Id, page.Title, page.EntryPath) : null,
             Path = loaded.RelPath,
             Revision = loaded.Revision,
         };
@@ -996,11 +998,14 @@ public sealed partial class GoalService
         ? (0, goal.Rank ?? int.MaxValue, GoalContracts.KeyNumber(goal.Key))
         : (1, 0, GoalContracts.KeyNumber(goal.Key));
 
-    /// <summary>Dossiers by the goal keys their <c>goals</c> field names.</summary>
-    private IReadOnlyDictionary<string, List<GoalDocumentLink>> Documents(string projectName) =>
+    /// <summary>The project's Dossiers, and their links by the goal keys their <c>goals</c> field names.</summary>
+    private sealed record GoalDocuments(IReadOnlyList<WorkbenchListItem> Items,
+        IReadOnlyDictionary<string, List<GoalDocumentLink>> Links);
+
+    private GoalDocuments Documents(string projectName) =>
         Documents(_docs.GetWikiWorkbenchCatalogue(projectName, includeHistory: true)?.Items ?? []);
 
-    private static IReadOnlyDictionary<string, List<GoalDocumentLink>> Documents(IReadOnlyList<WorkbenchListItem> items)
+    private static GoalDocuments Documents(IReadOnlyList<WorkbenchListItem> items)
     {
         var result = new Dictionary<string, List<GoalDocumentLink>>(StringComparer.Ordinal);
         foreach (var item in items)
@@ -1012,7 +1017,7 @@ public sealed partial class GoalService
                 links.Add(new GoalDocumentLink(item.Id, item.Key, item.Title, item.Status, item.EntryPath));
             }
         }
-        return result;
+        return new(items, result);
     }
 
     private static string RelPath(string key) => $"{Folder}/{key}.json";

@@ -40,6 +40,7 @@ public class ReorderJobsPerfTests : IDisposable
     }
 
     [Fact]
+    [Trait("Measurement", "true")]
     public void ReorderJobs_50CardLane_On200JobBoard_FinishesUnderOneSecond()
     {
         // Arrange — 150 archived jobs (typical accumulated tail) plus a

@@ -970,6 +970,8 @@ export interface TaskInfo {
   pickupHold?: PickupHoldStatus | null;
   /** Short reason computed by the server from recorded claim facts. */
   waitingReason?: string | null;
+  /** AGT-5405: the reason line for a person who does not know the code; absent when the stored text is already plain. */
+  plainReason?: string | null;
   dispatchPlanPosition?: number | null;
   /** Active cards that reach this human-review card through dependsOn edges. */
   transitiveWaiters?: TransitiveWaitersStatus | null;

@@ -21,6 +21,16 @@ internal static class GoalOccurrence
     internal const string Event = "goal.event";
     internal static bool IsGoal(string? cause) => cause is Daily or Event;
 
+    /// <summary>The daily goal session is due at this hour of the workspace time zone.</summary>
+    internal const int DailyHour = 8;
+
+    /// <summary>The daily session of one local calendar day; null when the clock skips that hour.</summary>
+    internal static DateTime? DailyAt(DateTime localDay, TimeZoneInfo zone)
+    {
+        var due = localDay.Date.AddHours(DailyHour);
+        return zone.IsInvalidTime(due) ? null : TimeZoneInfo.ConvertTimeToUtc(due, zone);
+    }
+
     // AGT-5407: goal sessions run outside the member's weekly allowance, within these limits per goal
     // and calendar day of the workspace time zone. The workspace pool still bounds them.
     internal const int DailySessionsPerDay = 1;

@@ -15,6 +15,7 @@
     </div>
   } @else if (goal(); as goal) {
     <div class="goal-page__grid" [class.goal-page__grid--no-u2]="goal.type !== 'outcome'">
+      <div class="goal-page__top">
       <section class="goal-page__panel goal-page__header" aria-label="Goal header" data-testid="goal-page-header">
         <div class="goal-page__title">
           <h1 id="goal-page-title" data-testid="goal-page-title">{{ goal.title }}</h1>
@@ -61,6 +62,10 @@
           }
         </dl>
       </section>
+      @if (goal.page; as page) {
+        <app-goal-document [projectId]="projectId()" [documentId]="page.id" [documentTitle]="page.title" />
+      }
+      </div>
 
       @if (goal.type === 'outcome') {
         <app-goal-milestones class="goal-page__u2" [milestones]="goal.milestones ?? []" [forecast]="status()?.forecast ?? null" [goalKey]="goal.key" />

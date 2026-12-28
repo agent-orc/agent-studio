@@ -46,6 +46,9 @@ public class ImprovementEffectService(
     internal ImprovementTargetDecision Decide(string? projectId, SetImprovementRequest? request)
         => ImprovementTargetPolicy.Decide(request, projectId is null ? null : store.ReadNewest(projectId));
 
+    /// <summary>The newest list of the project, or null without one.</summary>
+    internal ImprovementLossList? NewestList(string projectId) => store.ReadNewest(projectId);
+
     internal ImprovementSaveOutcome Save(TaskInfo card, string? projectId, SetImprovementRequest? request)
     {
         if (IsFixed(card)) return new(ImprovementSaveStatus.Fixed);

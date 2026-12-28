@@ -6,8 +6,9 @@ import { DeployClassSettingsComponent } from './deploy-class-settings';
 
 describe('DeployClassSettingsComponent', () => {
   const url = '/api/projects/Website/deploy/settings';
+  const note = 'Quick changes are not available yet. Studio stores your choice.';
 
-  it('loads the effective class and saves the Owner selection and hold', async () => {
+  function render(settings: object) {
     TestBed.configureTestingModule({
       imports: [DeployClassSettingsComponent],
       providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting()],
@@ -16,22 +17,46 @@ describe('DeployClassSettingsComponent', () => {
     fixture.componentRef.setInput('projectName', 'Website');
     fixture.detectChanges();
     const http = TestBed.inject(HttpTestingController);
-    http.expectOne(url).flush({ deployClass: 'K2', holdAutomatic: false, canEdit: true });
+    http.expectOne(url).flush(settings);
     fixture.detectChanges();
     const host: HTMLElement = fixture.nativeElement;
-    const select = host.querySelector('select')!;
+    return { fixture, http, host, quick: host.querySelector<HTMLSelectElement>('#quick-changes-select')! };
+  }
+
+  it('loads the effective settings and saves the Owner selection, hold and quick changes', () => {
+    const { fixture, http, host, quick } = render({
+      deployClass: 'K2', holdAutomatic: false, quickChanges: 'off', quickChangesNote: null, canEdit: true,
+    });
+    const select = host.querySelector<HTMLSelectElement>('#deploy-class-select')!;
     const hold = host.querySelector('input')!;
-    const save = host.querySelector('button')!;
     expect(select.value).toBe('K2');
+    expect(quick.value).toBe('off');
+    expect([...quick.options].map(option => option.text)).toEqual(['Off', 'Beta only', 'Beta and Master']);
+    expect(host.textContent).toContain('Small changes go live after a short check. All tests run afterwards.');
+    expect(host.textContent).not.toContain(note);
     select.value = 'K1';
     hold.checked = true;
-    save.click();
+    quick.value = 'beta-and-master';
+    host.querySelector('button')!.click();
     const request = http.expectOne(url);
     expect(request.request.method).toBe('PUT');
-    expect(request.request.body).toEqual({ deployClass: 'K1', holdAutomatic: true });
-    request.flush({ deployClass: 'K1', holdAutomatic: true });
+    expect(request.request.body).toEqual({ deployClass: 'K1', holdAutomatic: true, quickChanges: 'beta-and-master' });
+    request.flush({ deployClass: 'K1', holdAutomatic: true, quickChanges: 'beta-and-master', quickChangesNote: note });
     fixture.detectChanges();
+    expect(quick.value).toBe('beta-and-master');
+    expect(host.textContent).toContain(note);
     expect(host.textContent).toContain('Deploy settings saved.');
+    http.verify();
+  });
+
+  it('shows the quick changes value read-only to a person who is not the Owner', () => {
+    const { http, host, quick } = render({
+      deployClass: 'K2', holdAutomatic: false, quickChanges: 'beta', quickChangesNote: note, canEdit: false,
+    });
+    expect(quick.value).toBe('beta');
+    expect(quick.disabled).toBe(true);
+    expect(host.textContent).toContain(note);
+    expect(host.querySelector('button')).toBeNull();
     http.verify();
   });
 });

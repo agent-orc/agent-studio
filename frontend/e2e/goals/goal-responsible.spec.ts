@@ -48,6 +48,7 @@ async function mockStudio(page: Page, role: 'owner' | 'operator' = 'owner'): Pro
       if (typeof message === 'string' && message.includes('"protocol":"json"')) socket.send('{}\u001e');
     });
   });
+  await page.route('**/healthz', route => route.fulfill({ status: 200, body: 'Healthy' }));
   await page.route('**/api/**', route => {
     const url = new URL(route.request().url());
     const path = decodeURIComponent(url.pathname);

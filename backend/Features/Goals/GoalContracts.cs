@@ -362,6 +362,9 @@ public sealed record GoalHistoryEntry(string At, string Actor, string Reason, st
 /// <summary>A Dossier that names the goal in its <c>goals</c> field.</summary>
 public sealed record GoalDocumentLink(string Id, string? Key, string Title, string Status, string EntryPath);
 
+/// <summary>The document of the kind <c>goal</c> the goal page shows (AGT-5554).</summary>
+public sealed record GoalPageLink(string Id, string Title, string EntryPath);
+
 public sealed record GoalReportView(DateTime AtUtc, string State, string Trend);
 
 public sealed record GoalDecisionResponse(string Id, string Question, string Status, string? Choice,
@@ -426,6 +429,8 @@ public sealed record GoalView
     public GoalReportView? LastReport { get; init; }
     public bool Stale { get; init; }
     public GoalDocumentLink[] Documents { get; init; } = [];
+    /// <summary>The goal's own document of the kind <c>goal</c>; null without one.</summary>
+    public GoalPageLink? Page { get; init; }
     public string Path { get; init; } = "";
     public string Revision { get; init; } = "";
 }

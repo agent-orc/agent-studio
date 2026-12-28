@@ -60,6 +60,7 @@ public static class DocumentLifecycleMap
         ("research", "Research", [(Draft, "draft"), (InDelivery, "in-progress"), (Current, "published"), (Archived, "outdated")]),
         ("guide", "Guide", [(Draft, "draft"), (Current, "current"), (Archived, "archived")]),
         ("story", "Story", [(Draft, "draft"), (Proposed, "proposed"), (InDelivery, "in-delivery"), (Archived, "done")]),
+        ("goal", "Goal", [(Draft, "draft"), (Proposed, "proposed"), (InDelivery, "active"), (Archived, "done")]),
     ];
 
     /// <summary>
@@ -67,6 +68,7 @@ public static class DocumentLifecycleMap
     /// story with all cards done is done, research waiting on decisions is a
     /// draft, a decision document with open cards stays decided, a guide
     /// waiting on decisions is a draft and a guide with open cards stays current.
+    /// The page of a goal stays active until the goal is reached (AGT-5554).
     /// </summary>
     private static readonly Dictionary<(string Kind, string Column), string> MissingColumnStates = new()
     {
@@ -75,6 +77,7 @@ public static class DocumentLifecycleMap
         [("research", Proposed)] = "draft",
         [("guide", Proposed)] = "draft",
         [("guide", InDelivery)] = "current",
+        [("goal", Current)] = "active",
     };
 
     /// <summary>The system status each column is stored with.</summary>

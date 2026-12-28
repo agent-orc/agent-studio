@@ -343,6 +343,7 @@ public sealed partial class RemoteTaskRunner
             || (response.RunAttemptId is not null
                 && !string.Equals(response.RunAttemptId, request.AttemptId, StringComparison.Ordinal)))
             throw new TaskServerException(502, "Task Server returned no matching completion acknowledgement.");
+        LogRecordedCompletion(request, response);
         return _state.Save(slot with { CompletionAcknowledged = true });
     }
 
@@ -2303,6 +2304,9 @@ public sealed partial class RemoteTaskRunner
             while (true)
             {
                 daemonShutdown.ThrowIfCancellationRequested();
+                // Observe first: the worker writes its result after its last output
+                // line, so the read below is complete once a result is present.
+                var observation = DurableAgentProcess.InspectForReattach(slot);
                 var lines = process.ReadAfter(sequence);
                 foreach (var line in lines)
                 {
@@ -2316,7 +2320,6 @@ public sealed partial class RemoteTaskRunner
                         slot = _state.Save(slot with { LastOutputSequence = sequence });
                 }
 
-                var observation = DurableAgentProcess.InspectForReattach(slot);
                 if (observation.Result is { RunnerFailureReason: RunCapacityWaitReasons.Expired } expired)
                 {
                     stopRun.ThrowIfCancellationRequested();
@@ -3287,9 +3290,11 @@ public sealed partial class RemoteTaskRunner
             _options, taskKey, lease, outcome, outcomeDecision, teardown, repository, baseSha,
             integrationBranch, artifactManifestDigest, outputLines, gateItems,
             sessionContinuation);
-        var resp = await _client.CompleteRunAsync(request, ct);
-        _log($"remote-runner-completion recorded: outcome {resp?.Outcome}, state {resp?.TargetState}, result-envelope {(request.ImmutableResultRef is null ? "absent" : "attached")}");
+        LogRecordedCompletion(request, await _client.CompleteRunAsync(request, ct));
     }
+
+    private void LogRecordedCompletion(RemoteRunCompletionRequest request, RemoteRunCompletionResponse? response)
+        => _log($"remote-runner-completion recorded: outcome {response?.Outcome}, state {response?.TargetState}, result-envelope {(request.ImmutableResultRef is null ? "absent" : "attached")}");
 
     /// <summary>
     /// The fenced completion exactly as the runner sends it. Shared with the

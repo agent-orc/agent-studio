@@ -220,7 +220,8 @@ public sealed class DeployStore
         }
     }
 
-    private sealed record StoredDeploySettings(string DeployClass, bool HoldAutomatic, IReadOnlyList<DeployAuditEntry> Changes);
+    private sealed record StoredDeploySettings(string DeployClass, bool HoldAutomatic, IReadOnlyList<DeployAuditEntry> Changes,
+        string? QuickChanges = null);
 
     private StoredDeploySettings LoadSettings(string project)
     {
@@ -234,30 +235,54 @@ public sealed class DeployStore
     internal DeploySettingsResponse ReadSettings(string project)
     {
         var settings = LoadSettings(project);
-        return new(DeployClasses.Effective(settings.DeployClass), settings.HoldAutomatic);
+        return new(DeployClasses.Effective(settings.DeployClass), settings.HoldAutomatic,
+            QuickChangeModes.Effective(settings.QuickChanges));
+    }
+
+    /// <summary>
+    /// Sets the quick changes value while Studio creates a project, without an
+    /// audit entry because nobody changed a setting. Returns the value before,
+    /// so a failed creation can put it back.
+    /// </summary>
+    internal string InitializeQuickChanges(string project, string quickChanges)
+    {
+        lock (_auditGate)
+        {
+            var old = LoadSettings(project);
+            WriteSettings(project, old with { QuickChanges = quickChanges });
+            return QuickChangeModes.Effective(old.QuickChanges);
+        }
     }
 
     internal DeploySettingsResponse SaveSettings(string project, string deployClass, bool? hold,
-        string actor, DateTime now)
+        string? quickChanges, string actor, DateTime now)
     {
         lock (_auditGate)
         {
             var old = LoadSettings(project);
             var held = hold ?? old.HoldAutomatic;
             var oldClass = DeployClasses.Effective(old.DeployClass);
-            if (oldClass == deployClass && old.HoldAutomatic == held) return new(deployClass, held);
+            var oldQuick = QuickChangeModes.Effective(old.QuickChanges);
+            var quick = quickChanges ?? oldQuick;
+            var saved = new DeploySettingsResponse(deployClass, held, quick);
+            if (oldClass == deployClass && old.HoldAutomatic == held && oldQuick == quick) return saved;
 
             var entry = new DeployAuditEntry(now, actor, "deploy-settings-changed", null, null, null,
-                $"Deploy class {oldClass} to {deployClass}. Automatic hold {old.HoldAutomatic} to {held}.");
-            var stored = new StoredDeploySettings(deployClass, held, [.. old.Changes, entry]);
-            var root = ProjectRoot(project);
-            Directory.CreateDirectory(root);
-            var path = Path.Combine(root, "deploy-settings.json");
-            var temporary = WriteFlushed(path, stored);
-            try { File.Move(temporary, path, overwrite: true); }
-            finally { File.Delete(temporary); }
-            return new(deployClass, held);
+                $"Deploy class {oldClass} to {deployClass}. Automatic hold {old.HoldAutomatic} to {held}. "
+                + $"Quick changes {oldQuick} to {quick}.");
+            WriteSettings(project, new(deployClass, held, [.. old.Changes, entry], quick));
+            return saved;
         }
+    }
+
+    private void WriteSettings(string project, StoredDeploySettings settings)
+    {
+        var root = ProjectRoot(project);
+        Directory.CreateDirectory(root);
+        var path = Path.Combine(root, "deploy-settings.json");
+        var temporary = WriteFlushed(path, settings);
+        try { File.Move(temporary, path, overwrite: true); }
+        finally { File.Delete(temporary); }
     }
 
     /// <summary>Newest first, including settings changes committed with the settings.</summary>

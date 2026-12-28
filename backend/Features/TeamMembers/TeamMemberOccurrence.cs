@@ -14,6 +14,7 @@ using AgentStudio.Tasks;
 using AgentStudio.Watcher;
 using AgentStudio.Magazine;
 using AgentStudio.Quota;
+using AgentStudio.Improvements;
 using AgentStudio.Runner;
 using AgentStudio.TaskServer.Contracts;
 
@@ -241,6 +242,8 @@ public static class TeamMemberOutputValidator
                 return "dossier-reference-unresolvable";
             if (item.DraftCard && item.Kind != TeamMemberItemKinds.Proposal)
                 return "draft-card-kind-invalid";
+            if (item.Improvement is not null && (!item.DraftCard || ImprovementTargetPolicy.Decide(item.Improvement, null).Refusal is not null))
+                return "proposal-improvement-invalid";
             var operation = item.Kind switch
             {
                 TeamMemberItemKinds.Finding => "team-member.item.publish",
@@ -343,6 +346,7 @@ public sealed partial class TeamMemberOccurrenceService
     private readonly TeamMemberCardPlanning? _planning;
     private readonly QuotaStewardRounds? _steward;
     private readonly WorkspaceSkillStore? _workspaceSkills;
+    private readonly ImprovementEffectService? _improvements;
     private readonly HashSet<string> _wardenDays = new(StringComparer.Ordinal);
     private readonly string? _root;
 
@@ -360,8 +364,10 @@ public sealed partial class TeamMemberOccurrenceService
         FleetDiagnosisGrounds? fleetGrounds = null, CardWritingGuide? cardGuide = null, TeamMemberNotesService? notes = null,
         TeamMemberGoals? goals = null, TeamMemberHistory? history = null, StudioDecisionStore? versions = null,
         WorkspaceSettingsService? workspaceSettings = null, TeamMemberCardPlanning? planning = null,
-        QuotaStewardRounds? steward = null, WorkspaceSkillStore? workspaceSkills = null)
+        QuotaStewardRounds? steward = null, WorkspaceSkillStore? workspaceSkills = null,
+        ImprovementEffectService? improvements = null)
     {
+        _improvements = improvements;
         _workspaceSkills = workspaceSkills;
         _versions = versions;
         _managers = managers;
@@ -855,6 +861,7 @@ public sealed partial class TeamMemberOccurrenceService
             (grounds.ReportTemplate == DepartmentReport.Template ? DepartmentReport.Prompt + "\n" : "") +
             (grounds.HistoryFrom is not null ? HistoryPrompt + "\n" : "") +
             (PlatformRole.Is(activation) ? PlatformRole.Prompt + "\n" : "") +
+            (ImprovementScoutRole.Is(activation) ? ImprovementScoutRole.Prompt : "") +
             DecisionGroundsPrompt + goalPrompt + (grounds.CardPlanning is null ? "" : TeamMemberCardPlanning.Prompt) +
             (grounds.DistributionRound is null ? "" : QuotaStewardRounds.Prompt) + (grounds.NoteProject is null || hiringShadow ? "" : NoteChangesPrompt) +
             shadowPrompt +
@@ -1112,6 +1119,11 @@ public sealed partial class TeamMemberOccurrenceService
         }
         else if (response.GoalReports is not null || response.GuardrailBreaches is not null)
             return Fail("fleet-diagnosis-only");
+        IReadOnlyList<ImprovementRefusedDraft> refusedDrafts = [];
+        if (ImprovementScoutRole.Is(activation))
+            (response, refusedDrafts) = ImprovementScoutRole.ReviewDrafts(response, grounds, existing,
+                name => _improvements is not null && _projects.FindByIdOrDisplayName(name) is { } owner ? _improvements.List(owner).Cards : [],
+                (name, improvement) => _improvements?.Decide(_projects.FindByIdOrDisplayName(name)?.Id, improvement).Refusal?.Error);
         var error = TeamMemberOutputValidator.Validate(response, grounds, activation, existing, watcherProposals, cards, now);
         if (error is not null) return Fail(error);
         if (PlatformRole.Is(activation))
@@ -1137,7 +1149,10 @@ public sealed partial class TeamMemberOccurrenceService
             return (true, null);
         }
         var project = grounds.CardPlanning?.Project ?? response.Items.FirstOrDefault(i => i.Project is not null)?.Project;
-        var publication = new TeamMemberReportPublication(activation, response);
+        var publication = new TeamMemberReportPublication(activation, response)
+        {
+            RefusedDrafts = refusedDrafts.Count == 0 ? null : refusedDrafts,
+        };
         var finished = _scheduling.FinishWithPublication(completion, project, publication, now);
         if (finished is null) return (false, "stale-team-member-lease");
         await PublishCompletedAsync(finished, publication, ct);
@@ -1292,11 +1307,28 @@ public sealed partial class TeamMemberOccurrenceService
             breached = _goals.ApplyBreaches(publication.Response, grounds, activation, receipt.Key);
         }
 
+        // The platform writes this line, so no signal threshold applies to it.
+        var lead = ImprovementScoutRole.Is(activation) ? ImprovementScoutRole.ReportLine(grounds,
+            ReportedSources(receipt.WorkspaceId, activation, receipt.Key), publication.RefusedDrafts ?? []) : null;
+        var leadItemId = lead is null ? null : (await StoreAsync(lead, 0)).Id;
         foreach (var output in publication.Response.Items)
         {
             var draft = TeamMemberGoals.DescribeDecision(output, grounds);
             var floor = draft.HardLimitConflict ? 100 : EvidenceFloor(draft, grounds);
-            if (!MeetsSignalThreshold(draft, floor, activation.Attributes.SignalThreshold)) continue;
+            if (MeetsSignalThreshold(draft, floor, activation.Attributes.SignalThreshold)) await StoreAsync(draft, floor);
+        }
+        var goalReports = TeamMemberGoals.ReportsForPublication(publication.Response, grounds, breached);
+        var report = _reports.SaveCompleted(receipt.WorkspaceId, receipt, activation, grounds,
+            _items.List(receipt.WorkspaceId).Where(i => activation.OwnsRecord(i.TeamMemberId, i.InstanceId)).ToArray(),
+            completionItems, now, goalReports, publication.Response, leadItemId);
+        // A resumed publication repeats this with the same time; the journal keeps one entry per report.
+        _goals?.JournalTeamLeadReports(activation, goalReports, now);
+        await PublishReportAsync(report, ct, receipt.SessionId);
+        await PublishLifecycleAsync(receipt.TeamMemberId, receipt.Key, "completed", null, ct, replayable: true);
+        _scheduling.MarkReportPublished(receipt, [report.Id, .. completionItems.Select(item => item.ItemId)], memoryWrites, planResult);
+
+        async Task<TeamMemberItemV1> StoreAsync(TeamMemberItemDraftV1 draft, int floor)
+        {
             var item = _items.Upsert(receipt.WorkspaceId, activation.TeamMemberId,
                 receipt.RoleId, receipt.Key, draft, floor, now, grounds, replaySafe: true,
                 shadow: receipt.WindowEndUtc <= activation.ShadowUntil,
@@ -1305,16 +1337,29 @@ public sealed partial class TeamMemberOccurrenceService
             completionItems.Add(new TeamMemberReportItemV1(item.Id, draft.Title, change.Importance) { Body = draft.Body });
             if (TeamMemberDecisionV1.Includes(item)) memoryWrites.Add(item.Id);
             await PublishAsync(item, receipt.Key, ct, receipt.SessionId, replayable: true);
+            return item;
         }
-        var goalReports = TeamMemberGoals.ReportsForPublication(publication.Response, grounds, breached);
-        var report = _reports.SaveCompleted(receipt.WorkspaceId, receipt, activation, grounds,
-            _items.List(receipt.WorkspaceId).Where(i => activation.OwnsRecord(i.TeamMemberId, i.InstanceId)).ToArray(),
-            completionItems, now, goalReports, publication.Response);
-        // A resumed publication repeats this with the same time; the journal keeps one entry per report.
-        _goals?.JournalTeamLeadReports(activation, goalReports, now);
-        await PublishReportAsync(report, ct, receipt.SessionId);
-        await PublishLifecycleAsync(receipt.TeamMemberId, receipt.Key, "completed", null, ct, replayable: true);
-        _scheduling.MarkReportPublished(receipt, [report.Id, .. completionItems.Select(item => item.ItemId)], memoryWrites, planResult);
+    }
+
+    /// <summary>The source references of the member's completed reports, without the report of <paramref name="exceptKey"/>.</summary>
+    private IReadOnlySet<string> ReportedSources(string workspaceId, TeamMemberActivationV1 activation, string? exceptKey = null)
+        => _reports.List(workspaceId).Where(report => report.IsCompleted && report.OccurrenceKey != exceptKey
+                && activation.OwnsRecord(report.TeamMemberId, report.InstanceId))
+            .SelectMany(report => report.SourcesRead).ToHashSet(StringComparer.Ordinal);
+
+    /// <summary>The stored lists and improvement cards of the scout's projects. A project that cannot be read counts as one without a list.</summary>
+    private IReadOnlyList<ImprovementScoutProject> ImprovementProjects(IReadOnlyList<ProjectRecord> projects)
+    {
+        var rows = new List<ImprovementScoutProject>();
+        foreach (var project in _improvements is null ? [] : projects)
+        {
+            try { rows.Add(new(project.Id, project.DisplayName, _improvements.NewestList(project.Id), _improvements.List(project).Cards)); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                SilentCatch.Warn(ex, "Improvement scout grounds could not read the losses of " + project.Id);
+            }
+        }
+        return rows;
     }
 
     public async Task PublishRefusalsAsync(IReadOnlyList<TeamMemberOccurrenceReceipt> receipts,
@@ -1766,12 +1811,17 @@ public sealed partial class TeamMemberOccurrenceService
                 false, ObservedAtUtc: prior.UpdatedAtUtc));
         var sourceByteLimit = SourceByteLimit(activation);
         var omissions = new List<string>();
+        var omittedImprovements = new List<string>();
+        if (ImprovementScoutRole.Is(activation))
+            sources.InsertRange(0, ImprovementScoutRole.Sources(activation, ImprovementProjects(allowed),
+                ReportedSources(receipt.WorkspaceId, activation), DateOnly.FromDateTime(now), StrictJson, omittedImprovements));
         var (decisionHistory, decisionBytes) = TeamMemberGroundsPolicy.DecisionGrounds(decisions, sourceByteLimit, StrictJson, omissions);
         var (pickedNotes, noteBytes) = TeamMemberGroundsPolicy.NoteGrounds(availableNotes, activation.Scope.Areas,
             DateOnly.FromDateTime(now), sourceByteLimit, StrictJson, omissions, noteProject);
         var goalGrounds = _goals?.Grounds(allowed, activation, receipt.RoleId, sourceByteLimit / 3, StrictJson, omissions);
         var goalBytes = goalGrounds is null ? 0 : JsonSerializer.SerializeToUtf8Bytes(goalGrounds, StrictJson).Length;
         var selected = SelectSources(activation, sources, decisionBytes + noteBytes + goalBytes, omissions);
+        omissions.AddRange(omittedImprovements);
         return new(1, receipt.Key, receipt.TeamMemberId, receipt.RoleId, receipt.WorkspaceId,
             receipt.DescriptorRevision, activation.DescriptorDigest, selected,
             receipt.TriggerRefs.Take(50).ToArray())

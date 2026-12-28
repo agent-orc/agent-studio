@@ -120,7 +120,7 @@ public sealed class AutoTagClassifier(CliOneShotRegistry oneShots, RuntimePrompt
     public const string StepId = PipelineCatalogue.AutoTagStepId;
     public const int MaxPromptCharacters = 16000;
     public const int MaxResponseCharacters = 2048;
-    public const int MaxOutputTokens = 512;
+    public const int MaxOutputTokens = 4096;
     public static AutoTagRoute ResolveRoute(ProjectSettings? settings)
     {
         var cli = PipelineStepConfigResolver.ResolveCliType(settings, StepId) ?? CliTypes.Claude;

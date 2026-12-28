@@ -77,6 +77,7 @@ export default defineConfig({
       '**/mobile/mobile-read.spec.ts',
       '**/mobile/mobile-offline.spec.ts',
       '**/mobile/mobile-team.spec.ts',
+      '**/mobile/mobile-messages.spec.ts',
       '**/sub-apps/sub-apps.spec.ts',
     ],
     use: { ...devices['Desktop Chrome'], channel: undefined, serviceWorkers: 'block' },

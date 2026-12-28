@@ -52,9 +52,10 @@ Keep the stable attempt ID and the saved record for replay if reporting fails.
 
 Follow [Recover an interrupted attempt](../../docs/operations/setup/studio-deploy.md#recover-an-interrupted-attempt).
 The chain restores the previous server configuration and services on switch
-failure and verifies their health. For partial deployments or an interrupted
-switch, reconcile the observed installed releases, recovery marker and drained
-services before repair or retry. Keep the actual rollback outcome and restored
+failure and verifies their health. After a restart of the server the resume
+unit does the same. For a partial deployment or the phase `needs-operator`,
+reconcile the observed installed releases, recovery marker and drained services
+before repair or retry. Keep the actual rollback outcome and restored
 release in the deploy record. A separately requested deployment or rollback
 requires the Owner's approval under K3. The chain's existing automatic recovery
 remains part of the approved attempt.

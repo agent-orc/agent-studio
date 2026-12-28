@@ -89,7 +89,8 @@ The registration ends with its session: sign-out, expiry, revocation, a
 disabled person or a lost permission delete it with the next comparison, and
 nothing is sent to it before that. A session also expires after
 `Security:Session:IdleMinutes` (480 by default) without use of the app, so a
-phone that is not opened for that long has to register again. An answer 404 or
+phone that is not opened for that long has to register again. The phone view
+does that by itself at its next start. An answer 404 or
 410 of the push service deletes the registration too.
 
 Set `Push:Enabled` to `false` to switch the messages off for the installation.

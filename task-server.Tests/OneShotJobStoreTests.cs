@@ -247,14 +247,35 @@ public sealed class OneShotJobStoreTests
         var failed = await store.GetOneShotJobAsync(queued.JobId, default);
         Assert.Equal("failed", failed?.Status);
         Assert.Contains("byte cap", failed?.Error);
+        Assert.Equal(ProviderCallCauses.OutputLimitReached, failed?.Cause);
         Assert.Null(failed?.Text);
 
         var second = await store.CreateOneShotJobAsync(Request(), default);
         clock.Advance(TimeSpan.FromSeconds(61));
-        Assert.Equal("failed", (await store.GetOneShotJobAsync(second.JobId, default))?.Status);
+        var expired = await store.GetOneShotJobAsync(second.JobId, default);
+        Assert.Equal(("failed", ProviderCallCauses.Unknown), (expired?.Status, expired?.Cause));
         Assert.Null(await store.ClaimOneShotJobAsync(new("runner-a", "instance-a"), default));
         clock.Advance(TimeSpan.FromSeconds(241));
         Assert.Equal("waiting", (await store.CreateOneShotJobAsync(Request(), default)).Status);
+    }
+
+    [Theory]
+    [InlineData(ProviderCallCauses.SignInRejected, ProviderCallCauses.SignInRejected)]
+    [InlineData("added-later", ProviderCallCauses.Unknown)]
+    [InlineData(null, null)]
+    public async Task A_failed_job_returns_the_cause_its_runner_reported(string? reported, string? expected)
+    {
+        using var temp = new TempDirectory();
+        var clock = new ManualTimeProvider(Start);
+        var store = await StoreAsync(temp.Path, clock);
+        await RegisterAsync(store, clock);
+        var queued = await store.CreateOneShotJobAsync(Request(), default);
+        var claim = (await store.ClaimOneShotJobAsync(new("runner-a", "instance-a"), default))!;
+
+        Assert.True(await store.CompleteOneShotJobAsync(new("runner-a", "instance-a", claim.JobId,
+            claim.ClaimToken, false, null, "failed", null, reported), default));
+
+        Assert.Equal(expected, (await store.GetOneShotJobAsync(queued.JobId, default))?.Cause);
     }
 
     [Fact]

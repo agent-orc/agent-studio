@@ -11,7 +11,8 @@ public sealed record OneShotJobRequest(string Cli, string Model, string Prompt,
 public sealed record OneShotJobImage(string Base64, string MediaType);
 
 public sealed record OneShotJobDto(string JobId, string Status, string Capability,
-    string? Text = null, string? Error = null, OneShotJobUsage? Usage = null);
+    string? Text = null, string? Error = null, OneShotJobUsage? Usage = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Cause = null);
 
 public sealed record OneShotJobUsage(long InputTokens, long OutputTokens,
     long CacheReadTokens, long CacheCreationTokens, string? Model, int? ReasoningTokens = null);
@@ -22,7 +23,8 @@ public sealed record OneShotJobWork(string JobId, string ClaimToken, OneShotJobR
 public sealed record OneShotJobCapacityUpdate(string RunnerId, string InstanceId, string JobId, string ClaimToken,
     string? Reason);
 public sealed record OneShotJobCompletion(string RunnerId, string InstanceId, string JobId, string ClaimToken,
-    bool Success, string? Text, string? Error, OneShotJobUsage? Usage);
+    bool Success, string? Text, string? Error, OneShotJobUsage? Usage,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Cause = null);
 
 public static class OneShotJobErrors
 {

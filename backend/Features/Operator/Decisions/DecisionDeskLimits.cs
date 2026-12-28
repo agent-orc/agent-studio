@@ -41,7 +41,7 @@ internal static class DecisionDeskLimits
         Delivery = detail.Delivery is { } delivery
             ? delivery with { Brief = delivery.Brief with { Original = Plain(delivery.Brief.Original),
                 Current = delivery.Brief.Current is { } current ? Plain(current) : null } } : null,
-        ShortText = card is null ? DecisionShortText.Of(detail.WhyNow, detail.Title) : DecisionShortText.Of(card),
+        ShortText = card?.Decision is not null && detail.Delivery is null ? PlainReason.OfCard(card) : detail.PlainReason,
         Totals = new(detail.WhatWaits.Value?.Count ?? 0, detail.Delivery?.Totals.Evidence ?? detail.Evidence.Count,
             detail.DecisionPoints?.Count ?? 0),
         WhatWaits = detail.WhatWaits.Value is { } waits

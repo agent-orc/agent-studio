@@ -6,7 +6,8 @@ namespace AgentStudio.Operator;
 public sealed record DeployPlanRequest(string TargetVersion, int WindowMinutes = 30,
     bool OverrideBlocker = false, DeployOperatorRequest? OperatorRequest = null);
 
-public sealed record DeployIntegrationSwitchRequest(DateTimeOffset UntilUtc);
+/// <summary>Closes admission until <c>UntilUtc</c>, or opens it again before that time.</summary>
+public sealed record DeployIntegrationSwitchRequest(DateTimeOffset? UntilUtc = null, bool Open = false);
 
 /// <summary>Preflight and switch admission for server-first updates.</summary>
 public static class DeployPreflightEndpoints
@@ -53,10 +54,17 @@ public static class DeployPreflightEndpoints
             MergeIntoDevelopRunner integration, TimeProvider time, DeployIntegrationSwitchRequest request) =>
         {
             if (ScopeRefusal(context) is { } scope) return scope;
-            var now = time.GetUtcNow();
-            if (request.UntilUtc <= now || request.UntilUtc > now.AddHours(2))
-                return Results.BadRequest(new { error = "invalid-integration-switch-window" });
-            integration.HoldSpeculativeAdmissionUntil(request.UntilUtc);
+            switch (DeploySwitchWindowPolicy.Decide(request.UntilUtc, request.Open, time.GetUtcNow()))
+            {
+                case DeploySwitchWindowAction.Open:
+                    integration.OpenSpeculativeAdmission();
+                    break;
+                case DeploySwitchWindowAction.Hold:
+                    integration.HoldSpeculativeAdmissionUntil(request.UntilUtc!.Value);
+                    break;
+                default:
+                    return Results.BadRequest(new { error = "invalid-integration-switch-window" });
+            }
             return Results.Ok(new { gateBusy = integration.IsMergeGateBusy });
         }).RequirePermission(IamPermissions.WorkspaceOperate);
 

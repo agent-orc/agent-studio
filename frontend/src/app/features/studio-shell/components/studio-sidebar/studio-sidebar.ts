@@ -24,7 +24,9 @@ export interface StudioNavCount { value: number; acute: boolean; }
 export class StudioSidebarComponent {
   /** Owner and operator sessions see every item; product and approver sessions see Work and Context only. */
   readonly operator = input(true);
-  readonly groups = computed(() => visibleNavGroups(this.operator()));
+  /** Lists the Workspaces page, for a header too narrow to show the workspace name (AGT-5561). */
+  readonly workspaces = input(false);
+  readonly groups = computed(() => visibleNavGroups(this.operator(), this.workspaces()));
   readonly activeItem = input<StudioNavItemId | null>(null);
   readonly collapsed = input(false);
   readonly counts = input<Partial<Record<StudioNavItemId, StudioNavCount>>>({});

@@ -109,7 +109,11 @@ internal sealed class OrchestratorDecisionJobRunner(RunnerOptions options, TaskS
             var parsed = cli == "claude"
                 ? RemoteProjectChatRunner.ParseClaude(process, work.Model)
                 : RemoteProjectChatRunner.ParseCodex(process, work.Model, lastMessageOnly: true);
-            completion = Completion(work, options.RunnerId, cli, parsed, startedAt, DateTime.UtcNow);
+            completion = Completion(work, options.RunnerId, cli, parsed, startedAt, DateTime.UtcNow) with
+            {
+                Cause = ProviderOutagePolicy.ForCall(parsed.Success, parsed.ReplyText, cli, process.ExitCode,
+                    process.StdOut, process.StdErr),
+            };
         }
         catch (OperationCanceledException) when (shutdown.IsCancellationRequested)
         {
@@ -119,12 +123,15 @@ internal sealed class OrchestratorDecisionJobRunner(RunnerOptions options, TaskS
         catch (OperationCanceledException)
         {
             completion = Failure(work, options.RunnerId, startedAt,
-                $"decision call exceeded {work.TimeoutSeconds} s", transport: false);
+                $"decision call exceeded {work.TimeoutSeconds} s", transport: false) with
+                { Cause = ProviderCallCauses.TimedOut };
         }
         catch (Exception ex)
         {
             log($"orchestrator-decision-failed job={work.JobId} error={ex.GetType().Name}: {ex.Message}");
-            completion = Failure(work, options.RunnerId, startedAt, ex.Message, transport: true);
+            completion = Failure(work, options.RunnerId, startedAt, ex.Message, transport: true) with
+                // Thrown by this host. The provider's own errors are in the process output.
+                { Cause = ProviderCallCauses.Unknown };
         }
         finally
         {

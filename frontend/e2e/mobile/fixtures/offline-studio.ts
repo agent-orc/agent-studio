@@ -42,6 +42,18 @@ const NOW = {
   version: { name: 'Version 2.4', switchedAt: ago(5), healthy: true }, subscriptions: [], unavailable: [],
 };
 
+const GOAL = { project: PROJECT.id, projectName: PROJECT.name, kind: 'goal', state: 'running', steps: 4, stepsDone: 2, next: 'The next test' };
+const TEAM_WORKSPACES = [{ id: 'ws-main', isDefault: true, projects: [] }, { id: 'ws-other', isDefault: false, projects: [] }];
+const TEAM = {
+  team: { state: 'working', since: ago(90), permission: 'ending', permissionEndsAt: ago(-8), canRenew: true, members: 4, workingMembers: 4 },
+  goals: [{ ...GOAL, key: 'G1', title: 'The websites run on the new server' }, { ...GOAL, key: 'G2', title: 'A new version every day' }],
+  members: ['Iris', 'Noah', 'Otto', 'Quinn'].map((name, index) => ({
+    id: `prs_${name.toLowerCase()}`, name, role: 'Engineer', department: 'reliability', state: 'working',
+    lastRun: { at: ago(index + 2), text: 'All servers answer.' },
+  })),
+  activity: [{ at: ago(2), member: 'prs_iris', text: 'All servers answer.' }, { at: ago(3), member: 'prs_noah', text: 'The restore test took 48 minutes.' }],
+};
+
 function replaced(text: string, part: string, by: string): string {
   if (!text.includes(part)) throw new Error(`The service worker of Angular no longer contains "${part}".`);
   return text.replace(part, by);
@@ -55,6 +67,7 @@ export class OfflineStudio {
   hold: RegExp | null = null;
   questions = [...QUESTIONS];
   now = NOW;
+  team = TEAM;
   documents = BRIEF;
   /** Answers that reached the server. */
   readonly sent: { path: string; body: unknown; csrf: string | undefined }[] = [];
@@ -186,6 +199,9 @@ export class OfflineStudio {
       return ok({ decision: { status: 'decided', chosenOptionId: (body as { optionId: string }).optionId }, targetState: '9' });
     }
     if (path === '/api/operator/now') return ok(this.now);
+    if (path === '/api/v1/workspaces') return ok(TEAM_WORKSPACES);
+    if (path === '/api/workspaces/ws-main/team-members/brief') return ok(this.team);
+    if (path === '/api/workspaces/ws-other/team-members/brief') return ok({ ...this.team, goals: [], members: [], activity: [] });
     if (path === '/api/workbenches') return ok(person === ANNA ? this.documents : { count: 0, projects: [] });
     const documents = `/api/projects/${encodeURIComponent(PROJECT.name)}/workbenches/`;
     if (path === documents + SERVERS_ID) return ok(serversDocument([]));

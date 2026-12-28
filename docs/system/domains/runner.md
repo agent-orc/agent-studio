@@ -438,7 +438,9 @@ claims its fenced team member lease, receives a bounded `TeamMemberGroundsV1` pa
 runs one read-only digest call. The grounds pack contains only in-scope project
 references, Watcher cases, cards and prior item outcomes. Standard sessions
 allow 24,000 input tokens and 2,500 output tokens. The Improvement scout keeps
-its 9,000-byte source budget. Fleet diagnosis, Design walk and card planning
+its 9,000-byte source budget, of which at most 3,500 bytes hold the
+[measured losses and improvement cards](../../operations/improvements.md#the-improvement-scout).
+Fleet diagnosis, Design walk and card planning
 keep their separate limits.
 
 Before claiming an occurrence, the server estimates the complete session prompt,
@@ -3455,6 +3457,24 @@ unreported claim expires with its lease and is queued again.
   subscription for individual use. Configuring `codex` with `gpt-*` alone
   restores the GPT-only mode. Further changes to the list belong in the card
   "Record the provider-terms decision and extend the chat model allow-list".
+- A lookup (AGT-5519, decided 27 December 2026) is a chat turn beside the
+  conversation, not a second dispatch path: `ChatLookupService` starts it through
+  `OrchestratorChatTurnService` and `OrchestratorChatService.SendAsync`, so
+  local and remote routing, quota admission, stop, events and usage stay in one
+  place. It has a queue of its own (three per project) and takes no chat turn
+  slot, because a person asks while a chat answer is still being written. It
+  runs one-shot, never in the member's CLI session, which could hold other
+  conversation text. The usual local Claude one-shot skips permission checks;
+  a lookup replaces that with `CliLookupPosture` (reading tools only) and
+  refuses to start when the launch arguments are not the expected ones. A
+  Runner has no card store, so `ChatLookupEvidence` puts cards, goals and host
+  state into the prompt instead of giving the model a tool. Studio returns
+  only a result that `ChatLookupParser` accepted; the alternative, showing the
+  raw answer when the block is invalid, was rejected because a voice surface
+  cannot mark it as unchecked. Contract:
+  [Lookups](../../concepts/orchestrator-chat.md#lookups-agt-5519). Files:
+  `backend/Features/Runner/ChatLookups/` and
+  `backend/Features/Cli/Routing/OneShot/CliLookupPosture.cs`.
 - Remote project-chat Runners run Claude and Codex turns. An agy turn on a
   project with a Runner fails visibly with the reason; agy chat runs on the
   workstation. In the networked profile the chat readiness check asks the

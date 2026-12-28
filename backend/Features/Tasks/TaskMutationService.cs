@@ -2854,6 +2854,10 @@ public partial class TaskMutationService
             ? CreateJob(req, initialReferences: null, authenticatedTeamMember: true)
             : null;
 
+    /// <summary>A card promoted from a concept; <paramref name="improvement"/> is null for every card without a loss to reduce.</summary>
+    internal string? CreatePromotedCard(CreateTaskRequest request, TaskImprovement? improvement) =>
+        CreateJob(request, initialReferences: null, improvement: improvement);
+
     internal string? CreatePlannedCard(CreateTaskRequest request, TaskReferences references) =>
         CreateJob(request, references, authenticatedTeamMember: true);
 
@@ -3924,7 +3928,7 @@ public partial class TaskMutationService
         if (info == null) return false;
 
         var timestamp = DateTime.Now.ToString("yyyy-MM-dd HH:mm");
-        var block = $"\n\n---\n\n## Continuous Session Note - {timestamp}\n\n{followupPrompt.TrimEnd()}\n";
+        var block = $"\n\n---\n\n{AgentStudio.TaskServer.Contracts.ReviewFindingRoundPrompt.ContinuationNoteHeading}{timestamp}\n\n{followupPrompt.TrimEnd()}\n";
 
         AppendWithLeadingNewline(Path.Combine(info.FolderPath, "prompt.md"), block);
         return true;
