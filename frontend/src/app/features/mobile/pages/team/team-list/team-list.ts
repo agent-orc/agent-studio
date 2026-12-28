@@ -9,10 +9,13 @@ import { MobilePageComponent } from '../../../kit/mobile-page/mobile-page';
 import { MobileSheetComponent } from '../../../kit/mobile-sheet/mobile-sheet';
 import { MobileStateComponent } from '../../../kit/mobile-state/mobile-state';
 import {
-  goalProgress, goalSince, goalState, initial, lastRunText, limitText, memberState, memberTitle, stepBar, teamLead, teamNotice,
+  goalProgress, goalSince, goalState, initial, lastRunText, limitText, memberState, memberTitle, renewalTexts, stepBar, teamLead, teamNotice,
   type TeamResult,
 } from '../../../models/team-brief';
+import { OFFLINE_REASON } from '../../../models/state-line';
+import { MobileConnectionService } from '../../../services/mobile-connection.service';
 import { TeamBriefService } from '../../../services/team-brief.service';
+import { age } from '../../now/models/now-text';
 import { TeamResultsComponent } from '../team-results/team-results';
 
 /** Results shown before "Show more". */
@@ -32,6 +35,9 @@ const FIRST_RESULTS = 5;
 export class TeamListComponent {
   protected readonly team = inject(TeamBriefService);
   private readonly readOnly = inject(PublicDemoModeService).readOnly;
+  private readonly connection = inject(MobileConnectionService);
+  protected readonly offline = this.connection.offline;
+  protected readonly offlineReason = OFFLINE_REASON;
   private readonly factorSheet = viewChild<MobileSheetComponent>('factorSheet');
 
   protected readonly busy = signal(false);
@@ -45,10 +51,16 @@ export class TeamListComponent {
     const brief = this.team.brief();
     return brief ? teamLead(brief) : null;
   });
+  /** How old the copy on the screen is. Offline the line at the top names its time, as on the Now page. */
+  protected readonly copyAge = computed(() => {
+    const { at, fromCopy } = this.team.pageState();
+    return fromCopy && at !== null && !this.offline() ? age(Date.now() - at) : null;
+  });
   protected readonly notice = computed(() => {
     const brief = this.team.brief();
     return brief ? teamNotice(this.readOnly() ? { ...brief.team, canRenew: false } : brief.team, new Date()) : null;
   });
+  protected readonly renewal = computed(() => renewalTexts(this.team.brief()?.team.permissionDuration));
   protected readonly goals = computed(() => {
     const brief = this.team.brief();
     return (brief?.goals ?? []).filter(goal => goal.kind === 'goal').map(goal => ({
@@ -73,6 +85,8 @@ export class TeamListComponent {
   protected readonly more = computed(() => (this.team.brief()?.activity.length ?? 0) - this.results().length);
 
   constructor() {
+    this.connection.describe(this.team.pageState);
+    this.connection.onReturn(() => void this.team.load());
     void this.team.load();
   }
 

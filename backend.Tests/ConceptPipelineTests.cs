@@ -140,6 +140,7 @@ public sealed class ConceptPipelineTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void ArticleTemplateExample_CarriesTheCanonicalBlocksVerbatim()
     {
         var templates = Path.Combine(AgentStudio.TestSupport.RepositoryRoot.Find(), "docs", "app", "templates");

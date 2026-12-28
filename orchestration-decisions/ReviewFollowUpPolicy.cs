@@ -93,6 +93,7 @@ public static partial class ReviewFollowUpPolicy
         if (!ReviewGradingPolicy.IsConcernToken(item.Status)
             && !ReviewGradingPolicy.IsBlockingToken(item.Status)
             || IsAspectInfrastructureResult(item)
+            || ReviewContentClaimPolicy.IsRefuted(item.Classification)
             || CodeQualityReviewPolicy.IsAdvisoryConcern(item.Aspect, item.Classification))
             return ReviewConcernActionability.Advisory;
         // EvidenceChecked lists what the reviewer read, not the defective

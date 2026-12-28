@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using AgentStudio.Projects;
 using AgentStudio.Registry;
+using AgentStudio.TaskServer.Contracts.GitHubApp;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
@@ -155,9 +156,16 @@ public sealed class ProjectServerCheckoutServiceTests : IDisposable
         var credentials = new LocalFirstRunGitSetup(_projects,
             new LocalFirstRunRepositoryProbe(new FakeTimeProvider()),
             Path.Combine(_root, "first-run-git"), Path.Combine(_root, "gitconfig"));
+        // No App is connected here, so the clone uses the environment below as the host's own access.
+        var configuration = new ConfigurationBuilder().Build();
+        var clock = new FakeTimeProvider();
+        var broker = new GitHubAppBroker(new GitHubAppClient(new HttpClient(), clock),
+            new CloneAppVault { Connected = false }, new CloneCatalog(), clock);
+        var access = new ProjectRepositoryAccess(new ProjectRepositoryAppCoverage(broker, null!, configuration),
+            broker, configuration, NullLogger<ProjectRepositoryAccess>.Instance, null, _root);
         // The registered URL is an https GitHub address; this maps it onto the
         // local bare repository the way the e2e Git shim does.
-        return new ProjectServerCheckoutService(_projects, _settings, credentials, null, null,
+        return new ProjectServerCheckoutService(_projects, _settings, credentials, access, null, null,
             new Dictionary<string, string?>
             {
                 ["GIT_CONFIG_COUNT"] = "1",

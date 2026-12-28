@@ -215,7 +215,7 @@ describe('Hash routes known before the Increment 3 shell (AGT-5019)', () => {
   });
 
   it('opens the new workspace pages by their own routes', () => {
-    for (const [hash, page] of [['#/projects', 'projects'], ['#/chats', 'chats']] as const) {
+    for (const [hash, page] of [['#/projects', 'projects'], ['#/chats', 'chats'], ['#/workspaces', 'workspaces']] as const) {
       history.replaceState(null, '', `/${hash}`);
       const { app } = boot();
       expect(applyHash(app)).toBe(true);

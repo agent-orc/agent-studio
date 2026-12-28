@@ -9,6 +9,8 @@
     "(covered by the rule, not yet migrated). A template in neither list fails the check."
   ],
   "enforced": [
+    "src/app/components/technical-details/technical-details.html",
+    "src/app/features/board/components/server-checkout-board-notice/server-checkout-board-notice.component.html",
     "src/app/features/access/components/approval-explanation/approval-explanation.html",
     "src/app/features/task-detail/task-detail.html",
     "src/app/features/task-detail/components/concept-preview-workbench/concept-preview-workbench.component.html",
@@ -23,6 +25,7 @@
     "src/app/features/team-member-team/team-overview/team-overview.html",
     "src/app/features/project-cycle-time/components/cycle-time-task-run-time/cycle-time-task-run-time.component.html",
     "src/app/features/project-cycle-time/components/run-time-cards/run-time-cards.component.html",
+    "src/app/features/improvements/components/improvements-page/improvements-page.component.html",
     "src/app/features/project-cycle-time/components/task-journeys/task-journeys.component.html",
     "src/app/features/operator-attention/decision-commit-files/decision-commit-files.html",
     "src/app/features/operator-attention/decision-desk/decision-desk.html",
@@ -59,7 +62,8 @@
     "src/app/features/structure/structure-view/structure-view.component.html",
     "src/app/features/structure/live/live-structure-view/live-structure-view.component.html",
     "src/app/features/usage-cockpit/components/usage-detail-panel/usage-detail-panel.html",
-    "src/app/features/work-area/work-projects/work-projects.html"
+    "src/app/features/work-area/work-projects/work-projects.html",
+    "src/app/features/work-area/work-workspaces/work-workspaces.html"
   ],
   "documented": {
     "src/app/features/studio-shell/studio-shell.component.html": {

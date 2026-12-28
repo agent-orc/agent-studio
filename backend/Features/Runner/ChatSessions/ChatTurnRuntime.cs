@@ -34,7 +34,9 @@ internal sealed record ChatRuntimeTurn(
     string Project, string WatchPath, string ContextKey, string Prompt, string Preamble,
     string Grounds, string Continuity, string UserText,
     IReadOnlyList<OrchestratorChatAttachment>? Attachments = null,
-    OrchestratorChatTurnStream? Stream = null, ChatSessionMember? Member = null);
+    OrchestratorChatTurnStream? Stream = null, ChatSessionMember? Member = null,
+    // AGT-5437: the prompt with the Artifact switch hint, for a CLI that supports a scratch folder.
+    string? HintedPrompt = null, IReadOnlyList<ChatArtifactNote>? ArtifactNotes = null);
 
 internal interface IChatTurnRuntime
 {

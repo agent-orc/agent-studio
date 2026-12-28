@@ -2,7 +2,8 @@ import { expect, test, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  exampleBoard, exampleCostAccount, exampleDecisions, exampleGoal, exampleJournal, exampleStatus,
+  exampleBoard, exampleCostAccount, exampleDecisions, exampleGoal, exampleJournal, examplePage,
+  examplePageDocument, exampleStatus,
 } from '../../src/app/features/goals/testing/goal-page.fixture';
 import { fixtureMilestoneList } from '../../src/app/features/progress-story/testing/milestone-fixtures';
 import { setTheme } from '../helpers/theme';
@@ -31,10 +32,10 @@ const journalFirst = exampleJournal(50);
 const journalOlder = exampleJournal(4, undefined, 50);
 const journalCursor = `${journalFirst[49].at}|${journalFirst[49].id}`;
 
-interface MockOptions { moves?: unknown[]; costAccount?: boolean; journalBefore?: (string | null)[] }
+interface MockOptions { pageDocument?: boolean; moves?: unknown[]; costAccount?: boolean; journalBefore?: (string | null)[] }
 
 async function mockStudio(page: Page, role: 'owner' | 'operator', options: MockOptions = {}) {
-  const { moves = [], costAccount = true, journalBefore = [] } = options;
+  const { moves = [], costAccount = true, journalBefore = [], pageDocument = false } = options;
   await page.route('**/hubs/v1/studio/negotiate**', route => route.fulfill({ json: {
     negotiateVersion: 1, connectionId: 'goal-mock', connectionToken: 'goal-mock',
     availableTransports: [{ transport: 'WebSockets', transferFormats: ['Text', 'Binary'] }] } }));
@@ -43,7 +44,7 @@ async function mockStudio(page: Page, role: 'owner' | 'operator', options: MockO
       if (typeof message === 'string' && message.includes('"protocol":"json"')) socket.send('{}\u001e');
     });
   });
-  let current = goal;
+  let current = pageDocument ? { ...goal, page: examplePage } : goal;
   await page.route('**/api/**', route => {
     const url = new URL(route.request().url());
     const path = decodeURIComponent(url.pathname);
@@ -65,6 +66,7 @@ async function mockStudio(page: Page, role: 'owner' | 'operator', options: MockO
     if (path === goalUrl) return json(current);
     if (path === `${goalUrl}/status`) return json(current.state === 'paused'
       ? exampleStatus({ state: 'paused', continuesWhen: 'The Owner resumes the goal.', problems }) : exampleStatus({ problems }));
+    if (path === `/api/projects/${project.id}/workbenches/${examplePage.id}`) return json(examplePageDocument());
     if (path === `${goalUrl}/decisions`) return json(exampleDecisions());
     if (path === `${goalUrl}/journal`) {
       const before = url.searchParams.get('before');
@@ -199,6 +201,51 @@ for (const [device, viewport] of [
         await page.screenshot({ animations: 'disabled', path: join(resultDir, `goal-page-u5-journal-${device}-${theme}.png`) });
       }
     }
+    expect(pageErrors).toEqual([]);
+  });
+}
+
+for (const [device, viewport] of [
+  ['1440', { width: 1440, height: 900 }], ['390', { width: 390, height: 844 }],
+] as const) {
+  test(`goal page shows its document below the header at ${device} px`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    const pageErrors: string[] = [];
+    page.on('pageerror', error => {
+      // Playwright's own `serviceWorkers: 'block'` script throws inside every sandboxed frame.
+      if (!error.message.includes("Failed to read the 'serviceWorker' property")) pageErrors.push(error.message);
+    });
+    await page.clock.setFixedTime(new Date(stamp));
+    await mockStudio(page, 'owner', { pageDocument: true });
+
+    await page.goto(`/#/goals/${project.id}/${goal.key}`, { waitUntil: 'domcontentloaded' });
+    const view = page.getByTestId('goal-page');
+    const document = view.getByTestId('goal-document');
+    await expect(document.getByTestId('goal-document-title')).toHaveText(examplePage.title);
+    await expect(document.getByRole('link', { name: 'Open document' }))
+      .toHaveAttribute('href', `#/projects/${project.id}/workbenches/${examplePage.id}`);
+    const report = document.frameLocator('[data-testid="dossier-report-frame"]');
+    await expect(report.getByRole('heading', { name: examplePage.title })).toBeVisible();
+    const header = (await view.getByTestId('goal-page-header').boundingBox())!;
+    const box = (await document.boundingBox())!;
+    expect(box.y).toBeGreaterThanOrEqual(header.y + header.height);
+    expect(box.y).toBeLessThan((await view.getByTestId('goal-problems').boundingBox())!.y);
+
+    expect(await view.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(false);
+    expect(await page.evaluate(() => window.document.documentElement.scrollWidth > window.document.documentElement.clientWidth)).toBe(false);
+    expect(await report.locator('html').evaluate(element => element.scrollWidth > element.clientWidth)).toBe(false);
+    mkdirSync(resultDir, { recursive: true });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await expect(report.getByRole('heading', { name: examplePage.title })).toBeVisible();
+      await view.getByTestId('goal-page-header').scrollIntoViewIfNeeded();
+      await page.screenshot({ animations: 'disabled', path: join(resultDir, `goal-document-${device}-${theme}.png`) });
+      await document.scrollIntoViewIfNeeded();
+      await document.screenshot({ animations: 'disabled', path: join(resultDir, `goal-document-panel-${device}-${theme}.png`) });
+    }
+    await document.getByTestId('goal-document-open').click();
+    // The shell writes the project's slug into the address once the document is open.
+    await expect(page).toHaveURL(new RegExp(`#/projects/[^/]+/workbenches/${examplePage.id}$`));
     expect(pageErrors).toEqual([]);
   });
 }

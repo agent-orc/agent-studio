@@ -12,6 +12,10 @@
     <div class="m-steps" aria-hidden="true">@for (step of steps(); track step.id) { <i [class.done]="step.done"></i> }</div>
   }
 
+  @if (unsent(); as entry) {
+    <app-mobile-not-sent [message]="entry.message" [repeatable]="entry.repeatable" [busy]="busy() || !!undo()"
+                         [reasonId]="state() === 'ready' && !undo() ? 'decide-offline' : null" (retry)="retry(entry)" />
+  }
   @switch (state()) {
     @case ('ready') {
       @if (question(); as question) {
@@ -64,7 +68,13 @@
       }
     }
     @case ('gone') { <app-mobile-state kind="empty" message="This question is already answered." /> }
-    @default { <app-mobile-state [kind]="$any(state())" (retry)="reload()" /> }
+    @default {
+      @if (state() === 'offline' && preview(); as item) {
+        <h1 class="m-question" data-testid="decide-title">{{ item.title }}</h1>
+        @if (item.shortText !== item.title) { <p data-testid="decide-text">{{ item.shortText }}</p> }
+      }
+      <app-mobile-state [kind]="$any(state())" (retry)="reload()" />
+    }
   }
 </div>
 
@@ -77,7 +87,9 @@
       <a class="btn btn--primary" [href]="question()?.page?.href ?? '#/decisions'" data-testid="decide-full-studio">{{ question()?.page?.name ?? 'Open in the full Studio' }}</a>
     } @else {
       <button type="button" class="btn btn--primary" data-testid="decide-answer" [disabled]="!canAnswer()"
+              [attr.aria-describedby]="offline() ? 'decide-offline' : null"
               [appPendingButton]="busy()" pendingLabel="Sending…" (click)="answer()">{{ action() }}</button>
+      @if (offline()) { <p class="m-meta" id="decide-offline" data-testid="decide-offline">{{ offlineReason }}</p> }
     }
     <button type="button" class="btn btn--ghost" data-testid="decide-later" [disabled]="busy()" (click)="later()">Later</button>
   </div>

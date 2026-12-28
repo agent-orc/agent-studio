@@ -176,9 +176,20 @@ public sealed class NetworkedSecurityEndpointTests
         using var saved = await Send(HttpMethod.Put, $"/api/projects/{id}",
             new { repositoryUrl = "https://example.test/later.git" });
         saved.EnsureSuccessStatusCode();
-        using var missing = await Send(HttpMethod.Get, route);
-        Assert.Equal(HttpStatusCode.OK, missing.StatusCode);
-        Assert.Equal("missing", (await missing.Content.ReadFromJsonAsync<ProjectServerCheckoutStatus>())!.State);
+        // The save starts the checkout by itself (AGT-5513); this host does not exist, so it ends failed.
+        async Task<ProjectServerCheckoutStatus> Settled()
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            while (true)
+            {
+                using var read = await Send(HttpMethod.Get, route);
+                Assert.Equal(HttpStatusCode.OK, read.StatusCode);
+                var current = (await read.Content.ReadFromJsonAsync<ProjectServerCheckoutStatus>())!;
+                if (current.State != "running") return current;
+                await Task.Delay(50, deadline.Token);
+            }
+        }
+        Assert.Equal("failed", (await Settled()).State);
         using var forbidden = await Send(HttpMethod.Post, route, new { }, asOwner: false);
         Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
         using var badBranch = await Send(HttpMethod.Put, "/api/projects/Later%20Checkout/integration-branch",
@@ -195,14 +206,7 @@ public sealed class NetworkedSecurityEndpointTests
         File.WriteAllText(marker, "keep");
         using var started = await Send(HttpMethod.Post, route, new { });
         Assert.Equal(HttpStatusCode.Accepted, started.StatusCode);
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        ProjectServerCheckoutStatus? status;
-        do
-        {
-            await Task.Delay(50, deadline.Token);
-            using var read = await Send(HttpMethod.Get, route);
-            status = await read.Content.ReadFromJsonAsync<ProjectServerCheckoutStatus>();
-        } while (status!.State == "running");
+        var status = await Settled();
         Assert.Equal("failed", status.State);
         Assert.Contains("already exists", status.Error);
         Assert.Equal("keep", File.ReadAllText(marker));

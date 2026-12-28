@@ -503,7 +503,7 @@ public sealed class DeployService
         return stamp.ToString();
     }
 
-    private static string DigestOf(string artifact)
+    internal static string DigestOf(string artifact)
     {
         var at = artifact.LastIndexOf('@');
         return at >= 0 ? artifact[(at + 1)..] : artifact;
@@ -823,19 +823,22 @@ public sealed class DeployService
             return DeployOutcome<DeploySettingsResponse>.Forbidden("Deploy settings require the Owner.");
         if (!DeployClasses.IsValid(request.DeployClass))
             return DeployOutcome<DeploySettingsResponse>.Invalid("Deploy class must be K1, K2 or K3.");
+        if (request.QuickChanges is not null && !QuickChangeModes.IsValid(request.QuickChanges))
+            return DeployOutcome<DeploySettingsResponse>.Invalid(
+                $"Quick changes must be {QuickChangeModes.Off}, {QuickChangeModes.Beta} or {QuickChangeModes.BetaAndMaster}.");
         lock (_gate)
         {
             var name = ResolveDeploySettingsProject(project);
             return name is null ? DeployOutcome<DeploySettingsResponse>.NotFound($"Unknown project '{project}'.")
                 : DeployOutcome<DeploySettingsResponse>.Ok(_store.SaveSettings(name, request.DeployClass!,
-                    request.HoldAutomatic, actor.Id, _clock.GetUtcNow().UtcDateTime));
+                    request.HoldAutomatic, request.QuickChanges, actor.Id, _clock.GetUtcNow().UtcDateTime));
         }
     }
 
     private DeploySettingsResponse SettingsFor(string project)
         => _store.ReadSettings(ResolveDeploySettingsProject(project) ?? project);
 
-    private string? ResolveDeploySettingsProject(string project)
+    internal string? ResolveDeploySettingsProject(string project)
         => (_registry?.FindByIdOrDisplayName(project) ?? _registry?.FindByShortCode(project))?.DisplayName
             ?? _scanner.GetWatchPaths().FirstOrDefault(path =>
                 string.Equals(path.Name, project, StringComparison.OrdinalIgnoreCase))?.Name;

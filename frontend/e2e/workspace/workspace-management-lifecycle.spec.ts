@@ -130,7 +130,7 @@ async function installRegistry(page: Page): Promise<Registry> {
     ['**/api/projects/*/cli-modes', { resolved: {}, overrides: {}, available: ['yolo', 'workspace-write'] }],
     ['**/api/projects/*/cli-context-modes', { resolved: {}, overrides: {}, available: ['clean', 'shared'] }],
     ['**/api/projects/*/brief-check', { enabled: false, cliType: 'claude', model: '', thinkingLevel: '', configured: null }],
-    ['**/api/projects/*/deploy/settings', { deployClass: 'K1', holdAutomatic: false, canEdit: true }],
+    ['**/api/projects/*/deploy/settings', { deployClass: 'K1', holdAutomatic: false, quickChanges: 'off', quickChangesNote: null, canEdit: true }],
     ['**/api/projects/*/acceptance-rail', { enabled: false, dailyCap: 10, canEdit: true }],
     ['**/api/projects/*/quality-studio', { connected: false, repositoryId: null, state: 'not-registered', reason: null }],
     ['**/api/integrations/quality-studio/status**', { state: 'not-connected', configured: false, owner: true, repositoryId: null }],

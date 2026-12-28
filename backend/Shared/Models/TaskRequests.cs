@@ -211,6 +211,11 @@ public record MoveJobOutcome(MoveJobStatus Status, string? Message = null, strin
     public AgentStudio.Shared.CompletionContentFacts? ContentReview { get; init; }
     public string? UncoveredPublication { get; init; }
     /// <summary>
+    /// What a successful move could not do, in one sentence for the person who
+    /// moved the card (AGT-5487). Null for an ordinary move.
+    /// </summary>
+    public string? Notice { get; init; }
+    /// <summary>
     /// AGT-5318: the lane-entry instant the move wrote, under the lane lock.
     /// Orders the provenance anchors of one card that are written after the answer.
     /// </summary>
@@ -860,6 +865,11 @@ public sealed record SetJobSummaryRequest(string? Summary);
 /// clears the mark.
 /// </summary>
 public sealed record SetExclusiveMarkRequest(bool? Exclusive, string? Reason);
+/// <summary>
+/// Body for <c>PUT /api/tasks/{id}/quick</c> (AGT-5565): <c>beta</c> or
+/// <c>master</c> marks the card as a quick change, <c>null</c> removes the mark.
+/// </summary>
+public sealed record SetQuickMarkRequest([property: System.Text.Json.Serialization.JsonRequired] string? Target);
 /// <summary>AGT-4782: why an operator takes a card out of dispatch; one line.</summary>
 public sealed record OperatorParkRequest(string? Reason);
 

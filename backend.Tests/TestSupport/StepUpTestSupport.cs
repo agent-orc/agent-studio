@@ -62,6 +62,7 @@ internal static class StepUpTestSupport
             _ when Under(iam + "operator-confirmation-levels") => StepUpActions.ConfirmationLevelChange,
             _ when Ends("/team-members/renew-grants") => StepUpActions.TeamGrantsRenew,
             _ when Ends("/team-members/grant-duration") => StepUpActions.TeamGrantDurationChange,
+            _ when Ends("/green-deploy-release") => StepUpActions.GreenDeployReleaseSet,
             "/api/bench/runs" => StepUpActions.BenchRunStart,
             _ => StepUpActions.TeamMemberChange,
         };

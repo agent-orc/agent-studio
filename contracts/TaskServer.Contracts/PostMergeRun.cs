@@ -19,6 +19,16 @@ public sealed record PostMergeRunRecord(
     public string? ExecutionHost { get; init; }
     public string? ExecutionPlane { get; init; }
     public IReadOnlyList<PostMergeTestVerdict>? TestVerdicts { get; init; }
+    /// <summary>
+    /// The evidence of every further red suite when a nightly suite failed beside another suite;
+    /// <see cref="Failure"/> keeps the first. Null otherwise and on older receipts.
+    /// </summary>
+    public IReadOnlyList<PostMergeFailureEvidence>? FurtherFailures { get; init; }
+
+    /// <summary>The evidence that belongs to a suite. Receipts with one failure use it for every test.</summary>
+    public PostMergeFailureEvidence? FailureFor(string? suiteId)
+        => FurtherFailures?.FirstOrDefault(failure => failure.SuiteId == suiteId) ?? Failure;
+
     /// <summary>RT-3: every focused run (repeat, control, bisect) and test-project build with its duration.</summary>
     public IReadOnlyList<PostMergeFocusedRun>? FocusedRuns { get; init; }
     /// <summary>RT-3 (RT-D10 B, fingerprint part): the test envelope the run's commands saw.</summary>
@@ -178,6 +188,9 @@ public sealed record PostMergeFailureEvidence(
 {
     /// <summary>RT-3: control and bisect evidence; null when no protocol ran or on older receipts.</summary>
     public PostMergeAttributionEvidence? Attribution { get; init; }
+
+    /// <summary>The red suite this evidence describes; null for a command outside the suites and on older receipts.</summary>
+    public string? SuiteId { get; init; }
 }
 
 public sealed record PostMergeProjectState(
@@ -294,14 +307,27 @@ public static class PostMergeClaimProtocol
     public const string GrantHeader = "X-Post-Merge-Grant";
     public const string RefusalHeader = "X-Post-Merge-Refusal";
     public const string EnvelopeUnavailable = "Worker resource envelope unavailable.";
+    /// <summary>The load limit of a host that states none in <see cref="PostMergeClaimRequest.MaxLoadPerCore"/>.</summary>
     public const double MaxLoadPerCore = 0.5;
+    /// <summary>AGT-5583: the bounds of a host's own load limit.</summary>
+    public const double LowestLoadLimit = 0.1;
+    public const double HighestLoadLimit = 4.0;
     public static readonly TimeSpan GrantDuration = TimeSpan.FromMinutes(3);
+
+    public static bool IsValidLoadLimit(double limit) => limit is >= LowestLoadLimit and <= HighestLoadLimit;
+
+    /// <summary>AGT-5583: the waiting reason of a window that is left to a dedicated host.</summary>
+    public static string DedicatedHostWait(string host) => $"window waits for dedicated host {host}";
 }
 
 public sealed record PostMergeClaimRequest(string RepositoryUrl, string Branch, string ReadTip,
     int OccupiedSlots, double? LoadPerCore, string? RecoveryOwner = null)
 {
     public bool PlacementOnly { get; init; }
+    /// <summary>AGT-5583: the claiming host's own load limit. Older runners omit it and get the default.</summary>
+    public double? MaxLoadPerCore { get; init; }
+    /// <summary>AGT-5583: the operator set this host aside for the post-merge check.</summary>
+    public bool Dedicated { get; init; }
 }
 public sealed record PostMergeGrant(string Id, DateTimeOffset ExpiresAtUtc)
 {
@@ -319,6 +345,8 @@ public sealed record PostMergeWindowObservation(string TipSha, DateTimeOffset? O
 {
     /// <summary>Optional checkout owner for a live progress observation.</summary>
     public string? OwnerRunId { get; init; }
+    /// <summary>AGT-5583: the coding host that reported the window. Studio sets it from the window grant.</summary>
+    public string? HostId { get; init; }
     public bool Starved => OpenedAtUtc is { } opened && AdmissionReason is not null
         && (ObservedAtUtc - opened).TotalMinutes > WindowMinutes;
 }

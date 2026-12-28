@@ -206,6 +206,7 @@ public sealed class GateBudgetProcessTests : IDisposable
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    [Trait("Measurement", "true")]
     public async Task Cutoff_records_extension_slow_tests_and_red_precedence(bool red)
     {
         var runner = new BuildTestGateRunner(
@@ -251,8 +252,9 @@ public sealed class GateBudgetProcessTests : IDisposable
             Path.Combine(_root, "cache"), _ => new SaturatedResources());
         var result = await runner.RunAsync(
             new BuildTestGateRequest(_root, null, "test", RequireExactSubject: false), null,
-            new BuildProfile { BuildCmds = ["sleep 2.3"] },
-            PostStepMode.Fail, TimeSpan.FromSeconds(2), CancellationToken.None);
+            // The extended budget is 9 s: a busy host needs time to start the shell.
+            new BuildProfile { BuildCmds = ["sleep 6.3"] },
+            PostStepMode.Fail, TimeSpan.FromSeconds(6), CancellationToken.None);
         Assert.Equal(BuildTestGateVerdict.Ok, result.Verdict);
         Assert.NotNull(Assert.Single(result.Processes).BudgetExtension);
         Assert.Null(result.ViolatedBudget);
@@ -278,6 +280,7 @@ public sealed class GateBudgetProcessTests : IDisposable
     }
 
     [Fact]
+    [Trait("Measurement", "true")]
     public async Task Live_sampler_observes_child_cpu_separately_from_host_cpu()
     {
         var start = new System.Diagnostics.ProcessStartInfo(BashExecutable.Path)

@@ -236,12 +236,15 @@ and `revision` with its ETag. Task detail, core and board reads include
 migration. With no short version, the client shows the first sentence of `summary`.
 
 In task.json, authored text is a string. Generated text is an object containing
-`text` and `hash`. A background reader checks open cards every two minutes.
+`text` and `hash`. A background reader checks open cards two minutes after its last round.
+A failed call ends the round. The next round starts after 4 minutes, then 8, 16, 32
+and at most 60; a successful call restores two minutes. A call deferred for quota or
+a missing host also ends the round and keeps the current pause.
 The digest covers the brief, result, waiting reason, title, summary and installation
 setting `Cards:ReaderLanguage` (English by default). A new input uses one
 low-thinking call through the existing summary service. When the model cannot
 answer, stale generated text clears so readers see the first sentence of the
-planning summary. Unavailable calls retry on later scans. If the model answers
+planning summary. Unavailable calls retry in later rounds. If the model answers
 with blank or invalid text, Studio stores the input hash with null text and
 leaves the generated flag false. It calls again only when the input changes.
 A manual write takes precedence, including during a call.
@@ -312,15 +315,25 @@ missing or multi-line reason `exclusive-reason-required`. The route needs
 `project.cards.write`; an operator session uses it as `card.exclusive` (T1,
 like `card.route`).
 
+### Quick mark
+
+`PUT /api/tasks/{id}/quick` marks a coding card as a quick change for Beta or
+Master until its coding run has delivered (AGT-5565). It stores
+`task.json.quick` and appends one `quick_mark_changed` timeline row per change.
+Rights, refusals and what Studio does with the delivery are in
+[Quick changes](../../operations/quick-changes.md).
+
 ### Improvement
 
 A card can name one loss it should reduce and a target in minutes per finished
 card (AGT-5422). `PUT /api/tasks/{id}/improvement` stores
 `task.json.improvement`, `DELETE` removes it, and the create request accepts
 the same object as `improvement`. The rights are those of `PUT
-/api/tasks/{id}/tags`. After the deploy the server measures the loss again,
-stores the result in the field and writes one `improvement_measured` timeline
-row; the card stays in its lane. Fields, refusals and rules:
+/api/tasks/{id}/tags`; an operator session uses both routes as
+`card.improvement` (T1, like `card.route`). After the deploy the server
+measures the loss again, stores the result in the field and writes one
+`improvement_measured` timeline row; the card stays in its lane. Fields,
+refusals and rules:
 [improvements](../../operations/improvements.md#improvement-of-a-card).
 
 ### Moving a batch member out of Auto Review
@@ -349,7 +362,9 @@ transitions and are not refused by this guard.
 ### Routing mutation publication
 
 `PUT /api/tasks/{id}/model`, `/cli-type`, and `/thinking-level` replace
-`task.json` once with all related fields, then publish that card into the
+`task.json` once with all related fields, and without a dispatch refusal that
+belongs to the previous model or provider
+([rule](runner.md), `DispatchRejectionRoutePolicy`), then publish that card into the
 resident core and board generations. `POST /api/tasks` publishes the new card
 after its task file, derived layout index, and timeline have been written.
 Routing writes hold the card's file lock through publication and use the
@@ -449,6 +464,9 @@ title of a fulfilled edge. The client restores them on the parsed grouped cards
 (`restoreBoardCardDefaults` in `task.service.ts`). The production-shaped Human
 Review fixture in `BoardCardSummaryTests` holds the card to 2 KB on average. ETag
 validation remains a separate HTTP optimization from the card contract.
+Escalated and Ready cards carry `plainReason` when the stored reason
+(`parkedBlocker.reason` or `waitingReason`) is not already plain text; see
+[Plain reasons](../../operations/operator-api.md#plain-reasons).
 Ready cards also carry `waitingReason`, a short server-computed line selected
 from unresolved dependencies, pickup or dispatch holds, then recorded runner
 waits (slot capacity or quota). With no recorded hold it is absent. This is a
@@ -1672,6 +1690,11 @@ filesystem mutation under `agent-taskboard-workspace/projects/**` or
   (`lane-changed`) before changing lane, order, version or run authority.
   Omitting the field keeps the existing move behavior. Decisions uses
   `5e-escalated` when retrying a card by moving it to Ready.
+- A successful move answers with an empty body, or with `message` when it could
+  not do what the person expects. Today that is one case (AGT-5487): the push of
+  the card's delivery has started or is done, so the move does not stop the merge. A batch
+  move carries the same sentence in the `message` of the moved item. The rule is
+  in [Pipeline](pipeline.md), "A card that leaves its lane".
 - The optional `targetIndex` of the board move (`POST /api/tasks/{id}/move`) is
   the zero-based position in the target lane, applied both for a change of lane
   and inside the lane.
@@ -2540,8 +2563,9 @@ a blocker clears belong to AGT-5160.
 
 #### Pending releases (AGT-5389)
 
-A dependency with `releaseGate: true` stays closed until a person releases the
-finished card. Needs you shows one `release.pending` item for each card that is
+A dependency with `releaseGate: true` stays closed until the finished card is
+released, by a person or by the [green deploy rule](#release-after-a-green-deploy-agt-5469)
+where the Owner switched it on. Needs you shows one `release.pending` item for each card that is
 in Completed or Archive, is not released, and holds back at least one open card.
 Completion still releases nothing, and who may release has not changed.
 
@@ -2564,6 +2588,9 @@ the start of the longest wait as `observedAt`, and `pendingRelease` with:
   release frees directly, and those in Ready. They include left-out cards.
 - `canRelease`: whether the reader may release. It is always false for tokens.
   The release route checks the right again.
+- `policyHold`: one sentence that names the condition the green deploy rule still
+  misses, or `null` while the project setting is off. Needs you shows it as
+  **Not released automatically**.
 
 A wait starts at the later of two times: when the waiting card entered its lane,
 or when the finished card was completed. For an archived card the completion
@@ -2579,6 +2606,71 @@ reopened or when no open card waits for the release any more.
 A waiting card in Ready names the finished card, and **Show release of KEY**
 opens the item. If the session has no such item, the finished card opens
 instead. The release controls in the Relations tab are unchanged.
+
+##### Release after a green deploy (AGT-5469)
+
+The project setting **Release finished cards after a green deploy** is off by
+default. It stands beside Automatic acceptance under Settings, Review and
+integration. `GET /api/projects/{projectName}/green-deploy-release` returns
+`enabled` and `canEdit`; `PUT` with `{ "enabled": true }` changes it. Only a
+signed-in Owner changes it, in either direction, and each change consumes one
+second factor verified in the last five minutes for this project and this value
+(`project.green-deploy-release.set`). Any other person and any token get `403`.
+An Owner without the factor gets `403 step-up-required`. A confirmation for a
+different request gives `403 step-up-other-action` and stays usable for its own request. Each change
+is recorded in the control-plane audit as `project.green-deploy-release.set`.
+
+While it is on, the server releases a card when all of these hold:
+
+- The card is in Completed or Archive, is not released, and at least one open
+  card waits for it through `releaseGate: true`.
+- Production runs the current delivery of the card. The current delivery is the
+  result commit of the review subject, or the verified integration commit of a
+  card that has none. That commit, or the integration commit verified to carry
+  it, must be an ancestor of the production commit. An older delivery of the
+  same card does not count, and a review subject that cannot be read holds the
+  release.
+- The latest production deploy finished with outcome `succeeded`. An attempt that
+  stopped before the switch is ignored, because production kept its commit.
+- A full check of exactly the production commit is recorded as green, and no
+  source records a red or unreadable one.
+
+The production commit comes from the
+[deploy records](../../operations/deploy-records.md). For the source project of
+the installation these are the records of the installation itself, and the
+running build must match the last one. For another project they are the records
+of its declared production environments. When a project has several production
+environments or tenants with a record, the card must meet the conditions in each.
+
+These records count as the full check:
+
+| Check in the timeline | Record |
+|---|---|
+| `deploy verification` | The verification step of the installation's deploy chain. A red run the operator accepted stays red. |
+| `nightly post-merge run`, `post-merge run` | A [post-merge receipt](pipeline.md). A run that omitted a suite counts only when it is red. A later green run replaces a red one only when it ran every suite of the red run, so a merge window does not clear a red `nightly` suite. |
+| `batch gate` | The final base verdict of the whole routine suite on that commit. |
+| `pre-main test gate` | The exact-commit receipt of the gate before main, with the full selection. |
+| `release suite` | The verdict of the release suite on the Task Server. |
+
+Anything missing, unreadable, unfinished or red releases nothing. The item in
+Needs you stays, and `policyHold` names the first condition that is not met.
+
+The release goes through the same write as the manual one. Its `task_released`
+row has the actor `policy:green-deploy-release` and the details `policy`,
+`commit`, `check` and `delivery`. If that row cannot be written, the release is
+undone and the next pass tries again.
+
+A person can take the release back as before. Every `task_released` row names the
+current delivery, and the rule decides at most once for each delivery: it stays
+silent until a new delivery of the card is live. A withdrawal from before the
+rows named a delivery holds until the card finishes again.
+
+The rule runs in the sweep that publishes the decision stream, at once after a
+deploy record is written and otherwise at the sweep interval. Recorded checks are
+read again at most once a minute. `GreenDeployReleasePolicy` in the
+[decision library](../contracts/orchestration-decisions.md) decides, and
+`GreenDeployReleases` collects the facts. The rule does not change who may
+release by hand, approves no deploy and starts none.
 
 #### Acceptance candidates (AGT-4290)
 
@@ -2821,7 +2913,8 @@ records the Owner's decisions for PT-14.
   notes, goals and relations ([retirement with handover](../contracts/people-partner-review.md#retirement-with-handover)). `POST {collection}/{instanceId}/activate` reactivates an inactive
   Team member at its saved place with fresh step-up and the saved settings as
   defaults. Steering always requires the current scoped preview. Workspace
-  sheet, attributes, adopt and run-now routes also accept an instance ID.
+  sheet, attributes, adopt, run-now and latest-run routes also accept an instance ID
+  ([Run now contract](../../persona-team/index.html#api-contract)).
 - **Migration and compatibility.** The workspace list still returns
   `teamMembers` (Agent roles and their compatibility activation) and adds an
   `instances` array. Existing role IDs resolve to the workspace Team member, or
@@ -2945,7 +3038,7 @@ records the Owner's decisions for PT-14.
   Steering's attribute and adopt routes return `409 steering-reactivation-required`.
   Change the mandate by deactivating it and confirming a fresh preview.
   Steering cannot be forked or commissioned as a one-off research card.
-  `run-now` returns `409 team-member-not-running` for this case-driven role.
+  `run-now` returns `409` with the reason `member-not-running` for this case-driven role.
   Scoped observation and redacted findings require the live standing grant.
   Drafts and feedback require active status, current revisions, available
   allowance and approved build-data paths. The authorization is for ordinary
@@ -3360,13 +3453,15 @@ from completion backfill, cycle time, throughput, and environment flow metrics.
   An edge may use `{ "key": "AGT-2050", "releaseGate": true }` to require an
   explicit target-card release after terminal completion. Operators and
   dedicated release steps set that independent flag through
-  `PUT /api/tasks/{id}/release`. Ordinary string edges open when the predecessor
+  `PUT /api/tasks/{id}/release`, and the
+  [green deploy rule](#release-after-a-green-deploy-agt-5469) sets it where the
+  Owner switched it on. Ordinary string edges open when the predecessor
   completes or its current delivery is contained in the successor's target
   branch. A newer pending delivery closes the edge again. Use
   `{ "key": "AGT-2050", "requiresCompletion": true }` to retain the completion
   rule on one edge. Concept and research predecessors use that rule by default.
 - The release flag has an operator affordance on both ends of a gated edge
-  (AGT-2709), because nothing in the lifecycle sets it and a card would
+  (AGT-2709), because completion never sets it and a card would
   otherwise wait for a release screen that did not exist. The detail-view
   References section shows a **Release** row on a terminal (`6-completed` /
   `7-archive`) task that at least one dependent gates on: it renders the current
@@ -3379,7 +3474,8 @@ from completion backfill, cycle time, throughput, and environment flow metrics.
   they are waiting for. Needs you lists every pending release with its waiting
   cards; see [Pending releases](#pending-releases-agt-5389).
 - Every release decision appends one `task_released` timeline event carrying the
-  deciding actor, the new flag value, and the release-gated dependents it moves.
+  deciding actor, the new flag value, the release-gated dependents it moves, and
+  the current delivery of the card.
   Withdrawing a release writes its own row rather than rewriting the grant.
 - Rendered task references resolve through `POST /api/tasks/reference-status`.
   Send `{ "keys": ["AGT-2050", "CAR-2"] }`; keys are trimmed, uppercased,

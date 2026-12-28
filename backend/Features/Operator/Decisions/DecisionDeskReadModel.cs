@@ -42,7 +42,7 @@ internal sealed partial class DecisionDeskReadModel(
     internal static bool IsCardDecision(string type) => type is OperatorDecisionTypes.HumanReviewReady
         or OperatorDecisionTypes.EscalationOpened or OperatorDecisionTypes.DecisionCardOpened or OperatorDecisionTypes.PushBlocked;
 
-    internal bool CanRead(HttpContext context, ProjectRecord project) => Allows(context, project.Id, IamPermissions.ProjectRead);
+    internal bool CanRead(AccessViewer viewer, ProjectRecord project) => Allows(viewer, project.Id, IamPermissions.ProjectRead);
 
     private async Task<DecisionDeskDetail?> ReadCurrent(HttpContext context, DecisionDeskQuery query,
         IReadOnlyList<OperatorAttentionItem>? open, CancellationToken ct)
@@ -331,6 +331,8 @@ internal sealed partial class DecisionDeskReadModel(
             DeskEvidence<DateTimeOffset?>.Unavailable(), options, recommendation, actions, safe,
             evidence, ReadRecordedDeliveryChoice(card, events))
         {
+            // A finished card shows its own text here; the stop names the gap.
+            PlainReason = card.State == TaskStates.HumanReview ? item.PlainReason : PlainReason.Of(stop?.Reason ?? item.Reason),
             Delivery = delivery,
             PersonStep = personStep,
         };
@@ -409,7 +411,12 @@ internal sealed partial class DecisionDeskReadModel(
         return code is null ? null : new(code, reason ?? FirstText(park?.Reason, proof?.Reason, item.Reason)!,
             code == "completion-content-gap" || content?.ContentStatus is not (null or "pass")
                 ? content?.RequiredAspect : null, content?.RunAttemptId ?? runAttempt, attempt,
-            content?.ReviewedAtUtc ?? reviewedAt, report, content?.MissingReport, proof?.UncoveredPublication);
+            content?.ReviewedAtUtc ?? reviewedAt, report, content?.MissingReport, proof?.UncoveredPublication)
+        {
+            PlainReason = reason is null ? PlainReason.Of(FirstText(park?.Reason, proof?.Reason, item.Reason))
+                : code == "run-attempt-missing" ? PlainReasonCatalog.Codes[code]
+                : PlainReason.Refusal(admission!, card.Mode),
+        };
     }
 
     private DeskEvidence<IReadOnlyList<DeskFollowUp>> ReadFollowUps(HttpContext context, ProjectRecord project,
@@ -465,19 +472,19 @@ internal sealed partial class DecisionDeskReadModel(
         : (projects.FindByIdOrDisplayName(handle) ?? projects.FindByShortCode(handle)) is { Archived: false } project
             ? project : null;
 
-    private bool Allows(HttpContext context, string? project, string permission)
-        => project is not null ? ProjectAccessAuthorization.AllowsTasks(context, [project], permission, projects)
-            : context.Items[AccessSecurityMiddleware.RequestAccessItem] is RequestAccess access
+    private bool Allows(AccessViewer viewer, string? project, string permission)
+        => project is not null ? ProjectAccessAuthorization.AllowsTasks(viewer, [project], permission, projects)
+            : viewer.Access is { } access
                 ? access.Allows(permission, PermissionTarget.WorkspaceWide)
-                : OperatorEndpoints.ReaderFor(context, projects).Unrestricted;
+                : OperatorEndpoints.ReaderFor(viewer, projects).Unrestricted;
 
-    private IReadOnlyList<DeskWait> VisibleWaits(HttpContext context, ProjectRecord project, IEnumerable<string> projectCardKeys)
+    private IReadOnlyList<DeskWait> VisibleWaits(AccessViewer viewer, ProjectRecord project, IEnumerable<string> projectCardKeys)
         => projectCardKeys.Distinct(StringComparer.OrdinalIgnoreCase)
-            .Select(key => ResolveTaskLink(context, project, key))
+            .Select(key => ResolveTaskLink(viewer, project, key))
             .OfType<OperatorEvidenceLink>().Select(link => new DeskWait(link.Label, link)).ToArray();
 
-    private OperatorEvidenceLink? ResolveTaskLink(HttpContext context, ProjectRecord project, string? key)
-        => !string.IsNullOrWhiteSpace(key) && Allows(context, project.Id, IamPermissions.ProjectRead)
+    private OperatorEvidenceLink? ResolveTaskLink(AccessViewer viewer, ProjectRecord project, string? key)
+        => !string.IsNullOrWhiteSpace(key) && Allows(viewer, project.Id, IamPermissions.ProjectRead)
             && scanner.FindJob(key, project.StorageLocation) is { Fixture: false } card
             ? new(OperatorDecisionFacts.CardKey(card), TaskUrl(project, card, "")) : null;
 

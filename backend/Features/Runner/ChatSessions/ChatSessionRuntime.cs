@@ -67,7 +67,7 @@ public sealed class ChatSessionRuntime : IAsyncDisposable, IDisposable
             networked: !SecurityProfiles.IsLocal(config)),
     };
 
-    /// <summary>The session runtime for an admitted turn, otherwise <paramref name="oneShot"/>.</summary>
+    /// <summary>The session runtime for an admitted conversation turn, otherwise <paramref name="oneShot"/>.</summary>
     internal IChatTurnRuntime Select(IChatTurnRuntime oneShot, string cli, string model,
         ChatSessionSender? sender, OrchestratorChatTurnStream? stream)
     {
@@ -79,6 +79,12 @@ public sealed class ChatSessionRuntime : IAsyncDisposable, IDisposable
             : null;
         var decision = ChatSessionPolicy.Decide(new ChatSessionFacts(configured, SecurityProfiles.IsLocal(_config),
             stream is not null, sender, cli, signIn));
+        if (stream?.Lookup is { } lookup)
+        {
+            // AGT-5519: a lookup never joins the member's open session. It keeps the sign-in of the decision.
+            lookup.CodexHome = decision.SignIn?.CodexHome;
+            return oneShot;
+        }
         if (decision.UseSession) return new BoundRuntime(this, decision.SignIn, oneShot);
         _logger.LogDebug("Chat turn runs one-shot: {Reason}", decision.Reason);
         return oneShot;
@@ -125,8 +131,9 @@ public sealed class ChatSessionRuntime : IAsyncDisposable, IDisposable
         try
         {
             session.Active = observer;
-            var prompt = ChatSessionPrompts.Select(session.Fresh, session.ContextHash, contextHash, turn.Prompt,
-                ChatSessionPrompts.Refresh(turn.Grounds, turn.Member?.Instructions, turn.UserText), turn.UserText);
+            var prompt = session.PromptFor(contextHash, turn.Prompt,
+                ChatSessionPrompts.Refresh(turn.Grounds, turn.Member?.Instructions, turn.UserText), turn.UserText,
+                turn.ArtifactNotes);
             if (!await observer.StartAsync(prompt).ConfigureAwait(false))
             {
                 retire = true;
@@ -151,8 +158,7 @@ public sealed class ChatSessionRuntime : IAsyncDisposable, IDisposable
                 _logger.LogWarning("Chat session could not start {Cli}; the turn runs one-shot", turn.CliType);
                 return await oneShot.RunAsync(turn, ct).ConfigureAwait(false);
             }
-            session.Fresh = false;
-            session.ContextHash = contextHash;
+            session.Received(contextHash, turn.ArtifactNotes);
             if (outcome.Stopped) stream?.MarkRuntimeInterrupted();
             var result = observer.Result();
             capture?.Finish(outcome.Stopped ? "cancelled" : result.Success && !outcome.TimedOut ? "completed" : "failed");
@@ -160,7 +166,7 @@ public sealed class ChatSessionRuntime : IAsyncDisposable, IDisposable
                 result.Usage, null, outcome.TimedOut ? "The chat turn did not finish in time." : result.Error)
             {
                 CliType = turn.CliType,
-                ProviderThreadId = result.ProviderThreadId,
+                ProviderThreadId = result.ProviderThreadId ?? session.ProviderThreadId,
             };
         }
         finally

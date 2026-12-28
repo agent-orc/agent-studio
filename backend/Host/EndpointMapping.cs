@@ -93,6 +93,8 @@ public static class EndpointMapping
         app.MapOperatorEndpoints();
         app.MapOperatorCapacityEndpoints();
         app.MapOperatorNowEndpoints();
+        app.MapOperatorPushEndpoints();
+        app.MapProjectBriefEndpoints();
         app.MapCodingCapacityEndpoints();
         app.MapClaimDecisionEndpoints();
         app.MapOperatorHostsEndpoints();
@@ -155,6 +157,7 @@ public static class EndpointMapping
         AgentStudio.TeamMembers.InstallationAssignmentEndpoints.Map(app);
         AgentStudio.TeamMembers.InstallationTeamEndpoints.Map(app);
         app.MapProjectSettingsEndpoints();
+        app.MapGreenDeployReleaseSettingEndpoints();
         app.MapStepRouteEndpoints();
         app.MapDispatchEndpoints();
         app.MapOperatorBatchTriageEndpoints();
@@ -174,6 +177,7 @@ public static class EndpointMapping
         app.MapStudioRevertProposalEndpoints();
         app.MapStudioVersionEndpoints();
         AgentStudio.Milestones.MilestoneEndpoints.MapMilestoneEndpoints(app);
+        AgentStudio.MorningRound.MorningRoundEndpoints.MapMorningRoundEndpoints(app);
         AgentStudio.Benchmarks.BenchRunEndpoints.MapBenchRunEndpoints(app);
         AgentStudio.TeamMembers.DesignWalkEndpoints.MapDesignWalkEndpoints(app);
         AgentStudio.TeamMembers.ChangeImpactEndpoints.MapChangeImpactEndpoints(app);

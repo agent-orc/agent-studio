@@ -42,6 +42,7 @@
     <None Update="Fixtures\needs-input\**\*" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures\visual-review\**\*" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Fixtures\naming-baseline\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../backend.Tests/Fixtures/cli/sessions/fake-session-cli.py" Link="Fixtures/cli/sessions/fake-session-cli.py" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../backend.Tests/Fixtures/quota/claude/claude-usage-v2.1.354-slow-panel.json" Link="Fixtures/quota/claude/claude-usage-v2.1.354-slow-panel.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

@@ -42,6 +42,7 @@ public sealed class GateHostMemoryTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Declared_Studio_stages_match_expected_admission()
     {
         if (!OperatingSystem.IsLinux()) return;

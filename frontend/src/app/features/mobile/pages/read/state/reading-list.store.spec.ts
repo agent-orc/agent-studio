@@ -35,6 +35,7 @@ describe('ReadingListStore', () => {
     expect(store.items().map(item => item.title)).toEqual(['Doc', 'What changed in version 1.0', 'Report from Quality']);
     expect(store.extrasFailed()).toBe(false);
     expect(store.find('Demo App', 'DEMO-W1')).toBe(store.find('PROJ-1', 'doc'));
+    expect(store.find('demo-app', 'doc')).toBe(store.find('PROJ-1', 'doc'));
     expect(store.find('PROJ-1', 'other')).toBeNull();
   });
 
@@ -55,19 +56,19 @@ describe('ReadingListStore', () => {
     expect(store.items()).toHaveLength(1);
   });
 
-  it('tells offline, denied and failed apart, and keeps a list that was loaded once', () => {
+  it('tells offline, denied and failed apart, and keeps a list that was loaded once', async () => {
     const { store, http, brief } = create();
     store.ensureLoaded();
     store.ensureLoaded();
     http.expectOne(BRIEF).error(new ProgressEvent('error'), { status: 0 });
-    expect(store.state()).toBe('offline');
+    await vi.waitFor(() => expect(store.state()).toBe('offline'));
     store.refresh();
     expect(store.state()).toBe('loading');
     http.expectOne(BRIEF).flush(null, { status: 403, statusText: 'Forbidden' });
-    expect(store.state()).toBe('denied');
+    await vi.waitFor(() => expect(store.state()).toBe('denied'));
     store.refresh();
     http.expectOne(BRIEF).flush(null, { status: 500, statusText: 'Error' });
-    expect(store.state()).toBe('error');
+    await vi.waitFor(() => expect(store.state()).toBe('error'));
     store.refresh();
     brief();
     store.refresh();
@@ -75,10 +76,10 @@ describe('ReadingListStore', () => {
     expect(store.state()).toBe('ready');
   });
 
-  it('shows a read the shell does not allow as denied', () => {
+  it('shows a read the shell does not allow as denied', async () => {
     const { store } = create(true);
     store.refresh();
-    expect(store.state()).toBe('denied');
+    await vi.waitFor(() => expect(store.state()).toBe('denied'));
   });
 
   it('finds one report also when it is old, and names no one when the team cannot be read', () => {

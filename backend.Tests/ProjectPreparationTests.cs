@@ -38,6 +38,7 @@ public sealed class ProjectPreparationTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Minimal_schema_two_document_and_schema_required_fields_match_runtime()
     {
         const string minimal = "schemaVersion: 2\nproject:\n  id: example-project\nstack: [node]\ncommands:\n  prepare: .agent-studio/prepare\n";
@@ -59,6 +60,7 @@ public sealed class ProjectPreparationTests : IDisposable
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData("MODE", true)]
     [InlineData("npm_token", false)]
     [InlineData("NPM_TOKEN", false)]
@@ -334,6 +336,7 @@ public sealed class ProjectPreparationTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Agent_studio_project_definition_resolves_its_release_identity_sources()
     {
         var read = ProjectDefinitionReader.ReadWorkspace(FindRepositoryRoot());

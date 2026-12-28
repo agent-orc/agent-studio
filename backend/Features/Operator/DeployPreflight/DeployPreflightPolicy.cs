@@ -38,6 +38,19 @@ public static class DeployPreflightPolicy
     }
 }
 
+public enum DeploySwitchWindowAction { Refuse, Hold, Open }
+
+/// <summary>A request either holds integration admission for at most two hours or opens it, never both.</summary>
+public static class DeploySwitchWindowPolicy
+{
+    public static DeploySwitchWindowAction Decide(DateTimeOffset? untilUtc, bool open, DateTimeOffset now)
+    {
+        if (open) return untilUtc is null ? DeploySwitchWindowAction.Open : DeploySwitchWindowAction.Refuse;
+        return untilUtc > now && untilUtc <= now.AddHours(2)
+            ? DeploySwitchWindowAction.Hold : DeploySwitchWindowAction.Refuse;
+    }
+}
+
 public sealed record DeployHostVersion(string HostId, string Version);
 public sealed record DeployPlanStep(int Order, string Kind, string Version, int ProtocolVersion,
     IReadOnlyList<DeployHostVersion>? Hosts = null);

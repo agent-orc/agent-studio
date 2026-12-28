@@ -621,7 +621,7 @@ Do **not** select by CSS class names; they belong to styling and change often.
 | `tab-label-tooltip-alignment.spec.ts` | restored task view hides its watch path in the view title in both themes |
 | `url-preview-failure-recovery.spec.ts` | offline 4184 is actionable, responsive, and links to quick setup |
 
-### `system/` - 24 specs
+### `system/` - 25 specs
 
 | Spec | Summary |
 |------|---------|
@@ -638,6 +638,7 @@ Do **not** select by CSS class names; they belong to styling and change often.
 | `f56-toast-all-notifications.spec.ts` | F56 - Toast-pattern for all notifications |
 | `live-decision-banner.spec.ts` | live decision banner renders with reply affordance |
 | `markdown-body-consolidation.spec.ts` | Markdown typography consolidation |
+| `open-tab-after-switch.spec.ts` | an open tab loads new parts after a version switch and a way back |
 | `probe-mainpage-health.spec.ts` | main page health probe |
 | `runner-architecture.spec.ts` | ADR-0044 runner architecture surfaces |
 | `stop-no-error-modal.spec.ts` | Stop -> stopped (no error modal) |
@@ -747,7 +748,7 @@ Do **not** select by CSS class names; they belong to styling and change often.
 | `undo-state-move.spec.ts` | Detail header - state-change undo toast |
 | `verbose-debug-overlay.spec.ts` | Verbose Debug overlay - task workbench |
 
-### `visual-evidence/` - 14 specs
+### `visual-evidence/` - 15 specs
 
 | Spec | Summary |
 |------|---------|
@@ -757,6 +758,7 @@ Do **not** select by CSS class names; they belong to styling and change often.
 | `f20-diff-syntax-highlighting.spec.ts` | F20 - diff body syntax highlighting |
 | `f23-shared-menu.spec.ts` | F23 shared <app-menu> migrations, including the System tools menu in Workspace settings |
 | `job-screenshots-in-protocol.spec.ts` | Job artifacts harvesting (images-and-protocol) |
+| `member-pictures.spec.ts` | Member picture overview |
 | `presentation-capture.spec.ts` | presentation still 01 - cross-lane board |
 | `prompt-screenshot-attachment.spec.ts` | Prompt editor - screenshot attachments |
 | `readme-screenshots.spec.ts` | readme screenshots - board and task detail states |

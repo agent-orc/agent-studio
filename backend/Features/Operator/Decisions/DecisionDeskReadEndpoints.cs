@@ -2,7 +2,7 @@ using AgentStudio.Security;
 
 namespace AgentStudio.Operator;
 
-// These two read routes render an installation host handoff in standalone mode.
+// These routes stay open in standalone mode, where the list holds the installation's host handoffs.
 internal sealed class StandaloneDecisionDeskReadRoute
 {
     internal static readonly StandaloneDecisionDeskReadRoute Instance = new();

@@ -83,6 +83,12 @@ public sealed partial class AccessSecurityStore
         }
     }
 
+    /// <summary>The duration the Owner chose for the workspace, or the default.</summary>
+    internal string TeamGrantDuration(string workspaceId)
+    {
+        lock (_gate) return TeamGrantDurationLocked(StateLocked(), workspaceId);
+    }
+
     /// <summary>
     /// The rights of the given members, over the grants a team renewal extends. <c>EndsAtUtc</c> is the first
     /// end among the dated grants; a past time means that a member already lost its permission.

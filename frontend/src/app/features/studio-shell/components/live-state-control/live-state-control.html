@@ -24,6 +24,15 @@
           @if (developKnown()) {
             <app-status-indicator [tone]="developTone()" [label]="developLabel()" [detail]="developDetail()"
                                   [wrap]="true" testId="board-develop-state" />
+            @if (develop()?.lineStop) {
+              @if (developFailedCommands(); as failed) {
+                <span class="live-state__line" data-testid="studio-live-develop-failed">Failed: {{ failed }}</span>
+              }
+              @if (develop()?.lastRed; as red) {
+                <span class="live-state__hint live-state__hint--line" data-testid="studio-live-develop-run">Run of {{ red.finishedAtUtc ? (red.finishedAtUtc | date:'medium':undefined:'en-US') : 'unknown time' }} on <span class="live-state__mono">{{ red.tipSha.slice(0, 12) }}</span></span>
+              }
+              <span class="live-state__line" data-testid="studio-live-develop-effect">Blocks new releases until a full run is green.</span>
+            }
             @if (develop()?.lastGreenSha; as sha) {
               <span class="live-state__hint">Last green <span class="live-state__mono">{{ sha.slice(0, 12) }}</span></span>
             }

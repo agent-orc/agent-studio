@@ -1,0 +1,15 @@
+@use '../../../../styles/mixins' as studio;
+@use './work';
+
+@include studio.action-buttons;
+@include work.heading;
+
+:host { max-width: 1180px; }
+:host, .loading { display: grid; gap: var(--studio-spacing-5); min-width: 0; }
+.columns { display: grid; grid-template-columns: minmax(0, 1fr) 336px; align-items: start; gap: var(--studio-spacing-5); }
+.main { display: grid; gap: var(--studio-spacing-5); min-width: 0; }
+.failed { @include work.muted; display: flex; flex-wrap: wrap; align-items: center; gap: var(--studio-spacing-2); }
+
+@media (width < 1000px) {
+  .columns { grid-template-columns: minmax(0, 1fr); }
+}

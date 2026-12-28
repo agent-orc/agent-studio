@@ -62,7 +62,9 @@ internal static class PostMergeWindowClaims
 
     public static IResult Refuse(HttpContext context, string reason, int status = StatusCodes.Status409Conflict)
     {
-        context.Response.Headers[PostMergeClaimProtocol.RefusalHeader] = reason;
+        // Response headers carry ASCII only, and a reason can name a host.
+        context.Response.Headers[PostMergeClaimProtocol.RefusalHeader]
+            = string.Concat(reason.Select(character => character is >= ' ' and <= '~' ? character : '?'));
         return Results.StatusCode(status);
     }
 
@@ -170,23 +172,38 @@ internal static class PostMergeWindowClaims
             return RefuseClaim(context, "The coding instance is not open for post-merge work.");
         if (request.OccupiedSlots < 0 || request.RepositoryUrl != target.RepositoryUrl || request.Branch != target.Branch
             || request.ReadTip is not { Length: 40 } || !request.ReadTip.All(Uri.IsHexDigit)
-            || request.LoadPerCore is { } load && (!double.IsFinite(load) || load < 0))
+            || request.LoadPerCore is { } load && (!double.IsFinite(load) || load < 0)
+            || request.MaxLoadPerCore is { } limit && !PostMergeClaimProtocol.IsValidLoadLimit(limit))
             return RefuseClaim(context, "Claim does not match the discovered target or probe requirements.");
 
         var state = store.Read(project.Id);
-        var codingHasCapacity = !request.PlacementOnly && host.Telemetry?.ClaimLoadGate?.State != "closed"
-            && MayExecute(host, state)
-            && MonolithTransitionAdapter.PostMergeHostHasCapacity(occupied, slots, request.LoadPerCore, PostMergeClaimProtocol.MaxLoadPerCore);
-        var canObserveAndPlace = !codingHasCapacity
-            && (request.PlacementOnly || (await gates.PostMergeHostsAsync(ct)).Gate);
         var now = clock.GetUtcNow();
         var active = state.ActiveRun;
         var custody = active is null ? null : store.ReadCustody(project.Id);
+        var recovering = custody is not null && custody.Owner == request.RecoveryOwner && active?.ExecutionHost == host.HostId;
+        var mayExecute = MayExecute(host, state);
+        // AGT-5583: a dedicated host that cannot execute must not keep the window from the others.
+        var dedicated = request.Dedicated && mayExecute;
+        var asked = store.ReadDedicatedRequest(project.Id);
+        if (dedicated || asked?.RunnerId == host.RunnerId)
+            store.WriteDedicatedRequest(project.Id, asked = dedicated ? new(host.RunnerId, host.HostId, now) : null);
+        if (!dedicated && !recovering && asked is not null
+            && MonolithTransitionAdapter.PostMergeLeftToDedicatedHost(asked.AskedAtUtc, now))
+        {
+            store.ObserveDedicatedWait(project.Id, asked.HostId);
+            return RefuseClaim(context, PostMergeClaimProtocol.DedicatedHostWait(asked.HostId));
+        }
+
+        var maxLoad = request.MaxLoadPerCore ?? PostMergeClaimProtocol.MaxLoadPerCore;
+        var codingHasCapacity = !request.PlacementOnly && mayExecute
+            && !MonolithTransitionAdapter.PostMergeClaimGateHoldsWindow(host.Telemetry?.ClaimLoadGate, maxLoad)
+            && MonolithTransitionAdapter.PostMergeHostHasCapacity(occupied, slots, request.LoadPerCore, maxLoad);
+        var canObserveAndPlace = !codingHasCapacity
+            && (request.PlacementOnly || (await gates.PostMergeHostsAsync(ct)).Gate);
         var previous = store.ReadGrant(project.Id);
         var live = previous is not null && previous.Lease.ExpiresAtUtc > now;
         var sameInstance = live && previous!.RunnerId == host.RunnerId && previous.InstanceId == host.InstanceId;
         var mayObserveAndPlace = canObserveAndPlace && (!sameInstance || previous!.Lease.PlacementOnly);
-        var recovering = custody is not null && custody.Owner == request.RecoveryOwner && active?.ExecutionHost == host.HostId;
         var replaceable = active is null || MonolithTransitionAdapter.PostMergeCustodyMayReplace(
             active.StartedAtUtc, active.Kind, custody?.ExpiresAtUtc, now);
         if (!MonolithTransitionAdapter.PostMergeMayClaimWindow(live, sameInstance, recovering, replaceable,

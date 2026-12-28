@@ -4,6 +4,7 @@ import { firstValueFrom } from 'rxjs';
 import type { PrepareWorkbenchDecisionRequest } from '../../../models/project-docs.model';
 import { AuthSessionState } from '../../../services/auth.service';
 import { STEP_UP_ACTIONS, type StepUpTarget } from '../../../models/step-up.model';
+import { connectionLost } from '../../../services/server-connection.service';
 import { refusedStepUp } from '../../../services/step-up-error';
 import { TaskService } from '../../../services/task.service';
 import { WorkbenchDecisionStore } from '../../../services/workbench-decision.store';
@@ -40,8 +41,12 @@ function operationKey(): string {
   return 'phone-' + (globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`);
 }
 
+function keyId(question: DecideQuestion, reply: DecideReply): string {
+  return JSON.stringify([question.item.occurrenceId, question.detail?.revision, reply]);
+}
+
 function failureText(error: unknown): string {
-  if (error instanceof HttpErrorResponse && error.status === 0) return 'There is no connection. Your answer was not confirmed.';
+  if (connectionLost(error)) return 'There is no connection. Your answer was not confirmed.';
   const body = error instanceof HttpErrorResponse ? error.error : error;
   const message = typeof body?.message === 'string' ? body.message.trim() : '';
   if (message && message.length <= 200 && !MACHINE_TEXT.test(message)) return message;
@@ -73,17 +78,21 @@ export class DecideQuestionService {
     }
   }
 
-  async send(question: DecideQuestion, reply: DecideReply): Promise<DecideOutcome> {
-    const keyId = JSON.stringify([question.item.occurrenceId, question.detail?.revision, reply]);
-    const key = this.keys.get(keyId) ?? operationKey();
-    this.keys.set(keyId, key);
+  /** The key of an answer that is on its way or was lost, else a new one. */
+  keyOf(question: DecideQuestion, reply: DecideReply): string {
+    return this.keys.get(keyId(question, reply)) ?? operationKey();
+  }
+
+  async send(question: DecideQuestion, reply: DecideReply, key = this.keyOf(question, reply)): Promise<DecideOutcome> {
+    const id = keyId(question, reply);
+    this.keys.set(id, key);
     try {
       await this.deliver(question, reply, key);
-      this.keys.delete(keyId);
+      this.keys.delete(id);
       return { kind: 'sent' };
     } catch (error: unknown) {
       // The server answered, so the next attempt is a new request.
-      if (!(error instanceof HttpErrorResponse && error.status === 0)) this.keys.delete(keyId);
+      if (!connectionLost(error)) this.keys.delete(id);
       const label = question.options.find(option => option.id === reply.optionIds[0])?.label ?? reply.optionIds[0];
       const target = refusedStepUp(error, question.kind === 'approval' ? STEP_UP_ACTIONS.operatorApprovalDecide : STEP_UP_ACTIONS.teamMemberChange,
         `You confirm the answer “${label}” to “${question.title}”.`);

@@ -1,5 +1,5 @@
-import type { GroupedJobs, TaskInfo } from './task.model';
-import { TaskState } from './task.model';
+import type { BoardCardReference, GroupedJobs, GroupedJobsResponse, TaskInfo } from './task.model';
+import { TaskState, boardCardReferenceKey } from './task.model';
 import { laneName } from './lane-presentation';
 
 /**
@@ -134,14 +134,17 @@ export const RECENT_COMPLETED_DAYS = 5;
  * One row per project with open cards by lane, and a total row that is the
  * column sum of the rows. `projects` names the registry projects to list even
  * without cards; a project that only the board knows still gets its row, so
- * the open total always equals the board's open total.
+ * the open total always equals the board's open total. `recentDays` is the
+ * window of `completedRecent`.
  */
-export function projectWorkTable(grouped: GroupedJobs, projects: readonly string[], nowMs: number): ProjectWorkTable {
+export function projectWorkTable(
+  grouped: GroupedJobs, projects: readonly string[], nowMs: number, recentDays = RECENT_COMPLETED_DAYS,
+): ProjectWorkTable {
   const names = [...projects];
   for (const task of allTasks(grouped)) {
     if (task.projectName && !names.includes(task.projectName)) names.push(task.projectName);
   }
-  const since = nowMs - RECENT_COMPLETED_DAYS * 86_400_000;
+  const since = nowMs - recentDays * 86_400_000;
   const rows = names.map((project): ProjectWorkRow => ({
     project,
     summary: summarizeOpenWork(grouped, project),
@@ -149,6 +152,26 @@ export function projectWorkTable(grouped: GroupedJobs, projects: readonly string
       .filter(task => task.projectName === project && laneSince(task) >= since && laneSince(task) <= nowMs).length,
   }));
   return { rows, totals: columnTotals(rows) };
+}
+
+/**
+ * The board feed with the cards it holds back. The server sends the newest 20
+ * completed cards, and the first 20 of an open lane with more than 100, and
+ * lists the rest as `laneReferences`. Those references name the project and the
+ * time a card entered its lane, which is all a count reads; use the result for
+ * counting only. A card the feed holds in any lane is where the feed says.
+ */
+export function withUnloadedCards(grouped: GroupedJobs, references: GroupedJobsResponse['laneReferences']): GroupedJobs {
+  const lanes = Object.entries(references ?? {}) as [keyof GroupedJobs, BoardCardReference[]][];
+  if (!lanes.length) return grouped;
+  const loaded = new Set(allTasks(grouped).map(task => `${task.projectName}::${task.key ?? task.id}`));
+  const complete = { ...grouped };
+  for (const [lane, cards] of lanes) {
+    const missing = cards.filter(card => !loaded.has(boardCardReferenceKey(card)))
+      .map(({ projectName, key, enteredLaneAt }) => ({ projectName, key, id: key, enteredLaneAt }) as TaskInfo);
+    complete[lane] = [...laneTasks(grouped, lane), ...missing];
+  }
+  return complete;
 }
 
 function columnTotals(rows: readonly ProjectWorkRow[]): ProjectWorkTable['totals'] {

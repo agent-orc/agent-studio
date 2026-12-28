@@ -19,7 +19,7 @@ import { WORKSPACE_SETTINGS_PAGE_TITLES, workspaceSettingsPage, type WorkspaceSe
  * reachable from the sidebar.
  */
 export type StudioNavItemId =
-  | 'overview' | 'taskboard' | 'projects' | 'decisions' | 'progress' | 'benchmark' | 'chat'
+  | 'overview' | 'taskboard' | 'workspaces' | 'projects' | 'decisions' | 'progress' | 'benchmark' | 'chat'
   | 'documents' | 'wiki' | 'goals' | 'team' | 'instructions'
   | 'development' | 'delivery' | 'operations' | 'insights'
   | 'users' | 'installation' | 'settings' | 'style-system';
@@ -32,6 +32,7 @@ export type StudioNavTarget =
   | { kind: 'magazine' }
   | { kind: 'board' }
   | { kind: 'projects' }
+  | { kind: 'workspaces' }
   | { kind: 'decisions'; view: DecisionsView }
   | { kind: 'progress' }
   | { kind: 'benchmark' }
@@ -59,8 +60,9 @@ interface StudioNavView {
 export interface StudioNavItem {
   readonly id: StudioNavItemId;
   readonly label: string;
-  /** The first view is what the sidebar item opens. */
   readonly views: readonly StudioNavView[];
+  /** Id of the view the sidebar item opens; the first view when absent. */
+  readonly startView?: string;
   /** Shown only to owner and operator sessions; product and approver sessions never reached these views. */
   readonly operatorOnly?: true;
 }
@@ -145,10 +147,12 @@ export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
         view('hosts', 'Remote hosts', { kind: 'settings', section: 'remote-hosts' }),
         view('project-operations', 'Project operations', { kind: 'hub', section: 'operations' }),
         view('environment', 'Environment', { kind: 'environment' })),
-      operatorItem('insights', 'Insights',
+      // AGT-5423: Improvements is the first tab; the sidebar item still opens Cycle time.
+      { ...operatorItem('insights', 'Insights',
+        view('improvements', 'Improvements', { kind: 'hub', section: 'improvements' }),
         view('cycle-time', 'Cycle time', { kind: 'hub', section: 'cycle-time' }),
         view('tokens', 'Token usage', { kind: 'hub', section: 'token-usage' }),
-        view('graph', 'Graph', { kind: 'graph' })),
+        view('graph', 'Graph', { kind: 'graph' })), startView: 'cycle-time' },
     ],
   },
   {
@@ -166,18 +170,36 @@ export function workspaceSettingsPageTitle(section: string): string {
   return WORKSPACE_SETTINGS_PAGE_TITLES[workspaceSettingsPage(section)];
 }
 
-const STUDIO_NAV_ITEMS: readonly StudioNavItem[] = STUDIO_NAV_GROUPS.flatMap(group => group.items);
+/**
+ * AGT-5561: the header's workspace name opens the Workspaces page. The compact
+ * header has no workspace name, so the navigation lists the page there only.
+ */
+const WORKSPACES_ITEM = item('workspaces', 'Workspaces', view('workspaces', 'Workspaces', { kind: 'workspaces' }));
 
-/** The groups a session sees: operator-only items drop out, and so does a group left empty. */
-export function visibleNavGroups(operator: boolean): readonly StudioNavGroup[] {
-  if (operator) return STUDIO_NAV_GROUPS;
-  return STUDIO_NAV_GROUPS
+const STUDIO_NAV_ITEMS: readonly StudioNavItem[] = [...STUDIO_NAV_GROUPS.flatMap(group => group.items), WORKSPACES_ITEM];
+
+/**
+ * The groups a session sees: operator-only items drop out, and so does a group
+ * left empty. `workspaces` adds the Workspaces page before Projects.
+ */
+export function visibleNavGroups(operator: boolean, workspaces = false): readonly StudioNavGroup[] {
+  const groups = workspaces ? STUDIO_NAV_GROUPS.map(group => ({
+    ...group, items: group.items.flatMap(entry => entry.id === 'projects' ? [WORKSPACES_ITEM, entry] : [entry]),
+  })) : STUDIO_NAV_GROUPS;
+  if (operator) return groups;
+  return groups
     .map(group => ({ ...group, items: group.items.filter(entry => !entry.operatorOnly) }))
     .filter(group => group.items.length > 0);
 }
 
 export function studioNavItem(id: StudioNavItemId): StudioNavItem {
   return STUDIO_NAV_ITEMS.find(candidate => candidate.id === id)!;
+}
+
+/** What a click on the sidebar item opens. */
+export function studioNavStartTarget(id: StudioNavItemId): StudioNavTarget {
+  const { views, startView } = studioNavItem(id);
+  return (views.find(candidate => candidate.id === startView) ?? views[0]).target;
 }
 
 /** The sidebar item and view tab that own the active view. */
@@ -198,6 +220,7 @@ const HUB_RAIL_LOCATIONS: Readonly<Record<string, StudioNavLocation>> = {
   releases: { item: 'delivery', view: 'releases' },
   'studio-releases': { item: 'delivery', view: 'releases' },
   operations: { item: 'operations', view: 'project-operations' },
+  improvements: { item: 'insights', view: 'improvements' },
   'cycle-time': { item: 'insights', view: 'cycle-time' },
   'token-usage': { item: 'insights', view: 'tokens' },
   prompts: { item: 'instructions', view: 'prompts' },
@@ -223,6 +246,7 @@ export function resolveStudioNav(tab: StudioTab | null, settingsSection: string,
       if (tab.page === 'style-system') return { item: 'style-system', view: 'style-system' };
       if (tab.page === 'chat') return { item: 'chat', view: 'chat' };
       if (tab.page === 'projects') return { item: 'projects', view: 'projects' };
+      if (tab.page === 'workspaces') return { item: 'workspaces', view: 'workspaces' };
       if (tab.page === 'progress') return { item: 'progress', view: 'progress' };
       if (tab.page === 'benchmark') return { item: 'benchmark', view: 'benchmark' };
       if (tab.page === 'insights') return { item: 'insights', view: 'cycle-time' };

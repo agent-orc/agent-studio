@@ -2891,12 +2891,11 @@ public sealed partial class TaskServerStore
                 }), ct);
             var execution = request.OutcomeDecision;
             var observedProvider = execution?.RawFacts.EffectiveCliType ?? request.SessionContinuation?.Provider;
-            var providerFailure = execution?.Outcome is ExecutionOutcomeKind.CliCrash
-                or ExecutionOutcomeKind.TransientModelCapacity or ExecutionOutcomeKind.ProviderRejectedRequest;
+            var cause = execution is null ? ProviderCallCauses.Unknown : ProviderOutagePolicy.Classify(execution);
             await CompleteModelRouteAssignmentsAsync(connection, transaction, runId, (assignment, _) =>
                 execution?.RawFacts.LaunchFailed == true || observedProvider is not null
                     && !string.Equals(observedProvider, assignment.Route.CliType, StringComparison.OrdinalIgnoreCase)
-                    ? null : providerFailure, ct);
+                    ? null : cause, ct);
             completed = new RunDto(
                 runId,
                 lease.TaskId,
@@ -5086,6 +5085,7 @@ public sealed partial class TaskServerStore
         await ApplyModelRouteAssignmentMigrationAsync(connection, ct);
         await ApplyOneShotJobMigrationAsync(connection, ct);
         await EnsureColumnAsync(connection, "one_shot_jobs", "claim_instance_id", "TEXT", ct);
+        await EnsureColumnAsync(connection, "one_shot_jobs", "cause", "TEXT", ct);
         await ApplyReviewPackageMigrationAsync(connection, ct);
         await ApplyGateMigrationAsync(connection, ct);
         await ApplyPostWorkMigrationAsync(connection, ct);

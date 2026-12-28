@@ -27,6 +27,7 @@ public sealed class MoveRouteLatencyTests(ITestOutputHelper output)
     private const int Moves = 50;
 
     [Fact]
+    [Trait("Measurement", "true")]
     public async Task Move_route_answers_under_one_second_at_p95_on_2000_cards()
     {
         var root = Path.Combine(Path.GetTempPath(), "move-route-latency-" + Guid.NewGuid().ToString("N"));

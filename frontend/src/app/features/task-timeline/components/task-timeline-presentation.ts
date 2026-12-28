@@ -47,6 +47,7 @@ const KIND_LABELS: Readonly<Record<string, string>> = {
   [TIMELINE_KIND.deliveryUnverified]: 'Delivery unverified - stamp refused',
   [TIMELINE_KIND.integrationPendingWarning]: 'Delivery not integrated',
   [TIMELINE_KIND.integrationRecoveryQueued]: 'Integration recovery queued',
+  [TIMELINE_KIND.integrationWithdrawn]: 'Delivery not merged',
   [TIMELINE_KIND.followUpConsumed]: 'Follow-up delivered',
   [TIMELINE_KIND.followUpSuperseded]: 'Follow-up superseded',
   [TIMELINE_KIND.steeringFeedback]: 'Steering receipt',
@@ -82,6 +83,8 @@ const HIDDEN_BY_KIND: Readonly<Record<string, ReadonlySet<string>>> = {
     'cli', 'source', 'sources', 'sourceItems', 'mcp', 'model', 'thinkingLevel', 'permissionMode',
   ]),
   [TIMELINE_KIND.laneChanged]: new Set(['from', 'to']),
+  // The summary names both lanes and the branch.
+  [TIMELINE_KIND.integrationWithdrawn]: new Set(['from', 'to', 'integrationBranch', 'stage']),
   // `released` is the title; the dependent key list is the audit value and stays.
   [TIMELINE_KIND.taskReleased]: new Set(['released']),
   [TIMELINE_KIND.taskSpawned]: new Set(['targetProject', 'targetKey', 'targetJobId']),

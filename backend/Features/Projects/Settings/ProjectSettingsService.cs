@@ -1272,7 +1272,7 @@ public partial class ProjectSettingsService
     public void SetAcceptanceRail(string projectName, bool enabled, int dailyCap)
     {
         if (dailyCap < 1) throw new ArgumentOutOfRangeException(nameof(dailyCap));
-        UpdateAcceptanceRail(projectName, current => current with
+        UpdateStrict(projectName, current => current with
         {
             AcceptanceRailMayAccept = enabled,
             AcceptanceRailDailyCap = dailyCap,
@@ -1284,7 +1284,7 @@ public partial class ProjectSettingsService
     internal string? ReserveAcceptanceRailSlot(string projectName, DateOnly day)
     {
         string? refusal = null;
-        UpdateAcceptanceRail(projectName, current =>
+        UpdateStrict(projectName, current =>
         {
             var used = current.AcceptanceRailUsageDay == day ? current.AcceptanceRailUsedToday : 0;
             if (!current.AcceptanceRailMayAccept)
@@ -1301,12 +1301,20 @@ public partial class ProjectSettingsService
     }
 
     internal void ReleaseAcceptanceRailSlot(string projectName, DateOnly day)
-        => UpdateAcceptanceRail(projectName, current => current.AcceptanceRailUsageDay == day
+        => UpdateStrict(projectName, current => current.AcceptanceRailUsageDay == day
             && current.AcceptanceRailUsedToday > 0
             ? current with { AcceptanceRailUsedToday = current.AcceptanceRailUsedToday - 1 }
             : current);
 
-    private void UpdateAcceptanceRail(string projectName, Func<ProjectSettings, ProjectSettings> update)
+    public void SetReleaseAfterGreenDeploy(string projectName, bool enabled)
+        => UpdateStrict(projectName, current => current with { ReleaseAfterGreenDeploy = enabled });
+
+    /// <summary>Null removes the measure of success.</summary>
+    public void SetSuccessMeasure(string projectName, SuccessMeasure? measure)
+        => UpdateStrict(projectName, current => current with { SuccessMeasure = measure });
+
+    /// <summary>Keeps the previous settings when the write fails, and lets the caller see the failure.</summary>
+    private void UpdateStrict(string projectName, Func<ProjectSettings, ProjectSettings> update)
     {
         EnsureLoaded();
         lock (_lock)

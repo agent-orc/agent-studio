@@ -33,6 +33,7 @@ public static class StepUpActions
     public const string RouteChangeConfirm = "route-change.confirm";
     public const string RunnerCapacityChange = "runner-capacity.change";
     public const string DevelopStopLift = "develop-stop.lift";
+    public const string GreenDeployReleaseSet = "project.green-deploy-release.set";
     public const string BenchRunStart = "bench-run.start";
 
     public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal)
@@ -41,7 +42,7 @@ public static class StepUpActions
         TeamGrantsRenew, TeamGrantDurationChange, OperatorSignInConfirm, OperatorBatchDecide, OperatorApprovalDecide, SessionLimitsChange,
         AgentLifetimeLimitChange, OperatorClassRearm, ConfirmationLevelChange, BreakGlassCredentialIssue,
         BreakGlassWindowOpen, TeamMemberChange, OperatorFamilyEnable, RouteChangeConfirm, RunnerCapacityChange,
-        DevelopStopLift, BenchRunStart,
+        DevelopStopLift, GreenDeployReleaseSet, BenchRunStart,
     };
 }
 

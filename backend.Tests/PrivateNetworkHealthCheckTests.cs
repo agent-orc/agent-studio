@@ -79,6 +79,7 @@ public sealed class PrivateNetworkHealthCheckTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Json_schema_declares_every_environment_key()
     {
         using var schema = JsonDocument.Parse(File.ReadAllText(

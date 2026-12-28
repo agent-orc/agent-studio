@@ -26,6 +26,7 @@ public static partial class SecretAccessPolicy
     public const string GitHubAppPrivateKeyName = "AGENT_STUDIO_GITHUB_APP_PRIVATE_KEY";
     public const string GitHubAppClientSecretName = "AGENT_STUDIO_GITHUB_APP_CLIENT_SECRET";
     public const string GitHubPublishAppPrivateKeyName = "AGENT_STUDIO_GITHUB_PUBLISH_APP_PRIVATE_KEY";
+    public const string PushSigningKeyName = "AGENT_STUDIO_PUSH_SIGNING_KEY";
     public const string GitHubProvisioningTokenName = "AGENT_STUDIO_GITHUB_PROVISIONING_TOKEN";
 
     /// <summary>
@@ -36,7 +37,7 @@ public static partial class SecretAccessPolicy
     /// </summary>
     public static bool IsPlatformOnly(string? name)
         => name is GitHubAppPrivateKeyName or GitHubAppClientSecretName or GitHubPublishAppPrivateKeyName
-            or GitHubProvisioningTokenName
+            or GitHubProvisioningTokenName or PushSigningKeyName
             or "quality-studio/api-token" or "quality-studio/signing-key"
             || name?.StartsWith(BenchUsageReaderPrefix, StringComparison.OrdinalIgnoreCase) == true
                 && Guid.TryParseExact(name[BenchUsageReaderPrefix.Length..], "N", out _);

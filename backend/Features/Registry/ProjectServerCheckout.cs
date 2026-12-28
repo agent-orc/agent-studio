@@ -27,13 +27,16 @@ public sealed record ProjectServerCheckoutStatus(
 /// URL project, and only its first non-archived one, so every further URL
 /// project escalated its first card with <c>server-checkout-missing</c> and
 /// needed a shell on the Studio host. The clone uses the project's verified
-/// first-run credential on the local profile when one exists, else the host's own Git access.
+/// first-run credential on the local profile when one exists, else a token of the connected
+/// GitHub App for this repository, else the host's own Git access. AGT-5513: it also starts
+/// by itself when a project without a checkout gets its repository URL.
 /// </summary>
 public sealed class ProjectServerCheckoutService
 {
     private readonly ProjectRegistry _projects;
     private readonly AgentStudio.Projects.ProjectSettingsService _settings;
     private readonly LocalFirstRunGitSetup _credentials;
+    private readonly ProjectRepositoryAccess _access;
     private readonly AgentStudio.Tasks.TaskScannerService? _scanner;
     private readonly AgentStudio.Runner.TaskRunnerService? _runners;
     private readonly IReadOnlyDictionary<string, string?> _environment;
@@ -42,12 +45,12 @@ public sealed class ProjectServerCheckoutService
     private readonly bool _networked;
 
     public ProjectServerCheckoutService(ProjectRegistry projects,
-        AgentStudio.Projects.ProjectSettingsService settings, LocalFirstRunGitSetup credentials,
+        AgentStudio.Projects.ProjectSettingsService settings, LocalFirstRunGitSetup credentials, ProjectRepositoryAccess access,
         AgentStudio.Tasks.TaskScannerService scanner, AgentStudio.Runner.TaskRunnerService runners, IConfiguration configuration)
-        : this(projects, settings, credentials, scanner, runners, null, SecurityProfiles.IsNetworked(configuration)) { }
+        : this(projects, settings, credentials, access, scanner, runners, null, SecurityProfiles.IsNetworked(configuration)) { }
 
     internal ProjectServerCheckoutService(ProjectRegistry projects,
-        AgentStudio.Projects.ProjectSettingsService settings, LocalFirstRunGitSetup credentials,
+        AgentStudio.Projects.ProjectSettingsService settings, LocalFirstRunGitSetup credentials, ProjectRepositoryAccess access,
         AgentStudio.Tasks.TaskScannerService? scanner, AgentStudio.Runner.TaskRunnerService? runners,
         IReadOnlyDictionary<string, string?>? environment, bool networked = false)
     {
@@ -55,6 +58,7 @@ public sealed class ProjectServerCheckoutService
         _projects = projects;
         _settings = settings;
         _credentials = credentials;
+        _access = access;
         _scanner = scanner;
         _runners = runners;
         _environment = environment ?? new Dictionary<string, string?>();
@@ -92,8 +96,51 @@ public sealed class ProjectServerCheckoutService
                 throw new InvalidOperationException("Add a repository URL before creating a server checkout.");
             var started = observed with { State = "running", Step = "clone", Error = null };
             _jobs[project.Id] = started;
-            _ = Task.Run(() => RunAsync(project.Id, CancellationToken.None));
+            _ = Task.Run(() => RunUntilSettledAsync(project.Id));
             return started;
+        }
+    }
+
+    /// <summary>
+    /// A saved project registered <paramref name="project"/>'s repository URL. The host
+    /// asks for its token now, and a project without a checkout gets one without a
+    /// second action. Beside a separate Task Server no token can be issued here, so
+    /// the Owner still starts the checkout.
+    /// </summary>
+    public void RepositoryUrlSaved(string? previousUrl, ProjectRecord project)
+    {
+        var url = RepositoryUrl(project);
+        if (string.Equals(url, previousUrl, StringComparison.Ordinal)) return;
+        _access.RepositoryRegistered(url);
+        if (!ServerCheckoutStartPolicy.StartsOnSave(previousUrl, url, project.Archived,
+                !string.IsNullOrWhiteSpace(project.RepositoryPath), _access.IssuesTokens)) return;
+        try { Start(project.Id); }
+        catch (Exception ex) when (ex is InvalidOperationException or KeyNotFoundException)
+        {
+            // Another request registered a checkout or removed the project first; the save itself stands.
+            SilentCatch.Note(ex, "ProjectServerCheckout: the saved repository URL needs no checkout any more");
+        }
+    }
+
+    /// <summary>A URL replaced while its clone ran is cloned next, in the same job.</summary>
+    private async Task RunUntilSettledAsync(string projectId)
+    {
+        while (true)
+        {
+            var attempted = _projects.FindById(projectId) is { } before ? RepositoryUrl(before) : null;
+            var result = await RunCheckoutAsync(projectId, CancellationToken.None);
+            lock (_gate)
+            {
+                var current = _projects.FindById(projectId);
+                var url = current is null ? null : RepositoryUrl(current);
+                if (current is null || !ServerCheckoutStartPolicy.ClonesAgain(result.State == "failed", attempted, url,
+                        !string.IsNullOrWhiteSpace(current.RepositoryPath)))
+                {
+                    _jobs[projectId] = result;
+                    return;
+                }
+                _jobs[projectId] = Observe(current) with { State = "running", Step = "clone" };
+            }
         }
     }
 
@@ -127,7 +174,11 @@ public sealed class ProjectServerCheckoutService
 
             try
             {
-                await NetworkedRepositoryCheckout.CloneToPathAsync(transport, checkout, environment, ct);
+                // A verified first-run credential was chosen for this project; the App does not replace it.
+                if (keyPath is null && credentialConfig is null)
+                    await _access.CloneAsync(origin, checkout, environment, ct);
+                else
+                    await NetworkedRepositoryCheckout.CloneToPathAsync(transport, checkout, environment, ct);
                 cloned = true;
             }
             catch (InvalidOperationException ex)

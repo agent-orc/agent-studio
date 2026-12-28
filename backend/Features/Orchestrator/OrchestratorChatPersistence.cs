@@ -486,6 +486,9 @@ public sealed class TaskServerOrchestratorChatPersistence(
             Answer = turn.Answer is { } answer
                 ? new OrchestratorChatQuestionAnswerDto(answer.QuestionId, answer.OptionId, answer.Text)
                 : null,
+            ArtifactTurn = turn.ArtifactTurn,
+            Artifacts = turn.Artifacts?.Select(item => new OrchestratorChatArtifactDto(
+                item.Name, item.Version, item.Kind, item.Rejection)).ToArray(),
             Verdict = turn.Verdict is { } verdict ? new(verdict.Position, verdict.Stance, verdict.OptionId) : null,
             Opinion = turn.Opinion is { } opinion
                 ? new(opinion.Role, opinion.QuestionTurnId, opinion.DecisionId, opinion.Turns) : null,
@@ -560,6 +563,9 @@ public sealed class TaskServerOrchestratorChatPersistence(
             Answer = turn.Answer is { } answer
                 ? new ChatQuestionAnswer(answer.QuestionId, answer.OptionId, answer.Text)
                 : null,
+            ArtifactTurn = turn.ArtifactTurn,
+            Artifacts = turn.Artifacts?.Select(item => new StudioData.ChatArtifactOutcome(
+                item.Name, item.Version, item.Kind, item.Rejection)).ToArray(),
             Verdict = turn.Verdict is { } verdict ? new(verdict.Position, verdict.Stance, verdict.OptionId) : null,
             Opinion = turn.Opinion is { } opinion
                 ? new(opinion.Role, opinion.QuestionTurnId, opinion.DecisionId, opinion.Turns) : null,

@@ -303,6 +303,10 @@ const path = `/api/tasks/${encodeURIComponent(jobId)}/release` +
 Notes:
 
 - `jobId` is the **target** (the task being released), not the dependent.
+- A project can release finished cards by itself after a green deploy; those
+  rows carry the actor `policy:green-deploy-release`. `{"released": false}`
+  takes such a release back, and the server does not set it again for the same
+  delivery.
 - The call is reversible and idempotent in effect; each call appends one
   `task_released` timeline event with the acting `X-Client-Id`, so send a real
   identity rather than a shared one when the audit trail matters.

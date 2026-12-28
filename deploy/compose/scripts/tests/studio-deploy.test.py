@@ -1,6 +1,7 @@
 """Exercise the CLI against read-only fixtures, without host access."""
 
 from contextlib import redirect_stdout, redirect_stderr
+import fcntl
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import io
@@ -111,6 +112,10 @@ class DeployDryRunTests(DryRunFixture):
     def test_red_verification(self):
         self.facts["verification"] = "red"
         self.refused("Full verification", "verification red", "--skip-kori")
+
+    def test_check_without_result_cannot_be_accepted(self):
+        self.facts["verification"] = "no-result"
+        self.refused("Full verification", "verification has no result", "--accept-red-verification", "exception")
 
     def test_no_switch_window(self):
         for state in ({"pushWait": {"taskKey": "AGT-1"}, "batches": []},
@@ -411,6 +416,11 @@ class StackComparisonTests(unittest.TestCase):
         self.assertIn("Introduced by this release:", message)
         self.assertIn("Older differences:", message)
         self.assertIn("see record", message)
+        missing = self.namespace["NOT_RETAINED"]
+        message = reporter.message(report + "\n" + missing)
+        self.assertLessEqual(len(message.encode("utf-16-le")), 1024)
+        self.assertIn("Older differences:", message)
+        self.assertTrue(message.endswith(missing))
 
     def test_standalone_command(self):
         config = self.stack / "config.json"
@@ -425,11 +435,12 @@ class StackComparisonTests(unittest.TestCase):
         self.assertNotIn(self.secret, stdout.getvalue())
 
 
-class ServerTransactionTests(unittest.TestCase):
+class ServerTransactionFixture(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         namespace = runpy.run_path(str(SCRIPTS / "studio-deploy"))
         cls.installation = namespace["Installation"]
+        cls.namespace = namespace["execute"].__globals__
         cls.refusal = namespace["Refusal"]
 
     def setUp(self):
@@ -453,12 +464,13 @@ class ServerTransactionTests(unittest.TestCase):
                          for path in (driver.env, driver.engine_env, driver.override_path)}
         driver.gate = {"studioSshHost": "gate"}
         driver.worker = root / "worker"
-        driver.commit = "a" * 40
+        driver.commit, driver.previous = "a" * 40, "b" * 40
         driver.tag = "v0.9.5-aaaaaaaaa"
         driver.refs = {"api": "api:new", "web": "web:new", "engine": "engine:new"}
         driver.ids = {"api": "api-new", "web": "web-new", "engine": "engine-new"}
         driver.base_images = {"api": "api-old", "frontend": "web-old", "orchestrator-engine": "engine-old"}
         driver.outcome = "stopped-before-switch"
+        driver.web_root, driver.web_releases = None, []
         driver.assert_original = Mock()
         driver.check_candidate_images = Mock()
         driver.gate_is_quiet = Mock(return_value=True)
@@ -468,7 +480,13 @@ class ServerTransactionTests(unittest.TestCase):
         driver.up = Mock()
         driver.capture_start_log = Mock()
         driver.check_rollback_owner = Mock()
+        driver.open_admission = Mock()
+        with redirect_stdout(io.StringIO()):
+            driver.open_transaction()
+            driver.enter("closing")
 
+
+class ServerTransactionTests(ServerTransactionFixture):
     def assert_restored(self):
         for path, contents in self.original.items():
             self.assertEqual(path.read_bytes(), contents)
@@ -478,7 +496,10 @@ class ServerTransactionTests(unittest.TestCase):
         self.driver.compose.side_effect = self.refusal("invalid Compose configuration")
         with self.assertRaisesRegex(self.refusal, "invalid Compose configuration"):
             self.driver.override()
+        self.driver.settle()
         self.assert_restored()
+        self.assertEqual(self.driver.phase, "prepared")
+        self.driver.open_admission.assert_called_once()
         self.driver.up.assert_not_called()
 
     def test_server_health_failure_restores_and_restarts_prior_release(self):
@@ -491,16 +512,176 @@ class ServerTransactionTests(unittest.TestCase):
         self.assert_restored()
         self.driver.check_rollback_owner.assert_called_once()
         self.driver.up.assert_called_once_with(self.driver.stack, "api", "frontend")
-        self.assertEqual(self.driver.outcome, "rolled-back")
+        self.assertEqual((self.driver.outcome, self.driver.phase), ("rolled-back", "went-back"))
 
     def test_replaced_api_preserves_recovery_marker(self):
         self.driver.override()
         self.driver.observe_switch = Mock(side_effect=self.refusal("replaced: API is running another image"))
         with self.assertRaisesRegex(self.refusal, "replaced"):
-            self.driver.switch()
+            self.driver.perform("switch", None)
+        self.assertEqual((self.driver.phase, self.driver.cause), ("needs-operator", "replaced"))
         self.driver.up.assert_not_called()
         self.assertTrue(self.driver.pending.exists())
         self.assertEqual(self.driver.outcome, "partial")
+
+
+class RetainedWebAssetTests(ServerTransactionFixture):
+    """Files for open tabs across preflight, switch, way back and cleanup."""
+
+    def setUp(self):
+        super().setUp()
+        self.root = self.driver.stack.parent
+        self.assets = self.root / "data/web-assets"
+        (self.assets / "files").mkdir(parents=True)
+        caddyfile = self.driver.stack / "Caddyfile.frontend"
+        shutil.copy2(SCRIPTS.parent / "monolith-networked/Caddyfile.frontend", caddyfile)
+        self.volumes = [
+            {"type": "bind", "source": str(caddyfile), "target": "/etc/caddy/Caddyfile", "read_only": True},
+            {"type": "bind", "source": str(self.assets / "files"), "target": "/srv/retained", "read_only": True}]
+        self.driver.studio = {"images": {"api": "repo/api"}, "preflight": "preflight"}
+        self.driver.compose = Mock(side_effect=lambda *_args, **_kwargs: json.dumps({"services": {
+            "api": {"image": "repo/api:old"}, "frontend": {"volumes": self.volumes}}}))
+        self.driver.observe_switch = Mock()
+        self.bundles = {version: {f"chunk-AAAAAAA{version.upper()}.js": version, "media/font-SHAREDAA.woff2": "font",
+                                  "index.html": version, "ngsw.json": version, "favicon.ico": version}
+                        for version in "abcd"}
+
+        def docker(argv, **_kwargs):
+            if argv[1] == "create":
+                return argv[-1]
+            self.assertEqual(argv[1], "cp")
+            for name, content in self.bundles[argv[2].split(":")[1][0]].items():
+                target = Path(argv[3]) / name
+                target.parent.mkdir(exist_ok=True)
+                target.write_text(content)
+            return ""
+
+        shared = self.namespace["stage_web_assets"].__globals__
+        for patcher in (patch.dict(shared, run=docker), patch.object(shared["subprocess"], "run"),
+                        patch.dict(self.namespace, run=Mock(return_value="healthy"))):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def files(self):
+        root = self.assets / "files"
+        return {path.relative_to(root).as_posix() for path in root.rglob("*") if path.is_file()}
+
+    def expected(self, versions):
+        return {f"chunk-AAAAAAA{version.upper()}.js" for version in versions} | {"media/font-SHAREDAA.woff2"}
+
+    def prepare(self, live, target):
+        self.driver.base_images["frontend"] = "sha256:" + live * 64
+        self.driver.ids["web"] = "sha256:" + target * 64
+        return self.driver.preflight()
+
+    def deploy(self, live, target):
+        self.assertIsNone(self.prepare(live, target))
+        self.driver.override()
+        return self.driver.switch()
+
+    def test_third_version_removes_the_files_of_the_first(self):
+        self.assertIsNone(self.deploy("a", "b"))
+        self.assertEqual(self.files(), self.expected("ab"))
+        self.assertIsNone(self.prepare("b", "c"))
+        # The running frontend serves this directory, so nothing disappears before the switch.
+        self.assertEqual(self.files(), self.expected("abc"))
+        self.driver.override()
+        self.driver.switch()
+        self.assertEqual(self.files(), self.expected("bc"))
+        self.assertEqual({path.stem[0] for path in (self.assets / "releases").glob("*.json")}, {"b", "c"})
+
+    def test_files_are_complete_before_compose_replaces_a_container(self):
+        def observe(_ready):
+            self.assertEqual(self.files(), self.expected("ab"))
+            self.assertEqual(len(list((self.assets / "releases").glob("*.json"))), 2)
+            self.assertEqual((self.assets / "files/media").stat().st_mode & 0o777, 0o755)
+
+        self.driver.observe_switch.side_effect = observe
+        previous = os.umask(0o077)
+        self.addCleanup(os.umask, previous)
+        self.deploy("a", "b")
+        self.driver.observe_switch.assert_called_once()
+
+    def test_way_back_serves_the_version_taken_back(self):
+        self.driver.observe_switch.side_effect = self.refusal("API health timed out")
+        with self.assertRaisesRegex(self.refusal, "API health timed out"):
+            self.deploy("a", "b")
+        self.assertEqual(self.driver.outcome, "rolled-back")
+        self.assertEqual(self.files(), self.expected("ab"))
+        self.driver.observe_switch.side_effect = None
+        self.deploy("a", "c")
+        self.assertEqual(self.files(), self.expected("ac"))
+
+    def test_different_content_stops_before_the_switch(self):
+        self.deploy("a", "b")
+        self.bundles["c"]["chunk-AAAAAAAB.js"] = "other content"
+        with self.assertRaisesRegex(self.refusal, "not switched.*chunk-AAAAAAAB.js"):
+            self.prepare("b", "c")
+        self.assertEqual((self.assets / "files/chunk-AAAAAAAB.js").read_text(), "b")
+        self.assertFalse(self.driver.pending.exists())
+        self.driver.observe_switch.assert_called_once()
+
+    def test_stop_before_the_switch_keeps_both_earlier_versions(self):
+        self.deploy("a", "b")
+        self.prepare("b", "c")
+        self.prune()
+        self.assertEqual(self.files(), self.expected("ab"))
+
+    def test_missing_mount_is_reported_and_does_not_stop(self):
+        for volumes in (self.volumes[:1], [self.volumes[1]], [self.volumes[0], self.volumes[1] | {"read_only": False}]):
+            with self.subTest(volumes=volumes):
+                self.volumes = volumes
+                self.assertEqual(self.prepare("a", "b"), self.namespace["NOT_RETAINED"])
+                self.driver.override()
+                self.assertIsNone(self.driver.switch())
+                self.assertEqual(self.files(), set())
+
+    def test_failed_cleanup_is_a_note_on_a_successful_switch(self):
+        self.prepare("a", "b")
+        self.driver.override()
+        with (patch.dict(self.namespace, prune_web_releases=Mock(side_effect=OSError("read-only"))),
+              redirect_stderr(io.StringIO())):
+            self.assertIn("read-only", self.driver.switch())
+        self.assertFalse(self.driver.pending.exists())
+
+    def prune(self):
+        config = self.root / "config.json"
+        config.write_text(json.dumps({"studio": {"stack": str(self.driver.stack)}, "journalDirectory": str(self.root)}))
+        rendered = self.driver.compose()
+        stdout = io.StringIO()
+        with (patch.object(sys, "argv", ["studio-deploy", "--prune-web-assets", "--config", str(config)]),
+              patch.dict(self.namespace, run=Mock(return_value=rendered)), redirect_stdout(stdout)):
+            self.assertEqual(self.namespace["main"](), 0)
+        return stdout.getvalue()
+
+    def test_files_go_after_seven_days(self):
+        self.deploy("a", "b")
+        for days, versions in ((6.9, "ab"), (7.1, "")):
+            for path in (self.assets / "releases").glob("*.json"):
+                manifest = json.loads(path.read_text())
+                manifest["retainedAt"] = time.time() - days * 24 * 3600
+                path.write_text(json.dumps(manifest))
+            self.driver.pending.touch()
+            self.assertIn("unfinished", self.prune())
+            self.assertEqual(self.files(), self.expected("ab"))
+            self.driver.pending.unlink()
+            self.assertIn("pruned", self.prune())
+            self.assertEqual(self.files(), self.expected(versions) if versions else set())
+        self.assertTrue((self.assets / "files").is_dir())
+
+    def test_cleanup_leaves_files_alone_during_a_deploy(self):
+        self.deploy("a", "b")
+        with (self.root / "lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.assertIn("a deploy or preparation is running", self.prune())
+
+    def test_only_names_with_a_content_hash_count(self):
+        hashed = self.namespace["hashed_asset"]
+        for name in ("chunk-2ABCDEF7.js", "media/inter-ABCDEFGH.woff2", "catalogue/main-ABCDEFGH.js.map"):
+            self.assertTrue(hashed(name), name)
+        for name in ("index.html", "catalogue/index.html", "ngsw.json", "worker-basic.min.js", "icons/icon-512x512.png",
+                     "chunk-abcdefgh.js", "chunk-ABCDEFGH"):
+            self.assertFalse(hashed(name), name)
 
 
 class PreparedFixtureTests(DryRunFixture):
@@ -532,6 +713,7 @@ def assert_complete(case, prepared, commit, live):
     for image in (*prepared["images"].values(), prepared["reviewImage"]):
         case.assertTrue(image["ref"] and image["id"])
     case.assertRegex(prepared["agentHostReleaseId"], r"^\d{8}T\d{6}Z-v0\.9\.5-" + commit[:9] + "$")
+    case.assertEqual(prepared["verification"], {"result": "green", "repeatedTests": []})
     case.assertEqual([step["name"] for step in prepared["steps"]], PREPARED_STEPS)
     for step in prepared["steps"]:
         case.assertEqual(step["outcome"], "succeeded")
@@ -568,7 +750,7 @@ release() {
 case "$*" in
     "info -f"*) echo "$STUB" ;;
     compose*" ps -aq "*) echo "c-$last" ;;
-    compose*"config --format json") echo '{"services":{"api":{"image":"api:old"}}}' ;;
+    compose*"config --format json") echo '{"services":{"api":{"image":"api:old"},"frontend":{}}}' ;;
     *"{{json .Config.Env}} c-api") echo '[]' ;;
     *"{{json .Config.Env}} c-review") echo "[\\"RUNNER_RELEASE_ID=live\\",\\"RUNNER_RELEASE_COMMIT=$LIVE\\"]" ;;
     *"{{.Image}} c-"*) echo live-image ;;
@@ -604,8 +786,8 @@ echo "sudo $*" >> "$STUB/calls"
 OLD, PREVIOUS, LIVE = "c" * 40, "b" * 40, "a" * 40
 
 
-class PreparationTests(unittest.TestCase):
-    """Run the real preparation against stub programs, with real Git, tar and shell commands."""
+class HostFixture(unittest.TestCase):
+    """Stub programs for the hosts, with real Git, tar and shell commands."""
 
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
@@ -631,13 +813,14 @@ class PreparationTests(unittest.TestCase):
         self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "fixture")
         self.commit = self.git("rev-parse", "HEAD")
         subprocess.run(["git", "init", "-q", "--bare", root / "gate/source"], check=True)
-        # An installed copy holds only these files and no Git repository.
+        # An installed copy holds only the files of the runbook's install command and no Git repository.
         self.script = root / "opt/deploy/compose/scripts/studio-deploy"
         self.script.parent.mkdir(parents=True)
-        for name in ("studio-deploy", "studio-deploy-verify.sh"):
+        for name in ("studio-deploy", "studio-deploy-check.py", "studio-deploy-verify.sh"):
             shutil.copy2(SCRIPTS / name, self.script.parent)
-        (root / "opt/deploy/networked").mkdir()
-        shutil.copy2(SCRIPTS.parents[1] / "networked/remote_host.py", root / "opt/deploy/networked")
+        for name in ("deploy/networked/remote_host.py", "scripts/operator/verify_full_reports.py"):
+            (root / "opt" / name).parent.mkdir(parents=True)
+            shutil.copy2(SCRIPTS.parents[2] / name, root / "opt" / name)
         self.journal = root / "journal"
         self.config = root / "config.json"
         self.config.write_text(json.dumps({
@@ -669,6 +852,9 @@ class PreparationTests(unittest.TestCase):
                 real_sleep(seconds)
             else:
                 self.now += seconds
+                self.while_waiting()
+                # The full check is a real process and needs real time between two reads.
+                real_sleep(0.05)
 
         for replaced in (patch.dict(os.environ, environment), patch("time.sleep", side_effect=sleep),
                          patch("time.monotonic", side_effect=lambda: self.now),
@@ -676,8 +862,11 @@ class PreparationTests(unittest.TestCase):
             replaced.start()
             self.addCleanup(replaced.stop)
         self.addCleanup(os.umask, os.umask(0o077))
-        for signum in (signal.SIGTERM, signal.SIGINT):
+        for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             self.addCleanup(signal.signal, signum, signal.getsignal(signum))
+
+    def while_waiting(self):
+        """Tests replace this to change a host while the chain waits."""
 
     def git(self, *args):
         return subprocess.run(["git", "-C", self.root / "source", *args], check=True, text=True,
@@ -696,10 +885,15 @@ class PreparationTests(unittest.TestCase):
     def calls(self):
         return (self.root / "calls").read_text().splitlines()
 
+
+class PreparationTests(HostFixture):
+    """Run the real preparation."""
+
     def test_prepares_without_touching_a_running_container(self):
         code, prepared, stderr = self.prepare()
         self.assertEqual(code, 0, stderr)
         assert_complete(self, prepared, self.commit, LIVE)
+        self.assertIn("Open tabs lose their files at this switch", prepared["steps"][-1]["note"])
         self.assertFalse((self.journal / "switch-pending").exists())
         self.assertEqual(list(self.journal.glob("*/deploy-record.json")), [])
         changes = [call for call in self.calls() if "docker" in call
@@ -814,11 +1008,11 @@ class PreparationTests(unittest.TestCase):
         self.assertIn(prepared["id"], driver.verification(None))
         self.assertIn(prepared["id"], driver.review_image())
         self.assertEqual(driver.review_id, prepared["reviewImage"]["id"])
-        self.assertFalse(any("bash -s" in call or "build" in call.split() for call in self.calls()))
+        self.assertFalse(any("studio-deploy-check.py" in call or "build" in call.split() for call in self.calls()))
         (self.root / "images" / f"web_v0.9.5-{self.commit[:9]}").write_text(f"other {self.commit}\n")
         with self.assertRaisesRegex(namespace["Refusal"], "the builds changed after"):
             driver.builds()
-        with self.assertRaisesRegex(namespace["Refusal"], "needs the name"):
+        with self.assertRaisesRegex(namespace["Refusal"], "expected the name"):
             driver.use_prepared("../" + prepared["id"])
 
     def test_missing_commit_is_fetched_after_a_lost_connection(self):
@@ -842,6 +1036,1034 @@ class PreparationTests(unittest.TestCase):
         driver.gate_repeat = Mock(side_effect=namespace["Abort"]("deploy interrupted by signal 15"))
         with self.assertRaisesRegex(namespace["Abort"], "signal 15"):
             driver.check_builds()
+
+
+# Containers, images and Compose settings with a state, so that a stopped switch leaves a real mixture.
+CONTAINER_STUB = """#!/usr/bin/env -S python3 -I -S
+import json, os, signal, sys
+from pathlib import Path
+stub, args = Path(os.environ["STUB"]), sys.argv[1:]
+with (stub / "calls").open("a") as calls: calls.write("docker " + " ".join(args) + "\\n")
+state = json.loads((stub / "containers.json").read_text())
+def image(ref): return (stub / "images" / ref.removeprefix("id-").replace("/", "_").replace(":", "_")).read_text().split()
+def settings():
+    env = dict(line.split("=", 1) for line in Path(".env").read_text().splitlines())
+    if "ENGINE_VERSION" in env:
+        return {"orchestrator-engine": env.get("ORCHESTRATOR_ENGINE_IMAGE_REF", "engine:" + env["ENGINE_VERSION"])}
+    images = {"api": "api:" + env["STUDIO_VERSION"], "frontend": "web:" + env["STUDIO_VERSION"]}
+    override = Path("compose.override.yaml")
+    services = json.loads(override.read_text())["services"] if override.exists() else {}
+    return images | {name: service["image"] for name, service in services.items() if "image" in service}
+if args[0] == "compose":
+    if "config" in args: print(json.dumps({"services": {name: {"image": ref} for name, ref in settings().items()}}))
+    elif "ps" in args: print(state[args[-1]]["id"])
+    elif "up" in args:
+        for service in args[args.index("never") + 1:]:
+            wanted = image(settings()[service])[0]
+            if state[service]["image"] != wanted:
+                state[service] = {"id": state[service]["id"] + "+", "image": wanted}
+                (stub / "containers.json").write_text(json.dumps(state))
+            kill = stub / "kill-up"
+            if kill.exists() and kill.read_text() == service:
+                kill.unlink()
+                os.kill(int((stub / "pid").read_text()), signal.SIGKILL)
+                sys.exit(1)
+    else: sys.exit("unexpected " + " ".join(args))
+elif args[0] == "inspect":
+    found = next((entry["image"] for entry in state.values() if entry["id"] == args[-1]), None)
+    if found is None: sys.exit("Error: No such object: " + args[-1])
+    sick = (stub / "unhealthy").read_text().split() if (stub / "unhealthy").exists() else []
+    print(found if "Running" not in args[2] else found + (" true unhealthy" if {found, args[-1]} & set(sick) else " true healthy"))
+elif args[:2] == ["image", "inspect"]:
+    found = image(args[-1])
+    print(" ".join(part for part, name in zip(found, (".Id", "revision")) if name in args[3]))
+elif args[0] == "info": print(stub)
+elif args[0] == "images": print("id-" + args[-1].removeprefix("reference="))
+elif args[0] != "logs": sys.exit("unexpected " + " ".join(args))
+"""
+# Runs the real command line in its own process, with a fast clock and a Studio that answers from files.
+SWITCH_RUNNER = """
+import io, json, os, runpy, shutil, sys, time
+from pathlib import Path
+from types import SimpleNamespace
+from urllib.error import HTTPError, URLError
+stub, options = Path(os.environ["STUB"]), json.loads(os.environ["OPTIONS"])
+(stub / "pid").write_text(str(os.getpid()))
+script = runpy.run_path(sys.argv[1])["main"].__globals__
+Installation, enter = script["Installation"], script["Installation"].enter
+passed, sleep, monotonic = 0, time.sleep, time.monotonic
+def fast_sleep(seconds):
+    global passed
+    passed += seconds * options.get("speed", 1) if seconds >= 1 else 0
+    sleep(min(seconds, 0.01))
+    while seconds >= 1 and (stub / "hold").exists(): sleep(0.01)
+time.sleep, time.monotonic = fast_sleep, lambda: monotonic() + passed
+shutil.disk_usage = lambda path: SimpleNamespace(total=10**12, free=options.get("free", 10**11))
+def entered(driver, phase, *args):
+    enter(driver, phase, *args)
+    if options.get("swap") == phase:
+        state = json.loads((stub / "containers.json").read_text())
+        state["api"] = {"id": "c-foreign", "image": "foreign"}
+        (stub / "containers.json").write_text(json.dumps(state))
+    if options.get("stop") == phase: os.kill(os.getpid(), options.get("signal", 9))
+Installation.enter = entered
+class Studio:
+    def open(self, request, timeout):
+        body = json.loads(request.data) if request.data else None
+        with (stub / "api").open("a") as log: log.write(json.dumps([request.selector, body, monotonic() + passed]) + "\\n")
+        if options.get("down") or options.get("lost") and options["lost"].pop(0): raise URLError("reset")
+        answer = {}
+        if request.selector.endswith("integration-switch-window"):
+            if "open" in body and options.get("old"): raise HTTPError(request.full_url, 400, "invalid", {}, io.BytesIO())
+            (stub / "held").unlink(missing_ok=True) if "open" in body else (stub / "held").touch()
+            answer = {"gateBusy": bool(options.get("busy"))}
+        elif "batch-gate/state" in request.selector: answer = {"pushWait": None, "batches": []}
+        return io.BytesIO(json.dumps(answer).encode())
+script["build_opener"] = lambda *_: Studio()
+for name in ("install", "runtime_catalog", "review_rollout"): setattr(Installation, name, lambda *_: None)
+sys.argv = sys.argv[1:]
+sys.exit(script["main"]())
+"""
+
+
+class SwitchFixture(HostFixture):
+    """A real preparation, then the switch as its own process."""
+
+    def setUp(self):
+        super().setUp()
+        code, self.prepared, stderr = self.prepare()
+        self.assertEqual(code, 0, stderr)
+        (self.root / "bin/docker").write_text(CONTAINER_STUB)
+        (self.root / "run.py").write_text(SWITCH_RUNNER)
+        for name in ("api", "web", "engine"):
+            (self.root / f"images/{name}_old").write_text(f"id-{name}:old {LIVE}\n")
+        (self.root / ".env").write_text("STUDIO_VERSION=old\n")
+        (self.root / "home/.env").write_text("ENGINE_VERSION=old\n")
+        self.containers = self.root / "containers.json"
+        self.containers.write_text(json.dumps({
+            "api": {"id": "c-api", "image": "id-api:old"}, "frontend": {"id": "c-web", "image": "id-web:old"},
+            "orchestrator-engine": {"id": "c-engine", "image": "id-engine:old"}}))
+        self.environment = {**os.environ, "STUDIO_DEPLOY_TOKEN": "fixture"}
+        (self.root / "calls").unlink()
+
+    def start(self, *args, **options):
+        return subprocess.Popen(
+            [sys.executable, "-B", self.root / "run.py", self.script, *args, "--config", self.config],
+            env={**self.environment, "OPTIONS": json.dumps(options)}, text=True,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True,
+            # A test host started with nohup would pass its ignored hangup on.
+            preexec_fn=lambda: signal.signal(signal.SIGHUP, signal.SIG_DFL))
+
+    def finish(self, process):
+        output, _ = process.communicate(timeout=60)
+        self.output = output
+        return process.returncode
+
+    def switch(self, **options):
+        return self.finish(self.start("--switch", self.prepared["id"], **options))
+
+    def resume(self, **options):
+        return self.finish(self.start("--resume", **options))
+
+    def attempt(self):
+        return max(self.journal.glob("deploy-*/phase.json"), key=lambda path: path.stat().st_mtime_ns).parent
+
+    def phase(self):
+        state = json.loads((self.attempt() / "phase.json").read_text())
+        return state["phase"], state["cause"]
+
+    def record(self):
+        return json.loads((self.attempt() / "deploy-record.json").read_text())
+
+    def images(self):
+        return [entry["image"] for entry in json.loads(self.containers.read_text()).values()]
+
+    def assert_version(self, expected):
+        """All three containers and all settings belong to one version, and nothing blocks the next switch."""
+        tag = f"v0.9.5-{self.commit[:9]}"
+        self.assertEqual(self.images(), ["id-api:old", "id-web:old", "id-engine:old"] if expected == "old" else [
+            f"id-api:{tag}", f"id-web:{tag}", f"id-engine:{self.commit[:9]}"], self.output)
+        self.assertEqual((self.root / ".env").read_text(), f"STUDIO_VERSION={'old' if expected == 'old' else tag}\n")
+        self.assertEqual("ENGINE_VERSION=old\n" == (self.root / "home/.env").read_text(), expected == "old")
+        self.assertEqual((self.root / "compose.override.yaml").exists(), expected == "new")
+        self.assertFalse((self.journal / "switch-pending").exists())
+        self.assertFalse((self.root / "held").exists(), "admission is still closed")
+
+    def ups(self):
+        return [call for call in self.calls() if " up " in call]
+
+
+class SwitchTests(SwitchFixture):
+    def test_switches_a_prepared_attempt(self):
+        self.assertEqual(self.switch(), 0, self.output)
+        self.assert_version("new")
+        self.assertEqual(self.phase(), ("live", None))
+        record = self.record()
+        self.assertEqual([step["name"] for step in record["steps"]], [STEPS[index] for index in (0, 4, 5, 7, 8)])
+        self.assertEqual((record["outcome"], record["fromCommit"], record["toCommit"]), ("succeeded", LIVE, self.commit))
+        # A second switch needs a preparation against the version that is live now.
+        self.assertEqual(self.switch(), 1)
+        self.assertIn("prepare the commit again", self.output)
+        self.assertEqual(self.finish(self.start("--hosts", "--commit", self.commit, "--prepared", self.prepared["id"])),
+                         0, self.output)
+        self.assertEqual([step["name"] for step in self.record_of_last_deploy()["steps"]],
+                         [STEPS[index] for index in (0, 9, 10, 11, 12)])
+
+    def record_of_last_deploy(self):
+        paths = self.journal.glob("deploy-*/deploy-record.json")
+        return json.loads(max(paths, key=lambda path: path.stat().st_mtime_ns).read_text())
+
+    def test_hosts_wait_for_the_server(self):
+        self.assertEqual(self.finish(self.start("--hosts", "--commit", self.commit, "--prepared", self.prepared["id"])), 1)
+        self.assertIn("is not live", self.output)
+
+    def test_unhealthy_version_goes_back(self):
+        (self.root / "unhealthy").write_text(f"id-engine:{self.commit[:9]}")
+        self.assertEqual(self.switch(speed=10), 1)
+        self.assertEqual(self.phase(), ("went-back", None))
+        self.assert_version("old")
+        self.assertEqual(self.record()["outcome"], "rolled-back")
+
+    def test_changed_image_stops_before_admission_closes(self):
+        (self.root / "images" / f"web_v0.9.5-{self.commit[:9]}").write_text(f"other {self.commit}\n")
+        self.assertEqual(self.switch(), 1)
+        self.assertIn("the builds changed after", self.output)
+        self.assert_untouched()
+
+    def assert_untouched(self):
+        self.assertEqual(self.ups(), [])
+        self.assertFalse(any("switch-window" in path for path, *_ in self.requests()))
+        self.assert_version("old")
+
+    def requests(self):
+        log = self.root / "api"
+        return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
+    def test_way_back_is_reserved_before_admission_closes(self):
+        self.assertEqual(self.switch(free=4 * 10**9), 1)
+        self.assertIn("no way back", self.output)
+        (self.root / "images/engine_old").write_text(f"other {LIVE}\n")
+        self.assertEqual(self.switch(), 1)
+        self.assertIn("not the running image of orchestrator-engine", self.output)
+        self.assert_untouched()
+
+    def test_one_failed_read_does_not_end_the_wait(self):
+        for lost in ([True], [False, True]):
+            with self.subTest(lost=lost):
+                self.assertEqual(self.switch(lost=lost, stop="switching"), -signal.SIGKILL, self.output)
+                self.assertIn("did not answer, trying again", self.output)
+                self.assertEqual(self.resume(), 0, self.output)
+                self.assert_version("old")
+
+    def test_three_minutes_without_an_answer_end_before_the_switch(self):
+        self.assertEqual(self.switch(down=True), 1)
+        self.assertIn("did not answer for 3 minutes", self.output)
+        self.assertEqual((self.phase(), self.ups()), (("prepared", None), []))
+        self.assert_version("old")
+        times = [at for path, body, at in self.requests() if body and "untilUtc" in body]
+        self.assertAlmostEqual(times[-1] - times[0], 180, delta=5)
+        self.assertEqual(self.record()["outcome"], "stopped-before-switch")
+
+    def test_no_quiet_moment_opens_admission_after_45_minutes(self):
+        self.assertEqual(self.switch(busy=True), 1)
+        self.assertIn("no switch window", self.output)
+        requests = [(body, at) for path, body, at in self.requests() if "switch-window" in path]
+        self.assertEqual(requests[-1][0], {"open": True})
+        self.assertAlmostEqual(requests[-2][1] - requests[0][1], 2700, delta=25)
+        self.assertEqual((self.phase(), self.ups()), (("prepared", None), []))
+        self.assert_version("old")
+
+    def test_live_version_without_the_open_request_does_not_stop_the_attempt(self):
+        self.assertEqual(self.switch(old=True), 0, self.output)
+        self.assertIn("opens by itself within 15 minutes", self.output)
+        (self.root / "held").unlink()
+        self.assert_version("new")
+
+    def test_signals_end_the_attempt_with_a_way_back(self):
+        # SIGHUP is a lost terminal.
+        for signum in (signal.SIGHUP, signal.SIGTERM):
+            for phase in ("closing", "switching"):
+                with self.subTest(signum=signum, phase=phase):
+                    self.assertEqual(self.switch(stop=phase, signal=signum), 1, self.output)
+                    self.assertIn(f"signal {signum}", self.record()["note"])
+                    self.assertEqual(self.phase(), ("prepared", None))
+                    self.assert_version("old")
+
+    def test_second_start_is_refused_by_the_lock(self):
+        (self.root / "hold").touch()
+        first = self.start("--switch", self.prepared["id"], lost=[True])
+        self.addCleanup(first.kill)
+        deadline = time.time() + 30
+        while not (self.journal / "switch-pending").exists() and time.time() < deadline:
+            threading.Event().wait(0.02)
+        for args in (("--switch", self.prepared["id"]), ("--resume",)):
+            self.assertEqual(self.finish(self.start(*args)), 1)
+            self.assertIn("another deploy or preparation is running", self.output)
+        self.assertEqual(len(list(self.journal.glob("deploy-*"))), 1)
+        (self.root / "hold").unlink()
+        self.assertEqual(self.finish(first), 0, self.output)
+        self.assert_version("new")
+
+
+class ResumeTests(SwitchFixture):
+    """The process dies without a chance to clean up, then --resume runs as after a start of the server."""
+
+    def killed(self, **options):
+        self.assertEqual(self.switch(**options), -signal.SIGKILL, self.output)
+        self.assertTrue((self.journal / "switch-pending").exists())
+
+    def test_stop_after_each_phase_before_the_health_check(self):
+        for phase, after, outcome in (("prepared", "prepared", "stopped-before-switch"),
+                                      ("closing", "prepared", "stopped-before-switch"),
+                                      ("switching", "went-back", "rolled-back")):
+            with self.subTest(phase=phase):
+                if phase == "prepared":
+                    # The marker follows this first write. Add it, for a stop between it and the next phase.
+                    self.assertEqual(self.switch(stop=phase), -signal.SIGKILL, self.output)
+                    self.assertFalse((self.journal / "switch-pending").exists())
+                    (self.journal / "switch-pending").write_text(f"{self.attempt()}\n")
+                else:
+                    self.killed(stop=phase)
+                self.assertEqual(self.switch(), 1)
+                self.assertIn("unfinished server transaction", self.output)
+                self.assertEqual(self.resume(), 0, self.output)
+                self.assertEqual(self.record()["outcome"], outcome)
+                self.assertEqual(self.phase(), (after, None))
+                self.assert_version("old")
+                self.assertEqual(self.resume(), 0)
+                self.assertIn("No interrupted switch", self.output)
+        self.assertEqual(self.switch(), 0, self.output)
+        self.assert_version("new")
+
+    def test_stop_with_a_mixture_of_containers(self):
+        for service, mixed in (("api", 1), ("frontend", 2), ("orchestrator-engine", 3)):
+            with self.subTest(service=service):
+                (self.root / "kill-up").write_text(service)
+                self.killed()
+                self.assertEqual(sum(not image.endswith(":old") for image in self.images()), mixed)
+                self.assertEqual(self.resume(), 0, self.output)
+                self.assertEqual(self.phase(), ("went-back", None))
+                self.assert_version("old")
+
+    def test_stop_after_live_keeps_the_new_version(self):
+        self.killed(stop="live")
+        ups = len(self.ups())
+        self.assertEqual(self.resume(), 0, self.output)
+        self.assertEqual((self.phase(), len(self.ups())), (("live", None), ups))
+        self.assertEqual(self.record()["outcome"], "succeeded")
+        self.assertEqual(self.record()["steps"][-1]["name"], "Server switch")
+        (self.root / "held").unlink()  # Admission was held by the API process that is gone.
+        self.assert_version("new")
+
+    def test_stop_after_the_way_back(self):
+        (self.root / "unhealthy").write_text(f"id-api:v0.9.5-{self.commit[:9]}")
+        self.killed(stop="went-back", speed=10)
+        ups = len(self.ups())
+        self.assertEqual(self.resume(), 0, self.output)
+        self.assertEqual((self.phase(), len(self.ups())), (("went-back", None), ups))
+        self.assert_version("old")
+
+    def test_way_back_needs_no_studio_and_no_token(self):
+        self.killed(stop="switching")
+        del self.environment["STUDIO_DEPLOY_TOKEN"]
+        (self.root / "held").unlink()
+        self.assertEqual(self.resume(down=True), 0, self.output)
+        self.assert_version("old")
+        self.assertIn("Replay", self.output)
+
+    def test_failed_way_back_is_tried_again(self):
+        # The old image is healthy until the way back starts it again.
+        (self.root / "unhealthy").write_text(f"id-api:v0.9.5-{self.commit[:9]} c-api++")
+        self.killed(stop="needs-operator", speed=10)
+        self.assertEqual(self.phase(), ("needs-operator", "way-back-failed"))
+        self.assertEqual(self.resume(speed=10), 1)
+        self.assertEqual(self.phase(), ("needs-operator", "way-back-failed"))
+        (self.root / "unhealthy").unlink()
+        self.assertEqual(self.resume(), 0, self.output)
+        self.assertEqual(self.phase(), ("went-back", None))
+        self.assertEqual(self.record()["outcome"], "rolled-back")
+        self.assert_version("old")
+
+    def assert_operator(self):
+        self.assertEqual(self.phase(), ("needs-operator", "replaced"))
+        self.assertFalse((self.root / "held").exists())
+        state, ups = self.containers.read_text(), self.ups()
+        self.assertIn("foreign", state)
+        for _ in range(2):
+            self.assertEqual(self.resume(), 3, self.output)
+        self.assertEqual((self.containers.read_text(), self.ups()), (state, ups))
+        self.assertTrue((self.journal / "switch-pending").exists())
+
+    def test_replaced_container_waits_for_the_operator(self):
+        for phase in ("closing", "switching"):
+            with self.subTest(phase=phase):
+                self.setUp()
+                self.assertEqual(self.switch(swap=phase), 1)
+                self.assertEqual(self.ups(), [])
+                self.assert_operator()
+
+    def test_container_replaced_after_the_stop_waits_for_the_operator(self):
+        self.killed(stop="switching", swap="switching")
+        self.assertEqual(self.resume(), 3, self.output)
+        self.assertEqual(self.ups(), [])
+        self.assert_operator()
+
+    def test_marker_without_a_phase_is_left_alone(self):
+        self.killed(stop="switching")
+        (self.attempt() / "phase.json").unlink()
+        self.assertEqual(self.resume(), 3)
+        self.assertIn("no readable phase", self.output)
+        self.assertTrue((self.journal / "switch-pending").exists())
+        self.assertEqual(self.ups(), [])
+
+    def test_units_stay_out_of_what_the_chain_restarts(self):
+        script = runpy.run_path(str(self.script))["main"].__globals__
+        units = {name: (SCRIPTS.parents[1] / "systemd" / name).read_text()
+                 for name in ("studio-deploy-switch@.service", "studio-deploy-resume.service")}
+        for name, unit in units.items():
+            for line in unit.splitlines():
+                self.assertNotRegex(line, r"^(Requires|BindsTo|PartOf|Requisite)=", name)
+            self.assertIn("After=" if "resume" in name else "OnFailure=studio-deploy-resume.service", unit)
+            self.assertRegex(unit, r"(?m)^After=.*docker\.service$")
+        self.assertIn(f"RestartPreventExitStatus={script['OPERATOR_EXIT']}\n", units["studio-deploy-resume.service"])
+        self.assertIn("RestartSec=5min\n", units["studio-deploy-resume.service"])
+        config = json.loads(self.config.read_text())
+        config["studio"]["runnerServices"] = ["agent-runner.service", "studio-deploy-switch@x.service"]
+        self.config.write_text(json.dumps(config))
+        self.assertEqual(self.switch(), 1)
+        self.assertIn("must not restart itself", self.output)
+
+
+# Adds what a server-only build and the version report need to CONTAINER_STUB.
+SERVER_ONLY_STUB = """#!/usr/bin/env -S python3 -I -S
+import json, os, sys
+from pathlib import Path
+stub, args = Path(os.environ["STUB"]), sys.argv[1:]
+def log():
+    with (stub / "calls").open("a") as calls: calls.write("docker " + " ".join(args) + "\\n")
+def image(ref): return stub / "images" / ref.replace("/", "_").replace(":", "_")
+if args[0] == "build":
+    log()
+    ref, sha = args[args.index("--tag") + 1], next(arg[4:] for arg in args if arg.startswith("SHA="))
+    image(ref).write_text(f"id-{ref} {sha}\\n")
+elif args[0] == "images":
+    log()
+    ref = args[-1].removeprefix("reference=")
+    if image(ref).exists(): print("id-" + ref)
+elif args[:2] == ["image", "rm"]:
+    log()
+    image(args[-1]).unlink()
+elif args[0] == "inspect" and "Config.Env" in args[2]:
+    print(json.dumps(["RemoteGate__WorkerPath=" + str(stub / "gate/releases" / os.environ["WORKER"] / "backend")]))
+else: os.execv(stub / "bin/docker-state", ["docker-state", *args])
+"""
+
+
+class ServerOnlyFixture(SwitchFixture):
+    """A live version from the source repository, with a newer server commit on top."""
+
+    def setUp(self):
+        super().setUp()
+        (self.root / "bin/docker").rename(self.root / "bin/docker-state")
+        (self.root / "bin/docker").write_text(SERVER_ONLY_STUB)
+        (self.root / "bin/docker").chmod(0o755)
+        self.live = self.commit
+        for name in ("api", "web", "engine", "review"):
+            (self.root / f"images/{name}_old").write_text(f"id-{name}:old {self.live}\n")
+        state = json.loads(self.containers.read_text())
+        self.containers.write_text(json.dumps(state | {"review": {"id": "c-review", "image": "id-review:old"}}))
+        self.environment["WORKER"] = self.live
+        self.commit = self.add("backend/Program.cs")
+
+    def add(self, *names, parent=None):
+        """Commit changed files on top of the live version, or of another parent."""
+        self.git("checkout", "-q", "--detach", parent or self.live)
+        for name in names:
+            path = self.root / "source" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("changed\n")
+        self.git("add", "-A")
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "change")
+        return self.git("rev-parse", "HEAD")
+
+    def full_check(self, result="green", commit=None, **fields):
+        path = self.root / "gate/releases/verification" / self.commit / "result.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"commit": commit or self.commit, "run": "r", "result": result, "reason": None,
+                                    "failedStages": [], "failedTests": []} | fields))
+
+    def short_check(self, result="green", commit=None):
+        path = self.root / "short.json"
+        path.write_text(json.dumps({"commit": commit or self.commit, "result": result}))
+        return "--short-check", str(path)
+
+    def server_only(self, *args, **options):
+        return self.finish(self.start("--server-only", "--commit", self.commit, *args, **{"free": 5 * 10**11, **options}))
+
+    def last(self, name="deploy-record.json"):
+        return json.loads(max(self.journal.glob(f"deploy-*/{name}"), key=lambda path: path.stat().st_mtime_ns).read_text())
+
+    def assert_refused(self, *messages, args=()):
+        """The attempt ends before any build and before admission closes."""
+        self.assertEqual(self.server_only(*args), 1, self.output)
+        for message in messages:
+            self.assertIn(message, self.output)
+        self.assertFalse(any(call.startswith("docker build") for call in self.calls()), self.output)
+        self.assertEqual(self.last()["outcome"], "stopped-before-switch")
+        self.assert_unswitched()
+
+    def assert_unswitched(self):
+        self.assertEqual(self.ups(), [])
+        self.assertEqual(self.requests_for("switch-window"), [])
+        self.assert_server("old")
+
+    def requests_for(self, part):
+        log = self.root / "api"
+        rows = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+        return [body for path, body, _ in rows if part in path]
+
+    def assert_server(self, expected):
+        api = "id-api:old" if expected == "old" else f"id-api:v0.9.5-{self.commit[:9]}"
+        self.assertEqual(self.images(), [api, "id-web:old", "id-engine:old", "id-review:old"], self.output)
+        self.assertEqual((self.root / ".env").read_text(), "STUDIO_VERSION=old\n")
+        self.assertEqual((self.root / "home/.env").read_text(), "ENGINE_VERSION=old\n")
+        self.assertEqual((self.root / "compose.override.yaml").exists(), expected == "new")
+        self.assertFalse((self.journal / "switch-pending").exists())
+        self.assertFalse((self.root / "held").exists(), "admission is still closed")
+
+
+class ServerOnlyRefusalTests(ServerOnlyFixture):
+    def test_commit_without_the_live_server_commit(self):
+        # The live commit is only a second parent here, so the first-parent chain does not contain it.
+        self.git("checkout", "-q", "--orphan", "other")
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "other")
+        other = self.git("rev-parse", "HEAD")
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "merge", "-q", "--no-ff",
+                 "--allow-unrelated-histories", "-m", "merge", self.live)
+        merged = self.git("rev-parse", "HEAD")
+        for commit in (other, merged):
+            with self.subTest(commit=commit):
+                self.commit = commit
+                self.full_check()
+                self.assert_refused(f"does not contain the live server commit {self.live}")
+
+    def test_file_outside_the_server_folders(self):
+        self.commit = self.add("backend/Program.cs", "runner/Program.cs", "scripts/seed.sh")
+        self.full_check()
+        self.assert_refused("outside the server folders: runner/Program.cs, scripts/seed.sh")
+        self.assertNotIn("backend/Program.cs", self.output)
+
+    def test_moved_file_counts_at_its_old_place(self):
+        before = self.add("runner/Moved.cs")
+        for name in ("api", "web", "engine", "review"):
+            (self.root / f"images/{name}_old").write_text(f"id-{name}:old {before}\n")
+        (self.root / "source/backend").mkdir()
+        self.git("mv", "runner/Moved.cs", "backend/Moved.cs")
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "move")
+        self.commit = self.git("rev-parse", "HEAD")
+        self.full_check()
+        self.assert_refused("outside the server folders: runner/Moved.cs")
+
+    def test_project_or_package_file(self):
+        for name in ("backend/Api.csproj", "backend/Directory.Build.props", "contracts/Build.targets",
+                     "backend.Tests/packages.lock.json", "backend/global.json"):
+            with self.subTest(name=name):
+                self.commit = self.add(name)
+                self.full_check()
+                self.assert_refused(f"project or package files: {name}")
+
+    def test_migration_in_the_path(self):
+        for name in ("backend/Features/DataMigrations/Step.cs", "backend/store-migration.sql"):
+            with self.subTest(name=name):
+                self.commit = self.add(name)
+                self.full_check()
+                self.assert_refused(f"migrations: {name}")
+
+    def test_no_green_full_check(self):
+        self.assert_refused("no full check of " + self.commit)
+        for result in ("red", "no-result"):
+            with self.subTest(result=result):
+                self.full_check(result)
+                self.assert_refused("verification")
+        self.full_check(commit=self.live)
+        self.assert_refused("belongs to another commit")
+        self.assertFalse(any("studio-deploy-check.py" in call for call in self.calls()), "a check was started")
+
+    def test_short_check_that_is_red_or_for_another_commit(self):
+        self.assert_refused("the short check is not green: red", args=self.short_check("red"))
+        self.assert_refused("the short check belongs to another commit", args=self.short_check(commit=self.live))
+
+    def test_other_options(self):
+        for args in (["--dry-run"], ["--skip-kori"], ["--prepare-only"], ["--accept-red-verification", "reason"]):
+            with self.subTest(args=args):
+                self.assertEqual(self.server_only(*args), 2)
+        self.assertEqual(self.finish(self.start("--commit", self.commit, *self.short_check())), 2)
+        self.assertIn("--short-check requires --server-only", self.output)
+
+
+class ServerOnlySwitchTests(ServerOnlyFixture):
+    def test_order_and_only_the_api_container(self):
+        self.full_check()
+        self.assertEqual(self.server_only(), 0, self.output)
+        self.assert_server("new")
+        calls = self.calls()
+
+        def first(text):
+            return next(index for index, call in enumerate(calls) if text in call)
+
+        tag = f"v0.9.5-{self.commit[:9]}"
+        order = [first("docker build"), first(f"sudo -n /stack/preflight-start.sh {tag} 240 --then-live"),
+                 first("docker logs --since 30m"), first(" up ")]
+        self.assertEqual(order, sorted(order), calls)
+        self.assertEqual([call.split("--tag ")[1].split()[0] for call in calls if call.startswith("docker build")],
+                         [f"api:{tag}"])
+        self.assertFalse(any(call.startswith("dotnet") for call in calls))
+        # Every command that changes a container, on every host, names only the API.
+        changing = [call for call in calls if {"up", "restart", "stop", "start", "kill", "rm", "run", "create"}
+                    & set(call.split())]
+        self.assertEqual([call.split("--pull never ")[1] for call in changing], ["api"], changing)
+
+    def test_journal_history_and_report_name_the_kind_and_the_versions(self):
+        self.full_check()
+        self.assertEqual(self.server_only(), 0, self.output)
+        record = self.last()
+        self.assertEqual((record["kind"], record["fromCommit"], record["toCommit"], record["outcome"]),
+                         ("server-only", self.live, self.commit, "succeeded"))
+        self.assertEqual(record["unchangedVersions"], {
+            "frontend": self.live, "orchestrator-engine": self.live, "agent-host": "live-release",
+            "gate-worker": self.live, "review-host": self.live})
+        self.assertEqual(self.last("phase.json")["kind"], "server-only")
+        self.assertEqual(self.requests_for("deploy-records"), [record])
+        self.assertIn(f"Server only: {self.live[:9]} to {self.commit[:9]}. Unchanged: frontend {self.live[:9]}",
+                      record["note"])
+        # A green full check has no note. The release of finished cards reads this.
+        self.assertNotIn("note", next(step for step in record["steps"] if step["name"] == "Full verification"))
+        reporter = self.namespace["RunReporter"].__new__(self.namespace["RunReporter"])
+        reporter.token, reporter.send = "fixture", Mock()
+        reporter.hook_start(record, None, False)
+        body = reporter.send.call_args.args[2]
+        self.assertEqual((body["kind"], body["targetCommit"]), ("server-only", self.commit))
+        self.assertEqual(body["components"], {"server": f"v0.9.5-{self.commit[:9]}", **record["unchangedVersions"]})
+
+    @property
+    def namespace(self):
+        return runpy.run_path(str(self.script))["execute"].__globals__
+
+    def test_frontend_change_is_reported_and_not_switched(self):
+        self.commit = self.add("backend/Program.cs", "frontend/src/a.ts", "frontend/src/b.ts")
+        self.full_check()
+        self.assertEqual(self.server_only(), 0, self.output)
+        self.assertIn("Not switched: 2 changed file(s) below frontend/", self.output)
+        self.assertIn("Not switched: 2 changed file(s)", self.last()["note"])
+        self.assert_server("new")
+
+    def test_short_check_is_recorded(self):
+        self.assertEqual(self.server_only(*self.short_check()), 0, self.output)
+        self.assert_server("new")
+        step = next(step for step in self.last()["steps"] if step["name"] == "Full verification")
+        self.assertIn("Only a short check was used", step["note"])
+        self.assertIn("Only a short check was used", self.last()["note"])
+        self.assertTrue(self.last("verification.json")["shortCheck"])
+
+    def test_unreachable_review_host_does_not_stop_the_switch(self):
+        self.full_check()
+        state = json.loads(self.containers.read_text())
+        del state["review"]
+        self.containers.write_text(json.dumps(state))
+        self.assertEqual(self.server_only(), 0, self.output)
+        self.assertEqual(self.last()["unchangedVersions"]["review-host"], "unknown")
+
+    def test_old_version_that_fails_on_the_copy_stops_before_the_switch(self):
+        self.full_check()
+        (self.root / "bin/sudo").write_text(
+            SUDO_STUB + 'case "$*" in *--then-live) echo "No way back: the live version is exited" >&2; exit 1 ;; esac\n')
+        self.assertEqual(self.server_only(), 1, self.output)
+        self.assertIn("No way back: the live version is exited", self.output)
+        self.assertEqual(self.last()["steps"][-1]["name"], "Preflight on production data")
+        self.assert_unswitched()
+
+    def test_unhealthy_server_goes_back(self):
+        self.full_check()
+        (self.root / "unhealthy").write_text(f"id-api:v0.9.5-{self.commit[:9]}")
+        self.assertEqual(self.server_only(speed=10), 1, self.output)
+        self.assertIn("API health timed out", self.output)
+        self.assertEqual(self.phase(), ("went-back", None))
+        self.assertEqual(self.last()["outcome"], "rolled-back")
+        self.assert_server("old")
+        self.assertTrue((self.root / "images/api_old").exists())
+        self.assertEqual([call.split("--pull never ")[1] for call in self.ups()], ["api", "api"])
+
+    def test_resume_after_a_kill_restores_only_the_api(self):
+        self.full_check()
+        (self.root / "kill-up").write_text("api")
+        self.assertEqual(self.server_only(), -signal.SIGKILL, self.output)
+        self.assertNotEqual(self.images()[0], "id-api:old")
+        self.assertEqual(self.resume(), 0, self.output)
+        self.assertEqual(self.phase(), ("went-back", None))
+        self.assert_server("old")
+        self.assertEqual((self.last()["kind"], self.last()["outcome"]), ("server-only", "rolled-back"))
+        self.assertEqual([call.split("--pull never ")[1] for call in self.ups()], ["api", "api"])
+
+    def test_cleanup_keeps_the_versions_of_the_other_parts(self):
+        """After several server-only switches the other parts are older than the version before the live one."""
+        self.full_check()
+        before, worker = "1" * 40, "2" * 40
+        self.environment["WORKER"] = worker
+        for name, commit in (("web", "3" * 40), ("engine", "4" * 40)):
+            (self.root / f"images/{name}_old").write_text(f"id-{name}:old {commit}\n")
+        for commit in (OLD, before, worker, "3" * 40, "4" * 40):
+            (self.root / f"images/api_{commit}").write_text(f"id {commit}\n")
+            (self.journal / "artifacts" / f"{commit}.json").write_text(json.dumps([["image", f"api:{commit}"]]))
+        record = self.journal / "deploy-1/deploy-record.json"
+        record.parent.mkdir()
+        record.write_text(json.dumps({"toCommit": self.live, "fromCommit": before, "startedAtUtc": "2026-12-20T00:00:00Z",
+                                      "steps": [{"name": "Server switch", "outcome": "succeeded"}]}))
+        self.assertEqual(self.server_only(), 0, self.output)
+        self.assertEqual({path.name[4:] for path in (self.root / "images").glob("api_?????????" + "?" * 31)},
+                         {before, worker, "3" * 40, "4" * 40})
+
+    def test_catalog_gets_only_the_two_server_versions(self):
+        (self.root / "bin/docker").write_text(DOCKER_STUB)
+        self.journal.joinpath("a").mkdir()
+        (self.root / "catalog/catalog.json").unlink()
+        namespace = self.namespace
+        namespace["SOURCE"] = self.root / "source"
+        with patch.dict(os.environ, {"STUDIO_DEPLOY_TOKEN": "fixture"}):
+            driver = namespace["ServerOnly"](json.loads(self.config.read_text()), self.commit, None)
+        driver.journal = self.journal / "a"
+        (self.root / "images/new").write_text(f"id-new {self.commit}\n")
+        driver.base_images, driver.ids = {"api": "live-image"}, {"api": "new"}
+        driver.catalog_before()
+        rows = json.loads((self.root / "catalog/catalog.json").read_text())
+        self.assertEqual({(row["role"], row["revision"]) for row in rows}, {("studio", LIVE), ("studio", self.commit)})
+
+
+# Stands in for .NET and for the frontend scripts of the commit. STUB/plan.json maps a test to
+# the outcomes of its next runs, or a command to its next exit codes. Everything else passes.
+SUITES_STUB = """#!/usr/bin/env -S python3 -I -S
+import json, os, sys, time
+from pathlib import Path
+from xml.sax.saxutils import quoteattr
+stub, args = Path(os.environ["STUB"]), sys.argv[1:]
+with (stub / "calls").open("a") as calls: calls.write("suites " + " ".join(args) + "\\n")
+plan = json.loads((stub / "plan.json").read_text())
+def following(name, default):
+    planned = plan.get(name) or [default]
+    value = planned.pop(0)
+    (stub / "plan.json").write_text(json.dumps(plan))
+    return value
+while (stub / "hold").exists(): time.sleep(0.02)
+code = following(" ".join(args[:2]), 0)
+if code: sys.exit(code)
+def option(name): return args[args.index(name) + 1] if name in args else None
+report = os.environ.get("AGENT_STUDIO_GATE_VITEST_REPORT") if args[0] != "test" else option("--results-directory")
+if not report or "Tests" not in args[1] and args[1] != "test:ci": sys.exit(0)
+frontend = args[0] != "test"
+if not frontend and not args[1].startswith("backend.Tests/"): sys.exit(0)
+selected = option("--filter")
+names = ["opens (x) + y"] if frontend else ["Area.Unstable.One", "Area.Unstable.Two", "Area.Rows.All(n: 1)", "Area.Rows.All(n: 2)"]
+if frontend and selected: assert selected == "^opens\\\\ \\\\(x\\\\)\\\\ \\\\+\\\\ y$", selected
+if not frontend and "FullyQualifiedName=" in selected:
+    names = [name for name in names if name.split("(")[0] == selected.split("=")[-1].rstrip(")")]
+outcomes = {name: following(name, "Passed") for name in names}
+failed = "Failed" in outcomes.values()
+if frontend:
+    Path(report).write_text(json.dumps({"testResults": [{"name": str(Path("frontend/src/app/x.spec.ts").resolve()),
+        "status": "failed" if failed else "passed", "message": "", "assertionResults": [
+            {"fullName": name, "status": outcome.lower()} for name, outcome in outcomes.items()]}]}))
+else:
+    results = "".join(f'<UnitTestResult executionId="e{i}" testId="t{i}" testName={quoteattr(name)} duration="00:00:01" '
+                      f'outcome="{outcome}"/>' for i, (name, outcome) in enumerate(outcomes.items()))
+    units = "".join('<UnitTest id="t%d"><TestMethod className="%s" name="%s"/></UnitTest>'
+                    % (i, *name.split("(")[0].rsplit(".", 1)) for i, name in enumerate(names))
+    count = list(outcomes.values()).count("Failed")
+    (Path(report) / option("--logger").split("=")[1]).write_text(
+        '<TestRun><Times start="2026-12-27T10:00:00+00:00" finish="2026-12-27T10:00:01+00:00"/>'
+        f'<Results>{results}</Results><TestDefinitions>{units}</TestDefinitions>'
+        f'<ResultSummary outcome="{"Failed" if failed else "Completed"}"><Counters total="{len(names)}" '
+        f'passed="{len(names) - count}" failed="{count}"/></ResultSummary></TestRun>')
+sys.exit(1 if failed else 0)
+"""
+
+
+class FullCheckTests(HostFixture):
+    """Run the real check process on a simulated gate host."""
+
+    def setUp(self):
+        super().setUp()
+        for name in ("dotnet", "npm-suites"):
+            (self.root / "bin" / name).write_text(SUITES_STUB)
+            (self.root / "bin" / name).chmod(0o755)
+        (self.root / "source/scripts/npm-frontend.sh").write_text('exec npm-suites "$@"\n')
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qam", "suites")
+        self.commit = self.git("rev-parse", "HEAD")
+        subprocess.run(["git", "-C", self.root / "source", "push", "-q", self.root / "gate/source", "HEAD:refs/heads/x"],
+                       check=True)
+        self.plan({})
+        (self.root / "calls").touch()
+        self.temporary = self.root / "tmp"
+        self.temporary.mkdir()
+        environment = patch.dict(os.environ, {"TMPDIR": str(self.temporary), "STUDIO_DEPLOY_TOKEN": "fixture"})
+        environment.start()
+        self.addCleanup(environment.stop)
+        self.checks = self.root / "gate/releases/verification"
+        self.namespace = runpy.run_path(str(self.script))["execute"].__globals__
+        self.namespace["SOURCE"] = self.root / "source"
+        self.driver = self.namespace["Installation"](json.loads(self.config.read_text()), self.commit, False)
+        self.driver.previous = LIVE
+        self.driver.journal = self.journal
+        self.journal.mkdir()
+        self.addCleanup(self.end_check)
+
+    def end_check(self):
+        (self.root / "hold").unlink(missing_ok=True)
+        for lock in self.checks.glob("*/lock"):
+            subprocess.run(["flock", lock, "true"], check=True, timeout=30)
+
+    def plan(self, outcomes):
+        (self.root / "plan.json").write_text(json.dumps(outcomes))
+
+    def result(self, commit=None):
+        return json.loads((self.checks / (commit or self.commit) / "result.json").read_text())
+
+    def saved(self):
+        return json.loads((self.journal / "verification.json").read_text())
+
+    def verify(self, reason=None):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            try:
+                return self.driver.verification(reason)
+            finally:
+                self.stdout, self.stderr = stdout.getvalue(), stderr.getvalue()
+
+    def refused(self, message, reason=None):
+        with self.assertRaisesRegex(self.namespace["Refusal"], message):
+            self.verify(reason)
+
+    def runs(self):
+        """Number of started checks."""
+        return self.suites("restore").count("suites restore agent-taskboard.sln")
+
+    def suites(self, text):
+        return [call for call in (self.root / "calls").read_text().splitlines()
+                if call.startswith("suites ") and text in call]
+
+    def live_result(self, commit=LIVE, tests=("Area.Unstable.One",)):
+        path = self.checks / LIVE / "result.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({"commit": commit, "run": "live", "result": "green-after-repeat",
+                                    "failedTests": [{"test": test, "passes": 5} for test in tests]}))
+
+    def test_green_result_and_unchanged_test_selection(self):
+        self.assertIsNone(self.verify())
+        result = self.result()
+        self.assertEqual((result["result"], result["commit"], result["exitCode"], result["failedTests"]),
+                         ("green", self.commit, 0, []))
+        self.assertTrue(result["startedAtUtc"] <= result["endedAtUtc"])
+        self.assertEqual(Path(result["log"]).read_text(), (self.journal / "verification.log").read_text())
+        self.assertEqual(list(self.temporary.iterdir()), [], "the scratch directory is removed")
+        projects = ["backend.Tests/OrchestratorApi", "backend.Isolated.Tests/OrchestratorApi.Isolated",
+                    "runner.Tests/AgentRunner", "task-server.Tests/TaskServer", "orchestrator-engine.Tests/OrchestratorEngine"]
+        self.assertEqual([call.split(" --logger")[0] for call in self.suites("suites test ")],
+                         [f"suites test {project}.Tests.csproj --no-build --filter {selection}" for project in projects
+                          for selection in ("Category!=MachineBound", "FullyQualifiedName~.Architecture.|Category=Guard")])
+        self.assertEqual(self.suites("suites run "), ["suites run build", *["suites run test:ci"] * 3, "suites run lint"])
+
+    def test_result_is_read_after_five_minutes_without_a_connection(self):
+        (self.root / "hold").touch()
+
+        def while_waiting():
+            if not (self.root / "down").exists():
+                self.lost_at = self.now
+                (self.root / "down").touch()
+                (self.root / "hold").unlink()
+            elif self.now - self.lost_at >= 300:
+                (self.root / "down").unlink()
+                self.while_waiting = lambda: None
+
+        self.while_waiting = while_waiting
+        self.assertIsNone(self.verify())
+        self.assertGreaterEqual(self.now - self.lost_at, 300)
+        self.assertEqual(self.runs(), 1)
+        self.assertEqual(self.stderr.count("did not answer, the check goes on"), 1)
+
+    def test_lost_start_does_not_start_twice(self):
+        (self.root / "lost/start-after").write_text("*studio-deploy-check.py*start*")
+        self.assertIsNone(self.verify())
+        self.assertEqual(list((self.root / "lost").iterdir()), [])
+        self.assertEqual(self.runs(), 1)
+
+    def test_one_test_passes_five_of_five(self):
+        self.plan({"Area.Unstable.One": ["Failed"]})
+        self.assertIn("Area.Unstable.One (5 of 5)", self.verify())
+        self.assertEqual(self.result()["result"], "green-after-repeat")
+        self.assertEqual(self.result()["failedTests"], [
+            {"suite": "backend.Tests/OrchestratorApi.Tests.csproj", "test": "Area.Unstable.One",
+             "cases": ["Area.Unstable.One"], "passes": 5}])
+        self.assertEqual(self.saved()["repeatedTests"], ["Area.Unstable.One"])
+        repeated = self.suites("FullyQualifiedName=Area.Unstable.One")
+        self.assertEqual(len(repeated), 5)
+        self.assertIn("--no-build --filter (Category!=MachineBound)&(FullyQualifiedName=Area.Unstable.One)", repeated[0])
+        self.assertEqual(len(self.suites("suites build ")), 1, "the repetitions use the same build")
+        self.assertIn("No full check of the live version", self.stdout)
+
+    def test_one_test_passes_four_of_five(self):
+        self.plan({"Area.Unstable.One": ["Failed", "Passed", "Passed", "Failed"]})
+        self.refused(r"verification red: .*Area.Unstable.One \(4 of 5\)")
+        self.assertEqual((self.result()["result"], self.saved()["repeatedTests"]), ("red", ["Area.Unstable.One"]))
+        # The result of a commit stays. The manual chain can accept it without another full check.
+        self.assertIn("rerun evidence", self.verify("rerun evidence"))
+        self.assertEqual(self.runs(), 1)
+
+    def test_repetition_without_the_test_is_not_a_pass(self):
+        self.plan({"Area.Unstable.One": ["Failed", *["NotExecuted"] * 5]})
+        self.refused(r"0 of 5")
+
+    def test_frontend_test_is_repeated_in_its_order(self):
+        # It passes in the regular order and fails with the first shuffle seed.
+        self.plan({"opens (x) + y": ["Passed", "Failed"]})
+        self.assertIn("app/x.spec.ts > opens (x) + y (5 of 5)", self.verify())
+        self.assertEqual(self.result()["failedTests"][0]["suite"], "frontend shuffle seed 17")
+        self.assertEqual(len(self.suites("run test:ci -- --include app/x.spec.ts --filter ^opens")), 5)
+
+    def test_four_failed_tests_are_not_repeated(self):
+        self.plan({name: ["Failed"] for name in ("Area.Unstable.One", "Area.Unstable.Two", "Area.Rows.All(n: 1)",
+                                                 "Area.Rows.All(n: 2)")})
+        self.refused("verification red: 4 tests failed")
+        self.assertEqual(self.suites("FullyQualifiedName="), [])
+        self.assertEqual([test["cases"] for test in self.result()["failedTests"]][-1],
+                         ["Area.Rows.All(n: 1)", "Area.Rows.All(n: 2)"])
+
+    def test_failed_lint_build_and_guard_are_red(self):
+        guards = "test runner.Tests/AgentRunner.Tests.csproj"
+        for outcomes, name in (({"run lint": [1]}, "frontend lint"), ({"build agent-taskboard.sln": [1]}, ".NET build"),
+                               ({guards: [0, 1]}, "guards")):
+            with self.subTest(name=name):
+                self.plan({"opens (x) + y": ["Failed"], **outcomes})
+                shutil.rmtree(self.checks, ignore_errors=True)
+                self.refused(f"verification red: .*{name} failed")
+                self.assertEqual(self.suites("--include"), [])
+                if name == "guards":
+                    self.assertIn("exception", self.verify("exception"))
+                else:
+                    self.refused("verification red", "exception")
+
+    def test_suite_that_names_no_test_is_red(self):
+        self.plan({"test backend.Tests/OrchestratorApi.Tests.csproj": [1]})
+        self.refused("without a complete list of failed tests")
+
+    def test_same_test_in_the_live_version_is_red(self):
+        self.live_result()
+        self.plan({"Area.Unstable.One": ["Failed"]})
+        self.refused("verification red: failed in the live version aaaaaaaaa too: Area.Unstable.One")
+        self.assertEqual((self.saved()["result"], self.saved()["repeatedTests"]), ("red", ["Area.Unstable.One"]))
+
+    def test_other_test_in_the_live_version_is_green(self):
+        self.live_result(tests=("Area.Unstable.Two",))
+        self.plan({"Area.Unstable.One": ["Failed"]})
+        self.assertIn("green after repetition", self.verify())
+
+    def test_memory_end_gets_one_new_run(self):
+        backend = "test backend.Tests/OrchestratorApi.Tests.csproj"
+        self.plan({backend: [137]})
+        self.assertIsNone(self.verify())
+        self.assertEqual(self.runs(), 2)
+        self.assertIn("the memory ended during backend.Tests", self.stderr)
+        self.assertTrue((self.journal / "verification-rerun.log").exists())
+
+    def test_second_memory_end_stops_without_a_result(self):
+        # The guards use the same command, so every other exit code belongs to the suite.
+        self.plan({"test backend.Tests/OrchestratorApi.Tests.csproj": [137, 0, 137]})
+        self.refused("verification has no result: the memory ended", "exception")
+        self.assertEqual((self.result()["result"], self.saved()["result"], self.runs()), ("no-result", "no-result", 2))
+
+    def test_killed_check_gets_one_new_run(self):
+        (self.root / "hold").touch()
+
+        def while_waiting():
+            run = json.loads((self.checks / self.commit / "run.json").read_text())
+            if "group" in run:
+                self.while_waiting = lambda: None
+                pids = subprocess.run(["pgrep", "-f", f"studio-deploy-check.py run {self.checks / self.commit}"],
+                                      text=True, capture_output=True, check=True).stdout.split()
+                for pid in pids:
+                    os.kill(int(pid), signal.SIGKILL)
+                self.group = run["group"]
+                (self.root / "hold").unlink()
+
+        self.while_waiting = while_waiting
+        self.assertIsNone(self.verify())
+        self.assertIn("the check process ended without a result", self.stderr)
+        self.assertEqual(self.result()["result"], "green")
+        self.assertEqual(list(self.temporary.iterdir()), [], "the new run removes the scratch directory of the old one")
+        with self.assertRaises(ProcessLookupError):
+            os.killpg(self.group, 0)
+
+    def test_gate_down_until_the_limit_has_no_result(self):
+        self.while_waiting = lambda: (self.root / "down").touch()
+        (self.root / "hold").touch()
+        started = self.now
+        self.refused("verification has no result: gate-host did not answer for 10 minutes")
+        self.assertIn("gate-host did not answer until the time limit", self.stderr)
+        self.assertEqual(self.now - started, 6300 + 600)
+
+    def test_time_limit_ends_the_check(self):
+        self.namespace["CHECK_SECONDS"] = 1
+        self.namespace["CHECK_MARGIN"] = 6000
+        (self.root / "hold").touch()
+        self.refused("the time limit of 0 minutes ended the check")
+        self.assertEqual(list(self.temporary.iterdir()), [])
+
+    def test_second_start_joins_the_running_check(self):
+        (self.root / "hold").touch()
+        directory = self.checks / self.commit
+        first = self.driver.start_check(directory, "first")
+        second = self.driver.start_check(directory, "second")
+        self.assertEqual((first["run"], second["run"], second["state"]), ("first", "first", "running"))
+        self.assertEqual([path.name for path in directory.glob("run-*")], ["run-first"])
+        (self.root / "hold").unlink()
+        self.assertIsNone(self.verify())
+        self.assertEqual((self.result()["run"], self.runs()), ("first", 1))
+
+    def test_result_of_another_commit_is_refused(self):
+        self.live_result(commit=PREVIOUS)
+        self.plan({"Area.Unstable.One": ["Failed"]})
+        self.refused(f"result.json .* another commit than {LIVE}", "exception")
+        result = self.checks / self.commit / "result.json"
+        result.write_text(json.dumps({**self.result(), "commit": PREVIOUS, "result": "green"}))
+        self.refused(f"result.json .* another commit than {self.commit}", "exception")
+
+    def test_preparation_records_the_repeated_test(self):
+        (self.root / "bin/dotnet").write_text(
+            '#!/bin/sh\n[ "$1" != publish ] || exec "$STUB/bin/publish" "$@"\nexec npm-suites "$@"\n')
+        (self.root / "bin/publish").write_text(DOTNET_STUB)
+        (self.root / "bin/publish").chmod(0o755)
+        os.environ["TARGET"] = self.commit
+        self.plan({"Area.Unstable.One": ["Failed"]})
+        code, prepared, stderr = self.prepare()
+        self.assertEqual(code, 0, stderr)
+        self.assertEqual(prepared["verification"], {"result": "green-after-repeat", "repeatedTests": ["Area.Unstable.One"]})
+        self.assertIn("Area.Unstable.One", prepared["note"])
+        self.assertIn(["verification", None], json.loads((self.journal / "artifacts" / f"{self.commit}.json").read_text()))
+        # Another version became live after the preparation, and the same test failed there.
+        self.driver.use_prepared(prepared["id"])
+        self.assertIn("Area.Unstable.One", self.verify())
+        self.live_result()
+        self.driver.prepared["liveCommit"] = PREVIOUS
+        self.refused("verification red: failed in the live version")
+
+    def test_cleanup_keeps_a_running_check(self):
+        (self.root / "hold").touch()
+        directory = self.checks / self.commit
+        self.driver.start_check(directory, "first")
+        remove = self.namespace["Preparation"].remove
+        with self.assertRaises(self.namespace["Refusal"]):
+            remove(self.driver, "verification", None, self.commit)
+        self.assertTrue(directory.exists())
+        self.end_check()
+        remove(self.driver, "verification", None, self.commit)
+        self.assertFalse(directory.exists())
 
 
 class HttpRepeatTests(unittest.TestCase):
@@ -872,10 +2094,13 @@ class HttpRepeatTests(unittest.TestCase):
     def test_one_failed_read_is_repeated(self):
         for failure in (URLError("reset"), TimeoutError("timed out"), self.http_error(502)):
             with self.subTest(failure=failure):
-                self.driver.http.open = Mock(side_effect=[failure, io.StringIO('{"pushWait": null, "batches": []}')])
+                held, state = '{"gateBusy": false}', '{"pushWait": null, "batches": []}'
                 self.driver.config = {"project": "Studio"}
-                self.assertTrue(self.driver.gate_is_quiet())
-                self.assertEqual(self.driver.http.open.call_count, 2)
+                for answers in ([failure, held, state], [held, failure, state]):
+                    answers = [io.StringIO(answer) if isinstance(answer, str) else answer for answer in answers]
+                    self.driver.http.open = Mock(side_effect=answers)
+                    self.assertTrue(self.driver.gate_is_quiet())
+                    self.assertEqual(self.driver.http.open.call_count, 3)
 
     def test_refusal_and_change_are_not_repeated(self):
         for failure, post in ((self.http_error(403), False), (URLError("reset"), True)):

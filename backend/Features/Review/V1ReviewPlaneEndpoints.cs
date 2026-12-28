@@ -901,6 +901,10 @@ public static class V1ReviewPlaneEndpoints
                 new Contract.ReviewVerdictReporter(authoritativeLease.ExecutorId, null, null));
             if (!separation.Accepted)
                 return Results.Conflict(new Contract.ApiError(separation.Code!, separation.Message!));
+            // The idempotency identity is the payload as received. The steps below
+            // replace text and verdicts with computed ones, so a hash taken after
+            // them lets a changed report pass as a replay (AGT-5503).
+            var receivedReportHash = RemoteReviewSettlementJournal.Hash(request);
             // AGT-3016: an executor that still reads verdict markers out of
             // command output must not downgrade a command that exited 0.
             request = Contract.ReviewCommandVerdictPolicy.NormalizeReport(
@@ -983,8 +987,7 @@ public static class V1ReviewPlaneEndpoints
             }
 
             var submittedReportHash = RemoteReviewSettlementJournal.Hash(request);
-            // The idempotency hash above binds the payload as submitted; everything
-            // Studio stores or projects from here on carries the masked report.
+            // Everything Studio stores or projects from here on carries the masked report.
             request = ReviewReportRedaction.Redact(request);
             var reviewTask = FindTask(scanner, currentReview.TaskKey);
             var frozenPlan = currentReview.Subject.Plan;
@@ -993,12 +996,19 @@ public static class V1ReviewPlaneEndpoints
                 ? RemoteReviewSettlementJournal.Read(reviewTask.FolderPath, attemptId).Entry
                 : null;
             if (priorReport is not null
-                && RemoteReviewSettlementJournal.SubmittedReportHash(priorReport) is { } originalHash)
+                && RemoteReviewSettlementJournal.MatchesSubmission(
+                    priorReport, receivedReportHash, submittedReportHash) is { } sameSubmission)
             {
-                if (!string.Equals(originalHash, submittedReportHash, StringComparison.Ordinal))
+                if (!sameSubmission)
                     return Results.Conflict(new Contract.ApiError(
                         "idempotency-conflict", "The review report key is bound to a different payload."));
                 request = priorReport.Report;
+            }
+            // The journal of an accepted report already holds the checked verdicts.
+            else if (reviewTask is not null)
+            {
+                request = ReviewContentClaimCheck.Apply(request, reviewTask, currentReview.Subject.ExpectedResultSha,
+                    currentReview.Subject.ResultRef, context.RequestServices.GetRequiredService<GitService>(), logger, ct);
             }
             if (reviewTask is not null && !acceptedReplay)
             {
@@ -1048,14 +1058,10 @@ public static class V1ReviewPlaneEndpoints
 
                 var git = context.RequestServices.GetRequiredService<GitService>();
                 var repository = git.ResolveRepoRoot(reviewTask);
-                if (repository is not null && currentReview.Subject.ResultRef is { } resultRef
+                if (repository is not null
                     && request.Workspace.ReviewedPaths?.Any(DesignReviewDecisions.IsRulePath) == true
-                    && !git.HasCommitObject(repository, sha))
-                {
-                    var branch = resultRef.StartsWith("refs/heads/", StringComparison.Ordinal) ? resultRef[11..] : resultRef;
-                    if (git.FetchFencedDeliveryForInspection(repository, branch, sha, ct) is { } fetchError)
-                        logger.LogWarning("Design decision could not read delivery {ResultSha}: {Error}", sha, fetchError);
-                }
+                    && ReviewContentClaimCheck.EnsureDelivery(git, repository, currentReview.Subject.ResultRef, sha, ct) is { } fetchError)
+                    logger.LogWarning("Design decision could not read delivery {ResultSha}: {Error}", sha, fetchError);
                 var ruleChange = await aspects.DecideRuleChangesAsync(reviewTask, sha, repository,
                     authority.GetRun(currentReview.SourceRunAttemptId)?.ResultEnvelope?.BaseSha ?? request.Workspace.MergeBaseSha,
                     request.Workspace.ReviewedPaths, git, CurrentRevision, ct);
@@ -1217,6 +1223,7 @@ public static class V1ReviewPlaneEndpoints
                                 IdempotencyKey = request.IdempotencyKey,
                                 ReportSha256 = engineReportHash,
                                 SubmittedReportSha256 = submittedReportHash,
+                                ReceivedReportSha256 = receivedReportHash,
                                 Report = request,
                                 ReceivedAtUtc = DateTime.UtcNow,
                                 ChangeSize = changeSizes.Measure(reviewTask, request, currentReview),
@@ -1555,6 +1562,7 @@ public static class V1ReviewPlaneEndpoints
                             IdempotencyKey = request.IdempotencyKey,
                             ReportSha256 = preparedHash,
                             SubmittedReportSha256 = submittedReportHash,
+                            ReceivedReportSha256 = receivedReportHash,
                             Report = request,
                             Delivery = preparedDelivery,
                             ReviewBudgetDecision = shouldDegrade ? roundBudget : null,
@@ -1658,7 +1666,8 @@ public static class V1ReviewPlaneEndpoints
             var executionLedger = context.RequestServices.GetRequiredService<IModelSelectionService>();
             foreach (var command in request.Commands)
                 if (command.ModelSelection?.LedgerId is { } selectionId) executionLedger.RecordExecution(
-                    selectionId, command.CliType ?? command.ModelSelection.Route.CliType, command.ExitCode is not null and not 0);
+                    selectionId, command.CliType ?? command.ModelSelection.Route.CliType,
+                    Contract.ProviderOutagePolicy.ForReview(command));
 
 
             // The authority verdict is durable here. Closing the exact probe
@@ -2324,6 +2333,10 @@ public static class V1ReviewPlaneEndpoints
                     request,
                     integrationDecision.BuildTestGate,
                     receivedAt);
+                // AGT-5487: a person took the card out before the publication. The
+                // passed review and the pending settlement stay as they are, so
+                // the delivery integrates without a new review when it returns.
+                var withdrawn = false;
                 if (string.Equals(task.State, TaskStates.AutoReview, StringComparison.OrdinalIgnoreCase))
                 {
                     var projectSettings = settings.Get(task.ProjectName);
@@ -2389,15 +2402,23 @@ public static class V1ReviewPlaneEndpoints
                         // published merge is recorded as such, and the lane move below
                         // is what a successor still refuses.
                         var integrated = await remoteIntegration.EnqueueAsync(integrationRequest).ConfigureAwait(false);
-                        integrationOutcome = integrated.Outcome.ToString();
-                        integrationParkReason = RemoteDeliveryParkReason.For(integrated);
-                        deliverySettlement = AdvanceDeliverySettlement(
-                            task.FolderPath,
-                            deliverySettlement!,
-                            RemoteDeliverySettlementStage.IntegrationSettled,
-                            integrationOutcome,
-                            integrationParkReason,
-                            logger);
+                        withdrawn = integrated.FailureCode == AcceptedIntegrationFailureCodes.CardLeftLane;
+                        if (withdrawn)
+                        {
+                            task = FindTask(scanner, settled.ReviewAttempt.TaskKey) ?? task;
+                        }
+                        else
+                        {
+                            integrationOutcome = integrated.Outcome.ToString();
+                            integrationParkReason = RemoteDeliveryParkReason.For(integrated);
+                            deliverySettlement = AdvanceDeliverySettlement(
+                                task.FolderPath,
+                                deliverySettlement!,
+                                RemoteDeliverySettlementStage.IntegrationSettled,
+                                integrationOutcome,
+                                integrationParkReason,
+                                logger);
+                        }
                         if (deliverySettlement is null)
                             return Results.Json(new Contract.ApiError("review-settlement-repair-required",
                                 "The delivery settlement changed or could not be persisted. Recovery will reconcile it."),
@@ -2459,7 +2480,8 @@ public static class V1ReviewPlaneEndpoints
                     }
                 }
 
-                if (string.Equals(task.State, TaskStates.AutoReview, StringComparison.OrdinalIgnoreCase)
+                if (!withdrawn
+                    && string.Equals(task.State, TaskStates.AutoReview, StringComparison.OrdinalIgnoreCase)
                     && !(EngineDecisionWaitMarker.Read(task.FolderPath) is { } waitingRunId
                         && orchestration.GetOccurrence(waitingRunId)?.Run.CurrentStage
                             == Contract.OrchestrationStage.ReviewInputDecision))
@@ -2772,6 +2794,8 @@ public static class V1ReviewPlaneEndpoints
                     ? Contract.ReviewLibraryStepPolicy.RequiredCapabilities(plan)
                     : [],
                 TestLevel = review.Subject.Plan?.TestLevel,
+                DeferredBuildCommands = review.Subject.Plan?.SuiteSelection?.OmittedBuilds?
+                    .Where(build => build.RunsAtIntegration).Select(build => build.Command).ToArray() ?? [],
                 BuildTestGate = buildTestGate switch
                 {
                     RemoteBuildTestGateClass.Passed => ReviewBuildTestGateClasses.Passed,
@@ -3142,7 +3166,7 @@ public static class V1ReviewPlaneEndpoints
                         : deniedFallbackDecision ?? modelAdmission(plan.CliType, plan.Model);
                     var capabilityKey = checkoutBlocked
                         ? Contract.ReviewCapabilities.CodexCheckoutRead
-                        : deniedFallbackKey ?? Contract.CapabilityProtocol.ModelAcceptance(plan.CliType, plan.Model!);
+                        : deniedFallbackKey ?? Contract.CapabilityProtocol.RouteCapability(plan.CliType, plan.Model);
                     deniedSteps.Add(new(command.StepId, capabilityKey));
                     capabilityDeferred = modelDecision == Contract.ModelAcceptanceAdmission.Unavailable
                         ? Contract.ReviewClaimEmptyReasons.HostModelUnavailable
@@ -3380,7 +3404,9 @@ public static class V1ReviewPlaneEndpoints
         IReadOnlyList<string>? changedFiles = null,
         VerifyPlan? verifyOverride = null,
         IReadOnlyList<string>? dotNetReviewReasons = null,
-        VerifyPlan? declaredOverride = null)
+        VerifyPlan? declaredOverride = null,
+        BuildCommandScope? buildScope = null,
+        bool integrationRunsReleaseCheck = false)
     {
         var declared = declaredOverride ?? VerifyCommandPlanner.Plan(repositoryPath ?? string.Empty, profile);
         var shared = ProjectAffectedVerifyPlanner.TryPlan(repositoryPath ?? string.Empty,
@@ -3405,6 +3431,14 @@ public static class V1ReviewPlaneEndpoints
                 Commands = verify.Commands.Take(firstTest).Concat(guards)
                     .Concat(verify.Commands.Skip(firstTest)).ToArray(),
             };
+        }
+        // Last, because the guards above can add a test that reads the solution build.
+        IReadOnlyList<Contract.ReviewOmittedBuildDto> omittedBuilds = [];
+        if (buildScope is not null)
+        {
+            var (kept, omitted) = buildScope.ForReview(declared, verify.Commands, integrationRunsReleaseCheck);
+            verify = verify with { Commands = kept };
+            omittedBuilds = omitted;
         }
         var preparationPlan = GatePreparationPlanner.PlanWithSkips(
                 repositoryPath ?? string.Empty,
@@ -3523,9 +3557,13 @@ public static class V1ReviewPlaneEndpoints
             BuildProfileFingerprint: BuildProfileValidationFingerprint.Create(profile),
             LibraryVersion: Contract.ReviewLibraryStepPolicy.Version) with
         {
-            SuiteSelection = suiteAudit is null ? null : new Contract.ReviewSuiteSelectionDto(
+            SuiteSelection = suiteAudit is null
+                ? omittedBuilds.Count == 0 ? null
+                    : new Contract.ReviewSuiteSelectionDto([], [], []) { OmittedBuilds = omittedBuilds }
+                : new Contract.ReviewSuiteSelectionDto(
                 suiteAudit.SelectedSuites, suiteAudit.OmittedSuites, suiteAudit.Reasons)
                 {
+                    OmittedBuilds = omittedBuilds.Count == 0 ? null : omittedBuilds,
                     SuiteCommands = suiteAudit.SuiteCommands,
                     SuiteSteps = suiteAudit.SuiteCommands.Where(suite => commands.Any(command =>
                         command.Arguments.Contains(suite.Value)))
@@ -3976,7 +4014,8 @@ public static class V1ReviewPlaneEndpoints
             task.CreationSource == "review-budget-follow-up"
             && string.Equals(task.Title, title, StringComparison.Ordinal));
         var findings = string.Join("\n", originalVerdicts
-            .Where(verdict => !string.Equals(verdict.Status, "pass", StringComparison.OrdinalIgnoreCase))
+            .Where(verdict => !string.Equals(verdict.Status, "pass", StringComparison.OrdinalIgnoreCase)
+                && !Contract.ReviewContentClaimPolicy.IsRefuted(verdict.Classification))
             .Select(verdict =>
                 $"- **{verdict.Aspect}**: {verdict.Summary}"
                 + (string.IsNullOrWhiteSpace(verdict.Missing) ? "" : $" Missing: {verdict.Missing}")

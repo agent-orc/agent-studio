@@ -64,6 +64,7 @@ public sealed partial class PromptLineEndingGuardTests
         };
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Prompt_builders_compose_with_lf()
     {
         var violations = ScanRepository()
@@ -78,6 +79,7 @@ public sealed partial class PromptLineEndingGuardTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Every_registered_prompt_builder_still_exists()
     {
         var root = CSharpSourceScanner.RepoRoot();

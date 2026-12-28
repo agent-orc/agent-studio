@@ -112,6 +112,7 @@ public sealed partial class OperatorDpopEndpointTests : IClassFixture<NetworkedS
 
     [Fact]
     [Trait("Category", "MachineBound")]
+    [Trait("Measurement", "true")]
     public async Task Median_added_server_time_over_one_thousand_requests_is_below_two_milliseconds()
     {
         var (factory, store, ownerToken, agentId, token, key, clock) = Setup();

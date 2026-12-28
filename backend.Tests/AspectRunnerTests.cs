@@ -216,6 +216,74 @@ public class AspectRunnerTests : IDisposable
         Assert.Equal("concerns", saved?.Status);
     }
 
+    private const string ContentBlockWithoutItems =
+        "[[ASPECT_VERDICT: status=block; summary=The document does not list the key; evidence_checked=usage.md:1; missing=the key]]";
+
+    [Fact]
+    public async Task Local_content_block_without_items_is_repeated_once_and_then_only_a_concern()
+    {
+        var calls = 0;
+        var runner = BuildRunner(_ => { calls++; return ContentBlockWithoutItems; }, BeginAspectPipeline());
+
+        var report = await runner.RunAsync(BuildInputs(), ["documentation-impact"], "claude", "claude-haiku-4-5",
+            TimeSpan.FromSeconds(5), CancellationToken.None);
+
+        Assert.Equal(2, calls);
+        Assert.Equal(AspectStatus.Concerns, report.Overall);
+        Assert.Equal("block-without-citation", Assert.Single(report.Verdicts).ReviewClassification);
+    }
+
+    /// <summary>AGT-5491: the local review checks the text that the repetition names in the reviewed commit.</summary>
+    [Theory]
+    [Trait("Category", "MachineBound")]
+    [InlineData("usage.key", AspectStatus.Concerns, "block-refuted")]
+    [InlineData("usage.other", AspectStatus.Block, null)]
+    public async Task Local_content_block_is_repeated_once_and_checked_in_the_delivery(
+        string item, AspectStatus status, string? classification)
+    {
+        var repository = Path.Combine(_jobFolder, "repository");
+        Directory.CreateDirectory(repository);
+        File.WriteAllText(Path.Combine(repository, "usage.md"), "# Usage\n\n**usage.key** counts tokens.\n");
+        Git("init");
+        Git("add", "usage.md");
+        Git("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "delivery");
+        File.WriteAllText(Path.Combine(_jobFolder, "prompt.md"), "Document `usage.key` and `usage.other`.");
+        var calls = 0;
+        var runner = BuildRunner(_ => ++calls == 1 ? ContentBlockWithoutItems
+            : "[[ASPECT_VERDICT: status=block; summary=The key is absent; evidence_checked=usage.md:1; missing=the key; "
+                + $"classification=missing-content; expected=[\"{item}\"]; expected_in=usage.md]]",
+            BeginAspectPipeline());
+
+        var report = await runner.RunAsync(BuildInputs() with
+            {
+                RepositoryPath = repository,
+                ReviewedResultSha = Git("rev-parse", "HEAD").Trim(),
+            },
+            ["documentation-impact"], "claude", "claude-haiku-4-5", TimeSpan.FromSeconds(30), CancellationToken.None);
+
+        Assert.Equal(2, calls);
+        Assert.Equal(status, report.Overall);
+        var verdict = Assert.Single(report.Verdicts);
+        Assert.Equal(classification, verdict.ReviewClassification);
+        Assert.Contains(ContentBlockWithoutItems, verdict.Body);
+        if (classification == "block-refuted")
+            Assert.Contains("\"usage.key\" is in usage.md at line 3.", verdict.Summary);
+        if (status == AspectStatus.Block)
+            Assert.Equal("\"usage.other\"", verdict.Missing);
+
+        string Git(params string[] arguments)
+        {
+            using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("git", arguments)
+            {
+                WorkingDirectory = repository, RedirectStandardOutput = true, UseShellExecute = false,
+            })!;
+            var output = process.StandardOutput.ReadToEnd();
+            process.WaitForExit();
+            Assert.Equal(0, process.ExitCode);
+            return output;
+        }
+    }
+
     [Theory]
     [InlineData("[[ASPECT_VERDICT: status=block; summary=Criterion 2 is unmet; missing=Criterion 2]]",
         null, "Criterion 2", AspectStatus.Concerns, "block-without-citation")]

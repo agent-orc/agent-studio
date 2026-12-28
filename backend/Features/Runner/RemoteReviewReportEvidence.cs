@@ -68,6 +68,8 @@ internal static class RemoteReviewReportEvidence
             ? $"Suites ran: {string.Join(", ", suites.AttemptedSuites)}. "
                 + $"Suites selected but not started: {string.Join(", ", suites.SelectedSuites.Except(suites.AttemptedSuites))}. "
                 + $"Suites omitted: {string.Join(", ", suites.OmittedSuites)}. {string.Join(" ", suites.Reasons)}"
+                + (suites.OmittedBuilds is { Count: > 0 } builds
+                    ? $" Build commands omitted: {string.Join(" ", builds.Select(build => $"{build.Command}: {build.Reason}"))}" : "")
             : null;
         if (coverage is not null) text.AppendLine($"suiteCoverage: {Yaml(coverage)}");
         if (!string.IsNullOrWhiteSpace(request.FailureClassification))

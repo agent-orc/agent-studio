@@ -529,8 +529,36 @@ public sealed class PostMergeRunStore
         lock (_gate) WriteLocked(projectId, ReadLocked(projectId), grant: grant, replaceGrant: true);
     }
 
+    /// <summary>AGT-5583: the last claim of a dedicated host, kept across restarts.</summary>
+    internal PostMergeDedicatedRequest? ReadDedicatedRequest(string projectId)
+    {
+        lock (_gate) return ReadMetadata(PathFor(projectId))?.DedicatedRequest;
+    }
+
+    internal void WriteDedicatedRequest(string projectId, PostMergeDedicatedRequest? request)
+    {
+        lock (_gate) WriteLocked(projectId, ReadLocked(projectId), dedicated: request, replaceDedicated: true);
+    }
+
+    /// <summary>
+    /// AGT-5583: names the dedicated host a pending window is left to. The dedicated host's own
+    /// observation says more (its load, memory or slots) and stays, as does the progress of a live run.
+    /// </summary>
+    internal void ObserveDedicatedWait(string projectId, string hostId)
+    {
+        lock (_gate)
+        {
+            var state = ReadLocked(projectId);
+            var reason = PostMergeClaimProtocol.DedicatedHostWait(hostId);
+            if (state.PendingWindow is not { OwnerRunId: null } pending
+                || pending.HostId == hostId || pending.AdmissionReason == reason) return;
+            WriteLocked(projectId, state with { PendingWindow = pending with { AdmissionReason = reason } });
+        }
+    }
+
     private sealed record StoredMetadata(PostMergeCustody? Custody, PostMergeWindowObservation? PendingWindow,
-        DateTimeOffset? AdmissionWaitingSinceUtc, PostMergeWindowGrant? Grant, CreateGateSubjectRequest? GateCreation);
+        DateTimeOffset? AdmissionWaitingSinceUtc, PostMergeWindowGrant? Grant, CreateGateSubjectRequest? GateCreation,
+        PostMergeDedicatedRequest? DedicatedRequest);
 
     private static StoredMetadata? ReadMetadata(string path) => File.Exists(path)
         ? JsonSerializer.Deserialize<StoredMetadata>(File.ReadAllText(path), Json) : null;
@@ -563,7 +591,8 @@ public sealed class PostMergeRunStore
     private void WriteLocked(string projectId, PostMergeProjectState state,
         PostMergeCustody? custody = null, bool replaceCustody = false,
         PostMergeWindowGrant? grant = null, bool replaceGrant = false,
-        CreateGateSubjectRequest? gateCreation = null, bool replaceGateCreation = false)
+        CreateGateSubjectRequest? gateCreation = null, bool replaceGateCreation = false,
+        PostMergeDedicatedRequest? dedicated = null, bool replaceDedicated = false)
     {
         var path = PathFor(projectId);
         Directory.CreateDirectory(_root);
@@ -574,6 +603,8 @@ public sealed class PostMergeRunStore
         document["custody"] = JsonSerializer.SerializeToNode(replaceCustody ? custody : previous?.Custody, Json);
         if ((replaceGateCreation ? gateCreation : previous?.GateCreation) is { } creation)
             document["gateCreation"] = JsonSerializer.SerializeToNode(creation, Json);
+        if ((replaceDedicated ? dedicated : previous?.DedicatedRequest) is { } asked)
+            document["dedicatedRequest"] = JsonSerializer.SerializeToNode(asked, Json);
         if (state.PendingWindow is { AdmissionReason.Length: > 0 } pending)
         {
             var since = previous?.PendingWindow is { AdmissionReason.Length: > 0 } prior && prior.TipSha == pending.TipSha
@@ -603,3 +634,6 @@ internal sealed record PostMergeAcceptanceEvidence(IReadOnlyList<PostMergeLastRe
 public sealed record PostMergeCustody(string RunId, string Owner, long Fence, DateTimeOffset ExpiresAtUtc, string? RecoveryId = null);
 
 internal sealed record PostMergeWindowGrant(string RunnerId, string InstanceId, string HostId, PostMergeGrant Lease);
+
+/// <summary>AGT-5583: when a dedicated host last asked for a project's window.</summary>
+internal sealed record PostMergeDedicatedRequest(string RunnerId, string HostId, DateTimeOffset AskedAtUtc);

@@ -29,6 +29,7 @@ export const STEP_UP_ACTIONS = {
   routeChangeConfirm: 'route-change.confirm',
   runnerCapacityChange: 'runner-capacity.change',
   developStopLift: 'develop-stop.lift',
+  greenDeployReleaseSet: 'project.green-deploy-release.set',
   benchRunStart: 'bench-run.start',
 } as const;
 

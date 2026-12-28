@@ -46,6 +46,7 @@ export class SubAppRouteService {
   private readonly startId = signal(readStartChoice());
   /** Where "Studio" returns to, for entries a link inside the sub-app added. */
   private from: string | undefined;
+  private corrected = false;
 
   readonly route = this.state.asReadonly();
   /** True while the address names a sub-app; the Studio shell stays unmounted then. */
@@ -57,8 +58,12 @@ export class SubAppRouteService {
   constructor() {
     this.applyStartChoice();
     this.sync();
-    const onPop = () => this.sync();
+    const onPop = () => {
+      this.corrected = false;
+      this.sync();
+    };
     const onHash = (event: HashChangeEvent) => {
+      this.corrected = false;
       this.sync();
       this.rememberPageBefore(event.oldURL);
     };
@@ -80,6 +85,27 @@ export class SubAppRouteService {
     const state: SubAppHistoryState = { subAppFrom: from };
     window.history[replace ? 'replaceState' : 'pushState'](state, '', this.url(subAppRoutePath({ id, subPath: [] })));
     this.sync();
+  }
+
+  /** Address of a page inside the open sub-app, for its links; the filters of other surfaces stay in it. */
+  href(subPath: readonly string[]): string {
+    const route = this.state();
+    return withRouteSegment(window.location.hash, route && subAppRoutePath({ id: route.id, subPath }));
+  }
+
+  /** Open a page inside the open sub-app; `replace` corrects the address without a new history entry. */
+  open(subPath: readonly string[], replace = false): void {
+    if (!this.active()) return;
+    this.corrected = replace;
+    const state: SubAppHistoryState = this.from === undefined ? {} : { subAppFrom: this.from };
+    window.history[replace ? 'replaceState' : 'pushState'](state, '',
+      window.location.pathname + window.location.search + this.href(subPath));
+    this.sync();
+  }
+
+  /** Whether the sub-app itself completed the current address, so the person took no step. */
+  addressCorrected(): boolean {
+    return this.corrected;
   }
 
   /**
