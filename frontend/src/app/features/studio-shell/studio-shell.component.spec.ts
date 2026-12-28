@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
@@ -16,6 +16,12 @@ beforeEach(async () => {
   // resolve the component's external template and styles.
   await TestBed.configureTestingModule({ imports: [StudioShellComponent], providers: [WORKSPACE_DIRECTORY_PROVIDER] }).compileComponents();
 }, 90_000);
+
+// When the shell moves focus to one of its buttons, the Coding Agent Chat tooltip
+// opens. It only hides on destroy, so its element would stay on the shared page.
+afterEach(() => {
+  document.querySelector('body > .cac-tooltip')?.remove();
+});
 
 // AGT-2035: the workspace-delete gating helpers (`canDeleteWorkspace` /
 // `workspaceDeleteTooltip`) moved to WorkspaceManagementComponent; their unit
