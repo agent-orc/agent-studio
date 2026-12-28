@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using AgentStudio.Goals;
 using AgentStudio.Runner;
 using AgentStudio.Security;
+using AgentStudio.TeamMembers;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
@@ -230,6 +231,13 @@ public sealed class GoalDocumentTests : IDisposable
 
     private WebApplicationFactory<Program> Factory()
     {
+        // The goals of these tests belong to the role product-manager; this member fills it, so they can start.
+        GoalServiceTests.WriteMembers(Path.Combine(_root, ".metadata", "team-members"), DefaultWorkspace.Id,
+            GoalServiceTests.Activation("product-manager") with
+            {
+                InstanceId = "product-instance", Name = "Pat", DisplayName = "Pat", Handle = "@pat",
+                Place = new TeamMemberPlace(TeamMemberPlaces.Workspace, DefaultWorkspace.Id),
+            });
         var factory = new TestHostFactory().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Test");

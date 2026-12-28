@@ -195,6 +195,10 @@ $six: calc(var(--studio-spacing-1) * 1.5);
   }
 
   .m-row app-status-indicator svg { width: 18px; height: 18px; }
+  app-goal-responsible app-status-indicator svg { width: 18px; height: 18px; }
+  // The marker's own box is 12 px; a larger glyph would run into the label beside it.
+  app-disclosure-marker { line-height: 0; }
+  app-disclosure-marker svg { width: 12px; height: 12px; }
 
   // The indicator brings a desktop size; on the phone it takes the size of its place.
   app-status-indicator .status-indicator--compact { font-size: inherit; line-height: inherit; }
