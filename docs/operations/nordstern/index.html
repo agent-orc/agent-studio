@@ -692,6 +692,10 @@
   <strong>AGT-5522 · Honest name for environment verdicts</strong>
   <span>Delivered: the decision entry of a full run without environment evidence names the failed canary or the host envelope instead of the first failed test; its reason lists the signal, up to five other failed tests and the earliest end of the first command with the signal when command times are recorded. Focused tests cover four receipts; disposition and actions are unchanged.</span>
 </li>
+<li data-implementation-entry="" data-task-key="AGT-5525" data-delivered-at="2026-12-28" data-slice="Path refusal test with existing files">
+  <strong>AGT-5525 · Path refusal test with existing files</strong>
+  <span>Delivered: the file reader test creates the three forbidden files before it reads them, so it proves that the reader refuses existing files outside the job root, in a subfolder and of an unsupported type. With the checks of the reader removed, all three assertions fail; the reader is unchanged.</span>
+</li>
 <!-- agent-studio:implementation-log:end -->
   </ol>
 </section>
