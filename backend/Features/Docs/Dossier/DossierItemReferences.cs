@@ -267,8 +267,8 @@ public static partial class DossierDecisionReferenceReader
     {
         var decisionId = block.GetAttribute("data-decision-id")?.Trim();
         if (decisionId != null && responses.TryGetValue(decisionId, out var response)
-            && response.SelectedOptionIds.Count > 0)
-            return (string.Join(", ", response.SelectedOptionIds.Select(id => OptionLabel(block, id))), "operator");
+            && response.IsAnswered)
+            return response.OwnAnswer ? (response.Comment!.Trim(), "operator") : (string.Join(", ", response.SelectedOptionIds.Select(id => OptionLabel(block, id))), "operator");
         var selected = block.GetAttribute("data-selected-option-id")?.Trim();
         if (!string.IsNullOrEmpty(selected)) return (OptionLabel(block, selected), "document");
         var recommended = block.QuerySelectorAll("[data-option-id]").FirstOrDefault(option =>

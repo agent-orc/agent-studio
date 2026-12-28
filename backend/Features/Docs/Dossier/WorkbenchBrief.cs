@@ -93,7 +93,7 @@ public static partial class WorkbenchBriefPolicy
     {
         if (item.OpenDecisionCount == 0 || item.Status is "decided" or "documented" or "archived"
             || item.Decision is { State: "succeeded" } settled && settled.Outcome != "record-only") return 0;
-        var answered = item.RecordedResponses.Where(response => response.SelectedOptionIds.Count > 0)
+        var answered = item.RecordedResponses.Where(response => response.IsAnswered)
             .Select(response => response.DecisionId).ToHashSet(StringComparer.Ordinal);
         if (item.DecisionEntries is { } entries)
             return entries.Count(entry => entry.Status == "open"

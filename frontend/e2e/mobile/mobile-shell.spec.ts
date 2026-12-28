@@ -40,7 +40,7 @@ for (const phone of PHONES) {
         if (id === 'team') {
           await expect(page.getByText('There is no member yet. The owner adds members on the desktop.')).toBeVisible();
         } else if (id === 'decide') {
-          await expect(page.getByText('No question waits for you.')).toBeVisible();
+          await expect(page.getByText('You are done. New questions appear here.')).toBeVisible();
         }
         await expect(page.getByTestId(`mobile-tab-${id}`)).toHaveAttribute('aria-current', 'page');
         await expect(page.getByTestId('app-shell')).toHaveCount(0);

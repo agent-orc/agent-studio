@@ -1,0 +1,11 @@
+:host {
+  display: grid;
+  gap: var(--studio-spacing-4);
+
+  &:empty { display: none; }
+}
+
+dd { overflow-wrap: anywhere; }
+
+// A closed sheet takes no row of the grid.
+app-mobile-sheet { display: contents; }

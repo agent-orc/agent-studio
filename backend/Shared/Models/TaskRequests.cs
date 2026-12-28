@@ -560,6 +560,8 @@ public record DecideCardRequest
 
     public string? OptionId { get; init; }
     public string? Rationale { get; init; }
+    /// <summary>AGT-5592: <see cref="Rationale"/> is the answer in the decider's own words and <see cref="OptionId"/> stays empty.</summary>
+    public bool OwnAnswer { get; init; }
 }
 
 /// <summary>

@@ -122,3 +122,10 @@ Policy decisions name `prod-promotion-28-clean-days` as a policy decider.
 The Owner overrides through the existing expected-step-count override route.
 An independent `prod-promotion-hold` record with choices `hold` and
 `lift` persists the environment hold across candidates.
+
+For `deploy.release-beta`, the initial `beta-release-grounds` step carries
+`betaRelease` with the project, release id, version, source commit, artifact
+digests, card keys and the full checks as read when Studio asked. There is one
+record per project and release. A `release` choice, also one by an Owner override,
+lets Studio start one Production deploy of that release; its run names the record
+in `triggeredBy`.

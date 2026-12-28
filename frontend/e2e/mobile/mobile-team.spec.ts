@@ -503,9 +503,11 @@ test('the goal page says how many decisions wait and walks through these only', 
   await line.getByRole('link').tap();
   await expect(page).toHaveURL(/#\/m\/decide\/dossier/);
   await expect(page.getByTestId('decide-title')).toHaveText('When do the websites move?');
-  await expect(page.getByTestId('decide-place')).toHaveText('1 of 2');
+  await expect(page.getByTestId('decide-place')).toHaveText('Document');
   await expect(page.getByRole('textbox', { name: 'Comment' })).toBeVisible();
-  await page.goBack();
+  await page.getByTestId('decide-later').tap();
+  await expect(page.getByTestId('decide-title')).toHaveText('What happens to the old server?');
+  await page.getByTestId('decide-later').tap();
   await expect(line).toBeVisible();
   expect(backend.errors).toEqual([]);
 });

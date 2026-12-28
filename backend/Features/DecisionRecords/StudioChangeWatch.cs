@@ -86,3 +86,6 @@ public sealed record StudioVerdictSummary(string Recommendation, string Reason, 
 internal sealed record ChangeWatchEvent(string DecisionId, string Kind, DateTime QueuedAtUtc);
 
 internal sealed record RevertDecisionRequest(string? Choice, string? Reason);
+
+/// <summary>AGT-5592: the optional comment of the Owner; the call also works without a body.</summary>
+internal sealed record ApproveTeamHireRequest(string? Reason);

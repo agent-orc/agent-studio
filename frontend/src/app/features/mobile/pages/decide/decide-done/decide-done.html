@@ -1,0 +1,35 @@
+<div>
+  <h1 #heading class="m-question" tabindex="-1" data-testid="decide-done-title">You decided</h1>
+  <p class="m-lead" data-testid="decide-done-question">{{ answer().question.title }}</p>
+</div>
+<div class="m-quote" data-testid="decide-done-answer">
+  <p class="m-quote--big">{{ text() }}</p>
+  @if (answer().reply.comment; as comment) { <p data-testid="decide-done-comment">{{ comment }}</p> }
+</div>
+<section class="m-card m-card--ok" aria-label="What happens now" data-testid="decide-done-effect">
+  <p class="m-hint"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>What happens now</p>
+  @if (effect(); as effect) {
+    <p>{{ effect.text }}</p>
+    @if (effect.step; as step) { <p class="m-meta" data-testid="decide-done-step">Now: <app-status-indicator [compact]="true" [tone]="step.tone" [label]="step.label" /></p> }
+    @if (effect.heldBy; as holder) { <p class="m-meta" data-testid="decide-done-held">Held up by: {{ holder }}</p> }
+  } @else { <p role="status">Loading</p> }
+</section>
+@if (effect()?.cards; as cards) {
+  @if (cards.length > 0) {
+    <h2 class="m-section">{{ cards[0].state ? 'What happens to the cards' : cards.length === 1 ? 'This card continues' : 'These cards continue' }}</h2>
+    <div class="m-list" data-testid="decide-done-cards">
+      @for (card of cards; track card.key) {
+        <div class="m-row m-row--slim">
+          <div>
+            <h3>{{ card.title }}</h3>
+            @if (card.state; as state) { <p class="m-meta"><app-status-indicator [compact]="true" [wrap]="true" [tone]="state.tone" [label]="state.label" /></p> }
+          </div>
+        </div>
+      }
+    </div>
+  }
+}
+@if (changeable()) {
+  <button type="button" class="m-link m-link--in m-link--left" data-testid="decide-change" [disabled]="busy() || offline()" (click)="change()">Change the answer</button>
+  @if (failed()) { <p class="m-card m-card--warning" role="alert" data-testid="decide-change-failed">The answer could not be opened again. Please try again.</p> }
+}
