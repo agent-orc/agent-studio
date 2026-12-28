@@ -5,7 +5,8 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import { OwnerStepUpComponent } from '../../../components/owner-step-up/owner-step-up';
-import { stepUpErrorCode } from '../../../services/step-up-error';
+import { STEP_UP_ACTIONS, type StepUpTarget } from '../../../models/step-up.model';
+import { refusedStepUp } from '../../../services/step-up-error';
 import { TeamMemberReportContentComponent } from '../team-member-report-content/team-member-report-content';
 import { type TeamMemberReport } from '../team-member-team-view/team-member-team.model';
 import { editorMemberMessage, editorPath, type TeamEditorMember, type TeamEditorState, type TeamScope } from '../team-editor.model';
@@ -69,7 +70,7 @@ export class TeamEditorAddComponent implements OnInit {
   protected readonly busy = signal(false);
   /** AGT-4977: a hire shows its consequences, including the team's weekly cost, before it is confirmed. */
   protected readonly hirePreview = signal<ChangePreviewRequest | null>(null);
-  protected readonly verification = signal(false);
+  protected readonly verification = signal<StepUpTarget | null>(null);
   protected readonly error = signal('');
   protected readonly approval = signal<HireApproval | null>(null);
 
@@ -92,7 +93,7 @@ export class TeamEditorAddComponent implements OnInit {
     this.selected.set(candidate);
     this.hirePreview.set(null);
     this.trial.set(null);
-    this.verification.set(false);
+    this.verification.set(null);
     this.error.set('');
   }
 
@@ -137,7 +138,7 @@ export class TeamEditorAddComponent implements OnInit {
     this.selected.set(null);
     this.trial.set(null);
     this.error.set('');
-    this.verification.set(false);
+    this.verification.set(null);
   }
 
   protected addExisting(): void {
@@ -170,6 +171,14 @@ export class TeamEditorAddComponent implements OnInit {
     return { id: this.shortlist()?.id, candidate: this.selected()?.id };
   }
 
+  private sentence(operation: string, body: unknown): string {
+    if (operation === '/review') {
+      const { choice } = body as { choice: string };
+      return `You confirm: ${choice} ${this.probation()?.name ?? 'this team member'} after the Shadow period.`;
+    }
+    return `You confirm: hire ${this.selected()?.name ?? 'this candidate'}.`;
+  }
+
   private request<T>(operation: string, body: unknown, apply: (result: T) => void, previewId?: string): void {
     if (this.busy()) return;
     this.busy.set(true);
@@ -178,12 +187,12 @@ export class TeamEditorAddComponent implements OnInit {
       .pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
         next: result => {
           this.busy.set(false);
-          this.verification.set(false);
+          this.verification.set(null);
           apply(result);
         },
         error: failure => {
           this.busy.set(false);
-          this.verification.set(stepUpErrorCode(failure) === 'step-up-required');
+          this.verification.set(refusedStepUp(failure, STEP_UP_ACTIONS.teamMemberChange, this.sentence(operation, body)));
           this.error.set(editorMemberMessage(failure, 'The People partner could not complete this request.'));
         },
       });

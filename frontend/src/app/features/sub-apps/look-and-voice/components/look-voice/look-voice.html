@@ -1,0 +1,42 @@
+<section class="card" aria-labelledby="look-voice-title" data-testid="look-voice">
+  <h2 id="look-voice-title">How {{ member().name }} writes</h2>
+  <label class="field">Line under the name
+    <input type="text" data-testid="look-line" autocomplete="off" [maxLength]="maxLine" [value]="draft().line" (input)="write('line', $event)" />
+  </label>
+  <fieldset>
+    <legend>Tone</legend>
+    <div class="sliders">
+      @for (slider of sliders(); track slider.key) {
+        <div class="slider">
+          <label [for]="'look-tone-' + slider.key">{{ slider.label }}</label>
+          <output [attr.for]="'look-tone-' + slider.key" [class.even]="slider.word === null">{{ slider.word ?? 'even' }}</output>
+          <input type="range" min="0" max="100" [id]="'look-tone-' + slider.key" [attr.data-testid]="'look-tone-' + slider.key"
+                 [value]="slider.value" [attr.aria-valuetext]="slider.value + ', ' + (slider.word ?? 'even')" (input)="slide(slider.key, $event)" />
+          <span class="end" aria-hidden="true">{{ slider.low }}</span>
+          <span class="end end--high" aria-hidden="true">{{ slider.high }}</span>
+        </div>
+      }
+    </div>
+  </fieldset>
+  <label class="field">Habit
+    <input type="text" data-testid="look-habit" autocomplete="off" [maxLength]="maxHabit" [value]="draft().habit" (input)="write('habit', $event)" />
+  </label>
+  <div class="text">
+    <h3>Style text</h3>
+    <p data-testid="look-style-text">{{ text() || 'None. The member writes as before.' }}</p>
+    <p class="quiet">{{ member().name }} gets this text with every question in the chat. It changes the wording only, never facts or rights.</p>
+  </div>
+  <fieldset>
+    <legend>Length of an answer</legend>
+    <div class="lengths">
+      @for (place of places(); track place.key) {
+        <label class="field">{{ place.label }}
+          <select [attr.data-testid]="'look-length-' + place.key" (change)="chooseLength(place.key, $event)">
+            @if (place.key === 'round') { <option value="" [selected]="place.value === null">Let the round decide</option> }
+            @for (length of lengths; track length.value) { <option [value]="length.value" [selected]="length.value === place.value">{{ length.label }}</option> }
+          </select>
+        </label>
+      }
+    </div>
+  </fieldset>
+</section>

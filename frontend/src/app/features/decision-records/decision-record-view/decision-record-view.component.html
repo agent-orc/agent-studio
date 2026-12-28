@@ -39,13 +39,13 @@
         </dl>
         @if (context()?.canOverride && value.status === 'open') {
           <button type="button" class="btn btn--primary" [appPendingButton]="saving()"
-            [disabled]="saving() || verification()" (click)="approveHire()">Approve hire</button>
+            [disabled]="saving() || !!verification()" (click)="approveHire()">Approve hire</button>
           @if (approvalError()) { <p role="alert">{{ approvalError() }}</p> }
-          @if (verification()) { <app-owner-step-up [disabled]="saving()" (verified)="verification.set(false)" /> }
+          @if (verification(); as purpose) { <app-owner-step-up [purpose]="purpose" [disabled]="saving()" (verified)="verification.set(null); approvalError.set('')" /> }
         }
       </section>
     }
-    @if (revertProposal(); as proposal) { <app-revert-proposal [recordId]="value.id" [proposal]="proposal" [canDecide]="!!context()?.canOverride && value.status === 'open'" (decided)="record.set($event)" /> } @if (team(); as flow) { <app-team-decision-flow [flow]="flow" /> }
+    @if (presentation(); as proposal) { <section aria-labelledby="presentation-proposal"><h2 id="presentation-proposal">Proposed look and voice</h2><app-member-presentation-approval [recordId]="value.id" [args]="proposal.args" [canDecide]="!!context()?.canOverride && value.status === 'open'" (decided)="reload()" /></section> } @if (revertProposal(); as proposal) { <app-revert-proposal [recordId]="value.id" [proposal]="proposal" [canDecide]="!!context()?.canOverride && value.status === 'open'" (decided)="record.set($event)" /> } @if (team(); as flow) { <app-team-decision-flow [flow]="flow" /> }
     <div class="decision-evidence">
       <section aria-labelledby="decision-flow">
         <h2 id="decision-flow">Decision flow</h2>

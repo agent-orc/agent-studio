@@ -1,3 +1,4 @@
+import { sendConfirmed, type StepUpRequestContent } from '../../../models/step-up.model';
 import { stepUpMessage } from '../../../services/step-up-error';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, computed, inject, signal } from '@angular/core';
@@ -52,14 +53,28 @@ export class OperatorApprovalsService {
     }
   }
 
+  /**
+   * One request decides on its own route, several in one bulk request. A
+   * confirmation covers exactly this list with these notes.
+   */
+  request(items: readonly { id: string; note: string }[], decision: ApprovalDecision): StepUpRequestContent {
+    if (items.length === 1) return {
+      method: 'POST', url: `${APPROVALS}/${encodeURIComponent(items[0].id)}/${decision}`, body: items[0].note ? { note: items[0].note } : {},
+    };
+    return {
+      method: 'POST', url: `${APPROVALS}/decide`,
+      body: { approve: decision === 'approve', items: items.map(item => item.note ? { id: item.id, note: item.note } : { id: item.id }) },
+    };
+  }
+
   async decide(approvalId: string, decision: ApprovalDecision, note: string): Promise<OperatorApproval | null> {
     if (!this.canDecide() || !this.isWaiting(approvalId)) return null;
     this.begin([approvalId], decision);
     try {
       let decided: OperatorApproval | null = null;
       try {
-        decided = await firstValueFrom(this.http.post<OperatorApproval>(
-          `${APPROVALS}/${encodeURIComponent(approvalId)}/${decision}`, note ? { note } : {}));
+        decided = await firstValueFrom(sendConfirmed<OperatorApproval>(this.http,
+          this.request([{ id: approvalId, note }], decision)));
         this.replace([decided]);
       } catch (failure: unknown) {
         this.fail([approvalId], decision, stepUpMessage(failure, 'Studio could not confirm the outcome.'));
@@ -84,10 +99,7 @@ export class OperatorApprovalsService {
     try {
       const decided: OperatorApproval[] = [];
       try {
-        const outcomes = await firstValueFrom(this.http.post<OperatorApprovalDecisionOutcome[]>(`${APPROVALS}/decide`, {
-          approve: decision === 'approve',
-          items: waiting.map(item => item.note ? { id: item.id, note: item.note } : { id: item.id }),
-        }));
+        const outcomes = await firstValueFrom(sendConfirmed<OperatorApprovalDecisionOutcome[]>(this.http, this.request(waiting, decision)));
         for (const outcome of outcomes) {
           if (outcome.approval) decided.push(outcome.approval);
           else this.fail([outcome.id], decision, outcome.message ?? 'Studio could not decide this request.');

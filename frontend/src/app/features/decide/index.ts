@@ -3,7 +3,7 @@
  * Decide and the morning round share it, so both send the same requests.
  */
 export {
-  OWNER_CHECK_TEXT, askedText, countText, heldText, sentenceStart, waitingText, type DecideAnswer, type DecideAnswered,
+  OWNER_CHECK_TEXT, askedText, cardKeyOf, countText, heldText, sentenceStart, waitingText, type DecideAnswer, type DecideAnswered,
   type DecideItem,
 } from './models/decide-item';
 export {

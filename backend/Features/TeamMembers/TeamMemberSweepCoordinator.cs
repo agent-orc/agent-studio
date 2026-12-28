@@ -166,6 +166,13 @@ public sealed class TeamMemberSweepCoordinator
                 if (a.Place is { Kind: TeamMemberPlaces.Project } place &&
                     projects.FirstOrDefault(project => project.Id == place.Id && projectNames.Contains(project.Id)) is { } placed)
                     rows.AddRange(_departments.Alarms(a, placed));
+                if (PerformanceEngineerRole.Is(a))
+                {
+                    // The events cover app deploys, which leave the pages of Studio as they are.
+                    rows.RemoveAll(row => a.Descriptor.Alarms?.Contains(row.Type, StringComparer.Ordinal) == true);
+                    if (_departments.PageDeploy(a, projects.Where(p => projectNames.Contains(p.Id)).ToArray(), now) is { } deploy)
+                        rows.Add(deploy);
+                }
                 if ((a.RoleId ?? a.Descriptor.Id) == "presenter")
                     rows.AddRange(_issues.List(workspace.Id).Where(i => i.PublishedAtUtc >= now.AddDays(-31))
                         .Select(i => new TeamMemberTrigger(i.PublishedAtUtc, "magazine.issue-published", i.Id)));

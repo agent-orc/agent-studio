@@ -1,0 +1,10 @@
+@if (view(); as view) {
+  <button type="button" [class]="small() ? 'm-talk-small' : 'btn'" [class.btn--primary]="primary()" data-testid="mobile-talk"
+          [attr.data-way]="view.way" [disabled]="view.blocked" [attr.aria-label]="small() ? view.text : null" (click)="open(view.topic)">
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      @if (view.way === 'write') { <path d="M4 20l1-4L16 5l3 3L8 19zM14 7l3 3" /> }
+      @else { <path d="M9 6a3 3 0 0 1 6 0v5a3 3 0 0 1 -6 0zM5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" /> }
+    </svg>
+    {{ small() ? view.word : view.text }}
+  </button>
+}

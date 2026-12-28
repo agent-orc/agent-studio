@@ -237,11 +237,14 @@ public static class TaskRunnerEndpoints
             }
         }).DisableAntiforgery().WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue);
 
-        group.MapGet("/{jobId}/output", (string jobId, string? project, string? watchPath, TaskRunnerService runner, AgentStudio.Registry.ProjectRegistry projects) =>
+        // Without a position the answer is the whole output as a list. With one it
+        // is a TaskOutputResponse that holds only the lines after that position.
+        group.MapGet("/{jobId}/output", (string jobId, string? project, string? watchPath, string? position, TaskRunnerService runner, AgentStudio.Registry.ProjectRegistry projects) =>
         {
             watchPath = ResolveWatchPath(projects, project, watchPath);
-            var output = runner.GetJobOutput(jobId, watchPath);
-            return Results.Ok(output);
+            return position is null
+                ? Results.Ok(runner.GetJobOutput(jobId, watchPath))
+                : Results.Ok(runner.GetJobOutputAfter(jobId, watchPath, position));
         });
 
         // Returns the session-event log for a job: one record per start /

@@ -33,7 +33,10 @@ internal sealed partial class RoundGrounds(DecisionBriefList decisions, DeploySe
     private static readonly AccessViewer Everything = new(null, null, false);
 
     /// <summary>The language of the texts: the one of the installation's readers, and German without one. A workspace has none of its own.</summary>
-    internal string Language => configuration["Cards:ReaderLanguage"]?.Trim() is { Length: > 0 and <= 60 } language ? language : "German";
+    internal static string LanguageOf(IConfiguration configuration)
+        => configuration["Cards:ReaderLanguage"]?.Trim() is { Length: > 0 and <= 60 } language ? language : "German";
+
+    internal string Language => LanguageOf(configuration);
 
     /// <summary>The grounds of a member, or null while the task board is not loaded after a start.</summary>
     internal async Task<RoundCollection?> CollectAsync(ProjectRecord project, TeamMemberActivationV1 member, DateOnly date,

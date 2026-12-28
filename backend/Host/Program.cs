@@ -416,6 +416,7 @@ AgentStudio.Journal.JournalEndpoints.AddJournal(builder.Services);
 AgentStudio.MorningRound.MorningRoundEndpoints.AddMorningRound(builder.Services, publicDemoExecutionProfile, registrationOrder);
 AgentStudio.Speech.GeminiEndpoints.AddSpeech(builder.Services, registrationOrder);
 AgentStudio.Speech.SpeechEndpoints.AddSpeech(builder.Services, registrationOrder);
+AgentStudio.DailyUpdate.DailyUpdateEndpoints.AddDailyUpdate(builder.Services, publicDemoExecutionProfile, registrationOrder);
 AgentStudio.Benchmarks.BenchRunRegistration.AddBenchRuns(builder.Services, publicDemoExecutionProfile, registrationOrder);
 builder.Services.AddDiagnostics(publicDemoExecutionProfile, registrationOrder);
 builder.Services.AddDocs(underTestHost, publicDemoExecutionProfile, registrationOrder);

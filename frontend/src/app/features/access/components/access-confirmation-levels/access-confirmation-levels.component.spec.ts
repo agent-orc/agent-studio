@@ -54,9 +54,14 @@ describe('AccessConfirmationLevelsComponent', () => {
     fixture.detectChanges();
     byTestId('access-levels-confirm')!.querySelector<HTMLButtonElement>('app-owner-step-up button')!.click();
     const verify = http.expectOne(request => request.method === 'POST' && request.url.endsWith('/auth/step-up'));
-    expect(verify.request.body).toEqual({ code });
+    const { purpose } = verify.request.body;
+    expect(verify.request.body.code).toBe(code);
+    expect(purpose).toMatchObject({ action: 'confirmation-level.change', method: 'PUT', path: url, query: '' });
     verify.flush({});
-    return await vi.waitFor(() => http.expectOne({ url, method: 'PUT' }));
+    const put = await vi.waitFor(() => http.expectOne({ url, method: 'PUT' }));
+    // The confirmation covers exactly the body that is sent.
+    expect(purpose.body).toBe(put.request.serializeBody());
+    return put;
   }
 
   it('lists every operation in its group with a plain label, one line, its default and its last change', () => {
@@ -106,7 +111,7 @@ describe('AccessConfirmationLevelsComponent', () => {
     // Saving asks for the second factor in place; nothing is sent before it is verified.
     byTestId<HTMLButtonElement>('access-levels-save')!.click();
     await settle();
-    expect(text('access-levels-confirm')).toContain('Confirm these 2 changes with your second factor. One verification saves them all.');
+    expect(text('access-levels-confirm')).toContain('You confirm: set Archive a card to Click, Re-run a gate to Second factor.');
     http.expectNone({ url, method: 'PUT' });
 
     const put = await verifyFactor();

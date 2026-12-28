@@ -22,6 +22,7 @@
               <p class="m-meta"><svg viewBox="0 0 24 24" aria-hidden="true"><path [attr.d]="icon(item)" /></svg>{{ text(item) }}</p>
               <h2><a appMobileLink="decide" [subPath]="[item.occurrenceId]" (opening)="list.startWalk(item)">{{ item.title }}</a></h2>
               <p data-testid="decide-due">{{ due(item) }}</p>
+              @if (cardKeyOf(item); as key) { <app-mobile-decide-card-link [cardKey]="key" [title]="item.title" /> }
             </article>
           }
           @if (group.more > 0) {

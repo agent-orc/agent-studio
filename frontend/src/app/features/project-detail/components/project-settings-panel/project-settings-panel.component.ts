@@ -1,3 +1,4 @@
+import { ProjectSettingsReads } from '../../../../services/project-settings-reads.service';
 import { SettingGroupComponent } from '@studio/ui/components/setting-group/setting-group.component';
 import { SettingRowComponent } from '@studio/ui/components/setting-row/setting-row.component';
 import { studioProjectSlug } from '../../../../core/navigation/studio-project-slug.util';
@@ -16,6 +17,7 @@ import {
   inject,
   input,
   signal,
+  untracked,
 } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { AuthSessionState } from '../../../../services/auth.service';
@@ -52,6 +54,7 @@ import { WorkloadTrustSettingsComponent } from '../workload-trust-settings/workl
 import { AcceptanceRailSettingsComponent } from '../acceptance-rail-settings/acceptance-rail-settings';
 import { GreenDeployReleaseSettingsComponent } from '../green-deploy-release-settings/green-deploy-release-settings';
 import { VoiceConversationSettingsComponent } from '../voice-conversation-settings/voice-conversation-settings';
+import { DailyUpdateSettingsComponent } from '../daily-update-settings/daily-update-settings';
 import { MorningRoundSpeechSettingsComponent } from '../morning-round-speech-settings/morning-round-speech-settings';
 import { DeployClassSettingsComponent } from '../deploy-class-settings/deploy-class-settings';
 import { ServerCheckoutNoticeComponent, ServerCheckoutStore } from '../../../server-checkout';
@@ -91,6 +94,7 @@ interface WorkspaceListItemLite {
     AcceptanceRailSettingsComponent,
     GreenDeployReleaseSettingsComponent,
     VoiceConversationSettingsComponent,
+    DailyUpdateSettingsComponent,
     MorningRoundSpeechSettingsComponent,
     ProjectDetailComponent,
     CliModelSelectorComponent,
@@ -201,6 +205,7 @@ export class ProjectSettingsPanelComponent implements OnInit, OnChanges {
     this.tabs.open({ kind: 'hub', projectName: this.projectName(), section: 'deploy' });
   }
   private readonly http = inject(HttpClient);
+  private readonly settings = inject(ProjectSettingsReads);
   private readonly notifications = inject(NotificationService);
   private readonly serverCheckout = inject(ServerCheckoutStore);
   private readyCheckoutId: string | null = null;
@@ -209,11 +214,19 @@ export class ProjectSettingsPanelComponent implements OnInit, OnChanges {
   readonly wikiSourceBranch = signal('');
   readonly wikiSourceSaving = signal(false);
   readonly wikiSourceError = signal<string | null>(null);
-  readonly wikiBranchOptions = signal<string[]>([]);
+  private readonly wikiBranches = signal<readonly string[]>([]);
+  /** The branches of the repository, and the saved one also when it is gone. */
+  readonly wikiBranchOptions = computed(() => [...new Set([...this.wikiBranches(), ...(this.wikiSourceBranch() ? [this.wikiSourceBranch()] : [])])]
+    .sort((a, b) => a.localeCompare(b)));
   readonly projectQuotaWait = signal<ProjectCliQuotaWaitPolicy | null>(null);
   readonly quotaWaitSaving = signal(false);
   readonly buildProfileGate = signal<BuildProfileGateSummary | null>(null);
   constructor() {
+    // The branch names belong to the Wiki source block of General (AGT-5641).
+    effect(() => {
+      const project = this.section() === 'settings/general' ? this.projectName() : null;
+      if (project) untracked(() => this.loadWikiBranches(project));
+    });
     effect(() => {
       const id = this.projectId();
       const ready = id && this.serverCheckout.statusFor(id)?.state === 'ready';
@@ -291,10 +304,9 @@ export class ProjectSettingsPanelComponent implements OnInit, OnChanges {
 
   reloadBuildProfileGate(): void {
     this.loadWorkspaceOrchestratorSettings();
-    this.http.get<Record<string, { integrationBranch?: string; pickupMode?: string; executionLocation?: string; testingStrategy?: string; localCodingAdmitted?: boolean }>>('/api/projects/settings')
+    this.settings.read<{ integrationBranch?: string; pickupMode?: string; executionLocation?: string; testingStrategy?: string; localCodingAdmitted?: boolean }>(this.projectName())
       .subscribe({
-        next: all => {
-          const project = all[this.projectName()];
+        next: project => {
           this.integrationBranch.set(project?.integrationBranch ?? '');
           this.pickupMode.set(project?.pickupMode ?? '');
           this.executionLocation.set(project?.executionLocation ?? '');
@@ -330,7 +342,6 @@ export class ProjectSettingsPanelComponent implements OnInit, OnChanges {
           this.repositoryUrl.set(project?.repositoryUrl ?? null);
           this.shortCode.set(project?.shortCode ?? '');
           this.wikiSourceBranch.set(project?.wikiSourceBranch ?? '');
-          this.loadWikiBranches();
           this.workspaceId.set(owner.id);
           this.workspaceName.set(owner.displayName);
           this.workspaceOrchestrator.get(owner.id).subscribe({
@@ -342,19 +353,11 @@ export class ProjectSettingsPanelComponent implements OnInit, OnChanges {
       });
   }
 
-  private loadWikiBranches(): void {
+  private loadWikiBranches(project: string): void {
     this.http.get<{ branches?: { name: string; upstream?: string | null }[] }>(
-      `/api/git/inventory?project=${encodeURIComponent(this.projectName())}`,
+      `/api/git/inventory?project=${encodeURIComponent(project)}&view=branches`,
     ).subscribe({
-      next: inventory => {
-        const values = new Set<string>();
-        for (const branch of inventory.branches ?? []) {
-          if (branch.name) values.add(branch.name);
-          if (branch.upstream) values.add(branch.upstream);
-        }
-        if (this.wikiSourceBranch()) values.add(this.wikiSourceBranch());
-        this.wikiBranchOptions.set([...values].sort((a, b) => a.localeCompare(b)));
-      },
+      next: inventory => this.wikiBranches.set((inventory.branches ?? []).flatMap(branch => [branch.name, branch.upstream ?? '']).filter(Boolean)),
       error: () => { /* Checkout remains available without branch inventory. */ },
     });
   }

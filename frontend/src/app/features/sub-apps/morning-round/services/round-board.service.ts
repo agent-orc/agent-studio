@@ -6,6 +6,7 @@ import type { RoundBoardMember } from '../../../report-widgets';
 import { finishedMembers, type RoundDay, type RoundRun, type RoundSettings } from '../models/round-day';
 import { refusalOf, type RoundOutcome, type RoundPlan, type RoundScope } from '../models/round-plan';
 import type { RoundProject } from '../models/round-project';
+import type { Part } from '../models/round-seat';
 import { MorningRoundService } from './morning-round.service';
 
 /** How often a run that is not finished is read again. */
@@ -37,6 +38,9 @@ export class RoundBoardService {
   private timer: ReturnType<typeof setTimeout> | undefined;
 
   readonly day = computed(() => this.dayRead.hasValue() ? this.dayRead.value() : null);
+  /** The round with the state of its read. */
+  readonly dayPart = computed<Part<RoundDay | null>>(() => this.dayRead.status() === 'error' ? { state: 'failed' }
+    : this.dayRead.hasValue() ? { state: 'ready', value: this.dayRead.value() } : { state: 'loading' });
   readonly board = computed(() => this.boardRead.hasValue() ? this.boardRead.value()?.members ?? null : null);
   readonly settings = computed(() => this.settingsRead.hasValue() ? this.settingsRead.value() : null);
   /** The texts or the figures are not here yet. */

@@ -97,7 +97,7 @@ describe('TaskDetailPrefetchService · task core cache', () => {
 
   function startHub(): void {
     tasks.startLiveUpdates();
-    http.expectOne('/api/projects/settings').flush({});
+    http.expectOne('/api/projects/settings?view=board').flush({});
   }
 
   function flushReconnectResync(): void {
@@ -183,6 +183,7 @@ describe('TaskDetailPrefetchService · task core cache', () => {
     read('PROJ-A', 'a');
     http.expectOne(coreRequest('PROJ-A', 'a')).flush(makeCore('PROJ-A', 'a'), { headers: { ETag: '"core-a"' } });
 
+    hub.handlers?.reconnected?.(); // the first connect
     hub.handlers?.reconnected?.();
     flushReconnectResync();
     expect(cache.isCoreCurrent('PROJ-A', 'a')).toBe(false);
@@ -362,6 +363,7 @@ describe('TaskDetailPrefetchService · task core cache', () => {
     startHub();
     read('PROJ-A', 'gone');
     http.expectOne(coreRequest('PROJ-A', 'gone')).flush(makeCore('PROJ-A', 'gone'));
+    hub.handlers?.reconnected?.(); // the first connect
     hub.handlers?.reconnected?.();
     flushReconnectResync();
 

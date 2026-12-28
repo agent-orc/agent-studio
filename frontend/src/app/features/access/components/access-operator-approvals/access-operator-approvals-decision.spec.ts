@@ -40,6 +40,12 @@ describe('AccessOperatorApprovalsComponent with OperatorApprovalsService', () =>
   }
 
   async function openDecision() {
+    const note = getByTestId<HTMLInputElement>('access-approval-note-apr_wait');
+    note.value = 'Duplicate confirmed';
+    note.dispatchEvent(new Event('input'));
+    const decide = vi.spyOn(service, 'decide');
+    getByTestId<HTMLButtonElement>('access-approval-approve-apr_wait').click();
+    fixture.detectChanges();
     const code = String(100_000 + Math.floor(Math.random() * 899_999));
     const input = getByTestId<HTMLInputElement>('access-approval-code');
     input.value = code;
@@ -47,14 +53,10 @@ describe('AccessOperatorApprovalsComponent with OperatorApprovalsService', () =>
     fixture.detectChanges();
     fixture.nativeElement.querySelector('app-owner-step-up button').click();
     const verify = http.expectOne({ url: '/api/v1/studio/auth/step-up', method: 'POST' });
-    expect(verify.request.body).toEqual({ code });
+    expect(verify.request.body).toEqual({ code, purpose: {
+      action: 'operator-approval.decide', method: 'POST', path: `${url}/apr_wait/approve`, query: '', body: '{"note":"Duplicate confirmed"}',
+    } });
     verify.flush({});
-    await fixture.whenStable();
-    const note = getByTestId<HTMLInputElement>('access-approval-note-apr_wait');
-    note.value = 'Duplicate confirmed';
-    note.dispatchEvent(new Event('input'));
-    const decide = vi.spyOn(service, 'decide');
-    getByTestId<HTMLButtonElement>('access-approval-approve-apr_wait').click();
     const post = await vi.waitFor(() => http.expectOne({ url: `${url}/apr_wait/approve`, method: 'POST' }));
     expect(post.request.body).toEqual({ note: 'Duplicate confirmed' });
     return { post, note, completed: decide.mock.results[0].value };

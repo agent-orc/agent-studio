@@ -88,8 +88,9 @@ public sealed partial class QuickChangeServiceTests
             Store.SaveQuickChange(green with { State = state });
             Assert.Equal(QuickReleasePolicy.NotChecked, Create(green.QuickCommit!, site).Error);
         }
+        // The setting "Beta only" lets nothing go to Master, also not a checked change.
         Store.SaveQuickChange(green with { Target = QuickMarkTargets.Master });
-        Assert.Equal(QuickReleasePolicy.NotChecked, Create(green.QuickCommit!, site).Error);
+        Assert.Equal(QuickReleasePolicy.NotToMaster, Create(green.QuickCommit!, site).Error);
         Store.SaveQuickChange(green);
         // The normal way does not know the commit, also not with the built files.
         Assert.Null(Environments.RegisterIntegrationArtifact(Project, green.QuickCommit!, site, "gate"));
@@ -197,7 +198,7 @@ public sealed partial class QuickChangeServiceTests
         Live.Advance();
 
         Assert.Equal(before.Id, InBeta.Id);
-        Assert.Equal((QuickChangeStates.Refused, QuickChangeLiveService.DidNotStart), (Quick("QC-1").State, Quick("QC-1").Reason));
+        Assert.Equal((QuickChangeStates.Refused, QuickChangeLiveService.DidNotStart(QuickMarkTargets.Beta)), (Quick("QC-1").State, Quick("QC-1").Reason));
         Assert.Null(Quick("QC-1").Live);
     }
 
@@ -334,21 +335,14 @@ public sealed partial class QuickChangeServiceTests
     /// <summary>The normal way to Beta: a release of the integration branch that the host deploys.</summary>
     private Release Normal(string content)
     {
-        Write("src/app/release.ts", $"// {content}\n");
-        var commit = Commit(content);
-        Git("push", "-q", "origin", "develop");
-        var package = Path.Combine(_root, "package.tar.gz");
-        File.WriteAllText(package, content);
-        var artifact = Environments.RegisterIntegrationArtifact(Project, commit, package, "gate")!;
-        var release = Deploy.CreateRelease(Project, artifact, commit, "owner");
-        Assert.True(release.Kind == DeployOutcomeKind.Ok, release.Error);
+        var release = Release(content);
         OnHost();
-        return release.Value!;
+        return release;
     }
 
-    private void OnHost(bool healthy = true)
+    private void OnHost(bool healthy = true, string host = "stage-host")
     {
-        var job = Environments.Claim("stage-host", requireVerifiedRelease: true)!;
+        var job = Environments.Claim(host, requireVerifiedRelease: true)!;
         Deploy.SyncAfterHostCall(Project);
         _clock.Advance(TimeSpan.FromSeconds(30));
         Assert.True(Environments.Report(Project, job.Id, new(job.LeaseToken!, healthy, healthy ? "health-ok" : "health-http-failed"),
@@ -357,9 +351,10 @@ public sealed partial class QuickChangeServiceTests
         _clock.Advance(TimeSpan.FromSeconds(30));
     }
 
-    private async Task<QuickChangeRecord> GreenAsync(string key, string page = "ONE\ntwo\nthree\nfour\nfive\nsix\nseven\n")
+    private async Task<QuickChangeRecord> GreenAsync(string key, string page = "ONE\ntwo\nthree\nfour\nfive\nsix\nseven\n",
+        string target = QuickMarkTargets.Beta)
     {
-        Deliver(key, () => Write(Page, page));
+        Deliver(key, () => Write(Page, page), target: target);
         Assert.Equal((QuickChangeStates.Prepared, null), (Prepare(key).State, Quick(key).Reason));
         Gates.Register(Host, Host, runKinds: Kinds);
         Checks.StartOpen();

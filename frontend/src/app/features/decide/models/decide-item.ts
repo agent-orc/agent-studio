@@ -57,6 +57,11 @@ export function sameWalk(a: DecideItem, b: DecideItem): boolean {
   return a.group === b.group && !a.ownerReason === !b.ownerReason;
 }
 
+/** The card an item is about, or null. A question of a document carries the key of the document there. */
+export function cardKeyOf(item: DecideItem): string | null {
+  return item.subjectKind === 'dossier' ? null : item.cardKey ?? null;
+}
+
 /** An answer of the last seven days with the step its cards have reached (AGT-5557). It waits for nobody. */
 export interface DecideAnswered {
   readonly id: string;

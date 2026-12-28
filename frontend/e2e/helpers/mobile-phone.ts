@@ -9,8 +9,8 @@ export const PHONES = [
   { width: 390, height: 844 },
   { width: 360, height: 740 },
 ];
-/** The board, the task list and the live board connection; the lanes of named cards are none of them. */
-const BOARD_TRAFFIC = /\/api\/(?:v1\/)?tasks(?:\/(?!reference-status$)|\?|$)|\/api\/v1\/studio\/board|\/hubs\//;
+/** The board, the task list and the live board connection; the lanes of named cards and a result picture of one card are none of them. */
+const BOARD_TRAFFIC = /\/api\/(?:v1\/)?tasks(?:\/(?!reference-status$|[^/?]+\/results\/)|\?|$)|\/api\/v1\/studio\/board|\/hubs\//;
 
 export function json(route: Route, body: unknown): Promise<void> {
   return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
@@ -68,6 +68,9 @@ export async function mockBackend(page: Page, options: { networked?: boolean } =
   await page.route('**/api/operator/attention/brief', route => json(route, { counts: { questions: 0, accept: 0, stuck: 0 }, items: [], unread: 0 }));
   await page.route('**/api/operator/projects/brief', route => json(route,
     { measuredAt: null, workspaces: [], projects: [], totals: ['build', 'release', 'run', 'use', 'learn'].map(stage => ({ stage, value: null })) }));
+  await page.route('**/api/operator/daily-update/episodes', route => json(route, { episodes: [], next: '2026-12-28T06:45:00.000Z' }));
+  await page.route('**/api/workspace/speech', route => json(route, { keyStored: false, month: '2026-12', monthlyLimitUsd: 5, usedUsd: 0, calculated: true }));
+  await page.route('**/api/operator/servers/brief', route => json(route, { at: '2026-12-27T09:00:00.000Z', servers: [] }));
   await page.route('**/api/crash-recovery/pending', route => json(route, { pending: [] }));
   await page.route('**/api/environment**', route => json(route, { isDev: false, devTools: {} }));
   // The desktop reads these as objects when "Open the full Studio" or "/" starts it.

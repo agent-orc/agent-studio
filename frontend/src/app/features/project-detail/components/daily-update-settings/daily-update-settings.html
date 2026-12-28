@@ -1,0 +1,45 @@
+@if (setting(); as current) {
+  <sui-setting-group heading="Daily update" data-testid="daily-update-settings">
+    <sui-setting-row label="Daily update to listen to" controlId="daily-update-enabled"
+                     hint="Once a day the team writes a short update for the phone, also without sound. When this is on, its script goes to Google, which turns it into sound. In the free tier Google may use the script to improve its products. The update has sound when every project in it is switched on.">
+      <input #enabled id="daily-update-enabled" type="checkbox" role="switch" data-testid="daily-update-toggle"
+             [checked]="draft()" [disabled]="saving() || !current.canEdit" (change)="change(enabled.checked)" />
+    </sui-setting-row>
+    <sui-setting-row>
+      @if (!current.canEdit) {
+        <p settingHint data-testid="daily-update-refusal">Only the Owner can change this setting.</p>
+      }
+      @if (message()) { <p settingHint role="status">{{ message() }}</p> }
+      @if (error()) { <p settingHint class="setting-row__error" role="alert">{{ error() }}</p> }
+      @if (current.canEdit) {
+        <button type="button" class="btn btn--primary" data-testid="daily-update-save" [disabled]="draft() === current.enabled"
+                [appPendingButton]="saving()" pendingLabel="Saving setting…" (click)="save()">Save setting</button>
+      }
+    </sui-setting-row>
+    @if (schedule(); as schedule) {
+      <sui-setting-row label="Time of the daily update" controlId="daily-update-time"
+                       [hint]="'One time for the whole workspace, in the time zone ' + schedule.timeZone + '.'">
+        <div class="setting-row__fields">
+          <input #time id="daily-update-time" type="time" data-testid="daily-update-time" [value]="timeDraft()"
+                 [disabled]="timeSaving() || !current.canEdit" (input)="changeTime(time.value)" />
+          @if (current.canEdit) {
+            <div class="setting-row__actions">
+              <button type="button" class="btn" data-testid="daily-update-time-save" [disabled]="!timeChanged()"
+                      [appPendingButton]="timeSaving()" pendingLabel="Saving time…" (click)="saveTime()">Save time</button>
+            </div>
+          }
+        </div>
+      </sui-setting-row>
+    }
+    @if (timeMessage() || timeError()) {
+      <sui-setting-row>
+        @if (timeMessage()) { <p settingHint role="status">{{ timeMessage() }}</p> }
+        @if (timeError()) { <p settingHint class="setting-row__error" role="alert">{{ timeError() }}</p> }
+      </sui-setting-row>
+    }
+  </sui-setting-group>
+} @else if (error()) {
+  <sui-setting-group heading="Daily update">
+    <sui-setting-row><p settingHint class="setting-row__error" role="alert">{{ error() }}</p></sui-setting-row>
+  </sui-setting-group>
+}

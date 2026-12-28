@@ -8,11 +8,12 @@ import { TaskService } from '../../../../../services/task.service';
 import { OrchestratorChatActivityService, OrchestratorChatSessionsStore, OrchestratorChatTurnStreamStore, type LiveChatTurn } from '../../../../orchestrator';
 import { SubAppLeaveGuard } from '../../../services/sub-app-leave-guard';
 import type { RoundProject } from '../../models/round-project';
+import { teamAsked, type AskedMember } from '../../models/round-ask';
 import { RoundAskService } from '../../services/round-ask.service';
 import { RoundAskComponent } from './round-ask';
 
 const project = { id: 'P-1', name: 'My project', segment: 'my-project', workspaceId: 'ws' } as RoundProject;
-const member = { id: 'TMI-1', name: 'Jordan', roleId: 'quality-lead', roleTitle: 'Quality lead' };
+const member = { id: 'TMI-1', name: 'Jordan', page: 'quality-lead', pageTitle: 'Morning round: Jordan, Quality lead' };
 const can = { recipient: null, reason: 'multiple', candidates: [{ instanceId: 'TMI-1' }], unavailable: [] };
 
 describe('RoundAskComponent', () => {
@@ -34,9 +35,9 @@ describe('RoundAskComponent', () => {
       fixture.detectChanges();
     }
   }
-  async function open(): Promise<void> {
+  async function open(asked: AskedMember = member, excerpt: string | null = 'Jordan says: All is well.'): Promise<void> {
     fixture = TestBed.createComponent(RoundAskComponent);
-    for (const [name, value] of Object.entries({ member, project, sentence: 'All is well.', opened: [] })) fixture.componentRef.setInput(name, value);
+    for (const [name, value] of Object.entries({ member: asked, project, excerpt })) fixture.componentRef.setInput(name, value);
     await settle();
   }
   async function ask(question = 'Why?'): Promise<void> {
@@ -83,6 +84,13 @@ describe('RoundAskComponent', () => {
     expect(find('ask-text')).not.toBeNull();
   });
 
+  it('treats an answer of another shape as a failed read', async () => {
+    tasks.previewOrchestratorChatRecipient.mockReturnValueOnce(of([]));
+    await open();
+    expect(find('ask-unknown')).not.toBeNull();
+    expect(find('ask-text')).toBeNull();
+  });
+
   it('asks nothing in the public demo', async () => {
     readOnly.set(true);
     await open();
@@ -106,6 +114,57 @@ describe('RoundAskComponent', () => {
     await answer({ text: words }, status);
     expect(find('mark')).toBeNull();
     expect(find('ask-unmarked') !== null).toBe(unmarked);
+  });
+
+  describe('on the start page', () => {
+    const rowan = teamAsked({ id: 'TMI-1', name: 'Rowan' });
+    const sent = () => tasks.sendOrchestratorChatByContext.mock.calls.map(call => call[1]);
+    const from = (id: string, name: string, to: string) => ({
+      text: 'So.', memberInstanceId: id, memberName: name,
+      handover: { fromInstanceId: id, toInstanceId: `TMI-${to}`, fromHandle: `@${name}`, toHandle: `@${to}`, toName: to, reason: 'Knows more.', summary: '' },
+    });
+
+    it('goes on to two colleagues at most, and only on the tap', async () => {
+      await open(rowan, 'Rowan: All is well.');
+      expect(fixture.nativeElement.querySelector('h2').textContent).toBe('Ask the team');
+      await ask();
+      await answer(from('TMI-1', 'Rowan', 'Casey'));
+      expect(text('ask-by')).toBe('Answered by Rowan');
+      for (const [id, name, next] of [['TMI-Casey', 'Casey', 'Riley'], ['TMI-Riley', 'Riley', 'Sam']]) {
+        expect(text('ask-continue')).toBe(`Ask ${name}`);
+        const before = sent().length;
+        find('ask-continue')!.click();
+        await settle();
+        expect(sent()).toHaveLength(before + 1);
+        expect(sent().at(-1)).toMatchObject({ handover: { turnId: 'r1' }, recipient: undefined, navigationContext: { pageRef: 'apps/morning-round/my-project/all' } });
+        await answer(from(id, name, next));
+      }
+      expect(find('ask-continue')).toBeNull();
+      await ask('And now?');
+      expect(sent().at(-1)).toMatchObject({ text: 'And now?', recipient: { instanceId: 'TMI-1' } });
+      await answer(from('TMI-1', 'Rowan', 'Casey'));
+      expect(text('ask-continue'), 'a new question starts over').toBe('Ask Casey');
+    });
+
+    it.each([['nobody holds the role', null], ['the chief of staff is paused', { id: 'TMI-9', name: 'Rowan' }]])('asks the Studio chat while %s', async (_, chief) => {
+      await open(teamAsked(chief), '');
+      expect(text('ask')).toContain('No chief of staff is active in My project. Your question goes to the Studio chat.');
+      await ask();
+      expect(sent()).toMatchObject([{ recipient: { instanceId: null } }]);
+      await answer({ text: 'So.' });
+      expect(text('ask-by')).toBe('Answered by the Studio chat');
+    });
+
+    it('sends nothing before the round is read', async () => {
+      await open(rowan, null);
+      await ask();
+      expect(sent()).toEqual([]);
+      fixture.componentRef.setInput('excerpt', 'Read.');
+      await settle();
+      find('ask-send')!.click();
+      await settle();
+      expect(sent()).toMatchObject([{ navigationContext: { pageExcerpt: 'Read.' } }]);
+    });
   });
 
   it('opens the project chat beside the board of the project', async () => {

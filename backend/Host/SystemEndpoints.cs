@@ -172,8 +172,14 @@ public static class SystemEndpoints
         // active checkouts, on-disk worktrees, and
         // enriched commits so the tree can distinguish integration / feature /
         // task / runner state and hand a browsed SHA to the shared diff renderer.
-        app.MapGet("/api/git/inventory", (string project, ProjectGitGraphService graph) =>
-            Results.Ok(graph.BuildInventory(project)));
+        // view=branches answers only the branch names, for a branch picker (AGT-5641).
+        app.MapGet("/api/git/inventory", (string project, string? view, ProjectGitGraphService graph) =>
+            view switch
+            {
+                null or "" => Results.Ok(graph.BuildInventory(project)),
+                "branches" => Results.Ok(GitBranchNamesResponse.From(graph.BuildInventory(project))),
+                _ => Results.BadRequest(new { error = "Unknown inventory view." }),
+            });
 
         // Older graph rows are paged from the same bounded background snapshot.
         // Page size is clamped in GitService and every row is enriched through the same

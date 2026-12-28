@@ -23,7 +23,7 @@ export const PHONE_ENTRY = {
   'graph': 'phone-start',
   'workbenches': 'phone-start',
   'workbench': 'phone-page',
-  'task': 'keep',
+  'task': 'phone-page',
   /** A request that waits for an approval has its address here; {@link namesOneThing} keeps it. */
   'workspace-settings': 'phone-start',
   'deployment-dashboard': 'phone-start',
@@ -43,6 +43,7 @@ type PhonePageRoute = Extract<StudioRoute, { kind: PhonePageKind }>;
 function phonePage(route: PhonePageRoute): MobileRoute {
   switch (route.kind) {
     case 'workbench': return { page: 'read', subPath: [route.projectSlug, route.workbenchId] };
+    case 'task': return { page: 'card', subPath: [route.reference] };
     case 'journal': return { page: 'journal', subPath: [] };
     case 'goal': return { page: 'team', subPath: ['goal', route.projectName, route.goalKey] };
   }
@@ -106,6 +107,12 @@ export function phoneEntryRoute(address: EntryAddress): string | null {
   const entry: PhoneEntry = namesOneThing(route, address.hash) ?? PHONE_ENTRY[route.kind];
   if (entry === 'keep') return null;
   return hasPhonePage(route) ? mobileRoutePath(phonePage(route)) : start;
+}
+
+/** The address as a link of the phone view: a card opens its phone page, everything else stays. */
+export function phoneAddress(hash: string): string {
+  const route = parseStudioRoute(hash);
+  return route?.kind === 'task' ? '#' + mobileRoutePath(phonePage(route)) : hash;
 }
 
 /** Two kinds hold a list as well as one thing; the address says which. */

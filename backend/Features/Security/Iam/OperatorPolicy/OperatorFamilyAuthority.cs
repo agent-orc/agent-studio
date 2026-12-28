@@ -7,10 +7,11 @@ internal sealed class OperatorFamilyAuthority(AccessSecurityStore security, Team
 {
     internal void RequireOwner(HumanPrincipal owner) => security.RequireTeamMemberOwner(owner);
 
-    internal void ConfirmIssue(HumanPrincipal owner) => security.ConsumeTeamMemberActivationStepUp(owner);
+    internal void ConfirmIssue(HumanPrincipal owner) =>
+        security.ConsumeOwnerStepUp(owner, StepUpActions.OperatorFamilyEnable, "Verify a second factor before enabling an operation family.");
 
     internal void ConfirmCapacityTrial(HumanPrincipal owner) =>
-        security.ConsumeOwnerStepUp(owner, "Verify a second factor before changing runner capacity.");
+        security.ConsumeOwnerStepUp(owner, StepUpActions.RunnerCapacityChange, "Verify a second factor before changing runner capacity.");
 
     internal StandingGrant? CurrentGrant(OperatorFamilyScope scope, OperatorFamilyDefinition family, string? host, string? pinnedGrant = null,
         string? issuer = null)

@@ -1,3 +1,4 @@
+import { sendConfirmed, type StepUpRequestContent } from '../../../models/step-up.model';
 import { stepUpMessage } from '../../../services/step-up-error';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, inject, signal } from '@angular/core';
@@ -47,9 +48,13 @@ export class TerminalSignInService {
     }, () => this.lookup.set(null));
   }
 
+  confirmRequest(choice: TerminalSignInChoice): StepUpRequestContent {
+    return { method: 'POST', url: `${SIGN_INS}/confirm`, body: choice };
+  }
+
   async confirm(choice: TerminalSignInChoice): Promise<TerminalSignInConfirmation | null> {
     return this.run('The sign-in was not confirmed.', async () => {
-      const confirmed = await firstValueFrom(this.http.post<TerminalSignInConfirmation>(`${SIGN_INS}/confirm`, choice));
+      const confirmed = await firstValueFrom(sendConfirmed<TerminalSignInConfirmation>(this.http, this.confirmRequest(choice)));
       this.confirmed.set(confirmed);
       return confirmed;
     });

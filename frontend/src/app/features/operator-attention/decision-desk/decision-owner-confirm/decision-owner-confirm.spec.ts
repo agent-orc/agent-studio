@@ -1,6 +1,7 @@
-import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting, type TestRequest } from '@angular/common/http/testing';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
+import { sessionSecurityInterceptor } from '../../../../services/session-security.interceptor';
 import type { OperatorAttentionItem } from '../../models/operator-attention.model';
 import type { WaitingRow } from '../decision-waiting';
 import { DecisionOwnerConfirmComponent } from './decision-owner-confirm';
@@ -36,7 +37,7 @@ describe('DecisionOwnerConfirmComponent', () => {
 
   beforeEach(() => {
     settled.mockReset();
-    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+    TestBed.configureTestingModule({ providers: [provideHttpClient(withInterceptors([sessionSecurityInterceptor])), provideHttpClientTesting()] });
     http = TestBed.inject(HttpTestingController);
   });
 
@@ -113,12 +114,14 @@ describe('DecisionOwnerConfirmComponent', () => {
     const refused = await accept('A-1');
     refused.flush({ error: 'step-up-required' }, { status: 403, statusText: 'Forbidden' });
     await shows(() => expect(find('owner-confirm-factor')).not.toBeNull());
+    expect(find('step-up-action')?.textContent).toBe('You confirm: accept card A-1.');
     expect(outcomes()).toEqual([]);
     expect(settled).not.toHaveBeenCalled();
     http.verify();
     fixture.debugElement.query(node => node.name === 'app-owner-step-up').triggerEventHandler('verified');
     const again = await accept('A-1');
-    expect(again.request.body.idempotencyKey).not.toBe(refused.request.body.idempotencyKey);
+    // The confirmation admits exactly the refused request.
+    expect(again.request.body).toEqual(refused.request.body);
     again.flush(applied);
     (await accept('A-2')).flush(applied);
     await answered('applied', 2);

@@ -9,9 +9,12 @@ public sealed record VoiceConversationResponse(bool Enabled, bool KeyStored, boo
 
 public sealed record SetVoiceConversationRequest(bool? Enabled);
 
-/// <summary>The member to talk to and the text its page shows.</summary>
+/// <summary>
+/// The member to talk to and the text its page shows. <paramref name="Place"/> is a word of <see cref="VoicePlaces"/> and
+/// <paramref name="PageTitle"/> the title of that page; the morning round sends neither.
+/// </summary>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record StartVoiceSessionRequest(string? InstanceId, string? PageText);
+public sealed record StartVoiceSessionRequest(string? InstanceId, string? PageText, string? Place = null, string? PageTitle = null);
 
 /// <summary>
 /// What the browser needs for one conversation. <paramref name="Token"/> starts one session and works only with

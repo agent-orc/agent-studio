@@ -8,8 +8,10 @@ import { MOBILE_PAGES, type MobilePage } from '../../mobile-pages';
 import { MOBILE_MENU, type MobileMenu } from '../../kit/mobile-menu';
 import { MobileStateComponent } from '../../kit/mobile-state/mobile-state';
 import { MOBILE_DEFAULT_PAGE, isSubPath, mobileRoutePath, type MobilePageId } from '../../models/mobile-route';
+import { ListenPlayerService } from '../../services/listen-player.service';
 import { MobileBadgesService } from '../../services/mobile-badges.service';
 import { DECIDE_LIST_HOST, DecideListService, DecideQuestionService } from '../../../decide';
+import { VoiceAudio, VoiceConversation, VoiceLookups } from '../../../voice-conversation';
 import { DecideOutboxService } from '../../services/decide-outbox.service';
 import { MobileConnectionService } from '../../services/mobile-connection.service';
 import { MobileDecideListHost } from '../../services/mobile-decide-list-host';
@@ -17,8 +19,10 @@ import { MobileInstallService } from '../../services/mobile-install.service';
 import { MobileMessagesService } from '../../services/mobile-messages.service';
 import { MobileRouteService } from '../../services/mobile-route.service';
 import { MobileScrollService } from '../../services/mobile-scroll.service';
+import { MobileTalkService } from '../../services/mobile-talk.service';
 import { MobileUpdateService } from '../../services/mobile-update.service';
 import { MobileMenuComponent } from '../mobile-menu/mobile-menu';
+import { MobilePlayerComponent } from '../mobile-player/mobile-player';
 import { MobileStateLineComponent } from '../mobile-state-line/mobile-state-line';
 
 /**
@@ -30,7 +34,7 @@ import { MobileStateLineComponent } from '../mobile-state-line/mobile-state-line
  */
 @Component({
   selector: 'app-mobile-root',
-  imports: [NgComponentOutlet, CountBadgeComponent, MobileMenuComponent, MobileStateComponent, MobileStateLineComponent],
+  imports: [NgComponentOutlet, CountBadgeComponent, MobileMenuComponent, MobilePlayerComponent, MobileStateComponent, MobileStateLineComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   encapsulation: ViewEncapsulation.None,
   templateUrl: './mobile-root.html',
@@ -39,6 +43,7 @@ import { MobileStateLineComponent } from '../mobile-state-line/mobile-state-line
     { provide: MOBILE_MENU, useExisting: MobileRootComponent },
     { provide: DECIDE_LIST_HOST, useClass: MobileDecideListHost },
     MobileBadgesService, MobileConnectionService, MobileMessagesService, MobileUpdateService, DecideListService, DecideQuestionService, DecideOutboxService,
+    ListenPlayerService, MobileTalkService, VoiceAudio, VoiceConversation, VoiceLookups,
   ],
 })
 export class MobileRootComponent implements MobileMenu {
@@ -92,7 +97,7 @@ export class MobileRootComponent implements MobileMenu {
   protected select(event: MouseEvent, page: MobilePage): void {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    if (page.id === this.activePage() && !this.subPage()) {
+    if (page.id === this.activePage() && this.route.subPath().length === 0) {
       this.scroller().nativeElement.scrollTo({ top: 0 });
       return;
     }

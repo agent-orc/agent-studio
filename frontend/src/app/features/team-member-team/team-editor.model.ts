@@ -1,3 +1,5 @@
+import type { TeamLook } from '../../domain/team/team-presentation';
+
 export interface TeamScope {
   workspaceId: string;
   projectId?: string | null;
@@ -50,7 +52,8 @@ export interface TeamRight {
   ownerKeptCardKinds?: string[] | null;
 }
 
-export interface TeamDefinition {
+/** Look and voice stay in the object, so that a save of the editor keeps them. */
+export interface TeamDefinition extends TeamLook {
   schemaVersion: number;
   members: string[];
   relations: TeamRelation[];
