@@ -267,6 +267,11 @@ public sealed class ProjectBriefTests : IDisposable
         Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.GetAsync(Route)).StatusCode);
         Assert.Equal(["alpha"], await Names(reads));
         Assert.Equal(["alpha", "beta"], await Names(all));
+        // The answer says who may choose the measure, so a page offers the choice to nobody else.
+        Assert.Equal([], await Choosable(reads));
+        Assert.Equal([], await Choosable(works));
+        Assert.Equal(["alpha"], await Choosable(writes));
+        Assert.Equal(["alpha", "beta"], await Choosable(all));
         foreach (var refused in new[] { reads, works })
         {
             Assert.Equal(HttpStatusCode.Forbidden, (await refused.PutAsJsonAsync("/api/projects/alpha/success-measure", measure)).StatusCode);
@@ -278,6 +283,9 @@ public sealed class ProjectBriefTests : IDisposable
         Assert.Equal(HttpStatusCode.NoContent, (await writes.DeleteAsync("/api/projects/alpha/success-measure")).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await all.PutAsJsonAsync("/api/projects/beta/success-measure", measure)).StatusCode);
 
+        static async Task<IEnumerable<string>> Choosable(HttpClient http)
+            => (await http.GetFromJsonAsync<JsonElement>(Route)).GetProperty("projects").EnumerateArray()
+                .Where(item => item.TryGetProperty("canSetMeasure", out var can) && can.GetBoolean()).Select(item => Text(item, "name")).Order().ToArray();
         static async Task<IEnumerable<string>> Names(HttpClient http)
             => (await http.GetFromJsonAsync<JsonElement>(Route)).GetProperty("projects").EnumerateArray().Select(item => Text(item, "name")).Order().ToArray();
     }
@@ -316,7 +324,7 @@ public sealed class ProjectBriefTests : IDisposable
             var days = Enumerable.Range(0, 8).ToDictionary(week => ProjectBriefRules.Day(today.AddDays(-7 * week)),
                 _ => (IReadOnlyDictionary<string, double>)numbers.ToDictionary(number => number.Id, number => number.Value!.Value));
             return ProjectBriefRules.Project(new ProjectRecord { Id = $"PROJ-{index:000}", DisplayName = $"Project number {index}", WorkspaceId = "WS-1" },
-                new(_clock.GetUtcNow(), numbers, [], [], days), new SuccessMeasure("versions", 3));
+                new(_clock.GetUtcNow(), numbers, [], [], days), new SuccessMeasure("versions", 3)) with { CanSetMeasure = true };
         }
         JsonElement Write(int count)
         {
@@ -340,6 +348,7 @@ public sealed class ProjectBriefTests : IDisposable
         {
             Assert.Equal("warning", Text(Number(project, "answers"), "state"));
             Assert.Equal(99.25, Value(project, "versions"));
+            Assert.True(project.GetProperty("canSetMeasure").GetBoolean());
         });
     }
 

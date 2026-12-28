@@ -68,7 +68,8 @@
     "src/app/features/structure/live/live-structure-view/live-structure-view.component.html",
     "src/app/features/usage-cockpit/components/usage-detail-panel/usage-detail-panel.html",
     "src/app/features/work-area/work-projects/work-projects.html",
-    "src/app/features/work-area/work-workspaces/work-workspaces.html"
+    "src/app/features/work-area/work-workspaces/work-workspaces.html",
+    "src/app/features/mobile/pages/project/project-measure/project-measure.html"
   ],
   "documented": {
     "src/app/features/sub-apps/morning-round/components/round-run/round-run.html": {

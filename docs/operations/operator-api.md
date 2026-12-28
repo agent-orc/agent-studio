@@ -688,6 +688,7 @@ The example leaves out the other stages and numbers.
 | `series` | At most eight weekly values, oldest first, the last one from the day of the measurement. Null is a week without a value. |
 | `totals` | Finished cards and versions add up over the projects; the share of answers is the mean of the projects. |
 | `unread` | Stages of this project whose data could not be read, or all three before the first measurement. A stage without a number has the state `none`. Absent when everything was read. |
+| `canSetMeasure` | True when the person may [choose the measure of success](#choose-what-success-means) of this project, else absent. |
 | `shortened` | What the answer left out to stay small, see below. Absent when it is complete. |
 
 | Stage | Number and unit | Source |

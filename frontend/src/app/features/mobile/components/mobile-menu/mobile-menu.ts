@@ -5,6 +5,7 @@ import { AuthService } from '../../../../services/auth.service';
 import { SUB_APPS, SubAppRouteService } from '../../../sub-apps';
 import { MOBILE_THEME } from '../../models/mobile-theme';
 import { MobileSheetComponent } from '../../../../components/mobile-sheet/mobile-sheet';
+import { LoopViewService, type LoopView } from '../../services/loop-view.service';
 import { MobileConnectionService } from '../../services/mobile-connection.service';
 import { MobileInstallService } from '../../services/mobile-install.service';
 import { MobileMessagesService } from '../../services/mobile-messages.service';
@@ -20,7 +21,12 @@ const THEME_OPTIONS: readonly SegmentedOption<ThemeChoice>[] = [
   { value: 'system', label: 'System', testid: 'mobile-theme-system' },
 ];
 
-/** The phone view's menu: "Add to home screen" on the first visits, the push messages, the sub-apps, open the full Studio, the theme choice and sign out. */
+const STAGE_OPTIONS: readonly SegmentedOption<LoopView>[] = [
+  { value: 'ring', label: 'Ring', testid: 'mobile-stages-ring' },
+  { value: 'line', label: 'Line with names', testid: 'mobile-stages-line' },
+];
+
+/** The phone view's menu: "Add to home screen" on the first visits, the push messages, the sub-apps, open the full Studio, the theme choice, how the stages of a project look, and sign out. */
 @Component({
   selector: 'app-mobile-menu',
   imports: [HomeScreenStepsComponent, MobileMessagesComponent, MobileSheetComponent, SegmentedControlComponent, StatusIndicatorComponent],
@@ -49,6 +55,8 @@ export class MobileMenuComponent {
   protected readonly signingOut = signal(false);
   protected readonly signOutFailed = signal(false);
   protected readonly subApps = SUB_APPS.filter(app => app.phone);
+  protected readonly stages = inject(LoopViewService);
+  protected readonly stageOptions = STAGE_OPTIONS;
   protected readonly themeOptions = THEME_OPTIONS;
   protected readonly themePreference = this.theme.preference;
   /** Sign out exists for a networked session, as in the desktop account menu. */

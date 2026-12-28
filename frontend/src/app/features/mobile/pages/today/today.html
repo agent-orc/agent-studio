@@ -94,6 +94,24 @@
                    [state]="goals() ? 'ready' : team.state() === 'loading' ? 'loading' : 'failed'"
                    [oldAge]="oldAge(team.pageState())" (retry)="team.load()" />
 
+  @if (projects.state() !== 'absent') {
+    <h2 class="m-section">Your studio in numbers</h2>
+    @if (tiles(); as tiles) {
+      <div class="m-tiles m-tiles--two">
+        @for (tile of tiles; track tile.id) {
+          <a class="m-tile" appMobileLink="projects" [subPath]="[tile.id]" [attr.data-testid]="'today-tile-' + tile.id">
+            <span>{{ tile.name }}</span>
+            @if (tile.total.value; as value) { <b>{{ value }}</b> {{ tile.total.long }} } @else { <b class="m-tile__none">Not measured</b> }
+          </a>
+        }
+      </div>
+    }
+    @if (miss(); as project) { <app-project-miss [project]="project" /> }
+    <app-today-block failure="The numbers of the projects could not be loaded." data-testid="today-projects-state"
+                     [state]="tiles() ? 'ready' : projects.state() === 'loading' ? 'loading' : 'failed'"
+                     [oldAge]="oldAge(projects.pageState())" (retry)="projects.load()" />
+  }
+
   <h2 class="m-section">{{ operations()?.calm ? 'Runs without you' : 'Operations' }}</h2>
   @if (operations(); as line) {
     <div class="m-list">
