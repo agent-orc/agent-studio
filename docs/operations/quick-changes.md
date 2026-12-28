@@ -507,7 +507,8 @@ Studio host does it: it asks Studio for a job every five seconds and points the 
 stays ready in its own folder. The Owner
 [installs the program](setup/studio-deploy.md#install-the-program-for-quick-changes)
 once. While it has not asked for two minutes, the deploy settings of Agent Studio
-show the note "Quick changes need the program studio-quick on the Studio host."
+show the note "Quick changes need the program studio-quick on the Studio host.",
+also when quick changes are off.
 
 ### When a change goes live
 

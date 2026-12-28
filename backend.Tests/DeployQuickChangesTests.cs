@@ -86,8 +86,9 @@ public sealed class DeployQuickChangesTests : IDisposable
     {
         await using var factory = Factory(studio: true);
         using var client = await OwnerClient(factory);
-        (await Put(client, new { deployClass = "K2", quickChanges = "beta-and-master" })).EnsureSuccessStatusCode();
         const string missing = "Quick changes need the program studio-quick on the Studio host.";
+        AssertQuick(await Read(client, Existing), "off", missing);
+        (await Put(client, new { deployClass = "K2", quickChanges = "beta-and-master" })).EnsureSuccessStatusCode();
         AssertQuick(await Read(client, Existing), "beta-and-master", missing);
 
         // A refused question says nothing about the program.
@@ -101,7 +102,11 @@ public sealed class DeployQuickChangesTests : IDisposable
         _clock.Advance(TimeSpan.FromSeconds(1));
         AssertQuick(await Read(client, Existing), "beta-and-master", missing);
 
-        (await Put(client, new { deployClass = "K2", quickChanges = "off" })).EnsureSuccessStatusCode();
+        // The program does not depend on the setting, so its note does not either.
+        using var off = await Put(client, new { deployClass = "K2", quickChanges = "off" });
+        AssertQuick(await off.Content.ReadFromJsonAsync<JsonElement>(), "off", missing);
+        AssertQuick(await Read(client, Existing), "off", missing);
+        Assert.Equal(HttpStatusCode.NoContent, (await Quick(client, "/claim", quick)).StatusCode);
         AssertQuick(await Read(client, Existing), "off", null);
     }
 
