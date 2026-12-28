@@ -1,5 +1,6 @@
 <app-mobile-page title="Projects" [lead]="lead()" data-testid="mobile-page-projects">
   @if (page.age(); as age) { <p mobileLead class="m-meta" role="status" data-testid="projects-age">{{ age }}</p> }
+  <app-projects-segments value="projects" />
   @if (projects.brief(); as brief) {
     @for (project of misses(); track project.id) { <app-project-miss [project]="project" /> }
     @if (brief.projects.length > 0) {

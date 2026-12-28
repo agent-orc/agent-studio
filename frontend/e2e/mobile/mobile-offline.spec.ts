@@ -98,7 +98,7 @@ async function fillCopy(page: Page, context: BrowserContext): Promise<void> {
   await page.getByTestId('mobile-tab-team').tap();
   await expect(page.getByTestId('team-member')).toHaveCount(4);
   await page.getByTestId('mobile-tab-decide').tap();
-  await expect.poll(async () => (await storedKeys(page)).length).toBe(8);
+  await expect.poll(async () => (await storedKeys(page)).length).toBe(9);
   await appStored(page);
 }
 
@@ -262,8 +262,8 @@ const REPLACED = [{
     studio.documents = { count: BRIEF.count + 1, projects: [{ ...project, documents: [added, ...project.documents] }] };
   },
 }, {
-  name: 'the team', address: '/#/m/team', route: /team-members\/brief/, item: 'team-member', text: 'Quinn', added: 'A new goal at the top',
-  change: () => { studio.team = { ...studio.team, goals: [{ ...studio.team.goals[0], key: 'G9', title: 'A new goal at the top' }, ...studio.team.goals] }; },
+  name: 'the team', address: '/#/m/team', route: /team-members\/brief/, item: 'team-member', text: 'Quinn', added: 'Ada',
+  change: () => { studio.team = { ...studio.team, members: [{ ...studio.team.members[0], id: 'prs_ada', name: 'Ada' }, ...studio.team.members] }; },
 }];
 for (const { name, address, route, item, text, added, change } of REPLACED) {
   test(`fresh answers replace the copy of ${name} without moving what the person reads`, async ({ page, context }) => {

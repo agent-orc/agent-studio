@@ -645,7 +645,8 @@ account role and does not use human sign-in.
   token with the workspace grant (`*`) may submit attempts and historical
   imports to the [deploy record routes](../deploy-records.md), and may
   ask about a [new version of Studio](../studio-versions.md#routes) and turn on
-  its hold. Only the
+  its hold. It may also read the texts for a message about that version and
+  store the message. Only the
   installation Owner can turn it off, or refuse or start a version. All other
   installation-wide writes retain the API-token restriction.
 - The `operator-agent` role (Dossier operator-agent-level, OP-1, decision
@@ -1989,14 +1990,19 @@ stream that API tokens may read. SignalR stays closed to tokens.
   Its bell total equals the rows it shows. Decision facts are reused for up
   to one sweep interval.
 - `GET /api/operator/attention/brief` returns the same person's waiting
-  decisions, open Dossier questions and team decisions as short plain text. It
-  declares `project.read` and applies the same project scope; team decisions
-  appear only for the Owner. It starts no Git process and publishes nothing.
+  decisions, open Dossier questions, team decisions and decision requests of team
+  members as short plain text. It declares `project.read` and applies the same
+  project scope; team decisions and requests of members appear only for the Owner. It starts no Git process and publishes nothing.
 - `GET /api/operator/projects/brief` returns the stages and numbers of the
   projects the person can read. It declares `project.read`, applies the same
   project scope to the totals, and starts no Git process.
   `PUT` and `DELETE /api/projects/{projectName}/success-measure` declare
   `project.settings.write`.
+- `GET /api/operator/servers/brief` returns the load, the last backup and the
+  running cards of every machine. It declares `project.read`. Like the hosts of
+  the capacity route it shows a machine only to a reader with
+  `workspace.operate` for the whole workspace; everybody else gets an empty
+  list. The answer holds no address, user name or path, and no reason text of a runner.
 - `GET /api/operator/watcher/lease` reads the lease. `POST` takes it, `POST
   .../lease/{leaseId}/heartbeat` renews it, and `DELETE .../lease/{leaseId}`
   releases it. The writes declare `project.runs.operate` with project

@@ -50,8 +50,7 @@ public static class StudioVersionStartEndpoints
         // A POST, because the answer needs the cards of the version from Git. A question changes no setting.
         app.MapPost(Path + "/question", (StudioVersionQuestionRequest request, HttpContext context, StudioVersionService service) =>
         {
-            if (!IsDeployService(context))
-                return Results.Json(new { error = "deploy-service-required", message = "Only the deploy service can ask." }, statusCode: 403);
+            if (!IsDeployService(context)) return DeployServiceRequired();
             if (Sha(request.Commit) is not { } commit || Sha(request.LiveCommit) is not { } live
                 || request.OwnerFacts is not { } facts || request.Switches is not { } switches
                 || facts.Any(fact => string.IsNullOrWhiteSpace(fact?.Rule) || string.IsNullOrWhiteSpace(fact.Subject))
@@ -64,6 +63,8 @@ public static class StudioVersionStartEndpoints
             return Results.Ok(service.Ask(new(commit, live, request.Version, request.Attempt, request.HoldFile,
                 [.. facts.OfType<StudioVersionOwnerFact>()], [.. switches.OfType<StudioVersionSwitch>()])));
         });
+
+        app.MapStudioVersionMessageEndpoints();
 
         app.MapPut(Path + "/hold", (StudioVersionHoldRequest request, HttpContext context, AccessSecurityStore security,
             StudioVersionService service) =>
@@ -107,7 +108,7 @@ public static class StudioVersionStartEndpoints
     /// The credential that may close integration admission: a service account or an API token that
     /// operates the installation. Operator sessions and team members are not the deploy service.
     /// </summary>
-    private static bool IsDeployService(HttpContext context)
+    internal static bool IsDeployService(HttpContext context)
         => context.Items[AccessSecurityMiddleware.ServiceAccountPrincipalItem]
                 is ServiceAccountPrincipal { Operator: null, Origin: null or ServiceAccountOrigins.ApiToken }
             && context.Items[AccessSecurityMiddleware.RequestAccessItem] is RequestAccess access
@@ -131,11 +132,14 @@ public static class StudioVersionStartEndpoints
             _ => Results.Conflict(new { error = outcome.Error }),
         };
 
-    private static string? Sha(string? value)
+    internal static string? Sha(string? value)
         => value is { Length: 40 } && value.All(char.IsAsciiHexDigit) ? value.ToLowerInvariant() : null;
 
-    private static string? Clean(string? reason)
+    internal static string? Clean(string? reason)
         => string.IsNullOrWhiteSpace(reason) ? null : CredentialRedactor.Redact(reason.Trim());
+
+    internal static IResult DeployServiceRequired()
+        => Results.Json(new { error = "deploy-service-required", message = "Only the deploy service can do this." }, statusCode: 403);
 
     private static IResult OwnerRequired()
         => Results.Json(new { error = "owner-required", message = "Only the installation Owner can change this." }, statusCode: 403);

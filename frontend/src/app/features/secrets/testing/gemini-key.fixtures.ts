@@ -3,7 +3,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { provideZonelessChangeDetection, type Type } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { AuthSessionState, type AuthStatus } from '../../../services/auth.service';
-import { GEMINI_KEY_NAME } from '../gemini-key.service';
+import { GEMINI_KEY_NAME } from '../../../models/gemini-key.model';
 
 export function record(status: 'active' | 'revoked' = 'active', lastUsedAt: string | null = null) {
   const version = (n: number, createdAt: string, createdBy: string, active: boolean) =>

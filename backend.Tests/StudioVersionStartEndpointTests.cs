@@ -17,7 +17,7 @@ using Xunit;
 namespace AgentStudio.Tests;
 
 /// <summary>AGT-5537: who may hold, refuse and start a version of Studio, and what survives a restart.</summary>
-public sealed class StudioVersionStartEndpointTests : IDisposable
+public sealed partial class StudioVersionStartEndpointTests : IDisposable
 {
     private const string Route = "/api/operations/studio-version";
     private const string Password = "fixture password for versions!";

@@ -20,6 +20,8 @@ public sealed class QuickChangeService(DeployService deploy, DeployStore store, 
     /// <summary>The completion route moves the card shortly before it records the delivery.</summary>
     internal static readonly TimeSpan RecordGrace = TimeSpan.FromMinutes(2);
 
+    private const string CodedAgain = "The card was coded again before Studio could prepare the quick change.";
+
     private readonly object _gate = new();
 
     /// <summary>The records of a project, newest first; null for an unknown project.</summary>
@@ -44,23 +46,66 @@ public sealed class QuickChangeService(DeployService deploy, DeployStore store, 
             ?? (live.Read(card.ProjectName, target) is null ? NoLiveVersion(target) : null);
     }
 
-    /// <summary>Prepares every marked card whose delivery is recorded and that has no record yet.</summary>
+    /// <summary>
+    /// AGT-5568: ends a change that waits for a place, because its mark is being
+    /// removed. False when the change does not wait. A repeat after a failed
+    /// write of the card succeeds as well.
+    /// </summary>
+    public bool CancelWaiting(TaskInfo card)
+    {
+        if (Record(card.ProjectName, KeyOf(card)) is not { } record) return false;
+        return IsCancelled(record) || record.State == QuickChangeStates.Waiting
+            && store.SaveQuickChange(record with
+            {
+                State = QuickChangeStates.Refused, Reason = QuickChangePlaces.Cancelled,
+                States = [.. record.States, new(QuickChangeStates.Refused, Now)],
+            }, stored => stored?.State == QuickChangeStates.Waiting);
+    }
+
+    private static bool IsCancelled(QuickChangeRecord record)
+        => record is { State: QuickChangeStates.Refused, Reason: QuickChangePlaces.Cancelled };
+
+    /// <summary>
+    /// Prepares every marked card whose delivery is recorded and that has no
+    /// record yet, after the changes that wait for a place, oldest first.
+    /// </summary>
     public void PrepareDelivered(CancellationToken ct = default)
     {
         lock (_gate)
         {
-            foreach (var project in scanner.ScanAllAutomationJobs().Where(card => card.Quick is not null)
+            foreach (var project in scanner.ScanAllAutomationJobsWithArchive().Where(card => card.Quick is not null)
                          .GroupBy(card => card.ProjectName, StringComparer.OrdinalIgnoreCase))
             {
-                var known = store.ReadQuickChanges(project.Key).Select(record => record.CardKey)
-                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
-                foreach (var card in project.Where(card => !known.Contains(KeyOf(card))))
+                var records = store.ReadQuickChanges(project.Key).ToDictionary(record => record.CardKey, StringComparer.OrdinalIgnoreCase);
+                var open = project.Select(card => (Card: card, Record: records.GetValueOrDefault(KeyOf(card))))
+                    .Where(item => item.Record is null ? item.Card.State != TaskStates.Archive
+                        : item.Record.State == QuickChangeStates.Waiting)
+                    .OrderBy(item => item.Record?.States[0].AtUtc ?? DateTime.MaxValue).ThenBy(item => item.Card.EnteredLaneAt);
+                // A waiting change that Git cannot read yet keeps its place, so that no younger one takes it.
+                var held = new Dictionary<string, int>(StringComparer.Ordinal);
+                foreach (var (card, waiting) in open)
                 {
                     ct.ThrowIfCancellationRequested();
+                    var target = card.Quick!.Target;
                     try
                     {
-                        if (Prepare(card, ct) is not { } record) continue;
-                        store.SaveQuickChange(record);
+                        var now = store.ReadQuickChanges(project.Key);
+                        var free = QuickChangePlaces.Free(now, target) - held.GetValueOrDefault(target) > 0;
+                        if (waiting is not null)
+                        {
+                            if (!free && card.State != TaskStates.Archive) continue;
+                            held[target] = held.GetValueOrDefault(target) + 1;
+                        }
+                        if ((waiting is null ? Prepare(card, free, null, ct)
+                                : StartRefusal(card) ?? Prepare(card, free, QuickChangePlaces.LastFreed(now, target), ct))
+                            is not { } record) continue;
+                        if (waiting is not null)
+                        {
+                            held[target]--;
+                            record = record with { States = [.. waiting.States, .. record.States] };
+                        }
+                        // The mark can be removed during the preparation. Then the change stays cancelled.
+                        if (!store.SaveQuickChange(record, stored => stored?.State == waiting?.State)) continue;
                         logger.LogInformation(
                             "quick-change card={CardKey} target={Target} state={State} quickCommit={QuickCommit} base={BaseCommit} reason={Reason}",
                             record.CardKey, record.Target, record.State, record.QuickCommit, record.BaseCommit, record.Reason);
@@ -74,8 +119,19 @@ public sealed class QuickChangeService(DeployService deploy, DeployStore store, 
         }
     }
 
+    /// <summary>Ends a waiting change whose card moved on, so that it never holds the free place.</summary>
+    private QuickChangeRecord? StartRefusal(TaskInfo card)
+    {
+        if (card.State == TaskStates.Archive)
+            return Refused(card, null, null, "The card was archived while the change was waiting.");
+        return ReviewSubjectStore.Read(card.FolderPath) is null && !IsPastCoding(card)
+            ? Refused(card, null, null, CodedAgain) : null;
+    }
+
     /// <summary>The finished record, or null while the delivery is not there or cannot be read yet.</summary>
-    private QuickChangeRecord? Prepare(TaskInfo card, CancellationToken ct)
+    /// <param name="free">Whether a place at the target is free; without one the change waits before anything is committed.</param>
+    /// <param name="freedAt">For a change that waited: when it could start at the earliest.</param>
+    private QuickChangeRecord? Prepare(TaskInfo card, bool free, DateTime? freedAt, CancellationToken ct)
     {
         var target = card.Quick!.Target;
         var subject = ReviewSubjectStore.Read(card.FolderPath);
@@ -87,11 +143,11 @@ public sealed class QuickChangeService(DeployService deploy, DeployStore store, 
 
         // A run that started after an earlier delivery hands over only its own part of the change.
         if (File.Exists(ReviewSubjectStore.PathFor(card.FolderPath) + ".invalidated"))
-            return Refused(card, delivery, null,
-                "The card was coded again before Studio could prepare the quick change.");
+            return Refused(card, delivery, null, CodedAgain);
         if (TargetRefusal(card.ProjectName, target) is { } off) return Refused(card, delivery, null, off);
 
         var deliveredAt = subject?.CompletedAtUtc.UtcDateTime ?? card.EnteredLaneAt.ToUniversalTime();
+        if (freedAt > deliveredAt) deliveredAt = freedAt.Value;
         QuickChangeRecord? LaterOr(string reason, string? baseCommit = null)
             => Now - deliveredAt > RetryFor ? Refused(card, delivery, baseCommit, reason) : null;
 
@@ -105,6 +161,7 @@ public sealed class QuickChangeService(DeployService deploy, DeployStore store, 
         if (range.Refusal is { } unusable) return Refused(card, delivery, null, unusable);
         var verdict = QuickChangePolicy.Evaluate(range.Changes);
         if (!verdict.Allowed) return Refused(card, delivery, null, string.Join(" ", verdict.Reasons));
+        if (!free) return NewRecord(card, delivery, null, null, QuickChangeStates.Waiting, QuickChangePlaces.Waiting);
 
         if (live.Read(card.ProjectName, target) is not { } served) return Refused(card, delivery, null, NoLiveVersion(target));
         if (git.GetBranchTip(repo, served) is not { } baseCommit || !git.HasCommitObject(repo, baseCommit))

@@ -97,6 +97,7 @@ AgentStudio.Deploy.IReleaseCheckRunner | Singleton | factory -> AgentStudio.Depl
 AgentStudio.Deploy.InstanceDeployService | Singleton | AgentStudio.Deploy.InstanceDeployService
 AgentStudio.Deploy.InstanceDeployStore | Singleton | AgentStudio.Deploy.InstanceDeployStore
 AgentStudio.Deploy.IntegrationReleaseService | Singleton | AgentStudio.Deploy.IntegrationReleaseService
+AgentStudio.Deploy.MissingQuickChanges | Singleton | AgentStudio.Deploy.MissingQuickChanges
 AgentStudio.Deploy.ObservedInstallation | Singleton | AgentStudio.Deploy.ObservedInstallation
 AgentStudio.Deploy.ProdPromotionService | Singleton | AgentStudio.Deploy.ProdPromotionService
 AgentStudio.Deploy.ProductStateService | Singleton | AgentStudio.Deploy.ProductStateService
@@ -119,6 +120,7 @@ AgentStudio.Deploy.RunHostDirectory | Singleton | AgentStudio.Deploy.RunHostDire
 AgentStudio.Deploy.RunbookService | Singleton | AgentStudio.Deploy.RunbookService
 AgentStudio.Deploy.RunbookVerifier | Singleton | AgentStudio.Deploy.RunbookVerifier
 AgentStudio.Deploy.StudioReleasesService | Singleton | AgentStudio.Deploy.StudioReleasesService
+AgentStudio.Deploy.StudioVersionMessages | Singleton | AgentStudio.Deploy.StudioVersionMessages
 AgentStudio.Deploy.StudioVersionService | Singleton | AgentStudio.Deploy.StudioVersionService
 AgentStudio.Deploy.StudioVersionStore | Singleton | AgentStudio.Deploy.StudioVersionStore
 AgentStudio.Design.DesignEvidenceService | Singleton | AgentStudio.Design.DesignEvidenceService
@@ -474,6 +476,10 @@ AgentStudio.Operator.ProjectBriefReader | Singleton | AgentStudio.Operator.Proje
 AgentStudio.Operator.ProjectBriefStore | Singleton | AgentStudio.Operator.ProjectBriefStore
 AgentStudio.Operator.PushDeviceStore | Singleton | AgentStudio.Operator.PushDeviceStore
 AgentStudio.Operator.QuotaChangeAdapter | Singleton | AgentStudio.Operator.QuotaChangeAdapter
+AgentStudio.Operator.ServerBackupSource | Singleton | AgentStudio.Operator.ServerBackupSource
+AgentStudio.Operator.ServerHistoryCollector | Singleton | AgentStudio.Operator.ServerHistoryCollector
+AgentStudio.Operator.ServerHistoryStore | Singleton | AgentStudio.Operator.ServerHistoryStore
+AgentStudio.Operator.ServersBriefReader | Singleton | AgentStudio.Operator.ServersBriefReader
 AgentStudio.Operator.VapidKeyStore | Singleton | AgentStudio.Operator.VapidKeyStore
 AgentStudio.Operator.WatcherLeaseService | Singleton | factory -> AgentStudio.Operator.WatcherLeaseService
 AgentStudio.Operator.WebPushSender | Singleton | AgentStudio.Operator.WebPushSender

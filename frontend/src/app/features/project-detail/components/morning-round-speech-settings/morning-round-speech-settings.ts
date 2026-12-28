@@ -5,6 +5,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import { SettingGroupComponent } from '@studio/ui/components/setting-group/setting-group.component';
 import { SettingRowComponent } from '@studio/ui/components/setting-row/setting-row.component';
+import { GEMINI_KEY_NAME } from '../../../../models/gemini-key.model';
 
 interface MorningRoundSpeechSetting {
   enabled: boolean;
@@ -34,6 +35,7 @@ export class MorningRoundSpeechSettingsComponent {
   private readonly http = inject(HttpClient);
   private readonly destroy = inject(DestroyRef);
   readonly projectName = input.required<string>();
+  protected readonly keyName = GEMINI_KEY_NAME;
   readonly setting = signal<MorningRoundSpeechSetting | null>(null);
   readonly draft = signal(false);
   readonly saving = signal(false);

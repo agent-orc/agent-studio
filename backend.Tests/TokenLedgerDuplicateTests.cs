@@ -565,7 +565,7 @@ public sealed class TokenLedgerDuplicateTests : IDisposable
             new(at.AddSeconds(1), turn, "turn:2"),
             new(at.AddSeconds(2), late, "scope:a"),
             new(at, other, "scope:b"),
-        ]);
+        ], earlier: []);
 
         Assert.Equal(4, kept.Count);
         Assert.Equal(2, kept.Count(item => item.Usage.CumulativeScope is null));
@@ -573,6 +573,152 @@ public sealed class TokenLedgerDuplicateTests : IDisposable
         Assert.DoesNotContain(kept, item => item.Usage.CacheRead == 100);
         Assert.Contains(kept, item => item.Usage.CacheRead == 50);
     }
+
+    // ---- continued sessions (AGT-5646) -------------------------------------
+
+    private static readonly DateTime FirstRunAt = new(2026, 12, 28, 8, 0, 0, DateTimeKind.Utc);
+    private static readonly DateTime SecondRunAt = FirstRunAt.AddHours(3);
+
+    // AGT-5549 production values: a two-hour attempt and its four-minute continuation.
+    private static readonly long[] Agt5549First = [3_894, 157_884, 18_005_614, 839_576];
+    private static readonly long[] Agt5549Second = [3_906, 162_961, 19_105_734, 890_700];
+
+    [Fact]
+    public void Continued_attempt_stores_only_the_tokens_it_added()
+    {
+        var second = PersistTwoAttempts(
+            SessionFrame("s-1", ("claude-opus-5", Agt5549First)),
+            SessionFrame("s-1", ("claude-opus-5", Agt5549Second)));
+
+        Assert.Equal(new long[] { 12, 5_077, 1_100_120, 51_124 }, Counters(Assert.Single(second)));
+        var receipt = ReadReceipt();
+        Assert.Equal(2, receipt.Calls);
+        Assert.Equal(Agt5549Second.Sum(), receipt.TotalTokens);
+    }
+
+    [Fact]
+    public void Attempt_with_a_new_session_stores_its_full_snapshot()
+    {
+        var second = PersistTwoAttempts(
+            SessionFrame("s-1", ("claude-opus-5", Agt5549First)),
+            SessionFrame("s-2", ("claude-opus-5", Agt5549Second)));
+
+        Assert.Equal(Agt5549Second, Counters(Assert.Single(second)));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public void Attempt_with_one_lower_counter_stores_its_full_snapshot(int lowered)
+    {
+        var restarted = Agt5549Second.ToArray();
+        restarted[lowered] = Agt5549First[lowered] - 1;
+
+        var second = PersistTwoAttempts(
+            SessionFrame("s-1", ("claude-opus-5", Agt5549First)),
+            SessionFrame("s-1", ("claude-opus-5", restarted)));
+
+        Assert.Equal(restarted, Counters(Assert.Single(second)));
+    }
+
+    [Fact]
+    public void Continued_attempt_subtracts_per_model_and_skips_an_unused_model()
+    {
+        var second = PersistTwoAttempts(
+            SessionFrame("s-1", ("claude-opus-5", Agt5549First), ("claude-haiku-5-5", [10, 20, 30, 40]),
+                ("claude-sonnet-5-5", [1, 2, 3, 4])),
+            SessionFrame("s-1", ("claude-opus-5", Agt5549Second), ("claude-haiku-5-5", [11, 22, 33, 44]),
+                ("claude-sonnet-5-5", [1, 2, 3, 4])));
+
+        Assert.Equal(2, second.Count);
+        Assert.Equal(new long[] { 12, 5_077, 1_100_120, 51_124 },
+            Counters(Assert.Single(second, call => call.Model == "claude-opus-5")));
+        Assert.Equal(new long[] { 1, 2, 3, 4 },
+            Counters(Assert.Single(second, call => call.Model == "claude-haiku-5-5")));
+    }
+
+    [Fact]
+    public void Continued_attempt_that_added_nothing_leaves_the_unpriced_marker()
+    {
+        var frame = SessionFrame("s-1", ("claude-opus-5", Agt5549First));
+
+        var marker = Assert.Single(PersistTwoAttempts(frame, frame));
+
+        Assert.Equal(TokenUsageUnpricedReasons.NoUsageReported, marker.UnpricedReason);
+        Assert.Equal(Agt5549First.Sum(), ReadReceipt().TotalTokens);
+    }
+
+    [Theory]
+    [InlineData(40L, 100L, 60L, 5L)]
+    [InlineData(null, 100L, 100L, 5L)]
+    [InlineData(40L, null, null, 5L)]
+    [InlineData(101L, 100L, 100L, 15L)]
+    public void Reasoning_tokens_follow_the_same_rule_when_both_snapshots_have_them(
+        long? before, long? current, long? expected, long expectedInput)
+    {
+        var first = new ParsedTurnUsage("claude-opus-5", 10, 10, 10, 10, before, null, CumulativeScope: "claude-session:a");
+        var second = first with { Input = 15, ReasoningOutput = current };
+
+        var kept = Assert.Single(RemoteTokenReceiptService.LatestCumulativeSnapshots(
+            [new(SecondRunAt, second, "scope:a")], [new(FirstRunAt, first, "scope:a")]));
+
+        Assert.Equal(expected, kept.Usage.ReasoningOutput);
+        Assert.Equal(expectedInput, kept.Usage.Input);
+    }
+
+    /// <summary>Records both attempts from one card log and returns the rows of the second.</summary>
+    private List<TaskTokenCall> PersistTwoAttempts(string firstFrame, string secondFrame)
+    {
+        var (scanner, _, receipts) = BuildWriteServices();
+        WriteTask(tokenSummary: null);
+        var sessions = new TaskSessionLog(scanner, NullLogger<TaskSessionLog>.Instance);
+        foreach (var (attempt, at) in new[] { (Attempt, FirstRunAt), (LaterAttempt, SecondRunAt) })
+        {
+            Assert.True(sessions.AppendSessionEvent(JobId, new SessionEvent
+            {
+                Ts = at, FinishedAt = at.AddHours(2), RunAttemptId = attempt, Cli = "claude", Model = "claude-opus-5",
+            }, _watchPath));
+        }
+        var log = TaskPaths.CliOutputLog(Path.GetDirectoryName(TaskJsonPath())!);
+        Directory.CreateDirectory(Path.GetDirectoryName(log)!);
+        File.WriteAllLines(log,
+        [
+            $"[{FirstRunAt.AddHours(1):yyyy-MM-ddTHH:mm:ss.fffZ}] [stdout] {firstFrame}",
+            $"[{SecondRunAt.AddMinutes(4):yyyy-MM-ddTHH:mm:ss.fffZ}] [stdout] {secondFrame}",
+        ]);
+        var task = scanner.FindJob(JobId, _watchPath)!;
+
+        Assert.True(receipts.PersistFromLog(task, Attempt, "agent-runner-01").Persisted);
+        Assert.True(receipts.PersistFromLog(task, LaterAttempt, "agent-runner-01").Persisted);
+
+        // A completion replay of either attempt changes nothing.
+        var bytes = File.ReadAllText(TaskJsonPath());
+        Assert.True(receipts.PersistFromLog(task, Attempt, "agent-runner-01").Persisted);
+        Assert.True(receipts.PersistFromLog(task, LaterAttempt, "agent-runner-01").Persisted);
+        Assert.Equal(bytes, File.ReadAllText(TaskJsonPath()));
+        return ReadReceipt().Entries
+            .Where(call => call.ParticipantId!.StartsWith($"agent:remote-runner:{LaterAttempt}", StringComparison.Ordinal))
+            .ToList();
+    }
+
+    private static long[] Counters(TaskTokenCall call)
+        => [call.InputTokens, call.OutputTokens, call.CacheReadTokens, call.CacheCreationTokens];
+
+    private static string SessionFrame(string session, params (string Model, long[] Counters)[] models)
+        => JsonSerializer.Serialize(new
+        {
+            type = "result",
+            session_id = session,
+            modelUsage = models.ToDictionary(item => item.Model, item => new
+            {
+                inputTokens = item.Counters[0],
+                outputTokens = item.Counters[1],
+                cacheReadInputTokens = item.Counters[2],
+                cacheCreationInputTokens = item.Counters[3],
+            }),
+        });
 
     // ---- readers ----------------------------------------------------------
 

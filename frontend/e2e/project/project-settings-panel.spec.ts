@@ -415,13 +415,17 @@ test('the voice conversation is off, says what goes to Google and is switched by
   await toggle.check();
   await voice.getByTestId('voice-conversation-save').click();
   await expect(voice.getByRole('status')).toHaveText('Voice setting saved.');
-  await expect(voice.getByTestId('voice-conversation-no-key')).toContainText('gemini-api-key');
+  const noKey = voice.getByTestId('voice-conversation-no-key');
+  await expect(noKey).toContainText('Store it in Settings, on the card Google Gemini.');
+  await expect(noKey.getByRole('link', { name: 'Google Gemini' })).toHaveAttribute('href', '#/workspace/settings/gemini');
   expect(writes).toEqual([{ enabled: true }]);
   for (const [width, height] of [[1440, 900], [390, 844]]) {
     await page.setViewportSize({ width, height });
     for (const theme of ['light', 'dark'] as const) {
       await setTheme(page, theme);
       expect(await voice.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+      expect(await noKey.getByRole('link').evaluate(link => getComputedStyle(link).color), `link colour in ${theme}`)
+        .not.toBe(await noKey.evaluate(text => getComputedStyle(text).color));
       await voice.evaluate(element => element.scrollIntoView({ block: 'center' }));
       if (width === 390) {
         for (const control of [toggle, voice.getByTestId('voice-conversation-save')]) {
@@ -436,6 +440,8 @@ test('the voice conversation is off, says what goes to Google and is switched by
   await page.reload();
   await expect(toggle).toBeDisabled();
   await expect(voice.getByTestId('voice-conversation-refusal')).toHaveText('Only the Owner can change this setting.');
+  await expect(noKey).toContainText('The Owner can store it in Settings, on the card Google Gemini.');
+  await expect(noKey.getByRole('link')).toHaveCount(0);
   await expect(voice.getByRole('button')).toHaveCount(0);
 });
 

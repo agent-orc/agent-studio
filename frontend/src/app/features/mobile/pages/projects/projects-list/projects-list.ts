@@ -12,6 +12,7 @@ import {
 } from '../../../models/project-brief';
 import { ProjectBriefService } from '../../../services/project-brief.service';
 import { projectsPage } from '../projects-page';
+import { ProjectsSegmentsComponent } from '../projects-segments/projects-segments';
 
 /** Projects shown as a card above the list; the list names all of them. */
 const MAX_MISSES = 2;
@@ -23,7 +24,7 @@ const EXAMPLE: ProjectLoop = { stages: ['ok', 'ok', 'warning', 'none', 'none'], 
   selector: 'app-projects-list',
   imports: [
     MobileLinkDirective, MobileLoopComponent, MobileLoopTrackComponent, MobilePageComponent, MobileSheetComponent, MobileStateComponent,
-    ProjectMissComponent,
+    ProjectMissComponent, ProjectsSegmentsComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './projects-list.html',

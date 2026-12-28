@@ -40,6 +40,10 @@ public sealed partial class TeamMemberOccurrenceTests
         Assert.Equal("platform-owner-approval-required", ValidatePlatform(activation, proposal, open));
         Assert.NotNull(items.RecordDecision("main", open.Id, TeamMemberProposalLifecycle.Accepted, "Reviewed", Now, actor: "owner"));
         var approved = Assert.Single(new TeamMemberItemStore(_root).List("main"));
+        TeamMemberItemV1 Chosen(string option) => approved with
+            { DecisionOutcome = approved.DecisionOutcome! with { ChosenOption = option } };
+        Assert.Null(ValidatePlatform(activation, proposal, Chosen(PlatformRole.ApproveChange)));
+        Assert.Equal("platform-owner-approval-required", ValidatePlatform(activation, proposal, Chosen(PlatformRole.DeclineChange)));
         Assert.Null(ValidatePlatform(activation, proposal with { EnvironmentPaths = proposal.EnvironmentPaths!.Reverse().ToArray() }, approved));
         Assert.Equal("platform-owner-approval-required", ValidatePlatform(activation,
             proposal with { Body = "Change the image digest again." }, approved));

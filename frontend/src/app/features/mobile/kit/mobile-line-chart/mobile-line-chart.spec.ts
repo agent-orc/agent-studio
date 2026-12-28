@@ -77,6 +77,15 @@ describe('MobileLineChartComponent', () => {
     expect(root.querySelector('i')).toBeNull();
   });
 
+  it('names days and a limit', async () => {
+    fixture.componentRef.setInput('step', 'day');
+    fixture.componentRef.setInput('limit', true);
+    const root = await draw([33, 34], 90, 'percent');
+    expect(reading(root)).toBe('34 % 2 Dec Target under 90 %');
+    expect(root.querySelector('[role="group"]')!.getAttribute('aria-label')).toBe('The value of each day');
+    expect(root.querySelector('button')!.getAttribute('aria-label')).toBe('1 Dec: 33 %');
+  });
+
   it('leaves a gap for a week without a value and draws a lonely value as a dot', () => {
     expect(lineShape([1, null, 1, 1])!.path).toMatch(/^M12\.5 50L12\.5 50M62\.5 50L87\.5 50$/);
   });

@@ -326,7 +326,8 @@ like `card.route`).
 ### Quick mark
 
 `PUT /api/tasks/{id}/quick` marks a coding card as a quick change for Beta or
-Master until its coding run has delivered (AGT-5565). It stores
+Master until its coding run has delivered (AGT-5565). After the delivery the mark
+can only be removed, and only while the change waits for a place (AGT-5568). It stores
 `task.json.quick` and appends one `quick_mark_changed` timeline row per change.
 Rights, refusals and what Studio does with the delivery are in
 [Quick changes](../../operations/quick-changes.md).
@@ -2960,7 +2961,8 @@ records the Owner's decisions for PT-14.
   and optional `measuredResult` and `decisionId`. The latter links new
   accepted or rejected items to their [installation decision record](../contracts/decision-records.md).
   The outcome object has `outcome`, `reason`,
-  `actor` (nullable for older records) and `atUtc`. A card-shaped proposal has
+  `actor` (nullable for older records), `atUtc` and, when the Owner chose an
+  option of a decision request, `chosenOption`. A card-shaped proposal has
   kind `draft-card`. Its links are evidence references, its Dossier and any
   promoted card. Other decision kinds are `proposal`, `decision-request` and
   `objection`. The feed projection keeps the original team member item kind.
