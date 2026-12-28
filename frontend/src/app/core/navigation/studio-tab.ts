@@ -179,7 +179,8 @@ export interface GoalTab { kind: 'goal'; projectName: string; goalKey: string; }
  */
 /** `insights` and `wiki` are the workspace-wide Insights and Wiki, opened with All projects (AGT-5116). */
 /** `benchmark` is the Benchmark board of all benchmark runs (AGT-5182). */
-export type WorkspacePage = 'projects' | 'chats' | 'chat' | 'style-system' | 'insights' | 'wiki' | 'benchmark';
+/** `workspaces` is the overview of every workspace, whatever the header scope (AGT-5561). */
+export type WorkspacePage = 'projects' | 'workspaces' | 'chats' | 'chat' | 'style-system' | 'insights' | 'wiki' | 'benchmark';
 
 /**
  * Progress & Story (AGT-5026): the milestone digest of one project, a page of

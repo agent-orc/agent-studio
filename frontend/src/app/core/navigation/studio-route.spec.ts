@@ -114,6 +114,13 @@ describe('Studio route contract', () => {
     expect(studioRouteForTab({ kind: 'welcome', page: 'benchmark' })).toBe('/benchmark');
   });
 
+  it('reads #/workspaces and writes it back unchanged (AGT-5561)', () => {
+    const route = parseStudioRoute('#/workspaces');
+    expect(route).toEqual({ kind: 'welcome', page: 'workspaces' });
+    expect(studioRouteForTab(route as StudioTab)).toBe('/workspaces');
+    expect(parseStudioRoute('#/workspaces/extra')).toBeNull();
+  });
+
   it('gives every Decisions tab its own hash route and keeps the old routes (AGT-5020)', () => {
     const tabs = [
       [{ kind: 'decision-desk', view: 'needs' }, '/decisions'],
