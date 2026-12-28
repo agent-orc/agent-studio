@@ -2612,13 +2612,28 @@ instead. The release controls in the Relations tab are unchanged.
 The project setting **Release finished cards after a green deploy** is off by
 default. It stands beside Automatic acceptance under Settings, Review and
 integration. `GET /api/projects/{projectName}/green-deploy-release` returns
-`enabled` and `canEdit`; `PUT` with `{ "enabled": true }` changes it. Only a
+`enabled` and `canEdit`; `PUT` with `{"enabled":true}` changes it. Only a
 signed-in Owner changes it, in either direction, and each change consumes one
-second factor verified in the last five minutes for this project and this value
-(`project.green-deploy-release.set`). Any other person and any token get `403`.
-An Owner without the factor gets `403 step-up-required`. A confirmation for a
-different request gives `403 step-up-other-action` and stays usable for its own request. Each change
-is recorded in the control-plane audit as `project.green-deploy-release.set`.
+second factor verified in the last five minutes for this project and this value.
+The confirmation goes to `POST /api/auth/step-up` with a current `code` and this
+`purpose`; `path` and `body` are exactly those of the `PUT` that follows:
+
+```json
+{
+  "action": "project.green-deploy-release.set",
+  "method": "PUT",
+  "path": "/api/projects/{projectName}/green-deploy-release",
+  "query": "",
+  "body": "{\"enabled\":true}"
+}
+```
+
+Any other person and any token get `403`. An Owner without the factor gets
+`403 step-up-required`. A confirmation for a different request gives
+`403 step-up-other-action` and stays usable for its own request. The
+[security overview](../../operations/security/overview.md) describes the fields
+and the passkey form. Each change is recorded in the control-plane audit, also as
+`project.green-deploy-release.set`.
 
 While it is on, the server releases a card when all of these hold:
 

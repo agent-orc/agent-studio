@@ -234,14 +234,15 @@ that is already allowed to edit that project's checkout.
 - The project setting **Release finished cards after a green deploy**
   (`PUT /api/projects/{projectName}/green-deploy-release`, AGT-5469) replaces a
   person's release decision, so only an active Owner's Studio session changes
-  it, and every change in either direction consumes one fresh step-up for
-  `project.green-deploy-release.set` and the exact setting request. A
+  it, and every change in either direction consumes one fresh step-up with the
+  action `project.green-deploy-release.set` for the exact setting request. A
   project maintainer, an operator agent and every API token are refused with
   403 `owner-required` or a permission error; an Owner without a step-up gets
-  403 `step-up-required`. The IAM audit records each change as
-  `project.green-deploy-release.set`. The
+  403 `step-up-required`, and one with a step-up for another request or value
+  403 `step-up-other-action`. The control-plane audit records each change under
+  the same name. The
   [task contract](../../system/domains/tasks.md#release-after-a-green-deploy-agt-5469)
-  describes what the setting releases.
+  shows the `purpose` to send and describes what the setting releases.
 - On the networked monolith, `GET /api/auth/status` returns the signed-in
   user's factor capabilities in `user.hasFactor` and `user.hasPasskey`.
   Both are booleans. An enrolled authenticator or at least one registered
