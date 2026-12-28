@@ -332,7 +332,9 @@ the same object as `improvement`. The rights are those of `PUT
 /api/tasks/{id}/tags`; an operator session uses both routes as
 `card.improvement` (T1, like `card.route`). After the deploy the server
 measures the loss again, stores the result in the field and writes one
-`improvement_measured` timeline row; the card stays in its lane. Fields,
+`improvement_measured` timeline row; the card stays in its lane. `PUT
+/api/tasks/{id}/improvement/lesson` (AGT-5598) then stores the decision of the
+team as `task.json.improvement.lesson`, with the same rights. Fields,
 refusals and rules:
 [improvements](../../operations/improvements.md#improvement-of-a-card).
 

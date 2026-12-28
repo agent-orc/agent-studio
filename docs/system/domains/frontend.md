@@ -1576,6 +1576,8 @@ occur. It is not a claim about tunnel transfer time.
   `GET /api/projects/{projectName}/improvements/missed-faults` (AGT-5584) once
   when it opens, without polling, and shows where the time goes, the cards in
   work, what helped, and the faults that the tests of a card did not find.
+  `app-improvement-way` shows each card in six steps from fault to standard
+  (AGT-5598).
   Each request fails and retries on its own. The sidebar item Insights still
   opens Cycle time (`startView` in `studio-nav.model.ts`). See
   [improvements](../../operations/improvements.md#page).

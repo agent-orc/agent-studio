@@ -779,7 +779,7 @@ public sealed partial class AccessSecurityStore
     /// account, token, or legacy role, and when (injected clock).
     /// </summary>
     private void AppendIamAudit(string? actingUserId, string action, string targetKind, string targetId, object? details,
-        string? sessionId = null, DateTime? replayableEventAt = null)
+        string? sessionId = null, DateTime? replayableEventAt = null, string? timelineActor = null)
     {
         Directory.CreateDirectory(SecurityFolder);
         var file = Path.Combine(SecurityFolder, IamAuditFileName);
@@ -799,7 +799,7 @@ public sealed partial class AccessSecurityStore
                 && ControlPlaneAuditLog.TrySplit(entry.Raw, out var body, out var hash) && ControlPlaneAuditLog.Sha256Hex(body) == hash, 1).Count != 0)
             return;
         ControlPlaneAudit.Append(new ControlPlaneAuditRecord(
-            ControlPlaneAuditStreams.Iam, actingUserId is null ? "system" : AgentStudio.Shared.TimelineActors.Human(actingUserId),
+            ControlPlaneAuditStreams.Iam, timelineActor ?? (actingUserId is null ? "system" : AgentStudio.Shared.TimelineActors.Human(actingUserId)),
             action, "ok", $"{targetKind}:{targetId}", Session: sessionId, Details: legacy, At: timestamp,
             ParameterDigest: digest));
     }

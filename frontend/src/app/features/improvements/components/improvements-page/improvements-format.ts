@@ -33,18 +33,11 @@ export function changeText(percent: number | null): ChangeText {
   return { direction: 'none', icon: null, text: 'No change' };
 }
 
-/** "29 to 20 min per card" from the start value to the target. */
+/** "29 min per card, target 20" with the start value and the target. */
 export function targetText(card: ImprovementCard): string {
   const target = figure(card.targetMinutesPerCard);
   return card.startMinutesPerCard === null
-    ? `Target ${target} min per card` : `${figure(card.startMinutesPerCard)} to ${target} min per card`;
-}
-
-/** "29 to 18 min per card" between the two weeks the check compared. */
-export function resultText({ beforeMinutesPerCard: before, afterMinutesPerCard: after }: ImprovementCard): string {
-  if (before !== null && after !== null) return `${figure(before)} to ${figure(after)} min per card`;
-  if (after !== null) return `${figure(after)} min per card after the deploy`;
-  return before !== null ? `${figure(before)} min per card before the deploy` : 'No value per card';
+    ? `Target ${target} min per card` : `${figure(card.startMinutesPerCard)} min per card, target ${target}`;
 }
 
 export function waitText(card: ImprovementCard): string {
