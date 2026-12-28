@@ -1,6 +1,10 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json.Nodes;
 using AgentRunner;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.TestSupport;
+using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace AgentRunner.Tests;
@@ -440,6 +444,227 @@ public sealed class PostMergeRunTests
         Assert.Contains(definition.Commands.Prepare, commands);
         Assert.All(definition.Commands.Build.Concat(definition.Commands.Test),
             command => Assert.Contains(command, commands));
+    }
+
+    [Fact]
+    public async Task ASerialCommandThatPassesCalculatesOneChecksum()
+    {
+        using var run = new CheckpointRun(["build"]);
+        Assert.Equal(0, await run.StartAsync());
+        Assert.Equal(["build", "calculated", "kept"], run.Events);
+        Assert.Contains("post-merge checkpoint entries=0 durationMs=0 kept", run.Log);
+    }
+
+    [Fact]
+    public async Task ARetryAfterAFailedCommandCalculatesTheChecksumAgain()
+    {
+        using var run = new CheckpointRun(["suite"]);
+        run.Execute = (_, call) => Task.FromResult(call == 1
+            ? (1, false, "  Failed Product.Tests.One [1 ms]") : (0, false, ""));
+        Assert.Equal(0, await run.StartAsync());
+        Assert.Equal(["suite", "calculated", "suite", "calculated", "kept"], run.Events);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ParallelCommandsKeepOnlyTheChecksumAfterTheLastOne(bool overlap)
+    {
+        const string suite = "dotnet test a.csproj --no-build";
+        using var run = new CheckpointRun([suite], "nightly");
+        var second = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        run.Execute = async (command, call) =>
+        {
+            if (command.EndsWith("--list-tests", StringComparison.Ordinal))
+                return (0, false, string.Join('\n', Enumerable.Range(0, 20).Select(index => $"  A.Type{index}.Test")));
+            // Call 1 lists the tests, so the shards are calls 2 and 3.
+            if (call == 3) second.SetResult();
+            else if (overlap) await second.Task.WaitAsync(TimeSpan.FromSeconds(15));
+            return (0, false, "");
+        };
+        Assert.Equal(0, await run.StartAsync());
+        // Without an overlap the second shard starts after the first checksum, which then no longer counts.
+        Assert.Equal(overlap ? ["calculated", "calculated", "kept"] : ["calculated", "calculated", "calculated", "kept"],
+            run.Checkpoints);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task AChecksumThatWasGivenUpIsCalculatedByTheSecondCall(int givenUp)
+    {
+        // The second case has an older value from the first command, which must not be used.
+        using var run = new CheckpointRun([.. new[] { "build", "suite" }.Take(givenUp)]);
+        var marker = Path.Combine(run.Checkout, "marker");
+        File.WriteAllText(marker, "content");
+        var reads = 0;
+        run.BeforeEntry = (path, _) =>
+        {
+            if (path == marker && ++reads == givenUp) run.Clock.Advance(TimeSpan.FromMinutes(2));
+        };
+        Assert.Equal(0, await run.StartAsync());
+        Assert.Contains("post-merge checkpoint timed out at " + marker, run.Log);
+        Assert.Equal(["calculated", "calculated"], run.Checkpoints.TakeLast(2));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARestartCalculatesTheChecksumAndRejectsAChangedFile(bool changed)
+    {
+        using var run = new CheckpointRun(["build", "suite"]);
+        run.AfterCheckpoint = () => throw new InjectedRestart();
+        await Assert.ThrowsAsync<InjectedRestart>(run.StartAsync);
+        Assert.Equal(["build", "calculated", "kept"], run.Events);
+        if (changed) File.WriteAllText(Path.Combine(run.Checkout, "output-1"), "changed");
+        run.Events.Clear();
+        run.AfterCheckpoint = null;
+        Assert.Equal(changed ? 1 : 0, await run.ResumeAsync());
+        // The comparison and the checkpoint of the saved command never use a kept value.
+        Assert.Equal(changed ? ["calculated"] : ["calculated", "calculated", "suite", "calculated", "kept"], run.Events);
+        Assert.Equal(changed ? "inconclusive" : "green", run.TerminalStatus);
+    }
+
+    [Theory]
+    [InlineData("kept", true)]
+    [InlineData("calculated", false)]
+    public async Task AnInterruptedJournalWriteRecoversFromTheLastCompleteJournal(string checkpoint, bool continues)
+    {
+        using var run = new CheckpointRun(["build", "suite"]);
+        var temporary = Path.Combine(run.Checkout, ".post-merge-journal.json.tmp");
+        // The write after this checkpoint fails because its temporary copy cannot be created.
+        run.OnCheckpoint = kind => { if (kind == checkpoint) Directory.CreateDirectory(temporary); };
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(run.StartAsync);
+        Assert.Equal(!continues, (bool)JsonNode.Parse(File.ReadAllText(run.JournalPath))!["inFlight"]!);
+        Directory.Delete(temporary);
+        File.WriteAllText(temporary, "{\"started\":");
+        run.OnCheckpoint = null;
+        run.Events.Clear();
+        Assert.Equal(continues ? 0 : 1, await run.ResumeAsync());
+        Assert.Equal(continues ? ["suite"] : [], run.Events.Where(item => item is "build" or "suite"));
+        Assert.Equal(continues ? "green" : "inconclusive", run.TerminalStatus);
+    }
+
+    [Fact]
+    public async Task TheKeptChecksumIsTakenAfterTheCompilerServerOfTheCommandStopped()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        // Stands in for the Roslyn server, which outlives its command and is stopped by the envelope.
+        const string command = "setsid bash -c 'exec -a VBCSCompiler bash -c \"while :; do date +%N > beat; sleep 0.01; done\""
+            + " server -pipename:$SharedCompilationId' >/dev/null 2>&1 & while [ ! -s beat ]; do sleep 0.01; done";
+        using var run = new CheckpointRun([command], realCommands: true);
+        foreach (var arguments in new string[][] { ["init", "--quiet"], ["-c", "user.name=test", "-c", "user.email=test@example.invalid",
+                     "commit", "--quiet", "--allow-empty", "-m", "base"] })
+        {
+            var git = await ProcessRunner.RunAsync("git", arguments, run.Checkout, ct: default);
+            Assert.True(git.Success, git.StdErr);
+        }
+        Assert.Equal(0, await run.StartAsync());
+        Assert.Equal(["calculated", "kept"], run.Checkpoints);
+    }
+
+    private sealed class InjectedRestart : Exception;
+
+    /// <summary>Runs a journal through the real command path with a server that accepts every receipt.</summary>
+    private sealed class CheckpointRun : IDisposable
+    {
+        private readonly string _root = Path.Combine(Path.GetTempPath(), "post-merge-checkpoint-" + Guid.NewGuid().ToString("N"));
+        private readonly string _runId = Guid.NewGuid().ToString("N");
+        private readonly PostMergeHostJournal _journal;
+        private readonly bool _realCommands;
+        private readonly HttpClient _http;
+        private readonly CheckpointLog _log;
+        private int _calls;
+        private bool _verifying;
+
+        public CheckpointRun(string[] commands, string kind = "window", bool realCommands = false)
+        {
+            Directory.CreateDirectory(Checkout);
+            _realCommands = realCommands;
+            _log = new(this);
+            _http = new(new AcceptingServer(this)) { BaseAddress = new Uri("http://test/") };
+            var suite = commands[^1];
+            var definition = new ProjectExecutionDefinition(1, [], new Dictionary<string, string>(),
+                new("", commands[..^1], [suite], []), [new("routine", "routine", 720, suite)], [], [],
+                new Dictionary<string, string>(), null, null, null, null, null);
+            // The expected duration gives a nightly suite two shards.
+            _journal = new(new(_runId, "demo", kind, new string('a', 40), null, Now, Now, 1, commands, [],
+                "running", Now, null) { SuiteSelection = new(["routine"], [], []) },
+                PostMergeProjectState.Empty("demo"), definition, 2, Guid.NewGuid().ToString("N"));
+        }
+
+        public string Checkout => Path.Combine(_root, "checkout");
+        public string JournalPath => Path.Combine(Checkout, ".post-merge-journal.json");
+        public FakeTimeProvider Clock { get; } = new(Now);
+        public List<string> Events { get; } = [];
+        public IEnumerable<string> Checkpoints => Events.Where(item => item is "calculated" or "kept");
+        public string Log => _log.ToString();
+        public string? TerminalStatus { get; private set; }
+        public Func<string, int, Task<(int, bool, string)>> Execute { get; set; } = (_, _) => Task.FromResult((0, false, ""));
+        public Action? AfterCheckpoint { get; set; }
+        public Action<string>? OnCheckpoint { get; set; }
+        public Action<string, CancellationToken>? BeforeEntry { get; set; }
+
+        public Task<int> StartAsync() => Worker().ExecuteJournalAsync(_journal, default);
+        public Task<int> ResumeAsync() => Worker().ExecuteJournalAsync(null, default);
+
+        private PostMergeRunCommand Worker()
+        {
+            PostMergeRunCommand worker = null!;
+            return worker = new(new("demo", Checkout, "http://test/", "develop", "origin", "unused", "window", 1,
+                TimeSpan.Zero, 2, [], false), _log, Clock, _http, () => new(0, 0))
+            {
+                CommandExecutor = _realCommands ? null : async (command, _) =>
+                {
+                    Events.Add(command);
+                    var call = ++_calls;
+                    var result = await Execute(command, call);
+                    File.WriteAllText(Path.Combine(Checkout, "output-" + call), command);
+                    return result;
+                },
+                AfterCheckpoint = _ =>
+                {
+                    // Kept or calculated, the stored value must describe the folder as it is now.
+                    _verifying = true;
+                    Assert.Equal(worker.WorkspaceDigest(), worker.ReadJournal().WorkspaceDigest);
+                    _verifying = false;
+                    AfterCheckpoint?.Invoke();
+                    return Task.CompletedTask;
+                },
+                BeforeDigestEntry = (path, ct) => { if (!_verifying) BeforeEntry?.Invoke(path, ct); },
+                ReceiptDelay = (_, _) => Task.CompletedTask,
+            };
+        }
+
+        public void Dispose()
+        {
+            _http.Dispose();
+            foreach (var directory in new[] { _root, Path.Combine(Path.GetTempPath(), "post-merge-" + _runId) })
+                if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
+        }
+
+        private sealed class CheckpointLog(CheckpointRun run) : StringWriter
+        {
+            public override void WriteLine(string? value)
+            {
+                lock (run._log) base.WriteLine(value);
+                if (value?.StartsWith("post-merge checkpoint entries=", StringComparison.Ordinal) != true) return;
+                var kind = value[(value.LastIndexOf(' ') + 1)..];
+                run.Events.Add(kind);
+                run.OnCheckpoint?.Invoke(kind);
+            }
+        }
+
+        private sealed class AcceptingServer(CheckpointRun run) : HttpMessageHandler
+        {
+            protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+            {
+                if (request.Headers.Contains("X-Post-Merge-Operation"))
+                    return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { fence = 0, expiresAtUtc = Now.AddDays(1) }) };
+                run.TerminalStatus = (await request.Content!.ReadFromJsonAsync<PostMergeRunRecord>(ct))!.Status;
+                return new(HttpStatusCode.OK);
+            }
+        }
     }
 
     private sealed class FixedClock : TimeProvider

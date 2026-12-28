@@ -180,10 +180,18 @@ Workspace checkpoints have a separate two-minute budget. They hash regular
 file contents and record the path, mode and kind of special Unix entries
 without reading their contents. An unavailable or timed-out digest is stored
 as null, preventing checkpoint reuse after restart. A live run continues.
-The runner logs the entry at timeout and entry count and elapsed time after
-each checkpoint. Superseded journals are archived and their owned work and
-short temp directories are removed. A fresh run sweeps abandoned work folders
-and their owned short temp directories without following links.
+The runner logs the entry at timeout. After each checkpoint it logs `post-merge
+checkpoint entries=N durationMs=N` followed by `calculated` or `kept`. The
+digest taken when the last running command ends is kept in memory (AGT-5523).
+The checkpoint after the verdict uses it and reports `entries=0` when no
+command, retry or reference run started and the runner wrote nothing else into
+the work folder since. Journal writes do not count. A digest that was given up
+is calculated again. A restarted runner always calculates the digest before it
+reuses a checkpoint. The runner stops leftover processes in a command's cgroup
+and its compiler server before it takes that digest. Superseded journals are
+archived and their owned work and short temp directories are removed. A fresh
+run sweeps abandoned work folders and their owned short temp directories
+without following links.
 Other expired steps interrupt execution, cancel their child processes and record an
 inconclusive receipt through the existing journal when a run has started. Before
 start, a deadline records an admission reason on the pending window. Receipt
