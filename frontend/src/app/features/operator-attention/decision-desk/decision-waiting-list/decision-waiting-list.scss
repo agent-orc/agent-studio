@@ -84,6 +84,9 @@ select {
 }
 
 .waiting-context p { white-space: pre-line; }
+/* The team row brings its own action, which stands where the other rows have theirs. */
+.waiting-context--wide { grid-column: 2 / -1; }
+app-team-standstill { margin-block-start: var(--studio-spacing-1); }
 
 .queue-row {
   display: inline;
@@ -107,6 +110,7 @@ select {
 
 @media (max-width: 760px) {
   .waiting-row { grid-template-columns: minmax(0, 1fr); }
+  .waiting-context--wide { grid-column: auto; }
 
   .waiting-card {
     display: flex;

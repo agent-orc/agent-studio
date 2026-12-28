@@ -1,0 +1,33 @@
+@let drawing = layout();
+<svg class="line" role="presentation" [appChartPoints]="drawing.hits.length" [attr.height]="drawing.height"
+     [attr.viewBox]="'0 0 ' + drawing.width + ' ' + drawing.height">
+  <g aria-hidden="true">
+    @for (level of drawing.levels; track level.y) {
+      <line class="level" [attr.x1]="drawing.plotLeft" [attr.x2]="drawing.plotRight" [attr.y1]="level.y" [attr.y2]="level.y" />
+      <text data-chart-text text-anchor="end" [attr.x]="drawing.plotLeft - 6" [attr.y]="level.y + 4">{{ level.text }}</text>
+    }
+    @if (drawing.goalY !== null) {
+      <line class="goal" [attr.x1]="drawing.plotLeft" [attr.x2]="drawing.plotRight" [attr.y1]="drawing.goalY" [attr.y2]="drawing.goalY" />
+    }
+    @if (drawing.beforePath) { <path class="before" [attr.d]="drawing.beforePath" /> }
+    @if (drawing.areaPath) { <path class="area" [attr.d]="drawing.areaPath" /> }
+    @if (drawing.expectedPath) { <path class="expected" [attr.d]="drawing.expectedPath" /> }
+    @if (drawing.dataPath) { <path class="data" [attr.d]="drawing.dataPath" /> }
+    @if (drawing.expectedEnd; as end) { <circle class="expected-end" r="4" [attr.cx]="end.x" [attr.cy]="end.y" /> }
+    @if (drawing.dataEnd; as end) { <circle class="data-end" r="4.5" [attr.cx]="end.x" [attr.cy]="end.y" /> }
+    @if (drawing.goalLabel; as label) {
+      <text data-chart-text [attr.x]="label.x" [attr.y]="label.y" [attr.text-anchor]="label.anchor">{{ label.text }}</text>
+    }
+    @for (value of drawing.values; track $index) {
+      <text class="value" data-chart-text [attr.x]="value.x" [attr.y]="value.y" [attr.text-anchor]="value.anchor">{{ value.text }}</text>
+    }
+    @for (label of drawing.axis; track label.index) {
+      <text data-chart-text data-chart-axis text-anchor="middle" [attr.x]="label.x" [attr.y]="drawing.height - 5">{{ label.text }}</text>
+    }
+  </g>
+  @for (hit of drawing.hits; track $index) {
+    <rect class="hit" y="0" [attr.x]="hit.x" [attr.width]="hit.width" [attr.height]="drawing.height"
+          [appChartPoint]="tips()[$index]" [appChartPointIndex]="$index" [appTooltipDelay]="0" />
+  }
+</svg>
+@if (large() && legend(); as entries) { <app-chart-legend [entries]="entries" /> }

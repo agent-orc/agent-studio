@@ -9,10 +9,22 @@ import * as people from '../../src/app/features/member-pictures/people/people';
 const results = process.env['JOB_RESULTS_DIR'] ?? join(process.cwd(), 'test-results');
 const surfaces = { light: ['#ffffff', '#1f2430'], dark: ['#1e1e2e', '#e6e9f5'] } as const;
 
+const overviews = [
+  { title: 'all 60 pictures', file: 'member-pictures', sets: memberPictureSets, count: 60 },
+  {
+    title: 'the 24 birds and animals',
+    file: 'member-pictures-birds-animals',
+    sets: memberPictureSets.filter(({ set }) => ['birds', 'animals'].includes(set)),
+    count: 24,
+  },
+];
+const cases = overviews.flatMap((overview) =>
+  Object.entries(surfaces).map(([theme, colours]) => ({ ...overview, theme, colours })));
+
 test.describe('Member picture overview', () => {
-  for (const [theme, [background, text]] of Object.entries(surfaces)) {
-    test(`shows all 36 pictures on ${theme}`, async ({ page }) => {
-      const rows = memberPictureSets.map(({ set, pictures }) => {
+  for (const { title, file, sets, count, theme, colours: [background, text] } of cases) {
+    test(`shows ${title} on ${theme}`, async ({ page }) => {
+      const rows = sets.map(({ set, pictures }) => {
         const cells = pictures.map((picture, index) => {
           const colour = memberPictureColours[index % memberPictureColours.length];
           return `<figure>${draw(set, picture, colour)}<figcaption>${picture}</figcaption></figure>`;
@@ -29,12 +41,12 @@ test.describe('Member picture overview', () => {
       </style>${rows.join('')}`);
 
       const pictures = page.locator('svg');
-      await expect(pictures).toHaveCount(36);
+      await expect(pictures).toHaveCount(count);
       const drawn = await pictures.evaluateAll((all) =>
         all.every((svg) => [...svg.querySelectorAll('path')].some((path) => path.getBBox().width > 0)));
       expect(drawn).toBe(true);
       mkdirSync(results, { recursive: true });
-      await page.screenshot({ path: join(results, `member-pictures-${theme}.png`), fullPage: true });
+      await page.screenshot({ path: join(results, `${file}-${theme}.png`), fullPage: true });
     });
   }
 });

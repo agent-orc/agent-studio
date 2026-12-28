@@ -47,6 +47,7 @@
       "reason": "The project auto-mode and dock controls are independent toggles. They do not form a single-choice group.",
       "controls": [
         "testid:studio-titlebar-auto-toggle:class",
+        "testid:orch-side-sheet-toggle:pressed",
         "testid:orch-side-sheet-toggle:pressed"
       ]
     },

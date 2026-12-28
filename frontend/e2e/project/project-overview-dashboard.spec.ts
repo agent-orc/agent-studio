@@ -408,7 +408,6 @@ test.describe('Project Overview · operator dashboard', () => {
     fs.mkdirSync(results, { recursive: true });
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: 900 });
-      if (width === 390) await page.getByTestId('project-shell-splitter').click();
       const placeholder = page.getByTestId('project-overview-review-placeholder');
       if (await placeholder.isVisible()) await placeholder.scrollIntoViewIfNeeded();
       const stats = page.getByTestId('review-statistics');

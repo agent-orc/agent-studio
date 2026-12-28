@@ -1,0 +1,49 @@
+@use 'chart';
+
+// Rows of a name, a horizontal bar and a figure; used by bars and meter.
+@mixin bar-rows {
+  :host { @include chart.host; }
+  @include chart.point;
+
+  .rows {
+    display: grid;
+    grid-template-columns: 78px minmax(0, 1fr) minmax(52px, max-content);
+    gap: var(--studio-spacing-2) calc(var(--studio-spacing-1) * 2.5);
+  }
+
+  .rows--large {
+    grid-template-columns: 112px minmax(0, 1fr) minmax(52px, max-content);
+    row-gap: calc(var(--studio-spacing-1) * 3.5);
+  }
+
+  .row {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    align-items: center;
+  }
+
+  .row__name { overflow-wrap: anywhere; }
+
+  .row__line {
+    position: relative;
+    height: 14px;
+
+    i {
+      display: block;
+      height: 100%;
+      border-radius: 0 4px 4px 0;
+      background: var(--studio-chart-quiet);
+    }
+  }
+
+  .rows--large .row__line { height: 20px; }
+  .row--highlighted .row__line i { background: var(--studio-chart-data); }
+
+  .row__value {
+    @include chart.figure;
+
+    text-align: end;
+    white-space: nowrap;
+  }
+}

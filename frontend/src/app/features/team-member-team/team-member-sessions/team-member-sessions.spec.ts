@@ -49,6 +49,18 @@ describe('TeamMemberSessionsComponent', () => {
     expect(Array.from(host.querySelectorAll('a'), link => link.getAttribute('href'))).toEqual(['/answers/one']);
   });
 
+  it('shows waiting sessions in a row as one line with the reason of the server', () => {
+    const { host } = render([
+      { ...session('a', 'waiting', 'permission-ended', ['permission-ended']), reasonText: 'The permission of this member has ended.',
+        waitingSinceUtc: '2025-12-23T03:00:00Z' },
+      { ...session('b', 'waiting', 'host-busy'), reasonText: 'The host is busy.' },
+    ]);
+    const rows = Array.from(host.querySelectorAll('li'), row => row.textContent?.replace(/\s+/g, ' ').trim());
+    expect(rows[0]).toBe('No session since 23 December 2025: The permission of this member has ended.');
+    expect(rows[1]).toContain('Waiting');
+    expect(rows[1]).toContain('The host is busy.');
+  });
+
   it('keeps a row when a refresh adds a newer session', () => {
     const { fixture, host } = render([session('a', 'admitted')]);
     const row = host.querySelector('li');

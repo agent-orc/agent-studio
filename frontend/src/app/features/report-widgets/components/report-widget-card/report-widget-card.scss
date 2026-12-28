@@ -1,0 +1,73 @@
+@use '../../../../../styles/mixins' as m;
+
+@include m.action-buttons;
+
+:host {
+  display: block;
+  min-width: 0;
+}
+
+.card {
+  --chart-surface: var(--studio-bg-surface);
+
+  @include m.deck-panel;
+
+  min-width: 0;
+  background: var(--chart-surface);
+}
+
+.head {
+  @include m.deck-panel-head;
+
+  align-items: center;
+
+  h2 { overflow-wrap: anywhere; }
+}
+
+// The text of the quiet button ends at the edge of the content.
+.btn {
+  flex: none;
+  margin-inline-end: calc(var(--studio-spacing-3) * -1);
+}
+
+.sentence {
+  margin: var(--studio-spacing-1) 0 0;
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-md);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+
+  a { color: var(--studio-link-ink); }
+}
+
+.content { margin-block-start: var(--studio-spacing-4); }
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--studio-font-size-md);
+  font-variant-numeric: tabular-nums;
+}
+
+th,
+td {
+  padding: var(--studio-spacing-2) 0;
+  border-block-end: 1px solid var(--studio-border-muted);
+  color: var(--studio-fg);
+  font-weight: 400;
+  overflow-wrap: anywhere;
+  text-align: start;
+  vertical-align: top;
+}
+
+td {
+  padding-inline-start: var(--studio-spacing-3);
+  color: var(--studio-fg-strong);
+  text-align: end;
+}
+
+tr:last-child > * { border-block-end: 0; }
+
+@media (width < 768px) {
+  .btn { min-height: var(--studio-target-coarse-min); }
+}
