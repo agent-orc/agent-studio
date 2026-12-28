@@ -1,0 +1,25 @@
+<div class="row">
+  <div class="lines">
+    @for (entry of standstill().cases; track entry.kind) {
+      <p data-testid="team-standstill-case">{{ entry.text }}</p>
+    }
+    <p class="muted" data-testid="team-standstill-last">{{ standstill().lastCompletedText }}</p>
+    @if (needsRenewal() && !standstill().canRenew) {
+      <p class="muted" data-testid="team-standstill-refusal">Only the owner can renew the permission.</p>
+    }
+  </div>
+  @if (needsRenewal() && standstill().canRenew && !verifying()) {
+    <button type="button" class="btn" data-testid="team-standstill-renew" [appPendingButton]="pending()" pendingLabel="Renewing…"
+      [disabled]="disabled() || pending()" (click)="renew()">{{ renewLabel() }}</button>
+  } @else if (link(); as target) {
+    <a class="btn" data-testid="team-standstill-link" [href]="target.href">{{ target.label }}</a>
+  }
+</div>
+@if (needsRenewal() && standstill().canRenew && verifying()) {
+  <p role="status">Renewing needs a fresh second factor.</p>
+  <app-owner-step-up codeLabel="Verify and renew" [disabled]="disabled() || pending()" (verified)="renew()" />
+}
+@if (error()) { <p class="error" role="alert">{{ error() }}</p> }
+@for (member of skipped(); track member.instanceId) {
+  <p role="status"><a [href]="memberHref(member.instanceId)">{{ member.displayName }}</a> has no access identity. Deactivate and activate this member.</p>
+}

@@ -153,7 +153,7 @@ test('Product and Approver load the board without refused reads; Product card de
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
   await expect(page.getByTestId('studio-board')).toBeVisible();
-  await expect(page.getByTestId('status-bar-limited')).toBeVisible();
+  await expect(page.getByTestId('status-bar-limited')).toBeHidden();
   await page.waitForTimeout(1_500);
   expect(refusals, '390 px Product board responses answered 403').toEqual([]);
   await page.screenshot({ path: join(resultDir, 'product-board-390.png'), fullPage: true });

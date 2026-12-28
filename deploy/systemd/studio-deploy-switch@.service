@@ -19,9 +19,11 @@ StateDirectoryMode=0700
 # STUDIO_DEPLOY_TOKEN. Owner root, mode 0600.
 EnvironmentFile=/etc/agent-studio/studio-deploy.env
 ExecStart=/opt/agent-studio-deploy/current/deploy/compose/scripts/studio-deploy --switch %i --config /etc/agent-studio/studio-deploy.json
-# The comparison, 45 minutes for the quiet moment, the switch and its way back.
-TimeoutStartSec=2h
-# A stop signal goes to the script only, which then goes back. Its docker commands must live on for that.
+# The comparison, the checks, 45 minutes for the quiet moment, the switch, up to 50 minutes of watch,
+# the way back and its last check.
+TimeoutStartSec=3h
+# A stop signal goes to the script only. Before the watch it goes back, and its docker commands must live
+# on for that. In the watch the new version stays and studio-deploy-resume.service starts the watch again.
 KillMode=mixed
 TimeoutStopSec=20min
 NoNewPrivileges=true

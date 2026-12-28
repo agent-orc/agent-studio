@@ -2,15 +2,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { ChangeDetectionStrategy, Component, provideZonelessChangeDetection, signal } from '@angular/core';
+import { By } from '@angular/platform-browser';
 import { MobileSheetComponent } from './mobile-sheet';
 
 @Component({
   imports: [MobileSheetComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  template: `<app-mobile-sheet label="Menu" [(open)]="open"><button type="button" id="first">First</button><button type="button" id="last">Last</button></app-mobile-sheet>`,
+  template: `<app-mobile-sheet label="Menu" [swipe]="swipe()" [(open)]="open"><button type="button" id="first">First</button><button type="button" id="last">Last</button></app-mobile-sheet>`,
 })
 class SheetHostComponent {
   readonly open = signal(false);
+  readonly swipe = signal(true);
 }
 
 describe('MobileSheetComponent', () => {
@@ -84,6 +86,62 @@ describe('MobileSheetComponent', () => {
       expect(fixture.componentInstance.open()).toBe(false);
       expect(root.querySelector('[role="dialog"]')).toBeNull();
     });
+  });
+
+  function touch(type: string, clientY: number): void {
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'touches', { value: [{ clientY }] });
+    root.querySelector('[role="dialog"]')!.dispatchEvent(event);
+  }
+
+  function pull(from: number, to: number): void {
+    touch('touchstart', from);
+    touch('touchmove', to);
+    touch('touchend', to);
+  }
+
+  it('closes with a long pull down, not with a short one or where swiping is off', async () => {
+    await openSheet();
+    vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
+    pull(100, 150);
+    pull(200, 60);
+    fixture.componentInstance.swipe.set(false);
+    await fixture.whenStable();
+    pull(100, 300);
+    expect(fixture.componentInstance.open()).toBe(true);
+    fixture.componentInstance.swipe.set(true);
+    await fixture.whenStable();
+    pull(100, 300);
+    expect(fixture.componentInstance.open()).toBe(false);
+  });
+
+  it('runs the next step only after its history entry is gone', async () => {
+    await openSheet();
+    const sheet = fixture.debugElement.query(By.directive(MobileSheetComponent)).componentInstance as MobileSheetComponent;
+    const next = vi.fn();
+    vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
+    sheet.closeThen(next);
+    expect(fixture.componentInstance.open()).toBe(false);
+    expect(next).not.toHaveBeenCalled();
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    expect(next).toHaveBeenCalledOnce();
+  });
+
+  it('keeps scroll keys from the page behind it and leaves their scrolling to the browser', async () => {
+    await openSheet();
+    const behind = vi.fn();
+    document.addEventListener('keydown', behind);
+    const press = (key: string) => {
+      const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+      root.querySelector('#first')!.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    const prevented = ['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End'].map(press);
+    expect(prevented).not.toContain(true);
+    expect(behind).not.toHaveBeenCalled();
+    press('a');
+    expect(behind).toHaveBeenCalledOnce();
+    document.removeEventListener('keydown', behind);
   });
 
   it('keeps the focus inside', async () => {

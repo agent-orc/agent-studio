@@ -5,7 +5,7 @@ import { OwnerStepUpComponent } from '../../../../../components/owner-step-up/ow
 import { PublicDemoModeService } from '../../../../../services/public-demo-mode.service';
 import { MobileLinkDirective } from '../../../kit/mobile-link/mobile-link';
 import { MobilePageComponent } from '../../../kit/mobile-page/mobile-page';
-import { MobileSheetComponent } from '../../../kit/mobile-sheet/mobile-sheet';
+import { MobileSheetComponent } from '../../../../../components/mobile-sheet/mobile-sheet';
 import { MobileStateComponent } from '../../../kit/mobile-state/mobile-state';
 import {
   goalProgress, goalSince, goalState, initial, lastRunText, limitText, memberState, memberTitle, renewalTexts, stepBar, teamLead, teamNotice,

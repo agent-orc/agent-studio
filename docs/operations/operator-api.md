@@ -241,8 +241,16 @@ For the Owner, `GET /api/operator/attention` adds `ownerAcceptance` to a
 Team grants publish `team-rights.ending` (AGT-5466), one per workspace whose
 dated team rights end within three days. It is installation-wide, suggests
 `owner.decide` and links to the team page. A renewal or a longer duration clears
-it. See
+it. In the last 24 hours `team-standstill` takes its place. See
 [Duration of team rights](../system/contracts/team-definition.md#duration-of-team-rights).
+
+Teams publish `team-standstill` (AGT-5391), at most one per workspace whose
+members stand still: their permission ended or ends within 24 hours, or their
+last three started sessions failed. It is installation-wide, suggests
+`owner.decide` and links to the team page. `GET /api/operator/attention` adds
+`teamStandstill` with the sentences and `canRenew`. An operator or runner token
+cannot renew; hand the item to the Owner. See
+[Team stands still](../system/domains/tasks.md#team-stands-still-agt-5391).
 
 The stall interventions publish `provider.sign-in-required` (AGT-5480), one per
 group of machines whose sign-in at one provider is confirmed invalid. The event
@@ -312,18 +320,19 @@ already and never refreshes the task index.
 | `running` | At most 20 cards, latest step first: `key`, `title`, `project`, `step` (`coding`, `review` or `merge`), `minutes` in that step, `steps` with their times, and `summary`, the short version of the card, when it has one |
 | `version` | `name` without a commit hash, `switchedAt` and `healthy` of the last recorded switch of this server. `healthy` is null while a switch runs or when none is recorded |
 | `subscriptions` | Per AI provider with a current weekly reading: `usedPercent` of the most used weekly window and `resetsAt`. A provider without a current reading is left out |
+| `recoveries` | Number of changes the Studio found after a crash that wait for a person to decide, without the trivial metadata files. `null` when it cannot be read or the caller may not see it |
 | `unavailable` | Names of the parts that could not be read |
 
 A part that cannot be read is `null` and named in `unavailable`; the route still
 answers 200 with the other parts. The names are `timeZone`, `running`, `counts`,
-`days`, `health`, `version` and `subscriptions`. `health` can be named and still
-carry a value: then some of its checks did not answer, and `good` means only
+`days`, `health`, `version`, `subscriptions` and `recoveries`. `health` can be
+named and still carry a value: then some of its checks did not answer, and `good` means only
 that the others found nothing.
 
-Host, server load and subscription facts belong to the installation. A caller
-without installation-wide `workspace.operate` gets an empty `subscriptions`
-list and a `health` built from the readable attention items; neither is named
-as unavailable. A caller who cannot read the project this server is deployed
+Host, server load, subscription and recovery facts belong to the installation. A
+caller without installation-wide `workspace.operate` gets an empty
+`subscriptions` list, `null` for `recoveries` and a `health` built from the
+readable attention items; none of them is named as unavailable. A caller who cannot read the project this server is deployed
 from gets no switch record in `version`.
 
 ## Queue evidence
@@ -526,7 +535,14 @@ repository, so it runs only for one of these reasons:
 - `process-start`: no full check has succeeded since the server started.
 - `empty-objects`: the search found an empty object file.
 - `git-error`: a server Git command in this repository reported a missing or
-  corrupt object since the last successful check.
+  corrupt object since the last successful check. Git prints `bad object <id>`
+  also for a commit that was never fetched. After a passed `git-error` or
+  `process-start` check, Studio remembers the full object IDs reported this way
+  as unknown, and a report that names only a remembered ID starts no check. Any
+  other damage text, or one without a full ID, always counts. Studio keeps at
+  most 1,000 IDs per repository in memory, drops the oldest first, and forgets
+  them all when a check fails, when an empty object file is found and at the
+  `interval` check, which finds damage behind a remembered ID.
 - `remaining-damage`: damage was found and no later check has succeeded. This
   repeats at every call until the repository is repaired.
 - `interval`: the last successful check is six hours old.
@@ -534,7 +550,10 @@ repository, so it runs only for one of these reasons:
 
 At most one full check runs at a time over all repositories. Each one writes one
 Information log line:
-`checkout-full-check repository=<path> reason=<reason> durationMs=<ms> result=<passed|failed|cancelled|error>`.
+`checkout-full-check repository=<path> reason=<reason> durationMs=<ms> result=<passed|failed|cancelled|error> command=<git command|none> object=<id|none>`.
+For `git-error`, `command` and `object` name the first report the last successful
+check did not cover; `object` is `none` when that error named no single full ID.
+Every other reason logs `none` for both.
 A failed Git connectivity check is reported as a project-scoped
 `server-checkout.damaged` Needs you occurrence with the checkout path and
 object diagnostics. Studio attempts object-only recovery from origin and
@@ -1043,7 +1062,9 @@ fields together return the same 400. A coordinator from before this field
 answers it with that 400, and its hold ends at the expiry. The networked deploy
 polls while `gateBusy` is true and rechecks the read-only preflight before
 switching. The [Docker deploy](setup/studio-deploy.md#chain) holds admission
-for 15 minutes at a time while it waits, and opens it at every exit.
+for 15 minutes at a time while it waits, and opens it at every exit. It closes
+admission again for at most five minutes of waiting before a way back that a
+failed [check](setup/studio-deploy.md#checks-and-watch) of the new version starts.
 
 `POST /api/operator/preflight/{restart|deploy}/override` is a T2 operation.
 An operator session with installation scope first receives `approval-required`;

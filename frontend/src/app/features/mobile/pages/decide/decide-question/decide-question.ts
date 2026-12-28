@@ -9,7 +9,7 @@ import { connectionLost } from '../../../../../services/server-connection.servic
 import { PublicDemoModeService } from '../../../../../services/public-demo-mode.service';
 import { MOBILE_MENU } from '../../../kit/mobile-menu';
 import { MobileNotSentComponent } from '../../../kit/mobile-not-sent/mobile-not-sent';
-import { MobileSheetComponent } from '../../../kit/mobile-sheet/mobile-sheet';
+import { MobileSheetComponent } from '../../../../../components/mobile-sheet/mobile-sheet';
 import { MobileStateComponent } from '../../../kit/mobile-state/mobile-state';
 import { MobileUndoComponent } from '../../../kit/mobile-undo/mobile-undo';
 import {

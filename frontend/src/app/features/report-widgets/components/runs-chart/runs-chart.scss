@@ -1,0 +1,58 @@
+@use '../chart';
+
+:host { @include chart.host; }
+@include chart.point;
+
+.rows {
+  display: grid;
+  gap: var(--studio-spacing-1);
+}
+
+.rows--large { gap: var(--studio-spacing-2); }
+
+.row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  gap: var(--studio-spacing-1) calc(var(--studio-spacing-1) * 2.5);
+}
+
+.rows--large .row { grid-template-columns: 130px minmax(0, 1fr) 42px; }
+
+.rows--stacked .row {
+  grid-template-columns: minmax(0, 1fr) auto;
+
+  .row__runs {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+}
+
+.row__name { overflow-wrap: anywhere; }
+
+.row__runs {
+  display: grid;
+  grid-template-columns: repeat(var(--per-line), minmax(0, 1fr));
+  gap: calc(var(--studio-spacing-1) / 2);
+
+  i {
+    height: 7px;
+    border-radius: 2px;
+    background: var(--studio-chart-data);
+    color: var(--studio-chart-on-bad);
+    font-style: normal;
+    line-height: 18px;
+    text-align: center;
+  }
+
+  .red { background: var(--studio-chart-bad); }
+}
+
+.rows--large .row__runs i { height: 18px; }
+
+.row__red {
+  @include chart.figure;
+
+  text-align: end;
+  white-space: nowrap;
+}

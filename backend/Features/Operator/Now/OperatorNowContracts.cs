@@ -9,7 +9,14 @@ namespace AgentStudio.Operator;
 /// </summary>
 public sealed record OperatorNowResponse(DateTime At, string TimeZone, NowHealth? Health, NowCounts? Counts,
     IReadOnlyList<NowDay>? Days, IReadOnlyList<NowRunningCard>? Running, NowVersion? Version,
-    IReadOnlyList<NowSubscription>? Subscriptions, IReadOnlyList<string> Unavailable);
+    IReadOnlyList<NowSubscription>? Subscriptions, IReadOnlyList<string> Unavailable)
+{
+    /// <summary>
+    /// Changes the Studio found after a crash that wait for a person (AGT-5489).
+    /// Null for a caller without installation access, or when it is unavailable.
+    /// </summary>
+    public int? Recoveries { get; init; }
+}
 
 /// <param name="State"><c>good</c>, <c>slow</c> or <c>broken</c>: the worst open problem.</param>
 /// <param name="Problems">At most three, worst first.</param>

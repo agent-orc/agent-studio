@@ -35,7 +35,7 @@ public sealed record OperatorAttentionItem(
         type is RunnerEnrollmentPending or OperatorDecisionTypes.HumanReviewReady or OperatorDecisionTypes.EscalationOpened
         or OperatorDecisionTypes.DecisionCardOpened or OperatorDecisionTypes.ElevationRateEnded or OperatorDecisionTypes.AuditAlert
         or OperatorDecisionTypes.PushBlocked or OperatorDecisionTypes.ServerCheckoutDamaged or OperatorDecisionTypes.BatchRecordUnreadable or OperatorDecisionTypes.ReleasePending
-        or OperatorDecisionTypes.ProviderSignInRequired or OperatorDecisionTypes.TeamRightsEnding or DecisionDeskPersonSteps.HostHandoffType || options is { Count: > 0 } || requiresApproval;
+        or OperatorDecisionTypes.ProviderSignInRequired or OperatorDecisionTypes.TeamRightsEnding or OperatorDecisionTypes.TeamStandstill or DecisionDeskPersonSteps.HostHandoffType || options is { Count: > 0 } || requiresApproval;
     internal bool RequiresPersonalApproval { get; init; }
     public bool CanDismiss { get; init; }
     /// <summary>AGT-5018: a Human review occurrence of a concept card waiting for its concept review.</summary>
@@ -50,6 +50,9 @@ public sealed record OperatorAttentionItem(
     /// <summary>AGT-5490: a finished, integrated card that only this reader's override can accept; null otherwise.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public OwnerAcceptance? OwnerAcceptance { get; init; }
+    /// <summary>AGT-5391: which members of a team stand still, and why; null for other types.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public AgentStudio.TeamMembers.TeamStandstill? TeamStandstill { get; init; }
 }
 
 /// <summary>
@@ -71,13 +74,15 @@ public static class OperatorAttention
 {
     public static OperatorAttentionResponse Project(
         IEnumerable<OperatorDecisionFact> facts, OperatorDecisionReader reader,
-        Func<string, bool>? activeProject = null, OperatorAttentionBoard? board = null)
+        Func<string, bool>? activeProject = null, OperatorAttentionBoard? board = null,
+        Func<string, bool>? readsWorkspace = null)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var items = facts
             .Where(fact => fact.Type != OperatorDecisionTypes.WatcherHeartbeat
                 && fact.Type != OperatorDecisionTypes.DeployCompleted
-                && OperatorDecisionPolicy.Shows(fact.Type, fact.Project, reader)
+                && (OperatorDecisionPolicy.Shows(fact.Type, fact.Project, reader)
+                    || fact.TeamStandstill is { } team && readsWorkspace?.Invoke(team.WorkspaceId) == true)
                 && (fact.Project is null || activeProject is null || activeProject(fact.Project))
                 && seen.Add(fact.Key))
             .Where(fact => board?.IsOpen(fact) != false)
@@ -98,6 +103,7 @@ public static class OperatorAttention
                 RequiresPersonalApproval = fact.RequiresPersonalApproval,
                 ConceptReview = board?.IsConceptReview(fact) == true,
                 StepCategory = fact.StepCategory,
+                TeamStandstill = fact.TeamStandstill,
                 PendingRelease = fact.PendingRelease is { } release ? release with
                 {
                     WaitingCards = release.WaitingCards

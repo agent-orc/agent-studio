@@ -30,15 +30,20 @@
                   <time [attr.datetime]="row.since" [title]="row.since">{{ elapsed }} waiting</time>
                 }
               </div>
-              <div class="waiting-context">
+              @let standstill = row.decision?.item?.teamStandstill;
+              <div class="waiting-context" [class.waiting-context--wide]="standstill">
                 @if (row.decision) {
                   <button type="button" class="queue-row" #decisionRow data-testid="decision-queue-row"
                     [attr.aria-current]="selectedId() === row.id ? 'true' : null"
                     aria-keyshortcuts="ArrowUp ArrowDown Home End"
                     (keydown)="onQueueKey($event)" (click)="inspectRequested.emit(row.id)">{{ row.title }}</button>
                 } @else { <strong>{{ row.title }}</strong> }
-                @if (owner) { <app-decision-owner-reason [row]="row" /> }
-                @else {
+                @if (standstill) {
+                  <small>{{ standstill.workspaceName }}</small>
+                  <app-team-standstill [standstill]="standstill" (renewed)="attention.readAgain()" />
+                } @else if (owner) {
+                  <app-decision-owner-reason [row]="row" />
+                } @else {
                   @if (row.plainReason && row.plainReason !== row.title) { <p>{{ row.plainReason }}</p> }
                   <app-technical-details [stored]="row.reason" [shown]="row.plainReason" [card]="row.decision ? null : row.task" />
                 }
@@ -46,25 +51,27 @@
                   <small>{{ row.project }} · {{ row.task?.model }}</small>
                 }
               </div>
-              <div class="waiting-actions">
-                @if (row.key) {
-                  <button type="button" class="btn" (click)="openCard(row)">Open card</button>
-                }
-                @if (row.decision?.spec?.key === 'release') {
-                  <button type="button" class="btn" data-testid="decision-review-release" (click)="inspectRequested.emit(row.id)">Review release</button>
-                }
-                @if (owner) {
-                  @if (owner.selectable) {
-                    <button type="button" class="btn" data-testid="owner-accept" [attr.aria-label]="'Accept ' + row.key" (click)="acceptRequested.emit([row])">Accept</button>
+              @if (!standstill) {
+                <div class="waiting-actions">
+                  @if (row.key) {
+                    <button type="button" class="btn" (click)="openCard(row)">Open card</button>
                   }
-                } @else if (row.decision?.spec?.key === 'human-review') {
-                  <button type="button" class="btn" (click)="inspectRequested.emit(row.id)">Review</button>
-                }
-                @if (row.action) {
-                  <button type="button" class="btn" [class.btn--primary]="row.action === 'continue'"
-                    (click)="roundRequested.emit(row)">{{ row.action === 'continue' ? 'Continue round…' : 'Retry…' }}</button>
-                }
-              </div>
+                  @if (row.decision?.spec?.key === 'release') {
+                    <button type="button" class="btn" data-testid="decision-review-release" (click)="inspectRequested.emit(row.id)">Review release</button>
+                  }
+                  @if (owner) {
+                    @if (owner.selectable) {
+                      <button type="button" class="btn" data-testid="owner-accept" [attr.aria-label]="'Accept ' + row.key" (click)="acceptRequested.emit([row])">Accept</button>
+                    }
+                  } @else if (row.decision?.spec?.key === 'human-review') {
+                    <button type="button" class="btn" (click)="inspectRequested.emit(row.id)">Review</button>
+                  }
+                  @if (row.action) {
+                    <button type="button" class="btn" [class.btn--primary]="row.action === 'continue'"
+                      (click)="roundRequested.emit(row)">{{ row.action === 'continue' ? 'Continue round…' : 'Retry…' }}</button>
+                  }
+                </div>
+              }
             </li>
           }
         </ul>
