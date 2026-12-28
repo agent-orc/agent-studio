@@ -58,6 +58,7 @@ export default defineConfig({
       '**/goals/goal-responsible.spec.ts',
       '**/project/project-deploy-area.spec.ts',
       '**/studio-shell/activity-bar-single-active.spec.ts',
+      '**/studio-shell/studio-version.spec.ts',
       '**/visual-evidence/status-indicator-surfaces.spec.ts',
       '**/visual-evidence/line-icon-surfaces.spec.ts',
       '**/cli/consumer-model-policy.spec.ts',

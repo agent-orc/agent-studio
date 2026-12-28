@@ -1,0 +1,14 @@
+<ol class="steps">
+  @for (step of steps(); track step.name) {
+    <li class="steps__item" data-testid="studio-version-step" [attr.data-step]="step.name"
+        [class.steps__item--current]="step.current" [class.steps__item--failed]="step.current && step.tone === 'danger'"
+        [attr.aria-current]="step.current ? 'step' : null">
+      <span class="steps__name">{{ step.name }}</span>
+      <span class="steps__time">{{ time(step) }}</span>
+      <app-status-indicator [tone]="step.tone" [label]="step.label" [compact]="true" [wrap]="true" />
+      @if (share(step); as percent) {
+        <span class="steps__track" aria-hidden="true"><span class="steps__bar" [style.width.%]="percent"></span></span>
+      }
+    </li>
+  }
+</ol>
