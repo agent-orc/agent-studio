@@ -22,13 +22,17 @@
         @if (selectedWorkspaces()[0]; as workspace) { <p>{{ workspace.displayName }}</p> }
       }
       @if (!departments() && current(); as person) {
+        @if (stop(); as stopped) {
+          <p class="team-member-state"><sui-status-indicator tone="neutral" [compact]="true" [wrap]="true" testId="team-member-state"
+            [label]="stopped.since ? stopped.label + ' since ' + (stopped.since | date:'mediumDate') : stopped.label" /></p>
+        }
         <p>{{ person.activation?.handle ?? person.id }}@if (!person.activation?.name && teamMemberPlace(person.activation); as place) { · {{ place }} }</p>
       }
     </div>
     @if (!departments() && current(); as person) {
-      <app-team-member-controls [person]="person" [workspaceId]="workspaceId()" [busy]="!!busy()" [verification]="verification"
+      <app-team-member-controls [person]="person" [workspaceId]="workspaceId()" [busy]="!!busy()" [error]="controlError()" [verification]="verification"
         (asked)="ask()" (changed)="change(person, $event)" (retired)="pendingRetire.set(person)"
-        (runFailed)="actionFailed($event, 'Run now failed. Try again.')" />
+        (runRequested)="controlError.set('')" (runFailed)="actionFailed($event, 'Run now failed. Try again.', controlError)" />
     }
     @if (memoryEndpoint(); as endpoint) { <app-team-member-profile [endpoint]="endpoint" [refresh]="current()?.activation" /> }
   </header>

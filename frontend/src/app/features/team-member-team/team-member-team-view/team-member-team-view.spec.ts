@@ -185,4 +185,81 @@ describe('TeamMemberTeamViewComponent', () => {
     fixture.componentInstance.changeWorkspace('other');
     expect(tabs.open).toHaveBeenLastCalledWith({ kind: 'team', teamMemberId: null, tab: 'manage', workspaceId: 'other' });
   });
+
+  describe('member page', () => {
+    const root = '/api/workspaces/ws/team-members';
+    const member = (kind: 'workspace' | 'project', activation: object) => ({
+      id: 'cost-controller', title: 'Quinn', aspect: 'cost', kind: 'team-member', revision: '1', adoptableRevision: null,
+      descriptor: { charter: '', cadence: { report: 'P7D' }, budget: { tokensPerWeek: 1 }, attributes: {} },
+      activation: { teamMemberId: 'cost-controller', roleId: 'cost-controller', state: 'active', descriptorRevision: '1',
+        activationRevision: 1, attributes: {}, allowance: { tokensPerWeek: 1 }, history: [],
+        place: { kind, id: kind === 'project' ? 'PROJ-1' : 'ws' }, ...activation },
+    });
+    function open(entry: ReturnType<typeof member>) {
+      TestBed.configureTestingModule({ providers: [
+        provideHttpClient(), provideHttpClientTesting(),
+        { provide: StudioTabStateService, useValue: { activeTab: () => null, open: vi.fn() } },
+        { provide: OrchestratorPanelStateService, useValue: {} },
+      ] });
+      const fixture = TestBed.createComponent(TeamMemberTeamViewComponent);
+      const http = TestBed.inject(HttpTestingController);
+      const page = fixture.nativeElement as HTMLElement;
+      const answer = (current: ReturnType<typeof member>) => {
+        http.expectOne(root).flush({ teamMembers: [current] });
+        http.expectOne(root + '/budget').flush({ poolTokens: 1, teamMembers: {} });
+        http.expectOne(root + '/items').flush([]);
+        http.expectOne(root + '/reports').flush([]);
+        fixture.detectChanges();
+      };
+      fixture.componentRef.setInput('workspaces', [{ id: 'ws', displayName: 'Studio', projects: [] }]);
+      fixture.componentRef.setInput('teamMemberId', 'cost-controller');
+      fixture.detectChanges();
+      answer(entry);
+      return { fixture, http, page, answer,
+        state: () => page.querySelector('[data-testid="team-member-state"]')?.textContent?.trim(),
+        button: (label: string) => [...page.querySelectorAll<HTMLButtonElement>('app-team-member-controls button')]
+          .find(button => button.textContent?.trim() === label) };
+    }
+
+    it('says since when a workspace member is deactivated once the server has stored it', async () => {
+      const { fixture, http, page, answer, state, button } = open(member('workspace', {}));
+      expect(state()).toBeUndefined();
+      button('Deactivate')!.click();
+      http.expectOne(root + '/cost-controller/deactivate').flush({});
+      await fixture.whenStable();
+      answer(member('workspace', { state: 'inactive', deactivatedAt: '2026-12-28T12:13:04Z' }));
+      expect(state()).toBe('Deactivated since Dec 28, 2026');
+      expect(page.querySelector('.team-header h1')!.nextElementSibling!.textContent).toContain('Deactivated since');
+      expect([button('Pause'), button('Deactivate'), button('Reactivate')]).toEqual([undefined, undefined, undefined]);
+    });
+
+    it('names a paused member and an inactive project member, also without a stored time', () => {
+      const first = open(member('project', { state: 'inactive', deactivatedAt: null }));
+      expect(first.state()).toBe('Deactivated');
+      expect(first.button('Reactivate')).toBeDefined();
+      TestBed.resetTestingModule();
+      expect(open(member('workspace', { state: 'paused', pausedAt: '2026-12-27T12:00:00Z' })).state()).toBe('Paused since Dec 27, 2026');
+    });
+
+    it('shows a failed action below the buttons until the next one, not below the profile', async () => {
+      const { fixture, http, page, button } = open(member('workspace', {}));
+      const message = () => page.querySelector('.member-actions + [role="alert"]')?.textContent?.trim();
+      button('Deactivate')!.click();
+      http.expectOne(root + '/cost-controller/deactivate').flush({}, { status: 500, statusText: 'Error' });
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(message()).toBe('Deactivate failed. Try again.');
+      expect(page.querySelector('.team-error')).toBeNull();
+      button('Run now')!.click();
+      fixture.detectChanges();
+      expect(message()).toBeUndefined();
+      http.expectOne(root + '/cost-controller/run-now').flush({}, { status: 500, statusText: 'Error' });
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(message()).toBe('Run now failed. Try again.');
+      fixture.componentRef.setInput('teamMemberId', 'other');
+      fixture.detectChanges();
+      expect(fixture.componentInstance.controlError()).toBe('');
+    });
+  });
 });
