@@ -52,6 +52,9 @@ describe('RemedyNavigationService', () => {
 
   // AGT-5459: every key except `execution-runner` used to open Repository.
   const EXPECTED_TOPICS: Record<string, string> = {
+    'project-name': 'settings/general',
+    'short-code': 'settings/general',
+    'project-workspace': 'settings/general',
     'repository-url': 'settings/repository',
     'repository-path': 'settings/repository',
     'server-checkout': 'settings/repository',

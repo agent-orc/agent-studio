@@ -4,20 +4,33 @@ using System.Text;
 
 namespace AgentStudio.TeamMembers;
 
-/// <summary>The run a round session belongs to. <paramref name="OverLimit"/> lets the run pass the token limit of the day.</summary>
-internal sealed record RoundReference(string ProjectId, DateOnly Date, string RunId, bool OverLimit = false)
+/// <summary>What a session does after the texts of a run are written (AGT-5547).</summary>
+internal static class RoundSteps
+{
+    /// <summary>The member may object to one colleague.</summary>
+    internal const string Objection = "objection";
+    /// <summary>Nobody objected: the quality lead looks for the weakest proof.</summary>
+    internal const string Proof = "proof";
+}
+
+/// <summary>
+/// The run a round session belongs to. <paramref name="OverLimit"/> lets the run pass the token limit of the day;
+/// <paramref name="Step"/> is null for a session that writes a text, else one of <see cref="RoundSteps"/>.
+/// </summary>
+internal sealed record RoundReference(string ProjectId, DateOnly Date, string RunId, bool OverLimit = false, string? Step = null)
 {
     private const string Prefix = "round";
     private const string Over = "over";
 
     public override string ToString() => string.Join(':', new[] { Prefix, ProjectId,
-        Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), RunId }.Concat(OverLimit ? [Over] : []));
+        Date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), RunId }.Concat(OverLimit ? [Over] : []).Concat(Step is null ? [] : [Step]));
 
     internal static RoundReference? Parse(string? text) => text?.Split(':') switch
     {
-        [Prefix, { Length: > 0 } project, var date, { Length: > 0 } run, .. var rest] when rest is [] or [Over]
+        [Prefix, { Length: > 0 } project, var date, { Length: > 0 } run, .. var rest]
+            when rest is [] or [Over] or [RoundSteps.Objection or RoundSteps.Proof] or [Over, RoundSteps.Objection or RoundSteps.Proof]
             && DateOnly.TryParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)
-            => new(project, day, run, rest.Length > 0),
+            => new(project, day, run, rest is [Over, ..], rest is [.., not Over and var step] ? step : null),
         _ => null,
     };
 }
@@ -35,6 +48,8 @@ internal static class RoundOccurrence
     internal const long TokensPerDay = 120_000;
     /// <summary>What a session is expected to use, before it has reported its tokens.</summary>
     internal const long SessionTokens = 13_500;
+    /// <summary>The same for a session that may object to a colleague.</summary>
+    internal const long ObjectionTokens = 3_500;
     /// <summary>A session that no host has taken this long after its start time does not start any more.</summary>
     internal static readonly TimeSpan StartWithin = TimeSpan.FromMinutes(20);
 
@@ -42,6 +57,9 @@ internal static class RoundOccurrence
     internal const string NoHost = "no-host";
     internal const string SwitchedOff = "round-switched-off";
     internal const string TextRefused = "round-text-refused";
+    internal const string ObjectionRefused = "round-objection-refused";
+    /// <summary>The round has to be ready, so no objection starts any more.</summary>
+    internal const string TimeOver = "round-time-over";
 
     internal static bool IsRound(string? cause) => cause is Daily or Manual;
 
@@ -70,9 +88,11 @@ internal static class RoundOccurrence
 
     /// <summary>Whether one more session would pass the limit of the day; a started one counts with at least its expected tokens.</summary>
     internal static bool PassesLimit(RoundReference round, IEnumerable<TeamMemberOccurrenceReceipt> receipts) =>
-        !round.OverLimit && SessionTokens + Sessions(round.ProjectId, round.Date, receipts).Sum(row =>
+        !round.OverLimit && ExpectedTokens(round) + Sessions(round.ProjectId, round.Date, receipts).Sum(row =>
             row.State is TeamMemberOccurrenceStates.Admitted or TeamMemberOccurrenceStates.Claimed
-                ? Math.Max(row.BudgetTokens, SessionTokens) : row.BudgetTokens) > TokensPerDay;
+                ? Math.Max(row.BudgetTokens, ExpectedTokens(Target(row)!)) : row.BudgetTokens) > TokensPerDay;
+
+    private static long ExpectedTokens(RoundReference round) => round.Step is null ? SessionTokens : ObjectionTokens;
 
     /// <summary>Why a session that never started ends: no host took it, or the condition that held it back.</summary>
     internal static string UnstartedReason(TeamMemberOccurrenceReceipt receipt) => receipt.State == TeamMemberOccurrenceStates.Waiting

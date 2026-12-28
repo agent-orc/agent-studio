@@ -12,7 +12,20 @@ mkdir -- "$output/.work" || exit 2
 export QUICK_OUTPUT_DIR="$output"
 cd -- "$(dirname -- "$0")/.."
 
+# The running build of the warm copy knows commits only, so local changes need the normal build.
 build() {
+  local commit code=3
+  if [[ -n ${QUICK_WARM_DIR:-} ]] && commit=$(git rev-parse HEAD) &&
+     [[ -z $(git status --porcelain -- frontend) ]]; then
+    code=0
+    bash "$QUICK_WARM_DIR/bin/quick-warm.sh" build "$commit" "$output/.work/site" || code=$?
+  fi
+  # 1 is an error in the changed code. The normal build would only repeat it.
+  if ((code <= 1)); then
+    build_mode=warm
+    return "$code"
+  fi
+  rm -rf -- "$output/.work/site"
   bash scripts/npm-frontend.sh run build &&
     cp -R frontend/dist/frontend/browser "$output/.work/site"
 }
@@ -28,6 +41,7 @@ pages() {
       --config=frontend/playwright.quick.config.ts --output="$output/.work/playwright"
 }
 
+build_mode=normal
 steps=()
 for step in build templates pages; do
   echo "quick-check: $step"
@@ -48,6 +62,6 @@ if [[ $result == passed ]]; then
 fi
 rm -rf -- "$output/.work"
 IFS=,
-printf '{"steps":[%s]}\n' "${steps[*]}" > "$output/.result.tmp"
+printf '{"buildMode":"%s","steps":[%s]}\n' "$build_mode" "${steps[*]}" > "$output/.result.tmp"
 mv -- "$output/.result.tmp" "$output/result.json"
 [[ $result == passed ]]

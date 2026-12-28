@@ -16,7 +16,7 @@ internal sealed partial class TeamDefinitionValidator(IServiceProvider services)
         try
         {
             StudioDataRepository.CheckPath(path);
-            return CheckStructure(TeamScope.FromPath(path)!, TeamDefinition.Parse(content)).FirstOrDefault()?.Message;
+            return CheckStructure(TeamScope.FromPath(path)!, TeamDefinition.Parse(content)).FirstOrDefault(IsError)?.Message;
         }
         catch (IOException error) { return error.Message; }
         catch (JsonException error)
@@ -28,6 +28,7 @@ internal sealed partial class TeamDefinitionValidator(IServiceProvider services)
     public StudioDataValidationError? CandidateError(IReadOnlyDictionary<string, string> previous,
         IReadOnlyDictionary<string, string> candidate)
     {
+        if (PortraitError(previous, candidate) is { } missing) return missing;
         var changed = candidate.Keys.Union(previous.Keys, StringComparer.Ordinal)
             .Where(path => Matches(path) && candidate.GetValueOrDefault(path) != previous.GetValueOrDefault(path))
             .Select(path => TeamScope.FromPath(path)!).ToHashSet();
@@ -59,6 +60,20 @@ internal sealed partial class TeamDefinitionValidator(IServiceProvider services)
                     .Issues.FirstOrDefault(IsError) is { } issue)
                     return new(scope.Path, Named(issue, members).Message);
         }
+        return null;
+    }
+
+    // A changed team needs its portraits, and a stored portrait stays while a team names it.
+    private StudioDataValidationError? PortraitError(IReadOnlyDictionary<string, string> previous,
+        IReadOnlyDictionary<string, string> candidate)
+    {
+        var removed = previous.Keys.Where(path => TeamPortrait.WorkspaceOf(path) is not null && !candidate.ContainsKey(path))
+            .Select(TeamPortrait.WorkspaceOf).ToHashSet(StringComparer.Ordinal);
+        foreach (var (path, content) in candidate)
+            if (TeamScope.FromPath(path) is { } scope && (removed.Contains(scope.WorkspaceId) || previous.GetValueOrDefault(path) != content)
+                && TeamPresentationPolicy.MissingPortraits(scope.WorkspaceId, TeamDefinition.Parse(content), candidate).FirstOrDefault() is { } issue)
+                return new(path, (services.GetService<TeamMemberActivationStore>() is { } store
+                    ? Named(issue, Members(store, scope.WorkspaceId, validatingCommit: true)) : issue).Message);
         return null;
     }
 
@@ -104,6 +119,8 @@ internal sealed partial class TeamDefinitionValidator(IServiceProvider services)
             else if (settings.Chat is { } chat && (string.IsNullOrWhiteSpace(chat.Cli) || string.IsNullOrWhiteSpace(chat.Model)))
                 issues.Add(ValidationError("member-chat-model", $"The chat model of team member '{member}' needs a CLI and a model.", member));
         }
+
+        issues.AddRange(TeamPresentationPolicy.CheckLimits(team));
 
         var relations = new List<TeamRelation>();
         foreach (var relation in team.Relations)

@@ -62,6 +62,41 @@ internal sealed partial class RoundGrounds(DecisionBriefList decisions, DeploySe
         }, values);
     }
 
+    /// <summary>
+    /// The grounds of a session that may object (AGT-5547): the member's own figure and goals, and the main sentence
+    /// and sources of each other text. Null while the task board is not loaded after a start.
+    /// </summary>
+    internal async Task<RoundCollection?> CollectForObjectionAsync(ProjectRecord project, TeamMemberActivationV1 member,
+        IReadOnlyList<RoundMember> others, CancellationToken ct)
+    {
+        if (await decisions.ReadFor(Everything, ct) is not { } waiting) return null;
+        var facts = new RoundFacts();
+        ReadFigure(RoundTeam.RoleOf(member), project, waiting, rounds.Zone(project), facts);
+        var ownGoals = Read("goals", facts, () => Goals(project, member, facts), []);
+        var values = facts.Values;
+        var statements = others.Select(other => Statement(other, facts)).ToArray();
+        var cards = Read("cards", facts, () => Cards(project, facts), []);
+        return new(facts.Facts, new RoundMaterial(Language, facts.Meanings)
+        {
+            Cards = cards, Goals = ownGoals, Unreadable = facts.Unreadable, Statements = statements,
+        }, values);
+    }
+
+    /// <summary>The main sentence of a colleague. Its sources become facts, so an objection can name them.</summary>
+    private static RoundStatement Statement(RoundMember other, RoundFacts facts)
+    {
+        var text = other.Text!;
+        foreach (var fact in text.Facts.Where(fact => text.Say.Contains($"{{f:{fact.Id}}}", StringComparison.Ordinal))) Quote(other.RoleId, fact, facts);
+        for (var index = 0; index < text.Sources.Count; index++)
+        {
+            var source = text.Sources[index];
+            if (source.Kind == RoundSourceKinds.Card) facts.Card(source.Ref);
+            facts.Add(new(source.Kind == RoundSourceKinds.Card ? "card." + RoundFacts.Part(source.Ref) : $"{other.RoleId}.source.{index + 1}",
+                source.Kind, source.Ref), "");
+        }
+        return new(other.InstanceId!, other.RoleId, Quoted(other.RoleId, text.Say, facts), text.Mark, text.Sources);
+    }
+
     private void ReadFigure(string role, ProjectRecord project, WaitingDecisions waiting, TimeZoneInfo zone, RoundFacts facts)
     {
         var now = clock.GetUtcNow();
@@ -244,13 +279,8 @@ internal sealed partial class RoundGrounds(DecisionBriefList decisions, DeploySe
         var colleagues = new List<RoundColleague>();
         foreach (var member in rounds.Read(project, date)?.Members.Where(member => member.RoleId != RoundTeam.ChiefOfStaff) ?? [])
         {
-            string Own(string? text)
-            {
-                facts.CardsIn(text);
-                return Placeholder().Replace(text ?? "", match => $"{{f:{member.RoleId}.{match.Groups[1].Value}}}");
-            }
-            foreach (var fact in member.Text?.Facts ?? [])
-                facts.Add(fact with { Id = member.RoleId + "." + fact.Id }, $"{member.RoleId}: {fact.Id}");
+            string Own(string? text) => Quoted(member.RoleId, text, facts);
+            foreach (var fact in member.Text?.Facts ?? []) Quote(member.RoleId, fact, facts);
             var parts = member.Text?.Report?.Parts;
             colleagues.Add(member.Text is { } text
                 ? new(member.RoleId, member.State, Own(text.Say), text.Mark, text.Details.Select(Own).ToArray(),
@@ -258,6 +288,16 @@ internal sealed partial class RoundGrounds(DecisionBriefList decisions, DeploySe
                 : new(member.RoleId, member.State, null, null, [], null, null, null));
         }
         return colleagues;
+    }
+
+    private static void Quote(string roleId, RoundFact fact, RoundFacts facts)
+        => facts.Add(fact with { Id = roleId + "." + fact.Id }, $"{roleId}: {fact.Id}");
+
+    /// <summary>The words of another member with the role in front of each placeholder; the cards they name are noted.</summary>
+    private static string Quoted(string roleId, string? text, RoundFacts facts)
+    {
+        facts.CardsIn(text);
+        return Placeholder().Replace(text ?? "", match => $"{{f:{roleId}.{match.Groups[1].Value}}}");
     }
 
     private string? PreviousText(ProjectRecord project, TeamMemberActivationV1 member, DateOnly date)

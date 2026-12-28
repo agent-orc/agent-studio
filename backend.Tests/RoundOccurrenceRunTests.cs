@@ -63,10 +63,11 @@ public sealed class RoundOccurrenceRunTests : TeamMemberEndpointsTests
         await round.Complete(briefing, Answer("{f:questions.open} Fragen warten."));
         At(Start.AddMinutes(2));
         await round.Runs.StepAsync(default);
-        await round.Runs.StepAsync(default);
+        await NobodyObjects(round);
 
         var run = Assert.Single(await round.List());
-        Assert.Equal(("daily-2026-11-10", "schedule", 2 * 1_200L), (run.GetProperty("id").GetString(),
+        // Two texts, two members asked for an objection, and the second look of the quality lead.
+        Assert.Equal(("daily-2026-11-10", "schedule", 5 * 1_200L), (run.GetProperty("id").GetString(),
             run.GetProperty("startedBy").GetProperty("kind").GetString(), run.GetProperty("tokens").GetInt64()));
         Assert.NotEqual(JsonValueKind.Null, run.GetProperty("finishedAtUtc").ValueKind);
         Assert.Equal(["written", "written"], await round.States());
@@ -81,10 +82,10 @@ public sealed class RoundOccurrenceRunTests : TeamMemberEndpointsTests
         Assert.Equal(allowances, await round.Allowances());
         At(Start.AddHours(4));
         await round.Runs.StepAsync(default);
-        Assert.Equal(2, round.Sessions().Count);
+        Assert.Equal(5, round.Sessions().Count);
         At(Start.AddDays(1));
         await round.Runs.StepAsync(default);
-        Assert.Equal(3, round.Sessions().Count);
+        Assert.Equal(6, round.Sessions().Count);
     }
 
     [Fact]
@@ -241,11 +242,122 @@ public sealed class RoundOccurrenceRunTests : TeamMemberEndpointsTests
         await round.Runs.StepAsync(default);
         await round.Complete(await round.Claim(), Answer("Alles ist ruhig."));
         await round.Runs.StepAsync(default);
+        await NobodyObjects(round);
 
         Assert.Empty(await Plan());
         await Refused(round, new { scope = "changed" }, HttpStatusCode.Conflict, "nothing-to-run");
         await Refused(round, new { scope = "members", instanceIds = new[] { "nobody" } }, HttpStatusCode.BadRequest, "unknown-member");
         await Refused(round, new { scope = "some" }, HttpStatusCode.BadRequest, "invalid-scope");
+    }
+
+    [Fact]
+    public async Task An_objection_with_a_source_is_stored_in_the_text_of_its_member()
+    {
+        using var factory = BuildFactory();
+        using var round = await RoundAsync(factory, "quality-lead", "chief-of-staff");
+        await WriteTexts(round);
+        var before = await Texts(round);
+        Assert.Equal(2, round.Sessions().Count(IsObjection));
+        Assert.Equal(JsonValueKind.Null, (await round.List())[0].GetProperty("finishedAtUtc").ValueKind);
+
+        foreach (var _ in new[] { 1, 2 })
+        {
+            var lease = await round.Claim();
+            var quality = round.Sessions().Single(row => row.Key == lease.Key).InstanceId == round.Member("quality-lead");
+            Assert.Contains("\"instanceId\":\"" + round.Member(quality ? "chief-of-staff" : "quality-lead") + "\"", lease.Prompt);
+            Assert.DoesNotContain("\"instanceId\":\"" + round.Member(quality ? "quality-lead" : "chief-of-staff") + "\"", lease.Prompt);
+            await round.Complete(lease, quality ? Objection(round.Member("chief-of-staff"), "{f:bugs.open} Fehler fehlen in deinem Text.", "bugs") : None);
+            await round.Runs.StepAsync(default);
+        }
+
+        var run = (await round.List())[0];
+        Assert.NotEqual(JsonValueKind.Null, run.GetProperty("finishedAtUtc").ValueKind);
+        Assert.Equal((4 * 1_200L, "raised"), (run.GetProperty("tokens").GetInt64(), run.GetProperty("objections").GetProperty("state").GetString()));
+        Assert.Equal(["none", "objected"], Outcomes(run).Order());
+        Assert.Equal(4 * 1_200L, (await ReadOk(round.Owner.GetAsync(round.Url + "/settings"))).GetProperty("tokensUsedToday").GetInt64());
+        var stored = (await round.Day()).Single(member => member.GetProperty("roleId").GetString() == "quality-lead").GetProperty("text").GetProperty("objection");
+        Assert.Equal((round.Member("chief-of-staff"), "bugs", "bugs.open"), (stored.GetProperty("toInstanceId").GetString(),
+            stored.GetProperty("sources")[0].GetProperty("ref").GetString(), stored.GetProperty("facts")[0].GetProperty("id").GetString()));
+        Assert.Equal(before, await Texts(round));
+        Assert.Equal("raised", await round.Objections("state"));
+    }
+
+    [Fact]
+    public async Task When_nobody_objects_the_quality_lead_looks_once_more_and_none_is_stored()
+    {
+        using var factory = BuildFactory();
+        using var round = await RoundAsync(factory, "quality-lead", "chief-of-staff");
+        await WriteTexts(round);
+        Assert.Null(await round.Objections("state"));
+        foreach (var _ in new[] { 1, 2 })
+        {
+            await round.Complete(await round.Claim(), None);
+            await round.Runs.StepAsync(default);
+        }
+        Assert.Null(await round.Objections("state"));
+        await round.Runs.StepAsync(default);
+        var proof = await round.Claim();
+        Assert.Equal((round.Member("quality-lead"), RoundSteps.Proof), (round.Sessions().Single(row => row.Key == proof.Key).InstanceId,
+            RoundOccurrence.Target(round.Sessions().Single(row => row.Key == proof.Key))!.Step));
+        Assert.Contains("weakest proof", proof.Prompt);
+        await round.Complete(proof, None);
+        await round.Runs.StepAsync(default);
+        Assert.Equal("none", await round.Objections("state"));
+        Assert.Equal(["none", "none", "none"], Outcomes((await round.List())[0]));
+        Assert.Null(await round.TryClaim());
+    }
+
+    [Fact]
+    public async Task A_refused_objection_fails_its_session_and_leaves_the_texts_unchanged()
+    {
+        using var factory = BuildFactory();
+        using var round = await RoundAsync(factory, "quality-lead", "chief-of-staff");
+        await WriteTexts(round);
+        var before = await Texts(round);
+        foreach (var _ in new[] { 1, 2 })
+        {
+            var lease = await round.Claim();
+            var self = round.Sessions().Single(row => row.Key == lease.Key).InstanceId!;
+            var other = round.Members.Values.Single(id => id != self);
+            var (wrong, field) = self == round.Member("quality-lead") ? (Objection(other, "Der Beleg fehlt."), "objection.sources")
+                : (Objection(self, "Der Beleg fehlt.", "questions"), "objection.toInstanceId");
+            Assert.Equal((false, "response-schema-invalid"), await round.TryComplete(lease, wrong));
+            Assert.Contains(field, round.Occurrences.RetryDetail(round.Completion(lease, wrong)));
+            Assert.False((await round.TryComplete(lease, wrong)).Accepted);
+            await round.Runs.StepAsync(default);
+        }
+        // Nobody could answer, so there is no second look, and the round does not claim that nobody objects.
+        Assert.Equal(("failed", RoundOccurrence.ObjectionRefused), (await round.Objections("state"), await round.Objections("reason")));
+        Assert.Equal(["failed", "failed"], Outcomes((await round.List())[0]));
+        Assert.All(await round.Day(), member => Assert.Equal(("written", JsonValueKind.Null),
+            (member.GetProperty("state").GetString(), member.GetProperty("text").GetProperty("objection").ValueKind)));
+        Assert.Equal(before, await Texts(round));
+    }
+
+    [Theory]
+    [InlineData(115_000, 2, RoundOccurrence.LimitReason)]
+    [InlineData(1_000, 35, RoundOccurrence.TimeOver)]
+    public async Task Without_tokens_or_time_nobody_is_asked_and_the_reason_is_stored(long tokens, int minutes, string reason)
+    {
+        using var factory = BuildFactory();
+        using var round = await RoundAsync(factory, "quality-lead", "chief-of-staff");
+        await WriteTexts(round, tokens, minutes);
+        Assert.Equal(("skipped", reason), (await round.Objections("state"), await round.Objections("reason")));
+        Assert.DoesNotContain(round.Sessions(), IsObjection);
+        Assert.NotEqual(JsonValueKind.Null, (await round.List())[0].GetProperty("finishedAtUtc").ValueKind);
+    }
+
+    [Fact]
+    public async Task An_objection_that_no_host_started_in_time_ends_before_the_round_is_due()
+    {
+        using var factory = BuildFactory();
+        using var round = await RoundAsync(factory, "quality-lead", "chief-of-staff");
+        await WriteTexts(round, minutes: 20);
+        Clock.SetUtcNow(Start.AddMinutes(34));
+        await round.Runs.StepAsync(default);
+        Assert.Equal(("failed", RoundOccurrence.TimeOver), (await round.Objections("state"), await round.Objections("reason")));
+        At(Start.AddMinutes(35));
+        Assert.Null(await round.TryClaim());
     }
 
     [Fact]
@@ -301,6 +413,47 @@ public sealed class RoundOccurrenceRunTests : TeamMemberEndpointsTests
             request.Headers.Add("Cookie", $"{AccessSecurityStore.SessionCookieName}={person.SessionToken}");
             using var response = await client.SendAsync(request);
             Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        }
+    }
+
+    private const string None = """{"objection":null}""";
+
+    private static string Objection(string to, string text, params string[] figures) => JsonSerializer.Serialize(new
+        { objection = new { toInstanceId = to, text, sources = figures.Select(figure => new { kind = "figure", @ref = figure }) } }, Web);
+
+    private static bool IsObjection(TeamMemberOccurrenceReceipt row) => RoundOccurrence.Target(row)?.Step is not null;
+
+    private static string?[] Outcomes(JsonElement run) => run.GetProperty("objectionSessions").EnumerateArray()
+        .Select(session => session.GetProperty("state").GetString()).ToArray();
+
+    /// <summary>Writes the texts of the quality lead and the chief of staff; the step after them decides about the objections.</summary>
+    private async Task WriteTexts(RoundHost round, long input = 1_000, int minutes = 2)
+    {
+        await round.Put(new { enabled = true, days = "working", start = "07:00" });
+        At(Start);
+        await round.Runs.StepAsync(default);
+        await round.Complete(await round.Claim(), Answer("{f:bugs.open} Fehler sind offen."));
+        At(Start.AddMinutes(1));
+        await round.Runs.StepAsync(default);
+        var briefing = await round.Claim();
+        await round.Complete(briefing, Answer("{f:questions.open} Fragen warten."), input);
+        At(Start.AddMinutes(minutes));
+        await round.Runs.StepAsync(default);
+        await round.Runs.StepAsync(default);
+    }
+
+    /// <summary>The words of the stored texts, without the objections.</summary>
+    private static async Task<string[]> Texts(RoundHost round) => (await round.Day()).Select(member => string.Join('|',
+        member.GetProperty("text").EnumerateObject().Where(field => field.Name != "objection").Select(field => field.Value.GetRawText()))).ToArray();
+
+    private static async Task NobodyObjects(RoundHost round)
+    {
+        await round.Runs.StepAsync(default);
+        for (var session = 0; session < 3; session++)
+        {
+            await round.Complete(await round.Claim(), None);
+            await round.Runs.StepAsync(default);
+            await round.Runs.StepAsync(default);
         }
     }
 
@@ -423,6 +576,11 @@ public sealed class RoundOccurrenceRunTests : TeamMemberEndpointsTests
         /// <summary>The stored states of the staffed members.</summary>
         internal async Task<JsonElement[]> Day() => (await ReadOk(Owner.GetAsync($"{Url}?date={Tuesday:yyyy-MM-dd}")))
             .GetProperty("members").EnumerateArray().Where(member => member.GetProperty("state").GetString() != "not-staffed").ToArray();
+
+        /// <summary>A field of what asking for objections led to, as the round of the day answers it.</summary>
+        internal async Task<string?> Objections(string field)
+            => (await ReadOk(Owner.GetAsync($"{Url}?date={Tuesday:yyyy-MM-dd}"))).TryGetProperty("objections", out var objections)
+                ? objections.GetProperty(field).GetString() : null;
 
         /// <summary>The weekly figures of each member as the budget route shows them.</summary>
         internal async Task<string> Allowances() => (await ReadOk(Owner.GetAsync($"/api/workspaces/{Project.WorkspaceId}/team-members/budget")))

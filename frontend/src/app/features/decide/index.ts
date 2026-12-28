@@ -6,7 +6,7 @@ export {
   DECIDE_GROUPS, OWNER_CHECK_TEXT, cardKeyOf, countText, heldText, sentenceStart, waitingText, type DecideAnswer, type DecideGroup, type DecideItem,
 } from './models/decide-item';
 export {
-  proofText, type DecideCheck, type DecideFile, type DecideOption, type DecideQuestion, type DecideReply,
+  commentLimit, proofText, type DecideCheck, type DecideFile, type DecideOption, type DecideQuestion, type DecideReply,
 } from './models/decide-question';
 export { DECIDE_LIST_HOST, type DecideListHost } from './services/decide-list-host';
 export { DecideListService } from './services/decide-list.service';

@@ -33,6 +33,8 @@ export class TeamWorkComponent {
   /** Counts the actions after which the team is another one. */
   readonly refresh = input(0);
   readonly duration = input<TeamRightsDuration>('7-days');
+  /** Address of the picture by member id, from the list of members the Team page holds. */
+  readonly portraits = input<ReadonlyMap<string, string>>(new Map());
   readonly busy = input(false);
   readonly renewing = input(false);
   readonly verifying = input(false);

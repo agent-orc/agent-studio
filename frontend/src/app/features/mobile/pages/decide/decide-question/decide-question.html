@@ -59,6 +59,10 @@
                       (input)="instruction.set($any($event.target).value)"></textarea>
           </label>
         }
+        @if (commentLimit(); as limit) {
+          <app-comment-field testId="decide-comment" [value]="comment()" [maxLength]="limit" [disabled]="busy() || !!undo()"
+                             (valueChange)="comment.set($event)" />
+        }
         <div class="m-list">
           @if (cardKeyOf(question.item); as key) {
             <a class="m-row decide-row" appMobileLink="card" [subPath]="[key]" data-testid="decide-card">

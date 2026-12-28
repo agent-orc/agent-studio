@@ -21,6 +21,10 @@ public static class GitHubAppEndpoints
         group.MapGet("", (bool? refresh, HttpContext context, GitHubAppBroker broker, CancellationToken ct)
             => Run(context, async () => Results.Ok(await broker.StatusAsync(refresh == true, ct))));
 
+        // AGT-5514: the repositories a new project can choose. Owner only, like registering one.
+        group.MapGet("/repositories", (HttpContext context, GitHubAppBroker broker, CancellationToken ct)
+            => Run(context, async () => Results.Ok(await broker.ListReachableRepositoriesAsync(ct))));
+
         group.MapPost("/registration", (StartGitHubAppRegistrationRequest request, HttpContext context, GitHubAppBroker broker,
             CancellationToken ct) => Run(context, async () => Results.Ok(await broker.StartRegistrationAsync(request, ct))));
 

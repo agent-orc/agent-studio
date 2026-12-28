@@ -9,39 +9,58 @@ Project onboarding and [remote runner host onboarding](./linux-runner-host.md) a
 
 ## Before you start
 
-Choose:
+A normal project needs four inputs:
 
 - A display name, such as `Quality Studio`.
-- A unique 2 to 6 character short code, such as `QS`. Task keys use this prefix.
+- A unique 2 to 6 character short code, such as `QS`. Task keys use this
+  prefix. Studio suggests one from the name.
 - The workspace that should contain the project.
-- An optional local Git checkout path, CLI working directory, repository URL,
-  or any useful combination of them.
-- A default coding CLI/model and project colour. Both can be changed later.
-- An execution location for coding. Onboard the host first if it is not listed yet.
+- The repository. Leave it empty for a board without code.
 
-The repository path must be an existing absolute Git checkout on the backend
-host when supplied. The working directory must also exist and may be the
-checkout itself or a subdirectory. These paths register the source; they do
-not make the orchestrator a coding host. Start a runner beside the checkout
-through **Workspace Settings → Execution Hosts → Set up agent host**
-([host walkthrough](./linux-runner-host.md#product-onboarding-from-execution-hosts)).
-The runner needs access to the Git origin and Task Server. For a remote runner
-whose checkout is not visible on the backend host, omit both local paths and
-provide the repository URL; the selected host resolves its own checkout.
+Every other value has a default that works and can be changed later. Studio
+chooses the folder of every copy it makes, so nobody enters a checkout path.
+Start a runner first through **Workspace Settings > Execution Hosts > Set up
+agent host** ([host walkthrough](./linux-runner-host.md#product-onboarding-from-execution-hosts))
+if none is listed yet. The runner needs access to the Git origin and Task
+Server.
 
 ## UI workflow
 
 1. Open Agent Studio and go to **Workspace settings > Workspaces**.
-2. On the target workspace row, choose **Add project**.
-3. Under **Identity**, enter the workspace, display name, short code, and
-   colour.
-4. Under **Code location**, enter the local checkout, CLI working directory,
-   and/or HTTP(S) repository URL.
-5. Under **Default coding agent**, select the default CLI/model, then choose
-   an onboarded runner under **Execution location**. When local coding is
-   disabled, **Local** supports the board and orchestration only. The dialog
-   requires a runner for a project with a source checkout.
-6. Choose **Create project**.
+2. On the target workspace row, choose **Add project**. That workspace is
+   already selected.
+3. Enter the name. Check the suggested short code.
+4. Choose the repository:
+   - **Existing**: search the repositories that the connected
+     [GitHub App](github-app.md) reaches, or paste an HTTP(S) URL. A repository
+     that already has a project is marked. Without a connected App this is a
+     plain URL field.
+   - **Create new**: Studio creates a GitHub repository from a template.
+   - **Use a folder on this computer**: work in an existing Git checkout. Only
+     the local profile offers this choice, and it is the only place where a
+     path is entered.
+5. Choose **Create project**.
+
+**More options** shows its current values in its closed line, for example
+`main, runner agent-runner-01, Claude Code`:
+
+| Option | Default |
+|---|---|
+| Integration branch | Default branch of the repository |
+| Runner | The runner this installation already uses for coding |
+| Default agent | The installation's default CLI and its default model |
+| Project color | The first color of the palette |
+| Subfolder in the repository | Empty: the CLI starts in the repository folder |
+| Starter team | None. Shown to people who may place a team |
+
+The section opens by itself when a value in it is missing or wrong, for example
+when no runner can code, and moves the focus to that field.
+
+After **Create project** the dialog shows three steps with their state:
+project created, repository copied, runner ready. A failed step names its cause
+and offers one action. When all steps are done, **Create the first card** opens
+the card form for this project. **Open project settings** is available at any
+time; the copy continues when you leave the dialog.
 
 There is no project-source selection or Project Sources administration step.
 Local project onboarding is the available product workflow.
@@ -53,33 +72,36 @@ project is created, the dialog keeps your entries, and the message names the
 cause and the next action. See
 [Project checkouts](networked-task-server.md#project-checkouts).
 
-After creation, Studio opens the project's Settings as its setup view. The
-Projects page portfolio and the Workspaces list show it immediately, and its
-project page reaches **Settings** again from the rail. Setup links lead to checkout and the editable
-integration branch (empty follows `origin/HEAD`), detected stack and proposed
-build/test/lint commands, execution host and pickup mode, review aspects, and
-release in Deploy. Stack detection previews commands; creating a repository
-change still requires **Create proposal card**.
+The Projects page portfolio and the Workspaces list show the new project
+immediately, and its project page reaches **Settings** from the rail. No
+settings file edit or backend restart is needed.
 
-On the local profile, a project with a repository URL and no checkout path
-offers **Create a server checkout now** in the dialog (on by default). The
-project setup view opens immediately. Studio clones the URL on the Studio
-host, checks out the project's integration branch, and shows checkout progress
-and the resulting path in Project basics.
-The checkout lands in `repository-checkouts/<project id>` next to the task
-store and becomes the project's repository path and CLI working directory.
-The clone uses the project's verified first-run credential when one exists,
-then a token of the connected GitHub App for this repository, and the host's
-own Git access otherwise.
+**Project settings > Overview** lists the basics directly below **Finish
+project setup**, which shows the step that is still missing and its action. The
+group stays at the top of every settings topic until nothing is missing, and a
+saved message names that next step as well. Creating a repository change for
+the detected build and test commands still requires **Create proposal card**.
 
-When you add or change the repository URL in **Project basics** and the project
-has no server checkout, saving starts the checkout on either profile.
+On the local profile Studio clones the repository URL on the Studio host right
+after the project exists. The clone uses the project's verified first-run
+credential when one exists, then a token of the connected GitHub App for this
+repository, and the host's own Git access otherwise.
+
+On either profile the copy lands in `repository-checkouts/<project id>` next to
+the task store. When something else already uses that folder, Studio takes the
+next free one, `<project id>-2`, and leaves the other folder untouched. The
+copy becomes the project's repository path. **Project settings > Repository**
+shows the path as text with a **Copy** button under **Server checkout**.
+
+When you add or change the repository URL in the settings and the project has
+no server checkout, saving starts the copy on either profile. A project that
+already has a checkout keeps its path.
 
 A URL project that still has no server checkout, for example after a failure,
-shows one notice with **Create server checkout** or **Try again** in **Project Settings → Project basics**, above
-the board, and on each of its Ready cards, before its first card can run
-into `server-checkout-missing`. The same action is available for any project
-from the first-run checklist, whose project selector also verifies
+shows one notice with **Create server checkout** or **Try again** at the top of
+its settings, above the board, and on its Ready cards in the full card view,
+before its first card can run into `server-checkout-missing`. The same action is available for
+any project from the first-run checklist, whose project selector also verifies
 repository access for a project other than the first one.
 
 Above the board, one notice lists only the projects the board shows: the
@@ -87,13 +109,8 @@ project of a project board, otherwise the chosen project filter, otherwise
 the chosen workspace. Each project has its own line with its name, state and
 button. With more than three projects, the others open on demand.
 
-Until the checkout exists, the Settings verify notice links to the repository
-checkout path in Project basics. Stack detection and verify-command discovery
-run only after the repository can be read.
-
-The dialog closes after the server confirms creation, or after **Done** when
-it created a server checkout. The project is immediately present on the
-board. No settings file edit or backend restart is needed.
+Stack detection and verify-command discovery run only after the repository can
+be read.
 
 The first-run checklist can register the new project's credential-free clone
 URL and integration branch with the Task Server. The repository proof still
@@ -168,19 +185,29 @@ curl -i http://localhost:5030/api/projects \
     "displayName": "Quality Studio",
     "shortCode": "QS",
     "workspaceId": "ws-default",
-    "repositoryPath": "C:\\Projects\\quality-studio",
-    "rootPath": "C:\\Projects\\quality-studio",
     "repositoryUrl": "https://github.com/example/quality-studio",
+    "integrationBranch": "main",
+    "repositorySubfolder": "apps/web",
     "cliDefault": "codex",
     "color": "#569cd6",
     "executionRunner": "agent-runner-01"
   }'
 ```
 
-`repositoryPath`, `rootPath`, `repositoryUrl`, `cliDefault`, `modelDefault`,
-`color`, and `executionRunner` are optional. `repositoryUrl` must be an
-absolute HTTP(S) URL. For a board-only project, omit repository and runner
-fields. The local folder workflow is implicit; clients do not need to send a
+Only `displayName`, `shortCode` and `workspaceId` are required. `repositoryUrl`
+must be an absolute HTTP(S) URL. For a board-only project, omit repository and
+runner fields.
+
+| Optional field | Meaning |
+|---|---|
+| `repositoryPath`, `rootPath` | Absolute path of an existing Git checkout and CLI working directory on the backend host. Scripts and `studio-op` can still send them; the dialog sends `repositoryPath` only for **Use a folder on this computer**. |
+| `repositorySubfolder` | Folder inside the repository where the CLI starts, for example `apps/web`. Send either this or `rootPath`. When Studio has not made its copy yet, it keeps the value and applies it as soon as the repository folder is set. A folder that the repository does not have is refused with `400`; the copy made in the background fails and names it. |
+| `integrationBranch` | Integration branch. Omit it to follow the default branch. A branch that the remote does not have starts at the default branch. |
+
+An invalid branch name returns `400` with `code: integration-branch-invalid`.
+When Studio clones during the request (networked profile) and the repository has
+no such folder, the answer is `400` with `code: repository-subfolder-missing`.
+Neither leaves a project or a copy behind. The local folder workflow is implicit; clients do not need to send a
 source type.
 
 A successful request returns `201 Created` and the new `PROJ-NNN` record. A
@@ -197,10 +224,13 @@ Both onboarding and later edits use the same rules:
 - Short codes are uppercased, contain 2 to 6 characters, start with `A-Z`, and
   use only `A-Z` or `0-9` after that.
 - Display names and short codes are unique across the registry.
-- A repository checkout is an absolute local path to an existing Git checkout.
+- A subfolder is relative to the repository. Absolute paths, `..` and `.git` are
+  rejected, and the folder must exist once the project has a checkout.
+- A repository checkout sent through the API or chosen with **Use a folder on
+  this computer** is an absolute local path to an existing Git checkout.
   UNC paths, filesystem roots, missing folders, and folders without `.git` are
   rejected.
-- A working directory is an absolute existing local directory. It may be a
+- A working directory sent as `rootPath` is an absolute existing local directory. It may be a
   subdirectory and does not need its own `.git` entry.
 - A repository URL is either empty or an absolute HTTP(S) URL.
 - Optional fields may be left empty during onboarding and set later. An error
@@ -228,18 +258,19 @@ The board refresh after creation reads the same registry-backed source, so the n
 
 ## Edit project basics later
 
-Creation is not the only chance to enter these values. Open the project, choose
-**Settings**, and edit the **Project basics** section. It exposes the same
-identity, repository, and coding-default groups as onboarding. The existing
-**Execution assignment** card on the same Settings page remains the place to
-change the execution location:
+Creation is not the only chance to enter these values. Open the project and
+choose **Settings**. The overview shows name, short code, workspace,
+repository, integration branch and runner; each row opens its field:
 
-| Group | Editable values |
+| Topic | Editable values |
 |---|---|
-| Identity | Workspace, display name, short code, colour |
-| Code location | Repository checkout, CLI working directory, repository URL |
-| Default coding agent | Default coding CLI/model |
-| Execution assignment | Local execution or a registered remote runner, saved by the dedicated execution card |
+| General | Workspace, display name, short code, colour |
+| Repository | Repository URL, integration branch; under **More options**, the subfolder in the repository |
+| Agents and models | Default coding CLI/model |
+| Execution and quota | Local execution or a registered remote runner, saved by the dedicated execution card |
+
+The checkout path is read-only text. To point a project at another existing
+checkout, send `repositoryPath` through the API.
 
 The UI saves the Project basics section through one canonical registry request:
 
@@ -251,8 +282,7 @@ curl -i -X PUT http://localhost:5030/api/projects/PROJ-023 \
     "displayName": "Quality Studio",
     "shortCode": "QS",
     "workspaceId": "ws-default",
-    "repositoryPath": "C:\\Projects\\quality-studio",
-    "rootPath": "C:\\Projects\\quality-studio\\src",
+    "repositorySubfolder": "src",
     "repositoryUrl": "https://github.com/example/quality-studio",
     "cliDefault": "codex",
     "modelDefault": "<model id from the Codex catalogue>",
@@ -262,7 +292,12 @@ curl -i -X PUT http://localhost:5030/api/projects/PROJ-023 \
 
 `PUT /api/projects/{PROJ-NNN}` has optional patch semantics. Omitted values stay
 unchanged. To remove an optional value, send its explicit flag, for example
-`{"clearRepositoryUrl": true}` or `{"clearModelDefault": true}`. API clients
+`{"clearRepositoryUrl": true}`, `{"clearRepositorySubfolder": true}` or
+`{"clearModelDefault": true}`. The settings never send `repositoryPath` or
+`rootPath`, so a project keeps the folders it has; the endpoint still accepts
+both. `rootPath` and `repositorySubfolder` in one request return `400`. Project
+reads carry `repositorySubfolder`, which is null for the repository folder
+itself and for a working directory outside it. API clients
 may also set `executionRunner` or `clearExecutionRunner` on this endpoint; that
 value is delegated to the existing project-settings owner rather than stored in
 the registry. The product UI deliberately keeps the runner in its dedicated

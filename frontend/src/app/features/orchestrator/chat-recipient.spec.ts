@@ -28,6 +28,17 @@ describe('chat recipient presentation', () => {
     expect(turnAuthor({ id: 'u1', ts: '', role: 'user', text: 'Hi', memberInstanceId: 'quality-demo' })).toBeNull();
   });
 
+  it('shows the picture of the team file, and only the monogram without one', () => {
+    const url = '/api/workspaces/ws/portraits/abc';
+    const turn = { id: 'r1', ts: '', role: 'orchestrator' as const, text: 'Answer.', memberInstanceId: 'quality-demo', memberName: 'Quinn Berg' };
+    expect(turnAuthor({ ...turn, memberPortraitUrl: url })!.avatar)
+      .toEqual({ initials: 'QB', colorIndex: participantColorIndex('quality-demo'), imageUrl: url });
+    expect(turnAuthor(turn)!.avatar).not.toHaveProperty('imageUrl');
+    const response = preview({ recipient: { ...quinn, portraitUrl: url }, reason: 'handle', candidates: [{ ...quinn, portraitUrl: url }, ops] });
+    expect(recipientChip(response, 'task', '').recipient!.avatar!.imageUrl).toBe(url);
+    expect(recipientMentionCandidates(response, 'task').map(candidate => candidate.avatar!.imageUrl)).toEqual([url, undefined]);
+  });
+
   it('names the reason for each routing case', () => {
     const chip = (response: Partial<ChatRecipientResponse>, draft = '', kind: 'task' | 'project' = 'task') =>
       recipientChip(preview(response), kind, draft);
