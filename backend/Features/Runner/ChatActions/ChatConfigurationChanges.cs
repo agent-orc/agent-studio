@@ -26,7 +26,7 @@ internal sealed class ChatConfigurationChanges(ProjectRegistry projects, TeamDef
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
 
-    internal ChatActionProposal Prepare(ChatActionProposal proposal, bool directive = false)
+    internal ChatActionProposal Prepare(ChatActionProposal proposal, bool directive = false, TeamMemberActivationV1? proposer = null)
     {
         var project = projects.FindByIdOrDisplayName(proposal.Project) ?? throw Invalid("Choose a project for this change.");
         var scope = new TeamScope(project.WorkspaceId, project.Id);
@@ -36,6 +36,7 @@ internal sealed class ChatConfigurationChanges(ProjectRegistry projects, TeamDef
             ChatActionKinds.GoalSet => Goal(),
             ChatActionKinds.AgentRuleSet => Rule(),
             ChatActionKinds.MemberModelSet => Model(),
+            ChatActionKinds.MemberPresentationSet => Presentation(),
             ChatActionKinds.TeamEdit => Team(),
             _ => throw Invalid("Unknown configuration change."),
         };
@@ -90,6 +91,41 @@ internal sealed class ChatConfigurationChanges(ProjectRegistry projects, TeamDef
                     new(ChangeImpactService.Settings, ModelCategory: category)),
                 $"Sets {member.Handle} to {category}.", member.ActivationRevision.ToString(CultureInfo.InvariantCulture),
                 new { member = instance, modelCategory = category });
+        }
+
+        // The member comes from the turn. An argument that names one is refused like every other unknown field.
+        ChatActionProposal Presentation()
+        {
+            var member = proposer?.InstanceId ?? throw Invalid("Only a team member proposes a change of its own look and voice.");
+            var request = TeamPresentationProposal.Parse(args);
+            var reason = request.Reason?.Trim() is { Length: > 0 and <= TeamPresentationProposal.MaxReason } text ? text
+                : throw Invalid($"Give a reason of at most {TeamPresentationProposal.MaxReason} characters.");
+            var (target, state) = PresentationTeam(member);
+            var settings = state.Definition.MemberSettings?.GetValueOrDefault(member) ?? new TeamMemberSettings();
+            var current = settings.Presentation ?? new();
+            var next = TeamPresentationProposal.Apply(current, request);
+            var changes = TeamPresentationProposal.Changes(current, next);
+            if (changes.Count == 0) throw Invalid("Name at least one value that differs from the current one.");
+            var draft = state.Definition with
+            {
+                MemberSettings = new Dictionary<string, TeamMemberSettings>(state.Definition.MemberSettings ?? new Dictionary<string, TeamMemberSettings>())
+                    { [member] = settings with { Presentation = next } },
+            };
+            if (teams.Check(target, draft).Issues.FirstOrDefault(TeamDefinitionValidator.IsError) is { } issue) throw Invalid(issue.Message);
+            var raw = JsonSerializer.SerializeToElement(draft, TeamDefinition.Json);
+            return PrepareChange(new(StudioVersionKinds.Team, StudioVersionIdentity.TeamId(target),
+                    Change: new(ChangeImpactService.Publish, Definition: raw)),
+                $"{proposer.Handle} asks to change how it writes and presents itself.", state.Version, new { member, changes }) with { Rationale = reason };
+        }
+
+        // The team file that sets the member's presentation today, else the first one that lists the member.
+        (TeamScope Scope, TeamEditorState State) PresentationTeam(string member)
+        {
+            var listed = new[] { scope, scope.Workspace }.Select(team => (Scope: team, State: teams.Load(team, "")))
+                .Where(team => team.State.Definition.Members.Contains(member)).ToArray();
+            if (listed.Length == 0) throw Invalid("The member does not serve this project.");
+            return listed.Where(team => team.State.Definition.MemberSettings?.GetValueOrDefault(member)?.Presentation is not null)
+                .Append(listed[0]).First();
         }
 
         ChatActionProposal Team()
@@ -169,18 +205,61 @@ internal sealed class ChatConfigurationChanges(ProjectRegistry projects, TeamDef
                     new(new(ModelCategory: Required(args, "modelCategory")), reason), owner,
                     int.Parse(proposal.ChangeBaseVersion!, CultureInfo.InvariantCulture)));
             case ChatActionKinds.TeamEdit:
-                var definition = TeamDefinition.Parse(args.GetProperty("definition").GetRawText());
-                var result = teams.Publish(scope, new(definition, proposal.ChangeBaseVersion, reason), TeamActor.Owner(owner));
-                var errors = result.Issues.Where(TeamDefinitionValidator.IsError).Select(issue => issue.Message).ToArray();
-                return errors.Length == 0 ? TeamDefinitionEditorEndpoints.Publication(result)
-                    : Results.UnprocessableEntity(new { message = string.Join(" ", errors) });
+                return PublishTeam(scope, args.GetProperty("definition"));
+            case ChatActionKinds.MemberPresentationSet:
+                // The Owner approved the definition the preview checked; it applies on that version of the file only.
+                var shown = proposal.ImpactPreview!.Value.Deserialize<ChangePreviewRequest>(Json)!;
+                try
+                {
+                    return PublishTeam(StudioVersionIdentity.TeamScopeOf(shown.Id)!, shown.Change!.Definition!.Value);
+                }
+                catch (SecurityOperationException error) when (error.Code == "team-version-changed")
+                {
+                    throw new SecurityOperationException(error.Status, error.Code,
+                        "The team file changed after this proposal, so nothing was applied. The member can propose the change again.");
+                }
             default:
                 throw Invalid("Unknown configuration change.");
         }
+
+        IResult PublishTeam(TeamScope team, JsonElement definition)
+        {
+            var result = teams.Publish(team, new(TeamDefinition.Parse(definition.GetRawText()), proposal.ChangeBaseVersion, reason),
+                TeamActor.Owner(owner));
+            var errors = result.Issues.Where(TeamDefinitionValidator.IsError).Select(issue => issue.Message).ToArray();
+            return errors.Length == 0 ? TeamDefinitionEditorEndpoints.Publication(result)
+                : Results.UnprocessableEntity(new { message = string.Join(" ", errors) });
+        }
+    }
+
+    /// <summary>
+    /// When a member proposes a change of its own look and voice, and the values it has now. Null while the
+    /// installation does not write them or the team file cannot be read; the member then proposes nothing.
+    /// </summary>
+    internal string? PresentationInstructions(TeamScope scope, string member)
+    {
+        if (!teams.WritesPresentation) return null;
+        TeamMemberPresentation current;
+        try
+        {
+            current = new TeamMemberSettingLookup(data.Published().Files, scope.WorkspaceId, scope.ProjectId)
+                .Find(member, settings => settings.Presentation) ?? new();
+        }
+        catch (Exception error) when (error is IOException or JsonException or InvalidOperationException) { return null; }
+        var values = JsonSerializer.Serialize(new { current.Line, current.Tone, current.Habit, current.AnswerLength }, PayloadJson);
+        return $"""
+            === YOUR OWN LOOK AND VOICE ===
+            You may propose a change of your own line, tone, habit or answer length with one {ChatActionKinds.MemberPresentationSet} action. This is the one action you propose without being asked for an action.
+            Propose it only when the Owner asked you for the same kind of change at least three times, for example for more detail. Name those requests in reason.
+            The Owner decides every proposal, and nothing changes before. Your grounds show your last proposal and its decision: propose nothing while it is open, or before its noNewProposalBefore.
+            Your current values: {values}
+
+            """.ReplaceLineEndings("\n");
     }
 
     private static string ChatKind(string operation) =>
-        ChatActionKinds.MemberOperations.FirstOrDefault(pair => pair.Value == operation).Key ?? operation;
+        ChatActionKinds.MemberOperations.Where(pair => pair.Value == operation).Select(pair => pair.Key).ToArray() is { Length: > 0 } kinds
+            ? string.Join(" and ", kinds) : operation;
 
     private static string? Optional(JsonElement args, string name) =>
         args.ValueKind == JsonValueKind.Object && args.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String

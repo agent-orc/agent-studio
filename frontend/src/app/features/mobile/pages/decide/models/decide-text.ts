@@ -79,6 +79,13 @@ export function adviceOf(question: DecideQuestion, members: readonly TeamMember[
   return { member, option: option.label, reason: (advice && evidenceValue(advice.reason)) || null };
 }
 
+/** The member of the team behind a recommendation; a question of a member names it only by its id. */
+export function adviserOf(question: DecideQuestion, members: readonly TeamMember[]): TeamMember | null {
+  const member = adviceOf(question, members)?.member;
+  const asked = question.item.member;
+  return (member && members.find(row => asked ? row.id === asked.instanceId : row === member)) ?? null;
+}
+
 /** The rows of "Details and proof" a person can read; machine names stay out. */
 export function readableFacts(question: DecideQuestion): DecideQuestion['facts'] {
   return question.facts.filter(fact => !KEY_FACTS.has(fact.label) && !(fact.label === 'Asked by' && /[:@|]/.test(fact.value)));

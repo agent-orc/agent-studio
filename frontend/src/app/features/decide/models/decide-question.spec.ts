@@ -134,6 +134,10 @@ describe('Decide questions', () => {
     const restore = recordQuestion(item, { status: 'open', timeline: [{ revertProposal: { action: 'restore-version', addresseeKind: 'owner' } }] });
     expect(restore?.options.map(option => option.disabled ?? false)).toEqual([true, false]);
     expect(recordQuestion(item, { status: 'decided', timeline: [] })).toBeNull();
+    const own = recordQuestion({ ...item, subjectKey: 'DEC-1' }, { status: 'open', timeline: [{ reasons: 'Asked three times.', chatProposal: {
+      kind: 'member.presentation.set', args: { changes: [{ field: 'habit', label: 'Habit', before: null, after: 'Counts in hours' }] } } }] });
+    expect(own?.facts).toEqual([{ label: 'Habit', value: 'Not set → Counts in hours' }, { label: 'Reason', value: 'Asked three times.' }]);
+    expect(own?.page?.href).toBe('#/decisions/DEC-1');
   });
 
   it('reads the question of a member, with or without a consequence per option', () => {

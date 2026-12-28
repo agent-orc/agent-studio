@@ -1995,7 +1995,7 @@ script policy.
 
 Only the shell may use the microphone (`FrontendShellPermissionsPolicy`,
 `microphone=(self)`) and connect to `wss://generativelanguage.googleapis.com`, for
-the [voice conversation](../setup/voice-conversation.md) (AGT-5520). API
+the [voice conversation](../setup/voice-conversation.md) (AGT-5520, AGT-5595). API
 responses, the control plane and the public demo keep `microphone=()` and no
 foreign connection. An edge that serves shell and API sets the policy per path.
 
@@ -2034,7 +2034,8 @@ stream that API tokens may read. SignalR stays closed to tokens.
   to one sweep interval.
 - `GET /api/operator/attention/brief` returns the same person's waiting
   decisions, open Dossier questions, team decisions and decision requests of team
-  members as short plain text. It declares `project.read` and applies the same
+  members as short plain text, and the document answers of the last seven days
+  with the step of their cards. It declares `project.read` and applies the same
   project scope; team decisions and requests of members appear only for the Owner. It starts no Git process and publishes nothing.
 - `GET /api/operator/projects/brief` returns the stages and numbers of the
   projects the person can read. It declares `project.read`, applies the same
