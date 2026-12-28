@@ -102,7 +102,7 @@ async function installRegistry(page: Page): Promise<Registry> {
   }));
   await page.route('**/api/projects/*/goals', route => json(route, { projectName: '', folder: '', count: 0, items: [], invalid: [] }));
   await page.route('**/api/projects/*/deploy/lanes', route => json(route, { projectId: '', releaseDepth: 0, columns: [] }));
-  await page.route('**/api/projects/settings', route => json(route, {}));
+  await page.route('**/api/projects/settings*', route => json(route, {}));
   // Creating a project opens its setup, which reads its build and checkout state.
   await page.route('**/api/projects/*/build-profile', route => json(route, {
     profile: null, gateApplicable: false, verifyPlan: { source: 'none', commands: [] },

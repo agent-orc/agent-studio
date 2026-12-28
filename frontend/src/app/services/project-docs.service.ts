@@ -231,6 +231,12 @@ export class ProjectDocsService {
     });
   }
 
+  /** The small list of every Dossier: names, columns and open decision counts (AGT-5641). */
+  getDossierList(options?: { refresh?: boolean }) {
+    if (options?.refresh) this.dossierCatalogue.invalidate();
+    return this.dossierCatalogue.getList();
+  }
+
   /** The small document list of the phone view (AGT-5396). */
   getWorkbenchBrief() {
     return this.http.get<WorkbenchBriefOverview>(`${this.baseUrl}/workbenches`, { params: { view: 'brief' } });

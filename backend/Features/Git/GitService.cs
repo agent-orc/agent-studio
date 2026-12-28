@@ -643,6 +643,15 @@ public record GitProjectInventory(
     /// </summary>
     bool Stale = false);
 
+/// <summary>The branch names of <c>GET /api/git/inventory?view=branches</c>, for a branch picker (AGT-5641).</summary>
+public sealed record GitBranchNamesResponse(IReadOnlyList<GitBranchName> Branches)
+{
+    public static GitBranchNamesResponse From(GitProjectInventory inventory)
+        => new(inventory.Branches.Select(branch => new GitBranchName(branch.Name, branch.Upstream)).ToArray());
+}
+
+public sealed record GitBranchName(string Name, string? Upstream);
+
 /// <summary>
 /// Repository hygiene snapshot used by the project header badge and the
 /// review/completed job-detail strip. Answers: is the working tree dirty,

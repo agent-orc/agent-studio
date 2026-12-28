@@ -193,6 +193,9 @@ Routes are parsed in [studio-route.ts](../../../frontend/src/app/core/navigation
 | `GET /api/operator/projects/brief` | How every project is doing, for the phone's Projects page and Today |
 | `GET /api/operator/servers/brief` | How busy every server is, for the phone's Servers page, Today and Operations |
 | `GET /api/workbenches?view=brief` | The small document list of the phone's Read page |
+| `GET /api/v1/studio/board?view=brief` | The small board of a page without cards: sidebar and footer counts, Decisions rows |
+| `GET /api/workbenches?view=index` | Names, columns and open decision counts of all documents, read by every desktop page |
+| `GET /api/projects/settings?project=X`, `?view=board` | The settings of one project; pickup mode and lane sorting of every project for the board |
 
 No `scripts/*.sh` targets this area directly; frontend checks run through `scripts/agent-check.sh`.
 

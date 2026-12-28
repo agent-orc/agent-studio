@@ -38,7 +38,7 @@ test('the Owner lifts an environment-fault stop after a reason and a second fact
   await context.route('**/api/usage/cockpit*', route => route.fulfill({ json: {
     clis: [], runs: [], slots: [], sources: {}, cost: { currency: 'USD', todayUsd: null, weekUsd: null, projects: [] },
   } }));
-  await context.route('**/api/workbenches', route => route.fulfill({ json: { items: [] } }));
+  await context.route('**/api/workbenches*', route => route.fulfill({ json: { items: [] } }));
   await context.route('**/api/operator/attention', route => route.fulfill({ json: {
     items: lifted ? [] : [item], count: lifted ? 0 : 1,
   } }));

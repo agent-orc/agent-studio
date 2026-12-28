@@ -196,6 +196,10 @@ export class WorkbenchOverviewComponent {
     });
 
     effect(() => {
+      if (this.catalogue.overviewDropped() && !this.catalogueProject()) untracked(() => this.load(null, false));
+    });
+
+    effect(() => {
       const event = this.hub.workbenchEvent();
       if (!event) return;
       const scope = this.catalogueProject();

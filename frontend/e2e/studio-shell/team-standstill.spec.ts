@@ -80,7 +80,7 @@ async function install(page: Page, options: { kinds: Kind[]; canRenew?: boolean 
   await page.route('**/api/runner/orchestrator-feed**', route => json(route, { entries: [], generatedAtUtc: NOW }));
   await page.route('**/api/usage/cockpit*', route => json(route, {
     clis: [], runs: [], slots: [], sources: {}, cost: { currency: 'USD', todayUsd: null, weekUsd: null, projects: [] } }));
-  await page.route('**/api/workbenches', route => json(route, { items: [] }));
+  await page.route('**/api/workbenches*', route => json(route, { items: [] }));
   await page.route('**/api/operator/backups', route => json(route, {
     state: 'ok', stale: false, generatedAt: NOW, warnings: [], backups: [], offHost: {} }));
   await page.route('**/api/v1/studio/board**', route => json(route, {
