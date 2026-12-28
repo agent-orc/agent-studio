@@ -118,6 +118,7 @@ public sealed class TeamBriefWorkTests : TeamMemberEndpointsTests
         var goal = Assert.Single(work.GetProperty("goals").EnumerateArray());
         Assert.False(goal.TryGetProperty("responsible", out _));
         Assert.Equal(("Quinn", "Step 2"), (Text(goal.GetProperty("lead"), "name"), Text(goal, "next")));
+        Assert.Equal(member.InstanceId, Text(goal.GetProperty("lead"), "member"));
         Assert.Equal([("Step 1", "2026-12-01", "reached"), ("Step 2", "2026-12-02", "planned")], goal.GetProperty("stepList").EnumerateArray()
             .Select(step => (Text(step, "title"), Text(step, "due"), Text(step, "state"))));
         var report = goal.GetProperty("lastReport");
@@ -188,7 +189,7 @@ public sealed class TeamBriefWorkTests : TeamMemberEndpointsTests
             new("partly-working", at, TeamStopReasons.PermissionEnded, at, "ending", TeamGrantDurations.UntilEnded, true, 30, 20),
             Enumerable.Range(0, 20).Select(goal => new TeamBriefGoal("PROJ-002", "Agent Studio", "AGT-G" + goal, Words(120), "goal", "waiting-for-owner")
             {
-                Steps = 20, StepsDone = 3, Next = Words(120), WaitsFor = Words(120), Since = at, Lead = Person(goal),
+                Steps = 20, StepsDone = 3, Next = Words(120), WaitsFor = Words(120), Since = at, Lead = Person(goal) with { Member = Id(goal) },
                 Contributors = Enumerable.Range(0, 5).Select(Person).ToArray(), Due = "2027-01-10",
                 StepList = Enumerable.Range(0, GoalContracts.MaxMilestones).Select(_ => new TeamBriefStep(Words(120), "2027-01-10", "planned")).ToArray(),
                 LastReport = new(at, "Maximiliane", Words(TeamBriefText.ReportLimit)),

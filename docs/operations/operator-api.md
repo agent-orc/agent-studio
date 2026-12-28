@@ -688,6 +688,7 @@ The example leaves out the other stages and numbers.
 | `series` | At most eight weekly values, oldest first, the last one from the day of the measurement. Null is a week without a value. |
 | `totals` | Finished cards and versions add up over the projects; the share of answers is the mean of the projects. |
 | `unread` | Stages of this project whose data could not be read, or all three before the first measurement. A stage without a number has the state `none`. Absent when everything was read. |
+| `canSetMeasure` | True when the person may [choose the measure of success](#choose-what-success-means) of this project, else absent. |
 | `shortened` | What the answer left out to stay small, see below. Absent when it is complete. |
 
 | Stage | Number and unit | Source |
@@ -797,7 +798,7 @@ and `next` cover. Every other value of `view` gives the answer above.
 | `week` | `used` and `limit`: the tokens of the whole team in the current week. |
 | `next` | At most eight sessions: the running ones (`running` is true, `at` is the start), then the planned ones of the next seven days by time. A planned time in the past waits for a free place. `member` is the instance id, `target` the title of the goal or the name of the member's project. |
 | `next[].kind` | `goal-check`, `weekly-look`, `regular-look` (another rhythm than a week, or a time the member chose), `second-try` (it was due and could not start, or its first answer was refused) or `asked` (by a person). |
-| `goals[].lead`, `goals[].contributors` | Each has a `name`. Limits have none of the goal fields. |
+| `goals[].lead`, `goals[].contributors` | Each has a `name`. A lead who is a member of the team also has `member`, its instance id. Limits have none of the goal fields. |
 | `goals[].due`, `goals[].stepList` | Target date, and the steps by date with `title`, `due` and `state` (`planned`, `overdue`, `reached` or `missed`). The next step is `next`, or `waitsFor` while the goal waits. |
 | `goals[].lastReport` | `at`, `by` and `text` of the last report of the lead, one sentence of at most 240 characters. |
 | `activity[].result` | `waits-for-you`, `accepted`, `rejected`, `nothing-to-do` or `failed`: what became of the proposals of that session. |
@@ -989,7 +990,10 @@ and rationale to `POST /api/tasks/{jobId}/decision`. That endpoint also accepts
 older clients that omit the header. A mismatched revision is refused before
 the choice is recorded. Dossier choices use the existing `record-only`
 prepare/confirm flow with the Dossier revision or fingerprint, preserving
-other responses in the document.
+other responses in the document. The comment of a recorded response can be
+extended and not changed; a request that changes the earlier text is refused
+with `400` and the code `validation`. A request that leaves the comment out
+keeps it.
 
 ### Protected steps in the Decision Desk
 
@@ -1081,6 +1085,11 @@ switching. The [Docker deploy](setup/studio-deploy.md#chain) holds admission
 for 15 minutes at a time while it waits, and opens it at every exit. It closes
 admission again for at most five minutes of waiting before a way back that a
 failed [check](setup/studio-deploy.md#checks-and-watch) of the new version starts.
+
+`GET /api/operations/studio-version` shows the hold, the refused commits, the
+next version of Studio and whether it may be switched now. The installation
+Owner changes them with `PUT .../hold`, `PUT` and `DELETE .../refused/{commit}`
+and `POST .../start`. See [Hold, refuse and start a new version](studio-versions.md).
 
 `POST /api/operator/preflight/{restart|deploy}/override` is a T2 operation.
 An operator session with installation scope first receives `approval-required`;

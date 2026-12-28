@@ -101,6 +101,13 @@ public sealed record GitHubAppStatus(
     string? Problem,
     IReadOnlyList<GitHubRepositoryCoverageEntry>? AdoptedRepositories = null);
 
+/// <summary>One repository the connected App reaches, as the project dialog offers it.</summary>
+public sealed record GitHubAppReachableRepository(string Name, string CloneUrl, bool Private, string? DefaultBranch);
+
+/// <summary>The repositories a new project can use. <see cref="Problem"/> says why the list may be incomplete.</summary>
+public sealed record GitHubAppReachableRepositories(
+    bool Connected, IReadOnlyList<GitHubAppReachableRepository> Repositories, string? Problem);
+
 /// <summary>One step of the browser flow. <see cref="NextUrl"/> is where the page navigates next.</summary>
 public sealed record GitHubAppFlowStep(string? NextUrl, string? Message, GitHubAppStatus Status);
 

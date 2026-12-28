@@ -10,20 +10,36 @@
   </label>
   @if (locked()) { <p class="ps-settings__note" role="status">Your access allows you to view project settings. A project Admin or the Owner can edit them.</p> }
   <fieldset class="ps-settings__content" [disabled]="locked() && section() !== 'settings'">
+  @if (setupItems().length) {
+    <sui-setting-group heading="Finish project setup" data-testid="project-settings-setup">
+      @for (item of setupItems(); track item.key) {
+        @if (item.key === 'server-checkout' && checkoutOffered()) {
+          <div class="ps-settings__checkout" data-setting-key="server-checkout" data-testid="project-settings-setup-server-checkout">
+            <app-server-checkout-notice [projectId]="projectId()" [loadOnOpen]="true" />
+          </div>
+        } @else {
+          <a class="ps-settings__link-row" [href]="topicHref(settingTopic(item.key), item.key)" [attr.data-testid]="'project-settings-setup-' + item.key"
+             (click)="openTopic(settingTopic(item.key), item.key, $event)">
+            <span class="ps-settings__link-name">{{ item.label }}</span>
+            <app-status-indicator tone="warning" label="Missing" />
+            <app-studio-icon class="ps-settings__arrow" name="chevronRight" [size]="14" aria-hidden="true" />
+          </a>
+        }
+      }
+    </sui-setting-group>
+  }
   @switch (section()) {
     @case ('settings') {
-      @if (setupItems().length) {
-        <sui-setting-group heading="Finish project setup" data-testid="project-settings-setup">
-          @for (item of setupItems(); track item.key) {
-            <a class="ps-settings__link-row" [href]="topicHref(settingTopic(item.key), item.key)" [attr.data-testid]="'project-settings-setup-' + item.key"
-               (click)="openTopic(settingTopic(item.key), item.key, $event)">
-              <span class="ps-settings__link-name">{{ item.label }}</span>
-              <app-status-indicator tone="warning" label="Missing" />
-              <app-studio-icon class="ps-settings__arrow" name="chevronRight" [size]="14" aria-hidden="true" />
-            </a>
-          }
-        </sui-setting-group>
-      }
+      <sui-setting-group heading="Basics" data-testid="project-settings-basics">
+        @for (item of basics(); track item.key) {
+          <a class="ps-settings__link-row ps-settings__link-row--compact" [href]="topicHref(settingTopic(item.key), item.key)"
+             [attr.data-testid]="'project-settings-basics-' + item.key" (click)="openTopic(settingTopic(item.key), item.key, $event)">
+            <span class="ps-settings__link-name">{{ item.label }}</span>
+            <span class="ps-settings__link-value">{{ item.value }}</span>
+            <app-studio-icon class="ps-settings__arrow" name="chevronRight" [size]="14" aria-hidden="true" />
+          </a>
+        }
+      </sui-setting-group>
       <sui-setting-group heading="Topics" data-testid="project-settings-topics">
         @for (topic of overviewTopics(); track topic.key) {
           <a class="ps-settings__link-row" [href]="topicHref(topic.key)" (click)="openTopic(topic.key, undefined, $event)">
@@ -39,7 +55,7 @@
       </p>
     }
     @case ('settings/general') {
-      <app-project-basics-card [projectName]="projectName()" topic="general" />
+      <app-project-basics-card [projectName]="projectName()" topic="general" [nextStep]="nextStep()" (saved)="reloadBuildProfileGate()" />
       @if (auth.owner() ? projectId() : null; as id) { <app-team-settings-card [projectName]="projectName()" [projectId]="id" /> }
       @if (auth.status()?.profile === 'networked' ? projectId() : null; as id) {
         <sui-setting-group heading="Retention rules" data-testid="project-retention-rules">
@@ -69,14 +85,12 @@
     @case ('settings/repository') {
       <section class="setting-stack" id="project-setup-checkout" aria-label="Checkout and integration branch">
         @if (buildProfileGate(); as gate) {
-          @if (gate.verifyDefinition?.state === 'checkout-missing') {
-            <app-project-build-profile-notice [summary]="gate" [projectName]="projectName()" />
-          }
           @if (gate.contradictions && gate.contradictions.length > 0) {
             <app-project-build-profile-contradiction-notice [contradictions]="gate.contradictions" />
           }
         }
-        <app-project-basics-card [projectName]="projectName()" topic="repository" (pathsSaved)="reloadBuildProfileGate()" />
+        <app-project-basics-card [projectName]="projectName()" topic="repository" [nextStep]="nextStep()"
+                                 [checkoutFolderMissing]="checkoutFolderMissing()" (saved)="reloadBuildProfileGate()" />
       </section>
       <sui-setting-group heading="GitHub access">
         <sui-setting-row label="GitHub App" hint="The app that gives Studio access to repositories is set for the whole workspace.">
@@ -85,7 +99,7 @@
       </sui-setting-group>
     }
     @case ('settings/agents') {
-      <app-project-basics-card [projectName]="projectName()" topic="agents" />
+      <app-project-basics-card [projectName]="projectName()" topic="agents" [nextStep]="nextStep()" (saved)="reloadBuildProfileGate()" />
       <sui-setting-group heading="Workspace defaults">
         <sui-setting-row label="Default agent" hint="Used when neither the project nor the task names an agent." data-testid="project-settings-default-agent">
           <app-cli-model-selector
@@ -118,14 +132,14 @@
     @case ('settings/execution') {
       @if (buildProfileGate(); as gate) {
         @if (!gate.gateApplicable && gate.verifyDefinition?.state !== 'checkout-missing') {
-          <app-project-build-profile-notice [summary]="gate" [projectName]="projectName()" />
+          <app-project-build-profile-notice [summary]="gate" />
         }
       }
       <section id="project-setup-verify" aria-label="Detected stack and verify commands">
         <app-project-execution-definition [projectName]="projectName()" [detectOnOpen]="!!buildProfileGate() && buildProfileGate()?.verifyDefinition?.state !== 'checkout-missing'" />
       </section>
       <section id="project-setup-execution" aria-label="Execution host and pickup mode">
-        <app-execution-assignment-card [projectName]="projectName()" />
+        <app-execution-assignment-card [projectName]="projectName()" [nextStep]="nextStep()" (saved)="reloadBuildProfileGate()" />
       </section>
       <app-parallel-execution-card [projectName]="projectName()" />
       <sui-setting-group heading="Usage limits">

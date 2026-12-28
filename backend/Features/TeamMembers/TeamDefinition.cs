@@ -30,7 +30,8 @@ internal sealed record TeamDefinition(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] JsonElement? NamingStrategy = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] decimal? WeeklyBudgetUsd = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    IReadOnlyDictionary<string, TeamMemberSettings>? MemberSettings = null)
+    IReadOnlyDictionary<string, TeamMemberSettings>? MemberSettings = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TeamPresentationStyle? PresentationStyle = null)
 {
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
@@ -62,7 +63,24 @@ internal sealed record TeamDefinition(
 /// Settings of an instance ID that the file does not list are ignored.
 /// </summary>
 internal sealed record TeamMemberSettings(
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TeamMemberChatSetting? Chat = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TeamMemberChatSetting? Chat = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TeamMemberPresentation? Presentation = null);
+
+/// <summary>
+/// Finds a setting of a member in the published team files: the project team first, then the workspace
+/// team. A file counts only for the members it lists.
+/// </summary>
+internal sealed class TeamMemberSettingLookup(IReadOnlyDictionary<string, string> files, string workspaceId, string? projectId)
+{
+    private readonly TeamDefinition[] _teams =
+        (projectId is null ? [new(workspaceId)] : new TeamScope[] { new(workspaceId, projectId), new(workspaceId) })
+            .Select(scope => files.GetValueOrDefault(scope.Path)).OfType<string>().Select(TeamDefinition.Parse).ToArray();
+
+    internal T? Find<T>(string instanceId, Func<TeamMemberSettings, T?> setting) where T : class =>
+        _teams.Where(team => team.Members.Contains(instanceId, StringComparer.Ordinal))
+            .Select(team => team.MemberSettings?.GetValueOrDefault(instanceId) is { } settings ? setting(settings) : null)
+            .FirstOrDefault(value => value is not null);
+}
 
 /// <summary>
 /// The member's chat model (AGT-5166, owner decision E2): chats addressed to the

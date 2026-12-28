@@ -2,7 +2,7 @@ import type { StatusTone } from '@studio/ui/components/status-indicator/status-i
 import { dateText, momentText, type TeamBrief, type TeamFacts, type TeamGoal, type TeamMember, type TeamPermissionDuration, type TeamResult, type TeamTarget } from '../../../domain/team/team-brief';
 import type { GoalResponsible } from '../../../models/project-goals.model';
 import { countText, sentenceStart } from '../../decide';
-import { numberWord } from './number-word';
+import { numberWord } from './words';
 export { initial, momentText, readTeamBrief } from '../../../domain/team/team-brief';
 export type { TeamBrief, TeamFacts, TeamGoal, TeamMember, TeamResult, TeamTarget } from '../../../domain/team/team-brief';
 

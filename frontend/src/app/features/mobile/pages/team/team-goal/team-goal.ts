@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { DecideListService } from '../../../../decide';
 import { GoalResponsibleComponent } from '../../../../goals';
 import { MobileFaceComponent } from '../../../kit/mobile-face/mobile-face';
 import { MobileLinkDirective } from '../../../kit/mobile-link/mobile-link';
@@ -29,6 +30,7 @@ export class TeamGoalComponent {
 
   private readonly team = inject(TeamBriefService);
   private readonly route = inject(MobileRouteService);
+  private readonly decide = inject(DecideListService);
   protected readonly state = signal<'loading' | 'ready' | 'gone' | 'error' | 'offline'>('loading');
   private readonly detail = signal<TeamGoalDetail | null>(null);
   /** Counts the reads, so a late answer for an earlier goal is dropped. */
@@ -52,6 +54,14 @@ export class TeamGoalComponent {
       journal: detail.journal.map((entry, index) => ({ index, text: entry.text, meta: `${entry.by} · ${momentText(entry.at, now)}` })),
     };
   });
+  /** The questions of the goal's document that wait for the person, answered in Decide (AGT-5555). */
+  protected readonly decisions = computed(() => {
+    const page = this.detail()?.page;
+    const items = page ? this.decide.ofDocument(page.project, page.key) : [];
+    return items.length === 0 ? null : {
+      first: items[0].occurrenceId, text: items.length === 1 ? '1 decision waits for you' : `${items.length} decisions wait for you`,
+    };
+  });
   protected readonly title = computed(() => this.view()?.goal.title
     ?? this.team.brief()?.goals.find(goal => goal.project === this.project() && goal.key === this.goalKey())?.title ?? 'Goal');
 
@@ -61,6 +71,12 @@ export class TeamGoalComponent {
       this.goalKey();
       untracked(() => void this.load());
     });
+  }
+
+  /** Before the link opens Decide: the walk there has the decisions of this goal only. */
+  protected walkDecisions(): void {
+    const page = this.detail()?.page;
+    if (page) this.decide.startDocumentWalk(page.project, page.key);
   }
 
   protected back(): void {
@@ -73,6 +89,7 @@ export class TeamGoalComponent {
     const read = ++this.reads;
     this.detail.set(null);
     this.state.set('loading');
+    void this.decide.load();
     try {
       const detail = await this.team.goal(this.project(), this.goalKey());
       if (read !== this.reads) return;

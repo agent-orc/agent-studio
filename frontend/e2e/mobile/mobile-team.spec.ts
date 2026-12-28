@@ -5,6 +5,7 @@ import { fixtureMilestoneList } from '../../src/app/features/progress-story/test
 import { installOrchestratorChatBootstrap } from '../helpers/orchestrator-chat-bootstrap';
 import { emptyCopy } from '../helpers/mobile-phone';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
+import { setTheme } from '../helpers/theme';
 
 /**
  * AGT-5397, AGT-5593: `#/m/team` names who works on what, `#/m/team/goals` says
@@ -75,7 +76,7 @@ interface Backend {
   empty: boolean;
   verified: boolean;
   /** The open decisions of the person; null when they cannot be read. */
-  questions: typeof QUESTION[] | null;
+  questions: Record<string, unknown>[] | null;
   briefStatus: number;
   renewals: number;
   requests: string[];
@@ -142,6 +143,14 @@ function memberDetail(id: string, backend: Backend): Record<string, unknown> | n
 
 function json(route: Route, body: unknown, status = 200): Promise<void> {
   return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+}
+
+/** Two questions of the goal's document between questions of other places. */
+function goalDecisions(): Record<string, unknown>[] {
+  const question = (subjectKey: string, decisionId: string, title: string) => ({ ...PROJECT, occurrenceId: `dossier|${subjectKey}|${decisionId}`,
+    subjectKind: 'dossier', subjectKey, decisionId, group: 'questions', title, shortText: title, waitingSince: at(-5) });
+  return [question('other-page', 'colour', 'Which colour has the logo?'), question('move-page', 'date', 'When do the websites move?'),
+    question('move-page', 'old-server', 'What happens to the old server?')];
 }
 
 async function mockBackend(page: Page, state: State = 'working', options: Partial<Backend> = {}): Promise<Backend> {
@@ -407,6 +416,7 @@ test('one goal shows its steps, what happens next, its entries and its documents
   await expect(page.getByTestId('team-step').nth(3)).toContainText('15 January 2027');
   await expect(page.getByTestId('team-journal').first()).toContainText('Quinn · today 06:00');
   await expect(page.getByTestId('team-document').getByRole('link')).toHaveAttribute('href', '#/m/read/PROJ-001/FIX-W4');
+  await expect(page.getByTestId('team-goal-decisions')).toHaveCount(0);
   const goalPage = page.getByTestId('team-goal-page');
   await expect(goalPage).toContainText('How the websites move');
   await expect(goalPage.getByRole('link')).toHaveText('Open page');
@@ -468,6 +478,36 @@ test('a member opens by its address, also one without a result, and leads back t
   // A member in a session says what it does now.
   await page.getByTestId('team-member').first().getByRole('link').tap();
   await expect(page.getByTestId('team-member-state').getByRole('heading')).toHaveText('Checks the goal “A new version every day” now');
+});
+
+test('the goal page says how many decisions wait and walks through these only', async ({ page }) => {
+  const backend = await mockBackend(page, 'working', { questions: goalDecisions() });
+  await page.route('**/api/operator/attention/detail', route => {
+    const { occurrenceId } = route.request().postDataJSON() as { occurrenceId: string };
+    const item = backend.questions!.find(candidate => candidate['occurrenceId'] === occurrenceId)!;
+    return json(route, { ...item, revision: 'r1', owner: { label: 'Dossier', href: '#' }, question: item['title'], dueState: 'pending',
+      decisionKind: 'single', dossierRevision: null, dossierFingerprint: 'f1', dossierResponses: [], evidence: [],
+      options: [{ id: 'a', label: 'In December' }, { id: 'b', label: 'In January' }], recommendation: { state: 'unavailable' },
+      requester: { state: 'unavailable' }, whatWaits: { state: 'known', value: [] }, noAnswerOutcome: { state: 'unavailable' },
+      permittedActions: [{ id: 'decide-in-dossier', owner: { label: 'Dossier', href: '#' }, requiresReason: false }] });
+  });
+  await open(page, '/#/m/team/goal/PROJ-001/FIX-G1');
+  const line = page.getByTestId('team-goal-decisions');
+  await expect(line.getByRole('link')).toHaveText('2 decisions wait for you');
+  await expectFits(page);
+  mkdirSync(RESULTS_DIR, { recursive: true });
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    await page.screenshot({ path: path.join(RESULTS_DIR, `20-goal-decisions--${theme}.png`) });
+  }
+  await line.getByRole('link').tap();
+  await expect(page).toHaveURL(/#\/m\/decide\/dossier/);
+  await expect(page.getByTestId('decide-title')).toHaveText('When do the websites move?');
+  await expect(page.getByTestId('decide-place')).toHaveText('1 of 2');
+  await expect(page.getByRole('textbox', { name: 'Comment' })).toBeVisible();
+  await page.goBack();
+  await expect(line).toBeVisible();
+  expect(backend.errors).toEqual([]);
 });
 
 test('the link Archive leads to the ended goals and back', async ({ page }) => {

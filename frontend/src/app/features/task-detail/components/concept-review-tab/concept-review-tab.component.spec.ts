@@ -169,9 +169,12 @@ describe('ConceptReviewTabComponent', () => {
   });
 
   it('locks the decisions and comments outside Human review', async () => {
-    const { host } = await mount(card(TaskState.Completed), [document(DECIDED)]);
+    const { fixture, host } = await mount(card(TaskState.Completed), [document(DECIDED)]);
 
     expect((host.querySelector('[data-testid="concept-review-approve"]') as HTMLButtonElement).disabled).toBe(true);
+    expect(host.querySelector<HTMLButtonElement>('[data-testid="dossier-rail-add"]')!.disabled).toBe(true);
+    host.querySelector<HTMLButtonElement>('[data-testid="dossier-rail-toggle"]')!.click();
+    fixture.detectChanges();
     expect(host.querySelector<HTMLFieldSetElement>('[data-testid="dossier-rail-item"] fieldset')!.disabled).toBe(true);
     expect((host.querySelector('[data-testid="concept-comment-input"]') as HTMLTextAreaElement).disabled).toBe(true);
   });

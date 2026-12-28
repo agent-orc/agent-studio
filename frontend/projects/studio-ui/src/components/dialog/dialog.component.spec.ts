@@ -26,4 +26,20 @@ describe('DialogComponent (smoke)', () => {
     fixture.detectChanges();
     expect(fixture.componentInstance).toBeTruthy();
   });
+
+  it('leaves the space key to the fields and buttons inside, without closing', async () => {
+    await TestBed.configureTestingModule({
+      imports: [DialogComponent],
+      providers: [provideZonelessChangeDetection()],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(DialogComponent);
+    fixture.componentRef.setInput('title', 'Create a project');
+    let closed = 0;
+    fixture.componentInstance.backdropClick.subscribe(() => closed++);
+    fixture.detectChanges();
+    const space = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true });
+    fixture.nativeElement.querySelector('.dialog__body').dispatchEvent(space);
+    expect(space.defaultPrevented).toBe(false);
+    expect(closed).toBe(0);
+  });
 });

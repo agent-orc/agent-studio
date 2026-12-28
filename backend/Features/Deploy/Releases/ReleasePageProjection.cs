@@ -56,12 +56,13 @@ public static class ReleasePageProjection
     /// <summary>
     /// The release a page compares with: the newest earlier release of the same
     /// channel and record kind at another commit. Instance releases (AGT-3879)
-    /// compare only with instance releases.
+    /// compare only with instance releases. A quick release (AGT-5567) is no
+    /// step of the normal line, so nothing compares with it.
     /// </summary>
     public static Release? Previous(IReadOnlyList<Release> releases, Release release)
         => releases.Where(item => item.Id != release.Id
                 && string.Equals(item.Channel, release.Channel, StringComparison.Ordinal)
-                && IsInstance(item) == IsInstance(release)
+                && IsInstance(item) == IsInstance(release) && item.Quick is null
                 && !string.Equals(item.CommitSha, release.CommitSha, StringComparison.OrdinalIgnoreCase)
                 && (item.CreatedAtUtc < release.CreatedAtUtc
                     || item.CreatedAtUtc == release.CreatedAtUtc && string.CompareOrdinal(item.Id, release.Id) < 0))

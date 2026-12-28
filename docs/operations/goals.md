@@ -810,11 +810,25 @@ milestone timeline (U2) lists the
 milestones by due date with their display state and criteria done of total;
 opening a milestone shows its criteria and its moves with their reasons.
 
-Below the header stands the [page of the goal](#the-page-of-a-goal)
-(AGT-5554): the title of its document, the document in the sandboxed report
-frame and the link **Open document**. Answers recorded in the document are
-shown and cannot be changed here. A goal without a page shows nothing in this
-place. The phone page of the goal (`#/m/team`) shows **Open page**, which
+Directly below the header stand the **Decisions** of the
+[page of the goal](#the-page-of-a-goal) (AGT-5555): the decision rail of the
+Dossier reader, with open questions first and confirmed ones collapsed to
+question, choice and comment. A choice in the rail shows in the document at
+once and the other way round. **Confirm** stores one answer, **Confirm N
+answers** stores the marked ones; an untouched recommendation stays open. Each
+answer takes a **Comment**, and **Add to comment** puts a paragraph below the
+stored one, with name and time. The stored text cannot be changed. A session
+that may not write documents of the project sees questions, options and answers
+without controls, and so does everybody once the document is `decided`,
+`documented` or `archived`, because the confirm route takes no answer then. A
+document without questions shows no decisions.
+
+Below them stands the page itself (AGT-5554): the title of its document, the
+document in the sandboxed report frame and the link **Open document**. A goal
+without a page shows nothing in this place. The phone page of the goal
+(`#/m/team`) says **N decisions wait for you** when questions of this document
+wait, with a link that walks through these questions in Decide, and shows
+**Open page**, which
 opens the document in the phone reader; `GET
 /api/workspaces/{w}/team-members/brief/goals/{projectId}/{key}` names it in
 `page` (`project`, `key`, `title`) and omits the field without one. The phone

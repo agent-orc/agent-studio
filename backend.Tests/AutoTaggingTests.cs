@@ -65,6 +65,11 @@ public sealed class AutoTaggingTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void A_model_never_sees_the_tag_that_only_a_person_sets() =>
+        Assert.Equal(["testing"], AutoTagCatalogue.Full(
+            [new() { Id = TagRegistryService.WaitForOwner }, new() { Id = "testing" }], new([], [], [], [])).Registry.Select(tag => tag.Id));
+
+    [Fact]
     public void ClosedRegistryRequiresAnAreaAndMatchingIdentity()
     {
         var good = new TagClassificationPrediction

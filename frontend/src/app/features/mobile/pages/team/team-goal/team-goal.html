@@ -18,6 +18,14 @@
       }
     </article>
     @if (view.goal.waitsFor) { <app-mobile-team-goal-question [goal]="view.goal" [owner]="view.owner" /> }
+    @if (decisions(); as decisions) {
+      <div class="m-list">
+        <div class="m-row m-open" data-testid="team-goal-decisions">
+          <div><h3><a appMobileLink="decide" [subPath]="[decisions.first]" (opening)="walkDecisions()">{{ decisions.text }}</a></h3></div>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+        </div>
+      </div>
+    }
     @if (view.lead; as lead) {
       <div class="m-list">
         <div class="m-row m-open" data-testid="team-goal-responsible">

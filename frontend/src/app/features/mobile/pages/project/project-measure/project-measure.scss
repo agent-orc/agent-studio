@@ -1,0 +1,16 @@
+.measure-target {
+  display: grid;
+  gap: var(--studio-spacing-2);
+
+  input {
+    min-height: var(--studio-mobile-tap);
+    padding: 0 var(--studio-spacing-3);
+    border: 1px solid var(--studio-border-strong);
+    border-radius: 10px;
+    background: var(--studio-bg-editor);
+    color: var(--studio-fg-strong);
+    font: inherit;
+
+    &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 1px; }
+  }
+}

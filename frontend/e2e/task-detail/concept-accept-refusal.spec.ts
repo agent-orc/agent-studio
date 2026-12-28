@@ -5,6 +5,8 @@ import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
 import { openSidebarItem } from '../helpers/studio-nav';
 import { openPane } from '../helpers/task-panes';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
+import { exampleDecisionDocument } from '../../src/app/features/goals/testing/goal-page.fixture';
+import { fixtureMilestoneList } from '../../src/app/features/progress-story/testing/milestone-fixtures';
 
 /**
  * AGT-3704 (AGT-3649 finding F11): a concept card in Human review showed
@@ -33,6 +35,8 @@ interface Fixture {
   parkedBlocker?: Record<string, unknown> | null;
   statusMarkdown?: string;
   pipelineExecution?: Record<string, unknown> | null;
+  /** AGT-5555: the Dossier the Concept tab opens. */
+  dossierPath?: string;
 }
 
 const CONCEPT: Fixture = {
@@ -97,6 +101,7 @@ function task(f: Fixture) {
     integration: f.boardIntegration,
     reviewProjection: f.reviewProjection ?? null,
     parkedBlocker: f.parkedBlocker ?? null,
+    ...(f.dossierPath ? { conceptDossier: { repoRelativePath: f.dossierPath } } : {}),
     requiresIntegration: coded ? null : false,
     estimatedTokens: 0,
   };
@@ -183,6 +188,7 @@ async function mockApplication(page: Page, f: Fixture, move: (route: Route) => P
   await page.route('**/api/usage/cockpit**', route => json(route, {}, 503));
   await page.route('**/api/cli/quota**', route => json(route, { at: '2026-11-09T10:00:00Z', snapshots: [] }));
   await page.route('**/api/projects/*/workbenches**', route => json(route, { items: [] }));
+  await page.route('**/api/projects/*/milestones*', route => json(route, fixtureMilestoneList([])));
   await page.route('**/api/tasks/archive**', route => json(route, { items: [], total: 0, offset: 0, limit: 50 }));
   await page.route(/\/api\/v1\/studio\/runner\/status(\?|$)/, route => json(route, { projects: {} }));
   await page.route('**/api/tasks', route => json(route, [task(f)]));
@@ -221,7 +227,8 @@ async function mockApplication(page: Page, f: Fixture, move: (route: Route) => P
   await page.route(`**/api/tasks/${f.id}/details/review**`, route =>
     json(route, resource(f, 'review', { reviewProjection: f.reviewProjection ?? null, evidence: null })));
   await page.route(`**/api/tasks/${f.id}/details/overview**`, route => json(route, resource(f, 'overview', {
-    decision: null, planningSpawn: null, conceptDossier: null, olderBriefDelivery: null,
+    decision: null, planningSpawn: null,
+    conceptDossier: f.dossierPath ? { repoRelativePath: f.dossierPath } : null, olderBriefDelivery: null,
     relatedWikiPages: [], creationSource: 'operator', completionClaim: null,
     parkedBlocker: f.parkedBlocker ?? null, needsInput: null,
     references: { dependsOn: [], relatedTo: [], blockedBy: [], supersedes: [] }, waitsOn: null,
@@ -297,6 +304,37 @@ test.describe('Concept and held Accept in Human review (AGT-3704)', () => {
     await expect.poll(() => traffic.moves.length).toBe(1);
     expect(traffic.moves[0]).toMatchObject({ targetState: '6-completed' });
     expect(traffic.moves[0]['operatorOverride']).toBeUndefined();
+  });
+
+  test('the decision rail of the Dossier reader collapses answers and grows its comment (AGT-5555)', async ({ page }) => {
+    const document = exampleDecisionDocument();
+    const { workbench } = document;
+    const fixture: Fixture = { ...CONCEPT, dossierPath: workbench.entryPath! };
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await mockApplication(page, fixture, route => json(route, {}));
+    await page.route('**/api/workbenches?project=**', route => json(route, { items: [{ projectName: 'fixture', workbench }], count: 1 }));
+    await page.route(`**/api/projects/*/workbenches/${workbench.id}`, route => json(route, document));
+    await page.route('**/promote-concept**', route => json(route, { source: { decisions: [], tasks: [] }, items: [], promoted: [] }));
+    await openCoreFirst(page, fixture);
+
+    const rail = page.getByTestId('dossier-decision-rail');
+    await expect(rail.getByTestId('dossier-rail-item')).toHaveCount(3, { timeout: 15_000 });
+    await expect(rail.getByTestId('dossier-rail-item').last()).toHaveAttribute('data-question-id', 'backup');
+    await expect(rail.locator('[data-question-id="backup"]').getByTestId('dossier-rail-comment')).toContainText('Ada Owner, 19 Jan 2027');
+    const row = rail.locator('[data-question-id="window"]');
+    await row.locator('[data-option-id="weekday"] input').check();
+    await expect(page.frameLocator('[data-testid="dossier-report-frame"]').locator('[data-option-id="weekday"] input')).toBeChecked();
+    const comment = row.getByRole('textbox', { name: 'Comment' });
+    await expect(comment).toHaveAttribute('rows', '4');
+    await comment.fill(Array.from({ length: 9 }, (_, index) => `Reason ${index + 1}`).join('\n'));
+    await expect(comment).toHaveAttribute('rows', '9');
+    expect(await rail.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(false);
+    if (RESULTS_DIR) mkdirSync(RESULTS_DIR, { recursive: true });
+    for (const value of ['light', 'dark'] as const) {
+      await theme(page, value);
+      if (RESULTS_DIR) await page.getByTestId('dossier-report-workspace')
+        .screenshot({ path: path.join(RESULTS_DIR, `dossier-reader-rail-1440-${value}.png`) });
+    }
   });
 
   test('a held Accept names the reason next to it and accepts with a written owner override', async ({ page }) => {

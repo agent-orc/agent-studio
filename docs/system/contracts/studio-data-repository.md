@@ -16,6 +16,7 @@ workspaces/<workspace>/
   team.json
   team-template.json
   members/<instanceId>/owner-preferences.md
+  portraits/<sha256>.svg
   projects/<project>/
     team.json
     team-template.json
@@ -45,7 +46,7 @@ memory.
 
 The access layer reads a path from one validated commit and returns its contents and that commit's full SHA. A missing file carries the same version. An empty repository has neither a file nor a version. A versioned storage read observes the configured remote and checks the local branch, including hand commits. Run grounds read the locally observed branch, so remote fetches stay off the run path. The worker publishes the validated snapshot for the Memory tab, which serves it without starting Git. It checks the local branch every ten seconds and fetches the configured remote on the maintenance sweep.
 
-File kinds register a path selector and validator. Team member notes use the [existing Markdown contract](team-member-notes.md#markdown-file). Every section holds one fact in its body and requires an ID, kind, source, creation date and expiry date or `never`. A file can hold up to 40 notes. The validator checks the Markdown structure and required fields. The author is responsible for making the prose express one fact. Project and workspace teams use the [team definition contract](team-definition.md#file-format), including checks on rights and cross-file escalation links. Template versions, placement origin and workspace preferences follow the [team catalog contract](team-definition.md#team-catalog). Goal files must pass the goal schema of `GoalContracts` ([goals](../../operations/goals.md#storage)); the file name is the goal key. Rule files for agents are Markdown with a lowercase hyphenated id as file name and at most 16,384 UTF-8 bytes, the limit of the [rule file format](../domains/pipeline.md#mandatory-prompt-rules). A rule whose metadata a launch cannot use is skipped at selection with `invalid-project-rule`, as before. A validator rejects the entire candidate commit on the first invalid registered file and keeps serving the last valid commit. It raises one installation Activity item for the rejected commit, naming the file and error. Correct the file in a subsequent commit. Studio writes are held while the branch tip is invalid.
+File kinds register a path selector and validator. Team member notes use the [existing Markdown contract](team-member-notes.md#markdown-file). Every section holds one fact in its body and requires an ID, kind, source, creation date and expiry date or `never`. A file can hold up to 40 notes. The validator checks the Markdown structure and required fields. The author is responsible for making the prose express one fact. Project and workspace teams use the [team definition contract](team-definition.md#file-format), including checks on rights and cross-file escalation links. Template versions, placement origin and workspace preferences follow the [team catalog contract](team-definition.md#team-catalog). Goal files must pass the goal schema of `GoalContracts` ([goals](../../operations/goals.md#storage)); the file name is the goal key. The portrait folder holds only accepted pictures under their own hash ([member portraits](#member-portraits)). Rule files for agents are Markdown with a lowercase hyphenated id as file name and at most 16,384 UTF-8 bytes, the limit of the [rule file format](../domains/pipeline.md#mandatory-prompt-rules). A rule whose metadata a launch cannot use is skipped at selection with `invalid-project-rule`, as before. A validator rejects the entire candidate commit on the first invalid registered file and keeps serving the last valid commit. It raises one installation Activity item for the rejected commit, naming the file and error. Correct the file in a subsequent commit. Studio writes are held while the branch tip is invalid.
 
 Writes compare the read SHA to the current validated branch tip, validate the candidate files, and publish one Git commit for a changed tree. Explicit owner edits use the acting owner's display name and a synthetic email derived from the stable user ID. Background migration and maintenance use the Studio identity. Automatic note edits are projected from a durable queue and committed together across the installation at most once per UTC day. The batch consumes changes from closed UTC days. The branch update, daily marker and queue updates share one Git ref transaction.
 
@@ -70,6 +71,28 @@ The worker uses the project checkout's path-scoped managed mutation to remove th
 Goals and rules migrate the same way. Until a project's goals and rules receipt exists, readers add the legacy `docs/goals/<KEY>.json` and `.agent-studio/prompt-rules/<id>.md` files of the project repository for names the data repository does not hold. The data worker copies the committed legacy files into one data commit with the receipt, which maps each copied legacy path to its Git object ID. A project with nothing to copy gets an empty receipt. A goal write or rule edit runs the same copy first, so Studio writes no goal or rule file into a project repository. The worker then removes the copied files through the project's path-scoped managed mutation. A legacy file that changed after the copy, or that failed validation and was not copied, is kept in the project and raises one installation Activity item per file and Git object.
 
 Encrypted Studio backups capture the Git repository under the workspace source, including the branch, last valid ref and local notes queues. Isolated restore verification checks Git connectivity for the recovered repository. The archive is also required for an installation using a remote because that remote carries the shared branch. Local queue and validation refs travel in the backup.
+
+## Member portraits
+
+The drawn picture of a team member is `workspaces/<workspace>/portraits/<sha256>.svg`, named by the lowercase SHA-256 of the file (AGT-5549). A [team file](team-definition.md#look-and-voice) names it as `portrait`. A picture never changes; a new drawing is a new file.
+
+| Route | Request and response |
+|---|---|
+| `PUT /api/workspaces/{id}/portraits/{sha256}` | The SVG as body with `Content-Type: image/svg+xml`. A human Owner with `workspace.administer`. Returns `sha256` and `url`. The same picture again returns the same answer without a commit. |
+| `GET /api/workspaces/{id}/portraits/{sha256}` | The picture as `image/svg+xml` with `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'` and an immutable private cache. Needs `workspace.read`. 404 `portrait-not-found`. |
+
+An accepted picture is UTF-8 without a byte order mark, has at most 32 KB and is one `svg` element with a `viewBox` and only `g`, `rect` and `path` inside. It uses only geometry and paint attributes (`viewBox`, `width`, `height`, `x`, `y`, `rx`, `ry`, `d`, `transform`, `opacity`, and the `fill` and `stroke` family) with plain numbers, names, colours and transforms as values. Everything else is refused, for example `script`, `style`, `foreignObject`, `image`, `use`, an event attribute, `href`, `url(`, text, comments and a DOCTYPE. A hand commit passes the same check.
+
+| Refusal | Status and `error` |
+|---|---|
+| Another content type | 415 `portrait-media-type` |
+| More than 32 KB | 413 `portrait-too-large` |
+| The name is not the hash of the content | 400 `portrait-hash-mismatch` |
+| Not an accepted picture | 400 `invalid-portrait` |
+| Unknown workspace | 404 `workspace-not-found` |
+| The data repository cannot complete the write or read, or still warms after a start | 503 `studio-data-unavailable`; try again |
+
+Show a picture only through `<img>`, never as inline markup. Storing a picture does not depend on `TeamPresentation:Write`, because older versions ignore the folder.
 
 ## Chat artifacts
 

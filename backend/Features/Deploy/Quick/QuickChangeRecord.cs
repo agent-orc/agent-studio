@@ -1,12 +1,12 @@
 namespace AgentStudio.Deploy;
 
-/// <summary>How far one quick change came. AGT-5567 adds the states of the deploy.</summary>
+/// <summary>How far one quick change came.</summary>
 public static class QuickChangeStates
 {
     /// <summary>The quick commit exists on top of the live version; nothing is live yet.</summary>
     public const string Prepared = "prepared";
 
-    /// <summary>The change does not qualify; the card goes on as a normal card.</summary>
+    /// <summary>The change does not qualify or did not go live; the card goes on as a normal card.</summary>
     public const string Refused = "refused";
 
     /// <summary>The short check waits for a gate host or runs there (AGT-5566).</summary>
@@ -17,6 +17,18 @@ public static class QuickChangeStates
 
     /// <summary>The short check failed. The quick way ends; the card goes on as a normal card.</summary>
     public const string CheckRed = "check-red";
+
+    /// <summary>
+    /// The change is live in Beta (AGT-5567); review, integration and tests of
+    /// the card go on. A reason means that Studio is taking it back.
+    /// </summary>
+    public const string Live = "live";
+
+    /// <summary>The change is integrated and a full test run that contains it is green.</summary>
+    public const string Tested = "tested";
+
+    /// <summary>The Beta no longer runs the change. The reason says why.</summary>
+    public const string TakenBack = "taken-back";
 }
 
 public sealed record QuickChangeStateEntry(string State, DateTime AtUtc);
@@ -31,6 +43,12 @@ public sealed record QuickChangeCheck(string? RunId, string? SiteSha256, string?
     public static readonly QuickChangeCheck Empty = new(null, null, null, [], []);
 }
 
+/// <summary>AGT-5567: the switch of the Beta to a quick change.</summary>
+/// <param name="AtUtc">When the healthy deploy finished.</param>
+/// <param name="PreviousReleaseId">The release that was live before; a take back returns to it.</param>
+/// <param name="Address">The declared address of the Beta at the switch.</param>
+public sealed record QuickChangeLive(string ReleaseId, DateTime AtUtc, string PreviousReleaseId, string Address);
+
 /// <summary>
 /// AGT-5565: one quick change of a project, keyed by its card.
 /// <c>quickCommit</c> is <c>baseCommit</c>, the version that was live at the
@@ -42,4 +60,7 @@ public sealed record QuickChangeRecord(string Project, string CardKey, string Ta
 {
     /// <summary>Null before the short check begins and in records written before AGT-5566.</summary>
     public QuickChangeCheck? Check { get; init; }
+
+    /// <summary>Null until the change went live and in records written before AGT-5567.</summary>
+    public QuickChangeLive? Live { get; init; }
 }

@@ -313,7 +313,7 @@ public static class RunnerEndpoints
                 var executionContext = executionReadiness.Ready
                     ? chatService.ResolveExecutionContext(projectName, entry.Path)
                     : null;
-                return Results.Ok(new { project = projectName, turns = PresentTurns(chatService, ctx, turns), executionContext, executionReadiness });
+                return Results.Ok(new { project = projectName, turns = PresentTurns(chatService, ctx, turns, chatService.Portraits(projectName, entry.Path)), executionContext, executionReadiness });
             });
 
         runnerGroup.MapPost("/{projectName}/orchestrator-chat",
@@ -333,7 +333,7 @@ public static class RunnerEndpoints
                 {
                     var reply = await chatService.SendAsync(projectName, entry.Path, req, clientId, null, null, ct, ChatSender(ctx));
                     var executionContext = chatService.ResolveExecutionContext(projectName, entry.Path);
-                    return Results.Ok(new { project = projectName, reply = chatService.PresentForViewer(reply, IsChatOwner(ctx)), executionContext });
+                    return Results.Ok(new { project = projectName, reply = chatService.PresentForViewer(reply, IsChatOwner(ctx), chatService.Portraits(projectName, entry.Path)), executionContext });
                 }
                 catch (OrchestratorContextEnvelopeException exception)
                 {
@@ -353,15 +353,16 @@ public static class RunnerEndpoints
         // prefers them without ambiguity (same pattern as the orchestrator
         // session-turn endpoints).
         static IReadOnlyList<OrchestratorChatTurn> PresentTurns(OrchestratorChatService chat, HttpContext context,
-            IReadOnlyList<OrchestratorChatTurn> turns)
+            IReadOnlyList<OrchestratorChatTurn> turns, ChatMemberPortraits portraits)
         {
             var owner = IsChatOwner(context);
-            return turns.Select(turn => chat.PresentForViewer(turn, owner)).ToArray();
+            return turns.Select(turn => chat.PresentForViewer(turn, owner, portraits)).ToArray();
         }
 
         static IReadOnlyList<ChatOpinionGroup> OpinionGroups(HttpContext context, string watchPath,
-            OrchestratorContextKey key, IReadOnlyList<OrchestratorChatTurn> turns) =>
-            context.RequestServices.GetRequiredService<ChatOpinionService>().ReadGroups(watchPath, key, turns, IsChatOwner(context));
+            OrchestratorContextKey key, IReadOnlyList<OrchestratorChatTurn> turns, ChatMemberPortraits portraits) =>
+            context.RequestServices.GetRequiredService<ChatOpinionService>().ReadGroups(watchPath, key, turns, IsChatOwner(context))
+                .Select(portraits.On).ToArray();
 
         static async Task<IResult> ReadContextChat(
             string rawContextKey,
@@ -379,8 +380,9 @@ public static class RunnerEndpoints
             var executionContext = executionReadiness.Ready
                 ? chatService.ResolveExecutionContext(key.ProjectId!, entry.Path, key)
                 : null;
-            return Results.Ok(new { contextKey = key.Value, project = key.ProjectId, turns = PresentTurns(chatService, ctx, turns),
-                opinionGroups = OpinionGroups(ctx, entry.Path, key, turns), executionContext, executionReadiness });
+            var portraits = chatService.Portraits(key.ProjectId!, entry.Path);
+            return Results.Ok(new { contextKey = key.Value, project = key.ProjectId, turns = PresentTurns(chatService, ctx, turns, portraits),
+                opinionGroups = OpinionGroups(ctx, entry.Path, key, turns, portraits), executionContext, executionReadiness });
         }
 
         static async Task<IResult> SendContextChat(
@@ -402,7 +404,7 @@ public static class RunnerEndpoints
             {
                 var reply = await chatService.SendAsync(key.ProjectId!, entry.Path, req, clientId, key, null, ct, ChatSender(ctx));
                 var executionContext = chatService.ResolveExecutionContext(key.ProjectId!, entry.Path, key);
-                return Results.Ok(new { contextKey = key.Value, project = key.ProjectId, reply = chatService.PresentForViewer(reply, IsChatOwner(ctx)), executionContext });
+                return Results.Ok(new { contextKey = key.Value, project = key.ProjectId, reply = chatService.PresentForViewer(reply, IsChatOwner(ctx), chatService.Portraits(key.ProjectId!, entry.Path)), executionContext });
             }
             catch (OrchestratorContextEnvelopeException exception)
             {
