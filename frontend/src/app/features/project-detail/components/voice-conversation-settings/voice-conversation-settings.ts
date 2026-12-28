@@ -4,7 +4,8 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import { SettingGroupComponent } from '@studio/ui/components/setting-group/setting-group.component';
 import { SettingRowComponent } from '@studio/ui/components/setting-row/setting-row.component';
-import { VOICE_KEY_NAME, voiceConversationUrl, type VoiceConversationState } from '../../../../models/voice-conversation.model';
+import { GEMINI_SETTINGS_HREF } from '../../../../models/gemini-key.model';
+import { voiceConversationUrl, type VoiceConversationState } from '../../../../models/voice-conversation.model';
 
 /** AGT-5520: only the Owner switches the voice conversation of the morning round on, and it is off by default. */
 @Component({
@@ -23,7 +24,7 @@ export class VoiceConversationSettingsComponent {
   readonly saving = signal(false);
   readonly message = signal('');
   readonly error = signal('');
-  protected readonly keyName = VOICE_KEY_NAME;
+  protected readonly keyHref = GEMINI_SETTINGS_HREF;
 
   constructor() {
     effect(onCleanup => {
