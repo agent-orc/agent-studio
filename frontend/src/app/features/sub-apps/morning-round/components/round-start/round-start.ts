@@ -2,7 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, inject, input, output } f
 import { NowTickService } from '../../../../../services/now-tick.service';
 import { GeminiKeyLinkComponent } from '../../../../secrets';
 import type { RoundProject } from '../../models/round-project';
-import { portraitOf } from '../../models/round-role';
+import { portraitOf } from '../../../../../domain/morning-round/round-roles';
 import { notStaffed, ready, seatLabel, type RoundSeat, type RoundStop } from '../../models/round-seat';
 import { dayText } from '../../models/round-text';
 

@@ -20,9 +20,9 @@ AGT-3228 and its follow-up, not IP-9 storage adapters.
 
 The platform reads its own root material through `GetForPlatformAsync`, limited
 to the workspace scope and audited like a workload read: today the
-[GitHub App](../setup/github-app.md) private key and client secret. It also reads
-the [Google Gemini key](#google-gemini-key-agt-5605) that way. That key is not
-platform-only: a project may have its own secret with the same name.
+[GitHub App](../setup/github-app.md) private key and client secret, and the
+[Google Gemini key](#google-gemini-key-agt-5605) of the workspace. No workload
+receives these secrets.
 
 ## External stores and selection
 
@@ -529,9 +529,12 @@ and operators can add, rotate and revoke there. Viewers see metadata only.
 ## Google Gemini key (AGT-5605)
 
 The workspace has one Gemini key, stored as `secret://workspace/gemini-api-key`.
-Speech functions read it on the server through `GeminiKey`
-(`backend/Features/Speech/`), which names an audited purpose for each read.
-On the server the name is written once, in `SecretAccessPolicy.GeminiApiKeyName`.
+It has two uses, both on the server in `backend/Features/Speech/` and both
+audited with their purpose: `SpeechService` turns texts into
+[speech](../../system/contracts/filesystem.md#speech-agt-5606), and the test
+below checks the key. On the server the name is written once, in
+`SecretAccessPolicy.GeminiApiKeyName`. The name is reserved for the platform, so
+no workload receives a secret with this name, at any scope.
 
 Settings > Google Gemini (`#/workspace/settings/gemini`) shows whether a key is
 stored, with the day, the person and the last use. The Owner saves, replaces,

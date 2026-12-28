@@ -1,0 +1,24 @@
+<section class="card" [attr.aria-label]="widget().name" [attr.data-testid]="'report-widget-' + widget().id">
+  <header class="head">
+    <h2>{{ widget().name }}</h2>
+    @if (chart()) {
+      <button type="button" class="btn btn--ghost" data-testid="report-widget-view" (click)="asTable.set(!asTable())">{{ asTable() ? 'Chart' : 'Table' }}</button>
+    }
+  </header>
+  <p class="sentence">@if (sentence()) {{{ sentence() }}. }Source: <a [href]="sourceHref()">{{ widget().source.label }}</a></p>
+  <div class="content">
+    @if (chart(); as drawn) {
+      @if (asTable()) {
+        <table [attr.aria-label]="spoken()">
+          <tbody>
+            @for (row of rows(); track $index) { <tr><th scope="row">{{ row.label }}</th><td>{{ row.value }}</td></tr> }
+          </tbody>
+        </table>
+      } @else {
+        <app-report-chart size="large" [chart]="drawn" [spoken]="spoken()" [asOfUtc]="widget().asOfUtc" />
+      }
+    } @else {
+      <app-widget-headline [widget]="widget()" />
+    }
+  </div>
+</section>

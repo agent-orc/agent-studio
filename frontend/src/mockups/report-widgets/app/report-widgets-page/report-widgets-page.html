@@ -1,0 +1,12 @@
+<main>
+  <h1>Small, for a tile</h1>
+  <div class="tiles">
+    @for (widget of widgets; track widget.id) {
+      <div class="tile" [attr.data-testid]="'tile-' + widget.id"><app-report-widget-tile [widget]="widget" /></div>
+    }
+  </div>
+  <h1>Large, for a report</h1>
+  <div class="cards">
+    @for (widget of widgets; track widget.id) { <app-report-widget-card [widget]="widget" /> }
+  </div>
+</main>

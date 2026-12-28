@@ -123,7 +123,11 @@ their `vsCodeLayout` flag) with the shell of prototype Increment 3
   you and account;
 - a view bar that names the open view, shows the view tabs of the active area
   and hosts the board and task toolbars (`studio-tab-actions`);
-- one view at a time, and the `<app-status-bar>` footer with compact weekly quota readings on desktop.
+- one view at a time, and from 768 px the `<app-status-bar>` footer with compact
+  weekly quota readings. Below 768 px the footer is hidden and its grid row is
+  zero, so the view reaches the screen edge (AGT-5489). The phone page Now shows
+  running work, review, recoveries and quota instead, and the header's More menu
+  holds the project chat button.
 
 `StudioTabStateService` keeps the 20 most recently used views for Back-on-close;
 there is no tab strip. The retired sidebar panels became pages or panels: the
@@ -337,6 +341,9 @@ At 390 px the Studio board shows one lane at a time. The Board lane picker
 selects a workflow lane or delivery column; the chosen group supplies the
 single visible board track. Workspace settings replace their section tabs with
 a picker below 760 px, keeping the section content at the top of the page.
+Below 768 px a project page has one menu button with the name of the current
+page; it opens the list of project pages as a bottom sheet. There is no status
+bar at this width.
 The root app initializes `ThemeService` before authentication so the auth gate
 uses the same saved or system-resolved light and dark tokens as Studio.
 
@@ -379,8 +386,10 @@ lives in `features/mobile/`:
   page owns `pages/<page>/`. The kit (`kit/`) holds `_mobile-kit.scss` (the
   mockup's `m-*` classes on `--studio-*` tokens and the `--studio-mobile-*`
   text sizes, loaded by the root without encapsulation under `.m-app`),
-  `app-mobile-page`, `app-mobile-sheet`, `app-mobile-state` and
-  `app-mobile-undo`. A page sets its tab count through `MobileBadgesService`.
+  `app-mobile-page`, `app-mobile-state` and `app-mobile-undo`. The bottom sheet
+  `app-mobile-sheet` lives in `src/app/components/mobile-sheet/`, because the
+  project navigation of the Studio uses it too; its `swipe` input adds closing
+  by a pull down. A page sets its tab count through `MobileBadgesService`.
   The menu sets the theme through the `MOBILE_THEME` token the app root provides,
   which keeps the desktop shell's modules out of the phone chunk.
   `app-mobile-page` takes its lead line as the `lead` input, or as projected
@@ -390,7 +399,9 @@ lives in `features/mobile/`:
   route. `MobileNowService` reads it every 20 seconds while the page is open and
   visible, and at once on return. A failed read keeps the last answer on
   screen and says the time it is from. The server writes the problem sentences; `now-text.ts` holds
-  the other wording of the page.
+  the other wording of the page. The rows Review and Recovery stand in for the
+  status bar that phones do not show; a person without installation access sees
+  no Recovery row. Recoveries are decided in the full Studio from 768 px.
 - The Decide page (AGT-5395) lives in `pages/decide/`; its two services and their
   models are in `features/decide/`, shared with the morning round. What a list keeps
   on the phone and the count on the tab go through `DECIDE_LIST_HOST`
@@ -550,15 +561,20 @@ writes nothing before "Send" on its last page.
 - Addresses: `#/apps/morning-round/<project>/all`, `/<role>` and `/minutes`. An incomplete
   address is completed with the project shown last on this device
   (`atp.studio.morning-round.project`), else the first one.
-- `models/round-role.ts` holds the six roles: order, line under the name, figure
+- `domain/morning-round/round-roles.ts` holds the six roles with their order, title
   and portrait (`src/assets/portraits/<role>.svg`, served as
-  `assets/portraits/`, only through `<img>`).
+  `assets/portraits/`, only through `<img>`). `models/round-role.ts` adds the line
+  under the name and the figure.
 - `MorningRoundService` reads every part on its own, so one failed read shows
   "Not available" and the others stay. The member of a role is the working instance
   placed in the project, else the one in the workspace. The sentence is
   `statusReason` of its newest completed report, else the first open item.
 - The figures are pure functions in `models/round-figures.ts`. "Wait for review" is
   the median of the cycle-time stage `reviewWait`.
+- The server computes the same six figures for the
+  [board of the round](../contracts/filesystem.md#morning-round-board-agt-5603).
+  `testdata/morning-round/figures.json` holds both sides to the same words:
+  `round-figures.parity.spec.ts` and `MorningRoundBoardParityTests` read it.
 - The decisions (AGT-5497) are the group `questions` of `DecideListService`, for the
   project and for the whole workspace (operator approvals name no project).
   `roleOfQuestion` in `models/round-question.ts` picks the page: release and deploy
@@ -577,6 +593,32 @@ writes nothing before "Send" on its last page.
 - `reads` and `actions` in `sub-app.registry.ts` list every route the page requests;
   `POST /api/operator/attention/detail` only reads. `frontend/e2e/sub-apps/morning-round.spec.ts`
   and `morning-round-decisions.spec.ts` fail for a request that is not listed.
+
+### Round player (AGT-5607)
+
+`features/round-player/` speaks the texts of the morning round. A page places
+`<app-round-player [project] [names]>` for the whole round or
+`<app-member-player [project] [instanceId] [name]>` for one member; `project` is the
+project name, `names` maps an instance id to a name. No Studio page places
+them yet.
+
+- `RoundSpeechService` reads `GET /api/projects/{project}/morning-round/speech` once
+  per project, however many players show it, and again every ten seconds while its
+  state is `preparing`. The contract is `models/round-speech.ts`; the server
+  route is AGT-5606. An answer of another shape counts as a failed read, with "Try again".
+- `RoundPlayerService` holds the one audio element of Studio, so a second player
+  replaces the first. Sound starts only from a click and stops when its player leaves the
+  page. `progress` maps an instance id to 0 to 1, for tiles that show it.
+- `models/round-fit.ts` fits the round to the time: one part each, then the second to
+  fourth parts in the order of the members while the round stays within the time
+  plus 0.5 s. `fixedParts` is kept. The time is remembered per device in
+  `atp.studio.round-player.seconds` (75 at first). A member played alone is as
+  long as in that round. Moving the slider while the round plays changes only what is
+  still to come.
+- `models/spoken-words.ts` spreads the words over a part by their characters. The
+  server sends no word times, so the mark is an estimate.
+- `frontend/e2e/round-player/round-player.spec.ts` covers both players on the empty page of
+  the `round-player-mockup` app, which it builds itself.
 
 ## Manual task creation
 
@@ -1532,9 +1574,11 @@ occur. It is not a claim about tunnel transfer time.
   [concepts/cycle-time-stage-model.md](../../concepts/cycle-time-stage-model.md).
 - `frontend/src/app/features/improvements/`: the view Improvements of Insights
   (AGT-5423), `#/projects/<project>/improvements`. It reads
-  `GET /api/projects/{projectName}/improvements/losses` and
-  `GET /api/projects/{projectName}/improvements` once when it opens, without
-  polling, and shows where the time goes, the cards in work and what helped.
+  `GET /api/projects/{projectName}/improvements/losses`,
+  `GET /api/projects/{projectName}/improvements` and
+  `GET /api/projects/{projectName}/improvements/missed-faults` (AGT-5584) once
+  when it opens, without polling, and shows where the time goes, the cards in
+  work, what helped, and the faults that the tests of a card did not find.
   Each request fails and retries on its own. The sidebar item Insights still
   opens Cycle time (`startView` in `studio-nav.model.ts`). See
   [improvements](../../operations/improvements.md#page).
@@ -1557,7 +1601,12 @@ occur. It is not a claim about tunnel transfer time.
   left rail (`project-shell`) is a collapsible-segment tree
   (Insight / Quality / Context / Config). Its inventory and grouping are
   defined once in `project-shell/project-shell.config.ts`; edit that file, not
-  the template, to add or move a rail entry. Context contains Architecture,
+  the template, to add or move a rail entry. Below 768 px `project-phone-nav`
+  replaces the rail and its splitter (AGT-5489): one button names the current
+  page and opens `app-mobile-sheet` with the same groups and pages, always
+  expanded, plus the activity feed. A page opens after the sheet has removed its
+  history entry (`closeThen`), so one step back returns to the page before.
+  Context contains Architecture,
   Project Graph, Wiki, Agent Docs (the AGENTS.md-style instructions agents read
   on their own, key `steering`), and Prompts. Project Graph (`project-graph`)
   consumes the read-only
@@ -2348,6 +2397,14 @@ Edit and Evaluate buttons are for the Owner. The pages for Agent roles,
 templates and skills lead back to Manage, all others to People. When the
 server asks for a second factor on Renew or Stop, the code field opens in that
 row and the action runs after the verification.
+
+When members stand still, **People** shows the sentences of the Needs you item
+above the chart, with the same button or link (`app-team-standstill`, AGT-5391).
+A tile and a list row then say "Permission ended" or "Sessions fail" instead of
+"Active" or "Shadow"; an ended permission wins when both apply. The rules are in
+[Team stands still](tasks.md#team-stands-still-agt-5391). In the session list of
+a member, waiting sessions in a row with the same reason are one line: "No
+session since 23 December: The permission of this member has ended.".
 
 A member is overdue when its latest report is older than its report period;
 before the first report the period starts with `activatedAt`. Paused, inactive

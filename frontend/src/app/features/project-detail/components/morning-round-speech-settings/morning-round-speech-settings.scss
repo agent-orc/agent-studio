@@ -1,0 +1,9 @@
+@use '../../../../../styles/mixins' as m;
+
+@include m.action-buttons;
+
+:host { display: block; }
+
+a.btn { text-decoration: none; }
+
+.morning-round-speech__used { font-variant-numeric: tabular-nums; }

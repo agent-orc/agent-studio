@@ -1,6 +1,6 @@
 import { signal, type WritableSignal } from '@angular/core';
 import type { TeamGrantRenewal, TeamManageAction } from '../team-manage/team-manage';
-import type { TeamRightsDuration } from '../team-rights.model';
+import type { TeamRightsDuration } from '../../../models/team-standstill.model';
 import type { TeamMemberEntry } from './team-member-team.model';
 
 type StepUp = () => void;

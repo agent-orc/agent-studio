@@ -3,6 +3,7 @@ using AgentStudio.Deploy;
 using AgentStudio.Operator;
 using AgentStudio.Pipeline;
 using AgentStudio.Projects;
+using AgentStudio.Runner;
 using AgentStudio.TaskServer.Contracts;
 using Xunit;
 
@@ -220,6 +221,15 @@ public sealed class OperatorNowProjectionTests
         ] };
         Assert.Equal(new NowSubscription("claude", 42, Now.AddDays(2)),
             Assert.Single(OperatorNowProjection.Subscriptions(report, Now)));
+    }
+
+    [Fact]
+    public void Recoveries_count_what_a_person_decides_and_leave_metadata_sidecars_out()
+    {
+        PendingCrashRecovery Found(string? job, params string[] files) => new() { Id = "r", JobId = job, Files = files };
+        Assert.Equal(0, OperatorNowProjection.Recoveries([]));
+        Assert.Equal(2, OperatorNowProjection.Recoveries([Found(null, "evidence/a.meta.json"), Found(null, "src/app.cs"),
+            Found("ALPHA-1", "evidence/b.meta.json")]));
     }
 
     [Fact]

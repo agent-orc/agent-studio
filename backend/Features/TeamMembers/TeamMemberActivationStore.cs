@@ -179,6 +179,8 @@ public sealed record TeamMemberListResponse(string WorkspaceId, IReadOnlyList<Te
     public bool PermissionUntilEnded { get; init; }
     /// <summary>The serving members whose grant paused after 30 days without a completed run.</summary>
     public IReadOnlyList<PausedTeamGrant> PausedPermissions { get; init; } = [];
+    /// <summary>Why the team stands still (AGT-5391); null while it works.</summary>
+    public TeamStandstill? Standstill { get; init; }
 }
 
 /// <summary>

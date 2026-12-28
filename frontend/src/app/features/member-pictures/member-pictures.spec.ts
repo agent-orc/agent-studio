@@ -15,16 +15,50 @@ const recipes: MemberPictureRecipe[] = pictures.flatMap((picture) =>
 const label = ({ set, picture, colour }: MemberPictureRecipe) => `${set}/${picture}/${colour}`;
 
 describe('member pictures', () => {
-  it('offers three sets of twelve pictures in six colours', () => {
+  it('offers five sets of twelve pictures in six colours', () => {
     expect(memberPictureSets.map(({ set, pictures: names }) => [set, new Set(names).size])).toEqual(
       [
         ['flowers', 12],
+        ['birds', 12],
+        ['animals', 12],
         ['toys', 12],
         ['patterns', 12],
       ],
     );
     expect(memberPictureColours).toEqual(['Blue', 'Orange', 'Green', 'Red', 'Teal', 'Violet']);
-    expect(recipes).toHaveLength(216);
+    expect(recipes).toHaveLength(360);
+  });
+
+  it('names the birds and the animals', () => {
+    const names = (set: string) => memberPictureSets.find((entry) => entry.set === set)?.pictures;
+    expect(names('birds')).toEqual([
+      'Pelican',
+      'Toucan',
+      'Flamingo',
+      'Owl',
+      'Penguin',
+      'Parrot',
+      'Hummingbird',
+      'Puffin',
+      'Rooster',
+      'Peacock',
+      'Swan',
+      'Kiwi',
+    ]);
+    expect(names('animals')).toEqual([
+      'Fox',
+      'Panda',
+      'Elephant',
+      'Lion',
+      'Frog',
+      'Turtle',
+      'Whale',
+      'Octopus',
+      'Hedgehog',
+      'Giraffe',
+      'Koala',
+      'Rabbit',
+    ]);
   });
 
   it('draws well-formed SVG with only the allowed elements and at most 32 KB', () => {
@@ -52,12 +86,12 @@ describe('member pictures', () => {
     expect(second).toEqual(first);
   });
 
-  it('draws 36 different pictures, each different in every colour', () => {
+  it('draws 60 different pictures, each different in every colour', () => {
     for (const colour of memberPictureColours) {
       const shapes = pictures.map(({ set, picture }) => draw(set, picture, colour));
-      expect(new Set(shapes).size, colour).toBe(36);
+      expect(new Set(shapes).size, colour).toBe(60);
     }
-    expect(new Set(recipes.map(drawRecipe)).size).toBe(216);
+    expect(new Set(recipes.map(drawRecipe)).size).toBe(360);
   });
 
   it('draws from a recipe that was stored as JSON', () => {

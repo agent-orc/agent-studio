@@ -1,0 +1,6 @@
+backend/Features/Security/Iam/AccessSecurityStore.OperatorSignIn.cs
+backend/Features/Security/Iam/OperatorSignIn/OperatorDpopVerifier.cs
+backend/Features/Security/Iam/OperatorSignIn/OperatorSignInEndpoints.cs
+backend/Features/Security/Iam/OperatorSignIn/OperatorSignInModels.cs
+backend/Features/Security/PasswordSecretHasher.cs
+contracts/TaskServer.Contracts/SecondFactorCodes.cs

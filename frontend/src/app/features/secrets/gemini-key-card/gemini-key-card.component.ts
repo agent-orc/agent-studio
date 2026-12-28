@@ -2,6 +2,8 @@ import { DatePipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, ElementRef, Injector, afterNextRender, computed, inject, signal, viewChild } from '@angular/core';
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
+import { SettingGroupComponent } from '@studio/ui/components/setting-group/setting-group.component';
+import { SettingRowComponent } from '@studio/ui/components/setting-row/setting-row.component';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { InlineConfirmComponent } from '../../../components/inline-confirm/inline-confirm.component';
 import { GeminiKeyService, type GeminiKeyResult } from '../gemini-key.service';
@@ -21,7 +23,7 @@ const RESULTS: Readonly<Record<GeminiKeyResult, { tone: StatusTone; label: strin
 @Component({
   selector: 'app-gemini-key-card',
   standalone: true,
-  imports: [DatePipe, InlineConfirmComponent, PendingButtonDirective, StatusIndicatorComponent],
+  imports: [DatePipe, InlineConfirmComponent, PendingButtonDirective, SettingGroupComponent, SettingRowComponent, StatusIndicatorComponent],
   templateUrl: './gemini-key-card.component.html',
   styleUrl: './gemini-key-card.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -40,6 +42,14 @@ export class GeminiKeyCardComponent {
 
   protected readonly formOpen = computed(() => this.key.isOwner()
     && (this.key.state() === 'missing' || (this.key.state() === 'stored' && this.replacing())));
+  protected readonly status = computed<{ tone: StatusTone; label: string }>(() => {
+    switch (this.key.state()) {
+      case 'stored': return { tone: 'success', label: 'Stored' };
+      case 'missing': return { tone: 'neutral', label: 'Not stored' };
+      case 'unreadable': return { tone: 'danger', label: 'Cannot be read' };
+      default: return this.key.unavailable() ? { tone: 'danger', label: 'Not available' } : { tone: 'running', label: 'Loading' };
+    }
+  });
   /** Who stored the version in use, and when. */
   protected readonly stored = computed(() => {
     const record = this.key.record();

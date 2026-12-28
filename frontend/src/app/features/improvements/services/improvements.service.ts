@@ -1,9 +1,9 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import type { Observable } from 'rxjs';
-import type { ImprovementCardsResponse, ImprovementLossList } from '../models/improvements.model';
+import type { ImprovementCardsResponse, ImprovementLossList, MissedFaultList } from '../models/improvements.model';
 
-/** Reads the two stored results of the improvement loop. Nothing here writes or polls. */
+/** Reads the stored results of the improvement loop. Nothing here writes or polls. */
 @Injectable({ providedIn: 'root' })
 export class ImprovementsService {
   private readonly http = inject(HttpClient);
@@ -14,6 +14,10 @@ export class ImprovementsService {
 
   cards(projectName: string): Observable<ImprovementCardsResponse> {
     return this.http.get<ImprovementCardsResponse>(this.base(projectName));
+  }
+
+  missedFaults(projectName: string): Observable<MissedFaultList> {
+    return this.http.get<MissedFaultList>(`${this.base(projectName)}/missed-faults`);
   }
 
   private base(projectName: string): string {

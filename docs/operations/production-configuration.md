@@ -312,6 +312,7 @@ Task Server bootstrap reads `LISTEN_URL`, `STORE_PATH`, `BACKUP_PATH`, and `AUTH
 | <code>Management:BackupRetention</code> | <code>12</code> | Default | Default | Default | [BackupOptions.cs](../../backend/Features/Management/Backups/BackupOptions.cs) |
 | <code>Management:ServerId</code> | <code>Environment.MachineName.ToLowerInvariant()</code> | Default | Default | Default | [ManagementService.cs](../../backend/Features/Management/ManagementService.cs) |
 | <code>ModelWatch:Providers</code> | section | Default | Default | Default | [InstallationModelWatch.cs](../../backend/Features/TeamMembers/ModelWatch/InstallationModelWatch.cs) |
+| <code>MorningRound:SourceBudgetMs</code> | <code>1500</code> | Default | Default | Default | [RoundBoardService.cs](../../backend/Features/MorningRound/Board/RoundBoardService.cs) |
 | <code>NODE_COMPILE_CACHE</code> | <code>unset</code> | Default | Default | Default | [RemoteGateWorker.cs](../../backend/Features/Gates/RemoteGateWorker.cs) |
 | <code>Operations:Agents:local</code> | unset | <code>container-agent</code> | Default | Default | Deployment files above |
 | <code>Operations:Agents:{hostId}</code> | <code>unset</code> | Default | Default | Default | [HostOperationEndpoints.cs](../../backend/Features/Security/HostCertificates/HostOperationEndpoints.cs) |

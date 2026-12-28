@@ -183,8 +183,13 @@ deleted file only loses the history. Writers use
 `POST /api/v1/failure-fingerprints`; see
 [the API](../domains/tasks.md#without-a-standalone-task-server).
 
-`<TaskRepository>/.metadata/morning-rounds/` holds the texts of the morning
-round; see [Morning rounds](#morning-rounds-agt-5543).
+`<TaskRepository>/.metadata/morning-rounds/` holds the texts and the daily values
+of the morning round, `<TaskRepository>/.metadata/morning-round-choices/` the
+widgets the Owner chose; see [Morning rounds](#morning-rounds-agt-5543) and
+[Morning round board](#morning-round-board-agt-5603).
+
+`<TaskRepository>/.metadata/speech/` holds spoken sounds and their monthly
+budget; see [Speech](#speech-agt-5606).
 
 `<TaskRepository>/.metadata/migrations/superseded-commits-v1.json` is the
 durable report and completion marker for the one-time historical delivery-round
@@ -280,6 +285,126 @@ is empty. The route needs the Owner role (`workspace.administer`); any other
 signed-in person gets 403. An unknown project answers 404 `not-found`, another date format 400
 `invalid-date`, and an unreadable file 500 `round-unreadable`. No route writes a
 round; the sessions of the members do that inside Studio.
+
+### Morning round board (AGT-5603)
+
+`GET /api/projects/{projectName}/morning-round/board` returns `{date, members}`
+with one member per role, in the order of the page. A member has three key
+figures, a comparison, all widgets of the role with their chart data, and the
+chosen widget ids `overview` and `report`. Studio computes every figure from
+stored facts (`backend/Features/MorningRound/Board/`); a member never writes one.
+The records are in `RoundBoardContract.cs`, the widgets in `RoundWidgetCatalog.cs`.
+
+- A widget nobody measures has `state` `not-measured`, `chart` null and a `reason`
+  in plain words. A failing source does this to its own widgets only.
+- The comparison is today, yesterday and last week; for the release manager it is
+  the last three deploys. A value that is not stored is "–".
+- `judgement` says whether a value or its change is good for the project.
+- Every source is kept for 60 seconds. The answer waits at most
+  `MorningRound:SourceBudgetMs` (1500) for them. A slower source shows its last
+  reading, or that it is still being read, and comes with a later answer.
+
+`<TaskRepository>/.metadata/morning-rounds/<workspace id>/<project id>/figures/<yyyy-MM-dd>.json`
+keeps the values of a local day that no other store has a history of. The first
+read of the day writes them. The end of a round, when every role has a text, has
+failed or is not staffed, replaces them, except the open questions, which belong to
+the person who asks. A file is kept for 35 days. A missing or unreadable day
+counts as not stored.
+
+```json
+{
+  "schemaVersion": 1, "date": "2026-12-28",
+  "values": { "goals.on-course": 5, "goals.watch": 1, "questions.due": 1, "questions.open": 3, "quota.expected": 93.5, "systems.running": 2 },
+  "expiredQuotas": [{ "subscription": "claude", "resetUtc": "2026-12-24T06:00:00Z", "unusedPercent": 12.5 }]
+}
+```
+
+`expiredQuotas` goes from day to day, up to eight resets per subscription,
+because the quota readings themselves are kept for two weeks.
+
+`PUT /api/projects/{projectName}/morning-round/board/{roleId}/choice` with
+`{"overview": "test-grid", "report": ["test-grid", "open-bugs"]}` stores the
+widgets of one role and returns them. The choices of a project are in
+`<TaskRepository>/.metadata/morning-round-choices/<workspace id>/<project id>.json`
+as `{schemaVersion, roles}`. This is a setting, so workspace commits keep it.
+Without a choice the overview shows the first widget and the report the first
+three, for the quality lead four.
+
+Both routes need the Owner role (`workspace.administer`). The choice is refused with:
+
+| Status and code | Refused |
+|---|---|
+| 404 `not-found` | An unknown project or role |
+| 400 `choice-incomplete` | No widget for the overview, or an empty report |
+| 400 `unknown-widget` | An id that is not a widget of the role |
+| 400 `duplicate-widget` | A widget twice in the report |
+| 400 `too-many-widgets` | More than four widgets for the report |
+| 500 `choice-not-stored` | The file could not be read or written; the earlier choice stays |
+
+### Speech (AGT-5606)
+
+`<TaskRepository>/.metadata/speech/` holds the texts Studio had spoken by a
+Gemini voice. The files are runtime state: workspace commits exclude the
+directory.
+
+| File | Content |
+|---|---|
+| `sounds/<id>.wav` | The sound: WAV, 16 bit. The id is the SHA-256 hash of text, voice, style and model, so the same text is never spoken twice |
+| `sounds/<id>.json` | `{schemaVersion, id, model, voice, seconds, levels, createdAtUtc, keepUntilUtc}`. Written after the WAV file; a sound without it does not count |
+| `budget.json` | `{schemaVersion, monthlyLimitUsd, month, usedUsd}` for the whole workspace. An unreadable file stops every request and is never replaced |
+
+`levels` are twelve loudness values per second from 0 to 100, where 100 is full
+scale and 0 is 50 decibels below it or less.
+
+`SpeechService` (`backend/Features/Speech/`) turns a text, a voice and a style
+into sound and does not know the morning round. It reads the key
+`secret://workspace/gemini-api-key`, sends one request at a time and names the
+model `gemini-3.8-flash-tts`. When that model refuses for quota it uses
+`gemini-3.8-flash-lite-tts`, then waits for the minute limit. A sound gets at
+most three requests. The caller says how long it needs the sound; after that the
+sound is deleted. A sound of a round stays while the round is among the last
+seven local days, at most two days longer.
+
+The amount used is a calculation from Google's list price, not a bill: one token
+per four characters of text and style, and 25 tokens per second of sound. The
+price of the day applies; Google doubles it on 1 January 2027. The month is the
+calendar month in UTC. The limit is checked before each request, so the last
+sound may pass it.
+
+A stored round text wakes `RoundSpeechWorker`. It speaks what is missing of the
+newest round of every project with the setting on: the main sentence and the
+details in up to four parts, a fifth sentence joined to the last part, every
+`{f:<fact id>}` replaced by its stored value and signs such as "%" and card keys
+written out. A failure is logged and leaves the round as it is. A sound whose
+three requests failed is tried again after a restart or when the Owner switches
+the setting on.
+
+| Route | Answer |
+|---|---|
+| `GET /api/projects/{projectName}/morning-round/speech` | `{state, members: [{instanceId, roleId, voice, rate, fixedParts, parts: [{text, seconds, levels, url}]}]}` for the newest round. `text` is the text as it was spoken. A part appears when its sound is stored |
+| `GET` and `PUT /api/projects/{projectName}/morning-round/speech/setting` | `{enabled, canEdit}`; the write takes `{enabled}`. The project setting "Read the morning round aloud", off by default and stored in `project-settings.json` as `readMorningRoundAloud`. Everyone who reads the project reads it |
+| `GET /api/workspace/speech` | `{keyStored, month, monthlyLimitUsd, usedUsd, calculated}` with `calculated` always true. `keyStored` is false too while a refused key pauses |
+| `PUT /api/workspace/speech/limit` | Takes `{monthlyLimitUsd}`, 0 to 1000, 5 by default; answers like the route above. Another amount is 400 `invalid-limit` |
+| `POST /api/workspace/speech/sample` | Takes `{voice, style?}`, speaks one fixed sentence and answers `{url, seconds}`. It needs the key, not the project setting, and counts against the limit. 400 `unknown-voice` or `invalid-style`, 409 `no-key` or `limit`, 502 `speech-failed` |
+| `GET /api/workspace/speech/sounds/{id}` | The `url` of a part or a sample: `audio/wav`, range requests, private cache |
+
+The state is the first of these that holds:
+
+| State | Meaning |
+|---|---|
+| `off` | The setting is off. `members` is empty |
+| `limit` | The monthly limit is reached, until the next month or a higher limit. Stored parts stay playable |
+| `ready` | Every part has its sound |
+| `no-key` | No key is stored, or Google refused it within the last hour |
+| `preparing` | Parts are still to be spoken |
+| `ready` | Some parts have their sound and the others failed |
+| `none` | There is no text of the last seven days, or no part could be spoken |
+
+All routes except the read of the setting need the Owner role
+(`workspace.administer`). The writes and the sample also refuse a service
+account with 403 `owner-required`. An unknown project answers 404 `not-found`,
+an unreadable budget 500 `speech-unreadable`. The audit records changes as
+`project.morning-round-speech.set` and `workspace.speech-limit.set`.
 
 ## Operational Boundary
 

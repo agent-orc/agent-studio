@@ -25,7 +25,8 @@ test.setTimeout(240_000);
 
 function goal(key: string, type: GoalView['type'], state: GoalView['state'], title: string): GoalView {
   return {
-    key, type, title, state, owner: 'steering', ownerName: 'Morgan (Lead)', contributors: [], measure: type === 'outcome' ? 'Median lead time' : null,
+    key, type, title, state, owner: 'steering', ownerName: 'Morgan (Lead)',
+    responsible: { handle: '@morgan', name: 'Morgan (Lead)', role: 'steering', filled: true, instanceId: 'prs_morgan' }, contributors: [], measure: type === 'outcome' ? 'Median lead time' : null,
     targetDate: null, health: state === 'active' ? 'on-track' : null, heldAs: null,
     check: type === 'guardrail' ? { what: 'Escalated cards per week', frequency: 'weekly' } : null,
     threshold: null, consequence: null, reviewDate: null, rank: type === 'guardrail' ? 1 : null, hardLimit: false, continuesOutcome: null,

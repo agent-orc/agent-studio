@@ -122,6 +122,11 @@ public static class TimelineEventKinds
     /// advertised limit; this event never reopens the coding run.
     /// </summary>
     public const string ResultArtifactsPartial = "result_artifacts_partial";
+    /// <summary>
+    /// AGT-5597: the delivered <c>results/picture-pairs.json</c> does not match
+    /// its schema and is ignored. The summary names the reasons.
+    /// </summary>
+    public const string PicturePairsIgnored = "picture_pairs_ignored";
     /// <summary>A Progress requeue was replaced by forward recovery of a completed immutable result.</summary>
     public const string SettledRunRecovered = "settled_run_recovered";
     /// <summary>A pipeline pre-step started (ADR-0045).</summary>

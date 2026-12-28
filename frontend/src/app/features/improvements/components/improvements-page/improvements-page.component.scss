@@ -148,7 +148,68 @@ a:focus-visible {
   font-size: var(--studio-font-size-sm);
 }
 
+// First the shared control, so that both kinds of row keep the layout below.
+.reason--control { @include m.disclosure-control; }
+
+.reason {
+  display: grid;
+  grid-template-columns: var(--studio-spacing-3) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--studio-spacing-3);
+  min-height: var(--studio-row-min-h-interactive-default);
+  margin: 0;
+  padding-inline: var(--studio-spacing-2);
+  font-size: var(--studio-font-size-md);
+}
+
+.reason__label {
+  grid-column: 2;
+  color: var(--studio-fg-strong);
+}
+
+p.reason .reason__label { color: var(--studio-fg-dim); }
+
+.reason__count {
+  color: var(--studio-fg-strong);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.faults {
+  display: grid;
+  gap: var(--studio-spacing-3);
+  margin: 0;
+  padding: var(--studio-spacing-1) var(--studio-spacing-2) var(--studio-spacing-3) var(--studio-spacing-6);
+  list-style: none;
+  font-size: var(--studio-font-size-sm);
+}
+
+.fault {
+  display: grid;
+  gap: var(--studio-spacing-1);
+  min-width: 0;
+}
+
+.fault__test {
+  color: var(--studio-fg-strong);
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.fault__facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-1) var(--studio-spacing-3);
+  color: var(--studio-fg-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.fault__run { color: var(--studio-accent-3-strong); }
+
 @media (max-width: 699.98px) {
+  .reason { min-height: var(--studio-target-coarse-min); }
+
   .loss {
     grid-template-columns: auto auto minmax(0, 1fr) auto;
     gap: var(--studio-spacing-1) var(--studio-spacing-2);
@@ -173,12 +234,18 @@ a:focus-visible {
     min-height: var(--studio-target-coarse-min);
   }
 
-  .improvements__examples a {
+  .improvements__examples a,
+  .fault__facts a {
     display: flex;
     align-items: center;
     min-width: var(--studio-target-coarse-min);
     min-height: var(--studio-target-coarse-min);
   }
+
+  // The date keeps its own line, so that both links stay together below it.
+  .fault { gap: 0; }
+  .fault__facts { row-gap: 0; }
+  .fault__facts > :first-child { flex-basis: 100%; }
 
   .improvements__more,
   .improvements__error button { min-height: var(--studio-target-coarse-min); }

@@ -40,16 +40,10 @@ public static partial class SecretAccessPolicy
     /// </summary>
     public static bool IsPlatformOnly(string? name)
         => name is GitHubAppPrivateKeyName or GitHubAppClientSecretName or GitHubPublishAppPrivateKeyName
-            or GitHubProvisioningTokenName or PushSigningKeyName
+            or GitHubProvisioningTokenName or PushSigningKeyName or GeminiApiKeyName
             or "quality-studio/api-token" or "quality-studio/signing-key"
             || name?.StartsWith(BenchUsageReaderPrefix, StringComparison.OrdinalIgnoreCase) == true
                 && Guid.TryParseExact(name[BenchUsageReaderPrefix.Length..], "N", out _);
-
-    /// <summary>
-    /// Workspace secrets the platform reads for itself. The Gemini key is not
-    /// platform-only: its name is an ordinary one that a project may already use.
-    /// </summary>
-    public static bool IsPlatformReadable(string? name) => name == GeminiApiKeyName || IsPlatformOnly(name);
 
     public static SecretAccessDecision ForWorkload(SecretReference reference, SecretWorkload workload, string? purpose)
     {

@@ -46,8 +46,12 @@ public class ScreenshotIndexService
     public IReadOnlyList<TaskScreenshot> ListJobScreenshots(string jobId, string? watchPath)
     {
         var info = _scanner.FindJob(jobId, watchPath);
-        if (info == null) return [];
+        return info == null ? [] : ListScreenshots(info);
+    }
 
+    /// <summary>The same listing for a card the caller already holds.</summary>
+    internal IReadOnlyList<TaskScreenshot> ListScreenshots(TaskInfo info)
+    {
         var resultsDir = Path.Combine(info.FolderPath, "results");
         if (!Directory.Exists(resultsDir)) return [];
 

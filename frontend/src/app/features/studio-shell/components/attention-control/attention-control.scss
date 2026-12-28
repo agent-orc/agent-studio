@@ -211,6 +211,14 @@
   }
 }
 
+// Each case of a team that stands still is its own line.
+.attention-list__row[data-attention-type='team-standstill'] .attention-list__reason {
+  display: block;
+  overflow: visible;
+  white-space: pre-line;
+  -webkit-line-clamp: unset;
+}
+
 // Commit and image identities remain readable even on a narrow status dialog.
 .attention-list__row[data-attention-type='review-host.drift'] .attention-list__reason {
   display: block;

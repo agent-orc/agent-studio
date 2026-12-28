@@ -1,0 +1,12 @@
+@let drawn = chart();
+@switch (drawn.form) {
+  @case ('columns') { <app-columns-chart [chart]="drawn" [size]="size()" /> }
+  @case ('line') { <app-line-chart [chart]="drawn" [size]="size()" /> }
+  @case ('bars') { <app-bars-chart [chart]="drawn" [size]="size()" /> }
+  @case ('meter') { <app-meter-chart [chart]="drawn" [size]="size()" /> }
+  @case ('grid') { <app-grid-chart [chart]="drawn" [size]="size()" /> }
+  @case ('runs') { <app-runs-chart [chart]="drawn" [size]="size()" /> }
+  @case ('parts') { <app-parts-chart [chart]="drawn" [size]="size()" /> }
+  @case ('deadlines') { <app-deadlines-chart [chart]="drawn" [size]="size()" [asOfUtc]="asOfUtc()" /> }
+  @case ('list') { <app-list-chart [chart]="drawn" [size]="size()" /> }
+}
