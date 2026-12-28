@@ -6,6 +6,7 @@ import { toObservable } from '@angular/core/rxjs-interop';
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import { SegmentedControlComponent, type SegmentedOption } from '@studio/ui/components/segmented-control/segmented-control.component';
 import { Subscription, filter, finalize, firstValueFrom, map, of, switchMap, take, type Observable } from 'rxjs';
+import { cardStartSummary } from '../../../../../../models/decision-card-starts.model';
 import type { WorkbenchDecisionResult } from '../../../../../../models/project-docs.model';
 import { AuthSessionState } from '../../../../../../services/auth.service';
 import { connectionLost } from '../../../../../../services/server-connection.service';
@@ -15,7 +16,7 @@ import {
   DECISION_OWNER, DossierDecisionStateStore, DossierReportFrameComponent, changedQuestion, reportResponses, type ReportReading,
 } from '../../../../../dossier-reader';
 import { ReleasePagesService } from '../../../../../release-pages';
-import { MobileSheetComponent } from '../../../../kit/mobile-sheet/mobile-sheet';
+import { MobileSheetComponent } from '../../../../../../components/mobile-sheet/mobile-sheet';
 import { MobileStateComponent } from '../../../../kit/mobile-state/mobile-state';
 import { OFFLINE_REASON, type MobilePageState } from '../../../../models/state-line';
 import { DeviceCopyStore } from '../../../../services/device-copy.store';
@@ -297,7 +298,8 @@ export class ReadDocumentComponent {
       next: result => {
         this.content.set(withResult(content, result));
         this.memory.update(this.key(), { answered: [...this.answered()].filter(id => !questionIds.includes(id)) });
-        this.sent.set(questionIds.length === 1 ? 'Your answer is saved.' : `Your ${questionIds.length} answers are saved.`);
+        const saved = questionIds.length === 1 ? 'Your answer is saved.' : `Your ${questionIds.length} answers are saved.`;
+        this.sent.set([saved, cardStartSummary(result.cardStarts)].filter(Boolean).join(' '));
         // The message stands above the questions; the button that sent the answer may be far below it.
         afterNextRender(() => this.sentMessage()?.nativeElement.scrollIntoView({ block: 'center' }), { injector: this.injector });
         this.list.refresh();

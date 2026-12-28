@@ -1,0 +1,25 @@
+<div class="plot" [class.plot--large]="large()" [appChartPoints]="layout().columns.length">
+  @if (layout().goal !== null) { <span class="goal" [style.bottom.%]="layout().goal"></span> }
+  @for (column of layout().columns; track $index) {
+    <div class="slot" [class.slot--highlighted]="column.highlighted"
+         [appChartPoint]="tips()[$index]" [appChartPointIndex]="$index" [appTooltipDelay]="0">
+      <i [style.height.%]="column.height"></i>
+    </div>
+  }
+  @if (large()) {
+    @if (layout().goalLabel; as label) {
+      <span class="text" data-chart-text aria-hidden="true" [style.left.px]="label.x" [style.bottom.px]="label.bottom">{{ label.text }}</span>
+    }
+    @for (value of layout().values; track $index) {
+      <b class="text text--value" data-chart-text aria-hidden="true" [style.left.px]="value.x" [style.bottom.px]="value.bottom">{{ value.text }}</b>
+    }
+  }
+</div>
+@if (large()) {
+  <div class="axis" aria-hidden="true">
+    @for (label of layout().axis; track label.index) {
+      <span data-chart-text data-chart-axis [style.left.px]="label.x">{{ label.text }}</span>
+    }
+  </div>
+  @if (legend(); as entries) { <app-chart-legend [entries]="entries" /> }
+}

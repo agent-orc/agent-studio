@@ -212,6 +212,13 @@ that is already allowed to edit that project's checkout.
   `project.green-deploy-release.set`. The
   [task contract](../../system/domains/tasks.md#release-after-a-green-deploy-agt-5469)
   describes what the setting releases.
+- The project setting **Read the morning round aloud** (AGT-5606) sends the
+  texts of the morning round to Google, which may use them in the free tier. It
+  is off by default, and only the Owner changes it, signed in as a person. With
+  the setting off, a round sends nothing. The key is sent in a header and
+  appears in no answer, log or file outside the secret store. The
+  [speech contract](../../system/contracts/filesystem.md#speech-agt-5606)
+  lists the routes.
 - On the networked monolith, `GET /api/auth/status` returns the signed-in
   user's factor capabilities in `user.hasFactor` and `user.hasPasskey`.
   Both are booleans. An enrolled authenticator or at least one registered
@@ -1291,6 +1298,16 @@ the member to get one. When no member has an identity, the route answers `404
 team-member-principal-not-found` and the step-up stays unused. An account from
 before the member ids gets its `TeamMemberInstanceId` when the Studio loads the
 team member records; an account that already has an id keeps it.
+
+When members stand still because their permission ended or ends within 24
+hours, or because their last three started sessions failed, Needs you shows one
+`team-standstill` item for the workspace, and the Team page shows the same
+sentences (AGT-5391). The item renews nothing by itself: its button calls
+`POST .../renew-grants` with the Owner step-up described above. A person
+without the right sees "Only the owner can renew the permission." and the route
+refuses the call; operator and runner tokens cannot renew. Installation-wide
+readers and people with `workspace.read` in a project of the workspace see the
+item. See [Team stands still](../../system/domains/tasks.md#team-stands-still-agt-5391).
 
 `GET .../team-members/brief` and its details
 `/brief/goals/{projectId}/{key}` and `/brief/members/{instanceId}` declare

@@ -24,18 +24,7 @@
             }
           }
         </dl>
-        <ul class="batch-list">
-          @for (row of results(); track row.member.jobId) {
-            <li data-testid="decision-batch-outcome" [attr.data-outcome]="row.outcome">
-              <app-status-indicator [tone]="outcomeTone[row.outcome]" [label]="outcomeLabel[row.outcome]" [compact]="true" />
-              <span class="batch-member">
-                <strong>{{ row.member.key }} · {{ row.member.title }}</strong>
-                @if (row.cause) { <small>{{ row.cause }}</small> }
-                @else if (row.selected) { <small>{{ row.reason }}</small> }
-              </span>
-            </li>
-          }
-        </ul>
+        <app-decision-member-list [rows]="resultRows()" />
         @if (finished()) {
           <button type="button" class="btn" data-testid="decision-batch-dismiss" (click)="dismiss()">Done</button>
         }
@@ -79,29 +68,8 @@
           @case ('human-only') { <p>A person or a deploy must act before these cards can be accepted. Answer each card on its own.</p> }
           @case ('refused') { <p>The completion checks refuse these cards. Answer each card on its own.</p> }
         }
-        <ul class="batch-list">
-          @for (entry of entries(); track entry.member.jobId; let index = $index) {
-            <li data-testid="decision-batch-member" [class.batch-stale]="stale().includes(entry.member.jobId)">
-              @if (group.authority === 'routine') {
-                <label class="batch-check">
-                  <input type="checkbox" [checked]="entry.selected" (change)="toggle(index, $any($event.target).checked)" />
-                  <span class="sr-only">Include {{ entry.member.key }}</span>
-                </label>
-              }
-              <span class="batch-member">
-                <strong>{{ entry.member.key }} · {{ entry.member.title }}</strong>
-                <small>{{ entry.member.headline }}@if (entry.member.reservation) { · {{ entry.member.reservation }} }</small>
-                @if (group.authority === 'routine' && entry.selected) {
-                  <label class="batch-reason">Reason for {{ entry.member.key }}
-                    <input type="text" [value]="entry.reason" maxlength="2000" (input)="editReason(index, $any($event.target).value)" />
-                  </label>
-                } @else if (group.authority !== 'routine') {
-                  <small>{{ entry.member.proposedReason }}</small>
-                }
-              </span>
-            </li>
-          }
-        </ul>
+        <app-decision-member-list [rows]="memberRows()" [selectable]="group.authority === 'routine'" [editable]="group.authority === 'routine'"
+          (selectedChange)="toggle($event.index, $event.selected)" (reasonChange)="editReason($event.index, $event.reason)" />
         @if (group.authority === 'routine') {
           <div class="batch-actions">
             <button type="button" class="btn btn--primary" data-testid="decision-batch-submit"

@@ -4,7 +4,7 @@ import { START, TEAM, expectOnlyListedReads, expectTouchTargets, instances, mock
 
 /**
  * AGT-5496: the morning round (`#/apps/morning-round/<project>/all` and
- * `/<role>`) shows six figures and six people from data Studio has, and only
+ * `/<role>`) shows six tiles and six people from data Studio has, and only
  * reads. The backend is mocked and the clock stands still. Screenshots at 1440
  * and 390 px in light and dark go to `JOB_RESULTS_DIR/morning-round/`.
  */
@@ -31,47 +31,43 @@ test.use({ timezoneId: 'Europe/Berlin', locale: 'en-GB', reducedMotion: 'reduce'
 test.describe('desktop at 1440 px', () => {
   test.use(DESKTOP);
 
-  test('six figures and six people, and each opens the page of the member', async ({ page }) => {
+  test('six tiles, and each opens the page of the member', async ({ page }) => {
     const traffic = await mockRound(page);
     await openRound(page, '/#/apps/morning-round');
     await expect(page).toHaveURL(/#\/apps\/morning-round\/fixture-project\/all$/);
     await expect(page.getByTestId('morning-round-project')).toHaveText('Fixture Project');
-    await expect(page.locator('[data-testid^="morning-round-figure-"]')).toHaveCount(6);
-    await expect(page.locator('[data-testid^="morning-round-person-"]')).toHaveCount(6);
-    const order = await page.locator('[data-testid^="morning-round-person-"]').evaluateAll(people => people.map(person => person.getAttribute('data-testid')));
-    expect(order).toEqual(TEAM.map(member => `morning-round-person-${member.role}`));
+    const tiles = page.locator('article[data-testid^="round-tile-"]');
+    expect(await tiles.evaluateAll(rows => rows.map(row => row.getAttribute('data-testid')))).toEqual(TEAM.map(member => `round-tile-${member.role}`));
 
     for (const member of TEAM) {
-      const person = page.getByTestId(`morning-round-person-${member.role}`);
-      await expect(person).toContainText(member.name);
-      await expect(person).toContainText(member.says);
-      const portrait = person.locator('img');
+      const tile = page.getByTestId(`round-tile-${member.role}`);
+      await expect(tile.getByRole('heading')).toContainText(member.name);
+      await expect(tile.getByTestId('round-tile-headline')).toHaveText(member.says);
+      await expect(tile.getByTestId('round-tile-figure'), 'without a board the tile has the live figure').toContainText(member.value);
+      const portrait = tile.locator('img');
       await expect(portrait).toHaveAttribute('src', `assets/portraits/${member.role}.svg`);
       await expect.poll(() => portrait.evaluate((img: HTMLImageElement) => img.naturalWidth), 'the portrait is served').toBeGreaterThan(0);
-      const figure = page.getByTestId(`morning-round-figure-${member.figure}`);
-      await expect(figure.locator('.figure__value')).toHaveText(member.value);
-      for (const entry of [person, figure]) {
-        await entry.click();
-        await expect(page).toHaveURL(new RegExp(`/fixture-project/${member.role}$`));
-        await expect(page.getByTestId('morning-round-name')).toHaveText(member.name);
-        await page.getByTestId('morning-round-nav-all').click();
-        await expect(page.getByTestId('morning-round-begin')).toBeVisible();
-      }
+      await tile.getByTestId('round-tile-report').click();
+      await expect(page).toHaveURL(new RegExp(`/fixture-project/${member.role}$`));
+      await expect(page.getByTestId('morning-round-name')).toHaveText(member.name);
+      await page.getByTestId('morning-round-nav-all').click();
+      await expect(page.getByTestId('morning-round-begin')).toBeVisible();
     }
+    await expect(page.getByTestId('round-run'), 'a server that cannot start a run').toHaveCount(0);
+    await expect(page.getByTestId('round-board-missing')).toHaveCount(0);
     expectOnlyListedReads(traffic);
   });
 
   test('an old report shows its date and is not the text of today', async ({ page }) => {
     const traffic = await mockRound(page);
     await openRound(page);
-    await expect(page.getByTestId('morning-round-person-chief-of-staff').getByTestId('morning-round-report-date')).toHaveText('Today, 06:12');
-    const old = page.getByTestId('morning-round-person-review-lead');
-    await expect(old.getByTestId('morning-round-report-date')).toHaveText(/^Report of Tuesday,? 22 December, 5 days old$/);
-    await old.click();
+    await expect(page.getByTestId('round-tile-chief-of-staff').getByTestId('round-tile-line')).toHaveCount(0);
+    const old = page.getByTestId('round-tile-review-lead');
+    await expect(old.getByTestId('round-tile-line')).toHaveText('Report of Tuesday');
+    await old.getByTestId('round-tile-report').click();
     const report = page.getByTestId('morning-round-report');
-    await expect(report.getByRole('heading')).toHaveText(/^Last report, Tuesday,? 22 December$/);
-    await expect(report.getByTestId('morning-round-report-date')).toHaveText('5 days old');
-    await expect(report.locator('.talk__sentence')).toHaveCount(0);
+    await expect(report.getByTestId('morning-round-report-date')).toHaveText(/^last report Tuesday,? 22 December, 5 days old$/);
+    await expect(report.getByTestId('morning-round-headline')).toHaveText(TEAM.find(member => member.role === 'review-lead')!.says);
     expectOnlyListedReads(traffic);
   });
 
@@ -89,10 +85,6 @@ test.describe('desktop at 1440 px', () => {
       const link = await page.getByTestId('morning-round-report-link').getAttribute('href');
       expect(link).toContain(`TMI-${index + 1}`);
       expect(link).toContain(`TMR-${index + 1}`);
-      if (member.name === 'Jordan') {
-        await expect(page.getByTestId('morning-round-goals').getByRole('link')).toHaveAttribute('href', /#\/goals\/PROJ-001\/GOAL-1$/);
-        await expect(page.getByTestId('morning-round-goals')).toContainText('1 of 4 steps');
-      }
       await page.getByTestId('morning-round-next').click();
     }
     await expect(page.getByTestId('morning-round-minutes')).toBeVisible();
@@ -100,7 +92,7 @@ test.describe('desktop at 1440 px', () => {
     expectOnlyListedReads(traffic);
 
     // A link into Studio leaves the round, and Back returns to it.
-    await page.getByTestId('morning-round-figure-questions').click();
+    await page.getByTestId('round-tile-chief-of-staff').getByTestId('round-tile-report').click();
     await page.getByTestId('morning-round-report-link').click();
     await expect(page.getByTestId('app-shell')).toBeVisible();
     await page.goBack();
@@ -110,13 +102,13 @@ test.describe('desktop at 1440 px', () => {
   test('a role nobody holds is not staffed', async ({ page }) => {
     const traffic = await mockRound(page, ['quality-lead']);
     await openRound(page);
-    const person = page.getByTestId('morning-round-person-quality-lead');
+    const person = page.getByTestId('round-tile-quality-lead');
     await expect(person).toContainText('Not staffed');
     await expect(person).toContainText('Quality lead');
     await expect(person).not.toContainText('Jordan');
-    await expect(page.getByTestId('morning-round-figure-bugs').locator('.figure__value')).toHaveText('4');
+    await expect(person.getByTestId('round-tile-figure')).toContainText('4');
     await capture(page, 'not-staffed-start-1440--light');
-    await person.click();
+    await person.getByTestId('round-tile-report').click();
     await expect(page.getByTestId('morning-round-name')).toHaveText('Not staffed');
     await expect(page.getByTestId('morning-round-report')).toContainText('Nobody holds the role Quality lead');
     await capture(page, 'not-staffed-member-1440--light');
@@ -128,16 +120,16 @@ test.describe('desktop at 1440 px', () => {
     let fails = true;
     await page.route('**/api/projects/*/deploy/operations', route => fails ? route.fulfill({ status: 500, body: '' }) : route.fallback());
     await openRound(page);
-    const figure = page.getByTestId('morning-round-figure-environments');
-    await expect(figure.locator('.figure__value')).toHaveText('Not available');
+    const figure = page.getByTestId('round-tile-deployment-hosting').getByTestId('round-tile-figure');
+    await expect(figure).toContainText('Not available');
     for (const member of TEAM.filter(row => row.figure !== 'environments')) {
-      await expect(page.getByTestId(`morning-round-figure-${member.figure}`).locator('.figure__value')).toHaveText(member.value);
+      await expect(page.getByTestId(`round-tile-${member.role}`).getByTestId('round-tile-figure')).toContainText(member.value);
     }
-    await expect(page.getByTestId('morning-round-person-deployment-hosting')).toContainText('Sam');
+    await expect(page.getByTestId('round-tile-deployment-hosting')).toContainText('Sam');
     await capture(page, 'figure-failed-1440--light');
     fails = false;
     await page.getByTestId('morning-round-retry').click();
-    await expect(figure.locator('.figure__value')).toHaveText('2 of 3');
+    await expect(figure).toContainText('2 of 3');
     await expect(page.getByTestId('morning-round-retry')).toHaveCount(0);
     expectOnlyListedReads({ ...traffic, errors: [] });
   });
@@ -176,10 +168,6 @@ for (const width of [360, 768, 1024]) {
         const cut = await page.locator('[data-testid="morning-round-nav-all"] .rail__word:visible, [data-testid="sub-app-state"]:visible, [data-testid="sub-app-state"] *:visible, [data-testid="sub-app-name"]')
           .evaluateAll(words => words.filter(word => word.scrollWidth > word.clientWidth + 1).map(word => word.textContent));
         expect(cut, 'no word of the bar is cut').toEqual([]);
-        if (role === 'all' && width > 768) {
-          const tops = await page.locator('.person__face').evaluateAll(faces => faces.map(face => Math.round(face.getBoundingClientRect().top)));
-          expect(new Set(tops).size, 'the portraits stand on one line').toBe(1);
-        }
         await capture(page, `long-${role === 'all' ? 'start' : 'member'}-${width}--light`);
       }
       expectOnlyListedReads(traffic);

@@ -226,6 +226,23 @@ public static class GitReadSpawnScenarios
                 await host.Get("/api/admin/instructions/team-members/quality-lead");
                 await host.Get("/api/admin/instructions/");
             }),
+        Scenario("Skills of the morning round (AGT-5544)", "Morning round",
+            ["/api/projects/{projectName}/morning-round/skills"],
+            async host =>
+            {
+                // As above: the history of the skill files is read outside the request.
+                var url = $"/api/projects/{Uri.EscapeDataString(GitFactsBoardFixture.ProjectName)}/morning-round/skills";
+                await host.Get(url);
+                await host.Get(url);
+            }),
+        Scenario("Morning round board: cold, warm (AGT-5603)", "Morning round",
+            [Wiki + "/morning-round/board"],
+            async host =>
+            {
+                var url = "/api/projects/" + GitFactsBoardFixture.ProjectName + "/morning-round/board";
+                await host.Get(url);
+                await host.Get(url);
+            }),
         Scenario("R12 project integration view: cold, warm, moved ref", "R12",
             ["/api/git/integration"],
             async host =>

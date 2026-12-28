@@ -40,3 +40,30 @@ export interface ImprovementCard {
 export interface ImprovementCardsResponse {
   readonly cards: readonly ImprovementCard[];
 }
+
+export type MissedFaultReasonKey = 'not-selected-rule-test' | 'not-selected' | 'selected-and-green' | 'unknown';
+
+/** One fault of the full check that the tests of its causing card did not find. */
+export interface MissedFault {
+  readonly test: string;
+  /** Null when no card is attributed. */
+  readonly cardKey: string | null;
+  readonly reviewId: string | null;
+  readonly runId: string;
+  readonly redAtUtc: string;
+  /** Hours between the integration and the red run; null when the merge time is not known. */
+  readonly hoursToRed: number | null;
+}
+
+interface MissedFaultReason {
+  readonly reason: MissedFaultReasonKey;
+  readonly count: number;
+  readonly faults: readonly MissedFault[];
+}
+
+/** `GET /api/projects/{projectName}/improvements/missed-faults`; it always holds all four reasons. */
+export interface MissedFaultList {
+  readonly days: number;
+  readonly total: number;
+  readonly reasons: readonly MissedFaultReason[];
+}

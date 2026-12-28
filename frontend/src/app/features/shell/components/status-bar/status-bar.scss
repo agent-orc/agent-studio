@@ -14,7 +14,6 @@ app-status-bar {
   --statusbar-font-size: 11px;
   --statusbar-icon-size: 12px;
 
-  container: statusbar / inline-size;
   position: relative;
   display: flex;
   align-items: center;
@@ -55,16 +54,11 @@ app-status-bar {
 .statusbar__group--right::-webkit-scrollbar { display: none; }
 .statusbar__usage-entry, .statusbar__host-problem { flex: 0 0 auto; }
 .statusbar__usage-entry strong { color: var(--studio-text-primary); font-weight: 600; }
-.statusbar__account-detail {
-  display: none;
-}
 
 .statusbar__weekly-caption {
   flex: 0 0 auto;
 }
 
-.statusbar__account-detail span + span::before { content: '·'; margin-inline-end: var(--studio-spacing-1); color: var(--studio-text-muted); }
-.statusbar__age { color: var(--studio-text-muted); }
 .statusbar__host-problem { color: var(--severity-warn); }
 .statusbar__usage app-usage-alarm-status { position: absolute; width: 0; height: 0; overflow: hidden; }
 
@@ -189,21 +183,8 @@ app-status-bar {
   flex: 0 0 auto;
 }
 
-@container statusbar (width <= 560px) {
-  .statusbar { padding-inline: var(--studio-spacing-1); }
-  .statusbar__group--left .statusbar__review,
-  .statusbar__sep { display: none; }
-  .statusbar__group--left { flex: 0 0 auto; max-width: 40%; }
-  .statusbar__group--right { flex: 1 1 auto; max-width: none; }
-}
-@container statusbar (width <= 460px) {
-  .statusbar__group--left .statusbar__automation { display: none; }
-  .statusbar__item { padding-inline: var(--studio-spacing-1); }
-}
-
 .statusbar__details { display: contents; }
 
-.statusbar .statusbar__summary,
 .statusbar .statusbar__stale[hidden] { display: none; }
 
 .statusbar .statusbar__dismiss {
@@ -238,82 +219,4 @@ app-status-bar {
   h2 { margin: var(--studio-spacing-2) 0; font-size: var(--studio-font-size-sm); }
   ul { display: grid; gap: var(--studio-spacing-2); margin: 0; padding: 0; list-style: none; }
   strong { color: var(--studio-text-primary); }
-}
-
-@media (width < 768px) {
-  .statusbar { height: calc(var(--studio-footer-h) - 1px); border-top: 0; }
-
-  .statusbar__weekly-caption,
-  .statusbar__weekly-value { display: none; }
-
-  .statusbar__account-detail { display: inline; }
-
-  .statusbar .statusbar__summary {
-    display: flex;
-    justify-content: space-between;
-    gap: var(--studio-spacing-1);
-    width: 100%;
-    height: 100%;
-    text-align: start;
-  }
-
-  .statusbar__summary span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  .statusbar__summary-caret { flex: 0 0 auto; }
-
-  .statusbar .statusbar__dismiss { display: block; }
-
-  .statusbar .statusbar__stale,
-  .statusbar__details,
-  .statusbar__details .statusbar__sep { display: none; }
-
-  .statusbar__details--open {
-    display: grid;
-    gap: var(--studio-spacing-2);
-    position: absolute;
-    z-index: 42;
-    inset: auto var(--studio-spacing-2) 100%;
-    max-height: 65dvh;
-    overflow: auto;
-    padding: var(--studio-spacing-2);
-    border: 1px solid var(--studio-border);
-    border-radius: var(--studio-action-radius-sm);
-    background: var(--studio-bg-surface);
-    box-shadow: var(--studio-shadow-pop);
-  }
-
-  .statusbar__details .statusbar__group {
-    display: flex;
-    flex-wrap: wrap;
-    max-width: none;
-    height: auto;
-    margin: 0;
-    overflow: visible;
-  }
-
-  .statusbar__details .statusbar__group > app-statusbar-item { display: inline-flex; }
-
-  .statusbar__details .statusbar__usage-entry,
-  .statusbar__details .statusbar__host-problem {
-    flex: 1 1 100%;
-    flex-wrap: wrap;
-    justify-content: flex-start;
-    height: auto;
-    min-height: var(--studio-target-coarse-min);
-    padding-block: var(--studio-spacing-1);
-    white-space: normal;
-    line-height: 1.4;
-  }
-
-  .statusbar__stale-details {
-    position: static;
-    width: auto;
-    max-width: none;
-    max-height: none;
-    overflow: visible;
-    box-shadow: none;
-  }
 }

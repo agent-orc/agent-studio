@@ -48,6 +48,19 @@ export function workLine(card: NowRunningCard): string {
   return `${card.minutes === null ? step : `${step} for ${duration(card.minutes)}`} · ${card.project}`;
 }
 
+/** "4 cards are in review." */
+export function reviewLine(inReview: number | null): string {
+  if (inReview === null) return 'Not available right now.';
+  if (inReview === 0) return 'No card is in review.';
+  return inReview === 1 ? '1 card is in review.' : `${inReview} cards are in review.`;
+}
+
+export function recoveryLine(recoveries: number | null): string {
+  if (recoveries === null) return 'Not available right now.';
+  if (recoveries === 0) return 'Nothing to recover.';
+  return `${count(recoveries, 'unsaved change')} found after a restart. Decide on a computer, in the status bar of the full Studio.`;
+}
+
 export function dayViews(days: readonly NowDay[]): NowDayView[] {
   const best = Math.max(1, ...days.map(day => day.finished));
   return days.map((day, index) => {

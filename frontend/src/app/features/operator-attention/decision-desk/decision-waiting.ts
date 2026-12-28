@@ -37,7 +37,11 @@ interface WaitingPanel {
 interface WaitingGroup {
   title: string;
   rows: WaitingRow[];
+  /** AGT-5490: the rows can be selected and accepted together. */
+  owner?: boolean;
 }
+
+const OWNER_GROUP_TITLE = 'Finished, only you can accept';
 
 const BLOCKER_CAUSE: Readonly<Record<string, WaitingCause>> = {
   'operator-decision': 'Owner decision',
@@ -144,11 +148,15 @@ export function decisionWaitingGroups(queue: readonly DecisionQueueRow[], lanes:
     const rows = causes.get(title);
     return rows ? [{ title, rows }] : [];
   });
+  const concepts = review.filter(row => row.decision?.spec.key === 'concept-review');
+  const owner = review.filter(row => !concepts.includes(row) && row.decision?.item.ownerAcceptance);
+  const deliveries = review.filter(row => !concepts.includes(row) && !owner.includes(row));
   const panels: WaitingPanel[] = [
     { key: 'escalated', title: laneName(TaskState.Escalated), count: escalated.length, groups },
     { key: 'human-review', title: laneName(TaskState.HumanReview), count: review.length, groups: [
-      { title: '', rows: review.filter(row => row.decision?.spec.key !== 'concept-review') },
-      { title: 'Concept review', rows: review.filter(row => row.decision?.spec.key === 'concept-review') },
+      { title: OWNER_GROUP_TITLE, rows: owner, owner: true },
+      { title: owner.length ? 'Other deliveries' : '', rows: deliveries },
+      { title: 'Concept review', rows: concepts },
     ].filter(group => group.rows.length) },
   ];
   // A release is one answer that can start several cards, so these rows come first.

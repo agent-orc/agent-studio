@@ -1,0 +1,38 @@
+@use '../round-shared' as round;
+
+:host { display: block; }
+
+.text {
+  @include round.panel;
+
+  display: grid;
+  gap: var(--studio-spacing-4);
+
+  p {
+    max-width: 62ch;
+    margin: var(--studio-spacing-1) 0 0;
+    font-size: var(--studio-mobile-body);
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+  }
+}
+
+.old {
+  padding: var(--studio-spacing-3) var(--studio-spacing-4);
+  border: 1px solid color-mix(in srgb, var(--studio-status-warning) 40%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--studio-status-warning) 8%, var(--studio-bg-surface));
+
+  ul {
+    margin: var(--studio-spacing-1) 0 0;
+    padding: 0;
+    font-size: var(--studio-font-size-lg);
+    list-style: none;
+    overflow-wrap: anywhere;
+  }
+
+  b {
+    color: var(--studio-fg-strong);
+    font-variant-numeric: tabular-nums;
+  }
+}

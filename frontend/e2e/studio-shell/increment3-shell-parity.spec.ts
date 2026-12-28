@@ -36,7 +36,6 @@ test('counts the inventories reached by the sidebar and shows compact weekly quo
   for (const provider of ['claude', 'codex']) {
     const chip = page.getByTestId(`footer-usage-${provider}`).first();
     await expect(chip.locator('.statusbar__weekly-value')).toHaveText(/^\d+(\.\d+)?%$/);
-    await expect(chip.locator('.statusbar__account-detail')).toBeHidden();
     const fits = await chip.evaluate(element => element.getBoundingClientRect().right <= innerWidth);
     expect(fits).toBe(true);
   }

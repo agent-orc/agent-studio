@@ -10,8 +10,10 @@ namespace AgentStudio.Tests;
 /// The release preflight writes a card on a copy of the live data and reads it
 /// back with the live version (AGT-5536). <c>studio-copy.py</c> adds its own
 /// service account to the access state of that copy. This test runs the real
-/// script, so a change of the stored account format or of the role fails here
-/// and not in the next preparation of a deploy.
+/// script against the real store. It starts python3, so it is machine-bound and
+/// the routine gates skip it. Run it after a change of <c>studio-copy.py</c>, of
+/// the stored account format or of the developer role. Otherwise the next
+/// preparation of a deploy is the first to report a mismatch.
 /// </summary>
 public sealed class StudioCopyAccountTests : IDisposable
 {

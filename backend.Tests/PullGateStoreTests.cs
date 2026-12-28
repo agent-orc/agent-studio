@@ -264,16 +264,63 @@ public sealed class PullGateStoreTests : IDisposable
         Assert.Equal(third, restarted.Claim("gate")!.RunId);
     }
 
-    private string Enqueue(PullGateStore store, bool integration = false, bool stacked = false)
+    [Fact]
+    public void A_short_check_is_offered_before_older_runs_while_the_running_one_goes_on()
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["RemoteGate:GateSlots"] = "2",
+        }).Build();
+        var store = new PullGateStore(_root, _clock, config);
+        store.Register("gate", "Gate", runKinds: [QuickCheckRuns.Kind]);
+        var running = Enqueue(store, integration: true, stacked: true);
+        var runningClaim = store.Claim("gate", runKinds: [QuickCheckRuns.Kind])!;
+        Assert.Equal(running, runningClaim.RunId);
+        _clock.Advance(TimeSpan.FromMilliseconds(1));
+        Enqueue(store, integration: true, stacked: true);
+        Enqueue(store);
+        _clock.Advance(TimeSpan.FromMilliseconds(1));
+        var check = Enqueue(store, quickCheck: true);
+
+        Assert.Equal(check, store.Claim("gate", runKinds: [QuickCheckRuns.Kind])!.RunId);
+        store.Heartbeat("gate", running, runningClaim.Lease, "building");
+        store.Complete("gate", running, runningClaim.Lease, Result(running));
+    }
+
+    [Fact]
+    public void A_short_check_waits_for_a_host_that_knows_it_and_is_never_started_twice()
+    {
+        var store = new PullGateStore(_root, _clock);
+        var check = Enqueue(store, quickCheck: true);
+        var other = Enqueue(store);
+        store.Register("old", "Old");
+        Assert.True(store.OnlyOldHosts());
+        Assert.Equal(other, store.Claim("old")!.RunId);
+
+        store.Register("new", "New", runKinds: [QuickCheckRuns.Kind]);
+        Assert.False(store.OnlyOldHosts());
+        Assert.Equal(check, store.Claim("new", runKinds: [QuickCheckRuns.Kind])!.RunId);
+        Assert.False(store.TryWithdraw(check));
+
+        _clock.Advance(TimeSpan.FromSeconds(91));
+        store.Register("new", "New", runKinds: [QuickCheckRuns.Kind]);
+        Assert.Equal(PullGateRunState.HostSilent, store.RunState(check));
+        // The lease of the other run ended as well; only that one is offered again.
+        Assert.Equal(other, store.Claim("new", runKinds: [QuickCheckRuns.Kind])!.RunId);
+        Assert.Null(store.Claim("new", runKinds: [QuickCheckRuns.Kind]));
+    }
+
+    private string Enqueue(PullGateStore store, bool integration = false, bool stacked = false, bool quickCheck = false)
     {
         var runId = Guid.NewGuid().ToString("N");
         Directory.CreateDirectory(_root);
         var path = Path.Combine(_root, "bundle");
         File.WriteAllText(path, "bundle");
-        var invocation = new RemoteGateInvocation(1, runId, Digest,
+        var invocation = new RemoteGateInvocation(quickCheck ? QuickCheckRuns.InvocationVersion : 1, runId, Digest,
             new BuildTestGateRequest("source.git", Sha, "test")
             {
                 InfrastructureTimeout = TimeSpan.FromMinutes(1), IntegrationPriority = integration, StackedIntegration = stacked,
+                RunKind = quickCheck ? QuickCheckRuns.Kind : null,
             }, null, null, PostStepMode.Fail, 60, 120);
         return store.Enqueue(invocation, path);
     }

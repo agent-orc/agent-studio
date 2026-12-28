@@ -1,0 +1,7 @@
+:host { display: grid; justify-items: start; gap: var(--studio-spacing-2); min-width: 0; }
+
+.responsible { display: inline-flex; align-items: center; gap: var(--studio-spacing-2); min-width: 0; max-width: 100%; }
+.responsible--missing { flex-direction: column; align-items: flex-start; gap: var(--studio-spacing-0); }
+.responsible__text { display: grid; min-width: 0; }
+.responsible__name { overflow-wrap: anywhere; }
+.responsible__role { color: var(--studio-fg-muted); font-size: var(--studio-font-size-sm); font-weight: 400; overflow-wrap: anywhere; }

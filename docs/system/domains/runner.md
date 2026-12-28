@@ -675,6 +675,8 @@ Runners that omit the flag keep the single-turn protocol.
 Completion reads the answer of a member session as `TeamMemberOccurrenceResponseV1`
 and the answer of a goal session as `GoalOccurrenceResponse`. Invalid JSON, an
 unknown field, a missing field or a value of another type is a wrong format.
+The answer of a morning round session is a wrong format too when
+`RoundTextValidator` refuses it; its `detail` has at most 1,200 characters.
 For the first one in a session the server keeps the run `claimed` and answers
 HTTP 422 with `{ "accepted": false, "error": "response-schema-invalid",
 "retry": true, "detail": "$.figures[0].value: number expected" }`. `detail`

@@ -19,7 +19,10 @@
       "reviewImage": {"ref": "agent-review-host:v0.9.5-012345678", "id": "sha256:fixture-review"},
       "verification": {"result": "green", "repeatedTests": []},
       "reverseStart": {"result": "healthy", "seconds": 41},
-      "ownerFacts": []
+      "ownerFacts": [
+        {"rule": "stored-data", "subject": "TaskServerStore", "old": 48, "new": 49}
+      ],
+      "serviceUpdate": false
     }
   }
 }

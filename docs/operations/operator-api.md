@@ -46,7 +46,9 @@ Both watch modes use a local lock and the server's watcher lease. See the
 Card writes take the attention lease and send `If-Match` as described below.
 `studio-op move` refuses the accepted lanes. `studio-op accept <card>` reads the
 card and its fresh review projection at `GET /api/tasks/{id}/review-projection`
-before requesting completion. Red, missing or disputed evidence, decision
+before requesting completion. The projection carries the answer of the server as
+`acceptanceHint`; see
+[Acceptance hint](../system/domains/tasks.md#acceptance-hint-and-the-owners-group-agt-5490). Red, missing or disputed evidence, decision
 cards and open decisions return `accept-refused` with exit 7. A missing card
 returns exit 5. Studio enforces its completion checks on the move. See the
 [CLI exit codes](setup/studio-op.md#exit-codes) for other outcomes.
@@ -231,11 +233,24 @@ counts and `canRelease`. An operator or runner token cannot release; hand the
 item to a person with the production approval right. See
 [Pending releases](../system/domains/tasks.md#pending-releases-agt-5389).
 
+For the Owner, `GET /api/operator/attention` adds `ownerAcceptance` to a
+`human-review.ready` item whose integrated delivery only the Owner may accept
+(AGT-5490). Tokens and operator sessions do not receive it. See
+[Acceptance hint and the Owner's group](../system/domains/tasks.md#acceptance-hint-and-the-owners-group-agt-5490).
+
 Team grants publish `team-rights.ending` (AGT-5466), one per workspace whose
 dated team rights end within three days. It is installation-wide, suggests
 `owner.decide` and links to the team page. A renewal or a longer duration clears
-it. See
+it. In the last 24 hours `team-standstill` takes its place. See
 [Duration of team rights](../system/contracts/team-definition.md#duration-of-team-rights).
+
+Teams publish `team-standstill` (AGT-5391), at most one per workspace whose
+members stand still: their permission ended or ends within 24 hours, or their
+last three started sessions failed. It is installation-wide, suggests
+`owner.decide` and links to the team page. `GET /api/operator/attention` adds
+`teamStandstill` with the sentences and `canRenew`. An operator or runner token
+cannot renew; hand the item to the Owner. See
+[Team stands still](../system/domains/tasks.md#team-stands-still-agt-5391).
 
 The stall interventions publish `provider.sign-in-required` (AGT-5480), one per
 group of machines whose sign-in at one provider is confirmed invalid. The event
@@ -305,18 +320,19 @@ already and never refreshes the task index.
 | `running` | At most 20 cards, latest step first: `key`, `title`, `project`, `step` (`coding`, `review` or `merge`), `minutes` in that step, `steps` with their times, and `summary`, the short version of the card, when it has one |
 | `version` | `name` without a commit hash, `switchedAt` and `healthy` of the last recorded switch of this server. `healthy` is null while a switch runs or when none is recorded |
 | `subscriptions` | Per AI provider with a current weekly reading: `usedPercent` of the most used weekly window and `resetsAt`. A provider without a current reading is left out |
+| `recoveries` | Number of changes the Studio found after a crash that wait for a person to decide, without the trivial metadata files. `null` when it cannot be read or the caller may not see it |
 | `unavailable` | Names of the parts that could not be read |
 
 A part that cannot be read is `null` and named in `unavailable`; the route still
 answers 200 with the other parts. The names are `timeZone`, `running`, `counts`,
-`days`, `health`, `version` and `subscriptions`. `health` can be named and still
-carry a value: then some of its checks did not answer, and `good` means only
+`days`, `health`, `version`, `subscriptions` and `recoveries`. `health` can be
+named and still carry a value: then some of its checks did not answer, and `good` means only
 that the others found nothing.
 
-Host, server load and subscription facts belong to the installation. A caller
-without installation-wide `workspace.operate` gets an empty `subscriptions`
-list and a `health` built from the readable attention items; neither is named
-as unavailable. A caller who cannot read the project this server is deployed
+Host, server load, subscription and recovery facts belong to the installation. A
+caller without installation-wide `workspace.operate` gets an empty
+`subscriptions` list, `null` for `recoveries` and a `health` built from the
+readable attention items; none of them is named as unavailable. A caller who cannot read the project this server is deployed
 from gets no switch record in `version`.
 
 ## Queue evidence
@@ -519,7 +535,14 @@ repository, so it runs only for one of these reasons:
 - `process-start`: no full check has succeeded since the server started.
 - `empty-objects`: the search found an empty object file.
 - `git-error`: a server Git command in this repository reported a missing or
-  corrupt object since the last successful check.
+  corrupt object since the last successful check. Git prints `bad object <id>`
+  also for a commit that was never fetched. After a passed `git-error` or
+  `process-start` check, Studio remembers the full object IDs reported this way
+  as unknown, and a report that names only a remembered ID starts no check. Any
+  other damage text, or one without a full ID, always counts. Studio keeps at
+  most 1,000 IDs per repository in memory, drops the oldest first, and forgets
+  them all when a check fails, when an empty object file is found and at the
+  `interval` check, which finds damage behind a remembered ID.
 - `remaining-damage`: damage was found and no later check has succeeded. This
   repeats at every call until the repository is repaired.
 - `interval`: the last successful check is six hours old.
@@ -527,7 +550,10 @@ repository, so it runs only for one of these reasons:
 
 At most one full check runs at a time over all repositories. Each one writes one
 Information log line:
-`checkout-full-check repository=<path> reason=<reason> durationMs=<ms> result=<passed|failed|cancelled|error>`.
+`checkout-full-check repository=<path> reason=<reason> durationMs=<ms> result=<passed|failed|cancelled|error> command=<git command|none> object=<id|none>`.
+For `git-error`, `command` and `object` name the first report the last successful
+check did not cover; `object` is `none` when that error named no single full ID.
+Every other reason logs `none` for both.
 A failed Git connectivity check is reported as a project-scoped
 `server-checkout.damaged` Needs you occurrence with the checkout path and
 object diagnostics. Studio attempts object-only recovery from origin and
@@ -554,7 +580,8 @@ under "Technical details".
 - A `human-review.ready` item shows its card instead: the short version, or
   the first sentence of the summary, or the title. The limit of 240 characters
   does not apply. If something is missing for the acceptance, one more sentence
-  of at most 120 characters names it.
+  of at most 120 characters names it. An item with `ownerAcceptance` has no such
+  sentence, because `ownerAcceptance.sentence` names the gap.
 
 Send `POST /api/operator/attention/dismiss` with a group of current IDs and
 a written reason, for example `{"ids":["<occurrence-id>"],"reason":"Tracked in the handover"}`.
@@ -597,6 +624,8 @@ for the Owner, the open team decisions. Notices are not part of it.
 | `subjectKind`, `subjectKey`, `project`, `decisionId` | Select the detail of the item, see the next section. Kind `record` is a team decision; read it with `GET /api/decision-records/{subjectKey}`. |
 | `shortText` | Text without Markdown, commit hashes or run IDs. A card has the `plainReason` of its attention item. A decision card has its short version, the first sentence of its summary or its title. A document or team decision has the first two sentences of its summary or reason. |
 | `heldCards`, `choices`, `recommended` | Other cards that wait for the answer, the number of choices and the label of the recommended one. Absent when there is none. The recommendation for finished work is in the detail only. |
+| `dueAt` | When the answer to a decision card or document question is due, as UTC time. A day without a time is midnight. Absent when no date is set. |
+| `ownerReason` | Only for a finished card that the reader, as the Owner, must accept: the reason `sentence`, `selectable` (false while the card has an open question) and `checkHref`, the page of a later green full check. |
 | `unread` | Projects and documents that could not be read for this answer, for example before the wiki is loaded. Their questions are missing. |
 
 The answer stays below 60 KB. With many items it shortens the titles and texts
@@ -770,7 +799,8 @@ never started is not. The answer stays below 60 KB with 30 members and 20 goals
 of 20 steps each.
 
 `GET .../team-members/brief/goals/{projectId}/{key}` returns one goal or limit
-with `goal`, `who` (takes the next step), `steps`, the last eight `journal`
+with `goal`, `responsible` (see [Goals](goals.md#responsible-member); empty
+fields are left out), `who` (takes the next step), `steps`, the last eight `journal`
 entries and `documents`. It also answers for a finished goal; an unknown,
 unreadable or drafted goal is 404 `goal-not-found`.
 `GET .../team-members/brief/members/{instanceId}` returns `member`, `purpose`,
@@ -1034,7 +1064,9 @@ fields together return the same 400. A coordinator from before this field
 answers it with that 400, and its hold ends at the expiry. The networked deploy
 polls while `gateBusy` is true and rechecks the read-only preflight before
 switching. The [Docker deploy](setup/studio-deploy.md#chain) holds admission
-for 15 minutes at a time while it waits, and opens it at every exit.
+for 15 minutes at a time while it waits, and opens it at every exit. It closes
+admission again for at most five minutes of waiting before a way back that a
+failed [check](setup/studio-deploy.md#checks-and-watch) of the new version starts.
 
 `POST /api/operator/preflight/{restart|deploy}/override` is a T2 operation.
 An operator session with installation scope first receives `approval-required`;

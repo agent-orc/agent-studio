@@ -1,0 +1,28 @@
+main {
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: var(--studio-spacing-4);
+}
+
+h1 {
+  margin: var(--studio-spacing-4) 0;
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-font-size-xl);
+}
+
+.tiles,
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr));
+  gap: var(--studio-spacing-4);
+}
+
+.cards { grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr)); }
+
+.tile {
+  min-width: 0;
+  padding: var(--studio-spacing-4);
+  border: 1px solid var(--studio-card-border);
+  border-radius: var(--studio-deck-panel-radius);
+  background: var(--studio-bg-surface);
+}

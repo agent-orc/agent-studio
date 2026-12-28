@@ -1,6 +1,6 @@
-import type { ImprovementCard, ImprovementCardsResponse, ImprovementLoss, ImprovementLossList } from '../../models/improvements.model';
+import type { ImprovementCard, ImprovementCardsResponse, ImprovementLoss, ImprovementLossList, MissedFault, MissedFaultList, MissedFaultReasonKey } from '../../models/improvements.model';
 
-/** Deterministic answers of the two improvement routes for the component and end-to-end specs. */
+/** Deterministic answers of the improvement routes for the component and end-to-end specs. */
 function loss(key: string, label: string, hours: number, changePercent: number | null, examples: string[] = []): ImprovementLoss {
   const minutesPerCard = Math.round(hours * 600 / 154) / 10;
   return {
@@ -65,4 +65,31 @@ export function improvementCardsFixture(): ImprovementCardsResponse {
         reason: 'Another card for the same loss went live in the measured weeks: AGT-5261.' }),
     ],
   };
+}
+
+export function missedFault(test: string, cardKey: string | null, runId: string, overrides: Partial<MissedFault> = {}): MissedFault {
+  return { test, cardKey, runId, reviewId: cardKey && 'review-1', redAtUtc: '2026-12-24T09:30:00Z', hoursToRed: 3.5, ...overrides };
+}
+
+const REASONS: readonly MissedFaultReasonKey[] = ['not-selected-rule-test', 'not-selected', 'selected-and-green', 'unknown'];
+
+/** The route always lists the four reasons in this order. */
+export function missedFaultList(faults: Partial<Record<MissedFaultReasonKey, readonly MissedFault[]>> = {}): MissedFaultList {
+  const reasons = REASONS.map(reason => ({ reason, count: faults[reason]?.length ?? 0, faults: faults[reason] ?? [] }));
+  return { days: 30, total: reasons.reduce((sum, row) => sum + row.count, 0), reasons };
+}
+
+export function missedFaultsFixture(): MissedFaultList {
+  return missedFaultList({
+    'not-selected-rule-test': [
+      missedFault('AgentStudio.Tests.Architecture.FeatureFolderBoundaryTests.Every_backend_file_belongs_to_one_feature_folder',
+        'AGT-5402', 'pm-window-20261224-1'),
+      missedFault('AgentStudio.Tests.HostServiceRegistrationSnapshotTests.Local_host_matches_the_snapshot', 'AGT-5391',
+        'pm-window-20261221-2', { redAtUtc: '2026-12-21T17:05:00Z', hoursToRed: 11.2 }),
+    ],
+    'not-selected': [missedFault('AgentStudio.Tests.BoardSummaryTests.Counts_every_lane', 'AGT-5377', 'pm-window-20261219-1',
+      { redAtUtc: '2026-12-19T02:10:00Z', hoursToRed: 0.8 })],
+    unknown: [missedFault('src/app/features/board/board.spec.ts > shows every lane', null, 'pm-nightly-20261215',
+      { redAtUtc: '2026-12-15T02:40:00Z', hoursToRed: null })],
+  });
 }

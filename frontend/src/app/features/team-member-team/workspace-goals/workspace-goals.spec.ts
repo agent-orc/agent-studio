@@ -12,7 +12,7 @@ import { WorkspaceGoalsComponent } from './workspace-goals';
 
 function goal(key: string, type: GoalView['type'], state: GoalView['state'], title = key): GoalView {
   return {
-    key, type, title, state, owner: 'steering', contributors: [], measure: null, targetDate: null, health: null, heldAs: null, check: null,
+    key, type, title, state, owner: 'steering', responsible: { name: 'Morgan', filled: true }, contributors: [], measure: null, targetDate: null, health: null, heldAs: null, check: null,
     threshold: null, consequence: null, reviewDate: null, rank: type === 'guardrail' ? 1 : null, hardLimit: false, continuesOutcome: null,
     history: [], lastStateChange: null, documents: [], path: `goals/${key}.md`, revision: '1',
   };
@@ -55,6 +55,22 @@ describe('WorkspaceGoalsComponent (AGT-5116)', () => {
 
   const keys = (root: HTMLElement) => Array.from(root.querySelectorAll('[data-testid="workspace-goal-row"] [data-key]')).map(entry => entry.getAttribute('data-key'));
   const projects = (root: HTMLElement) => Array.from(root.querySelectorAll('[data-testid="workspace-goal-project"]')).map(entry => entry.textContent!.trim());
+
+  it('keeps the inspected goal when its member changes and the table is sorted again', async () => {
+    const { fixture, root } = await mount();
+    const inspected = () => root.querySelector('[data-testid="workspace-goal-inspector"]')!.textContent;
+    const unfilled = { ...goal('ALP-G3', 'guardrail', 'healthy', 'Costs stay low'), rank: 2, responsible: { filled: false } };
+    fixture.componentInstance.selectedId.set(null);
+    fixture.componentInstance.replaceGoal('PROJ-1', { ...unfilled, key: 'ALP-G1' });
+    await fixture.whenStable();
+    expect(inspected()).toContain('Costs stay low');
+    fixture.componentInstance.selectedId.set(null);
+    // ALP-G1 is the first guardrail of Alpha; another goal of the project moves before it.
+    fixture.componentInstance.replaceGoal('PROJ-1', { ...unfilled, key: 'ALP-G2', rank: 1, title: 'Moves to the front' });
+    await fixture.whenStable();
+    expect(keys(root)[0]).toBe('ALP-G2');
+    expect(inspected()).toContain('Costs stay low');
+  });
 
   it('lists the goals of every project in one table, guardrails first within a project', async () => {
     const { root } = await mount();
