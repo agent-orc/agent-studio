@@ -1,7 +1,7 @@
 import { DestroyRef, computed, inject } from '@angular/core';
+import { age } from '../../models/moment';
 import { MobileConnectionService } from '../../services/mobile-connection.service';
 import { ServerBriefService } from '../../services/server-brief.service';
-import { age } from '../now/models/now-text';
 
 /** What both pages over the servers do: keep the answer fresh, say how old it is, and name what is missing. Call it in a constructor. */
 export function serversPage() {

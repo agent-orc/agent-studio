@@ -678,7 +678,9 @@ account role and does not use human sign-in.
   samples for a caller without installation-wide `workspace.operate`. Such a
   caller never starts a quota probe. `GET /api/operator/now` has the same
   permission and project filter; it leaves host, server load and subscription
-  facts out for such a caller.
+  facts out for such a caller. `GET /api/operator/cards/{key}/brief` requires
+  `project.read` on the project of the card, like the card detail, and does not
+  name cards of other projects that the caller cannot read.
 - Secret routes (AGT-3222) declare `secrets.read` for metadata reads and
   `secrets.write` for put, rotate, revoke, and delete, at the workspace
   (`/api/secrets/workspace`, which needs a workspace binding), project

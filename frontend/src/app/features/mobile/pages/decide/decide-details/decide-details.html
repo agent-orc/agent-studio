@@ -4,6 +4,12 @@
     @if (question().fileCount > 0) { <p>{{ proofText(question()) }}</p> }
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
   </button>
+  @if (cardKey(); as key) {
+    <div class="m-row m-row--slim m-open" data-testid="decide-card">
+      <div><h3><a appMobileLink="card" [subPath]="[key]">Open the card</a></h3></div>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+    </div>
+  }
   @if (document(); as document) {
     <div class="m-row m-open" data-testid="decide-document">
       <div><h3><a appMobileLink="read" [subPath]="document.path">Document</a></h3><p>{{ document.title }}</p></div>

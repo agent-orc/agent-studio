@@ -77,6 +77,7 @@ export default defineConfig({
       '**/journal/journal.spec.ts',
       '**/mobile/mobile-shell.spec.ts',
       '**/mobile/mobile-today.spec.ts',
+      '**/mobile/mobile-card.spec.ts',
       '**/mobile/mobile-journal.spec.ts',
       '**/mobile/mobile-projects.spec.ts',
       '**/mobile/mobile-servers.spec.ts',

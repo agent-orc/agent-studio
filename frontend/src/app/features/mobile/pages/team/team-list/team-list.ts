@@ -13,7 +13,7 @@ import { OFFLINE_REASON } from '../../../models/state-line';
 import { MobileConnectionService } from '../../../services/mobile-connection.service';
 import { MobileRouteService } from '../../../services/mobile-route.service';
 import { TeamBriefService } from '../../../services/team-brief.service';
-import { age } from '../../now/models/now-text';
+import { age } from '../../../models/moment';
 import { TeamGoalsComponent } from '../team-goals/team-goals';
 import { TeamPeopleComponent } from '../team-people/team-people';
 

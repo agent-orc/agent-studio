@@ -10,6 +10,7 @@ import { MobileNotSentComponent } from '../../kit/mobile-not-sent/mobile-not-sen
 import { ProjectMissComponent } from '../../kit/project-miss/project-miss';
 import { SERVERS_ROUTE, mobileRoutePath } from '../../models/mobile-route';
 import type { BriefStageId } from '../../models/brief-stage';
+import { age } from '../../models/moment';
 import { missesTarget, stageName, totalText } from '../../models/project-brief';
 import { serversTile } from '../../models/server-brief';
 import type { MobilePageState } from '../../models/state-line';
@@ -19,7 +20,6 @@ import { MobileRouteService } from '../../services/mobile-route.service';
 import { ProjectBriefService } from '../../services/project-brief.service';
 import { ServerBriefService } from '../../services/server-brief.service';
 import { TeamBriefService } from '../../services/team-brief.service';
-import { age } from '../now/models/now-text';
 import { MobileNowService } from '../now/services/mobile-now.service';
 import { ReadingListStore } from '../read/state/reading-list.store';
 import { TodayBlockComponent } from './components/today-block/today-block';

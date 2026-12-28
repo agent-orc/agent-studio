@@ -9,8 +9,8 @@ export const PHONES = [
   { width: 390, height: 844 },
   { width: 360, height: 740 },
 ];
-/** The board, the task list and the live board connection; the lanes of named cards are none of them. */
-const BOARD_TRAFFIC = /\/api\/(?:v1\/)?tasks(?:\/(?!reference-status$)|\?|$)|\/api\/v1\/studio\/board|\/hubs\//;
+/** The board, the task list and the live board connection; the lanes of named cards and a result picture of one card are none of them. */
+const BOARD_TRAFFIC = /\/api\/(?:v1\/)?tasks(?:\/(?!reference-status$|[^/?]+\/results\/)|\?|$)|\/api\/v1\/studio\/board|\/hubs\//;
 
 export function json(route: Route, body: unknown): Promise<void> {
   return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
