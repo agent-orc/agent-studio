@@ -375,6 +375,9 @@
 /api/projects/{projectName}/lane-sort-strategies	free	-	-	-
 /api/projects/{projectName}/milestones	free	-	-	-
 /api/projects/{projectName}/morning-round	free	-	-	-
+/api/projects/{projectName}/morning-round/runs	free	-	-	-
+/api/projects/{projectName}/morning-round/settings	free	-	-	-
+/api/projects/{projectName}/morning-round/skills	reachable	measured-zero	-	-
 /api/projects/{projectName}/operator-sweeps	free	-	-	-
 /api/projects/{projectName}/post-work/shadow	free	-	-	-
 /api/projects/{projectName}/pipeline-definition	reachable	gap	Pipeline	Pipeline reads from the Git fact store

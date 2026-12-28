@@ -364,8 +364,13 @@ AgentStudio.ModelRouting.ModelMigrationCatalogRegistry | Singleton | AgentStudio
 AgentStudio.ModelRouting.ModelQualificationService | Singleton | AgentStudio.ModelRouting.ModelQualificationService
 AgentStudio.ModelRouting.ModelRoutingPolicyRegistry | Singleton | AgentStudio.ModelRouting.ModelRoutingPolicyRegistry
 AgentStudio.ModelRouting.ModelRoutingPolicyStateStore | Singleton | AgentStudio.ModelRouting.ModelRoutingPolicyStateStore
+AgentStudio.MorningRound.MorningRoundRuns | Singleton | AgentStudio.MorningRound.MorningRoundRuns
 AgentStudio.MorningRound.MorningRoundService | Singleton | AgentStudio.MorningRound.MorningRoundService
 AgentStudio.MorningRound.MorningRoundStore | Singleton | AgentStudio.MorningRound.MorningRoundStore
+AgentStudio.MorningRound.RoundGrounds | Singleton | AgentStudio.MorningRound.RoundGrounds
+AgentStudio.MorningRound.RoundRunStore | Singleton | AgentStudio.MorningRound.RoundRunStore
+AgentStudio.MorningRound.RoundSessions | Singleton | AgentStudio.MorningRound.RoundSessions
+AgentStudio.MorningRound.RoundSkills | Singleton | AgentStudio.MorningRound.RoundSkills
 AgentStudio.Operator.BatchTriageReader | Singleton | AgentStudio.Operator.BatchTriageReader
 AgentStudio.Operator.CapacityIdleTracker | Singleton | AgentStudio.Operator.CapacityIdleTracker
 AgentStudio.Operator.CapacityTrialAdapter | Singleton | AgentStudio.Operator.CapacityTrialAdapter
@@ -911,6 +916,7 @@ AgentStudio.TeamMembers.IChroniclerTriggerSource | Singleton | AgentStudio.TeamM
 AgentStudio.TeamMembers.IChroniclerTriggerSource | Singleton | AgentStudio.TeamMembers.ChroniclerConceptTriggers
 AgentStudio.TeamMembers.IChroniclerTriggerSource | Singleton | AgentStudio.TeamMembers.ChroniclerGoalTriggers
 AgentStudio.TeamMembers.ILineGuardianClassifier | Singleton | AgentStudio.TeamMembers.LineGuardianClassifier
+AgentStudio.TeamMembers.IRoundSessions | Singleton | factory -> AgentStudio.TeamMembers.IRoundSessions
 AgentStudio.TeamMembers.ISteeringProjectRevision | Singleton | AgentStudio.TeamMembers.GitSteeringProjectRevision
 AgentStudio.TeamMembers.ISteeringRevisionHistory | Singleton | AgentStudio.TeamMembers.GitSteeringRevisionHistory
 AgentStudio.TeamMembers.ITeamChatDecisionCoordinator | Singleton | factory -> AgentStudio.TeamMembers.ITeamChatDecisionCoordinator

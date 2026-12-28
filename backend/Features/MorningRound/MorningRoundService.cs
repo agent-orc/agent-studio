@@ -15,10 +15,13 @@ internal sealed class MorningRoundService(MorningRoundStore store, TaskScannerSe
     /// <summary>The round of a day, by default the newest; null for an unknown project.</summary>
     internal MorningRoundResponse? Read(string projectName, DateOnly? date)
     {
-        if (ProjectWikiSourceResolver.ResolveProject(projectName, scanner, projects) is not { } project) return null;
+        if (Project(projectName) is not { } project) return null;
         var day = store.Read(project.WorkspaceId, project.Id, date, Today(project));
         return new MorningRoundResponse(project.Id, day?.Date, day?.Members ?? []);
     }
+
+    /// <summary>The project behind the name of a route; null for an unknown one.</summary>
+    internal ProjectRecord? Project(string projectName) => ProjectWikiSourceResolver.ResolveProject(projectName, scanner, projects);
 
     /// <inheritdoc cref="MorningRoundStore.WriteText"/>
     internal IReadOnlyList<RoundTextRefusal> WriteText(ProjectRecord project, RoundTextV1 text, IReadOnlyList<RoundFact> sessionFacts)
@@ -28,6 +31,12 @@ internal sealed class MorningRoundService(MorningRoundStore store, TaskScannerSe
     internal bool WriteState(ProjectRecord project, DateOnly date, string roleId, string? instanceId, string state, string? reason = null)
         => store.WriteState(project.WorkspaceId, project.Id, date, roleId, instanceId, state, reason, Today(project));
 
-    private DateOnly Today(ProjectRecord project) => DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(
-        (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime, TeamMemberSchedulingService.WorkspaceZone(settings, project.WorkspaceId)));
+    /// <summary>The stored round of a day, or null; the one a session of a later day compares itself with.</summary>
+    internal RoundDay? Day(ProjectRecord project, DateOnly date) => store.Read(project.WorkspaceId, project.Id, date, Today(project));
+
+    /// <summary>The current day in the time zone of the project's workspace.</summary>
+    internal DateOnly Today(ProjectRecord project) => DateOnly.FromDateTime(
+        TimeZoneInfo.ConvertTimeFromUtc((clock ?? TimeProvider.System).GetUtcNow().UtcDateTime, Zone(project)));
+
+    internal TimeZoneInfo Zone(ProjectRecord project) => TeamMemberSchedulingService.WorkspaceZone(settings, project.WorkspaceId);
 }
