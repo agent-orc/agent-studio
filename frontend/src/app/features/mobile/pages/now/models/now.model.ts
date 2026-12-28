@@ -8,6 +8,8 @@ export interface NowResponse {
   readonly running: readonly NowRunningCard[] | null;
   readonly version: NowVersion | null;
   readonly subscriptions: readonly NowSubscription[] | null;
+  /** Changes found after a crash that wait for a person; null when this person may not see them. */
+  readonly recoveries?: number | null;
   /** Names of the parts that could not be read. */
   readonly unavailable: readonly string[];
 }

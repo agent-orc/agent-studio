@@ -111,7 +111,8 @@ for (const theme of ['light', 'dark']) {
 
         await checkHeader(page, width);
         expect.soft(await topbar.evaluate(element => element.scrollWidth)).toBeLessThanOrEqual(width);
-        expect.soft((await bounds(footer)).height).toBeLessThanOrEqual(48);
+        if (width === 390) await expect.soft(footer).toBeHidden();
+        else expect.soft((await bounds(footer)).height).toBeLessThanOrEqual(48);
         expect.soft((await bounds(banner)).y).toBeGreaterThanOrEqual((await bounds(topbar)).bottom - 1);
         expect.soft((await bounds(title)).y).toBeGreaterThanOrEqual((await bounds(banner)).bottom);
         if (width === 390) await page.getByTestId('studio-nav-menu').click();
@@ -140,30 +141,22 @@ for (const theme of ['light', 'dark']) {
         await expect(more).toBeFocused();
       }
 
-      const status = page.getByTestId(width === 390 ? 'status-bar-summary' : 'status-bar-stale');
+      // The phone has no status bar (AGT-5489).
       if (width === 1440) {
+        const status = page.getByTestId('status-bar-stale');
         await expect(status).toHaveAccessibleName('Two accounts have only old quota readings.');
-      } else {
-        await expect(status).toContainText('2 stale');
-        await expect(status).toContainText('2 recoveries');
-        await expect(status).toContainText('Review idle');
-        await expect(status).toContainText('40% left');
+        const stale = page.getByTestId('status-bar-stale-details');
+        await expect(stale).toBeHidden();
+        await status.click();
+        await expect(page.getByTestId('footer-usage-claude')).toHaveCount(1);
+        await expect(page.getByTestId('footer-usage-codex')).toHaveCount(1);
+        await expect(stale.getByRole('listitem')).toHaveCount(2);
+        await expect(stale).toContainText('Probe failed');
+        await page.screenshot({ path: resolve(results, `status-details-${width}x${height}-${theme}.png`) });
+        await page.keyboard.press('Escape');
+        await expect(stale).toBeHidden();
+        await expect(status).toBeFocused();
       }
-      await expect(page.getByTestId('status-bar-stale-details')).toBeHidden();
-      await status.click();
-      await expect(page.getByTestId('footer-usage-claude')).toHaveCount(1);
-      await expect(page.getByTestId('footer-usage-codex')).toHaveCount(1);
-      const stale = page.getByTestId('status-bar-stale-details');
-      await expect(stale.getByRole('listitem')).toHaveCount(2);
-      await expect(stale).toContainText('Probe failed');
-      if (width === 390) {
-        await expect(page.getByTestId('crash-recovery-entry')).toBeVisible();
-        await expect(page.getByTestId('footer-usage-claude')).toBeVisible();
-      }
-      await page.screenshot({ path: resolve(results, `status-details-${width}x${height}-${theme}.png`) });
-      await page.keyboard.press('Escape');
-      await expect(stale).toBeHidden();
-      await expect(status).toBeFocused();
       expect(pageErrors).toEqual([]);
     });
   }
