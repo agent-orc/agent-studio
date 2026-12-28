@@ -26,6 +26,7 @@ type Group = 'questions' | 'accept' | 'stuck';
 interface Item {
   occurrenceId: string; subjectKind: string; subjectKey: string; group: Group; title: string; shortText: string; waitingSince: string;
   project?: string; projectName?: string; cardKey?: string; decisionId?: string; heldCards?: number; choices?: number; recommended?: string;
+  options?: string[]; member?: { workspaceId: string; instanceId: string; roleId: string; name: string; role: string };
 }
 
 const known = <T>(value: T) => ({ state: 'known', value });
@@ -40,6 +41,18 @@ const SIGN_IN: Item = {
   title: 'Sign in to Claude again on 2 machines', waitingSince: ago(0.1),
   shortText: 'The Owner has to sign in to Claude again on agent-runner-01 (since 2026-12-27 08:50 UTC) and kori-1 (since 2026-12-27 08:52 UTC). '
     + '12 waiting cards need Claude.',
+};
+
+/** AGT-5548: a question a team member asks; its item says what each option leads to. */
+const MEMBER: Item = {
+  ...project, occurrenceId: 'team-member-item|pit_1', subjectKind: 'team-member-item', subjectKey: 'pit_1', group: 'questions',
+  title: 'When does version 2.5 go live?', shortText: 'The version is ready and tested.', waitingSince: ago(3.5), choices: 2,
+  recommended: 'After the weekend', options: ['Today', 'After the weekend'],
+  member: { workspaceId: 'ws-1', instanceId: 'TMI-2', roleId: 'release-manager', name: 'Casey', role: 'Release manager' },
+};
+const MEMBER_ITEM = {
+  id: 'pit_1', kind: 'decision-request', state: 'open', title: MEMBER.title, body: 'The version is ready and tested. Without an answer nothing changes.',
+  options: MEMBER.options, optionNotes: ['People get it at once.', 'Support is back on Monday.'], recommendedOption: MEMBER.recommended,
 };
 
 function fixtures(): Item[] {
@@ -175,6 +188,9 @@ async function mockBackend(page: Page, items = fixtures()): Promise<Backend> {
     return take(route, key, { id: 'receipt', status: 'applied', intent: { action }, evidence: [], effect: { lane: '6-completed' } });
   });
   await page.route('**/api/v1/projects/PROJ-1/tasks/*/continue', route => take(route, 'ALPHA-9', { status: 'queued' }));
+  await page.route('**/api/workspaces/ws-1/team-members/items/pit_1', route => json(route, MEMBER_ITEM));
+  await page.route('**/api/workspaces/ws-1/team-members/items/pit_1/decision', route => take(route, 'pit_1',
+    { ...MEMBER_ITEM, state: 'accepted', decisionOutcome: { state: 'accepted', chosenOption: route.request().postDataJSON().chosenOption } }));
   await page.route('**/results/*.svg**', route => route.fulfill({ contentType: 'image/svg+xml', body: PICTURE }));
   return backend;
 }
@@ -424,6 +440,32 @@ test('shows an empty list and a server error', async ({ page }) => {
 });
 
 for (const theme of ['light', 'dark'] as const) {
+  test(`stores the option chosen for a question of a member in ${theme}`, async ({ page }) => {
+    const backend = await mockBackend(page, [MEMBER]);
+    await page.addInitScript(value => localStorage.setItem('atp.studio.theme', value), theme);
+    mkdirSync(RESULTS_DIR, { recursive: true });
+    await page.clock.install();
+    await open(page);
+    await expect(page.getByTestId('decide-item')).toHaveCount(1);
+    await expect(page.getByTestId('decide-item')).toContainText('Agent Studio · asked by Casey, Release manager · waiting 3 h');
+    await expectFits(page);
+    await page.screenshot({ path: path.join(RESULTS_DIR, `member-list--${theme}.png`) });
+    await page.getByTestId('decide-item').tap();
+    await expect(title(page)).toHaveText(MEMBER.title);
+    await expect(page.getByTestId('decide-option-option-2')).toContainText('Support is back on Monday.');
+    await expect(answer(page)).toHaveText('Choose “After the weekend”');
+    await page.getByTestId('decide-option-option-1').tap();
+    await expectFits(page);
+    await page.screenshot({ path: path.join(RESULTS_DIR, `member-question--${theme}.png`) });
+    await answer(page).tap();
+    await passUndo(page);
+    await expect(page).toHaveURL(/#\/m\/decide$/);
+    await expect(page.getByTestId('decide-item'), 'the answered question is gone').toHaveCount(0);
+    expect(backend.sent.map(({ url, body }) => [url, body])).toEqual([
+      ['/api/workspaces/ws-1/team-members/items/pit_1/decision', { chosenOption: 'Today' }]]);
+    expect(backend.errors).toEqual([]);
+  });
+
   test(`a lost sign-in names its machines and opens the first one in ${theme}`, async ({ page }) => {
     const backend = await mockBackend(page, [SIGN_IN]);
     await page.addInitScript(value => localStorage.setItem('atp.studio.theme', value), theme);

@@ -69,6 +69,11 @@ export function memberOf(role: RoundRole, project: RoundProject, instances: read
     ?? working.find(instance => !instance.place || instance.place.kind === 'workspace') ?? null;
 }
 
+/** Stable identity of a member; an older record has only its member id. */
+export function idOf(instance: RoundInstance): string {
+  return instance.instanceId ?? instance.teamMemberId;
+}
+
 /** The name Studio has for a member. */
 export function nameOf(instance: RoundInstance, role: RoundRole): string {
   return instance.name?.trim() || instance.displayName?.trim() || role.title;

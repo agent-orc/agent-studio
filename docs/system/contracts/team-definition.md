@@ -816,6 +816,20 @@ decision in Studio. Repository writes remain with the operator workflow.
 `GET /api/workspaces/{id}/team-members/items` returns the path array for
 these items so the member page can show it in the feed and proposal list.
 Existing Dossier proposals retain their current format and promotion behavior.
+
+On any `decision-request` the same route takes `chosenOption`, the exact text
+of one of the item's `options`. It implies `outcome: "accepted"`, which may be
+left out. Another kind, another outcome or a text that is no option returns
+`400 invalid-team-member-item-decision` and stores nothing. The stored
+`decisionOutcome` returns `chosenOption`, and so does the decision history in
+the member's next grounds. A decision without it works as before. On an approval
+request of the Platform member only the option that approves the change counts as
+approval; an accepted request with another chosen option admits no proposal.
+
+A decision request may carry `optionNotes`: one consequence of at most 300
+characters per option, in the order of `options`. An occurrence whose notes are
+blank, too long, of another count or on another kind is refused with
+`decision-option-notes-invalid`. Items without notes stay valid.
 A proposal with a draft card also accepts the optional object `improvement`; its
 fields and refusals are in [improvements](../../operations/improvements.md#the-improvement-scout).
 The item then returns it as `improvement`.
