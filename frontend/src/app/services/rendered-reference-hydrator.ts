@@ -1,5 +1,7 @@
 import { ApplicationRef, ComponentRef } from '@angular/core';
 
+/** On a page without the board, where a chip could not open its card; the text stays as it was written. */
+const NO_CHIPS_SELECTOR = '[data-reference-chips="off"]';
 const WIKI_FRAME_SELECTOR = '[data-testid="project-wiki-html-frame"]';
 
 interface FrameStyleOptions {
@@ -32,7 +34,7 @@ export abstract class RenderedReferenceHydrator {
   }
 
   protected collectRoots(selector: string): HTMLElement[] {
-    const roots = Array.from(document.querySelectorAll<HTMLElement>(selector));
+    const roots = Array.from(document.querySelectorAll<HTMLElement>(selector)).filter(root => !root.closest(NO_CHIPS_SELECTOR));
     document.querySelectorAll<HTMLIFrameElement>(WIKI_FRAME_SELECTOR).forEach(frame => {
       try {
         if (frame.contentDocument?.body) roots.push(frame.contentDocument.body);

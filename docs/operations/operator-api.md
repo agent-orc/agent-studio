@@ -688,6 +688,7 @@ The example leaves out the other stages and numbers.
 | `series` | At most eight weekly values, oldest first, the last one from the day of the measurement. Null is a week without a value. |
 | `totals` | Finished cards and versions add up over the projects; the share of answers is the mean of the projects. |
 | `unread` | Stages of this project whose data could not be read, or all three before the first measurement. A stage without a number has the state `none`. Absent when everything was read. |
+| `canSetMeasure` | True when the person may [choose the measure of success](#choose-what-success-means) of this project, else absent. |
 | `shortened` | What the answer left out to stay small, see below. Absent when it is complete. |
 
 | Stage | Number and unit | Source |
@@ -983,7 +984,10 @@ and rationale to `POST /api/tasks/{jobId}/decision`. That endpoint also accepts
 older clients that omit the header. A mismatched revision is refused before
 the choice is recorded. Dossier choices use the existing `record-only`
 prepare/confirm flow with the Dossier revision or fingerprint, preserving
-other responses in the document.
+other responses in the document. The comment of a recorded response can be
+extended and not changed; a request that changes the earlier text is refused
+with `400` and the code `validation`. A request that leaves the comment out
+keeps it.
 
 ### Protected steps in the Decision Desk
 
@@ -1075,6 +1079,11 @@ switching. The [Docker deploy](setup/studio-deploy.md#chain) holds admission
 for 15 minutes at a time while it waits, and opens it at every exit. It closes
 admission again for at most five minutes of waiting before a way back that a
 failed [check](setup/studio-deploy.md#checks-and-watch) of the new version starts.
+
+`GET /api/operations/studio-version` shows the hold, the refused commits, the
+next version of Studio and whether it may be switched now. The installation
+Owner changes them with `PUT .../hold`, `PUT` and `DELETE .../refused/{commit}`
+and `POST .../start`. See [Hold, refuse and start a new version](studio-versions.md).
 
 `POST /api/operator/preflight/{restart|deploy}/override` is a T2 operation.
 An operator session with installation scope first receives `approval-required`;

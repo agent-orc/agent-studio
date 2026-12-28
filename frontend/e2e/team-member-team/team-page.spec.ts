@@ -2601,3 +2601,104 @@ test('Platform shows its workspace duties and proposed environment repository ch
   await capture(charter, 'platform');
   expect(pageErrors).toEqual([]);
 });
+
+/** AGT-5634: Quinn belongs to the workspace, River to a project; the page follows what the stubbed server stores. */
+async function setupControlledMembers(page: Page) {
+  mkdirSync(join(resultDir, 'member-state'), { recursive: true });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await setup(page, { owner: true });
+  const member = (id: string, name: string, place: { kind: string; id: string }) => {
+    const entry = makeEntry(id, 'Cost controller', id, 100);
+    return { ...entry, activation: { ...entry.activation, instanceId: `prs_${id}`, name, displayName: name, handle: `@${name.toLowerCase()}`, place } };
+  };
+  let members = [member('cost-controller', 'Quinn', { kind: 'workspace', id: workspace.id }),
+    member('quality-lead', 'River', { kind: 'project', id: project.id })];
+  const problems: string[] = [];
+  page.on('pageerror', error => problems.push(error.message));
+  // The browser itself logs each refused request; those are the failures these tests ask for.
+  page.on('console', message => { if (message.type() === 'error' && !message.text().startsWith('Failed to load resource')) problems.push(message.text()); });
+  const server = { fail: false, problems };
+  const at = '2026-12-28T09:13:04Z';
+  const root = '/api/workspaces/ws-demo/team-members';
+  await page.route(url => url.pathname === root, route => route.fulfill({ json: { workspaceId: workspace.id, teamMembers: members } }));
+  await page.route(url => url.pathname.startsWith(root) && url.pathname.endsWith('/latest-run'), route => route.fulfill({ json: {
+    refusal: null, run: { state: 'waiting', plannedAtUtc: at, reason: 'grant-not-live', reasonText: 'The permission of this member has ended.' } } }));
+  await page.route(url => url.pathname === `${root}/quality-lead/activate`, route => route.fulfill({ status: 403, json: { error: 'step-up-required' } }));
+  await page.route(url => url.pathname.startsWith(root) && /\/(pause|resume|deactivate)$/.test(url.pathname), route => {
+    if (server.fail) return route.fulfill({ status: 500, json: {} });
+    const [id, verb] = new URL(route.request().url()).pathname.split('/').slice(-2);
+    members = members.map(entry => entry.id !== id ? entry : { ...entry, activation: { ...entry.activation,
+      state: verb === 'pause' ? 'paused' : verb === 'resume' ? 'active' : 'inactive',
+      pausedAt: verb === 'pause' ? at : null, deactivatedAt: verb === 'deactivate' ? at : null } });
+    return route.fulfill({ json: {} });
+  });
+  return server;
+}
+
+async function openControlledMember(page: Page, id: string): Promise<void> {
+  await page.goto(`/#/workspace/team/${id}`);
+  await expect(page.getByTestId('team-member-ask')).toBeVisible();
+}
+
+/** The page at both widths and themes; the first screen is what the Owner sees without scrolling. */
+async function captureMemberState(page: Page, name: string): Promise<void> {
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    const view = page.getByTestId('team-member-page');
+    expect(await view.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await page.screenshot({ path: join(resultDir, 'member-state', `${name}-${width}-${theme}.png`) });
+    }
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+}
+
+test('a workspace member says since when it is off, and a failed action shows below the buttons', async ({ page }) => {
+  const server = await setupControlledMembers(page);
+  await openControlledMember(page, 'cost-controller');
+  const button = (name: string) => page.getByRole('button', { name, exact: true });
+  const state = page.getByTestId('team-member-state');
+  await expect(state).toHaveCount(0);
+
+  server.fail = true;
+  await button('Deactivate').click();
+  const error = page.getByTestId('team-member-action-error');
+  await expect(error).toHaveText('Deactivate failed. Try again.');
+  await captureMemberState(page, 'after-failed');
+  const below = (await error.boundingBox())!;
+  const above = (await button('Deactivate').boundingBox())!;
+  expect(below.y - above.y - above.height).toBeGreaterThanOrEqual(0);
+  expect(below.y - above.y - above.height).toBeLessThan(16);
+
+  server.fail = false;
+  await button('Pause').click();
+  await expect(state).toHaveText('Paused since Dec 28, 2026');
+  await expect(error).toHaveCount(0);
+  await captureMemberState(page, 'after-paused');
+
+  await button('Deactivate').click();
+  await expect(state).toHaveText('Deactivated since Dec 28, 2026');
+  for (const name of ['Run now', 'Pause', 'Resume', 'Deactivate', 'Reactivate']) await expect(button(name)).toHaveCount(0);
+  await expect(button('Ask')).toBeVisible();
+  await expect(button('Retire')).toBeEnabled();
+  await expect(page.getByTestId('team-member-run-line')).toHaveText('Does not run while deactivated.');
+  await captureMemberState(page, 'after-deactivated');
+  expect(server.problems).toEqual([]);
+});
+
+test('an inactive project member keeps Reactivate and reads its refusal below the buttons', async ({ page }) => {
+  const server = await setupControlledMembers(page);
+  await openControlledMember(page, 'quality-lead');
+  await page.getByRole('button', { name: 'Deactivate', exact: true }).click();
+  await expect(page.getByTestId('team-member-state')).toHaveText('Deactivated since Dec 28, 2026');
+  await expect(page.getByRole('button', { name: 'Reactivate', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Pause', exact: true })).toHaveCount(0);
+  await captureMemberState(page, 'after-project-deactivated');
+
+  await page.getByRole('button', { name: 'Reactivate', exact: true }).click();
+  await expect(page.getByTestId('team-member-action-error')).toContainText('This action needs a fresh verification.');
+  await captureMemberState(page, 'after-project-refused');
+  expect(server.problems).toEqual([]);
+});

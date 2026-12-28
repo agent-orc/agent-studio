@@ -1,0 +1,88 @@
+@use '../../../../../../styles/mixins' as m;
+@use '../round-shared' as round;
+
+@include m.action-buttons;
+
+:host { display: block; }
+
+p { margin: 0; }
+
+.btn {
+  min-height: var(--studio-target-coarse-min);
+  font-family: inherit;
+  font-size: var(--studio-font-size-lg);
+}
+
+.ask {
+  @include round.panel;
+
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--studio-spacing-3);
+}
+
+.ask__head,
+.ask__send {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--studio-spacing-1) var(--studio-spacing-3);
+}
+
+// The title keeps the place it has in the other panels, beside a control of full height.
+.ask__head .btn { margin: calc(var(--studio-spacing-3) * -1) calc(var(--studio-spacing-3) * -1) calc(var(--studio-spacing-3) * -1) auto; }
+
+.ask__send .btn { margin-inline-start: auto; }
+
+.ask__list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--studio-spacing-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+
+  li + li {
+    padding-block-start: var(--studio-spacing-4);
+    border-block-start: 1px solid var(--studio-border);
+  }
+}
+
+.ask__hint {
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-mobile-small);
+}
+
+.ask__form {
+  display: grid;
+  gap: var(--studio-spacing-1);
+
+  .ask__list + & {
+    padding-block-start: var(--studio-spacing-4);
+    border-block-start: 1px solid var(--studio-border);
+  }
+
+  label {
+    color: var(--studio-fg-strong);
+    font-size: var(--studio-mobile-small);
+    font-weight: 600;
+  }
+
+  textarea {
+    width: 100%;
+    box-sizing: border-box;
+    min-height: var(--studio-target-coarse-min);
+    padding: var(--studio-spacing-2) var(--studio-spacing-3);
+    border: 1px solid var(--studio-border-strong);
+    border-radius: 8px;
+    background: var(--studio-bg-surface);
+    color: var(--studio-fg);
+    font: inherit;
+    font-size: var(--studio-mobile-body);
+    line-height: 1.5;
+    resize: vertical;
+
+    &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 1px; }
+  }
+}

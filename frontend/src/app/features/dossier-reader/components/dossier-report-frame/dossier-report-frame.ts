@@ -123,6 +123,11 @@ export class DossierReportFrameComponent {
     this.frame()?.nativeElement.contentWindow?.postMessage({ type: WORKBENCH_DECISION_REVEAL_MESSAGE, decisionId: questionId }, '*');
   }
 
+  /** Puts the shared answers back over what the report shows, after a change the host did not take. */
+  restore(): void {
+    this.hydrate();
+  }
+
   onFrameLoaded(): void {
     this.hydrate();
   }

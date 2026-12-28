@@ -20,7 +20,16 @@ export interface TeamMemberInstance {
   /** The Owner's overrides; a model category set here replaces the Agent role's. */
   settings?: { attributes?: { modelCategory?: string | null } | null } | null;
   history: { at: string; action: string; state: string; descriptorRevision: string }[];
-  activatedAt?: string;
+  activatedAt?: string; pausedAt?: string | null; deactivatedAt?: string | null;
+}
+
+/** The state the member's page names below the name; a serving member needs no line. */
+export function memberStop(member: TeamMemberInstance | null): { label: string; since: string | null } | null {
+  switch (member?.state) {
+    case 'inactive': return { label: 'Deactivated', since: member.deactivatedAt ?? null };
+    case 'paused': return { label: 'Paused', since: member.pausedAt ?? null };
+    default: return null;
+  }
 }
 
 interface TeamMemberNameEvent {

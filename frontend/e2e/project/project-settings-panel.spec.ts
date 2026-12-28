@@ -224,7 +224,7 @@ test('owner can configure and test a production incident webhook', async ({ page
 
 test('Owner changes the deploy class, automatic hold and quick changes', async ({ page }) => {
   let settings = { deployClass: 'K2', holdAutomatic: false, quickChanges: 'off' };
-  const note = 'Quick changes are not available yet. Studio stores your choice.';
+  const note = 'This application has no Beta. Declare one in the deploy settings.';
   const response = () => ({ ...settings, quickChangesNote: settings.quickChanges === 'off' ? null : note });
   await page.route(/\/api\/projects\/[^/]+\/deploy\/settings$/, async route => {
     if (route.request().method() === 'PUT') {

@@ -75,6 +75,40 @@ describe('QuickChangePanelComponent', () => {
     expect(text('quick-change-time')).toBe('Started 2m 35s ago');
   });
 
+  it('follows a passed check to Beta and shows the switch, the finished tests and the link', () => {
+    const { fixture, element, text, answer } = render();
+    answer(change('check-green', { target: 'beta' }));
+    expect(element.querySelector('[data-testid="quick-change-beta"]')).toBeNull();
+
+    vi.advanceTimersByTime(5_000);
+    const live = { atUtc: '2026-12-28T10:02:00Z', address: 'https://beta.example/' };
+    answer(change('live', { target: 'beta', live }));
+    expect(text('quick-change-state')).toMatch(/^Live in Beta since 12\/2\d \d\d:02 [AP]M, tests are still running$/);
+    const link = element.querySelector<HTMLAnchorElement>('[data-testid="quick-change-beta"]');
+    expect(link?.href).toBe('https://beta.example/');
+    expect(link?.textContent).toBe('Open Beta');
+
+    vi.advanceTimersByTime(5_000);
+    answer(change('tested', { target: 'beta', live }));
+    expect(text('quick-change-state')).toBe('Live in Beta, all tests passed');
+    vi.advanceTimersByTime(20_000);
+    fixture.detectChanges();
+    http.expectNone(URL);
+  });
+
+  it('says once why a change was taken back and keeps the link', () => {
+    const { element, text, answer } = render();
+    answer(change('taken-back', {
+      target: 'beta', reason: 'The build and test gate of this card is red.',
+      live: { atUtc: '2026-12-28T10:02:00Z', address: 'https://beta.example/' },
+    }));
+    expect(text('quick-change-state')).toBe('Taken back: The build and test gate of this card is red.');
+    expect(text('quick-change-reason')).toBeUndefined();
+    expect(element.querySelector('[data-testid="quick-change-beta"]')).not.toBeNull();
+    vi.advanceTimersByTime(20_000);
+    http.expectNone(URL);
+  });
+
   it('shows the failed step, its reason and the pictures the check still left', () => {
     const { element, text, answer } = render();
     answer(change('check-red', {

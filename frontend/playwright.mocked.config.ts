@@ -73,6 +73,7 @@ export default defineConfig({
       '**/batch-gate/batch-flight-queue.spec.ts',
       '**/mobile/mobile-shell.spec.ts',
       '**/mobile/mobile-today.spec.ts',
+      '**/mobile/mobile-projects.spec.ts',
       '**/mobile/mobile-now.spec.ts',
       '**/mobile/mobile-decide.spec.ts',
       '**/mobile/mobile-read.spec.ts',

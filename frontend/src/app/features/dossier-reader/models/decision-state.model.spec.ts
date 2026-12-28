@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { DocumentDecisionEntry, WorkbenchDecisionResponse, WorkbenchDocument } from '../../../models/project-docs.model';
 import {
-  allConfirmed, canConfirm, changedQuestion, choiceLabels, confirmationResponses, decisionCounts, decisionStates,
-  reportResponses, withChoice,
+  addedNote, allConfirmed, canConfirm, changedQuestion, choiceLabels, confirmationResponses, decisionCounts, decisionStates,
+  documentSettled, extendNote, markedQuestions, reportResponses, withChoice,
 } from './decision-state.model';
 
 const HTML = `<!DOCTYPE html><html><body>
@@ -113,6 +113,41 @@ describe('dossier decision states', () => {
       own('window', ['window-7']), own('ER-D2', ['A']),
     ]);
     expect(withChoice(states, 'ER-D2', { note: 'Ask support.' })[1]).toEqual(own('ER-D2', ['A'], 'Ask support.'));
+  });
+
+  it('keeps a comment without a choice open and reads a chosen recommendation as an own choice', () => {
+    expect(decisionStates(doc(), [own('window', ['window-30'], 'Ask legal.')])[0]).toMatchObject({ status: 'open', note: 'Ask legal.' });
+    const states = decisionStates(doc(), [own('window', ['window-30'])], ['window']);
+    expect(states.map(item => item.status)).toEqual(['marked', 'open']);
+    expect(markedQuestions(states)).toEqual(['window']);
+  });
+
+  it('keeps the space the person has just written and sends the comment without it', () => {
+    const states = decisionStates(doc(), [own('window', ['window-7'], 'Ask ')]);
+    expect(states[0].note).toBe('Ask ');
+    expect(confirmationResponses(states, ['window'])).toEqual([own('window', ['window-7'], 'Ask')]);
+    const recorded = doc([ENTRY], [own('window', ['window-7'], 'Short.')]);
+    expect(addedNote(decisionStates(recorded, [own('window', ['window-7'], 'Short.\n\nUntil ')])[0])).toBe('Until ');
+  });
+
+  it('never lets an own draft change the recorded comment and shows what it adds', () => {
+    const recorded = doc([ENTRY], [{ ...own('window', ['window-7'], 'Short is enough.'),
+      commentEntries: [{ text: 'Short is enough.', by: 'Ada Owner', at: '2027-01-19T08:00:00Z' }] }]);
+    const changed = decisionStates(recorded, [own('window', ['window-7'], 'Short is not enough.')])[0];
+    expect(changed).toMatchObject({ status: 'confirmed', note: 'Short is enough.' });
+    expect(changed.comments).toEqual([{ text: 'Short is enough.', by: 'Ada Owner', at: '2027-01-19T08:00:00Z' }]);
+
+    const added = decisionStates(recorded, [own('window', ['window-7'], extendNote('Short is enough.', 'Until June.'))])[0];
+    expect(added.status).toBe('marked');
+    expect(addedNote(added)).toBe('Until June.');
+  });
+
+  it('reads the answers of a settled document from its decision', () => {
+    const settled = doc([ENTRY]);
+    Object.assign(settled.workbench, { status: 'decided', decision: { state: 'succeeded', outcome: 'feature-spawn', confirmedBy: 'Ada', responses: [own('window', ['window-7'])] } });
+    expect(documentSettled(settled)).toBe(true);
+    expect(documentSettled(doc())).toBe(false);
+    expect(decisionStates(settled)[0]).toMatchObject({ status: 'confirmed', confirmedBy: 'Ada' });
   });
 
   it('sends only inline questions to the report and finds the question a report change touched', () => {

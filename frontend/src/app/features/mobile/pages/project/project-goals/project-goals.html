@@ -1,0 +1,23 @@
+<h2 class="m-section">Goal</h2>
+@if (answer(); as answer) {
+  @if (answer.goals.length > 0) {
+    <div class="m-list">
+      @for (goal of answer.goals; track goal.key) {
+        <div class="m-row m-row--slim m-open" data-testid="project-goal">
+          <div><h3><a appMobileLink="team" [subPath]="['goal', project(), goal.key]">{{ goal.title }}</a></h3></div>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+        </div>
+      }
+    </div>
+  } @else {
+    <p class="m-card" data-testid="project-no-goal">This project has no open goal.</p>
+  }
+  @if (copyAge(); as age) { <p class="m-meta" data-testid="project-goals-age">The goals are from {{ age }}.</p> }
+} @else if (answer() === undefined) {
+  <p class="m-card m-note" role="status">Loading</p>
+} @else {
+  <div class="m-card" role="alert" data-testid="project-goals-failed">
+    <p>The goals could not be loaded.</p>
+    <button type="button" class="btn" (click)="load()">Try again</button>
+  </div>
+}
