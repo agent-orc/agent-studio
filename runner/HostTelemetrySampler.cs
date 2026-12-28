@@ -204,14 +204,17 @@ public sealed class HostTelemetrySampler
     /// AGT-4234: the <c>some avg10</c> share in percent of one PSI file, or null
     /// on kernels without pressure stall information.
     /// </summary>
-    internal static double? ParsePressureSomeAvg10(IEnumerable<string> lines)
+    internal static double? ParsePressureSomeAvg10(IEnumerable<string> lines) => ParsePressureSome(lines, "avg10=");
+
+    /// <summary>One field of the <c>some</c> line of a PSI file, for example <c>avg60=</c>, in percent.</summary>
+    internal static double? ParsePressureSome(IEnumerable<string> lines, string key)
     {
         foreach (var line in lines)
         {
             if (!line.StartsWith("some ", StringComparison.Ordinal)) continue;
             foreach (var field in line.Split(' ', StringSplitOptions.RemoveEmptyEntries))
-                if (field.StartsWith("avg10=", StringComparison.Ordinal)
-                    && double.TryParse(field["avg10=".Length..], NumberStyles.Float, CultureInfo.InvariantCulture, out var value)
+                if (field.StartsWith(key, StringComparison.Ordinal)
+                    && double.TryParse(field[key.Length..], NumberStyles.Float, CultureInfo.InvariantCulture, out var value)
                     && double.IsFinite(value) && value >= 0)
                     return value;
         }

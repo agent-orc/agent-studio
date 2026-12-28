@@ -101,6 +101,20 @@ describe('RemoteHostCardComponent', () => {
     expect(slots?.querySelector('[data-testid="remote-host-claim-load-gate"]')).toBeTruthy();
   });
 
+  it('names the throttled worker in the tooltip of an open claim gate', () => {
+    const gate = { state: 'open' as const, loadPerCore: 0.6, threshold: 1.5, sustainedSeconds: 0, since: null, activeSlots: 7 };
+    const indicator = (claimLoadGate: RemoteHost['claimLoadGate']) => mount({ ...HOST, claimLoadGate }, false)
+      .debugElement.query(By.css('[data-testid="remote-host-claim-load-gate"]'));
+
+    const throttled = indicator({ ...gate, reason: 'worker-throttled', memoryPressureAvg10: 66,
+      throttledWorker: 'agent-runner.service/worker-heavy' });
+    expect(throttled.nativeElement.textContent.trim())
+      .toBe('Claiming: load 0.6 per core below 1.5; one worker is at its memory limit');
+    expect(throttled.nativeElement.getAttribute('tabindex')).toBe('0');
+    expect(throttled.injector.get(AppTooltipDirective).appTooltip()).toContain('agent-runner.service/worker-heavy');
+    expect(indicator(gate).nativeElement.getAttribute('tabindex')).toBeNull();
+  });
+
   it('shows a coding pause with its reason, end and failed cards, and offers the resume action', () => {
     const fixture = mount({ ...HOST, codingPause: { host: 'agent-runner', state: 'paused',
       reason: '3 different cards failed in the environment preparation on agent-runner within 30 minutes; last error: disk full.',
