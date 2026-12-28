@@ -200,9 +200,11 @@ public sealed partial class LeasePlacementEndpointsTests
     }
 
     /// <summary>AGT-5633: the route set on a waiting card counts, also after a session of another provider.</summary>
-    [Fact]
-    public async Task A_card_moved_from_codex_to_claude_starts_fresh_on_claude_while_all_sign_ins_are_busy()
+    public static IEnumerable<object[]> DiagRuns => Enumerable.Range(0, 1).Select(i => new object[] { i });
+    [Theory, MemberData(nameof(DiagRuns))]
+    public async Task A_card_moved_from_codex_to_claude_starts_fresh_on_claude_while_all_sign_ins_are_busy(int diagRun)
     {
+        _ = diagRun;
         SeedCodexTask("LP-X-1", 1);
         SeedCodexTask("LP-MOVED", 2);
         SeedCodexSession("LP-MOVED");
@@ -222,6 +224,8 @@ public sealed partial class LeasePlacementEndpointsTests
         Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
 
         var moved = await client.ClaimAsync(Claim("moved"), CancellationToken.None);
+        File.AppendAllText(Environment.GetEnvironmentVariable("AGT_DIAG")!, $"real {KeyOf(moved)} {moved.Status} {moved.Message}\n");
+        if (KeyOf(moved) is null) Assert.Fail($"DIAG {System.Text.Json.JsonSerializer.Serialize(moved)} {await TaskAsync(http, "LP-MOVED")}");
         Assert.Equal("LP-MOVED", KeyOf(moved));
         Assert.Equal((CliTypes.Claude, ModelIds.ClaudeSonnet5), (moved.RunSpec!.CliType, moved.RunSpec.Model));
         Assert.Equal("route-provider-changed", moved.FreshRunReason);
