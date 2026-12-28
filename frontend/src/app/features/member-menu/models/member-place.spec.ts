@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { RegistryWorkspaceListItem } from '../../../models/task.model';
-import { inRound, memberHref, placeOf, workspaceOf, type MemberInstance } from './member-place';
+import { memberHref, placeOf, workspaceOf, type MemberInstance } from './member-place';
 
 const project = (id: string, displayName: string, archived = false) => ({ id, displayName, archived });
 const WORKSPACES = [
@@ -8,9 +8,9 @@ const WORKSPACES = [
   { id: 'ws-b', isDefault: false, projects: [project('P-3', 'Meadow')] },
 ] as unknown as RegistryWorkspaceListItem[];
 const INSTANCES: MemberInstance[] = [
-  { teamMemberId: 'quality-lead', instanceId: 'TMI-4', roleId: 'quality-lead', name: 'Jordan', place: { kind: 'project', id: 'P-2' }, presentation: { portraitUrl: '/p' } },
-  { teamMemberId: 'design-lead', instanceId: 'TMI-7', roleId: 'design-lead', name: 'Avery', place: { kind: 'workspace', id: 'ws-a' } },
-  { teamMemberId: 'chief-of-staff', instanceId: 'TMI-1', roleId: 'chief-of-staff', name: 'Rowan', place: null },
+  { teamMemberId: 'quality-lead', instanceId: 'TMI-4', roleId: 'quality-lead', name: 'Jordan', state: 'active', place: { kind: 'project', id: 'P-2' }, presentation: { portraitUrl: '/p' } },
+  { teamMemberId: 'design-lead', instanceId: 'TMI-7', roleId: 'design-lead', name: 'Avery', state: 'active', place: { kind: 'workspace', id: 'ws-a' } },
+  { teamMemberId: 'chief-of-staff', instanceId: 'TMI-1', roleId: 'chief-of-staff', name: 'Rowan', state: 'active', place: null },
 ];
 const [first] = WORKSPACES;
 const jordan = { id: 'team-member:TMI-4', name: 'Jordan', workspaceId: 'ws-a' };
@@ -38,8 +38,32 @@ describe('the place of a member', () => {
     expect(memberHref('team', jordan, null, true), 'without a read').toMatch(/#\/workspace\/team\/TMI-4\?workspace=ws-a$/);
     expect(memberHref('look', jordan, place, true)).toMatch(/#\/apps\/look-and-voice\/P-2\/TMI-4$/);
     const avery = placeOf({ id: 'TMI-7', name: 'Avery' }, first, INSTANCES)!;
-    expect(inRound(avery)).toBe(false);
+    expect(avery.speaks).toBe(false);
     expect(memberHref('report', { id: 'TMI-7', name: 'Avery' }, avery, true)).toMatch(/#\/workspace\/team\/TMI-7\?workspace=ws-a$/);
     expect(memberHref('look', { id: 'TMI-7', name: 'Avery' }, avery, true)).toMatch(/#\/apps\/look-and-voice\/ws-a\/TMI-7$/);
+  });
+
+  describe('with two members of one role', () => {
+    const kim: MemberInstance = { teamMemberId: 'quality-lead', instanceId: 'TMI-9', roleId: 'quality-lead', name: 'Kim', state: 'active', place: { kind: 'workspace', id: 'ws-a' } };
+    const both = [...INSTANCES, kim];
+    const report = (member: { id: string; name: string; project?: string }, instances = both) => memberHref('report', member, placeOf(member, first, instances), true);
+
+    it('opens the report of the member whose menu was used', () => {
+      // Jordan speaks in Lagoon, so Kim has the seat in Harbour only.
+      expect(report({ id: 'TMI-4', name: 'Jordan', project: 'Lagoon' })).toMatch(/#\/apps\/morning-round\/P-2\/quality-lead$/);
+      expect(report({ id: 'TMI-9', name: 'Kim', project: 'Lagoon' })).toMatch(/#\/apps\/morning-round\/P-1\/quality-lead$/);
+    });
+
+    it('opens the page of a member who speaks in no round', () => {
+      const riley: MemberInstance = { ...kim, instanceId: 'TMI-10', name: 'Riley', place: { kind: 'project', id: 'P-1' } };
+      expect(report({ id: 'TMI-9', name: 'Kim' }, [...both, riley])).toMatch(/#\/workspace\/team\/TMI-9\?workspace=ws-a$/);
+      const paused = both.map(entry => entry.name === 'Jordan' ? { ...entry, state: 'paused' } : entry);
+      expect(report({ id: 'TMI-4', name: 'Jordan' }, paused), 'Kim speaks while Jordan pauses').toMatch(/#\/workspace\/team\/TMI-4\?workspace=ws-a$/);
+    });
+
+    it('takes the member of the page when only the role is named', () => {
+      expect(placeOf({ id: 'quality-lead', name: 'Quality', project: 'Harbour' }, first, both)?.id).toBe('TMI-9');
+      expect(placeOf({ id: 'quality-lead', name: 'Quality', project: 'Lagoon' }, first, both)?.id).toBe('TMI-4');
+    });
   });
 });

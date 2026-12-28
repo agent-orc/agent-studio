@@ -57,6 +57,10 @@ json_field() {
 
 # Field names on the command line, one value per stdin line: passwords and
 # one-time codes never show up in a process list.
+# The current authenticator code (RFC 6238) for the base32 secret on stdin.
+totp_code() {
+  node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const a="ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";let b="";for(const c of s.trim().replace(/=+$/,""))b+=a.indexOf(c).toString(2).padStart(5,"0");const n=Buffer.alloc(8);n.writeBigUInt64BE(BigInt(Math.floor(Date.now()/30000)));const h=require("crypto").createHmac("sha1",Buffer.from((b.match(/.{8}/g)??[]).map(x=>parseInt(x,2)))).update(n).digest();const o=h[h.length-1]&15;process.stdout.write(String((h.readUInt32BE(o)&0x7fffffff)%1000000).padStart(6,"0"));});'
+}
 json_payload() {
   node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const v=s.split("\n");const o={};process.argv.slice(1).forEach((k,i)=>{o[k]=v[i]??"";});process.stdout.write(JSON.stringify(o));});' "$@"
 }
@@ -299,6 +303,19 @@ server_smoke() {
   fi
 
   printf '%s' '{"name":"move-rehearsal-runner","scopes":["runner.claim"]}' >"$work/enrollment-request.json"
+  if [ "$endpoint" = bootstrap ]; then
+    # An enrollment code hands out access: the test owner registers a second factor and confirms this request.
+    printf '{}' | c --fail -b "$jar" -H 'Content-Type: application/json' -H "$origin_header" -H "X-CSRF-Token: $csrf" \
+      --data-binary @- "$base/api/auth/totp/start" >"$work/factor.json" || fail 'second factor: start failed'
+    json_field secret <"$work/factor.json" | totp_code | json_payload code >"$work/factor-code.json"
+    c --fail -b "$jar" -H 'Content-Type: application/json' -H "$origin_header" -H "X-CSRF-Token: $csrf" \
+      --data-binary "@$work/factor-code.json" "$base/api/auth/totp/confirm" >"$work/factor.json" || fail 'second factor: confirm failed'
+    node -e 'const f=require("fs");process.stdout.write(JSON.stringify({code:JSON.parse(f.readFileSync(process.argv[1],"utf8")).recoveryCodes[0],purpose:{action:"runner-enrollment.create",method:"POST",path:"/api/auth/runner-enrollments",query:"",body:f.readFileSync(process.argv[2],"utf8")}}))' \
+      "$work/factor.json" "$work/enrollment-request.json" >"$work/step-up.json"
+    c --fail -b "$jar" -H 'Content-Type: application/json' -H "$origin_header" -H "X-CSRF-Token: $csrf" \
+      --data-binary "@$work/step-up.json" "$base/api/auth/step-up" >/dev/null || fail 'second factor: confirmation failed'
+    rm -f "$work/factor.json" "$work/factor-code.json" "$work/step-up.json"
+  fi
   c --fail -b "$jar" -H 'Content-Type: application/json' -H "$origin_header" -H "X-CSRF-Token: $csrf" \
     --data-binary "@$work/enrollment-request.json" "$base/api/auth/runner-enrollments" >"$work/enrollment.json" \
     || fail 'runner: enrollment failed'

@@ -865,10 +865,11 @@ public sealed partial class DeployService
         => settings with
         {
             // No deploy job switches the Master of the running Studio; the program studio-quick does (AGT-5570).
+            // Its note does not depend on the setting, so the Owner sees a missing program before switching quick changes on.
             QuickChangesNote = _instance?.IsSource(project) != true
                 ? QuickChangeModes.Note(settings.QuickChanges,
                     Declared(project, QuickMarkTargets.Beta), Declared(project, QuickMarkTargets.Master))
-                : settings.QuickChanges == QuickChangeModes.Off || _instance.QuickProgramAsks ? null : QuickMasterPolicy.NoProgram,
+                : _instance.QuickProgramAsks ? null : QuickMasterPolicy.NoProgram,
         };
 
     private DeploySettingsResponse SettingsFor(string project)

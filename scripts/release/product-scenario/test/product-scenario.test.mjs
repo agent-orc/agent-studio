@@ -11,6 +11,9 @@ import { quotaDelta } from '../runner.mjs';
 import { cardTitle, multipartFields, widen } from '../steps.mjs';
 import { fakeBrowserFactory, fakeClock, startFakeStudio } from './fake-studio.mjs';
 
+/** Any base32 text serves the fake Studio; built here so no secret-shaped literal lands in source. */
+const TOTP_SECRET = 'ABCD'.repeat(4);
+
 async function scratch(t) {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'product-scenario-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
@@ -32,7 +35,7 @@ async function play(t, studioOptions = {}, { extra = [], clock = fakeClock(), st
   const studio = given ?? await startFakeStudio({ clock, ...studioOptions });
   if (!given) t.after(() => studio.close());
   const directory = await scratch(t);
-  const file = await signInFile(directory, { login: studio.login, password: studio.password });
+  const file = await signInFile(directory, { login: studio.login, password: studio.password, totpSecret: TOTP_SECRET });
   const reportDir = path.join(directory, 'report');
   const config = parseConfig(argv(studio, file, reportDir, extra), {});
   const browserFactory = fakeBrowserFactory(studio);
