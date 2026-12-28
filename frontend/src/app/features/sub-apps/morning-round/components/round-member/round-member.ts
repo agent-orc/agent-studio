@@ -28,6 +28,7 @@ import { RoundPeopleComponent } from '../round-people/round-people';
 import { RoundPreparedComponent } from '../round-prepared/round-prepared';
 import { RoundQuestionComponent } from '../round-question/round-question';
 import { RoundReportTextComponent } from '../round-report-text/round-report-text';
+import { RoundTalkComponent } from '../round-talk/round-talk';
 
 interface TextQuery { readonly project: RoundProject; readonly instanceId: string; readonly before: string }
 
@@ -40,7 +41,7 @@ function sameQuery(a: TextQuery | undefined, b: TextQuery | undefined): boolean 
   selector: 'app-round-member',
   imports: [
     MemberPlayerComponent, ReportWidgetCardComponent, RoundAskComponent, RoundComparisonComponent, RoundKeyFiguresComponent, RoundLiveFigureComponent, RoundMadeComponent,
-    RoundObjectionsComponent, RoundPeopleComponent, RoundPreparedComponent, RoundQuestionComponent, RoundReportTextComponent, StatusIndicatorComponent,
+    RoundObjectionsComponent, RoundPeopleComponent, RoundPreparedComponent, RoundQuestionComponent, RoundReportTextComponent, RoundTalkComponent, StatusIndicatorComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './round-member.html',

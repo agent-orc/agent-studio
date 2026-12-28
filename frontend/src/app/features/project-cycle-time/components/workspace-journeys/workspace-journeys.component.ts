@@ -5,6 +5,7 @@ import { DataGridComponent, GridCellDirective, type GridColumn } from '../../../
 import { WorkspaceViewComponent } from '../../../../components/workspace-view/workspace-view.component';
 import { readEachProject, sameProjects, type ProjectRead } from '../../../../core/workspace/per-project-reads';
 import { WorkspaceScopeService } from '../../../../services/workspace-scope.service';
+import { PageSpeedTableComponent } from '../page-speed-table/page-speed-table.component';
 import { CYCLE_TIME_WINDOWS, type CycleTimeWindow, type ProjectCycleTimeResponse } from '../../models/project-cycle-time.model';
 import { ProjectCycleTimeService } from '../../services/project-cycle-time.service';
 import { formatDuration, windowLabel } from '../project-cycle-time-panel/cycle-time-format';
@@ -23,11 +24,12 @@ interface ProjectJourneyRow {
  * Insights with All projects chosen (AGT-5116): the task journeys of every
  * project in the header workspace in one cohort, so the Project and Model
  * filters of the journeys narrow it. Each project's own Insights (throughput,
- * run time, drill-down) opens from the project table below.
+ * run time, drill-down) opens from the project table below. The speed of the
+ * Studio pages belongs to the whole installation and closes the view (AGT-5639).
  */
 @Component({
   selector: 'app-workspace-journeys',
-  imports: [DataGridComponent, GridCellDirective, SegmentedControlComponent, TaskJourneysComponent, WorkspaceViewComponent],
+  imports: [DataGridComponent, GridCellDirective, PageSpeedTableComponent, SegmentedControlComponent, TaskJourneysComponent, WorkspaceViewComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './workspace-journeys.component.html',
   styleUrl: './workspace-journeys.component.scss',

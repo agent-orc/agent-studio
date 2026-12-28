@@ -105,6 +105,7 @@
           <p>{{ row.text }}</p>
           @if (row.ownerDecision; as decision) {
             <dl class="memory-facts">
+              @if (decision.chosenOption) { <dt>Chosen option</dt><dd>{{ decision.chosenOption }}</dd> }
               <dt>Reason</dt><dd>{{ decision.reason }}</dd>
               @if (decision.actor) { <dt>Decided by</dt><dd>{{ decision.actor }}</dd> }
               <dt>Decided at</dt><dd><time [attr.datetime]="decision.atUtc">{{ decision.atUtc | date:'medium' }}</time></dd>

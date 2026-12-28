@@ -23,7 +23,7 @@ const topics = [
 const blocks = {
   general: ['app-project-basics-card', 'app-morning-round-speech-settings', 'app-project-detail'],
   repository: ['app-project-basics-card', 'app-project-repository-card'],
-  agents: ['app-project-basics-card', 'app-project-cli-environment-section', 'app-autonomy-slider', 'app-project-detail'],
+  agents: ['app-project-basics-card', 'app-project-cli-environment-section', 'app-autonomy-slider', 'app-project-detail', 'app-voice-conversation-settings'],
   execution: ['app-project-execution-definition', 'app-execution-assignment-card', 'app-parallel-execution-card', 'app-project-detail'],
   review: ['app-quality-studio-connection-settings', 'app-acceptance-rail-settings', 'app-green-deploy-release-settings', 'app-batch-settings', 'app-brief-check-settings-card', 'app-project-detail'],
   deploy: ['app-deploy-class-settings', 'app-incident-webhook-settings', 'app-workload-trust-settings', 'app-project-urls-panel'],
@@ -393,6 +393,50 @@ test('Owner switches the release after a green deploy on with a second factor', 
   await expect(section.getByTestId('green-deploy-release-refusal')).toHaveText('Only the Owner can change this setting, with a verified second factor.');
   await expect(section.getByRole('button')).toHaveCount(0);
   expect(pageErrors).toEqual([]);
+});
+
+test('the voice conversation is off, says what goes to Google and is switched by the Owner', async ({ page }) => {
+  let setting = { enabled: false, keyStored: false, canEdit: true };
+  const writes: unknown[] = [];
+  await page.route(/\/api\/projects\/[^/]+\/voice-conversation$/, async route => {
+    if (route.request().method() === 'PUT') {
+      writes.push(route.request().postDataJSON());
+      setting = { ...setting, ...route.request().postDataJSON() };
+    }
+    await route.fulfill({ json: setting });
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`/#/projects/${slug}/settings/agents`);
+  const voice = page.getByTestId('voice-conversation-settings');
+  const toggle = voice.getByRole('switch', { name: 'Voice conversation in the morning round' });
+  await expect(toggle).not.toBeChecked();
+  await expect(voice).toContainText('go to Google');
+  await expect(voice.getByTestId('voice-conversation-save')).toBeDisabled();
+  await toggle.check();
+  await voice.getByTestId('voice-conversation-save').click();
+  await expect(voice.getByRole('status')).toHaveText('Voice setting saved.');
+  await expect(voice.getByTestId('voice-conversation-no-key')).toContainText('gemini-api-key');
+  expect(writes).toEqual([{ enabled: true }]);
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      expect(await voice.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+      await voice.evaluate(element => element.scrollIntoView({ block: 'center' }));
+      if (width === 390) {
+        for (const control of [toggle, voice.getByTestId('voice-conversation-save')]) {
+          expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+        }
+      }
+      await page.screenshot({ path: path.join(results, `voice-conversation-${width}-${theme}.png`), animations: 'disabled' });
+    }
+  }
+
+  setting = { ...setting, canEdit: false };
+  await page.reload();
+  await expect(toggle).toBeDisabled();
+  await expect(voice.getByTestId('voice-conversation-refusal')).toHaveText('Only the Owner can change this setting.');
+  await expect(voice.getByRole('button')).toHaveCount(0);
 });
 
 test('Owner switches the spoken morning round on and changes the monthly limit', async ({ page }) => {

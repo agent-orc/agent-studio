@@ -38,7 +38,9 @@ async function mockStudio(page: Page, role: 'owner' | 'operator' = 'owner'): Pro
   page.on('pageerror', error => backend.errors.push(error.message));
   page.on('console', message => {
     // The browser itself logs the 409 answers these tests ask for.
-    if (message.type() === 'error' && !message.text().includes('status of 409')) backend.errors.push(message.text());
+    // A role without a portrait shows a letter.
+    const portrait = message.location().url.includes('/assets/portraits/');
+    if (message.type() === 'error' && !portrait && !message.text().includes('status of 409')) backend.errors.push(message.text());
   });
   await page.clock.setFixedTime(new Date(stamp));
   await page.route('**/hubs/v1/studio/negotiate**', route => route.fulfill({ json: {

@@ -26,6 +26,12 @@ describe('questionsFigure', () => {
     expect(figure.rows.map(row => row.route)).toEqual(['/tasks/B', '/decisions', '/tasks/A', '/decisions/DEC-7']);
   });
 
+  it('names the member that asks and opens its page', () => {
+    const member = { workspaceId: 'ws', instanceId: 'TMI-2', roleId: 'release-manager', name: 'Casey', role: 'Release manager' };
+    const [row] = questionsFigure([item('G', 1, { subjectKind: 'team-member-item', cardKey: undefined, member })], 0, PROJECT, NOW).rows;
+    expect(row).toMatchObject({ label: 'Casey', route: '/workspace/team/TMI-2?workspace=ws' });
+  });
+
   it('says when nothing waits and when the server could not read a source', () => {
     expect(questionsFigure([], 0, PROJECT, NOW)).toMatchObject({ value: '0', note: 'nothing waits', tone: 'plain' });
     expect(questionsFigure([item('A', 1)], 1, PROJECT, NOW)).toMatchObject({ value: '1', unit: 'question', note: '1 source could not be read', tone: 'warning' });

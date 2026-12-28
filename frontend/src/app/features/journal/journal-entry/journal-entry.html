@@ -1,0 +1,59 @@
+<article class="entry" data-testid="journal-entry" [attr.data-entry]="entry().id" [attr.data-kind]="entry().kind">
+  <header class="entry__head">
+    <p class="entry__facts">
+      <app-status-indicator [tone]="kind().tone" [label]="kind().label" />
+      @if (entry().takenBack) { <app-status-indicator tone="neutral" label="Taken back" testId="journal-taken-back" /> }
+      <span data-testid="journal-facts">{{ facts() }}</span>
+    </p>
+    @if (!phone()) { <h2 class="entry__title" data-testid="journal-entry-title">{{ entry().fullTitle }}</h2> }
+    @if (entry().fullSentence; as sentence) { <p class="entry__sentence" data-testid="journal-entry-sentence">{{ sentence }}</p> }
+    @if (decision(); as href) { <a class="entry__decide" data-testid="journal-decide" [href]="href">Go to the decision</a> }
+  </header>
+
+  @if (pairs().length) { <app-picture-comparison [pairs]="pairs()" /> }
+
+  @if (entry().result; as result) {
+    <section class="entry__block" data-testid="journal-result">
+      <h3 class="entry__label">{{ result.label }}, minutes per finished card</h3>
+      @if (bars().length) { <app-result-bars [bars]="bars()" /> }
+      <p class="entry__facts">
+        <app-status-indicator [tone]="outcome().tone" [label]="outcome().label" testId="journal-outcome" />
+        <span>Target {{ figure(result.target) }} min</span>
+      </p>
+      <p class="entry__note">{{ result.reason }}</p>
+    </section>
+    @if (result.lesson; as lesson) {
+      <section class="entry__block" data-testid="journal-lesson">
+        <h3 class="entry__label">Lesson</h3>
+        @if (decided(); as badge) { <p class="entry__facts"><app-status-indicator [tone]="badge.tone" [label]="badge.label" /></p> }
+        @if (lesson.standardText; as standard) { <p class="entry__sentence">{{ standard }}</p> }
+        <p class="entry__note">{{ lesson.reason }}</p>
+      </section>
+    }
+  }
+
+  @if (entry().cards?.length) {
+    <section class="entry__block">
+      <h3 class="entry__label">Also in this change</h3>
+      <ul class="entry__list" data-testid="journal-cards">
+        @for (card of entry().cards; track card.key) {
+          <li><a class="entry__link" [href]="cardHref(card.key)"><span class="entry__key">{{ card.key }}</span> {{ card.title === card.key ? '' : card.title }}</a></li>
+        }
+      </ul>
+    </section>
+  }
+
+  @if (sources().length) {
+    <section class="entry__block">
+      <h3 class="entry__label">Sources</h3>
+      <ul class="entry__list" data-testid="journal-sources">
+        @for (source of sources(); track source.key) {
+          <li>
+            @if (source.href; as href) { <a class="entry__link" [href]="href">{{ source.name }} {{ source.label }}</a> }
+            @else { <span class="entry__source">{{ source.name }} {{ source.label }}</span> }
+          </li>
+        }
+      </ul>
+    </section>
+  }
+</article>

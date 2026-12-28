@@ -28,6 +28,7 @@ describe('ProjectCycleTimePanelComponent', () => {
     const http = TestBed.inject(HttpTestingController);
     fixture.detectChanges();
     await fixture.whenStable();
+    http.expectOne('/api/diagnostics/page-speed').flush({ setUp: true, deploy: null, measuredAtUtc: null, notice: null, pages: [] });
     return { fixture, http };
   }
 

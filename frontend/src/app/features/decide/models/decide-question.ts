@@ -4,7 +4,7 @@ import { evidenceHref, evidenceValue, type DecisionDelivery, type DecisionDetail
 import { countText, type DecideItem } from './decide-item';
 
 /** How an answer is sent. `elsewhere` cannot be answered on the phone. */
-export type DecideKind = 'card' | 'dossier' | 'delivery' | 'stuck' | 'approval' | 'hire' | 'revert' | 'elsewhere';
+export type DecideKind = 'card' | 'dossier' | 'delivery' | 'stuck' | 'approval' | 'hire' | 'revert' | 'member' | 'elsewhere';
 
 export interface DecideOption {
   readonly id: string;
@@ -70,6 +70,19 @@ export interface DecideRecord {
     readonly teamHireApproval?: { candidate: string; estimatedWeeklyUsd: number; currentWeeklyUsd: number; weeklyBudgetUsd: number | null } | null;
     readonly revertProposal?: { action: string; addresseeKind: string } | null;
   }[];
+}
+
+/** The parts of `GET /api/workspaces/{id}/team-members/items/{itemId}` the question of a member needs. */
+export interface DecideMemberItem {
+  readonly state: string;
+  readonly title: string;
+  readonly body: string;
+  readonly options?: readonly string[] | null;
+  /** What each option leads to, in the order of the options. */
+  readonly optionNotes?: readonly string[] | null;
+  readonly recommendedOption?: string | null;
+  readonly deadlineUtc?: string | null;
+  readonly decisionOutcome?: { readonly chosenOption?: string | null } | null;
 }
 
 const EMPTY = { facts: [], checks: [], pictures: [], files: [], fileCount: 0, options: [] } as const;
@@ -241,6 +254,22 @@ export function recordQuestion(item: DecideItem, record: DecideRecord): DecideQu
       facts: facts(['Project', item.projectName]) };
   }
   return base;
+}
+
+/** The question of a team member from its item, or null when it is answered or expired. */
+export function memberQuestion(item: DecideItem, request: DecideMemberItem): DecideQuestion | null {
+  if (!['open', 'draft', 'deferred'].includes(request.state)) return null;
+  const options = (request.options ?? []).map((label, index) => ({
+    // The text of an option is no identifier for the page.
+    id: `option-${index + 1}`, label, recommended: label === request.recommendedOption, text: request.optionNotes?.[index] ?? null,
+  })).sort((a, b) => Number(b.recommended) - Number(a.recommended));
+  const deadline = request.deadlineUtc ? new Date(request.deadlineUtc) : null;
+  return {
+    ...EMPTY, item, kind: options.length ? 'member' : 'elsewhere', title: request.title, text: request.body, options,
+    blocked: options.length ? undefined : 'This question needs the full Studio.',
+    facts: facts(['Asked by', item.member?.name], ['Role', item.member?.role], ['Project', item.projectName],
+      ['Answer until', deadline?.toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })]),
+  };
 }
 
 /** "3 reports", or "12 files" when other files are among them. */

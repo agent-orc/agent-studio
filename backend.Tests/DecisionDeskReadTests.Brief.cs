@@ -202,6 +202,25 @@ public sealed partial class DecisionDeskReadTests
     }
 
     [Fact]
+    public void Brief_list_stays_below_60_KB_with_long_questions_of_members()
+    {
+        var text = string.Join(' ', Enumerable.Repeat("Der \"größte\" Teil der Arbeit läuft", 12));
+        DecisionBriefItem Waiting(int index, string kind) => new($"{kind}|{index}", kind, $"pit_{Guid.NewGuid():N}", DecisionBriefGroups.Questions, text, text, At)
+        {
+            Project = "PROJ-001", ProjectName = "Agent Studio", Choices = 4, Recommended = text,
+            Options = kind == DecisionBriefList.MemberRequest ? [text, text, text, text] : null,
+            Member = kind == DecisionBriefList.MemberRequest ? new("default", $"prs_{Guid.NewGuid():N}", "release-manager", "Casey", "Release manager") : null,
+        };
+
+        var few = JsonNode.Parse(DecisionBriefList.Write([Waiting(0, DecisionBriefList.MemberRequest)]))!["items"]![0]!;
+        Assert.Equal(4, few["options"]!.AsArray().Count);
+        var many = DecisionBriefList.Write([.. Enumerable.Range(0, 70).Select(index => Waiting(index, "card")),
+            .. Enumerable.Range(0, 30).Select(index => Waiting(index, DecisionBriefList.MemberRequest))]);
+        Assert.True(many.Length < 60_000, $"The answer has {many.Length} bytes.");
+        Assert.Equal(100, JsonNode.Parse(many)!["items"]!.AsArray().Count);
+    }
+
+    [Fact]
     public async Task Brief_detail_of_a_large_delivery_stays_below_60_KB_without_file_lists()
     {
         var large = Commits("large", LargeFileCount);

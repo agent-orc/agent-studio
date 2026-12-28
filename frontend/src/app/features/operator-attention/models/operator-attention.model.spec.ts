@@ -52,6 +52,7 @@ describe('operator attention model', () => {
     expect(attentionClassOf('backend.stalled')).toBe('host');
     expect(attentionClassOf('progress.idle-with-ready')).toBe('host');
     expect(attentionClassOf('provider.sign-in-required')).toBe('sign-in');
+    expect(attentionClassOf('page-speed.over-limit')).toBe('page-speed');
     expect(attentionClassOf('something.new')).toBe('other');
   });
 

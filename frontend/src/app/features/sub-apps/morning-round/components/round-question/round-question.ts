@@ -3,7 +3,7 @@ import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-mark
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { NowTickService } from '../../../../../services/now-tick.service';
 import { PublicDemoModeService } from '../../../../../services/public-demo-mode.service';
-import { heldText, sentenceStart, waitingText } from '../../../../decide';
+import { askedText, heldText, sentenceStart, waitingText } from '../../../../decide';
 import { answerable, blockedText, titleOf, type RoundNote, type RoundRow } from '../../models/round-question';
 import { RoundAnswersService } from '../../services/round-answers.service';
 
@@ -37,7 +37,7 @@ export class RoundQuestionComponent {
   });
   protected readonly meta = computed(() => {
     const { item, question } = this.row();
-    return sentenceStart([waitingText(item, this.now()), heldText(item), item.project ? '' : 'for the whole workspace',
+    return sentenceStart([askedText(item), waitingText(item, this.now()), heldText(item), item.project ? '' : 'for the whole workspace',
       question?.changeable ? 'can be changed later' : ''].filter(Boolean).join(' · '));
   });
   protected readonly note = computed(() => {

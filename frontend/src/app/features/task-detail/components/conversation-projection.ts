@@ -462,32 +462,31 @@ export function sanitizeProjectionLines(
   // per physical line.
   let inCodexTextModeTranscript = false;
   // Non-null while the previous emitted line is an `[internal event]` marker,
-  // so a run of consecutive frames folds into that one marker.
+  // so a run of consecutive frames folds into that one marker. Its label and
+  // detail are built once, by finishRun.
   let runDetails: string[] | null = null;
   // Non-null while accumulating the physical lines of a suspected
   // pretty-printed transport frame; see {@link MULTILINE_FRAME_OPENER}.
   let pendingFrame: PendingMultilineFrame | null = null;
 
+  const finishRun = (): void => {
+    if (!runDetails) return;
+    const marker = out[out.length - 1];
+    marker.text = protocolNoveltyGroupLabel(runDetails) ?? INTERNAL_EVENT_MARKER;
+    // A single frame keeps its full detail; only a joined run is capped.
+    marker.internalDetail = runDetails.length === 1 ? runDetails[0] : joinDetails(runDetails);
+    runDetails = null;
+  };
+
   const emitNonRenderable = (timestamp: string, stream: string, detail: string): void => {
     anyRedacted = true;
     if (runDetails) {
       runDetails.push(detail);
-      const marker = out[out.length - 1];
-      out[out.length - 1] = {
-        ...marker,
-        text: protocolNoveltyGroupLabel(runDetails) ?? INTERNAL_EVENT_MARKER,
-        internalDetail: joinDetails(runDetails),
-      };
       return;
     }
     if (!detail.trim()) return;
     runDetails = [detail];
-    out.push({
-      timestamp,
-      stream,
-      text: protocolNoveltyGroupLabel(runDetails) ?? INTERNAL_EVENT_MARKER,
-      internalDetail: detail,
-    });
+    out.push({ timestamp, stream, text: INTERNAL_EVENT_MARKER });
   };
 
   const emitLine = (line: CliOutputLine, cleanText: string, preserveCodexStderr: boolean): void => {
@@ -497,7 +496,7 @@ export function sanitizeProjectionLines(
       emitNonRenderable(cleanLine.timestamp, cleanLine.stream, cleanText);
       return;
     }
-    runDetails = null;
+    finishRun();
     out.push(cleanLine);
   };
 
@@ -527,7 +526,7 @@ export function sanitizeProjectionLines(
     // would otherwise become another row in the readable conversation.
     if (isCodexTodoListFrame(cleanText)) {
       anyRedacted = true;
-      runDetails = null;
+      finishRun();
       continue;
     }
     if (
@@ -591,6 +590,7 @@ export function sanitizeProjectionLines(
   }
 
   flushPendingFrame();
+  finishRun();
 
   return anyRedacted ? out : (lines as CliOutputLine[]);
 }

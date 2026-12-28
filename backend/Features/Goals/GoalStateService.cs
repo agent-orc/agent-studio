@@ -15,7 +15,11 @@ public sealed record GoalStatusResponse(string Key, string? State, string? Rule,
 }
 
 /// <summary>One open wait of a goal: a question or the title of a card in review.</summary>
-internal sealed record GoalWait(string? Title, DateTime SinceUtc);
+internal sealed record GoalWait(string? Title, DateTime SinceUtc)
+{
+    /// <summary>What the list of open decisions can name the wait by: the decision record, then its cards, or the card in review.</summary>
+    internal IReadOnlyList<string> Keys { get; init; } = [];
+}
 
 /// <summary>Where a goal stands: its computed or stored state, since when, and what it waits for.</summary>
 internal sealed record GoalStanding(string State, DateTime? SinceUtc, IReadOnlyList<GoalWait> Waits)
@@ -104,9 +108,11 @@ public sealed class GoalStateService(GoalService goals, TaskScannerService scann
     private static IReadOnlyList<GoalWait> Waits(GoalView goal, ProjectContext context, GoalStateFacts facts,
         Func<StudioDecisionRecord, bool> canRead) =>
         facts.OpenDecisions.Select(open => context.Decisions[open.Id])
-            .Select(record => new GoalWait(canRead(record) ? record.Question : null, Utc(record.Timeline[0].AtUtc)))
+            .Select(record => canRead(record)
+                ? new GoalWait(record.Question, Utc(record.Timeline[0].AtUtc)) { Keys = [record.Id, .. record.Places.CardKeys] }
+                : new GoalWait(null, Utc(record.Timeline[0].AtUtc)))
             .Concat(context.GoalTasks[goal.Key].Where(card => card.State == TaskStates.HumanReview)
-                .Select(card => new GoalWait(card.Title, Utc(card.EnteredLaneAt))))
+                .Select(card => new GoalWait(card.Title, Utc(card.EnteredLaneAt)) { Keys = [card.Key ?? card.Id] }))
             .OrderBy(wait => wait.SinceUtc).ToArray();
 
     private static IReadOnlyList<GoalProblem> Problems(GoalView goal, ProjectContext context,

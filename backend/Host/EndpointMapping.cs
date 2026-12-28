@@ -95,6 +95,7 @@ public static class EndpointMapping
         app.MapOperatorNowEndpoints();
         app.MapOperatorPushEndpoints();
         app.MapProjectBriefEndpoints();
+        AgentStudio.Journal.JournalEndpoints.MapJournalEndpoints(app);
         app.MapCodingCapacityEndpoints();
         app.MapClaimDecisionEndpoints();
         app.MapOperatorHostsEndpoints();
@@ -249,6 +250,7 @@ public static class EndpointMapping
         app.MapApiStallEndpoints();
         app.MapApiLatencyEndpoints();
         app.MapApiMemoryEndpoints();
+        app.MapPageSpeedEndpoints();
         app.MapCpuSampleEndpoints();
         if (SecurityProfiles.IsLocal(app.Configuration)) app.MapInternalProbeEndpoints();
         app.MapTitleGenerationEndpoints();

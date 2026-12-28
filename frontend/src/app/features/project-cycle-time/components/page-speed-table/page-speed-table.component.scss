@@ -1,0 +1,45 @@
+:host {
+  display: block;
+  min-width: 0;
+}
+
+.page-speed {
+  display: grid;
+  gap: var(--studio-spacing-2);
+}
+
+.page-speed__title {
+  margin: 0;
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-font-size-md);
+  font-weight: 600;
+}
+
+.page-speed__text {
+  margin: 0;
+  color: var(--studio-fg-dim);
+  font-size: var(--studio-font-size-sm);
+}
+
+.page-speed__reason {
+  display: block;
+  color: var(--studio-fg-dim);
+  font-size: var(--studio-font-size-sm);
+  font-weight: 400;
+  white-space: normal;
+}
+
+.page-speed__value { color: var(--studio-fg); }
+
+.page-speed__change {
+  display: block;
+  color: var(--studio-fg-dim);
+}
+
+// The grid stacks its cells at this width of its own container; the change then stays on the line of its value.
+@container (max-width: 760px) {
+  .page-speed__change {
+    display: inline;
+    margin-left: var(--studio-spacing-2);
+  }
+}

@@ -1,8 +1,8 @@
 import { decodeRoutePart, routePathOf, withRouteSegment } from '../../../core/navigation/url-hash.util';
 import { isBriefStage } from './brief-stage';
 
-/** The pages of the phone view. `project` (one project) stands below Projects and `now` (Operations) below Today; both have no tab. */
-const MOBILE_PAGE_IDS = ['today', 'decide', 'projects', 'project', 'read', 'team', 'now'] as const;
+/** The pages of the phone view. `project` (one project) stands below Projects, `now` (Operations) and `journal` below Today; they have no tab. */
+const MOBILE_PAGE_IDS = ['today', 'decide', 'projects', 'project', 'read', 'team', 'now', 'journal'] as const;
 export type MobilePageId = typeof MOBILE_PAGE_IDS[number];
 
 /** The page `#/m` leads to. */
@@ -15,6 +15,14 @@ export const MOBILE_DEFAULT_PAGE: MobilePageId = 'today';
 export interface MobileRoute {
   readonly page: MobilePageId;
   readonly subPath: readonly string[];
+}
+
+/** The second tab of the Team page, `#/m/team/goals`. */
+export const TEAM_GOALS_TAB = 'goals';
+
+/** Whether the route shows a page below another one. A tab of a page has its own address, but is no sub-page. */
+export function isSubPath({ page, subPath }: MobileRoute): boolean {
+  return subPath.length > 0 && !(page === 'team' && subPath.length === 1 && subPath[0] === TEAM_GOALS_TAB);
 }
 
 function isMobilePage(value: string | undefined): value is MobilePageId {
@@ -55,8 +63,8 @@ export function mobileRoutePath(route: MobileRoute): string {
  */
 export function parentRoute(route: MobileRoute, target?: readonly string[]): MobileRoute | null {
   if (route.page === 'project' && route.subPath.length === 1) return { page: 'projects', subPath: [] };
-  if (route.subPath.length > 0) return { page: route.page, subPath: target ?? route.subPath.slice(0, -1) };
-  return route.page === 'now' ? { page: 'today', subPath: [] } : null;
+  if (isSubPath(route)) return { page: route.page, subPath: target ?? route.subPath.slice(0, -1) };
+  return route.page === 'now' || route.page === 'journal' ? { page: 'today', subPath: [] } : null;
 }
 
 /** True when the hash's route path differs from the canonical path of the route it names. */

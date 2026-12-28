@@ -17,7 +17,7 @@ import { findRoundProject, roundProjects, type RoundProject } from '../models/ro
 import type { RoundAnswer, RoundRun, RoundStoredText } from '../models/round-record';
 import { ROUND_ROLES, type RoundRole } from '../models/round-role';
 import type { Part, RoundMember, RoundSeat } from '../models/round-seat';
-import { latestReport, memberOf, nameOf, type RoundInstance, type RoundReportRecord } from '../models/round-team';
+import { idOf, latestReport, memberOf, nameOf, type RoundInstance, type RoundReportRecord } from '../models/round-team';
 import { DAY_MS } from '../models/round-text';
 
 /** Answers older than this are read again when the person returns to the page. */
@@ -141,6 +141,15 @@ export class MorningRoundService {
       member: partOf(this.instances, instances => this.member(role, project, instances)),
     })) : [];
   });
+  /** Instance of the member on the page of each role; null while nobody holds it or the team is not read. */
+  readonly holders = computed<ReadonlyMap<string, string | null>>(() => {
+    const project = this.project();
+    const instances = this.instances.hasValue() ? this.instances.value() : [];
+    return new Map(project ? ROUND_ROLES.map(role => {
+      const instance = memberOf(role, project, instances);
+      return [role.id, instance && idOf(instance)];
+    }) : []);
+  });
   /** True when a part did not load; "Try again" reads those parts again. */
   readonly incomplete = computed(() => this.list.pageState().failed || this.parts.some(part => part.status() === 'error'));
 
@@ -200,7 +209,7 @@ export class MorningRoundService {
   private member(role: RoundRole, project: RoundProject, instances: readonly RoundInstance[]): RoundMember | null {
     const instance = memberOf(role, project, instances);
     return instance && {
-      id: instance.instanceId ?? instance.teamMemberId, name: nameOf(instance, role),
+      id: idOf(instance), name: nameOf(instance, role),
       line: instance.presentation?.line ?? null, portraitUrl: instance.presentation?.portraitUrl ?? null,
       report: partOf(this.reports, reports => latestReport(instance, reports, this.now())),
     };

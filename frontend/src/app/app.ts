@@ -2084,7 +2084,8 @@ export class App implements OnInit, OnDestroy {
         this.studioTabState.open({ kind: 'structure', ...(projectName ? { projectName } : {}) });
         break;
       case 'progress':
-        this.studioTabState.open({ kind: 'welcome', page: 'progress', ...(projectName ? { projectName } : {}) });
+      case 'journal':
+        this.studioTabState.open({ kind: 'welcome', page: route.kind, ...(projectName ? { projectName } : {}) });
         break;
       case 'task': {
         // Re-applying the same task's address (once the project list loads)

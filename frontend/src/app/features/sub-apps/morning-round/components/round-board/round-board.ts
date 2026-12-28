@@ -100,7 +100,7 @@ export class RoundBoardComponent {
   private deadlineOf(roleId: string, now: Date): string | null {
     const project = this.round.project()!;
     const [first] = this.questions.items()
-      .flatMap(item => item.dueAt && isRoundQuestion(item, project) && roleOfQuestion(item) === roleId ? [item.dueAt] : [])
+      .flatMap(item => item.dueAt && isRoundQuestion(item, project) && roleOfQuestion(item, this.round.holders()) === roleId ? [item.dueAt] : [])
       .sort((a, b) => Date.parse(a) - Date.parse(b));
     return first ? deadlineText(first, now) : null;
   }

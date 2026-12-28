@@ -86,10 +86,13 @@ export const SUB_APPS: readonly SubAppManifest[] = [
       'POST /api/projects/{project}/morning-round/runs/plan',
       // The lanes of the cards a text names; the keys are the body.
       'POST /api/tasks/reference-status',
+      'GET /api/projects/{project}/voice-conversation',
+      'GET /api/runner/project:{project}/orchestrator-chat/lookups/{id}/events',
       // One open question; the detail takes its query as a body.
       'POST /api/operator/attention/detail',
       'GET /api/auth/iam/operator-approvals',
       'GET /api/decision-records/{id}',
+      'GET /api/workspaces/{workspaceId}/team-members/items/{item}',
       // Whether a member can answer here, and the project chat its answer comes from.
       'POST /api/runner/{chat}/orchestrator-chat/recipient',
       'GET /api/runner/{chat}/orchestrator-chat',
@@ -107,11 +110,16 @@ export const SUB_APPS: readonly SubAppManifest[] = [
       'POST /api/auth/iam/operator-approvals/{approval}/reject',
       'POST /api/decision-records/{id}/approve-team-hire',
       'POST /api/decision-records/{id}/revert',
+      'POST /api/workspaces/{workspaceId}/team-members/items/{item}/decision',
       // The second factor; which address answers depends on the server.
       'POST /api/auth/step-up',
       'POST /api/auth/passkeys/step-up-options',
       'POST /api/v1/studio/auth/step-up',
       'POST /api/v1/studio/auth/passkeys/step-up-options',
+      // The conversation of the Owner with a member; none of these changes work.
+      'POST /api/projects/{project}/morning-round/voice-session',
+      'POST /api/runner/project:{project}/orchestrator-chat/lookups',
+      'POST /api/runner/project:{project}/orchestrator-chat/lookups/{id}/stop',
       // A question to a member goes to the project chat, or into its queue while an answer runs.
       'POST /api/runner/{chat}/orchestrator-chat/turns',
       'POST /api/runner/{chat}/orchestrator-chat/turns/{turn}/stop',

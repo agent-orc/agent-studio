@@ -1,6 +1,6 @@
 import { identityKindOf } from '../../../../../components/identity-chip/identity-display';
 import {
-  countText, dueOf, kindName, sentenceStart, waitingCards, waitingText, type DecideItem, type DecideKindName, type DecideQuestion,
+  askedText, countText, dueOf, kindName, sentenceStart, waitingCards, waitingText, type DecideItem, type DecideKindName, type DecideQuestion,
 } from '../../../../decide';
 import { evidenceValue } from '../../../../operator-attention';
 import { momentText, roleId, type TeamMember } from '../../../models/team-brief';
@@ -25,7 +25,7 @@ function heldBy(item: DecideItem): string {
 /** "Question · 2 cards wait for it" */
 export function rowText(item: DecideItem, nowMs: number): string {
   const team = item.occurrenceId.startsWith('team-rights.ending|') ? 'Without it the team stops' : '';
-  return [kindName(item), heldBy(item) || (item.ownerReason ? 'Only you can accept it' : '') || team || waitingText(item, nowMs)]
+  return [kindName(item), askedText(item), heldBy(item) || (item.ownerReason ? 'Only you can accept it' : '') || team || waitingText(item, nowMs)]
     .filter(Boolean).join(' · ');
 }
 
@@ -42,6 +42,7 @@ export function dueText(item: DecideItem, now: Date): string | null {
 /** Why this person is asked, or null when the server does not say it. */
 export function whyYou({ kind, item, detail }: DecideQuestion): string | null {
   if (item.ownerReason) return item.ownerReason.sentence;
+  if (item.member) return `${sentenceStart(askedText(item))}.`;
   if (kind === 'hire') return 'Only the owner can hire a new member.';
   if (kind === 'approval') return 'The agent may not do this step without an owner.';
   if (item.group === 'stuck') return 'The card cannot go on without an answer.';
@@ -73,8 +74,8 @@ export function adviceOf(question: DecideQuestion, members: readonly TeamMember[
   const id = identityKindOf(requester) === 'team-member' ? requester.split(/[:/]/)[1] : undefined;
   // The actor carries the ID of the member or, for the only member of a role, the role.
   const sameRole = members.filter(row => roleId(row.role) === id);
-  const member = question.kind !== 'card' ? null
-    : members.find(row => id ? row.id === id : row.name === requester) ?? (sameRole.length === 1 ? sameRole[0] : null);
+  const member = question.item.member ?? (question.kind !== 'card' ? null
+    : members.find(row => id ? row.id === id : row.name === requester) ?? (sameRole.length === 1 ? sameRole[0] : null));
   return { member, option: option.label, reason: (advice && evidenceValue(advice.reason)) || null };
 }
 
