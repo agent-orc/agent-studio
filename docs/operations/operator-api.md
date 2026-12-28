@@ -288,9 +288,10 @@ value in force again writes nothing. The limit inside each host is separate, see
 
 ## Now
 
-`GET /api/operator/now` (AGT-5398) answers the Now page of the
+`GET /api/operator/now` (AGT-5398) answers the page Operations of the
 [phone view](../system/domains/frontend.md#phone-view-agt-5394) in one read: is
-everything all right, and what is happening. It requires `project.read`, like
+everything all right, and what is happening. The start page Today and the usage
+rings in the page headers read it, too. It requires `project.read`, like
 the capacity route, and covers the projects the caller can read. It only reads,
 is sent with `Cache-Control: no-store` and stays below 20 KB; long titles and
 short versions are shortened to keep that size. It joins read models that exist
@@ -568,8 +569,8 @@ again, including a recurring host condition after an observed recovery.
 ### Read what waits for you
 
 `GET /api/operator/attention/brief` returns everything that waits for the
-signed-in person, in plain text and longest wait first. The phone page Decide
-reads it. It needs `project.read` and lists only projects the person can read.
+signed-in person, in plain text and longest wait first. The phone pages Decide,
+Today and Operations read it. It needs `project.read` and lists only projects the person can read.
 It joins the decisions of the attention list, the open Dossier questions and,
 for the Owner, the open team decisions. Notices are not part of it.
 
@@ -702,8 +703,8 @@ refusals and sending rules: [Push messages to a phone](operator-push-messages.md
 ### Read how the team works
 
 `GET /api/workspaces/{id}/team-members/brief` answers whether the team works,
-how far the goals are and who did what, in plain text. The phone page Team
-reads it. It needs `workspace.read`, as every read of the team members, and
+how far the goals are and who did what, in plain text. The phone pages Team
+and Today read it. It needs `workspace.read`, as every read of the team members, and
 lists only goals of projects the person can read. It starts no Git process.
 
 ```json

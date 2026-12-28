@@ -6,7 +6,7 @@ import { emptyCopy } from '../helpers/mobile-phone';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
 /**
- * AGT-5398: the Now page `#/m/now` at 390x844. The backend is mocked; the
+ * AGT-5398, AGT-5588: Operations `#/m/now` at 390x844. The backend is mocked; the
  * answer of `GET /api/operator/now` is the only thing that differs per test.
  * Screenshots of every state in light and dark go to `JOB_RESULTS_DIR/mobile-now/`.
  */
@@ -95,8 +95,12 @@ async function open(page: Page, answer: NowResponse | null, theme: 'light' | 'da
     backend.reads++;
     return backend.answer ? json(route, backend.answer) : route.fulfill({ status: 503, body: '' });
   });
+  await page.route('**/api/operator/attention/brief', route => json(route, { counts: {}, unread: 0, items: [
+    { occurrenceId: 'q1', subjectKind: 'card', subjectKey: 'ALPHA-1', group: 'questions', title: 'Which region?', shortText: '',
+      waitingSince: '2026-12-26T09:00:00Z', heldCards: 7 },
+  ] }));
   await page.goto('/#/m/now');
-  await expect(page.getByTestId('mobile-page-title')).toHaveText('Now');
+  await expect(page.getByTestId('mobile-page-now')).toBeVisible();
   return backend;
 }
 
@@ -116,11 +120,20 @@ async function capture(page: Page, name: string): Promise<void> {
 
 test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' });
 
-test('healthy: one sentence, three numbers, the days, running work, version and subscriptions', async ({ page }) => {
+test('healthy: the technology, then the work, then the days, and the usage behind its button', async ({ page }) => {
   const backend = await open(page, HEALTHY);
-  await expect(page.getByTestId('mobile-now-state')).toHaveText(/Everything runs\.\s*Updated just now\./);
+  await expect(page.getByTestId('mobile-now-state')).toHaveText('Updated just now.');
+  await expect(page.getByTestId('mobile-page-title')).toHaveText('The technology works');
+  await expect(page.getByTestId('mobile-now-technology').locator('.m-row')).toHaveText([
+    /Websites\s*Not measured/, /Studio\s*Version 0\.42\.0, live since Saturday, 18:20/, /Test server\s*Not measured/,
+    /Connection to the providers\s*Claude and Codex answer/,
+  ]);
+  await expect(page.getByTestId('mobile-now-waiting')).toHaveText(
+    'A line is normal. 7 of the 11 cards wait for a decision from you, the others for a free place.');
+  const tops = await Promise.all(['technology', 'counts', 'running', 'days'].map(async id => (await page.getByTestId(`mobile-now-${id}`).boundingBox())!.y));
+  expect(tops, 'first the technology, then the work, then the days').toEqual([...tops].sort((a, b) => a - b));
   await expect(page.getByTestId('mobile-now-problem')).toHaveCount(0);
-  await expect(page.getByTestId('mobile-now-counts').locator('.m-tile')).toHaveText(['3running', '11waiting', '6finished today']);
+  await expect(page.getByTestId('mobile-now-counts').locator('.m-tile')).toHaveText(['3in work', '11in line', '6finished today']);
 
   const days = page.getByTestId('mobile-now-day');
   await expect(days).toHaveCount(7);
@@ -129,29 +142,41 @@ test('healthy: one sentence, three numbers, the days, running work, version and 
   const colours = await days.locator('i').evaluateAll(bars => bars.map(bar => getComputedStyle(bar).backgroundColor));
   expect(new Set(colours.slice(0, 6)).size, 'one colour for past days').toBe(1);
   expect(colours[6], 'the accent for today').not.toBe(colours[0]);
+  const shownDay = page.getByTestId('mobile-now-shown-day');
+  await expect(shownDay).toHaveText('6 today');
   await days.nth(3).tap();
-  await expect(page.getByTestId('mobile-now-days').locator('.m-meta')).toHaveText('Thursday: 14 cards finished');
+  await expect(shownDay).toHaveText('14 on Thursday');
   await days.nth(3).tap();
-  await expect(page.getByTestId('mobile-now-days').locator('.m-meta')).toHaveText('Finished cards, last 7 days');
+  await expect(shownDay).toHaveText('6 today');
 
   const rows = page.getByTestId('mobile-now-running').locator('.m-row');
   await expect(rows.locator('p')).toHaveText([
-    'Coding for 24 minutes · Agent Studio', 'Review for 6 minutes · Agent Studio', 'Merge for 1 minute · Website',
+    'Coding for 24 minutes', 'Review for 6 minutes', 'Merge for 1 minute',
   ]);
   expect(await rows.evaluateAll(list => list.map(row => row.querySelectorAll('.m-steps .done').length))).toEqual([1, 2, 3]);
-  await expect(page.getByTestId('mobile-now-version')).toContainText('0.42.0');
-  await expect(page.getByTestId('mobile-now-version')).toContainText('Since Saturday, 18:20');
-  await expect(page.getByTestId('mobile-now-subscription').first()).toHaveText(/Claude, this week\s*10 percent used\s*Starts again on Tuesday, 13:00/);
   await expectFits(page);
+  const usage = page.getByTestId('mobile-usage');
+  await expect(usage).toHaveAccessibleName(
+    'Tokens this week: Claude 10 percent, Codex 63 percent, above 100 percent at the end at this pace. Show details');
+  await expect(page.getByTestId('mobile-usage-ring')).toHaveCount(2);
+  await expect(page.getByTestId('mobile-usage-high')).toHaveCount(1);
+  await usage.tap();
+  const providers = page.getByTestId('mobile-usage-provider');
+  await expect(providers.first()).toContainText(/Claude\s*10 percent used/);
+  await expect(providers.first()).toContainText('70 percent of the week is over. At the end: 14 percent at this pace.');
+  await expect(providers.first()).toContainText('Starts again on Tuesday, 13:00');
+  await expect(providers.nth(1)).toContainText('More than the week allows at this pace');
+  await page.goBack();
+  await expect(page.getByTestId('mobile-usage-sheet')).toHaveCount(0);
   expect(backend.writes, 'the page only shows').toEqual([]);
   expect(backend.errors).toEqual([]);
 });
 
-test('one problem replaces the green sentence and opens the page that helps', async ({ page }) => {
+test('one problem changes the heading and opens the page that helps', async ({ page }) => {
   const backend = await open(page, PROBLEM);
   const problem = page.getByTestId('mobile-now-problem');
   await expect(problem).toHaveText('New cards wait: the server is busy.');
-  await expect(page.getByTestId('mobile-now-state')).not.toContainText('Everything runs');
+  await expect(page.getByTestId('mobile-page-title')).toHaveText('Something is slow');
   await expect(problem.locator('.status-indicator')).toHaveCSS('font-size', '16px');
   const above = (await problem.boundingBox())!;
   const numbers = (await page.getByTestId('mobile-now-counts').boundingBox())!;
@@ -171,8 +196,7 @@ test('nothing running, and parts that are not available', async ({ page }) => {
   backend.answer = PARTIAL;
   await page.clock.runFor(20_000);
   await expect(page.getByTestId('mobile-now-idle')).toHaveText('Running work is not available right now.');
-  await expect(page.getByTestId('mobile-now-state')).toContainText('Some checks do not answer.');
-  await expect(page.getByTestId('mobile-now-state')).not.toContainText('Everything runs');
+  await expect(page.getByTestId('mobile-page-title')).toHaveText('Some checks do not answer');
   await expect(page.getByTestId('mobile-now-counts').locator('b')).toHaveText(['–', '–', '–']);
   await expect(page.getByTestId('mobile-now-day')).toHaveCount(0);
   expect(backend.errors).toEqual([]);
@@ -188,10 +212,11 @@ test('refreshes every 20 seconds and says how old the data is when that fails', 
     await expect.poll(() => backend.reads).toBe(read);
   }
   await expect(page.getByTestId('mobile-now-state')).toHaveText(/Could not refresh\.\s*This is from 3 minutes ago\./);
+  await expect(page.getByTestId('mobile-page-title')).toHaveText('The technology worked at the last check');
   await expect(page.getByTestId('mobile-now-counts')).toContainText('11');
   backend.answer = HEALTHY;
   await page.clock.runFor(20_000);
-  await expect(page.getByTestId('mobile-now-state')).toContainText('Everything runs.');
+  await expect(page.getByTestId('mobile-page-title')).toHaveText('The technology works');
   expect(backend.errors).toEqual([]);
 });
 
@@ -247,6 +272,10 @@ for (const theme of ['light', 'dark'] as const) {
     await page.getByTestId('mobile-now-day').nth(3).tap();
     await capture(page, `day-chosen--${theme}`);
     await page.getByTestId('mobile-now-day').nth(3).tap();
+    await page.getByTestId('mobile-usage').tap();
+    await expect(page.getByTestId('mobile-usage-sheet')).toBeVisible();
+    await capture(page, `usage--${theme}`);
+    await page.goBack();
     await page.getByTestId('mobile-now-card').first().tap();
     await expect(page.getByTestId('mobile-now-sheet')).toBeVisible();
     await capture(page, `sheet--${theme}`);
@@ -268,10 +297,10 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(page.getByTestId('mobile-now-idle')).toBeVisible();
     await capture(page, `nothing-running--${theme}`);
     await next(PARTIAL);
-    await expect(page.getByTestId('mobile-now-state')).toContainText('Some checks');
+    await expect(page.getByTestId('mobile-page-title')).toContainText('Some checks');
     await capture(page, `parts-missing--${theme}`);
     await next(HEALTHY);
-    await expect(page.getByTestId('mobile-now-state')).toContainText('Everything runs.');
+    await expect(page.getByTestId('mobile-page-title')).toHaveText('The technology works');
     await next(null, 3);
     await expect(page.getByTestId('mobile-now-state')).toContainText('Could not refresh.');
     await capture(page, `refresh-failed--${theme}`);
