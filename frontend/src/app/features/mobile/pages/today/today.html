@@ -72,6 +72,8 @@
     }
   }
 
+  <a class="m-link m-link--left" appMobileLink="journal" data-testid="today-journal">Open the journal</a>
+
   <h2 class="m-section" data-testid="today-goals-heading">{{ goals()?.heading ?? 'Your goals' }}</h2>
   @if (goals(); as goals) {
     @if (goals.rows.length > 0) {

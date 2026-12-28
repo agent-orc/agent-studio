@@ -1,0 +1,29 @@
+:host {
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border: 1px solid var(--studio-border);
+  background: var(--studio-bg-muted);
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-2xl);
+}
+
+img { width: 100%; height: 100%; object-fit: cover; object-position: top left; }
+
+.bars {
+  display: grid;
+  gap: var(--studio-spacing-1);
+  box-sizing: border-box;
+  width: 100%;
+  padding: var(--studio-spacing-1);
+}
+
+.bars__bar { height: 6px; background: var(--studio-fg-dim); }
+.bars__bar[data-bar='After'] { background: var(--studio-accent-3); }
+
+.bars__values {
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-font-size-sm);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+}

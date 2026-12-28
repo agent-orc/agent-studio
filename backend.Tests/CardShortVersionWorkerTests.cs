@@ -49,7 +49,7 @@ public sealed class CardShortVersionWorkerTests(TaskMutationServiceTests.Host ho
     public async Task A_success_after_failures_restores_the_normal_pause()
     {
         CreateCards();
-        await using var run = await Run.StartAsync(host, (_, call) => ScriptedOneShot.Answer(call > 2, Text));
+        await using var run = await Run.StartAsync(host, (_, call) => ScriptedOneShot.Answer(call > 2, Form(Text)));
         foreach (var minutes in new[] { 4, 8, 2, 2 })
         {
             var pause = await run.Clock.NextPauseAsync();
@@ -66,7 +66,7 @@ public sealed class CardShortVersionWorkerTests(TaskMutationServiceTests.Host ho
         var cards = CreateCards();
         string? bad = null;
         await using var run = await Run.StartAsync(host, (request, _) =>
-            ScriptedOneShot.Answer(request.JobId != (bad ??= request.JobId), Text));
+            ScriptedOneShot.Answer(request.JobId != (bad ??= request.JobId), Form(Text)));
         run.Clock.Advance(await run.Clock.NextPauseAsync());
         Assert.Equal(TimeSpan.FromMinutes(4), await run.Clock.NextPauseAsync());
         var scanner = host.Services.GetRequiredService<TaskScannerService>();
@@ -108,7 +108,7 @@ public sealed class CardShortVersionWorkerTests(TaskMutationServiceTests.Host ho
         for (var failure = 0; failure < 5; failure++) health.Observe("claude", ProviderCallCauses.SignInRejected);
         try
         {
-            await using var run = await Run.StartAsync(host, (_, _) => ScriptedOneShot.Answer(true, Text),
+            await using var run = await Run.StartAsync(host, (_, _) => ScriptedOneShot.Answer(true, Form(Text)),
                 host.Services.GetRequiredService<IModelSelectionService>());
             Assert.Equal(CardShortVersionWorker.NormalPause, await run.Clock.NextPauseAsync());
             Assert.Empty(run.Model.Requests);
@@ -117,6 +117,102 @@ public sealed class CardShortVersionWorkerTests(TaskMutationServiceTests.Host ho
         {
             health.Observe("claude", ProviderCallCauses.Completed);
         }
+    }
+
+    private const string AsksForText =
+        "Your request is a summary task. Please provide the text for me to summarize, or tell me what you'd like me to do with this material.";
+
+    [Theory]
+    [InlineData(AsksForText)]
+    [InlineData("I don’t see any card content. Please share the text and I’ll write a short version.")]
+    [InlineData("This message appears to be a summary request. Let me know how you would like me to continue.")]
+    public void A_reply_that_addresses_the_caller_is_refused(string text)
+    {
+        var answer = CardShortVersion.ReadReply(Form(text));
+        Assert.Equal(ShortVersionOutcome.Failed, answer.Outcome);
+        Assert.True(answer.Refused);
+        Assert.Null(answer.Text);
+    }
+
+    [Theory]
+    [InlineData("A lost server is back in 4 minutes.")]
+    [InlineData("People can see what changed before they open the full card.")]
+    [InlineData("Build receipts are easy to find. Review the result and decide whether to accept it.")]
+    [InlineData("Cards no longer show replies that ask for text. Your request is answered within a minute.")]
+    [InlineData("The start page is ready. Please provide the text for the welcome message.")]
+    [InlineData("I messaggi sono visibili. Controlla la ricevuta.")]
+    public void A_real_short_version_passes(string text)
+    {
+        var answer = CardShortVersion.ReadReply(Form(text));
+        Assert.Equal(new ShortVersionAnswer(ShortVersionOutcome.Generated, text), answer);
+    }
+
+    [Theory]
+    [InlineData(AsksForText)]
+    [InlineData("")]
+    [InlineData("{\"shortVersion\":\"\",\"cannotSummarize\":true}")]
+    [InlineData("{\"shortVersion\":null,\"cannotSummarize\":false}")]
+    [InlineData("{shortVersion}")]
+    [InlineData("{\"shortVersion\":\"Broken \\ud800 text.\",\"cannotSummarize\":false}")]
+    public void A_reply_without_a_usable_form_is_refused(string reply)
+        => Assert.True(CardShortVersion.ReadReply(reply).Refused);
+
+    [Fact]
+    public async Task A_refused_reply_keeps_the_earlier_text_and_is_tried_again_later()
+    {
+        var card = CreateCards()[0];
+        var scanner = host.Services.GetRequiredService<TaskScannerService>();
+        TaskInfo Read() => scanner.FindJob(card.Id, host.WatchPath)!;
+        Publish(Read(), Text);
+        File.WriteAllText(Path.Combine(card.FolderPath, "status.md"), "Changed result.");
+        var asked = false;
+        await using var run = await Run.StartAsync(host, (request, _) =>
+        {
+            var refuse = request.JobId == card.Id && !asked;
+            asked |= refuse;
+            return ScriptedOneShot.Answer(true, Form(refuse ? AsksForText : "People can now read the new result."));
+        });
+        var pause = await run.Clock.NextPauseAsync();
+        Assert.Equal(TimeSpan.FromMinutes(4), pause);
+        Assert.Equal(card.Id, run.Model.Requests.Last().JobId);
+        Assert.Equal(Text, Read().ShortVersion);
+        Assert.True(Read().ShortVersionGenerated);
+        Assert.Contains("addresses the caller", Assert.Single(run.Log));
+
+        run.Clock.Advance(pause);
+        Assert.Equal(CardShortVersionWorker.NormalPause, await run.Clock.NextPauseAsync());
+        Assert.Equal("People can now read the new result.", Read().ShortVersion);
+    }
+
+    [Fact]
+    public async Task A_stored_refused_text_is_made_again_unless_a_person_wrote_it()
+    {
+        var cards = CreateCards();
+        var scanner = host.Services.GetRequiredService<TaskScannerService>();
+        TaskInfo Read(int index) => scanner.FindJob(cards[index].Id, host.WatchPath)!;
+        Publish(Read(0), AsksForText);
+        Assert.Contains("Your request is a summary task", File.ReadAllText(Path.Combine(cards[0].FolderPath, "task.json")));
+        host.Mutations.WriteShortVersion(cards[1].Id, AsksForText, host.WatchPath);
+        Assert.Null(Read(0).ShortVersion);
+
+        await using var run = await Run.StartAsync(host, (_, _) => ScriptedOneShot.Answer(true, Form(Text)));
+        await run.Clock.NextPauseAsync();
+
+        Assert.Equal(Text, Read(0).ShortVersion);
+        Assert.DoesNotContain("Your request is a summary task", File.ReadAllText(Path.Combine(cards[0].FolderPath, "task.json")));
+        Assert.Equal(AsksForText, Read(1).ShortVersion);
+        Assert.False(Read(1).ShortVersionGenerated);
+        Assert.DoesNotContain(run.Model.Requests, request => request.JobId == cards[1].Id);
+    }
+
+    private static string Form(string text) =>
+        System.Text.Json.JsonSerializer.Serialize(new { shortVersion = text, cannotSummarize = false });
+
+    /// <summary>Stores a generated text for the current input, as a round before the reply check did.</summary>
+    private void Publish(TaskInfo card, string text)
+    {
+        var language = CardShortVersion.Language(host.Services.GetRequiredService<IConfiguration>());
+        host.Mutations.PublishShortVersion(card, language, CardShortVersion.Digest(CardShortVersion.Input(card, language)), text);
     }
 
     private List<TaskInfo> CreateCards() => [host.CreateCard(), host.CreateCard(), host.CreateCard()];

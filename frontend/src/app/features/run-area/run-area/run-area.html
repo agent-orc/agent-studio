@@ -16,7 +16,11 @@
         }
       }
       @case ('delivery') {
-        <app-run-delivery [view]="page.view" />
+        @if (page.view === 'studio-version') {
+          <app-run-studio-version />
+        } @else {
+          <app-run-delivery [view]="page.view" />
+        }
       }
       @case ('operations') {
         @if (page.view === 'infrastructure') {

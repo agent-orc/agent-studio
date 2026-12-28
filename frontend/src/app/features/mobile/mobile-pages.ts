@@ -75,4 +75,11 @@ export const MOBILE_PAGES: readonly MobilePage[] = [
     tab: false,
     load: () => import('./pages/card/card').then(m => m.MobileCardPageComponent),
   },
+  {
+    id: 'journal',
+    label: 'Journal',
+    icon: ['M5 3v18M5 6h14M5 12h10M5 18h12'],
+    tab: false,
+    load: () => import('./pages/journal/journal').then(m => m.MobileJournalPageComponent),
+  },
 ];

@@ -353,7 +353,7 @@ public static class RoutePermissionCatalog
             "/api/projects/{}/deploy/quick-changes", "/api/projects/{}/deploy/quick-changes/{}",
             "/api/projects/{}/deploy/quick-changes/{}/pictures/{}", "/api/projects/{}/deploy/beta-release");
         Add("PUT", IamPermissions.WorkspaceAdminister, "/api/projects/{}/deploy/settings", "/api/projects/{}/acceptance-rail",
-            "/api/projects/{}/green-deploy-release");
+            "/api/projects/{}/green-deploy-release", "/api/projects/{}/voice-conversation");
         // Release notes are product copy, written like project documentation.
         Add("PUT", IamPermissions.ProjectDocsWrite, "/api/projects/{}/deploy/releases/{}/notes/{}");
         // AGT-5140: the deploy knowledge file is project documentation in the repository.
@@ -664,6 +664,8 @@ public static class RoutePermissionCatalog
         Add("GET", IamPermissions.WorkspaceRead, "/api/projects/execution-capability");
         // AGT-5543: the members write the round for the Owner.
         Add("GET", IamPermissions.WorkspaceAdminister, "/api/projects/{}/morning-round");
+        // AGT-5520: only the Owner talks to a member.
+        Add("POST", IamPermissions.WorkspaceAdminister, "/api/projects/{}/morning-round/voice-session");
         // AGT-5544: only the Owner switches the round on, starts it and reads its runs.
         Add("GET", IamPermissions.WorkspaceAdminister, "/api/projects/{}/morning-round/settings",
             "/api/projects/{}/morning-round/runs", "/api/projects/{}/morning-round/skills");

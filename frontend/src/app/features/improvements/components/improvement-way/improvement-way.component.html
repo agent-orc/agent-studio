@@ -21,15 +21,7 @@
   <li class="way__step" data-step="result" [class.way__step--recorded]="bars().length">
     <h3 class="way__name">Result</h3>
     <div class="way__content">
-      @for (bar of bars(); track bar.label) {
-        <span class="bar" [attr.data-bar]="bar.label">
-          <span class="bar__label">{{ bar.label }}</span>
-          <span class="bar__track" aria-hidden="true"><span class="bar__fill" [style.width.%]="bar.share"></span></span>
-          <span class="bar__value">{{ bar.value ?? 'No value' }}</span>
-        </span>
-      } @empty {
-        <span class="way__text">Not recorded</span>
-      }
+      @if (bars().length) { <app-result-bars [bars]="bars()" /> } @else { <span class="way__text">Not recorded</span> }
       @if (card().reason; as reason) { <span class="way__note">{{ reason }}</span> }
     </div>
   </li>

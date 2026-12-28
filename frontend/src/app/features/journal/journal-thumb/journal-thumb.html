@@ -1,0 +1,10 @@
+@if (entry().picture; as picture) {
+  <img [src]="picture.pair.after.url" alt="" loading="lazy" />
+} @else if (bars().length) {
+  <span class="bars" data-testid="journal-thumb-bars">
+    @for (bar of bars(); track bar.label) { <span class="bars__bar" [attr.data-bar]="bar.label" [style.width.%]="bar.share"></span> }
+    @if (values(); as text) { <span class="bars__values">{{ text }}</span> }
+  </span>
+} @else {
+  <app-icon [name]="icon()" />
+}
