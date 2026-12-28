@@ -370,6 +370,28 @@ public sealed class RemoteResultFinalizationServiceTests : IDisposable
         Assert.Equal(1, oneShot.SummaryCalls);
     }
 
+    /// <summary>AGT-5597: storing a delivery checks its picture pairs, also when no summary could be written.</summary>
+    [Fact]
+    public async Task An_invalid_picture_pairs_file_is_named_in_the_log_of_the_card()
+    {
+        var results = Directory.CreateDirectory(Path.Combine(_progressFolder, "results"));
+        File.WriteAllText(Path.Combine(results.FullName, "picture-pairs.json"), "{ \"pairs\": 1 }");
+        var scanner = new MutableScanner(Task(_progressFolder, TaskStates.Progress));
+        var timeline = new TimelineLog(NullLogger<TimelineLog>.Instance);
+        using var files = new TaskArtifactFixture();
+        var pairs = new PicturePairService(
+            new ScreenshotIndexService(files.Scanner, NullLogger<ScreenshotIndexService>.Instance),
+            files.Scanner, timeline, NullLogger<PicturePairService>.Instance);
+        var service = Service(new ScriptedSummaryOneShot(SummaryAttempt.Succeeds()), scanner, timeline,
+            new StubLoadGate(throttled: false), picturePairs: pairs);
+
+        await service.FinalizeForAcknowledgementAsync(scanner.Single);
+        await service.FinalizeLocalAsync(scanner.Single, null);
+
+        Assert.StartsWith("results/picture-pairs.json was ignored: it does not match the schema", Assert.Single(
+            timeline.ReadAll(_progressFolder), row => row.Kind == TimelineEventKinds.PicturePairsIgnored).Summary);
+    }
+
     private string MoveTo(string state)
     {
         var target = Path.Combine(_root, state, "AGT-2850");
@@ -397,7 +419,8 @@ public sealed class RemoteResultFinalizationServiceTests : IDisposable
         ITaskScanner scanner,
         TimelineLog timeline,
         ILoadThrottleGate gate,
-        IModelSelectionService? selection = null)
+        IModelSelectionService? selection = null,
+        PicturePairService? picturePairs = null)
     {
         var configuration = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -421,7 +444,8 @@ public sealed class RemoteResultFinalizationServiceTests : IDisposable
             timeline,
             configuration,
             NullLogger<RemoteResultFinalizationService>.Instance,
-            gate);
+            gate,
+            picturePairs: picturePairs);
     }
 
     private sealed class CapacitySelection : IModelSelectionService

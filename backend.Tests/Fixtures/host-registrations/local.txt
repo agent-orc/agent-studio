@@ -859,6 +859,7 @@ AgentStudio.Tasks.MergeCandidateFinder | Singleton | AgentStudio.Tasks.MergeCand
 AgentStudio.Tasks.MergeService | Singleton | AgentStudio.Tasks.MergeService
 AgentStudio.Tasks.ParkedCardRecallSweep | Singleton | AgentStudio.Tasks.ParkedCardRecallSweep
 AgentStudio.Tasks.PickupHoldSweep | Singleton | AgentStudio.Tasks.PickupHoldSweep
+AgentStudio.Tasks.PicturePairService | Singleton | AgentStudio.Tasks.PicturePairService
 AgentStudio.Tasks.RemoteCompletionAttributionSweep | Singleton | AgentStudio.Tasks.RemoteCompletionAttributionSweep
 AgentStudio.Tasks.RemoteTokenReceiptService | Singleton | AgentStudio.Tasks.RemoteTokenReceiptService
 AgentStudio.Tasks.RestoredBoard | Singleton | AgentStudio.Tasks.RestoredBoard
