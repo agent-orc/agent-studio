@@ -112,7 +112,7 @@ public sealed class PostMergeRunCommand
     }
 
     /// <summary>A window waits for coding capacity; the argument names the condition with value and limit.</summary>
-    internal Action<string>? OnWindowNeedsCodingCapacity { get; init; }
+    internal Action<PostMergeCapacityWait>? OnWindowNeedsCodingCapacity { get; init; }
     internal Action? OnCodingCapacityAcquired { get; init; }
     internal string? PlacementOnlyReason { get; init; }
     internal PostMergeRunProgress? Progress { get; init; }
@@ -251,7 +251,7 @@ public sealed class PostMergeRunCommand
                 if (!_options.GateExecution && CodingRefusal(_probeHost()) is { } recoveryRefusal)
                 {
                     _output.WriteLine($"post-merge recovery waiting: {recoveryRefusal}");
-                    if (_journal.Started.Kind == "window") OnWindowNeedsCodingCapacity?.Invoke(recoveryRefusal);
+                    if (_journal.Started.Kind == "window") OnWindowNeedsCodingCapacity?.Invoke(new(recoveryRefusal, OtherRefuses: true, LoadRefuses: false));
                     return 0;
                 }
                 return await ExecuteOwnedAsync(ct);
@@ -402,7 +402,8 @@ public sealed class PostMergeRunCommand
             }
             if (destination?.Executor == "closed") return 0;
             if ((placementOnly || codingShareReason is not null || memoryReason is not null) && _options.Mode == "window" && destination?.Executor == "run")
-                OnWindowNeedsCodingCapacity?.Invoke(admissionReason ?? "coding host has no execution capacity");
+                OnWindowNeedsCodingCapacity?.Invoke(PostMergeCodingAdmission.Wait(
+                    admissionReason, host, _options.MaxSlots, memoryReason is not null));
         }
         var promoted = _options.Mode == "window"
             && (fresh || PostMergeSchedulingPolicy.DeadlineReached(windowOpened, windowMinutes, now));
@@ -448,7 +449,7 @@ public sealed class PostMergeRunCommand
             if (_options.Mode == "window")
             {
                 await ObserveWindow(tip, windowOpened, _clock.GetUtcNow(), windowMinutes, refusal, ct);
-                OnWindowNeedsCodingCapacity?.Invoke(refusal);
+                OnWindowNeedsCodingCapacity?.Invoke(new(refusal, OtherRefuses: true, LoadRefuses: false));
             }
             return 0;
         }

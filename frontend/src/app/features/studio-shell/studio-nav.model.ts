@@ -19,7 +19,7 @@ import { WORKSPACE_SETTINGS_PAGE_TITLES, workspaceSettingsPage, type WorkspaceSe
  * reachable from the sidebar.
  */
 export type StudioNavItemId =
-  | 'overview' | 'taskboard' | 'projects' | 'decisions' | 'progress' | 'benchmark' | 'chat'
+  | 'overview' | 'taskboard' | 'workspaces' | 'projects' | 'decisions' | 'progress' | 'benchmark' | 'chat'
   | 'documents' | 'wiki' | 'goals' | 'team' | 'instructions'
   | 'development' | 'delivery' | 'operations' | 'insights'
   | 'users' | 'installation' | 'settings' | 'style-system';
@@ -32,6 +32,7 @@ export type StudioNavTarget =
   | { kind: 'magazine' }
   | { kind: 'board' }
   | { kind: 'projects' }
+  | { kind: 'workspaces' }
   | { kind: 'decisions'; view: DecisionsView }
   | { kind: 'progress' }
   | { kind: 'benchmark' }
@@ -169,12 +170,24 @@ export function workspaceSettingsPageTitle(section: string): string {
   return WORKSPACE_SETTINGS_PAGE_TITLES[workspaceSettingsPage(section)];
 }
 
-const STUDIO_NAV_ITEMS: readonly StudioNavItem[] = STUDIO_NAV_GROUPS.flatMap(group => group.items);
+/**
+ * AGT-5561: the header's workspace name opens the Workspaces page. The compact
+ * header has no workspace name, so the navigation lists the page there only.
+ */
+const WORKSPACES_ITEM = item('workspaces', 'Workspaces', view('workspaces', 'Workspaces', { kind: 'workspaces' }));
 
-/** The groups a session sees: operator-only items drop out, and so does a group left empty. */
-export function visibleNavGroups(operator: boolean): readonly StudioNavGroup[] {
-  if (operator) return STUDIO_NAV_GROUPS;
-  return STUDIO_NAV_GROUPS
+const STUDIO_NAV_ITEMS: readonly StudioNavItem[] = [...STUDIO_NAV_GROUPS.flatMap(group => group.items), WORKSPACES_ITEM];
+
+/**
+ * The groups a session sees: operator-only items drop out, and so does a group
+ * left empty. `workspaces` adds the Workspaces page before Projects.
+ */
+export function visibleNavGroups(operator: boolean, workspaces = false): readonly StudioNavGroup[] {
+  const groups = workspaces ? STUDIO_NAV_GROUPS.map(group => ({
+    ...group, items: group.items.flatMap(entry => entry.id === 'projects' ? [WORKSPACES_ITEM, entry] : [entry]),
+  })) : STUDIO_NAV_GROUPS;
+  if (operator) return groups;
+  return groups
     .map(group => ({ ...group, items: group.items.filter(entry => !entry.operatorOnly) }))
     .filter(group => group.items.length > 0);
 }
@@ -233,6 +246,7 @@ export function resolveStudioNav(tab: StudioTab | null, settingsSection: string,
       if (tab.page === 'style-system') return { item: 'style-system', view: 'style-system' };
       if (tab.page === 'chat') return { item: 'chat', view: 'chat' };
       if (tab.page === 'projects') return { item: 'projects', view: 'projects' };
+      if (tab.page === 'workspaces') return { item: 'workspaces', view: 'workspaces' };
       if (tab.page === 'progress') return { item: 'progress', view: 'progress' };
       if (tab.page === 'benchmark') return { item: 'benchmark', view: 'benchmark' };
       if (tab.page === 'insights') return { item: 'insights', view: 'cycle-time' };

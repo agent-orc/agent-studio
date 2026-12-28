@@ -37,6 +37,8 @@ export class DecideListService {
     at: this.readAt(), fromCopy: this.fromCopy(), failed: this.failure() !== null,
   }));
   readonly group = signal<DecideGroup>('questions');
+  /** A push message or a link led to a question that no longer waits; the list says so once (AGT-5447). */
+  readonly openedAnswered = signal(false);
   /** The items of the walk that is open, in their order at its start. */
   readonly walk = signal<readonly string[]>([]);
 

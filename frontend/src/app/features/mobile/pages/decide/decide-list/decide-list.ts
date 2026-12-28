@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject } from '@angular/core';
 import { SegmentedControlComponent } from '@studio/ui/components/segmented-control/segmented-control.component';
 import { MobilePageComponent } from '../../../kit/mobile-page/mobile-page';
 import { MobileNotSentComponent } from '../../../kit/mobile-not-sent/mobile-not-sent';
@@ -52,6 +52,7 @@ export class DecideListComponent {
   constructor() {
     inject(MobileConnectionService).describe(this.list.pageState);
     void this.list.load();
+    inject(DestroyRef).onDestroy(() => this.list.openedAnswered.set(false));
   }
 
   protected meta(item: DecideItem): string {

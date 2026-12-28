@@ -1318,7 +1318,7 @@ without treating it as proof of a code regression. Raw run evidence is retained.
 
 RT-7 (AGT-4008), working choice RT-D11 B, projects this state through the shared
 header status indicator: green, green with a quarantine count, running, or
-stopped with the line-stop reason. Only the line stop uses error tone. Its
+"Last full run failed" for a line stop, with its reason in the tooltip. Only the line stop uses error tone. Its
 accessible tooltip lists quarantined tests, kinds and end times. Project
 Operations lists active isolated tests, held areas, fix cards and time remaining
 from `/api/projects/{name}/test-quarantines`, with local loading, empty and error
@@ -6143,13 +6143,15 @@ their existing ownership. No warm workspace can authorize publication.
 The root project definition deliberately omits `integrationBuild` until the
 reader support has been deployed to every run host (AGT-4173). For this
 repository's exact three build commands and owned preparation entry points,
-`IntegrationCompilePlan` supplies the same frontend/backend map by default.
+`BuildCommandScope` supplies the same frontend/backend map by default.
 Other layouts and unknown/shared paths keep the full build. The explicit map
 is exercised through `testdata/project-integration-build.project.yml`.
 
 An optional repository `integrationBuild` map selects build-command indices
-and preparation shell commands for compile-only integration checks. This does
-not change review plans or post-merge checks. Each row has inline `paths`,
+and preparation shell commands for compile-only integration checks. Reviews in
+strategy `fast` use the same scopes to select their build commands; see
+[Build commands of a fast review](review.md#build-commands-of-a-fast-review).
+Reviews in other strategies and post-merge checks do not use the map. Each row has inline `paths`,
 `build` (zero-based indices of `commands.build`) and `prepare` lists. Every
 changed path must match a row or be an added or modified document
 (`DocsOnlyDeliveryPolicy.IsDocsPath`), which selects no build. A row that
@@ -6211,6 +6213,8 @@ A green Remote Review for the exact integration tree can supply the build
 verdict without another command. Under a compile-only strategy, changed commit
 ancestry or mechanical replay alone does not invalidate identical tree proof.
 A changed or missing tree still requires one check on the final candidate.
+A review that left a build to the integration step (`deferredBuildCommands` in
+`review-verification.json`) is not reused, so that build runs before the merge.
 A push rejected by a moved origin may require another cycle; its old green
 build is reused only if the replay also reproduces the exact tested tree.
 

@@ -7,11 +7,10 @@ namespace AgentStudio.DecisionRecords;
 
 internal static class StudioDecisionContext
 {
-    internal static HumanPrincipal? Owner(HttpContext context, AccessSecurityStore security)
+    internal static HumanPrincipal? Owner(AccessViewer viewer, AccessSecurityStore security)
     {
-        if (context.Items[AccessSecurityMiddleware.ServiceAccountPrincipalItem] is not null
-            || context.Items[AccessSecurityMiddleware.RequestAccessItem] is RequestAccess { Subject.Kind: not IamPrincipalKind.User }
-            || context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is not HumanPrincipal human)
+        if (viewer.IsServiceAccount || viewer.Access is { Subject.Kind: not IamPrincipalKind.User }
+            || viewer.Human is not { } human)
             return null;
         try
         {

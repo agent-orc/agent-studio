@@ -5,6 +5,7 @@ import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { StudioShellComponent } from './studio-shell.component';
+import { studioRouteForTab } from '../../core/navigation/studio-route';
 import type { RegistryProjectSummary, RegistryWorkspaceListItem, TaskInfo } from '../../models/task.model';
 import { TaskService } from '../../services/task.service';
 import { StudioTabStateService } from '../../core/navigation/studio-tab-state.service';
@@ -221,6 +222,78 @@ describe('StudioShellComponent titlebar breadcrumb', () => {
     component.openBoard('Agent Task Processor');
 
     expect(component.activeWorkspaceName()).toBe('Product Lab');
+  });
+
+  it('opens the Workspaces page from the workspace name and from the last menu entry, and the menu from the arrow (AGT-5561)', async () => {
+    TestBed.configureTestingModule({
+      imports: [StudioShellComponent],
+      providers: [WORKSPACE_DIRECTORY_PROVIDER, provideZonelessChangeDetection(), provideHttpClient(),
+        provideHttpClientTesting(), provideRouter([])],
+    });
+    const fixture = TestBed.createComponent(StudioShellComponent);
+    const tabs = TestBed.inject(StudioTabStateService);
+    fixture.componentInstance.registryWorkspaces.set([workspace({ projects: [project('Alpha')] })]);
+    tabs.open({ kind: 'welcome' });
+    fixture.detectChanges();
+    const root: HTMLElement = fixture.nativeElement;
+    const button = (testid: string) => root.querySelector<HTMLButtonElement>(`[data-testid="${testid}"]`)!;
+    const rows = () => [...document.querySelectorAll<HTMLElement>('[data-testid^="studio-workspace-picker-item-"]')];
+    const name = button('studio-workspace-overview');
+    const arrow = button('studio-workspace-picker-trigger');
+    expect([name, arrow].map(entry => entry.getAttribute('aria-label'))).toEqual(['All workspaces overview', 'Switch workspace']);
+
+    arrow.click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(tabs.activeTab()).toEqual({ kind: 'welcome' });
+    expect(rows().map(row => row.textContent?.trim())).toEqual(['Workspace One', 'All workspaces', 'Overview of all workspaces']);
+
+    rows().at(-1)!.click();
+    fixture.detectChanges();
+    expect(tabs.activeTab()).toEqual({ kind: 'welcome', page: 'workspaces' });
+    expect(rows()).toHaveLength(0);
+
+    tabs.open({ kind: 'welcome' });
+    fixture.detectChanges();
+    name.click();
+    fixture.detectChanges();
+    expect(tabs.activeTab()).toEqual({ kind: 'welcome', page: 'workspaces' });
+    expect(studioRouteForTab(tabs.activeTab()!)).toBe('/workspaces');
+    expect(rows()).toHaveLength(0);
+    expect(button('studio-view-title').textContent?.trim()).toBe('Workspaces');
+  });
+
+  it('lists Workspaces in the navigation at 390 px, where the header has no workspace name (AGT-5561)', () => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: 390 < Number(/width < (\d+)px/.exec(query)?.[1] ?? 0), media: query,
+      addListener: () => undefined, removeListener: () => undefined,
+      addEventListener: () => undefined, removeEventListener: () => undefined,
+    }));
+    try {
+      TestBed.configureTestingModule({
+        imports: [StudioShellComponent],
+        providers: [WORKSPACE_DIRECTORY_PROVIDER, provideZonelessChangeDetection(), provideHttpClient(),
+          provideHttpClientTesting(), provideRouter([])],
+      });
+      const fixture = TestBed.createComponent(StudioShellComponent);
+      fixture.componentInstance.registryWorkspaces.set([workspace({ projects: [project('Alpha')] })]);
+      fixture.detectChanges();
+      const root: HTMLElement = fixture.nativeElement;
+      const find = (testid: string) => root.querySelector<HTMLButtonElement>(`[data-testid="${testid}"]`);
+      expect(find('studio-workspace-overview')).toBeNull();
+
+      find('studio-nav-menu')!.click();
+      fixture.detectChanges();
+      expect(find('studio-nav-backdrop')).not.toBeNull();
+      expect(find('studio-nav-workspaces')?.textContent?.trim()).toBe('Workspaces');
+      find('studio-nav-workspaces')!.click();
+      fixture.detectChanges();
+
+      expect(TestBed.inject(StudioTabStateService).activeTab()).toEqual({ kind: 'welcome', page: 'workspaces' });
+      expect(find('studio-nav-backdrop')).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('renders only concrete workspace plus project in the titlebar breadcrumb area', () => {

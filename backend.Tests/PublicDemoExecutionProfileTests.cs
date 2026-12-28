@@ -329,6 +329,8 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
             ("/api/runner/workbench:{projectId}/{scopeKey}/orchestrator-chat/opinions/preview", ExecutionAdmissionPath.Chat),
             ("/api/runner/workbench:{projectId}/{scopeKey}/orchestrator-chat/opinions", ExecutionAdmissionPath.Chat),
             ("/api/runner/workbench:{projectId}/{scopeKey}/orchestrator-chat/opinions/ask", ExecutionAdmissionPath.Chat),
+            ("/api/runner/project:{projectId}/orchestrator-chat/lookups", ExecutionAdmissionPath.Chat),
+            ("/api/runner/project:{projectId}/orchestrator-chat/lookups/{id}/stop", ExecutionAdmissionPath.Chat),
             ("/api/runner/project:{projectId}/orchestrator-chat/proposals/{proposalId}/approve", ExecutionAdmissionPath.Start),
             ("/api/runner/task:{projectId}/{scopeKey}/orchestrator-chat/proposals/{proposalId}/approve", ExecutionAdmissionPath.Start),
             ("/api/runner/workbench:{projectId}/{scopeKey}/orchestrator-chat/proposals/{proposalId}/approve", ExecutionAdmissionPath.Start),

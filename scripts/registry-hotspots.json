@@ -3,6 +3,13 @@
   "baseline": "AGT-4078: measured hotspots explicitly tracked; measured-backlog rows are chosen follow-up strategies, not converted files.",
   "handled": [
     {
+      "path": "docs/operations/operator-api.md",
+      "status": "measured-backlog",
+      "strategy": "Move the route groups into linked pages under docs/operations/operator-api/: capacity and the shared Claude limit, runner hosts and claim decisions, attention with the team brief and card decisions, and magazine, deploy preflight and batch triage. Keep the introduction, access and confirmation levels and a linked route overview here, and preserve existing anchor targets.",
+      "lines": 988,
+      "bytes": 62818
+    },
+    {
       "path": "docs/operations/goals.md",
       "status": "measured-backlog",
       "strategy": "Split the goal lifecycle and state policy, journal and team-lead operation, and API and UI reference into linked feature-owned documents. Retain the Goals overview as the entry point.",
@@ -374,6 +381,13 @@
       "bytes": 135290
     },
     {
+      "path": "docs/operations/operator-api.md",
+      "status": "measured-backlog",
+      "strategy": "Each operator read or setting adds its route contract here. Move the route groups into linked sibling pages: capacity, the shared Claude limit, claim decisions, runner hosts and the ready queue; Attention with its phone reads (what waits for you, how the team works, one decision); Decide one delivery with the Decision Desk steps; and batch triage. Keep studio-op, access and confirmation levels and the route overview here, with links at the existing headings because other pages link to their anchors.",
+      "lines": 969,
+      "bytes": 61572
+    },
+    {
       "path": "docs/system/domains/magazine.md",
       "status": "measured-backlog",
       "strategy": "Move workspace editions, installation issue evidence, and model-call reporting into feature-owned contract pages. Keep the scope and access contract and links to the existing section anchors in the Magazine domain map.",
@@ -540,6 +554,13 @@
       "strategy": "Every team-member chat card (recipient, grounds, notes, proposals, handover) adds a field, a constructor argument and a step to OrchestratorChatService.SendAsync here. Make OrchestratorChatService partial and move the request and envelope records, the member turn steps (recipient and handover selection, member grounds and instructions, reply block parsing for handover, notes, actions and questions) and prompt composition into OrchestratorChatService partial files beside it; OrchestratorChat.cs keeps the constructor wiring and one call per step. Preserve the parse order of reply blocks, the execution gate and the persistence order of user and reply turns.",
       "lines": 2853,
       "bytes": 144091
+    },
+    {
+      "path": "docs/operations/operator-api.md",
+      "status": "split-by-feature",
+      "strategy": "AGT-5446: keep the shared conventions, the need-to-command table, Access and confirmation levels and the existing route sections in this page as the entry point. Put a feature contract with its own routes or store in a sibling page linked from a short section here, starting with operator-push-messages.md; move an existing section to its own page when a card next changes it, such as Capacity with the Shared Claude limit, Queue evidence with Claim decisions and Ready queue order, Runner hosts, the team brief, or Attention with the Decision Desk sections. Preserve the existing section anchors.",
+      "lines": 974,
+      "bytes": 61227
     }
   ]
 }

@@ -98,3 +98,7 @@ own process at the same time. What keeps them apart:
   get less quiet time when all projects run at once.
 - MachineBound tests stay excluded from routine runs; some of them change the
   checkout and must not run next to each other.
+- A MachineBound test that compares a measured duration also carries
+  `Measurement=true`. Its result depends on the load of the host, so run these
+  on a quiet host: `--filter "Category=MachineBound&Measurement=true"`. Leave
+  them out of a functional run with `Category=MachineBound&Measurement!=true`.

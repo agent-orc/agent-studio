@@ -166,6 +166,21 @@ project, applies no filter. Opening a project makes its workspace the scope.
 Facts without a project (installation, hosts, quota, change records) stay in
 every scope. A new view with workspace-wide data reads through the same service.
 
+The Workspaces page (`#/workspaces`, `features/work-area/work-workspaces`,
+AGT-5561) is the one view that ignores the scope: it shows every workspace of
+`ProjectLookupService.workspaceList()` as a tile and labels the chosen one
+"Current". The workspace name in the header opens it, the arrow beside the name
+opens the workspace menu, and below 768 px the navigation lists it. Card
+figures come from `TaskService.grouped()` through `projectWorkTable`; running
+is the In Progress and Auto review lanes. `withUnloadedCards` (`models/work-lanes.ts`)
+adds the cards the board feed names only in `laneReferences`, because the feed
+carries just the newest 20 completed cards. Open decisions count the decision
+cards the feed carries. Goals are read per project, and one failed project
+read shows "Goals not available" in that tile. An open goal is any goal that is
+not draft, rejected, achieved, closed or dropped; `problemCount` of the goal
+list tells which have a problem. A tile's name opens the Overview and its
+decisions number opens Needs decision, each after choosing the workspace.
+
 With All projects, Progress & Story (`#/progress`), Wiki (`#/wiki`), Goals
 (`#/workspace/team/goals`) and Insights (`#/insights`) open their
 workspace-wide form instead of the first project (AGT-5116). They read the
@@ -382,7 +397,8 @@ lives in `features/mobile/`:
   `TeamBriefService` reads `GET /api/workspaces/{id}/team-members/brief` and its
   two details for the workspace selected on this device, else the first one with
   members, and sends `POST .../renew-grants` after `app-owner-step-up`. The words
-  for every state are in `models/team-brief.ts`. "Write to" hands `@handle` to
+  for every state are in `models/team-brief.ts`, and those of the renewal follow
+  `team.permissionDuration`. "Write to" hands `@handle` to
   `ChatComposerHandoffService.address()` and opens the member's project in the
   full Studio; `OrchestratorPanelStateService.closeOnNavigation()` keeps the chat
   dock open until its composer took the text.
@@ -396,14 +412,16 @@ lives in `features/mobile/`:
 #### Copy on the device, connection and updates (AGT-5399)
 
 - `DeviceCopyStore` keeps the last answers of `attention/brief`,
-  `workbenches?view=brief` and `operator/now`, the last ten opened documents and
-  the answers that were not sent, in the IndexedDB database
+  `workbenches?view=brief`, `operator/now` and `team-members/brief`, the last ten
+  opened documents and the answers that were not sent, in the IndexedDB database
   `atp.studio.mobile.copy`. A page asks the server and reads its copy at the
   same time, shows the copy first and replaces it when the server answers.
   `MobileScrollService.keep()` holds the first visible card in its place
   meanwhile. It is one instance for the whole app, because the stores of the
-  Now and Read pages outlive the phone view that attaches the scroll area. The Team page has no content yet; it adds its own key to
-  `DeviceCopyKey` when it reads data.
+  Now, Read and Team pages outlive the phone view that attaches the scroll area.
+  The Team copy also names the workspace choice of this device it was read for
+  and is shown only while that choice stays (AGT-5529). The details of one goal
+  or member have no copy, and renewing the permission needs a connection.
 - `MobileDeviceService` ties the copy to the signed-in person and starts the
   phone view with the remembered session, so the pages do not wait for
   `/api/auth/status`. The rules, and why the service worker does not cache
@@ -426,6 +444,24 @@ lives in `features/mobile/`:
 - `MobileInstallService` offers "Add to home screen" in the menu on the first
   five visits in the browser: the browser's own prompt where there is one, else
   the steps for iPhone or Android.
+- `MobileMessagesService` (AGT-5447) drives the sheet "Messages" in the menu over
+  [`/api/operator/push`](../../operations/operator-push-messages.md). The pure
+  `messageState()` names its state: `unavailable`, `needs-install`, `blocked`,
+  `off` or `on`. The server never returns an endpoint, so this device keeps the
+  endpoint, mode, quiet time and person of its registration in
+  `atp.studio.mobile.messages`. At the start of the phone view `messageRepair()`
+  compares: a lost phone or a renewed endpoint is registered again once with the
+  kept settings, a phone without a browser subscription is deleted, and a
+  subscription that this person did not switch on is ended.
+  `PushSubscriptionService` holds the browser side; `AuthService.logout()` ends
+  the subscription there first, for at most three seconds, also on the desktop.
+- A tap on a message navigates through the Angular service worker.
+  `MobileRouteService.openedOutside` marks an address the browser opened; when its
+  question no longer waits, Decide shows the list with "This question is already
+  answered." `MobileBadgesService` puts the Decide count on the app icon where
+  the browser has `navigator.setAppBadge`.
+  `frontend/e2e/mobile/mobile-messages.spec.ts` covers the sheet with a stubbed
+  `PushManager`.
 - `frontend/e2e/mobile/mobile-offline.spec.ts` runs all of this with a real
   service worker and measures the first load on a simulated Fast 3G connection.
   With a service worker, Chromium sometimes leaves a stored module unfinished
@@ -2286,7 +2322,8 @@ new owner mutation routes are introduced.
 
 ## Team page (AGT-5417)
 
-The Team page (`#/workspace/team`) has two tabs. **People** is the start: the
+The Team page (`#/workspace/team`) has three tabs. **Work** is the
+start (AGT-5418, next section). **People** (`?tab=people`) shows the
 chart, the member list, the departments, the team changes and the hiring flow.
 **Manage** (`?tab=manage`, `app-team-manage`) lists the settings in four groups:
 permission, members and roles, regular reviews, and budget. A row names the
@@ -2315,6 +2352,25 @@ member that would cross a card is not drawn; it stands in the member panel. On
 a phone there are no lines and the cards take the full width. All cards have
 one size. The project stands on a card only when the members work for
 different projects; model and version stand in the member panel and the list.
+
+### Tab Work (AGT-5418)
+
+`app-team-work` reads `GET /api/workspaces/{id}/team-members/brief?view=work`
+([fields](../../operations/operator-api.md#read-how-the-team-works)) and shows
+four blocks, each its own component below `team-work/`: the state, the goals,
+what the team did, and what runs now and next. It only reads and shows; links
+lead to the pages that change something. `work-sentence.ts` builds the state
+sentence and the notice as pure functions. When the team stands still, or its
+permission ends within 24 hours, the state becomes a notice. Its renewal is the
+action of Manage with the same second factor; a person who may not renew sees
+the notice without the button. **Partly working** counts the members that can
+work.
+
+The tab reads again when the hub announces changed work, when the connection
+comes back, after an action on the page and every 60 seconds while the page is
+visible, because no hub event names a member session. A failed refresh keeps
+the last answer and says from when it is. The wire types of the brief live in
+`domain/team/team-brief.ts` and are shared with the phone.
 
 ## Line guardian weekly review (RT-9)
 

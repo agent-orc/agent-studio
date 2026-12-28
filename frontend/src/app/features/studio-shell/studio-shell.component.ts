@@ -58,7 +58,7 @@ import type { ThemePreference } from './services/theme-token-sets';
 import { projectRunnerMode, type ProjectPickupMode } from './studio-shell.auto-pickup';
 import { MenuComponent, MenuItem, MenuItemClickEvent } from '@studio/ui/components/menu/index';
 import { TooltipDirective } from 'coding-agent-chat/shared';
-import { buildProjectPickerItems, projectPickerLabel } from './studio-shell.menu-builders';
+import { WORKSPACES_OVERVIEW_ID, buildProjectPickerItems, buildWorkspacePickerItems, projectPickerLabel } from './studio-shell.menu-builders';
 import { StudioTabStateService } from '../../core/navigation/studio-tab-state.service';
 import { ProjectHubUrlService } from './services/project-hub-url.service';
 import { StudioNavIconComponent } from './components/studio-nav-icon/studio-nav-icon';
@@ -80,7 +80,7 @@ import { OperatorAttentionService, R3CountsService } from '../operator-attention
 import { DecisionRecordViewComponent } from '../decision-records/decision-record-view/decision-record-view.component';
 import { GoalPageComponent } from '../goals/lazy';
 import { DecisionsAreaComponent } from '../operator-attention/lazy';
-import { WorkOverviewComponent, WorkProjectsComponent } from '../work-area';
+import { WorkOverviewComponent, WorkProjectsComponent, WorkWorkspacesComponent } from '../work-area';
 import { RunAreaComponent } from '../run-area';
 import { MilestoneDigestStore, ProgressStoryComponent } from '../progress-story';
 import { BenchBoardComponent } from '../bench-board';
@@ -126,7 +126,7 @@ const SETTINGS_TOPIC_TABS: readonly PaneTabDef[] = PROJECT_SETTINGS_TOPICS.map(t
 @Component({
   selector: 'app-studio-shell',
   standalone: true,
-  imports: [CountBadgeComponent, NgComponentOutlet, NgTemplateOutlet, ChatViewComponent, StyleSystemComponent, OfflineBannerComponent, StudioNavIconComponent, StudioIconComponent, PaneTabsComponent, StudioWelcomeComponent, StudioSidebarComponent, MenuComponent, TooltipDirective, GlobalSearchComponent, StudioKeyboardEntryComponent, UsageDetailSurfaceComponent, WorkspaceQuotaBannerComponent, AccountControlComponent, ChatSessionsPanelComponent, EnvironmentFlowComponent, WorkspaceDeploymentDashboardComponent, DevelopStateIndicatorComponent, CapacityLineComponent, ElevationControlComponent, AttentionControlComponent, DecisionsAreaComponent, WorkOverviewComponent, WorkProjectsComponent, ProgressStoryComponent, BenchBoardComponent, WorkspaceJourneysComponent, WorkspaceWikiComponent, FilterSelectComponent, RunAreaComponent, DecisionRecordViewComponent, GoalPageComponent, StatusIndicatorComponent, FocusGraphComponent, UpdateVersionBadgeComponent, LiveStateControlComponent],
+  imports: [CountBadgeComponent, NgComponentOutlet, NgTemplateOutlet, ChatViewComponent, StyleSystemComponent, OfflineBannerComponent, StudioNavIconComponent, StudioIconComponent, PaneTabsComponent, StudioWelcomeComponent, StudioSidebarComponent, MenuComponent, TooltipDirective, GlobalSearchComponent, StudioKeyboardEntryComponent, UsageDetailSurfaceComponent, WorkspaceQuotaBannerComponent, AccountControlComponent, ChatSessionsPanelComponent, EnvironmentFlowComponent, WorkspaceDeploymentDashboardComponent, DevelopStateIndicatorComponent, CapacityLineComponent, ElevationControlComponent, AttentionControlComponent, DecisionsAreaComponent, WorkOverviewComponent, WorkProjectsComponent, WorkWorkspacesComponent, ProgressStoryComponent, BenchBoardComponent, WorkspaceJourneysComponent, WorkspaceWikiComponent, FilterSelectComponent, RunAreaComponent, DecisionRecordViewComponent, GoalPageComponent, StatusIndicatorComponent, FocusGraphComponent, UpdateVersionBadgeComponent, LiveStateControlComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   encapsulation: ViewEncapsulation.None,
   templateUrl: './studio-shell.component.html',
@@ -272,6 +272,17 @@ export class StudioShellComponent {
     this.workspacePickerOpen.update(open => !open);
   }
 
+  onWorkspacePickerItemClick({ id }: MenuItemClickEvent): void {
+    if (id === WORKSPACES_OVERVIEW_ID) this.openWorkspaces();
+    else this.pickWorkspace(id === '__all__' ? '' : id);
+  }
+
+  /** AGT-5561: every workspace as a tile, whatever the header scope. */
+  openWorkspaces(): void {
+    this.workspacePickerOpen.set(false);
+    this.tabState.open({ kind: 'welcome', page: 'workspaces' });
+  }
+
   pickWorkspace(workspaceId: string): void {
     this.workspacePickerOpen.set(false);
     this.workspaceScope.select(workspaceId);
@@ -410,14 +421,14 @@ export class StudioShellComponent {
     && this.registryLoaded() && !this.registryWorkspacesLoading() && !this.registryProjects().length && !this.projectRows().length));
   /**
    * Load the registry workspaces on boot (header breadcrumb, quota, scoped
-   * project ids) and re-pull whenever the Projects page opens, so a
+   * project ids) and re-pull whenever the Projects or Workspaces page opens, so a
    * mutation from another browser tab is reflected without a full reload.
    * Registry *management* lives in the consolidated settings view (AGT-2035),
    * which loads its own copy.
    */
   private readonly loadRegistryWorkspacesFx = effect(() => {
     const tab = this.activeTab();
-    if (!(tab?.kind === 'welcome' && tab.page === 'projects') && this.registryLoaded()) return;
+    if (!(tab?.kind === 'welcome' && (tab.page === 'projects' || tab.page === 'workspaces')) && this.registryLoaded()) return;
     untracked(() => this.reloadRegistryWorkspaces());
   });
 
@@ -501,15 +512,14 @@ export class StudioShellComponent {
   readonly activeWorkspaceName = computed(() =>
     this.registryWorkspaces().find(workspace => workspace.id === this.workspaceScopeId())?.displayName ?? 'All workspaces'
   );
-  readonly workspacePickerItems = computed<readonly MenuItem[]>(() => {
-    const scope = this.workspaceScopeId();
-    return [
-      ...this.registryWorkspaces().map(workspace => ({
-        kind: 'row' as const, id: workspace.id, label: workspace.displayName, active: workspace.id === scope,
-      })),
-      { kind: 'row', id: '__all__', label: 'All workspaces', active: !scope },
-    ];
+  readonly workspacePickerItems = computed(() => buildWorkspacePickerItems(this.registryWorkspaces(), this.workspaceScopeId()));
+  /** AGT-5561: the Workspaces page, opened from the workspace name. */
+  readonly workspacesVisible = computed(() => {
+    const tab = this.activeTab();
+    return tab?.kind === 'welcome' && tab.page === 'workspaces' && !this.productWithoutProject();
   });
+  /** The place shows the workspace while the registry has one; the compact header leaves it to the navigation. */
+  protected readonly workspacePlaceAvailable = computed(() => this.registryWorkspaces().length > 0 && !this.productWithoutProject());
 
   /** Picker and welcome rows include known projects with no open tasks,
    * exclude task archive lane counts, and omit archived registry projects. */
@@ -885,6 +895,7 @@ export class StudioShellComponent {
       case 'magazine': this.openInstallationMagazine(); return;
       case 'board': this.openBoard(this.activeProjectName() ?? ALL_PROJECTS_BOARD_NAME); return;
       case 'projects': this.tabState.open({ kind: 'welcome', page: 'projects' }); return;
+      case 'workspaces': this.openWorkspaces(); return;
       case 'decisions': this.tabState.open({ kind: 'decision-desk', view: target.view }); return;
       case 'progress': this.openProgress(this.activeProjectName()); return;
       case 'run': this.tabState.open(target.tab); return;
@@ -1015,7 +1026,7 @@ export class StudioShellComponent {
       case 'goal': return `Goal · ${tab.goalKey}`;
       case 'deployment-dashboard': return 'Deployment dashboard';
       case 'structure': return 'Structure';
-      case 'welcome': return tab.page === 'projects' ? 'Projects' : tab.page === 'chats' ? 'Chat sessions'
+      case 'welcome': return tab.page === 'projects' ? 'Projects' : tab.page === 'workspaces' ? 'Workspaces' : tab.page === 'chats' ? 'Chat sessions'
         : tab.page === 'chat' ? 'Chat' : tab.page === 'style-system' ? 'Style system'
         : tab.page === 'progress' ? 'Progress & Story' : tab.page === 'benchmark' ? 'Benchmark' : tab.page === 'insights' ? 'Insights' : tab.page === 'wiki' ? 'Wiki'
         : tab.page === 'development' ? 'Development' : tab.page === 'delivery' ? 'Delivery'

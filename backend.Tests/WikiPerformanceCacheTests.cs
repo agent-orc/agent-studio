@@ -433,6 +433,7 @@ public class WikiPerformanceCacheTests : IDisposable
     // ---- Benchmark: cold vs warm wall-clock (prints to test output) ----
 
     [Fact]
+    [Trait("Measurement", "true")]
     public void TreeAndRecent_Benchmark_PrintsColdVsWarm()
     {
         // A synthetic docs/ tree at roughly the scale of the reference project

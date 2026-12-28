@@ -112,20 +112,21 @@ public sealed class LogShipper
                 await _outbox.ReplayAsync(
                     (item, token) => _client.SendOutboxItemAsync(_outbox.Authority, item, token),
                     ct);
-                if (Volatile.Read(ref _transportInterrupted) == 1
-                    && _reconnectEvidence is not null)
+                // The periodic flush and the worker loop flush at the same time.
+                // Only one of them takes the evidence, and once it is in the
+                // outbox a failed replay sends that item again, not a new one.
+                if (Interlocked.Exchange(ref _reconnectEvidence, null) is { } evidence)
                 {
                     _outbox.Enqueue(
                         "log",
                         JsonSerializer.Serialize(
-                            _reconnectEvidence,
+                            evidence,
                             new JsonSerializerOptions(JsonSerializerDefaults.Web)));
                     await _outbox.ReplayAsync(
                         (item, token) => _client.SendOutboxItemAsync(_outbox.Authority, item, token),
                         ct);
-                    Interlocked.Exchange(ref _transportInterrupted, 0);
-                    _reconnectEvidence = null;
                 }
+                Interlocked.Exchange(ref _transportInterrupted, 0);
                 return true;
             }
             catch (Exception ex)

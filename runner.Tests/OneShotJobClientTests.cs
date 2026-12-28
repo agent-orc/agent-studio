@@ -431,6 +431,7 @@ public sealed class OneShotJobClientTests
 
     [Fact]
     [Trait("Category", "MachineBound")]
+    [Trait("Measurement", "true")]
     public async Task Image_turn_rejects_oversize_output_before_the_deadline()
     {
         if (!OperatingSystem.IsLinux()) return;
@@ -463,6 +464,7 @@ public sealed class OneShotJobClientTests
 
     [Fact]
     [Trait("Category", "MachineBound")]
+    [Trait("Measurement", "true")]
     public async Task Text_turn_rejects_raw_output_even_when_it_has_no_reply()
     {
         if (!OperatingSystem.IsLinux()) return;

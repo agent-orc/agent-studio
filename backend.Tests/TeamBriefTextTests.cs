@@ -33,7 +33,8 @@ public sealed class TeamBriefTextTests
         var title = longText[..TeamBriefText.TitleLimit];
         var sentence = longText[..TeamBriefText.SentenceLimit];
         var project = "project-" + new string('p', 24);
-        var bytes = TeamBriefWire.Write(new(new(TeamStandings.Working, at, null, at, TeamPermissionStates.Valid, true, members, members),
+        var bytes = TeamBriefWire.Write(new(new(TeamStandings.Working, at, null, at, TeamPermissionStates.Valid,
+                AgentStudio.Security.TeamGrantDurations.UntilEnded, true, members, members),
             Enumerable.Range(1, goals).Select(n => new TeamBriefGoal(project, "Agent Studio", $"ALPHA-G{n}", title, TeamBriefGoalKinds.Goal, "running")
                 { Steps = 20, StepsDone = 3, Next = title, WaitsFor = title, Since = at }).ToArray(),
             Enumerable.Range(1, members).Select(n => new TeamBriefMember($"prs_{n:D32}", $"Member number {n}", "Reliability engineer", "reliability", TeamStandings.Working)

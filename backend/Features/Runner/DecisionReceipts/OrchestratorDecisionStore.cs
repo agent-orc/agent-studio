@@ -261,7 +261,7 @@ public sealed class OrchestratorDecisionStore
                 var oldResult = new OrchestratorDecisionJobResult(false, completion.ResponseText, oldRoute.CliType, oldModel,
                     oldRoute.ThinkingLevel, oldUsage.Tokens, Price(oldModel, oldUsage.Tokens, completion.EndedAt),
                     oldUsage.ProviderCallIds, oldUsage.ExcludedDuplicateFrames, completion.StartedAt,
-                    completion.EndedAt, completion.RunnerId, "replaced-claim", completion.TransportFailure);
+                    completion.EndedAt, completion.RunnerId, "replaced-claim", completion.TransportFailure, completion.Cause);
                 SaveJob(job with { ReplacedClaims = job.ReplacedClaims.Select(claim => claim == replaced
                     ? claim with { Result = oldResult } : claim).ToList() });
                 return true;
@@ -284,7 +284,7 @@ public sealed class OrchestratorDecisionStore
                 Result = new(success && !late, completion.ResponseText, route.CliType, model, route.ThinkingLevel,
                     usage.Tokens, Price(model, usage.Tokens, completion.EndedAt), usage.ProviderCallIds,
                     usage.ExcludedDuplicateFrames, completion.StartedAt, completion.EndedAt,
-                    completion.RunnerId, error, completion.TransportFailure),
+                    completion.RunnerId, error, completion.TransportFailure, completion.Cause),
             };
             SaveJob(job with { Dto = settled, LateAfterReceipt = late });
             return true;

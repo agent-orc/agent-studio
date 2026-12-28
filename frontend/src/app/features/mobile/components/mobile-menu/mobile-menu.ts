@@ -7,7 +7,10 @@ import { MOBILE_THEME } from '../../models/mobile-theme';
 import { MobileSheetComponent } from '../../kit/mobile-sheet/mobile-sheet';
 import { MobileConnectionService } from '../../services/mobile-connection.service';
 import { MobileInstallService } from '../../services/mobile-install.service';
+import { MobileMessagesService } from '../../services/mobile-messages.service';
 import { MobileRouteService } from '../../services/mobile-route.service';
+import { HomeScreenStepsComponent } from '../home-screen-steps/home-screen-steps';
+import { MobileMessagesComponent } from '../mobile-messages/mobile-messages';
 
 type ThemeChoice = 'light' | 'dark' | 'system';
 
@@ -17,10 +20,10 @@ const THEME_OPTIONS: readonly SegmentedOption<ThemeChoice>[] = [
   { value: 'system', label: 'System', testid: 'mobile-theme-system' },
 ];
 
-/** The phone view's menu: "Add to home screen" on the first visits, the sub-apps, open the full Studio, the theme choice and sign out. */
+/** The phone view's menu: "Add to home screen" on the first visits, the push messages, the sub-apps, open the full Studio, the theme choice and sign out. */
 @Component({
   selector: 'app-mobile-menu',
-  imports: [MobileSheetComponent, SegmentedControlComponent, StatusIndicatorComponent],
+  imports: [HomeScreenStepsComponent, MobileMessagesComponent, MobileSheetComponent, SegmentedControlComponent, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './mobile-menu.html',
   styleUrl: './mobile-menu.scss',
@@ -32,10 +35,17 @@ export class MobileMenuComponent {
   private readonly subAppRoute = inject(SubAppRouteService);
   private readonly theme = inject(MOBILE_THEME);
   private readonly auth = inject(AuthService);
+  private readonly messages = inject(MobileMessagesService);
   private readonly sheet = viewChild.required(MobileSheetComponent);
 
   protected readonly install = inject(MobileInstallService);
   protected readonly offline = inject(MobileConnectionService).offline;
+  protected readonly messagesOpen = signal(false);
+  /** Empty until the server answered. */
+  protected readonly messagesState = computed(() => {
+    const state = this.messages.state();
+    return state === null ? '' : state === 'on' ? 'On' : state === 'blocked' ? 'Blocked' : 'Off';
+  });
   protected readonly signingOut = signal(false);
   protected readonly signOutFailed = signal(false);
   protected readonly subApps = SUB_APPS.filter(app => app.phone);
@@ -68,6 +78,7 @@ export class MobileMenuComponent {
       error: () => {
         this.signingOut.set(false);
         this.signOutFailed.set(true);
+        void this.messages.restore();
       },
     });
   }

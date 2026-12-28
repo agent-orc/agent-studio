@@ -6,7 +6,7 @@ commands:
     - dotnet build agent-taskboard.sln --no-restore
     - bash scripts/check-release-build.sh
     - bash scripts/npm-frontend.sh run build
-# Only merge compile checks use this map. Unknown/shared paths keep the full build.
+# Only merge compile checks and fast reviews use this map. Unknown/shared paths keep the full build.
 integrationBuild:
   - paths: [frontend/, .nvmrc, scripts/npm-frontend.sh]
     build: [2]

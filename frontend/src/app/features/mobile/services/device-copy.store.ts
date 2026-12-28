@@ -11,7 +11,7 @@ const MAX_DOCUMENTS = 10;
 const MAX_OWNER_AGE_MS = 7 * 86_400_000;
 
 /** The lists the phone keeps, one entry each, and the answers that were not sent. */
-export type DeviceCopyKey = 'attention' | 'workbenches' | 'now' | 'unsent';
+export type DeviceCopyKey = 'attention' | 'workbenches' | 'now' | 'team' | 'unsent';
 
 /** A stored answer of the server with the time it arrived. */
 export interface DeviceCopy<T> {

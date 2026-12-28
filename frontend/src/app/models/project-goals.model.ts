@@ -101,6 +101,8 @@ export interface GoalView {
   mode?: GoalMode | null;
   pausedUntil?: string | null;
   computedState?: GoalComputedState | null;
+  /** Number of the goal's problems (AGT-5283); only the goal list carries it. */
+  problemCount?: number;
   milestones?: GoalMilestone[];
   check: { what: string; frequency: string } | null;
   threshold: { value: string; status: 'proposed' | 'confirmed' } | null;
