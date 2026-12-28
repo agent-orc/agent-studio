@@ -1,3 +1,4 @@
+using AgentStudio.Deploy;
 using AgentStudio.Projects.HostedGit;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.QualityStudio;
@@ -6,10 +7,10 @@ namespace AgentStudio.Registry;
 
 public sealed class ProjectCreationService(ProjectRegistry projects, WorkspaceRegistry workspaces,
     WorkspaceManagementService workspaceManagement, TaskScannerService scanner, TaskWatcherService watcher,
-    TaskRunnerService runners, ProjectSettingsService projectSettings,
+    TaskRunnerService runners, ProjectSettingsService projectSettings, DeployStore deploySettings,
     ClientIdentityStore clients, WikiContentCache wikiContentCache,
     ProjectDefinitionProposalService definitionProposals, IProjectRepositoryProvisioner repositoryProvisioner,
-    HostedGitRepository hostedRepositories,
+    HostedGitRepository hostedRepositories, ProjectRepositoryAccess repositoryAccess,
     BuildProfileValidationService profileValidation, TaskMutationService taskMutations,
     QualityStudioRegistrationReconciler qualityReconciler, ILoggerFactory loggerFactory, IConfiguration configuration)
 {
@@ -149,12 +150,25 @@ public sealed class ProjectCreationService(ProjectRegistry projects, WorkspaceRe
             }
             try
             {
-                repositoryPath = await NetworkedRepositoryCheckout.CloneAsync(
-                    repositoryUrl, storage.Entry!.Path, id, cancellationToken);
+                repositoryPath = await repositoryAccess.CloneAsync(repositoryUrl,
+                    NetworkedRepositoryCheckout.ManagedPath(storage.Entry!.Path, id), null, cancellationToken);
                 rootPath ??= repositoryPath;
                 clonedCheckout = true;
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+            catch (OperationCanceledException)
+            {
+                workspaceManagement.DeleteProjectStorage(storage.Entry!.Path);
+                throw;
+            }
+            catch (RepositoryCloneException ex) when (ex.Cause is not null)
+            {
+                workspaceManagement.DeleteProjectStorage(storage.Entry!.Path);
+                loggerFactory.CreateLogger("ProjectCreate").LogWarning(
+                    "Server checkout could not be created for {ProjectId}: {Cause}", id, ex.Cause);
+                return Results.BadRequest(new { code = "server-checkout-required", cause = ex.Cause,
+                    error = "The Studio server could not clone this repository. " + ex.Message });
+            }
+            catch (Exception ex)
             {
                 workspaceManagement.DeleteProjectStorage(storage.Entry!.Path);
                 loggerFactory.CreateLogger("ProjectCreate").LogWarning(ex,
@@ -189,6 +203,7 @@ public sealed class ProjectCreationService(ProjectRegistry projects, WorkspaceRe
 
         ProjectRecord created;
         var appended = false;
+        string? quickChangesBefore = null;
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -198,6 +213,7 @@ public sealed class ProjectCreationService(ProjectRegistry projects, WorkspaceRe
                     projectSettings.SetExecutionSettings(record.DisplayName, PickupModes.Paused,
                         executionRunner ?? ExecutionLocations.Local, executionRunner is not null);
                 if (hosted) projectSettings.ConfigureHostedRepository(record.DisplayName, integrationBranch);
+                quickChangesBefore = StoreQuickChanges(QuickChangeModes.NewProjectDefault);
             });
             appended = true;
             if (!benchmark && executionRunner != null)
@@ -285,6 +301,7 @@ public sealed class ProjectCreationService(ProjectRegistry projects, WorkspaceRe
             created.Id, created.WorkspaceId, created.StorageLocation,
             created.RepositoryPath ?? repositoryUrl ?? "(none)", executionRunner ?? "local",
             proposalTaskId ?? "unavailable", onboardingDurationMs, 0, 0);
+        if (repositoryUrl is not null) repositoryAccess.RepositoryRegistered(repositoryUrl);
         // The hosted reconciler performs remote work after creation returns.
         qualityReconciler.Queue(created.Id);
         return Results.Created($"/api/projects/{created.Id}", ProjectSummary.From(created));
@@ -292,6 +309,9 @@ public sealed class ProjectCreationService(ProjectRegistry projects, WorkspaceRe
         async Task RollbackAsync()
         {
             if (!CleanupFailedCreate(record, appended, projects, workspaceManagement, loggerFactory)) return;
+            // Deploy settings are stored by project name. A name that was never
+            // registered must not hand "beta" to a project that takes it later.
+            if (quickChangesBefore is not null) StoreQuickChanges(quickChangesBefore);
             if (clonedCheckout) NetworkedRepositoryCheckout.RemoveIfOwned(record);
             if (provisioned is null) return;
             if (hosted)
@@ -304,6 +324,19 @@ public sealed class ProjectCreationService(ProjectRegistry projects, WorkspaceRe
                 }
             }
             else await DeleteProvisionedRepositoryAsync(repositoryProvisioner, provisioned, loggerFactory);
+        }
+
+        // Returns the value before. A name the deploy store cannot hold, such as one
+        // with a slash, still gets its project; without a stored value it reads as off.
+        string? StoreQuickChanges(string value)
+        {
+            try { return deploySettings.InitializeQuickChanges(record.DisplayName, value); }
+            catch (Exception ex)
+            {
+                loggerFactory.CreateLogger("ProjectCreate").LogError(ex,
+                    "project-create-quick-changes-not-stored id={Id} value={Value}", record.Id, value);
+                return null;
+            }
         }
     }
 

@@ -13,6 +13,9 @@ The last line of a user message selects the turn's behaviour:
   other - answers at once with "Answer: <line>".
 A steered message finishes a held turn with "Steered: <message>". With a
 file `ignore-stop` next to the script, the Codex fake ignores turn/interrupt.
+
+`codex exec` answers one-shot. In the workspace-write sandbox of an artifact turn
+it also writes `pomodoro/index.html` into its working directory.
 """
 
 import json
@@ -144,7 +147,11 @@ def codex():
         return
     if ARGS and ARGS[0] == "exec":
         log("launches.log", f"codex-exec {os.getpid()} {' '.join(ARGS)}")
-        sys.stdin.read()
+        log("codex-exec-input.log", json.dumps(sys.stdin.read()))
+        if "workspace-write" in ARGS:
+            os.makedirs("pomodoro", exist_ok=True)
+            with open(os.path.join("pomodoro", "index.html"), "w", encoding="utf-8") as page:
+                page.write("<!doctype html><html><body><p>timer</p></body></html>")
         send({"type": "thread.started", "thread_id": "one-shot-thread"})
         send({"type": "item.completed", "item": {"id": "answer", "type": "agent_message", "text": "One-shot answer."}})
         send({"type": "turn.completed", "usage": {"input_tokens": 7, "cached_input_tokens": 0, "output_tokens": 3}})

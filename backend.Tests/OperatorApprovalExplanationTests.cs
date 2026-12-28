@@ -18,7 +18,7 @@ public sealed partial class OperatorApprovalExplanationTests
     /// <summary>Catalogued routes whose general text is enough: tokens never reach the access routes, and a log entry has no target of its own.</summary>
     private static readonly string[] GeneralTextRoutes = ["/api/auth/", "/api/operator/log"];
 
-    [GeneratedRegex(@"\{(?<lane>lane:)?(?<source>[^{}|]+)(?:\|[^{}]*)?\}")]
+    [GeneratedRegex(@"\{(?<lane>lane:)?(?<source>[^{}|]+)(?:\|(?<fallback>[^{}]*))?\}")]
     private static partial Regex Placeholder();
 
     private static IEnumerable<string> Waitable
@@ -140,6 +140,85 @@ public sealed partial class OperatorApprovalExplanationTests
         Assert.Contains("This request is cut because it is too long to show.", shown.ContentNotice);
         Assert.DoesNotContain("web", shown.Sentence);
     }
+
+    /// <summary>Every text that depends on a body value; a new one is covered without a change here.</summary>
+    public static TheoryData<string, int> BodyConditionTexts()
+    {
+        var data = new TheoryData<string, int>();
+        foreach (var id in Waitable)
+            for (var index = 0; index < OperatorApprovalTexts.For(id).Count; index++)
+                if (DependsOnBody(OperatorApprovalTexts.For(id)[index])) data.Add(id, index);
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(BodyConditionTexts))]
+    public void A_text_that_depends_on_a_body_value_is_neutral_when_the_body_is_cut(string id, int index)
+    {
+        var (approval, _) = Synthetic(id, OperatorApprovalTexts.For(id)[index]);
+        var shown = OperatorApprovalExplainer.Explain(approval with { Parameters = CutBody(approval.Parameters!) });
+        AssertNeutral(shown);
+        Assert.Equal("This request is cut because it is too long to show.", shown.ContentNotice);
+    }
+
+    [Theory]
+    [MemberData(nameof(BodyConditionTexts))]
+    public void A_text_that_depends_on_a_body_value_is_neutral_when_the_value_cannot_be_read(string id, int index)
+    {
+        var text = OperatorApprovalTexts.For(id)[index];
+        var (approval, _) = Synthetic(id, text);
+        var name = text.When!.Split('=')[0][1..].Split('.')[^1];
+        var twice = approval.Parameters!.Replace($"\"{name}\":", $"\"{name.ToUpperInvariant()}\":\"other\",\"{name}\":");
+        Assert.NotEqual(approval.Parameters, twice);
+        foreach (var body in new[] { "(70000 bytes, not shown)", "(more than 64 KB, not shown)", "name=value", "", null, twice })
+            AssertNeutral(OperatorApprovalExplainer.Explain(approval with { Parameters = body }));
+    }
+
+    [Theory]
+    [InlineData("""{"exclusive":false,"exclusive":true}""")]
+    [InlineData("""{"exclusive":false,"Exclusive":true}""")]
+    [InlineData("""{"exclusive":"[masked]"}""")]
+    [InlineData("""{"exclusive":"\ud800"}""")]
+    [InlineData("""{"exclusive":false,"\ud800":1}""")]
+    public void A_deciding_value_that_is_ambiguous_or_hidden_is_neutral(string body)
+        => AssertNeutral(Explain(OperatorOperationIds.CardExclusive, "PUT", "/api/tasks/AGT-1234/exclusive", body));
+
+    [Theory]
+    [InlineData("""{"exclusive":false}""", "Let card AGT-1234 run together with other cards again")]
+    [InlineData("""{"exclusive":true,"reason":"Large move"}""", "Let card AGT-1234 run alone in its project")]
+    [InlineData("""{"reason":"Large move"}""", "Let card AGT-1234 run alone in its project")]
+    [InlineData("null", "Let card AGT-1234 run alone in its project")]
+    public void A_readable_body_keeps_the_text_of_its_case(string body, string sentence)
+        => Assert.Equal(sentence, Explain(OperatorOperationIds.CardExclusive, "PUT", "/api/tasks/AGT-1234/exclusive", body).Sentence);
+
+    [Theory]
+    [MemberData(nameof(Texts))]
+    public void A_route_whose_text_depends_on_no_body_value_keeps_it_for_a_cut_body(string id, int index)
+    {
+        var text = OperatorApprovalTexts.For(id)[index];
+        if (OperatorApprovalTexts.For(id).Any(other => DependsOnBody(other) && other.Method == text.Method && other.Route == text.Route)) return;
+        var (approval, values) = Synthetic(id, text);
+        var shown = OperatorApprovalExplainer.Explain(approval with { Parameters = CutBody(approval.Parameters!) });
+        Assert.Equal(Placeholder().Replace(text.Sentence, match => match.Groups["source"].Value[0] != '@'
+            ? values[match.Groups["source"].Value]
+            : match.Groups["fallback"] is { Success: true } fallback ? fallback.Value : "a name that is not shown"), shown.Sentence);
+    }
+
+    private static bool DependsOnBody(OperatorApprovalText text) => text.When?.StartsWith('@') == true;
+
+    /// <summary>The body with a long note at its end, cut the way Studio stores it.</summary>
+    private static string CutBody(string body)
+    {
+        var padded = JsonNode.Parse(body)!.AsObject();
+        padded["note"] = new string('x', 20_000);
+        var shown = OperatorApprovalParameters.Display(Encoding.UTF8.GetBytes(padded.ToJsonString()));
+        Assert.True(OperatorApprovalParameters.IsCut(shown));
+        return shown;
+    }
+
+    private static void AssertNeutral(OperatorApprovalExplanation shown)
+        => Assert.Equal(("The server cannot read from this request what it will do.",
+            "Read the full request at the agent before you decide.", "Can be undone: not known."), (shown.Sentence, shown.Effect, shown.Undo));
 
     [Fact]
     public void Hidden_values_a_body_without_content_and_a_cut_reason_are_said()

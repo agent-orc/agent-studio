@@ -183,6 +183,9 @@ deleted file only loses the history. Writers use
 `POST /api/v1/failure-fingerprints`; see
 [the API](../domains/tasks.md#without-a-standalone-task-server).
 
+`<TaskRepository>/.metadata/morning-rounds/` holds the texts of the morning
+round; see [Morning rounds](#morning-rounds-agt-5543).
+
 `<TaskRepository>/.metadata/migrations/superseded-commits-v1.json` is the
 durable report and completion marker for the one-time historical delivery-round
 repair. It lists both marked commits and ambiguous cards left untouched. The
@@ -199,6 +202,84 @@ for all six verification classes. Task rows remain limited to
 evidence and is never overwritten. Related `task.json.integrationRecords[]`
 rows are append-only and use stable versioned ids, so an interrupted or repeated
 sweep cannot duplicate card bookkeeping.
+
+### Morning rounds (AGT-5543)
+
+`<TaskRepository>/.metadata/morning-rounds/<workspace id>/<project id>/<yyyy-MM-dd>.json`
+holds what the team members wrote for the round of one project and one day in
+the time zone of the workspace. The files are runtime state: workspace commits
+exclude the directory. A round is kept for 90 days, its own day included. An
+older round is no longer served, and the next write of any project deletes its
+file, at most two days later than the local expiry. A file that is not valid
+JSON or has another `schemaVersion` is reported and never replaced.
+
+```json
+{
+  "schemaVersion": 1, "workspaceId": "ws-default", "projectId": "PROJ-001", "date": "2026-12-28",
+  "members": [
+    { "roleId": "cost-controller", "instanceId": null, "state": "not-staffed", "changedAtUtc": "2026-12-28T06:00:00Z", "reason": null, "text": null },
+    { "roleId": "quality-lead", "instanceId": "quality-lead-agt", "state": "written", "changedAtUtc": "2026-12-28T06:05:00Z", "reason": null, "text": { } }
+  ]
+}
+```
+
+The state of a member is `written` (with `text`), `running`, `failed` (with
+`reason`) or `not-staffed` (without `instanceId`). A written text stands for the
+day: a later run, failure or vacancy does not remove it, and the same member may
+only replace it with another checked text.
+
+`text` is a `RoundTextV1`:
+
+| Field | Content |
+|---|---|
+| `schemaVersion` | `1` |
+| `instanceId`, `roleId`, `date`, `occurrenceKey` | Who wrote it, for which day, in which session |
+| `writtenAtUtc`, `factsDigest`, `facts` | Set by Studio when it stores the text: the time, the SHA-256 digest of all facts of the session, and each used fact as `{id, kind, ref, value, form}` with its value at that time |
+| `greeting`, `bubble`, `say` | At most 120, 110 and 160 characters |
+| `mark`, `sources` | How certain `say` and `details` are, and where they come from |
+| `details` | At most 4 texts of 240 characters |
+| `questions` | 2 to 4 of `{question, answer, mark, sources}`; at most 160 and 400 characters |
+| `decisionNotes` | At most 10 of `{subjectKey, optionId, consequence}`; at most 240 characters |
+| `objection` | `{toInstanceId, text, sources}` or null; at most 240 characters |
+
+A mark is `proven`, `derived` or `unknown`. A source is `{kind, ref}` with kind
+`card`, `goal`, `deploy`, `report` or `figure`. The reference of a card is its
+key. The file holds no field for a card title or lane; the page reads both live.
+
+A number in a text is a placeholder `{f:<fact id>}`. It counts with the length of
+its value. The only digits written out are a date, a time or a version of the
+facts (`form` is `date`, `time` or `version`) and the key of a card among the
+facts. A date may be written as `2026-11-02`, `2 November 2026` or
+`November 2, 2026`, with a short month and without the year. A version or
+key that is only digits needs a placeholder; a version may also carry a `v`.
+
+`RoundTextValidator` checks every text before `MorningRoundStore` stores it. A
+refusal has a code, a field and a message, and a refused text is not stored:
+
+| Code | Refused |
+|---|---|
+| `unsupported-version` | `schemaVersion` is not 1 |
+| `invalid-id` | A missing identifier, or one with `<` or `>` |
+| `missing-text` | An empty text or list entry |
+| `text-too-long` | A text over its limit |
+| `wrong-count` | Too many or too few details, questions or decision notes |
+| `markup` | `<` or `>` in a text |
+| `typed-number` | Any other digit |
+| `malformed-placeholder` | A brace that is not part of `{f:<fact id>}` |
+| `unknown-fact` | A placeholder for a fact the session did not have |
+| `fact-without-value` | A placeholder for a card, or for a fact without a value |
+| `unknown-mark` | A mark other than the three |
+| `missing-source` | A `proven` or `derived` text, or an objection, without a source |
+| `unknown-source` | A source that is not among the facts of the session |
+| `self-objection` | An objection to the member's own text |
+
+`GET /api/projects/{projectName}/morning-round?date=yyyy-MM-dd` returns
+`{projectId, date, members}` with the member entries above. Without `date` it
+returns the newest round. When no round is stored, `date` is null and `members`
+is empty. The route needs the Owner role (`workspace.administer`); any other
+signed-in person gets 403. An unknown project answers 404 `not-found`, another date format 400
+`invalid-date`, and an unreadable file 500 `round-unreadable`. No route writes a
+round; the sessions of the members do that inside Studio.
 
 ## Operational Boundary
 
@@ -315,7 +396,7 @@ excludes that rotation path, including when a legacy rotation was once tracked.
 - `tags` - string array of workspace tag ids. The label and colour for each id come from `<workspace>/tags.json` served by `GET /api/tags`. The registry seeds seven default tags on first read (`ui-ux`, `performance`, `quality`, `architecture`, `security`, `docs`, `observability`), each carrying a `description` field that surfaces in tooltips and the filter dropdown. On boot, missing seed ids are merged into an existing registry by id; user-customised rows are never overwritten. Unknown ids on a job (registry entries that were soft-deleted) render as a faint ghost chip on the card.
 - `references` stores structured cross-references by stable key, for example `{ "dependsOn": ["CAR-3"] }`, written through `PUT /api/tasks/{id}/references`. **`dependsOn` is the scheduler-bearing waits-on relation.** A Ready card waits until each predecessor completes or its current delivery is contained in the successor's target branch. A newer pending delivery closes the edge again. Concept and research predecessors require completion by default; `{ "key": "CAR-3", "requiresCompletion": true }` selects that rule for another edge. `{ "key": "CAR-3", "releaseGate": true }` additionally requires a terminal predecessor with `"released": true`. Legacy string entries remain valid. Resolution is cross-project and archive-inclusive. Unknown task keys are allowed with a warning and hold the card; cycles are reported and hold the card. The derived `waitsOn.items` response names each edge's `fulfilled`, `requiresCompletion`, and `fulfillmentRule` alongside its target and release status, so the board can explain the active rule. Only `references` is persisted.
 - `operatorPark` - an operator park (AGT-4782): `{ "reason", "parkedAt", "parkedBy" }`, written by `POST /api/tasks/{id}/park` and removed by `POST /api/tasks/{id}/unpark`. While present, the remote claim scan and the local pickup skip the card in its lane; absent means not parked. An unreadable value holds the card until it is unparked. See [Operator park](../domains/tasks.md#operator-park).
-- `released` - explicit content approval for release-gated dependents. It defaults to `false` when absent and is written through `PUT /api/tasks/{id}/release` with `{ "released": true|false }`. Terminal lane movement never sets it implicitly; an operator or a dedicated release step must do so. The operator path is the detail-view References section, which offers the decision on the target card and inline on each waiting dependent (AGT-2709); every write appends one `task_released` timeline event carrying the deciding actor and the release-gated dependents it moves.
+- `released` - explicit content approval for release-gated dependents. It defaults to `false` when absent and is written through `PUT /api/tasks/{id}/release` with `{ "released": true|false }`. Terminal lane movement never sets it implicitly; an operator, a dedicated release step or, where the Owner switched it on, the [green deploy rule](../domains/tasks.md#release-after-a-green-deploy-agt-5469) must do so. The operator path is the detail-view References section, which offers the decision on the target card and inline on each waiting dependent (AGT-2709); every write appends one `task_released` timeline event carrying the deciding actor, the delivery it was decided on and the release-gated dependents it moves; a release by the green deploy rule also carries `policy`, `commit` and `check`.
 - `commits[].supersededBySha` - exact replacement object created by a conflict-free platform rebase. The original commit remains as readable history but is excluded from integration completeness, while a new `commits[]` entry carries the replacement SHA and inherits the original producer attribution. This is independent from `supersededByAttempt`, which records a later authored delivery generation.
 - `integrationRecords` - append-only application bookkeeping for historical
   integration verification. Each row carries a stable id, one of

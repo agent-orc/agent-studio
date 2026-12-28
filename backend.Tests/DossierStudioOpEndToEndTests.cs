@@ -2,8 +2,6 @@ using System.Diagnostics;
 using System.Text.Json;
 using AgentStudio.TestSupport;
 using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Hosting.Server;
-using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Routing;
@@ -54,10 +52,7 @@ public sealed class DossierStudioOpEndToEndTests : IDisposable
         Git("add", "--", "docs", ".gitignore");
         Git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "initial");
         using var factory = Factory();
-        factory.UseKestrel(0);
-        factory.StartServer();
-        var url = factory.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!
-            .Addresses.First().Replace("[::]", "127.0.0.1", StringComparison.Ordinal).Replace("localhost", "127.0.0.1", StringComparison.Ordinal);
+        var url = factory.StartOnFreePort();
 
         // 1. Create a draft.
         var created = await StudioOpAsync(node!, url, "doc", "new", "--project", "Project", "--title", "Gate retry budget",
@@ -152,10 +147,7 @@ public sealed class DossierStudioOpEndToEndTests : IDisposable
         Git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qm", "initial");
 
         using var factory = Factory();
-        factory.UseKestrel(0);
-        factory.StartServer();
-        var url = factory.Services.GetRequiredService<IServer>().Features.Get<IServerAddressesFeature>()!
-            .Addresses.First().Replace("[::]", "127.0.0.1", StringComparison.Ordinal).Replace("localhost", "127.0.0.1", StringComparison.Ordinal);
+        var url = factory.StartOnFreePort();
 
         var decide = await StudioOpAsync(node!, url, "doc", "decide", "PRO-W12", "D1",
             "--option", "B", "--reason", "Use the longer budget.", "--json");

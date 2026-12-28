@@ -11,15 +11,20 @@ internal sealed class OperatorAttentionReadModel(OperatorDecisionPublisher publi
     DecisionDeskPersonSteps personSteps, AccessSecurityStore access, OperatorDecisionLog? decisionLog = null)
 {
     public Task<OperatorAttentionResponse> Read(HttpContext context, CancellationToken ct)
-        => Read(context, installation: false, ct);
+        => Read(context, SeesEnrollments(AccessSecurityEndpoints.FindHuman(context, access, touch: false)), installation: false, ct);
+
+    /// <summary>The list of a person who sends no request (AGT-5446).</summary>
+    internal Task<OperatorAttentionResponse> Read(AccessViewer viewer, CancellationToken ct)
+        => Read(viewer, SeesEnrollments(viewer.Human), installation: false, ct);
 
     internal Task<OperatorAttentionResponse> ReadInstallationAsync(HttpContext context, CancellationToken ct)
-        => Read(context, installation: true, ct);
+        => Read(context, enrollments: true, installation: true, ct);
 
-    private async Task<OperatorAttentionResponse> Read(HttpContext context, bool installation, CancellationToken ct)
+    private async Task<OperatorAttentionResponse> Read(AccessViewer viewer, bool enrollments, bool installation,
+        CancellationToken ct)
     {
         if (personSteps.UsesStandalone)
-            return WithEnrollments(context, personSteps.StandaloneAttention(context).Items, installation);
+            return WithEnrollments(personSteps.StandaloneAttention(viewer).Items, enrollments);
         var facts = await publisher.CurrentFactsAsync(ct);
         var registry = projects.List();
         var archived = registry.Where(project => project.Archived)
@@ -31,25 +36,27 @@ internal sealed class OperatorAttentionReadModel(OperatorDecisionPublisher publi
                 card => starts.Value.TryGetValue(OperatorDecisionFacts.CardKey(card), out var started) ? started : null,
                 card => BatchGateOwnershipStore.Read(card.FolderPath) is { ContainedInSha: null, FallbackIntegrated: false } ownership
                     ? ownership.BatchId : null, registry, scanner.GetCoreReferenceIndex().Resolve) : null;
-        var open = OperatorAttention.Project(facts, OperatorEndpoints.ReaderFor(context, projects),
+        var open = OperatorAttention.Project(facts, OperatorEndpoints.ReaderFor(viewer, projects),
             project => !archived.Contains(project), board);
         var hidden = dismissals.Hidden();
         var visible = open.Items.Where(item => !hidden.Contains(item.Id))
             .Select(item => item with
             {
-                CanDismiss = !item.RequiresPersonalApproval && CanDismiss(context, item.Project),
+                CanDismiss = !item.RequiresPersonalApproval && CanDismiss(viewer, item.Project),
                 DecisionId = decisionLog?.FindDecisionId(item.Id),
                 PendingRelease = item.PendingRelease is { } release
-                    ? release with { CanRelease = !installation && CanRelease(context, item.Project) } : null,
+                    ? release with { CanRelease = !installation && CanRelease(viewer, item.Project) } : null,
             });
-        return WithEnrollments(context, visible, installation);
+        return WithEnrollments(visible, enrollments);
     }
 
-    private OperatorAttentionResponse WithEnrollments(HttpContext context, IEnumerable<OperatorAttentionItem> visible, bool installation)
+    // Device requests contain machine facts and belong only to the Owner's attention list.
+    private static bool SeesEnrollments(HumanPrincipal? person)
+        => person is { User.Role: StudioRoles.Owner, Session.SecondFactorEnrollmentOnly: false };
+
+    private OperatorAttentionResponse WithEnrollments(IEnumerable<OperatorAttentionItem> visible, bool enrollments)
     {
-        // Device requests contain machine facts and belong only to the Owner's attention list.
-        var enrollments = installation || AccessSecurityEndpoints.FindHuman(context, access, touch: false) is
-            { User.Role: StudioRoles.Owner, Session.SecondFactorEnrollmentOnly: false }
+        var requests = enrollments
             ? access.PendingRunnerEnrollmentRequests().Select(request => new OperatorAttentionItem(
                 $"runner-enrollment|{request.Id}", OperatorAttentionItem.RunnerEnrollmentPending, null, null, [],
                 "Compare the request code with the code shown on the host.", request.RequestedAt, [],
@@ -58,22 +65,22 @@ internal sealed class OperatorAttentionReadModel(OperatorDecisionPublisher publi
                 EnrollmentRequest = request,
             })
             : [];
-        var items = enrollments.Concat(visible).ToArray();
+        var items = requests.Concat(visible).ToArray();
         return new(items, items.Length);
     }
 
     // The permission RoutePermissionCatalog names for PUT /api/tasks/{id}/release. The local profile
     // captures no RequestAccess and leaves that route open to its person, never to a token.
-    private static bool CanRelease(HttpContext context, string? project)
-        => project is not null && (context.Items[AccessSecurityMiddleware.RequestAccessItem] is RequestAccess access
+    private static bool CanRelease(AccessViewer viewer, string? project)
+        => project is not null && (viewer.Access is { } access
             ? access.Allows(IamPermissions.EnvironmentProductionDeployApprove,
                 PermissionTarget.ForProject(project, IamEnvironments.Production))
-            : context.Items[AccessSecurityMiddleware.ServiceAccountPrincipalItem] is not ServiceAccountPrincipal);
+            : !viewer.IsServiceAccount);
 
-    private bool CanDismiss(HttpContext context, string? project)
+    private bool CanDismiss(AccessViewer viewer, string? project)
         => project is not null
-            ? ProjectAccessAuthorization.AllowsTasks(context, [project], IamPermissions.ProjectRunsOperate, projects)
-            : context.Items[AccessSecurityMiddleware.RequestAccessItem] is RequestAccess access
+            ? ProjectAccessAuthorization.AllowsTasks(viewer, [project], IamPermissions.ProjectRunsOperate, projects)
+            : viewer.Access is { } access
                 ? access.Allows(IamPermissions.ProjectRunsOperate, PermissionTarget.WorkspaceWide)
-                : OperatorEndpoints.ReaderFor(context, projects).Unrestricted;
+                : OperatorEndpoints.ReaderFor(viewer, projects).Unrestricted;
 }

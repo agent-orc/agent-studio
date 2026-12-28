@@ -1,4 +1,5 @@
 <div class="m-app" [class.m-app--sub]="subPage()" data-testid="mobile-root" [attr.data-page]="activePage()">
+  <app-mobile-state-line />
   <main #scroller class="m-scroll" data-testid="mobile-scroll" (scroll)="onScroll()">
     @if (component(); as page) {
       <ng-container *ngComponentOutlet="page" />
@@ -8,6 +9,12 @@
       </div>
     }
   </main>
+  @if (updates.offered()) {
+    <p class="m-update" role="status" data-testid="mobile-update">
+      New version.
+      <button type="button" class="btn btn--ghost" data-testid="mobile-update-reload" (click)="updates.reload()">Reload</button>
+    </p>
+  }
   @if (!subPage()) {
     <nav class="m-tabs" aria-label="Pages" data-testid="mobile-tabs">
       @for (page of pages; track page.id) {

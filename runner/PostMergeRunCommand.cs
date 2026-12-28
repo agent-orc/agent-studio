@@ -112,7 +112,7 @@ public sealed class PostMergeRunCommand
     }
 
     /// <summary>A window waits for coding capacity; the argument names the condition with value and limit.</summary>
-    internal Action<string>? OnWindowNeedsCodingCapacity { get; init; }
+    internal Action<PostMergeCapacityWait>? OnWindowNeedsCodingCapacity { get; init; }
     internal Action? OnCodingCapacityAcquired { get; init; }
     internal string? PlacementOnlyReason { get; init; }
     internal PostMergeRunProgress? Progress { get; init; }
@@ -251,7 +251,7 @@ public sealed class PostMergeRunCommand
                 if (!_options.GateExecution && CodingRefusal(_probeHost()) is { } recoveryRefusal)
                 {
                     _output.WriteLine($"post-merge recovery waiting: {recoveryRefusal}");
-                    if (_journal.Started.Kind == "window") OnWindowNeedsCodingCapacity?.Invoke(recoveryRefusal);
+                    if (_journal.Started.Kind == "window") OnWindowNeedsCodingCapacity?.Invoke(new(recoveryRefusal, OtherRefuses: true, LoadRefuses: false));
                     return 0;
                 }
                 return await ExecuteOwnedAsync(ct);
@@ -402,7 +402,8 @@ public sealed class PostMergeRunCommand
             }
             if (destination?.Executor == "closed") return 0;
             if ((placementOnly || codingShareReason is not null || memoryReason is not null) && _options.Mode == "window" && destination?.Executor == "run")
-                OnWindowNeedsCodingCapacity?.Invoke(admissionReason ?? "coding host has no execution capacity");
+                OnWindowNeedsCodingCapacity?.Invoke(PostMergeCodingAdmission.Wait(
+                    admissionReason, host, _options.MaxSlots, memoryReason is not null));
         }
         var promoted = _options.Mode == "window"
             && (fresh || PostMergeSchedulingPolicy.DeadlineReached(windowOpened, windowMinutes, now));
@@ -437,13 +438,10 @@ public sealed class PostMergeRunCommand
             ? PostMergeRunPlan.ReadChecks(_options.Checkout, definition, changed) : [];
         var (commands, selection) = PostMergeRunPlan.Plan(definition, _options.Mode, changed, state.WindowSuites, checks);
         var opened = merges.Count == 0 ? (DateTimeOffset?)null : merges.Min(merge => merge.At);
-        bool MayShard(ProjectTestSuite? suite, string command) => _options.Mode == "nightly" && suite is not null
-            && freeSlots > 1 && command.Contains("dotnet test ", StringComparison.Ordinal)
-            && command.Contains("--no-build", StringComparison.Ordinal);
         var planned = commands.Select(command => (Command: command,
                 Suite: definition.TestSuites.FirstOrDefault(item => item.Command == command)))
             .Where(item => item.Suite is not null)
-            .Select(item => (item.Suite!.Id, MayShard(item.Suite, item.Command) ? "auto" : "1")).ToArray();
+            .Select(item => (item.Suite!.Id, PostMergeRunPlan.MayShard(_options.Mode, item.Suite, item.Command, freeSlots) ? "auto" : "1")).ToArray();
         // Placement and planning can take time. Recheck the protected coding admission before starting.
         if (!_options.GateExecution && CodingRefusal(_probeHost()) is { } refusal)
         {
@@ -451,7 +449,7 @@ public sealed class PostMergeRunCommand
             if (_options.Mode == "window")
             {
                 await ObserveWindow(tip, windowOpened, _clock.GetUtcNow(), windowMinutes, refusal, ct);
-                OnWindowNeedsCodingCapacity?.Invoke(refusal);
+                OnWindowNeedsCodingCapacity?.Invoke(new(refusal, OtherRefuses: true, LoadRefuses: false));
             }
             return 0;
         }
@@ -530,9 +528,6 @@ public sealed class PostMergeRunCommand
             _testTemp = Path.Combine(ShortTempRoot, "t");
         }
         Directory.CreateDirectory(_testTemp);
-        bool MayShard(ProjectTestSuite? suite, string command) => started.Kind == "nightly" && suite is not null
-            && freeSlots > 1 && command.Contains("dotnet test ", StringComparison.Ordinal)
-            && command.Contains("--no-build", StringComparison.Ordinal);
 
         await using var sampler = new PostMergeLoadSampler(host.LoadPerCore, () => _probeHost().LoadPerCore);
         var verdicts = new List<PostMergeCommandVerdict>();
@@ -564,6 +559,8 @@ public sealed class PostMergeRunCommand
         var testsStarted = false;
         foreach (var command in commands)
         {
+            if (!PostMergeRunPlan.RunsAfter(definition,
+                verdicts.Where(verdict => verdict.ExitCode != 0).Select(verdict => verdict.Command).ToArray(), command)) continue;
             if (!testsStarted && (definition.TestSuites.Any(suite => suite.Command == command)
                 || definition.Commands.Test.Contains(command)))
             {
@@ -572,7 +569,7 @@ public sealed class PostMergeRunCommand
             }
             var verdictStart = verdicts.Count;
             var suite = definition.TestSuites.FirstOrDefault(item => item.Command == command);
-            if (MayShard(suite, command))
+            if (PostMergeRunPlan.MayShard(started.Kind, suite, command, freeSlots))
             {
                 var listed = await RunCommand(command + " --list-tests", definition.Environment, ct);
                 var classes = listed.ExitCode == 0 ? PostMergeShards.Classes(listed.Output) : [];
@@ -634,7 +631,6 @@ public sealed class PostMergeRunCommand
             _journal.WorkspaceDigest = CheckpointDigest(ct);
             SaveJournal();
             if (AfterCheckpoint is not null) await AfterCheckpoint(ct).WaitAsync(ct);
-            if (verdicts.Any(verdict => verdict.ExitCode != 0)) break;
         }
         var status = verdicts.All(v => v.ExitCode == 0) && verdicts.Count >= commands.Count
             ? "green" : "red";
@@ -642,19 +638,24 @@ public sealed class PostMergeRunCommand
         _canaryFailed |= verdicts.Any(verdict => verdict.ExitCode != 0 && TestEnvelope.CanaryFailed(verdict.FailedTests ?? []));
         if (_canaryFailed && RedTestTriagePolicy.ClassificationHint(new(TestEnvelope.CanaryName, "backend-base", RedTestCategory.Base)
             { EnvelopeCanary = RedTestResult.Fail }) == RedTestClassification.Environment) status = "inconclusive";
-        PostMergeFailureEvidence? failure = null;
+        var failures = new List<PostMergeFailureEvidence>();
         if (status == "red" && !verdicts.Any(verdict => TestEnvelope.CanaryFailed(verdict.FailedTests ?? [])))
         {
-            try { failure = await AttributeFailureAsync(state, definition, tip, verdicts, ledger, ct); }
-            catch (Exception exception) when (exception is not (OperationCanceledException
-                or PostMergeCheckpointException or PhysicalLaunchException or TimeoutException))
+            // Each red suite has its own tests and last green tip, so each gets its own attribution.
+            foreach (var failed in verdicts.Where(verdict => verdict.ExitCode != 0).DistinctBy(verdict => verdict.SuiteId))
             {
-                _output.WriteLine($"post-merge attribution unavailable: {exception.GetType().Name}: {exception.Message}");
-                var failed = verdicts.First(verdict => verdict.ExitCode != 0);
-                var excerpt = PostMergeAttributor.Excerpt(failed.OutputTail ?? "");
-                var tests = failed.FailedTests ?? PostMergeAttributor.FailedTests(excerpt);
-                failure = new(PostMergeAttributor.Fingerprint(tests, failed.Command, excerpt), tests,
-                    excerpt, [], [], null, false, false);
+                PostMergeFailureEvidence failure;
+                try { failure = await AttributeFailureAsync(state, definition, tip, failed, ledger, ct); }
+                catch (Exception exception) when (exception is not (OperationCanceledException
+                    or PostMergeCheckpointException or PhysicalLaunchException or TimeoutException))
+                {
+                    _output.WriteLine($"post-merge attribution unavailable: {exception.GetType().Name}: {exception.Message}");
+                    var excerpt = PostMergeAttributor.Excerpt(failed.OutputTail ?? "");
+                    var tests = failed.FailedTests ?? PostMergeAttributor.FailedTests(excerpt);
+                    failure = new(PostMergeAttributor.Fingerprint(tests, failed.Command, excerpt), tests,
+                        excerpt, [], [], null, false, false);
+                }
+                failures.Add(failure with { SuiteId = failed.SuiteId });
             }
         }
         if (ledger.HasTests)
@@ -667,7 +668,8 @@ public sealed class PostMergeRunCommand
         }
         var envelope = await EnvelopeAsync(definition, commands, PostMergeEnvelopeProbe.ShardPlan(shardPlan),
             host.LoadPerCore, sampler.Peak, ct);
-        _journal!.Terminal = started with { Status = status, Verdicts = verdicts, Failure = failure,
+        _journal!.Terminal = started with { Status = status, Verdicts = verdicts, Failure = failures.FirstOrDefault(),
+            FurtherFailures = failures.Count > 1 ? failures.Skip(1).ToArray() : null,
             SuiteSelection = new([.. selection.SelectedSuites, .. lintChecks.Values.Select(lint => lint.Id)], selection.OmittedSuites, selection.Reasons)
             {
                 SuiteCommands = definition.TestSuites.Concat(lintChecks.Values).ToDictionary(suite => suite.Id, suite => suite.Command),
@@ -1271,9 +1273,9 @@ public sealed class PostMergeRunCommand
 
     private async Task<PostMergeFailureEvidence> AttributeFailureAsync(PostMergeProjectState state,
         ProjectExecutionDefinition definition, string tip,
-        IReadOnlyList<PostMergeCommandVerdict> verdicts, PostMergeTestLedger ledger, CancellationToken ct)
+        PostMergeCommandVerdict failed, PostMergeTestLedger ledger, CancellationToken ct)
     {
-        var failed = verdicts.First(verdict => verdict.ExitCode != 0);
+        var lastGreen = PostMergeRunPlan.LastGreen(state, definition, failed.SuiteId);
         var excerpt = PostMergeAttributor.Excerpt(failed.OutputTail ?? "");
         var observed = failed.FailedTests ?? PostMergeAttributor.FailedTests(excerpt);
         var blocking = TestQuarantinePolicy.Partition(observed,
@@ -1284,7 +1286,7 @@ public sealed class PostMergeRunCommand
         var build = PostMergeAttributor.PartialBuildCommand(definition, failed.Command, blocking);
         var fingerprint = PostMergeAttributor.Fingerprint(blocking, failed.Command, excerpt);
 
-        var range = state.LastGreenSha is null ? "FETCH_HEAD^..FETCH_HEAD" : state.LastGreenSha + ".." + tip;
+        var range = lastGreen is null ? "FETCH_HEAD^..FETCH_HEAD" : lastGreen + ".." + tip;
         var history = await Git(ct, "log", "--first-parent", "--reverse", "--format=%H", range);
         if (!history.Success) throw new IOException(history.StdErr);
         var commits = history.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries);
@@ -1321,7 +1323,7 @@ public sealed class PostMergeRunCommand
         if (focused is not null && build is not null && blocking.Count > 0)
         {
             ledger.BeginAttribution(failed.Command);
-            var protocol = await AttributionProtocolAsync(state.LastGreenSha, candidates.Select(c => c.Sha).ToArray(),
+            var protocol = await AttributionProtocolAsync(lastGreen, candidates.Select(c => c.Sha).ToArray(),
                 tip, build, focused, blocking, definition.Environment, ct);
             attribution = protocol.Evidence;
             attributed = protocol.AttributedMerge;
@@ -1545,7 +1547,7 @@ public sealed class PostMergeRunCommand
 
         var definition = _journal?.Definition;
         var fullSuite = definition?.Commands.Test.Contains(command) == true
-            || definition?.TestSuites.Any(test => test.Category == ProjectTestSuiteCategories.Routine
+            || definition?.TestSuites.Any(test => test.Category is ProjectTestSuiteCategories.Routine or ProjectTestSuiteCategories.Nightly
                 && test.Command == command) == true
             || command.Contains("dotnet test ", StringComparison.Ordinal)
                 && !command.Contains("--filter", StringComparison.Ordinal)

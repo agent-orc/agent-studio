@@ -5,6 +5,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using AgentStudio.Diagnostics;
 using AgentStudio.Cli;
+using AgentStudio.Integration;
 using AgentStudio.Operator;
 using AgentStudio.Pipeline;
 using AgentStudio.Runner;
@@ -153,6 +154,30 @@ public sealed class OperatorBatchTriageTests : IDisposable
             .MarkPushVerified("alpha", "alpha-push-job", ResultSha);
         using var clear = await client.GetAsync("/api/operator/preflight/restart");
         Assert.Equal(HttpStatusCode.OK, clear.StatusCode);
+    }
+
+    [Fact]
+    public async Task Integration_switch_window_opens_again_before_its_expiry()
+    {
+        using var factory = BuildFactory();
+        using var client = BearerClient(factory, CreateToken(factory, StudioRoles.Operator, ["*"]));
+        var integration = factory.Services.GetRequiredService<MergeIntoDevelopRunner>();
+        var until = factory.Services.GetRequiredService<TimeProvider>().GetUtcNow().AddMinutes(15);
+        async Task<HttpStatusCode> Post(object body)
+        {
+            using var response = await client.PostAsJsonAsync("/api/operator/deploy/integration-switch-window", body);
+            return response.StatusCode;
+        }
+
+        Assert.Equal(HttpStatusCode.OK, await Post(new { untilUtc = until }));
+        Assert.True(integration.IsSpeculativeAdmissionHeld);
+        Assert.Equal(HttpStatusCode.BadRequest, await Post(new { untilUtc = until, open = true }));
+        Assert.Equal(HttpStatusCode.BadRequest, await Post(new { }));
+        Assert.True(integration.IsSpeculativeAdmissionHeld);
+        Assert.Equal(HttpStatusCode.OK, await Post(new { open = true }));
+        Assert.False(integration.IsSpeculativeAdmissionHeld);
+        Assert.Equal(HttpStatusCode.OK, await Post(new { untilUtc = until }));
+        Assert.True(integration.IsSpeculativeAdmissionHeld);
     }
 
     [Fact]

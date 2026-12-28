@@ -652,8 +652,8 @@ public sealed partial class RemoteRunnerEndToEndTests
 
         public bool IsOperatorSwitchActive(string? cliType) => inner.IsOperatorSwitchActive(cliType);
 
-        public bool RecordExecution(string? selectionId, string? provider = null, bool providerFailure = false)
-            => inner.RecordExecution(selectionId, provider, providerFailure);
+        public bool RecordExecution(string? selectionId, string? provider, string cause)
+            => inner.RecordExecution(selectionId, provider, cause);
 
         public void RecordCodingStart(string? selectionId, DateTime startedAt)
             => inner.RecordCodingStart(selectionId, startedAt);

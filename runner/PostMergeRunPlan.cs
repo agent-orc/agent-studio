@@ -102,12 +102,45 @@ public static class PostMergeRunPlan
             commands.Add("echo 'No routine test suites are configured' >&2; exit 2");
         else commands.AddRange(routine.Where(suite => selection.Suites.Contains(suite.Id)).Select(suite => suite.Command));
         if (selection.Full) commands.AddRange(definition.Commands.Test);
+        var nightly = kind == "nightly" ? Suites(definition, ProjectTestSuiteCategories.Nightly) : [];
+        commands.AddRange(nightly.Select(suite => suite.Command));
         var checkedIds = checks.Select(suite => suite.Id).ToArray();
         IReadOnlyList<string> reasons = checks.Count == 0 ? selection.Reasons
             : [.. selection.Reasons, $"Changed paths select merge-window checks: {string.Join(", ", checkedIds)}."];
         return (commands.Distinct(StringComparer.Ordinal).ToArray(),
-            new(checkedIds.Union(selection.Suites).ToArray(), selection.OmittedSuites.Except(checkedIds).ToArray(), reasons));
+            new(checkedIds.Union(selection.Suites).Union(nightly.Select(suite => suite.Id)).ToArray(), selection.OmittedSuites.Except(checkedIds).ToArray(), reasons));
     }
+
+    /// <summary>
+    /// Whether a command still runs after <paramref name="failed"/> commands. A red test does not
+    /// hide the nightly suites; a failed prepare, build or lint stops the run, as does any red
+    /// command for the commands that are not nightly suites.
+    /// </summary>
+    internal static bool RunsAfter(ProjectExecutionDefinition definition, IReadOnlyList<string> failed, string command)
+        => failed.Count == 0
+            || Suites(definition, ProjectTestSuiteCategories.Nightly).Any(suite => suite.Command == command)
+                && !failed.Any(item => item == definition.Commands.Prepare
+                    || definition.Commands.Build.Contains(item) || definition.Commands.Lint.Contains(item));
+
+    /// <summary>
+    /// Nightly runs shard a .NET suite across free slots. A nightly suite may start real processes
+    /// that collide, so it stays in one process unless the project declares shards.
+    /// </summary>
+    internal static bool MayShard(string kind, ProjectTestSuite? suite, string command, int freeSlots)
+        => kind == "nightly" && suite is not null && freeSlots > 1
+            && (suite.Category != ProjectTestSuiteCategories.Nightly || suite.Shards is not null)
+            && command.Contains("dotnet test ", StringComparison.Ordinal)
+            && command.Contains("--no-build", StringComparison.Ordinal);
+
+    /// <summary>
+    /// The last tip on which the failed suite is known green. A green merge window never ran a
+    /// nightly suite, so only an earlier green run that attempted the suite counts for it.
+    /// </summary>
+    internal static string? LastGreen(PostMergeProjectState state, ProjectExecutionDefinition definition, string? suiteId)
+        => definition.TestSuites.Any(suite => suite.Id == suiteId && suite.Category == ProjectTestSuiteCategories.Nightly)
+            ? state.Runs.LastOrDefault(run => run.Status == "green"
+                && run.SuiteSelection?.AttemptedSuites.Contains(suiteId!, StringComparer.Ordinal) == true)?.TipSha
+            : state.LastGreenSha;
 
     private static IReadOnlyList<ProjectTestSuite> Suites(ProjectExecutionDefinition definition, string category)
         => definition.TestSuites.Where(suite => suite.Category == category).ToArray();

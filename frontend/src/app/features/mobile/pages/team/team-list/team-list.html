@@ -1,4 +1,5 @@
 <app-mobile-page title="Team" [lead]="lead()" data-testid="mobile-page-team">
+  @if (copyAge(); as age) { <p mobileLead class="m-lead m-meta" role="status" data-testid="team-copy-age">This is from {{ age }}.</p> }
   @if (team.brief()) {
     @if (notice(); as notice) {
       <article class="m-card m-card--warning" role="status" data-testid="team-notice">
@@ -6,13 +7,14 @@
         <p>{{ notice.text }}</p>
         @if (notice.renew) {
           <button type="button" class="btn btn--primary" data-testid="team-renew" pendingLabel="Renewing…" [appPendingButton]="busy()"
-                  (click)="renew()">Renew for 7 days</button>
+                  [disabled]="offline()" [attr.aria-describedby]="offline() ? 'team-offline' : null" (click)="renew()">{{ renewal().button }}</button>
+          @if (offline()) { <p class="m-meta" id="team-offline" data-testid="team-offline">{{ offlineReason }}</p> }
         }
         @if (message(); as message) { <p role="alert" data-testid="team-renew-error">{{ message }}</p> }
       </article>
     } @else if (renewed()) {
       <p class="m-hint" role="status" data-testid="team-renewed">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>The permission is renewed for 7 days.
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>{{ renewal().renewed }}
       </p>
     }
     <p class="m-section">Goals</p>
@@ -65,6 +67,6 @@
 
 <app-mobile-sheet #factorSheet label="Second factor" [(open)]="factorOpen">
   <h2 class="m-question">Confirm it is you</h2>
-  <p>The members get their permission for seven more days. This needs your second factor.</p>
+  <p>{{ renewal().sheet }}</p>
   <app-owner-step-up codeLabel="Confirm" inputTestId="team-factor-code" (verified)="verified()" />
 </app-mobile-sheet>

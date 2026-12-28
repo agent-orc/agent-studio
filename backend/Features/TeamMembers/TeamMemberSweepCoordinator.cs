@@ -14,7 +14,9 @@ namespace AgentStudio.TeamMembers;
 /// <summary>Collects existing facts for the Watcher's team member admission step.</summary>
 public sealed class TeamMemberSweepCoordinator
 {
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, TeamMemberTrigger> _manualRuns = new();
+    private readonly System.Threading.Channels.Channel<bool> _runRequested =
+        System.Threading.Channels.Channel.CreateBounded<bool>(new System.Threading.Channels.BoundedChannelOptions(1)
+        { FullMode = System.Threading.Channels.BoundedChannelFullMode.DropWrite });
     private readonly TeamMemberActivationStore _activations;
     private readonly TeamMemberSchedulingService _scheduling;
     private readonly WorkspaceRegistry _workspaces;
@@ -76,28 +78,48 @@ public sealed class TeamMemberSweepCoordinator
     }
 
     /// <summary>
-    /// Run now: queues a <c>manual.run</c> trigger for the next sweep. The
-    /// scheduler accepts it whatever the descriptor's triggers are and closes
-    /// its window at the request time, so admission, budget and grants still
-    /// decide whether the occurrence runs. Only active and shadow team members run.
+    /// Run now: stores a <c>manual.run</c> request and wakes <see cref="TeamMemberRunNowWorker"/>, or
+    /// names why this member cannot run and stores nothing. The scheduler accepts the request whatever
+    /// the descriptor's triggers are and closes its window at the request time, so admission, budget and
+    /// grants still decide whether the occurrence runs. A repeated request joins the one still waiting to be planned.
     /// </summary>
-    public bool RequestRun(string workspaceId, string teamMemberId, DateTime now)
+    internal TeamMemberRunRequest RequestRun(string workspaceId, string teamMemberId, DateTime now)
     {
-        var activation = _activations.FindInstance(workspaceId, teamMemberId);
-        if (activation is not { State: TeamMemberStates.Active or TeamMemberStates.Shadow, Steering: null }) return false;
-        _manualRuns[workspaceId + ":" + (activation.InstanceId ?? activation.TeamMemberId)] = new TeamMemberTrigger(now, TeamMemberSchedulingService.ManualRunTrigger,
-            "run-now:" + Guid.NewGuid().ToString("N"));
-        return true;
+        if (RunRefusal(workspaceId, teamMemberId, now) is { } reason) return new(reason, null);
+        var activation = _activations.FindInstance(workspaceId, teamMemberId)!;
+        var request = _scheduling.RequestRun(workspaceId, activation.InstanceId ?? activation.TeamMemberId, now);
+        _runRequested.Writer.TryWrite(true);
+        return new(null, request);
     }
 
-    /// <summary>The queued run-now trigger the next sweep consumes, if any.</summary>
-    public TeamMemberTrigger? PendingManualRun(string workspaceId, string teamMemberId)
-        => _activations.FindInstance(workspaceId, teamMemberId) is { } activation &&
-            _manualRuns.TryGetValue(workspaceId + ":" + (activation.InstanceId ?? activation.TeamMemberId), out var trigger)
-            ? trigger : null;
+    /// <summary>Signals that at least one run request was stored since the last read.</summary>
+    internal System.Threading.Channels.ChannelReader<bool> RunRequested => _runRequested.Reader;
+
+    /// <summary>The reason why Run now is refused for this member at the moment, or null.</summary>
+    internal string? RunRefusal(string workspaceId, string teamMemberId, DateTime now)
+    {
+        var activation = _activations.FindInstance(workspaceId, teamMemberId);
+        var sessions = activation is null
+            ? _activations.List(workspaceId).TeamMembers.FirstOrDefault(role => role.Id == teamMemberId)?.Descriptor.Budget.SessionsPerWeek
+            : activation.Allowance.SessionsPerWeek;
+        if (sessions == 0) return TeamMemberRunReasons.RoleWithoutSessions;
+        if (activation is not { State: TeamMemberStates.Active or TeamMemberStates.Shadow, Steering: null }
+            || activation.Place is { Kind: TeamMemberPlaces.Project } place && !_projects.List().Any(project =>
+                project.Id == place.Id && project.WorkspaceId == workspaceId && !project.Archived))
+            return TeamMemberRunReasons.MemberNotRunning;
+        if (!GrantLive(workspaceId, activation)) return TeamMemberRunReasons.GrantNotLive;
+        var allowance = _scheduling.Budget(workspaceId, now, _quotas.Snapshot(workspaceId).Limits?.ModelTokensPerWeek,
+            _activations.Instances(workspaceId)).TeamMembers[activation.InstanceId ?? activation.TeamMemberId];
+        return allowance.UsedSessions >= allowance.AllowanceSessions ? TeamMemberRunReasons.AllowanceExhausted : null;
+    }
+
+    private bool GrantLive(string workspaceId, TeamMemberActivationV1 activation)
+        => (!FleetOperatorPolicy.Is(activation) || !_security.OperatorKillRequested) && activation.Hiring is not { Onboarded: false } &&
+            _security.HasLiveTeamMemberGrant(workspaceId, activation.InstanceId ?? activation.TeamMemberId);
 
     public async Task<IReadOnlyList<TeamMemberOccurrenceReceipt>> SweepAsync(DateTime now,
-        IReadOnlyList<AgentStudio.Watcher.WatcherSignalObservation> observations, CancellationToken ct)
+        IReadOnlyList<AgentStudio.Watcher.WatcherSignalObservation> observations, CancellationToken ct,
+        string? onlyWorkspace = null)
     {
         var result = new List<TeamMemberOccurrenceReceipt>();
         var events = _decisions.Read(0, int.MaxValue, e => e.Time >= now - _decisions.Retention).Events;
@@ -108,7 +130,7 @@ public sealed class TeamMemberSweepCoordinator
         var hosts = executionHosts.Where(host =>
             clients.ContainsKey(host.RunnerId) && host.Status == "active" && host.LastSeenAt > now.AddMinutes(-3) &&
             host.HostAdmission.AdmissionState == "open").ToArray();
-        foreach (var workspace in _workspaces.List())
+        foreach (var workspace in _workspaces.List().Where(entry => onlyWorkspace is null || entry.Id == onlyWorkspace))
         {
             // Before admission, so a run recorded since the last sweep keeps its member's grant live.
             try { _grants?.Run(workspace.Id); }
@@ -118,7 +140,7 @@ public sealed class TeamMemberSweepCoordinator
             // The Organisation department wakes on its own monthly rhythm without a model (AGT-4965).
             var activations = _activations.Instances(workspace.Id).Where(a => a.Steering is null && !OrganisationDepartment.Is(a)
                 && (a.Place?.Kind != TeamMemberPlaces.Project || projects.Any(p => p.Id == a.Place.Id))).ToArray();
-            if (activations.Length == 0) continue;
+            if (activations.Length == 0 && !_scheduling.HasRunRequests(workspace.Id)) continue;
             if (_goals is not null && !_security.OperatorKillRequested)
             {
                 foreach (var chief in activations.Where(a => a.RoleId == "chief-of-staff" &&
@@ -136,17 +158,13 @@ public sealed class TeamMemberSweepCoordinator
                 .Any(reference => reference.StartsWith("card.plan:", StringComparison.Ordinal))).ToArray();
             var triggers = activations.ToDictionary(a => a.InstanceId ?? a.TeamMemberId, a =>
             {
-                var key = workspace.Id + ":" + (a.InstanceId ?? a.TeamMemberId);
                 var projectNames = projects.Where(p => TeamMemberGroundsPolicy.AllowsProject(a, p.Id, p.DisplayName))
                     .SelectMany(p => new[] { p.Id, p.DisplayName }).ToHashSet(StringComparer.OrdinalIgnoreCase);
                 if (FleetOperatorPolicy.Is(a))
                 {
-                    var fleet = (_fleetGrounds?.Read(workspace.Id, a, projects) ?? [])
+                    return (IReadOnlyList<TeamMemberTrigger>)(_fleetGrounds?.Read(workspace.Id, a, projects) ?? [])
                         .Select(source => new TeamMemberTrigger(source.ObservedAtUtc ?? now,
-                            FleetOperatorPolicy.DiagnosisTrigger, source.Ref)).ToList();
-                    if (_manualRuns.TryGetValue(key, out var fleetManual))
-                        fleet.Add(fleetManual);
-                    return (IReadOnlyList<TeamMemberTrigger>)fleet;
+                            FleetOperatorPolicy.DiagnosisTrigger, source.Ref)).ToArray();
                 }
                 var rows = events.Where(e => e.Project is null || projectNames.Contains(e.Project))
                     .Select(e => new TeamMemberTrigger(e.Time, e.Type, e.Id, Project: e.Project)).ToList();
@@ -181,7 +199,6 @@ public sealed class TeamMemberSweepCoordinator
                 if (_goals is not null)
                     rows.AddRange(_goals.GoalTriggers(a, projects.Where(p => projectNames.Contains(p.Id)).ToArray(),
                         now, TeamMemberSchedulingService.WorkspaceZone(_workspaceSettings, workspace.Id)));
-                if (_manualRuns.TryGetValue(key, out var manual)) rows.Add(manual);
                 return (IReadOnlyList<TeamMemberTrigger>)rows;
             }, StringComparer.Ordinal);
             result.AddRange(Schedule(workspace.Id, now, activations, projects, triggers, hosts, clients,
@@ -189,8 +206,6 @@ public sealed class TeamMemberSweepCoordinator
                 TeamMemberSchedulingService.WorkspaceZone(_workspaceSettings, workspace.Id),
                 formerLeadSessions: _goals?.FormerLeadSessions(workspace.Id, _scheduling.Receipts(workspace.Id),
                     id => _activations.FindByRecordKey(workspace.Id, id))));
-            foreach (var activation in activations)
-                _manualRuns.TryRemove(workspace.Id + ":" + (activation.InstanceId ?? activation.TeamMemberId), out _);
         }
         return result;
     }
@@ -260,8 +275,7 @@ public sealed class TeamMemberSweepCoordinator
                 var modelReady = scopedHosts.Length == 0 || route.ShouldLaunch
                     || idleHosts.Length < scopedHosts.Length && Select(scopedHosts).Result.ShouldLaunch;
                 return new TeamMemberAdmissionFacts(status, quota.MeterComplete, idle,
-                    (!fleet || !_security.OperatorKillRequested) && activation.Hiring is not { Onboarded: false } &&
-                        _security.HasLiveTeamMemberGrant(workspaceId, activation.InstanceId ?? activation.TeamMemberId),
+                    GrantLive(workspaceId, activation),
                     modelReady, !fleet || now.DayOfWeek == DayOfWeek.Sunday && modelReady);
             }, zone, retryWaitingOnly, formerLeadSessions);
     }

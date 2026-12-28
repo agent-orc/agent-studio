@@ -19,7 +19,8 @@ function sheetEntry(): number | undefined {
  * Panel that rises from the bottom edge. It closes with the browser back
  * button, Escape and a tap outside, and keeps the focus inside while open.
  * Opening adds a history entry with the same address, so Back closes the
- * sheet instead of leaving the page.
+ * sheet instead of leaving the page. A sheet can open another one above it
+ * when that one stands later in the page.
  */
 @Component({
   selector: 'app-mobile-sheet',
@@ -51,6 +52,8 @@ export class MobileSheetComponent {
     // Escape works while the focus is still on the opener, before it moves into the panel.
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || !this.open()) return;
+      // Another sheet lies on top of this one.
+      if (this.pushed && sheetEntry() !== this.id) return;
       event.preventDefault();
       event.stopPropagation();
       this.close();

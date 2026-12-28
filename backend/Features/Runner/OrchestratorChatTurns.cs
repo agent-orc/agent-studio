@@ -64,6 +64,9 @@ public sealed record OrchestratorChatTurnEvent(
     public IReadOnlyList<ChatActionProposal>? Proposals { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<ChatDecisionResponse>? Decisions { get; init; }
+    /// <summary>AGT-5519: the checked result on the <c>turn.finished</c> event of a lookup.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ChatLookupResult? Lookup { get; init; }
 }
 
 public sealed record OrchestratorChatTurnAccepted(string ContextKey, string TurnId, string Status);
@@ -109,6 +112,12 @@ public sealed class OrchestratorChatTurnStream
 
     /// <summary>The second-opinion exchange the turn runs for (AGT-5103).</summary>
     internal ChatOpinionTurn? Opinion { get; init; }
+
+    /// <summary>Set when the turn is a lookup beside the conversation (AGT-5519).</summary>
+    internal ChatLookupTurn? Lookup { get; init; }
+
+    /// <summary>A second opinion or a lookup runs beside the conversation: it holds up no message and sends none.</summary>
+    internal bool BesideConversation => Opinion is { Independent: true } || Lookup is not null;
 
     /// <summary>The stored reply, set before <see cref="Finished"/> completes.</summary>
     internal OrchestratorChatTurn? Reply { get; set; }
@@ -333,8 +342,14 @@ public sealed class OrchestratorChatTurnStream
         => Append(OrchestratorChatTurnEventTypes.ArtifactVersion, $"wrote {name}/v{version}", $"artifact:{name}/v{version}",
             "artifact", OrchestratorChatTurnStatus.Completed, null);
 
+    /// <summary>A step of Studio's own work, for CLIs that report nothing before their answer.</summary>
+    internal void ReportStep(string id, string label, string status)
+        => Append(status == OrchestratorChatTurnStatus.Running ? OrchestratorChatTurnEventTypes.StepStarted
+            : OrchestratorChatTurnEventTypes.StepCompleted, label, id, "studio", status, null, output: false);
+
     /// <summary>Record the terminal state once. Later calls are ignored.</summary>
-    internal void Finish(string status, string? replyTurnId, string? error, OrchestratorChatTurn? memberReply = null)
+    internal void Finish(string status, string? replyTurnId, string? error, OrchestratorChatTurn? memberReply = null,
+        ChatLookupResult? lookup = null)
     {
         var type = status switch
         {
@@ -361,6 +376,7 @@ public sealed class OrchestratorChatTurnStream
                 Error = error,
                 Proposals = memberReply?.Proposals,
                 Decisions = memberReply?.Decisions,
+                Lookup = lookup,
             };
             _events.Add(terminal);
             _publish?.Invoke(terminal);
@@ -395,6 +411,9 @@ public sealed class OrchestratorChatTurnStream
             if (type is OrchestratorChatTurnEventTypes.TextDelta or OrchestratorChatTurnEventTypes.TextCompleted
                 && !string.IsNullOrWhiteSpace(text))
                 FirstTextAt ??= at;
+            // AGT-5519: the answer of a lookup leaves the server only after its check.
+            if (Lookup is not null && type is OrchestratorChatTurnEventTypes.TextDelta or OrchestratorChatTurnEventTypes.TextCompleted)
+                return;
             var keep = _events.Count < MaxEvents;
             if (!keep)
             {
@@ -485,13 +504,14 @@ public sealed class OrchestratorChatTurnService : IDisposable
         ChatSessionSender? sender = null)
         => Start(projectName, watchPath, request, clientId, context, sender, opinion: null);
 
-    /// <summary>Starts a turn of a second-opinion exchange, or a plain turn without one.</summary>
+    /// <summary>Starts a turn of a second-opinion exchange, a lookup, or a plain turn without either.</summary>
     internal OrchestratorChatTurnAccepted Start(string projectName, string watchPath, SendOrchestratorChatRequest request,
-        string? clientId, OrchestratorContextKey context, ChatSessionSender? sender, ChatOpinionTurn? opinion)
+        string? clientId, OrchestratorContextKey context, ChatSessionSender? sender, ChatOpinionTurn? opinion,
+        ChatLookupTurn? lookup = null)
     {
         _chat.ValidateSend(projectName, request, context, DateTime.UtcNow);
         var stream = new OrchestratorChatTurnStream(context.Value, Guid.NewGuid().ToString("N"), projectName,
-            item => _outbox.Writer.TryWrite((projectName, item))) { Sender = sender, Opinion = opinion };
+            item => _outbox.Writer.TryWrite((projectName, item))) { Sender = sender, Opinion = opinion, Lookup = lookup };
         stream.FollowUpReported = delivery => RecordDelivery(projectName, watchPath, context, delivery);
         lock (_gate)
         {
@@ -548,7 +568,8 @@ public sealed class OrchestratorChatTurnService : IDisposable
         lock (_followUpGate)
         {
             // AGT-5106: a message from another sender waits in the queue instead of steering.
-            if (RunningTurn(context.Value) is not { Control: { CanSteer: true } steerable } running
+            // AGT-5437: so does an artifact request, because a session cannot write its files.
+            if (request.Artifact || RunningTurn(context.Value) is not { Control: { CanSteer: true } steerable } running
                 || running.Sender != sender)
                 return QueueLocked(store, projectName, watchPath, request, clientId, context, sender);
             control = steerable;
@@ -703,7 +724,8 @@ public sealed class OrchestratorChatTurnService : IDisposable
             if (!listed.IsQueued)
                 listed = store.SetDelivery(watchPath, context, id, ChatFollowUpDeliveryStates.Queued, null)!;
             // TM-12: a session that steers takes the message into the running turn without a stop.
-            if (running?.Control is { CanSteer: true } && listed.IsQueued)
+            // AGT-5437: an artifact request stops that turn instead and runs in its own process.
+            if (running?.Control is { CanSteer: true } && listed.IsQueued && !listed.Request.Artifact)
                 steered = store.SetDelivery(watchPath, context, id, ChatFollowUpDeliveryStates.InTurn, null);
             else
                 running?.ClaimFollowUps();
@@ -758,18 +780,22 @@ public sealed class OrchestratorChatTurnService : IDisposable
         }
     }
 
-    /// <summary>Events after <paramref name="after"/>, or null for an unknown turn.</summary>
-    public OrchestratorChatTurnEventPage? Events(string contextKey, string turnId, long after)
-        => Find(contextKey, turnId)?.Page(Math.Max(0, after));
+    /// <summary>
+    /// Events after <paramref name="after"/>, or null for an unknown turn. A lookup is found only as
+    /// a <paramref name="lookup"/> and a turn only as a turn, because their routes check different rights.
+    /// </summary>
+    public OrchestratorChatTurnEventPage? Events(string contextKey, string turnId, long after, bool lookup = false)
+        => Find(contextKey, turnId, lookup)?.Page(Math.Max(0, after));
 
     /// <summary>
     /// Stop a running turn and wait up to <paramref name="wait"/> for it to
     /// end. Stopping an ended turn changes nothing and returns its state.
     /// Returns null for an unknown turn.
     /// </summary>
-    public async Task<OrchestratorChatTurnAccepted?> StopAsync(string contextKey, string turnId, TimeSpan wait)
+    public async Task<OrchestratorChatTurnAccepted?> StopAsync(string contextKey, string turnId, TimeSpan wait,
+        bool lookup = false)
     {
-        var stream = Find(contextKey, turnId);
+        var stream = Find(contextKey, turnId, lookup);
         if (stream is null) return null;
         if (stream.RequestStop())
             await Task.WhenAny(stream.Finished, Task.Delay(wait)).ConfigureAwait(false);
@@ -785,7 +811,7 @@ public sealed class OrchestratorChatTurnService : IDisposable
         {
             return _turns.Values.FirstOrDefault(stream =>
                 stream.Status == OrchestratorChatTurnStatus.Running
-                && stream.Opinion is not { Independent: true }
+                && !stream.BesideConversation
                 && string.Equals(stream.ContextKey, contextKey, StringComparison.Ordinal));
         }
     }
@@ -826,7 +852,7 @@ public sealed class OrchestratorChatTurnService : IDisposable
         OrchestratorContextKey context)
     {
         // Host shutdown stops every turn; the queue waits for the next start.
-        if (_followUps is null || _disposed || stream.FollowUpsClaimed || stream.Opinion is { Independent: true }) return;
+        if (_followUps is null || _disposed || stream.FollowUpsClaimed || stream.BesideConversation) return;
         if (stream.Status is not (OrchestratorChatTurnStatus.Completed or OrchestratorChatTurnStatus.Stopped)) return;
         try
         {
@@ -844,11 +870,12 @@ public sealed class OrchestratorChatTurnService : IDisposable
         }
     }
 
-    private OrchestratorChatTurnStream? Find(string contextKey, string turnId)
+    private OrchestratorChatTurnStream? Find(string contextKey, string turnId, bool lookup = false)
     {
         lock (_gate)
         {
             return _turns.TryGetValue(turnId, out var stream)
+                   && stream.Lookup is not null == lookup
                    && string.Equals(stream.ContextKey, contextKey, StringComparison.Ordinal)
                 ? stream
                 : null;
@@ -866,6 +893,11 @@ public sealed class OrchestratorChatTurnService : IDisposable
     {
         try
         {
+            if (stream.Lookup is { } lookup)
+            {
+                await lookup.Run(stream).ConfigureAwait(false);
+                return;
+            }
             OrchestratorChatTurn reply;
             try
             {
@@ -875,7 +907,7 @@ public sealed class OrchestratorChatTurnService : IDisposable
             finally
             {
                 // A giver or dispute decider runs beside the conversation's own turn.
-                if (stream.Opinion is not { Independent: true }) SettleHandedFollowUps(watchPath, context);
+                if (!stream.BesideConversation) SettleHandedFollowUps(watchPath, context);
             }
             stream.Reply = reply;
             if (stream.StoppedReplyStored)

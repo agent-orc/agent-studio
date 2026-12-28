@@ -1,10 +1,12 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import type { DecideGroup, DecideItem } from '../models/decide-item';
 import { DecideListService } from './decide-list.service';
+import { FakeDeviceCopy } from './device-copy.fake';
+import { DeviceCopyStore } from './device-copy.store';
 import { MobileBadgesService } from './mobile-badges.service';
 
 const URL = '/api/operator/attention/brief';
@@ -14,11 +16,14 @@ const item = (id: string, group: DecideGroup, waitingSince = '2026-12-27T10:00:0
 
 describe('DecideListService', () => {
   let list: DecideListService;
+  let copy: FakeDeviceCopy;
   let http: HttpTestingController;
   let badge: () => number | undefined;
 
   beforeEach(() => {
-    TestBed.configureTestingModule({ providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting()] });
+    copy = new FakeDeviceCopy();
+    TestBed.configureTestingModule({ providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(),
+      { provide: DeviceCopyStore, useValue: copy }] });
     list = TestBed.inject(DecideListService);
     http = TestBed.inject(HttpTestingController);
     const badges = TestBed.inject(MobileBadgesService);
@@ -77,5 +82,40 @@ describe('DecideListService', () => {
     await read;
     expect(list.state()).toBe('error');
     expect(badge()).toBeUndefined();
+  });
+
+  it('shows the copy of this device first, with its time, and replaces it by the answer', async () => {
+    await copy.write('attention', { items: [item('old', 'questions')], unread: 0 }, 1000);
+    const read = list.load();
+    await vi.waitFor(() => expect(list.items().map(entry => entry.occurrenceId)).toEqual(['old']));
+    expect(list.pageState()).toEqual({ at: 1000, fromCopy: true, failed: false });
+    expect(badge()).toBe(1);
+    http.expectOne(URL).flush({ items: [item('new', 'questions')], unread: 0 });
+    await read;
+    expect(list.items().map(entry => entry.occurrenceId)).toEqual(['new']);
+    expect(list.pageState()).toMatchObject({ fromCopy: false, failed: false });
+    expect(copy.entries.get('attention')?.value).toMatchObject({ items: [{ occurrenceId: 'new' }] });
+  });
+
+  it('keeps the copy without a connection, and an answered question out of it', async () => {
+    const q1 = item('q1', 'questions');
+    await copy.write('attention', { items: [q1, item('q2', 'questions')], unread: 0 }, 1000);
+    const read = list.load();
+    http.expectOne(URL).error(new ProgressEvent('error'), { status: 0 });
+    await read;
+    expect(list.state()).toBe('ready');
+    expect(list.pageState()).toEqual({ at: 1000, fromCopy: true, failed: true });
+    list.hide(q1);
+    list.settle();
+    expect(copy.entries.get('attention')).toMatchObject({ at: 1000, value: { items: [{ occurrenceId: 'q2' }] } });
+  });
+
+  it('forgets the list when the person may not read it any more', async () => {
+    await copy.write('attention', { items: [item('q1', 'questions')], unread: 0 });
+    const read = list.load();
+    http.expectOne(URL).flush(null, { status: 403, statusText: 'Forbidden' });
+    await read;
+    expect(list.items()).toEqual([]);
+    expect(copy.entries.size).toBe(0);
   });
 });

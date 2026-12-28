@@ -33,7 +33,7 @@ public static class StageDecisionPolicy
         var reissuesUsed = payload.ReissuesUsed ?? reissues;
         var verdicts = ReviewFindingMergePolicy.MergeVerdicts(payload.Verdicts ?? []);
         var findings = verdicts.Where(verdict =>
-            !ReviewRoundBudgetPolicy.IsUncitedBlock(verdict.Classification))
+            !ReviewRoundBudgetPolicy.IsUnsupportedBlock(verdict.Classification))
             .SelectMany(ReviewFollowUpFinding.FromVerdict).Concat((payload.ReviewFindings ?? []).Select(item =>
                 new ReviewFollowUpFinding("review-finding",
                     item.Severity is "blocker" or "critical" ? "block" : "concerns",

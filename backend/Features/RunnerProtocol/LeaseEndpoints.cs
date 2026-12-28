@@ -1489,8 +1489,9 @@ public static partial class LeaseEndpoints
                             if (quotaPlan.Outcome == QuotaAdmissionOutcome.HostCapabilityMissing)
                             {
                                 QuotaWaitMarker.Clear(task.FolderPath);
-                                var installed = capabilityRegistry.CliModelCapabilityFor(
-                                    req.RunnerId.Trim(), req.CapabilityInstanceId, quotaPlan.CliType)?.InstalledVersion;
+                                var hostCli = capabilityRegistry.CliModelCapabilityFor(
+                                    req.RunnerId.Trim(), req.CapabilityInstanceId, quotaPlan.CliType);
+                                var installed = hostCli?.InstalledVersion;
                                 if (quotaPlan.CliType == CliTypes.Claude
                                     && ClaudeCliRelease.MinimumVersionForModel(quotaPlan.Model) is { } minimum
                                     && InstalledCliVersionPolicy.IsBelow(installed, minimum))
@@ -1510,7 +1511,11 @@ public static partial class LeaseEndpoints
                                     RecordRejection(task, RemoteDispatchRejection.QuotaEvidenceMissingCode, quotaPlan.Reason);
                                     continue;
                                 }
-                                var key = CapabilityProtocol.RouteCapability(quotaPlan.CliType, quotaPlan.Model);
+                                // A card without a model waits for the CLI, or for the provider
+                                // itself when the host already offers that CLI.
+                                var key = string.IsNullOrWhiteSpace(quotaPlan.Model) && hostCli is not null
+                                    ? CapabilityProtocol.ProviderAuthentication(quotaPlan.CliType)
+                                    : CapabilityProtocol.RouteCapability(quotaPlan.CliType, quotaPlan.Model);
                                 var reason = AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmissionPolicy.Refusal(
                                     req.RunnerName, key, modelDecision);
                                 RecordRejection(task,

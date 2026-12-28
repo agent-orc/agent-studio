@@ -481,7 +481,7 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
       .map(entry => options.inactiveTeamMembers?.has(entry.id) ? { ...entry, activation: { ...entry.activation, state: 'inactive' } } : entry) } });
   });
   if (options.reportIssues) await stubReportIssues(page);
-  await page.goto('/#/workspace/team', { waitUntil: 'domcontentloaded', timeout: 60_000 });
+  await page.goto('/#/workspace/team?tab=people', { waitUntil: 'domcontentloaded', timeout: 60_000 });
   if (options.instanceTeam) {
     await expect(page.getByTestId('team-node-prs_proj-002')).toBeVisible({ timeout: 60_000 });
   } else if (options.retiredTeamMember) {
@@ -1499,6 +1499,81 @@ test('People shows the saved chart, selects members, and opens existing Team wor
   await expect(page).toHaveURL(/#\/workspace\/team\/catalog\?workspace=ws-demo/);
   expect(errors).toEqual([]);
 });
+
+test('Run now shows the planned session, its host and its report without a reload', async ({ page }) => {
+  mkdirSync(resultDir, { recursive: true });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await setup(page);
+  let latest: Record<string, unknown> = { refusal: null, run: null };
+  await page.route('**/api/workspaces/ws-demo/team-members/mira/latest-run', route => route.fulfill({ json: latest }));
+  await page.route('**/api/workspaces/ws-demo/team-members/mira/run-now', route => {
+    latest = { refusal: null, run: { state: 'planned', plannedAtUtc: stamp } };
+    return route.fulfill({ status: 202, json: { state: 'planned', requestedAtUtc: stamp } });
+  });
+  await openTeamMember(page);
+  const line = page.getByTestId('team-member-run-line');
+  const button = page.getByTestId('team-member-run-now');
+  await expect(line).toHaveText('');
+  await button.click();
+  await expect(line).toHaveText('Planned');
+  await captureRunLine(page, 'planned');
+
+  latest = { refusal: null, run: { state: 'waiting', plannedAtUtc: stamp, reason: 'model-route-wait',
+    reasonText: 'No host offers the model of this role at the moment.' } };
+  await expect(line).toHaveText('Waits: No host offers the model of this role at the moment.', { timeout: 15_000 });
+  await expect(line).not.toContainText('model-route-wait');
+  await captureRunLine(page, 'waits');
+
+  latest = { refusal: null, run: { state: 'running', plannedAtUtc: stamp, host: 'Build host 1', startedAtUtc: stamp } };
+  await expect(line).toHaveText(/^Runs on Build host 1 since \d{2}:\d{2}$/, { timeout: 15_000 });
+  await captureRunLine(page, 'runs');
+
+  latest = { refusal: null, run: { state: 'completed', plannedAtUtc: stamp, host: 'Build host 1', startedAtUtc: stamp,
+    finishedAtUtc: stamp, reportTitle: 'Security report' } };
+  await expect(line).toHaveText('Done: Security report', { timeout: 15_000 });
+  await captureRunLine(page, 'done');
+});
+
+test('Run now is disabled for a role without sessions and a refusal names its reason', async ({ page }) => {
+  mkdirSync(resultDir, { recursive: true });
+  await setup(page);
+  const sentence = 'This role works on request only. It has no sessions of its own.';
+  await page.route('**/api/workspaces/ws-demo/team-members/mira/latest-run', route => route.fulfill({ json: {
+    refusal: { reason: 'role-without-sessions', reasonText: sentence }, run: null } }));
+  await page.route('**/api/workspaces/ws-demo/team-members/aster/latest-run', route => route.fulfill({ json: { refusal: null, run: null } }));
+  await page.route('**/api/workspaces/ws-demo/team-members/aster/run-now', route => route.fulfill({ status: 409, json: {
+    reason: 'grant-not-live', reasonText: 'The permission of this member has ended.' } }));
+  await openTeamMember(page);
+  const line = page.getByTestId('team-member-run-line');
+  await expect(page.getByTestId('team-member-run-now')).toBeDisabled();
+  await expect(line).toHaveText(sentence);
+  await captureRunLine(page, 'no-sessions');
+
+  await page.getByRole('button', { name: '← Team', exact: true }).click();
+  await openTeamMember(page, 'aster');
+  await page.getByTestId('team-member-run-now').click();
+  await expect(line).toHaveText('The permission of this member has ended.');
+  await expect(page.getByTestId('team-member-run-now')).toBeEnabled();
+});
+
+/** AGT-5409: the line sits right below the button, takes one row at 1400 px and wraps inside 390 px. */
+async function captureRunLine(page: Page, name: string): Promise<void> {
+  const before = page.viewportSize()!;
+  for (const width of [1400, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    const line = page.getByTestId('team-member-run-line');
+    const box = (await line.boundingBox())!;
+    const button = (await page.getByTestId('team-member-run-now').boundingBox())!;
+    expect(box.y).toBeGreaterThanOrEqual(button.y + button.height);
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    if (width === 1400) expect(box.height).toBeLessThan(30);
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await page.getByTestId('team-member-page').screenshot({ path: join(resultDir, `run-now-${name}-${theme}-${width}.png`) });
+    }
+  }
+  await page.setViewportSize(before);
+}
 
 for (const [size, viewport] of [['1440x900', { width: 1440, height: 900 }], ['390x844', { width: 390, height: 844 }]] as const) {
   test(`Manage reaches every function of the team at ${size}`, async ({ page }) => {

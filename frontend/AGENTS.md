@@ -205,9 +205,13 @@ entry and must not be an edge inside a feature cycle. An `import()` target must 
 a string literal. Existing violations are listed exactly, with the owning slice of
 [docs/frontend-layering](../docs/frontend-layering/index.html), in
 [`scripts/import-graph-baseline.json`](scripts/import-graph-baseline.json),
-together with the recorded feature counts and SCCs. A stale entry or a count
-drift fails; after removing edges run `npm run lint:import-graph:update` and
-check that the diff only removes entries. `--report` prints the counts for any
+together with the members of each import cycle (`cycles`), one member per line,
+for the direct feature graph and for the projected graph with the shared layers.
+A stale exception fails, and so does a feature that joins or leaves a cycle; the
+message names it. A new edge that keeps the members of the cycles needs no change
+of `cycles`. After removing edges run `npm run lint:import-graph:update` and check
+that the diff only removes entries. Feature and edge counts are not recorded; the
+console report shows them, and `--report` prints the counts for any
 checkout, such as an older revision extracted with `git archive`.
 
 ## Side-sheet layout contract (`<app-orchestrator-side-sheet>`, `<app-kanban-filter-sidesheet>`)

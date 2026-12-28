@@ -295,7 +295,10 @@ once and, with `--wait`, waits for your decision and repeats the request.
    and the optional push notification link there), the Decision Desk, or
    **Decide** on the phone. You can decide in each of these places. Each
    request starts with one sentence about what it does, for example
-   "Delete card AGT-12", then the effect and whether it can be undone. The
+   "Delete card AGT-12", then the effect and whether it can be undone. When
+   Studio cannot read the value that decides what the request does, for
+   example in a cut request, the sentence is "The server cannot read from this
+   request what it will do."; read the full request at the agent first. The
    agent's reason follows, marked as its own words. A source other than your
    own chat is marked as untrusted content: it can propose, never authorize.
    **Show the request** opens the request line, the parameters with

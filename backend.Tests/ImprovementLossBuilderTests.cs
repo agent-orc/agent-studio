@@ -12,6 +12,22 @@ public sealed class ImprovementLossBuilderTests
     private static readonly DateTime Since = Until.AddDays(-7);
 
     [Fact]
+    public void The_documented_table_of_losses_is_the_fixed_table()
+    {
+        var page = File.ReadAllText(Path.Combine(AgentStudio.TestSupport.RepositoryRoot.Find(), "docs/operations/improvements.md"));
+        var section = page.Split("\n## Table of losses")[1].Split("\n## ")[0];
+        var documented = section.Split('\n')
+            .Where(line => line.StartsWith('|'))
+            .Skip(2) // header and separator
+            .Select(line => line.Split('|').Select(cell => cell.Trim()).ToArray())
+            .Select(cells => (Key: cells[1], Label: cells[2], Group: cells[3]));
+
+        Assert.Equal(
+            ImprovementLossBuilder.Table.Select(loss => (Key: $"`{loss.Key}`", loss.Label, loss.Group)).OrderBy(row => row.Key, StringComparer.Ordinal),
+            documented.OrderBy(row => row.Key, StringComparer.Ordinal));
+    }
+
+    [Fact]
     public void The_list_is_sorted_by_hours_with_minutes_per_finished_card()
     {
         var list = Build(Week());
@@ -25,6 +41,7 @@ public sealed class ImprovementLossBuilderTests
         Assert.All(list.Losses, l => Assert.Null(l.MinutesPerCardBefore));
         Assert.All(list.Losses, l => Assert.Null(l.ChangePercent));
         Assert.Equal(Day, list.Day);
+        Assert.Equal(10, list.FinishedCards);
         Assert.Equal("Extra rounds are part of the coding hours above.", list.OverlapNote);
     }
 
@@ -51,6 +68,7 @@ public sealed class ImprovementLossBuilderTests
     {
         var list = Build(Week(cards: 0), Week());
 
+        Assert.Equal(0, list.FinishedCards);
         Assert.Equal(["wait.coding-slot", "coding.build", "coding.model"], list.Losses.Select(l => l.Key));
         Assert.All(list.Losses, l => Assert.Null(l.MinutesPerCard));
         Assert.All(list.Losses, l => Assert.Null(l.ChangePercent));

@@ -15,6 +15,16 @@ public static class TestProviderHome
     // Enough entries that tests running at the same time do not wait for each other.
     private const int CodexSignIns = 16;
 
+    private static string Home => Path.Combine(Path.GetTempPath(), "provider-home");
+
+    /// <summary>
+    /// Whether this variable holds a stand-in folder that <see cref="Install"/> set
+    /// in this process, and not a value the process inherited.
+    /// </summary>
+    public static bool IsStandIn(string name, string? value)
+        => name is "CODEX_HOME" or "CLAUDE_CONFIG_DIR"
+           && Path.GetDirectoryName(value) == Home;
+
     /// <summary>
     /// Creates <c>provider-home</c> below the temp root of this process and points
     /// both variables at it. Child processes inherit them. A failure is thrown: a
@@ -22,7 +32,7 @@ public static class TestProviderHome
     /// </summary>
     public static void Install()
     {
-        var home = Path.Combine(Path.GetTempPath(), "provider-home");
+        var home = Home;
         // Only the pool next to .codex exists; ProviderProcessAdmission finds it there.
         var codex = Path.Combine(home, ".codex");
         for (var id = 1; id <= CodexSignIns; id++)

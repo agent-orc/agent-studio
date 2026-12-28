@@ -2,8 +2,9 @@ import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthService, AuthSessionState, type AuthUser } from './auth.service';
+import { PushSubscriptionService } from './push-subscription.service';
 
 describe('standalone Studio identity projection', () => {
   let auth: AuthService;
@@ -127,6 +128,26 @@ describe('standalone Studio identity projection', () => {
     request.flush(null);
     expect(auth.studioAllowed()).toBe(true);
   });
+
+  it('keeps a session restored from this device while nobody answers, and ends it when the server refuses it', () => {
+    const restored = { profile: 'networked' as const, bootstrapRequired: false, authenticated: true,
+      user: { id: 'owner-1', username: 'owner', displayName: 'Owner', role: 'owner' as const, projects: [], disabled: false, mustChangePassword: false } };
+    const session = TestBed.inject(AuthSessionState);
+    auth.initialize();
+    session.restore(restored);
+    http.expectOne('/api/auth/status').error(new ProgressEvent('error'));
+    http.expectOne('/api/v1/studio/auth/status').error(new ProgressEvent('error'));
+    expect(auth.studioAllowed()).toBe(true);
+    expect(session.confirmed()).toBe(false);
+    expect(auth.loading()).toBe(false);
+
+    auth.initialize();
+    http.expectOne('/api/auth/status').flush(null, { status: 401, statusText: 'Unauthorized' });
+    http.expectOne('/api/v1/studio/auth/status').error(new ProgressEvent('error'));
+    expect(auth.studioAllowed()).toBe(false);
+    session.restore(restored);
+    expect(auth.status(), 'the server has answered').toBeNull();
+  });
 });
 
 describe('AGT-3668 session without a project', () => {
@@ -160,5 +181,35 @@ describe('AGT-3668 session without a project', () => {
       .withoutProject()).toBe(false);
     TestBed.resetTestingModule();
     expect(state({ profile: 'local', bootstrapRequired: false, authenticated: false }).withoutProject()).toBe(false);
+  });
+});
+
+describe('signing out with push messages', () => {
+  function signOut(end: () => Promise<void>) {
+    TestBed.configureTestingModule({ providers: [
+      provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(),
+      { provide: PushSubscriptionService, useValue: { supported: true, end } },
+    ] });
+    TestBed.inject(AuthService).logout().subscribe();
+    return TestBed.inject(HttpTestingController);
+  }
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('ends the browser subscription before the session', async () => {
+    let ended: () => void = () => undefined;
+    const http = signOut(() => new Promise(resolve => { ended = resolve; }));
+    http.expectNone('/api/v1/studio/auth/logout');
+    ended();
+    await vi.waitFor(() => http.expectOne('/api/v1/studio/auth/logout'));
+  });
+
+  it('signs out also when the browser cannot end the subscription or does not answer', async () => {
+    const refused = signOut(() => Promise.reject(new Error('refused')));
+    await vi.waitFor(() => refused.expectOne('/api/v1/studio/auth/logout'));
+    TestBed.resetTestingModule();
+    vi.useFakeTimers();
+    const silent = signOut(() => new Promise(() => undefined));
+    vi.advanceTimersByTime(3000);
+    silent.expectOne('/api/v1/studio/auth/logout');
   });
 });

@@ -31,6 +31,7 @@ public sealed class PersistedBoardBenchmarks(GitFactsBoardFixture board, ITestOu
     private const double FirstReadBudgetMs = 2_000;
 
     [Fact]
+    [Trait("Measurement", "true")]
     public async Task Board_reads_and_the_first_read_after_a_restart_meet_the_s5_budgets()
     {
         var directory = Path.Combine(Path.GetTempPath(), "atp-board-s5-" + Guid.NewGuid().ToString("N"));

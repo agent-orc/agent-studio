@@ -12,6 +12,13 @@ public sealed class DeployRecordStore(IConfiguration configuration, IAtomicJsonF
     private readonly object _gate = new();
     private readonly DateTimeOffset _observedAt = clock.GetUtcNow();
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { IgnoreReadOnlyProperties = true };
+    private readonly FileVersionedReadCache<IReadOnlyList<DeployRecord>> _snapshot = new(capacity: 1);
+
+    /// <summary>AGT-5469: raised after records were written, still under the write lock. A handler only signals.</summary>
+    internal event Action? Written;
+
+    /// <summary>Every stored record, parsed once for each version of the file.</summary>
+    internal IReadOnlyList<DeployRecord> Records() => _snapshot.Read(RecordsPath(), Read) ?? [];
 
     public DeployRecordPage Page(int offset, int limit)
     {
@@ -58,6 +65,7 @@ public sealed class DeployRecordStore(IConfiguration configuration, IAtomicJsonF
                 "requested", row.Id, Details: new { row.StartedAtUtc, row.ToCommit, row.Outcome });
             audit.Append(request);
             writer.WriteJson(path, records, Json);
+            Written?.Invoke();
             audit.Append(request with { Outcome = "reported" });
             return DeployOutcome<DeployRecord>.Ok(row.At(clock.GetUtcNow()));
         }
@@ -129,6 +137,7 @@ public sealed class DeployRecordStore(IConfiguration configuration, IAtomicJsonF
             {
                 audit.Append(request);
                 writer.WriteJson(path, records, Json);
+                Written?.Invoke();
             }
             audit.Append(request with { Outcome = "reported", Details = new { result.Imported, result.Skipped, Ids = idsToImport } });
             return DeployOutcome<DeployRecordImport>.Ok(result);
