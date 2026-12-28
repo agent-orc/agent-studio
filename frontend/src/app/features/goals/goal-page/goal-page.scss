@@ -33,6 +33,8 @@
   overflow-wrap: anywhere;
 }
 
+.goal-page__archived { flex: 1 0 100%; margin: 0; color: var(--studio-fg-strong); font-size: var(--studio-font-size-lg); font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+
 .goal-page__continues,
 .goal-page__wide,
 .goal-page__facts { grid-column: 1 / -1; }

@@ -295,9 +295,14 @@ public sealed partial class ProjectEnvironmentService
         }
     }
 
-    public IReadOnlyList<EnvironmentDeclaration>? Declarations(string project)
+    public IReadOnlyList<EnvironmentDeclaration>? Declarations(string project) => Valid(DeclarationFiles(project));
+
+    /// <summary>The same declarations for a read request, which may not start Git.</summary>
+    internal IReadOnlyList<EnvironmentDeclaration>? DeclarationsWithoutGit(string project)
+        => IsWatched(project) && _git.FindRepoRootForProject(project) is { } root ? Valid(DeclarationFilesIn(project, root)) : null;
+
+    private static IReadOnlyList<EnvironmentDeclaration>? Valid(IReadOnlyList<EnvironmentDeclarationFile>? files)
     {
-        var files = DeclarationFiles(project);
         if (files is null) return null;
         if (files.FirstOrDefault(item => item.Error is not null) is { Error: { } error }) throw new JsonException(error);
         return files.Select(item => item.Declaration!).ToArray();
@@ -308,10 +313,10 @@ public sealed partial class ProjectEnvironmentService
     /// instead of failing the others, so health monitoring (IP-14) keeps watching the valid ones.
     /// </summary>
     public IReadOnlyList<EnvironmentDeclarationFile>? DeclarationFiles(string project)
+        => IsWatched(project) && _git.ResolveRepoRootForProject(project) is { } root ? DeclarationFilesIn(project, root) : null;
+
+    private static IReadOnlyList<EnvironmentDeclarationFile> DeclarationFilesIn(string project, string root)
     {
-        if (!IsWatched(project)) return null;
-        var root = _git.ResolveRepoRootForProject(project);
-        if (root is null) return null;
         var directory = Path.Combine(root, "docs", "deployments", "environments");
         var readable = new List<(string Name, string Json)>();
         var failures = new List<EnvironmentDeclarationFile>();
@@ -1083,14 +1088,37 @@ public sealed partial class ProjectEnvironmentService
     /// <summary>Builder identity of packages Studio packs from its own gate verdict.</summary>
     public const string IntegrationReleaseBuilder = "studio-integration";
 
+    /// <summary>Builder identity of the built files of a quick change (AGT-5567).</summary>
+    public const string QuickReleaseBuilder = "studio-quick";
+
+    /// <summary>
+    /// Records the built files of a green short check as the artifact of its
+    /// quick commit. Null when <paramref name="change"/> does not prove exactly
+    /// this commit and these files. No other way records an artifact for a
+    /// commit outside the integration branch.
+    /// </summary>
+    internal string? RegisterQuickArtifact(string project, QuickChangeRecord? change, string commit, string packagePath)
+    {
+        string digest;
+        using (var stream = File.OpenRead(packagePath)) digest = Convert.ToHexStringLower(SHA256.HashData(stream));
+        if (!Commit.IsMatch(commit) || QuickReleasePolicy.ReleaseRefusal(change, commit, digest) is not null
+            || change!.Check!.RunId is not { } gateRunId) return null;
+        var artifact = "release-package@sha256:" + digest;
+        return StoreBuiltArtifact(project, artifact, commit,
+            () => _registry.PushStudioPackage(project, commit, packagePath, gateRunId, QuickReleaseBuilder)) ? artifact : null;
+    }
+
     private bool RecordBuiltArtifact(string project, string artifact, string commit, Func<bool> register)
     {
         var repo = _git.ResolveRepoRootForProject(project);
         if (repo is null || !_git.IsGitRepo(repo)) return false;
         var branch = _git.ResolveIntegrationBranch(repo, _settings.Get(project).IntegrationBranch);
         var tip = _git.GetBranchTip(repo, branch);
-        if (tip is null || !_git.IsAncestor(repo, commit, tip))
-            return false;
+        return tip is not null && _git.IsAncestor(repo, commit, tip) && StoreBuiltArtifact(project, artifact, commit, register);
+    }
+
+    private bool StoreBuiltArtifact(string project, string artifact, string commit, Func<bool> register)
+    {
         lock (_gate)
         {
             if (!register()) return false;

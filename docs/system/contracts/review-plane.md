@@ -337,6 +337,9 @@ The file-backed endpoint has these durable and asynchronous parts:
    keeps the schedule. Any other exception is a defect and becomes the typed
    repair `review-evidence-projection-failed` at once, without retries. Failure
    count, next attempt time, completion, and repair reason are journaled.
+   A failed handoff of red integration-branch tests (AGT-5621) uses the same
+   retries and ends as `review-red-branch-report-exhausted`; see
+   [review.md](../domains/review.md).
    A projection over 30s logs `remote-review-evidence-projection-slow`.
    While the `ReviewReport` transition selects Engine, the worker writes only
    the grade markdown and artifact files (with the same retry schedule) and

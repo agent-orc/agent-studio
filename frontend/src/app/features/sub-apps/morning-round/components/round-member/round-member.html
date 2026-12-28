@@ -4,7 +4,7 @@
     @if (head().time; as time) { <p class="head__time" data-testid="morning-round-time">{{ time }}</p> }
     <p class="head__links">
       <a class="btn btn--ghost" data-testid="morning-round-overview" [href]="overviewHref()">Overview</a>
-      <a class="btn" data-testid="morning-round-setup" [href]="setupHref">Schedule and skills</a>
+      <a class="btn" data-testid="morning-round-setup" [href]="setupHref()">Schedule and skills</a>
     </p>
   </header>
 
@@ -88,7 +88,10 @@
             <app-member-player [project]="project().name" [instanceId]="member()!.id" [name]="member()!.name" />
           </section>
         }
-        @if (shown.questions.length) { <app-round-prepared [name]="member()!.name" [text]="shown" [context]="sources()" /> }
+        @if (shown.questions.length) { <app-round-prepared [name]="member()!.name" [text]="shown" [context]="sources()" (opened)="noteOpened($event)" /> }
+      }
+      @if (asked(); as person) {
+        <app-round-ask [member]="person" [project]="project()" [sentence]="text()?.headline ?? report()?.sentence ?? ''" [opened]="openedAnswers()" />
       }
       <section class="decisions" aria-labelledby="round-decisions-title" data-testid="morning-round-decisions">
         <h2 id="round-decisions-title">{{ questions().length > 1 ? 'Your decisions' : 'Your decision' }}</h2>
@@ -105,7 +108,7 @@
     </div>
     <div class="column">
       @if (board(); as figures) { <app-round-comparison [comparison]="figures.comparison" /> }
-      @if (made(); as how) { <app-round-made [made]="how" [role]="seat().role" [setupHref]="setupHref" [roleSetupHref]="roleSetupHref()" /> }
+      @if (made(); as how) { <app-round-made [made]="how" [role]="seat().role" [setupHref]="setupHref()" [roleSetupHref]="roleSetupHref()" /> }
       @if (runsFailed()) {
         <p class="notice" data-testid="morning-round-runs-failed">How this report was made could not be read. <button type="button" class="btn" (click)="retry()">Try again</button></p>
       }

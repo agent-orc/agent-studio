@@ -61,11 +61,28 @@ export function criteriaDone(milestone: GoalMilestone): number {
   return milestone.criteria.filter(criterion => criterion.done).length;
 }
 
-/** Start applies to a proposed Outcome, Pause and Resume to an active or paused one. */
-export function lifecycleAction(goal: GoalView): 'start' | 'pause' | 'resume' | null {
+/** What the Owner can do with an Outcome: start it, pause it, resume it, or bring it back from the archive (AGT-5558). */
+export type OwnerMove = 'start' | 'pause' | 'resume' | 'bring-back';
+
+/** The next move of the Owner; a dropped Outcome is final. */
+export function ownerMove(goal: GoalView): OwnerMove | null {
   if (goal.type !== 'outcome') return null;
-  if (goal.state === 'proposed') return 'start';
-  return goal.state === 'active' ? 'pause' : goal.state === 'paused' ? 'resume' : null;
+  switch (goal.state) {
+    case 'proposed': return 'start';
+    case 'active': return 'pause';
+    case 'paused': return 'resume';
+    case 'achieved':
+    case 'closed': return 'bring-back';
+    default: return null;
+  }
+}
+
+/** Why the goal is in the archive, as one sentence: Studio's own move or the reason somebody gave. */
+export function archiveReason(goal: GoalView): string {
+  const change = goal.lastStateChange;
+  if (!change) return '';
+  if (change.actor === 'Studio' && change.reason === 'All milestones reached') return 'All milestones are reached.';
+  return /[.!?]$/.test(change.reason) ? change.reason : `${change.reason}.`;
 }
 
 /** The earliest resume date the move route accepts: tomorrow (UTC), as yyyy-MM-dd. */

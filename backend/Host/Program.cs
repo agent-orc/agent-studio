@@ -413,6 +413,7 @@ builder.Services.AddDeploy(builder.Environment, publicDemoExecutionProfile, regi
 builder.Services.AddDesign();
 AgentStudio.Milestones.MilestonesRegistration.AddMilestones(builder.Services);
 AgentStudio.MorningRound.MorningRoundEndpoints.AddMorningRound(builder.Services, publicDemoExecutionProfile, registrationOrder);
+AgentStudio.Speech.GeminiEndpoints.AddSpeech(builder.Services, registrationOrder);
 AgentStudio.Speech.SpeechEndpoints.AddSpeech(builder.Services, registrationOrder);
 AgentStudio.Benchmarks.BenchRunRegistration.AddBenchRuns(builder.Services, publicDemoExecutionProfile, registrationOrder);
 builder.Services.AddDiagnostics(registrationOrder);

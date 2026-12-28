@@ -28,7 +28,11 @@ internal sealed class ProjectBriefReader(ProjectBriefStore store, ProjectRegistr
                     logger.LogWarning(exception, "project-brief read failed project={Project}", project.Id);
                 }
                 if (document is not null) documents.Add(document);
-                return ProjectBriefRules.Project(project, document, settings.Get(project.DisplayName).SuccessMeasure);
+                return ProjectBriefRules.Project(project, document, settings.Get(project.DisplayName).SuccessMeasure) with
+                {
+                    CanSetMeasure = ProjectAccessAuthorization.AllowsTasks(viewer, [project.Id],
+                        IamPermissions.ProjectSettingsWrite, projects) ? true : null,
+                };
             }).ToArray();
         var used = visible.Select(project => project.Workspace).ToHashSet(StringComparer.Ordinal);
         return ProjectBriefRules.Write(new(documents.Count == 0 ? null : documents.Min(document => document.MeasuredAtUtc),

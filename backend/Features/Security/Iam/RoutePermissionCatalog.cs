@@ -314,6 +314,15 @@ public static class RoutePermissionCatalog
         foreach (var path in new[] { records, records + "/import" })
             rules.Add(new Rule("POST", Split(path), new RequiredPermissionMetadata(
                 IamPermissions.WorkspaceSettingsWrite, OperatorTokenReport: true)));
+        // AGT-5537: the handlers require the installation Owner. The deploy service may only ask and turn the hold on.
+        const string studioVersion = AgentStudio.Deploy.StudioVersionStartEndpoints.Path;
+        Add("GET", IamPermissions.WorkspaceRead, studioVersion);
+        foreach (var (method, path) in new[] { ("POST", studioVersion + "/question"), ("PUT", studioVersion + "/hold") })
+            rules.Add(new Rule(method, Split(path), new RequiredPermissionMetadata(
+                IamPermissions.WorkspaceOperate, OperatorTokenReport: true)));
+        Add("PUT", IamPermissions.WorkspaceAdminister, studioVersion + "/refused/{}");
+        Add("DELETE", IamPermissions.WorkspaceAdminister, studioVersion + "/refused/{}");
+        Add("POST", IamPermissions.WorkspaceAdminister, studioVersion + "/start");
         // Instance deploy records (AGT-3879): the report routes check their own
         // deploy reporter token; issuing or revoking one is an Owner action.
         Add("POST", IamPermissions.Anonymous, "/api/instance/deploy/runs", "/api/instance/deploy/runs/{}/finish");
@@ -403,6 +412,7 @@ public static class RoutePermissionCatalog
         Add("R", IamPermissions.SecretsRead,
             "/api/secrets", "/api/secrets/audit", "/api/secrets/workspace/**", "/api/projects/{}/secrets/**");
         Add("W", IamPermissions.SecretsWrite, "/api/secrets/workspace/**", "/api/projects/{}/secrets/**");
+        Add("POST", IamPermissions.WorkspaceAdminister, "/api/workspace/gemini/test");
         Environment("R", IamPermissions.SecretsRead, "/api/projects/{}/environments/{}/secrets/**", null, "environment");
         Environment("W", IamPermissions.SecretsWrite, "/api/projects/{}/environments/{}/secrets/**", null, "environment");
 

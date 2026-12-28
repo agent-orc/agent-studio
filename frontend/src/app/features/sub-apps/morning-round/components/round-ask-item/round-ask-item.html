@@ -1,0 +1,60 @@
+<article class="item" data-testid="morning-round-ask-item" [attr.data-state]="ask().state">
+  <h3 class="item__question" data-testid="morning-round-ask-question">{{ ask().body.text }}</h3>
+
+  <div class="item__state" role="status" data-testid="morning-round-ask-state">
+    @switch (ask().state) {
+      @case ('sending') { <span>Sending the question</span> }
+      @case ('waiting') {
+        <span>{{ ask().stuck ? 'The answer before it did not finish, so the chat still holds your question.' : 'Your question waits for the answer before it.' }}</span>
+      }
+      @case ('running') { <app-status-indicator tone="running" [label]="ask().member.name + (turn()?.stopRequested ? ' stops' : ' answers')" /> }
+      @case ('stopped') { <app-status-indicator tone="neutral" label="Stopped" /> }
+      @case ('failed') { <app-status-indicator tone="danger" label="No answer" /> }
+      @case ('unsent') { <app-status-indicator tone="danger" label="Not sent" /> }
+      @case ('answered') { @if (answeredBy(); as name) { <span data-testid="morning-round-ask-by">Answered by {{ name }}</span> } }
+    }
+  </div>
+  @if (ask().error; as error) { <p class="item__error" data-testid="morning-round-ask-error">{{ error }}</p> }
+
+  @if (stepsLabel(); as label) {
+    <button type="button" class="item__more" data-testid="morning-round-ask-steps" [attr.aria-expanded]="allSteps()" (click)="allSteps.set(!allSteps())">
+      <app-disclosure-marker [open]="allSteps()" />{{ label }}
+    </button>
+  }
+  @if (shownSteps().length) {
+    <ul class="item__steps" aria-label="Steps">
+      @for (step of shownSteps(); track step.stepId) {
+        <li data-testid="morning-round-ask-step" [attr.data-status]="step.status">{{ step.label }}@if (step.status === 'failed') { (failed) }</li>
+      }
+    </ul>
+  }
+
+  @if (text(); as words) { <cac-markdown class="item__text" data-reference-chips="off" [source]="words" testId="morning-round-ask-text-shown" /> }
+  @if (ask().state === 'answered') {
+    @if (ask().unread) {
+      <p class="item__note" data-testid="morning-round-ask-unread"><span>The mark of this answer could not be read.</span>
+        <button type="button" class="btn" (click)="service.readAgain(ask())">Try again</button></p>
+    } @else if (mark(); as shown) {
+      <app-round-text-marks [mark]="shown.mark" [sources]="shown.sources" [context]="sources()" />
+    } @else {
+      <app-status-indicator tone="neutral" label="Not marked" testId="morning-round-ask-unmarked" />
+    }
+  }
+
+  @if (offer(); as proposed) {
+    <p class="item__note" data-testid="morning-round-ask-offer"><span>{{ proposed.question }}</span>
+      <button type="button" class="btn" data-testid="morning-round-ask-continue" (click)="takeOffer()">{{ proposed.options[0].label }}</button></p>
+  }
+
+  @switch (ask().state) {
+    @case ('running') { <button type="button" class="btn" data-testid="morning-round-ask-stop" [disabled]="turn()?.stopRequested" (click)="service.stop(ask())">Stop</button> }
+    @case ('waiting') {
+      <p class="item__actions">
+        @if (ask().stuck) { <button type="button" class="btn" data-testid="morning-round-ask-now" (click)="service.sendNow(ask())">Send now</button> }
+        <button type="button" class="btn" data-testid="morning-round-ask-back" (click)="service.takeBack(ask())">Take back</button>
+      </p>
+    }
+    @case ('failed') { <button type="button" class="btn" data-testid="morning-round-ask-again" (click)="service.again(ask())">Ask again</button> }
+    @case ('unsent') { <button type="button" class="btn" data-testid="morning-round-ask-again" (click)="service.again(ask())">Try again</button> }
+  }
+</article>
