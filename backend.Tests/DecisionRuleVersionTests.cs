@@ -315,12 +315,17 @@ public sealed class DecisionRuleVersionTests : IDisposable
     public void Rule_models_must_be_served_by_the_configured_cli_at_the_catalogue_floor()
     {
         var codex = DecisionRuleModelCatalogueSource.For("codex");
+        Assert.Contains("below the trusted correctness floor", DecisionRulePolicy.ModelRefusal("gpt-5.6-sol", codex));
+        Assert.Null(DecisionRulePolicy.ModelRefusal("gpt-6.2-sol", codex));
+        Assert.Null(DecisionRulePolicy.ModelRefusal("gpt-6.2-astra", codex));
         Assert.Null(DecisionRulePolicy.ModelRefusal("gpt-6.1-sol", codex));
         Assert.Null(DecisionRulePolicy.ModelRefusal("gpt-6-sol", codex));
         Assert.Contains("cannot serve", DecisionRulePolicy.ModelRefusal("claude-opus-5", codex));
         Assert.Contains("below the trusted correctness floor", DecisionRulePolicy.ModelRefusal("gpt-6-luna", codex));
         Assert.Contains("does not know", DecisionRulePolicy.ModelRefusal("gpt-unknown-1", codex));
         var claude = DecisionRuleModelCatalogueSource.For("claude");
+        Assert.Null(DecisionRulePolicy.ModelRefusal("claude-opus-5-6", claude));
+        Assert.Null(DecisionRulePolicy.ModelRefusal("claude-sonnet-5-6", claude));
         Assert.Null(DecisionRulePolicy.ModelRefusal("claude-opus-5", claude));
         Assert.Contains("cannot serve", DecisionRulePolicy.ModelRefusal("gpt-6.1-sol", claude));
 
@@ -447,7 +452,7 @@ public sealed class DecisionRuleVersionTests : IDisposable
 
     private static DecisionRuleV1 Rule(string id, string autonomy = "A1")
         => new(id, "capacity-check", "host.queue", "5", ["observe", "adapt"], autonomy,
-            "gpt-5.6-sol", "ask", 30);
+            "gpt-6.2-sol", "ask", 30);
 
     public void Dispose()
     {

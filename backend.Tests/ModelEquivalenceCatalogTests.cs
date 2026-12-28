@@ -22,8 +22,9 @@ public sealed class ModelEquivalenceCatalogTests
     }
 
     [Theory]
-    [InlineData("codex", "gpt-6-sol", "medium", "claude", "claude-sonnet-5", "high")]
-    [InlineData("claude", "claude-sonnet-5", "high", "codex", "gpt-6-sol", "medium")]
+    [InlineData("codex", "gpt-6.2-sol", "high", "claude", "claude-sonnet-5", "high")]
+    [InlineData("codex", "gpt-6.2-sol", "medium", "claude", "claude-sonnet-5", "high")]
+    [InlineData("claude", "claude-sonnet-5", "high", "codex", "gpt-6.2-sol", "medium")]
     public void Exact_pair_and_reasoning_mapping_work_in_both_directions(string provider, string model, string level,
         string targetProvider, string targetModel, string targetLevel)
     {
@@ -37,7 +38,8 @@ public sealed class ModelEquivalenceCatalogTests
     }
 
     [Theory]
-    [InlineData("codex", "gpt-6-sol", "xhigh", "claude")]
+    [InlineData("codex", "gpt-6-sol", "medium", "claude")]
+    [InlineData("codex", "gpt-6.2-sol", "xhigh", "claude")]
     [InlineData("claude", "claude-opus-5-5", "low", "codex")]
     [InlineData("claude", "claude-haiku-5-5", "low", "codex")]
     [InlineData("claude", "claude-opus-5", "xhigh", "codex")]

@@ -42,15 +42,15 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
     {
         const string taskKey = "AGT-CAPACITY-CLAIM";
         SeedTask(TaskStates.Ready, taskKey, "Capacity claim", "Do the configured thing.",
-            cliType: CliTypes.Codex, model: ModelIds.Gpt6Sol, thinkingLevel: "medium");
+            cliType: CliTypes.Codex, model: ModelIds.Gpt62Sol, thinkingLevel: "medium");
         using var factory = BuildFactory();
         using var http = factory.CreateClient();
         using var client = new RClient(http, RunnerId);
-        await RegisterCodingRunnerAsync(client, http);
+        await RegisterCodingRunnerAsync(client, http, advertiseStandardCodex: true);
         await AssignRemoteAsync(http);
         await AddRepositoryUrlAsync(http, "https://github.com/example/capacity-claim.git");
         var health = factory.Services.GetRequiredService<V1ReviewExecutorRegistry>();
-        health.MarkModelCapacity(RunnerId, CliTypes.Codex, ModelIds.Gpt6Sol);
+        health.MarkModelCapacity(RunnerId, CliTypes.Codex, ModelIds.Gpt62Sol);
         if (siblingAlsoAtCapacity)
             health.MarkModelCapacity(RunnerId, CliTypes.Codex, ModelIds.Gpt56Sol);
 
@@ -64,11 +64,11 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
         var switchReceipt = factory.Services.GetRequiredService<ModelSelectionLedger>()
             .Query(project: ProjectName).Events.First(entry =>
                 entry.Kind == "switched" && entry.To?.Model == expectedModel
-                && entry.From?.Model == ModelIds.Gpt6Sol);
+                && entry.From?.Model == ModelIds.Gpt62Sol);
         Assert.Equal(claim.TaskKey, switchReceipt.TaskKey);
-        Assert.Equal(ModelIds.Gpt6Sol, switchReceipt.From?.Model);
+        Assert.Equal(ModelIds.Gpt62Sol, switchReceipt.From?.Model);
         Assert.False(string.IsNullOrWhiteSpace(switchReceipt.Reason));
-        Assert.Equal(ModelIds.Gpt6Sol,
+        Assert.Equal(ModelIds.Gpt62Sol,
             factory.Services.GetRequiredService<TaskScannerService>()
                 .FindJob(taskKey, _watchPath)?.Model);
     }
@@ -78,11 +78,11 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
     {
         const string taskKey = "AGT-UNAUTHORIZED-CLAIM";
         SeedTask(TaskStates.Ready, taskKey, "Unauthorized provider claim", "Do the configured thing.",
-            cliType: CliTypes.Codex, model: ModelIds.Gpt6Sol, thinkingLevel: "medium");
+            cliType: CliTypes.Codex, model: ModelIds.Gpt62Sol, thinkingLevel: "medium");
         using var factory = BuildFactory();
         using var http = factory.CreateClient();
         using var client = new RClient(http, RunnerId);
-        await RegisterCodingRunnerAsync(client, http);
+        await RegisterCodingRunnerAsync(client, http, advertiseStandardCodex: true);
         await AssignRemoteAsync(http);
         await AddRepositoryUrlAsync(http, "https://github.com/example/unauthorized-claim.git");
         var health = factory.Services.GetRequiredService<V1ReviewExecutorRegistry>();
@@ -253,7 +253,7 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
 
     // ── Test A: remote-claim (/api/runner/claim) picks the equivalence fallback ──
     [Theory]
-    [InlineData(CliTypes.Claude, ModelIds.ClaudeSonnet5, "high", CliTypes.Codex, ModelIds.Gpt6Sol, "medium")]
+    [InlineData(CliTypes.Claude, ModelIds.ClaudeSonnet5, "high", CliTypes.Codex, ModelIds.Gpt62Sol, "medium")]
     public async Task Remote_claim_routes_a_quota_exhausted_card_to_the_equivalent_family(
         string configuredCli,
         string configuredModel,
@@ -282,7 +282,7 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
         // spoke codex for this card can still claim it once quota routes it to
         // claude - but this fixture keeps both ready to avoid conflating the
         // capability check with the quota-routing behavior under test.
-        await RegisterCodingRunnerAsync(client, http);
+        await RegisterCodingRunnerAsync(client, http, advertiseStandardCodex: true);
         await AssignRemoteAsync(http);
         await AddRepositoryUrlAsync(
             http,
@@ -346,7 +346,7 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
     {
         const string taskKey = "AGT-QUOTA-CLAIM-CODEX";
         SeedTask(TaskStates.Ready, taskKey, "Card queued during quota incident", "Do the configured thing.",
-            cliType: CliTypes.Codex, model: ModelIds.Gpt6Sol, thinkingLevel: "medium");
+            cliType: CliTypes.Codex, model: ModelIds.Gpt6Sol, thinkingLevel: "xhigh");
         SeedExhaustedQuota(CliTypes.Codex, 98, TimeSpan.FromHours(3));
         using var factory = BuildFactory();
         using var http = factory.CreateClient();
@@ -488,7 +488,7 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
     {
         for (var index = 1; index <= 3; index++)
             SeedTask(TaskStates.Ready, $"AGT-QUOTA-WAIT-{index}", $"Codex card {index}", "Do the configured thing.",
-                cliType: CliTypes.Codex, model: ModelIds.Gpt6Sol, thinkingLevel: "medium", order: index);
+                cliType: CliTypes.Codex, model: ModelIds.Gpt6Sol, thinkingLevel: "xhigh", order: index);
         SeedTask(TaskStates.Ready, "AGT-QUOTA-WAIT-CLAUDE", "Claude card", "Do the configured thing.",
             cliType: CliTypes.Claude, model: ModelIds.ClaudeOpus5, thinkingLevel: "low", order: 4);
         SeedExhaustedQuota(CliTypes.Codex, 98, TimeSpan.FromHours(3));
@@ -530,7 +530,7 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
     {
         for (var index = 1; index <= 3; index++)
             SeedTask(TaskStates.Ready, $"AGT-QUOTA-OPEN-{index}", $"Codex card {index}", "Do the configured thing.",
-                cliType: CliTypes.Codex, model: ModelIds.Gpt6Sol, thinkingLevel: "medium", order: index);
+                cliType: CliTypes.Codex, model: ModelIds.Gpt6Sol, thinkingLevel: "xhigh", order: index);
         SeedExhaustedQuota(CliTypes.Codex, 98, TimeSpan.FromHours(3));
         using (var waitingFactory = BuildFactory())
         {
@@ -564,9 +564,9 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
     // D4 keeps review fallbacks in the same capability class. The review route
     // retains medium thinking when Sonnet supports it, per the Dossier's
     // equivalence rule; the coding claim above still uses the catalogue's high.
-    [InlineData(CliTypes.Codex, ModelIds.Gpt6Sol, "medium", CliTypes.Claude, ModelIds.ClaudeSonnet5, "high")]
-    [InlineData(CliTypes.Claude, ModelIds.ClaudeSonnet5, "high", CliTypes.Codex, ModelIds.Gpt6Sol, "medium")]
-    [InlineData(CliTypes.Codex, ModelIds.Gpt6Sol, "medium", CliTypes.Claude, ModelIds.ClaudeSonnet5, "high", true)]
+    [InlineData(CliTypes.Codex, ModelIds.Gpt62Sol, "medium", CliTypes.Claude, ModelIds.ClaudeSonnet5, "high")]
+    [InlineData(CliTypes.Claude, ModelIds.ClaudeSonnet5, "high", CliTypes.Codex, ModelIds.Gpt62Sol, "medium")]
+    [InlineData(CliTypes.Codex, ModelIds.Gpt62Sol, "medium", CliTypes.Claude, ModelIds.ClaudeSonnet5, "high", true)]
     public async Task Review_claim_re_resolves_a_pinned_aspect_without_mutating_the_frozen_plan(
         string configuredCli,
         string configuredModel,

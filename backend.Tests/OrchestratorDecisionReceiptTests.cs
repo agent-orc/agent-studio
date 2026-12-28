@@ -100,9 +100,9 @@ public sealed class OrchestratorDecisionReceiptTests : IDisposable
         using var http = DecisionClient(factory, "decision-runner", [RunnerScopes.Claim, RunnerScopes.Completion],
             out var runner);
         var store = factory.Services.GetRequiredService<OrchestratorDecisionStore>();
-        var input = ShadowWithAlternate("orch_equivalent");
+        var input = ShadowWithAlternate("orch_equivalent", "gpt-6.2-sol");
         store.FreezeInputs(input);
-        var request = Request("orch_equivalent", 1, "gpt-6-sol") with
+        var request = Request("orch_equivalent", 1, input.Grounds.ModelRoute.Model) with
         {
             GroundsDigest = DecisionGroundsPolicy.Freeze(input.Grounds).ContentDigest,
         };
@@ -130,7 +130,7 @@ public sealed class OrchestratorDecisionReceiptTests : IDisposable
         Assert.Equal(SelectionOutcome.Fallback, reloaded.Admission.Outcome);
         Assert.Equal(rule, reloaded.Admission.Rule);
         Assert.NotNull(reloaded.Admission.LedgerId);
-        Assert.Equal(("codex", "gpt-6-sol", "medium"), (reloaded.Cli, reloaded.Model, reloaded.ThinkingLevel));
+        Assert.Equal(("codex", "gpt-6.2-sol", "medium"), (reloaded.Cli, reloaded.Model, reloaded.ThinkingLevel));
         Assert.Equal(reloaded.Admission, store.CreateJob(request).Admission);
 
         using var response = await http.PostAsJsonAsync("/api/runner/orchestrator-decisions/complete",
@@ -189,10 +189,10 @@ public sealed class OrchestratorDecisionReceiptTests : IDisposable
         using var http = DecisionClient(factory, "decision-runner", [RunnerScopes.Claim, RunnerScopes.Completion],
             out var runner);
         var store = factory.Services.GetRequiredService<OrchestratorDecisionStore>();
-        var input = ShadowWithAlternate("orch_reclaim_equivalent");
+        var input = ShadowWithAlternate("orch_reclaim_equivalent", "gpt-6.2-sol");
         var occurrence = input.Grounds.OccurrenceId;
         store.FreezeInputs(input);
-        var job = store.CreateJob(Request(occurrence, 1, "gpt-6-sol") with
+        var job = store.CreateJob(Request(occurrence, 1, input.Grounds.ModelRoute.Model) with
         {
             GroundsDigest = DecisionGroundsPolicy.Freeze(input.Grounds).ContentDigest,
         });
@@ -240,9 +240,9 @@ public sealed class OrchestratorDecisionReceiptTests : IDisposable
         using var http = DecisionClient(factory, "decision-runner", [RunnerScopes.Claim, RunnerScopes.Completion],
             out var runner);
         var store = factory.Services.GetRequiredService<OrchestratorDecisionStore>();
-        var input = ShadowWithAlternate("orch_budget");
+        var input = ShadowWithAlternate("orch_budget", "gpt-6.2-sol");
         store.FreezeInputs(input);
-        var job = store.CreateJob(Request("orch_budget", 1, "gpt-6-sol"));
+        var job = store.CreateJob(Request("orch_budget", 1, input.Grounds.ModelRoute.Model));
         Assert.Equal(DecisionJobStatuses.Pending, job.Status);
         ReportDecisionQuota(factory.Services, "codex", At, 99);
         ReportDecisionQuota(factory.Services, "claude", At, 25);
@@ -1584,7 +1584,7 @@ public sealed class OrchestratorDecisionReceiptTests : IDisposable
                 .. providers.SelectMany(cli => new AdvertisedCapabilityDto[]
                 {
                     new(CapabilityProtocol.CliExecution(cli), "cli",
-                        Version: cli == "claude" ? ClaudeCliRelease.MinimumVersionForModel(ClaudeCliRelease.Opus55) : null),
+                        Version: cli == "claude" ? ClaudeCliRelease.MinimumVersionForModel(ClaudeCliRelease.Opus55) : CodexCliRelease.Gpt62MinimumVersion),
                     new(CapabilityProtocol.ProviderAuthentication(cli), "provider-auth", CredentialGeneration: cli + "-login"),
                 }),
                 .. models.Select(model => new AdvertisedCapabilityDto(
@@ -1658,12 +1658,12 @@ public sealed class OrchestratorDecisionReceiptTests : IDisposable
         => new(DecisionGroundsPolicyTests.Input() with { OccurrenceId = occurrence },
             DecisionActionKinds.Prepare, "review-subject", "settled");
 
-    private static DecisionShadowInputV1 ShadowWithAlternate(string occurrence)
+    private static DecisionShadowInputV1 ShadowWithAlternate(string occurrence, string primary = "gpt-6-sol")
     {
         var input = Shadow(occurrence);
         return input with { Grounds = input.Grounds with { ModelRoute = input.Grounds.ModelRoute with
         {
-            AlternateCli = "claude", AlternateModel = "claude-opus-5-5", AlternateThinkingLevel = "low",
+            Model = primary, AlternateCli = "claude", AlternateModel = "claude-opus-5-5", AlternateThinkingLevel = "low",
         } } };
     }
 

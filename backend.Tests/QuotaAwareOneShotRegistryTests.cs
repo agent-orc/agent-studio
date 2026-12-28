@@ -102,7 +102,7 @@ public sealed class QuotaAwareOneShotRegistryTests : IDisposable
         Assert.True(result.Ok);
         Assert.Equal(QuotaAdmissionOutcome.LaunchFallback, result.QuotaAdmission?.Outcome);
         Assert.Equal(CliTypes.Codex, result.EffectiveCliType);
-        Assert.Equal(ModelIds.Gpt6Sol, result.EffectiveModel);
+        Assert.Equal(ModelIds.Gpt62Sol, result.EffectiveModel);
         Assert.Equal("medium", result.EffectiveThinkingLevel);
         Assert.Equal("quota-cap", result.QuotaAdmission?.ModelFallback?.Reason);
         Assert.Equal("Weekly", result.QuotaAdmission?.ModelFallback?.Window);
@@ -110,14 +110,14 @@ public sealed class QuotaAwareOneShotRegistryTests : IDisposable
         Assert.Empty(claude.Requests);
         var dispatched = Assert.Single(codex.Requests);
         Assert.Equal(CliTypes.Codex, dispatched.CliType);
-        Assert.Equal(ModelIds.Gpt6Sol, dispatched.Model);
+        Assert.Equal(ModelIds.Gpt62Sol, dispatched.Model);
         Assert.Equal("medium", dispatched.ThinkingLevel);
         Assert.Equal(CliTypes.Claude, configured.CliType);
         Assert.Equal(ModelIds.ClaudeSonnet5, configured.Model);
         var ledger = new ModelSelectionLedger(new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { ["TaskRepository"] = _root }).Build());
         var selection = Assert.Single(ledger.Query(provider: CliTypes.Codex, project: "quota-test",
-            consumer: source, rule: "quota-cap", from: ModelIds.ClaudeSonnet5, to: ModelIds.Gpt6Sol).Events);
+            consumer: source, rule: "quota-cap", from: ModelIds.ClaudeSonnet5, to: ModelIds.Gpt62Sol).Events);
         Assert.Equal(CliTypes.Claude, selection.From?.CliType);
     }
 
