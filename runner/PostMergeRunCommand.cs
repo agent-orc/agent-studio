@@ -210,6 +210,8 @@ public sealed class PostMergeRunCommand
         }
     }
 
+    private double MaxLoadPerCore => _hostOptions?.PostMergeMaxLoadPerCore ?? PostMergeClaimProtocol.MaxLoadPerCore;
+
     private string? CodingRefusal(CoverageHostLoad host) => MemoryRefusal?.Invoke()
         ?? PostMergeCodingAdmission.Share(host, _options.MaxSlots)
         ?? (host.ReservableSlots >= _options.MaxSlots
@@ -262,7 +264,7 @@ public sealed class PostMergeRunCommand
         using (var escalation = await Request(token => _http.PostAsync(StateUrl() + "/escalation-check", null, token), ct))
             PostMergeHostScheduler.EnsureAccepted(escalation, "escalation check");
         var host = _probeHost();
-        var admissionReason = PostMergeCodingAdmission.SlotsOrLoad(host, _options.MaxSlots);
+        var admissionReason = PostMergeCodingAdmission.SlotsOrLoad(host, _options.MaxSlots, MaxLoadPerCore);
         // AGT-4234: a due window is promoted past the slot and load reason above,
         // but never past the coding share: a suite started beside a full coding
         // host is what pushed the host into swap on 27.11.2026.
@@ -403,7 +405,7 @@ public sealed class PostMergeRunCommand
             if (destination?.Executor == "closed") return 0;
             if ((placementOnly || codingShareReason is not null || memoryReason is not null) && _options.Mode == "window" && destination?.Executor == "run")
                 OnWindowNeedsCodingCapacity?.Invoke(PostMergeCodingAdmission.Wait(
-                    admissionReason, host, _options.MaxSlots, memoryReason is not null));
+                    admissionReason, host, _options.MaxSlots, memoryReason is not null, MaxLoadPerCore));
         }
         var promoted = _options.Mode == "window"
             && (fresh || PostMergeSchedulingPolicy.DeadlineReached(windowOpened, windowMinutes, now));
