@@ -203,7 +203,7 @@ public sealed class ProjectCreationService(ProjectRegistry projects, WorkspaceRe
 
         ProjectRecord created;
         var appended = false;
-        string? quickChangesBefore = null;
+        DeployProjectChoices? deployChoicesBefore = null;
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -213,7 +213,7 @@ public sealed class ProjectCreationService(ProjectRegistry projects, WorkspaceRe
                     projectSettings.SetExecutionSettings(record.DisplayName, PickupModes.Paused,
                         executionRunner ?? ExecutionLocations.Local, executionRunner is not null);
                 if (hosted) projectSettings.ConfigureHostedRepository(record.DisplayName, integrationBranch);
-                quickChangesBefore = StoreQuickChanges(QuickChangeModes.NewProjectDefault);
+                deployChoicesBefore = StoreDeployChoices(DeployProjectChoices.NewProject);
             });
             appended = true;
             if (!benchmark && executionRunner != null)
@@ -310,8 +310,8 @@ public sealed class ProjectCreationService(ProjectRegistry projects, WorkspaceRe
         {
             if (!CleanupFailedCreate(record, appended, projects, workspaceManagement, loggerFactory)) return;
             // Deploy settings are stored by project name. A name that was never
-            // registered must not hand "beta" to a project that takes it later.
-            if (quickChangesBefore is not null) StoreQuickChanges(quickChangesBefore);
+            // registered must not hand its choices to a project that takes it later.
+            if (deployChoicesBefore is not null) StoreDeployChoices(deployChoicesBefore);
             if (clonedCheckout) NetworkedRepositoryCheckout.RemoveIfOwned(record);
             if (provisioned is null) return;
             if (hosted)
@@ -326,15 +326,16 @@ public sealed class ProjectCreationService(ProjectRegistry projects, WorkspaceRe
             else await DeleteProvisionedRepositoryAsync(repositoryProvisioner, provisioned, loggerFactory);
         }
 
-        // Returns the value before. A name the deploy store cannot hold, such as one
-        // with a slash, still gets its project; without a stored value it reads as off.
-        string? StoreQuickChanges(string value)
+        // Returns the choices before. A name the deploy store cannot hold, such as one
+        // with a slash, still gets its project; without stored choices quick changes
+        // read as off and the Owner releases the Beta.
+        DeployProjectChoices? StoreDeployChoices(DeployProjectChoices choices)
         {
-            try { return deploySettings.InitializeQuickChanges(record.DisplayName, value); }
+            try { return deploySettings.InitializeChoices(record.DisplayName, choices); }
             catch (Exception ex)
             {
                 loggerFactory.CreateLogger("ProjectCreate").LogError(ex,
-                    "project-create-quick-changes-not-stored id={Id} value={Value}", record.Id, value);
+                    "project-create-deploy-choices-not-stored id={Id} choices={Choices}", record.Id, choices);
                 return null;
             }
         }

@@ -160,7 +160,8 @@ internal static class StudioDecisionEndpoints
                 message = "Choose a valid outcome and write a reason of up to 1,600 characters." });
 
         var design = record.Timeline[0].DesignGrounds;
-        var ownerEscalation = (design is { Shadow: false } || record.Timeline[0].ProdPromotion is not null)
+        var ownerEscalation = (design is { Shadow: false } || record.Timeline[0].ProdPromotion is not null
+                || record.Timeline[0].BetaRelease is not null)
             && record.Timeline.Last() is { TeamDecision.Role: TeamDecisionCoordinator.Outcome, Choice: null };
         if (record.Timeline.Count == request.ExpectedSteps
             && (record.Status == StudioDecisionStatuses.Open && !ownerEscalation || record.Choice == choice))

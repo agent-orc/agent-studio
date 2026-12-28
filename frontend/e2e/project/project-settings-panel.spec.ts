@@ -220,8 +220,8 @@ test('owner can configure and test a production incident webhook', async ({ page
 });
 
 
-test('Owner changes the deploy class, automatic hold and quick changes', async ({ page }) => {
-  let settings = { deployClass: 'K2', holdAutomatic: false, quickChanges: 'off' };
+test('Owner changes the deploy class, hold, quick changes and who releases the Beta', async ({ page }) => {
+  let settings = { deployClass: 'K2', holdAutomatic: false, quickChanges: 'off', betaReleaseBy: 'owner' };
   const note = 'This application has no Beta. Declare one in the deploy settings.';
   const response = () => ({ ...settings, quickChangesNote: settings.quickChanges === 'off' ? null : note });
   await page.route(/\/api\/projects\/[^/]+\/deploy\/settings$/, async route => {
@@ -235,13 +235,14 @@ test('Owner changes the deploy class, automatic hold and quick changes', async (
   const section = page.getByTestId('deploy-class-settings');
   await expect(section.getByLabel('Deploy class')).toHaveValue('K2');
   await section.getByLabel('Deploy class').selectOption('K1');
-  await section.getByLabel('Hold automatic K1 deployment').check();
+  await section.getByLabel('Hold releases').check();
   await expect(section.getByLabel('Quick changes')).toHaveValue('off');
   await expect(section.getByTestId('quick-changes-note')).toHaveCount(0);
   await section.getByLabel('Quick changes').selectOption({ label: 'Beta only' });
+  await section.getByLabel('Beta release by').selectOption({ label: 'Release manager' });
   await section.getByRole('button', { name: 'Save deploy settings' }).click();
   await expect(section.getByRole('status')).toHaveText('Deploy settings saved.');
-  expect(settings).toEqual({ deployClass: 'K1', holdAutomatic: true, quickChanges: 'beta' });
+  expect(settings).toEqual({ deployClass: 'K1', holdAutomatic: true, quickChanges: 'beta', betaReleaseBy: 'release-manager' });
   await expect(section.getByTestId('quick-changes-note')).toHaveText(note);
   const dir = process.env.JOB_RESULTS_DIR ?? results;
   fs.mkdirSync(dir, { recursive: true });

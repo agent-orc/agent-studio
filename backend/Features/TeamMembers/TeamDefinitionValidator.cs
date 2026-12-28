@@ -241,7 +241,7 @@ internal sealed partial class TeamDefinitionValidator(IServiceProvider services)
                     issues.Add(ValidationError("team-top-required", "Only the team top can hold a team hiring or editing grant.", id));
                 return;
             }
-            if (entry.DecisionKind == ReleaseManagerRole.PromoteProd && (member is null || !ReleaseManagerRole.Is(member)))
+            if (ReleaseManagerRole.ReleaseDecisions.Contains(entry.DecisionKind) && (member is null || !ReleaseManagerRole.Is(member)))
                 issues.Add(ValidationError("role-limit", $"Only the Release manager may hold '{entry.DecisionKind}'.", id));
             else if (member is null || !CanDelegate(entry.DecisionKind))
                 issues.Add(ValidationError("owner-only-operation", $"'{entry.Holder}' cannot hold '{entry.Right}' for the owner-only operation '{entry.DecisionKind}'.", id));
@@ -259,7 +259,7 @@ internal sealed partial class TeamDefinitionValidator(IServiceProvider services)
         var operations = TeamMemberAutonomy.Grantable(member.Descriptor, member.Attributes.Autonomy);
         if (!operations.Contains(OperatorOperationIds.TeamMemberDecisionRequest)) return operations;
         return ReleaseManagerRole.Is(member)
-            ? [.. operations, OperatorOperationIds.CardAcceptance, ReleaseManagerRole.PromoteProd]
+            ? [.. operations, OperatorOperationIds.CardAcceptance, .. ReleaseManagerRole.ReleaseDecisions]
             : [.. operations, OperatorOperationIds.CardAcceptance];
     }
 
@@ -283,7 +283,7 @@ internal sealed partial class TeamDefinitionValidator(IServiceProvider services)
     internal static bool CanDelegate(string kind) =>
         (TeamMemberAutonomy.AllOperations.Contains(kind) || OperatorOperationCatalog.ScopedTeamMemberOperations.Contains(kind))
             && OperatorOperationCatalog.Find(kind) is { Tier: OperatorTier.T0 or OperatorTier.T1 }
-        || kind is "dispatch.shadow.record" or ReleaseManagerRole.PromoteProd;
+        || kind == "dispatch.shadow.record" || ReleaseManagerRole.ReleaseDecisions.Contains(kind);
 
     private static void CheckCycles(IReadOnlyList<TeamRelation> relations, string kind, List<TeamDefinitionIssue> issues)
     {
