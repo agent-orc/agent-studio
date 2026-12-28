@@ -21,6 +21,7 @@ Each kind keeps its own state names, and every state belongs to one column:
 | Decision (`decision`) | `draft` | `open` | - | `decided` | `superseded` |
 | Research (`research`) | `draft` | - | `in-progress` | `published` | `outdated` |
 | Guide (`guide`) | `draft` | - | - | `current` | `archived` |
+| Goal (`goal`) | `draft` | `proposed` | `active` | - | `done` |
 
 A document without a kind uses the column names as its states. The state
 label is the state name in sentence case (`in-progress` reads In progress).
@@ -39,7 +40,9 @@ delivery, `documented` Current, `archived` Archived. Where a kind lacks the
 column, the status lands in the kind's own state: a story in `documented` is
 `done`, research or a guide in `decision-pending` is `draft`, a decision
 document in `decided` or `active` is `decided`, a guide in `decided` or
-`active` is `current`. Optional `owner` (one team member id) and `contributors`
+`active` is `current`, a goal page in `documented` is `active`. A document of
+the kind Goal belongs to exactly one goal; see
+[The page of a goal](goals.md#the-page-of-a-goal). Optional `owner` (one team member id) and `contributors`
 (team member ids) name the people; the ids come from
 `backend/Policies/team-members/*.team-member.json`.
 

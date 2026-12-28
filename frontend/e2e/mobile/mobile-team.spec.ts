@@ -100,6 +100,7 @@ const goalDetail = {
     { at: at(-200), by: 'The owner', text: 'One website runs there as a test: Reached.' },
   ],
   documents: [{ project: PROJECT.project, key: 'FIX-W4', title: 'The plan for the move' }],
+  page: { project: PROJECT.project, key: 'move-page', title: 'How the websites move' },
 };
 const limitDetail = { goal: goals[3], who: 'Noah', steps: [], journal: [], documents: [] };
 
@@ -291,6 +292,13 @@ test('one goal shows its steps, what happens next, its entries and its documents
   await expect(page.getByTestId('team-step').nth(3)).toContainText('15 January 2027');
   await expect(page.getByTestId('team-journal').first()).toContainText('Quinn · today 06:00');
   await expect(page.getByTestId('team-document').getByRole('link')).toHaveAttribute('href', '#/m/read/PROJ-001/FIX-W4');
+  const goalPage = page.getByTestId('team-goal-page');
+  await expect(goalPage).toContainText('How the websites move');
+  await expect(goalPage.getByRole('link')).toHaveText('Open page');
+  await goalPage.getByRole('link').tap();
+  await expect(page).toHaveURL(/#\/m\/read\/PROJ-001\/move-page$/);
+  await page.goBack();
+  await expect(page.getByTestId('team-goal-state')).toBeVisible();
   await page.getByTestId('mobile-page-back').tap();
   await expect(page).toHaveURL(/#\/m\/team$/);
   // An address opened directly has no list behind it; a goal that is gone says so.

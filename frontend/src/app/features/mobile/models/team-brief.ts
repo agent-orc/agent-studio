@@ -80,6 +80,8 @@ export interface TeamGoalDetail {
   readonly steps: readonly TeamStep[];
   readonly journal: readonly { readonly at: string; readonly by: string; readonly text: string }[];
   readonly documents: readonly { readonly project: string; readonly key: string; readonly title: string }[];
+  /** The goal's own document (AGT-5554); absent without one. */
+  readonly page?: { readonly project: string; readonly key: string; readonly title: string };
 }
 
 export interface TeamMemberDetail {

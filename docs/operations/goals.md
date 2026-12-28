@@ -534,6 +534,44 @@ A Dossier names the goals it serves in the `goals` field of its
 read returns the Dossiers that name the goal as `documents`, and the Dossier
 list returns `goals` for each Dossier.
 
+### The page of a goal
+
+A Dossier of the kind `goal` (label **Goal**, AGT-5554) is the page that
+explains one goal. The goal page and the phone page of the goal show it.
+
+| State | Column |
+|---|---|
+| `draft` | Draft |
+| `proposed` | Proposed |
+| `active` | In delivery |
+| `done` | Archived |
+
+The kind has no state in the column Current. A document that would land there,
+for example because all its cards are done, stays `active`.
+
+Two rules hold for such a document:
+
+1. It names exactly one goal in `goals[]`.
+2. A goal has at most one document of the kind `goal` that is not archived.
+
+Studio refuses a write that breaks a rule with 409 and `errorCode`
+`goal-document`. The sentence in `error` names the reason and, for the second
+rule, the other document. This covers setting the kind, replacing the goals
+and moving an archived goal document back to another state. A new Dossier
+cannot start with the kind `goal`, because it names no goal yet. Link it
+first, then set the kind:
+
+```sh
+studio-op doc set move-page --project AGT --goal AGT-G9
+studio-op doc set move-page --project AGT --kind goal --reason "This page explains the goal"
+studio-op doc list --project AGT --kind goal
+```
+
+To replace the page of a goal, move the old document to `done` or give it
+another kind, then set the kind of the new one. While a goal has only archived
+goal documents, its page is the one that changed last, so a finished goal
+keeps its page.
+
 ## How team members use goals
 
 The Owner decided P1 to P5 on 07.12.2026 in "Dokumente und Ziele"
@@ -617,6 +655,7 @@ carries `errorCode` and an `error` sentence:
 | 403 | `owner-required` | The move enters or leaves `paused` without the Owner role. |
 | 404 | `not-found` | The project, goal or Dossier is unknown, the goal file does not parse, or the project has no writable checkout. Reads answer the same way. |
 | 409 | `stale-revision` | See [Storage](#storage). |
+| 409 | `goal-document` | Dossier goals route: a document of the kind `goal` would not name exactly one goal, or the goal already has another one. See [The page of a goal](#the-page-of-a-goal). |
 | 409 | `invalid-transition` | A move to a known state is not allowed from the current state, or the Outcome is not achieved or already continues as a Guardrail. |
 | 409 | `rank-taken` | Another Guardrail holds the rank. |
 | 409 | `write-failed` | The goals could not be read or written, the data commit failed (for example another write moved the data branch), or no key could be issued. Read the goal again before you repeat the change. |
@@ -630,7 +669,7 @@ no `errorCode`. A request body that is not JSON gets 400 without
 | Method | Route | Purpose |
 |---|---|---|
 | GET | `/api/projects/{p}/goals` | All goals: Guardrails by rank, then Outcomes by key number, and files that do not parse (`invalid`). Each `active` or `paused` Outcome carries `computedState`, the `state` of the status route; other goals omit it. Every goal carries `problemCount`, the number of its [problems](#problems). |
-| GET | `/api/projects/{p}/goals/{key}` | One goal with history, `documents` and `revision`. |
+| GET | `/api/projects/{p}/goals/{key}` | One goal with history, `documents`, `revision` and `page`: `id`, `title` and `entryPath` of [its document of the kind `goal`](#the-page-of-a-goal), or null. |
 | GET | `/api/projects/{p}/goals/{key}/status` | The [computed state](#computed-state), permission `project.read`: `key`, `state` and `rule` (null for a goal that is not an `active` or `paused` Outcome), `reasons` (`rule`, `state`, `facts`), `forecast` (`milestoneId`, `title`, `due`, `openCards`, `medianLeadTimeHours`, `medianSource` `goal`, `project` or `none`, `acceptedGoalCards`, `forecastDate`, `late`; null without a planned milestone), `continuesWhen`, `lastTeamLeadRunAtUtc`, `spendShare`, `evaluatedAtUtc` and `problems` (`kind`, `ref`, `title`, `since`, `onIt`; see [Problems](#problems)). 404 `not-found` for an unknown project or goal. |
 | GET | `/api/projects/{p}/goals/{key}/decisions` | Readable decision records naming the goal, newest first. |
 | GET | `/api/projects/{p}/goals/{key}/journal` | The goal journal, newest first, paged with `before` and `limit`. See [Journal](#journal). |
@@ -642,6 +681,7 @@ no `errorCode`. A request body that is not JSON gets 400 without
 | POST | `/api/projects/{p}/goals/{key}/draft-decision` | Adopt, change and adopt, or reject a Draft with a reason and revision. Human Owner only. |
 | PUT | `/api/projects/{p}/goals/{key}/governance` | Rank, hard limit, threshold confirmation. Owner only. |
 | PUT | `/api/projects/{p}/workbenches/{id}/goals` | Replace the goals a Dossier serves. |
+| PUT | `/api/projects/{p}/workbenches/{id}/kind` | Set the kind of a Dossier with `kind`, `reason` and `actor`. The kind `goal` follows [two rules](#the-page-of-a-goal). |
 
 ## Goals page
 
@@ -676,6 +716,15 @@ Outcome and **Resume goal** on a paused one; both post
 optional resume date after today. The milestone timeline (U2) lists the
 milestones by due date with their display state and criteria done of total;
 opening a milestone shows its criteria and its moves with their reasons.
+
+Below the header stands the [page of the goal](#the-page-of-a-goal)
+(AGT-5554): the title of its document, the document in the sandboxed report
+frame and the link **Open document**. Answers recorded in the document are
+shown and cannot be changed here. A goal without a page shows nothing in this
+place. The phone page of the goal (`#/m/team`) shows **Open page**, which
+opens the document in the phone reader; `GET
+/api/workspaces/{w}/team-members/brief/goals/{projectId}/{key}` names it in
+`page` (`project`, `key`, `title`) and omits the field without one.
 
 **Cards by milestone** (U3, AGT-5289) lists the cards whose `goal.key` names
 the goal, read from the full board, under their `goal.milestone` in due-date

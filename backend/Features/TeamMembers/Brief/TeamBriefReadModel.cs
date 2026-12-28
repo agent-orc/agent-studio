@@ -59,7 +59,10 @@ internal sealed class TeamBriefReadModel(TeamMemberActivationStore activations, 
             entries.Select(entry => new TeamBriefJournalEntry(entry.At, By(view, entry), JournalText(view, goal, entry)))
                 .Where(entry => entry.Text.Length > 0).ToArray(),
             goal.Documents.Select(document => new TeamBriefDocument(project.Id, document.Key ?? document.Id,
-                view.Text.Title(document.Title))).ToArray());
+                view.Text.Title(document.Title))).ToArray())
+        {
+            Page = goal.Page is { } page ? new TeamBriefDocument(project.Id, page.Id, view.Text.Title(page.Title)) : null,
+        };
     }
 
     /// <summary>One member with its purpose, last results and budget; null for an unknown or former member.</summary>
