@@ -25,6 +25,8 @@ export interface RoundStop {
   readonly seat: RoundSeat;
   readonly href: string;
   readonly current: boolean;
+  /** Questions on the page that still need an answer. */
+  readonly open: number;
 }
 
 /** The value of a part that arrived, else null. */

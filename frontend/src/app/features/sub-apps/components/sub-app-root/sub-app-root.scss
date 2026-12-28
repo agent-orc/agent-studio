@@ -100,6 +100,11 @@
   .sub-app--subject .sub-app__icon { display: none; }
 }
 
+// The navigation leaves no room for the label beside the name.
+@media (width <= 840px) {
+  .sub-app--subject app-status-indicator { display: none; }
+}
+
 @media (width < 768px) {
   .sub-app__bar { padding-inline: var(--studio-spacing-4) var(--studio-spacing-3); }
 
@@ -111,7 +116,4 @@
   }
 
   .sub-app__name { max-width: 100%; }
-
-  // The subject of the page takes the line of the label.
-  .sub-app--subject app-status-indicator { display: none; }
 }

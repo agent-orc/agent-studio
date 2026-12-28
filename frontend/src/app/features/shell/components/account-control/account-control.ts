@@ -3,7 +3,7 @@ import { MenuComponent } from '@studio/ui/components/menu/menu.component';
 import type { MenuItem, MenuItemClickEvent } from '@studio/ui/components/menu/menu.types';
 import { StudioIconComponent } from '@studio/ui/components/studio-icon/studio-icon.component';
 import { AuthService } from '../../../../services/auth.service';
-import { SUB_APPS, SubAppRouteService } from '../../../sub-apps';
+import { SUB_APP_MENU } from '../../../../core/navigation/sub-app-menu.port';
 import { SessionManagerComponent } from '../../../access/lazy';
 
 export type AccountThemePreference = 'light' | 'dark' | 'system';
@@ -30,7 +30,7 @@ const THEMES: readonly { id: AccountThemePreference; label: string }[] = [
 })
 export class AccountControlComponent {
   readonly auth = inject(AuthService);
-  private readonly subApps = inject(SubAppRouteService);
+  private readonly subApps = inject(SUB_APP_MENU);
   readonly menu = input(false);
   readonly themePreference = input<AccountThemePreference>('light');
   readonly themeChange = output<AccountThemePreference>();
@@ -50,7 +50,7 @@ export class AccountControlComponent {
     const rows: MenuItem[] = [{ kind: 'header', label: 'Theme' },
       ...THEMES.map(theme => ({ kind: 'row' as const, id: 'theme-' + theme.id, label: theme.label, active: theme.id === preference })),
       { kind: 'separator' },
-      ...SUB_APPS.map(app => ({ kind: 'row' as const, id: SUB_APP_ROW + app.id, label: app.name, hint: app.state === 'experiment' ? 'Experiment' : undefined }))];
+      ...this.subApps.apps.map(app => ({ kind: 'row' as const, id: SUB_APP_ROW + app.id, label: app.name, hint: app.state === 'experiment' ? 'Experiment' : undefined }))];
     if (this.auth.networkedAuthenticated()) {
       rows.push({ kind: 'separator' },
         { kind: 'row', id: 'sessions', label: this.recovery() ? 'Register a new authenticator' : 'Sessions' }, SIGN_OUT);

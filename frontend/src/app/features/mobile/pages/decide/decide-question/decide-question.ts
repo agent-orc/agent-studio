@@ -12,12 +12,11 @@ import { MobileNotSentComponent } from '../../../kit/mobile-not-sent/mobile-not-
 import { MobileSheetComponent } from '../../../kit/mobile-sheet/mobile-sheet';
 import { MobileStateComponent } from '../../../kit/mobile-state/mobile-state';
 import { MobileUndoComponent } from '../../../kit/mobile-undo/mobile-undo';
-import { heldText, sentenceStart, waitingText } from '../../../models/decide-item';
-import { proofText, type DecideOption, type DecideQuestion, type DecideReply } from '../../../models/decide-question';
+import {
+  DecideListService, DecideQuestionService, heldText, proofText, sentenceStart, waitingText, type DecideOption, type DecideQuestion, type DecideReply,
+} from '../../../../decide';
 import { OFFLINE_REASON } from '../../../models/state-line';
 import { ANSWER_CHANGED, ANSWER_NEEDS_FACTOR, DecideOutboxService, type UnsentAnswer } from '../../../services/decide-outbox.service';
-import { DecideListService } from '../../../services/decide-list.service';
-import { DecideQuestionService } from '../../../services/decide-question.service';
 import { MobileConnectionService } from '../../../services/mobile-connection.service';
 import { MobileUpdateService } from '../../../services/mobile-update.service';
 import { MobileRouteService } from '../../../services/mobile-route.service';
