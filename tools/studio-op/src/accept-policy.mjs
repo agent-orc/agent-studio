@@ -13,6 +13,10 @@
  * build/test gate carries the server's `docs-only` evidence class
  * (projection.acceptanceEvidence) in place of build and test evidence. The
  * server records the class on the card timeline when the acceptance lands.
+ *
+ * AGT-5490: a current server answers this rule itself (AcceptanceHintPolicy.cs)
+ * as projection.acceptanceHint. The computation below is for an older server;
+ * test/accept-policy-fixtures.json holds both to the same answers.
  */
 const HUMAN_REVIEW = '5-human-review';
 const REMOTE_PASS = 'pass';
@@ -26,6 +30,17 @@ const DECISION_BLOCKERS = new Set(['human-decision-needed', 'agent-needs-input',
 // An escalation recorded on the timeline is disputed until the Owner resolves it.
 const ESCALATION_SOURCE = 'escalation-event';
 const DOCS_ONLY = 'docs-only';
+
+/** The server's hint when it sends one, else this file's own computation. */
+export function acceptanceVerdict(card, projection) {
+  const hint = projection?.acceptanceHint;
+  if (typeof hint?.acceptable !== 'boolean' || !Array.isArray(hint.reasons)) return evaluateAcceptance(card, projection);
+  return {
+    acceptable: hint.acceptable && hint.reasons.length === 0 && Boolean(hint.evidence),
+    reasons: hint.reasons.map(({ code, detail }) => ({ code, detail })),
+    evidence: hint.evidence ?? null,
+  };
+}
 
 export function evaluateAcceptance(card, projection) {
   const reasons = [];

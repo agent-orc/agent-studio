@@ -55,3 +55,6 @@ export interface RoundBoardMember {
   overview: string;
   report: string[];
 }
+
+/** The answer of the board; `date` is the day `yyyy-MM-dd` in the workspace of the project. */
+export interface RoundBoard { date: string; members: RoundBoardMember[] }

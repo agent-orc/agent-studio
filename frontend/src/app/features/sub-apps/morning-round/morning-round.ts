@@ -22,6 +22,8 @@ export const ROUND_PROJECT_KEY = 'atp.studio.morning-round.project';
 const ALL = 'all';
 /** Last segment of the page that sends the answers. */
 const MINUTES = 'minutes';
+/** The pages an address may name without a project, such as `#/apps/morning-round/quality-lead`. */
+const PAGES: readonly string[] = [ALL, MINUTES, 'setup', ...ROUND_ROLES.map(role => role.id)];
 
 function readLastProject(): string | null {
   try { return localStorage.getItem(ROUND_PROJECT_KEY); } catch { return null; }
@@ -33,7 +35,7 @@ function writeLastProject(id: string): void {
 
 /**
  * The morning round: six figures and six people on one page
- * (`#/apps/morning-round/<project>/all`), one page per role with its open
+ * (`#/apps/morning-round/<project>/all`), one page per role with its report and open
  * questions (`/<role>`), and the minutes that send the answers (`/minutes`).
  * Nothing is written before "Send" in the minutes.
  */
@@ -57,17 +59,23 @@ export class MorningRoundComponent {
 
   protected readonly projects = computed(() => this.round.projects.hasValue() ? this.round.projects.value() : []);
   private readonly address = computed(() => this.route.route()?.subPath ?? []);
+  /** Project and page of the address; a page without a project belongs to the one shown last. */
+  private readonly named = computed(() => {
+    const [first, second] = this.address();
+    return !second && PAGES.includes(first) && !findRoundProject(this.projects(), first)
+      ? { project: undefined, page: first } : { project: first, page: second };
+  });
   /** The project the address names; the one shown last, or the first one, while it names none. */
   protected readonly project = computed(() => {
-    const [segment] = this.address();
+    const segment = this.named().project;
     const projects = this.projects();
     if (segment) return findRoundProject(projects, segment);
     const last = readLastProject();
     return projects.find(project => project.id === last) ?? projects[0] ?? null;
   });
-  protected readonly unknownProject = computed(() => this.projects().length && !this.project() ? this.address()[0] : null);
+  protected readonly unknownProject = computed(() => this.projects().length && !this.project() ? this.named().project : null);
   private readonly page = computed(() => {
-    const page = this.address()[1];
+    const { page } = this.named();
     return page === MINUTES || ROUND_ROLES.some(role => role.id === page) ? page : ALL;
   });
 
@@ -77,10 +85,6 @@ export class MorningRoundComponent {
   protected readonly start = computed(() => ({ href: this.href(ALL), current: this.page() === ALL }));
   protected readonly minutes = computed(() => ({ href: this.href(MINUTES), current: this.page() === MINUTES }));
   protected readonly stop = computed(() => this.stops().find(stop => stop.current) ?? null);
-  protected readonly next = computed(() => {
-    const stops = this.stops();
-    return stops[stops.findIndex(stop => stop.current) + 1] ?? null;
-  });
   /** The project to offer when the address names one that does not exist. */
   protected readonly fallback = computed(() => {
     const [first] = this.projects();

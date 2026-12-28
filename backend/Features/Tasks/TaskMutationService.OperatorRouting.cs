@@ -100,6 +100,27 @@ public partial class TaskMutationService
         }
     }
 
+    /// <summary>
+    /// AGT-5556: writes the block between <paramref name="start"/> and
+    /// <paramref name="end"/> into the card's <c>prompt.md</c>. A block with
+    /// the same markers is replaced in place, so the brief holds it once.
+    /// <paramref name="block"/> includes both markers. False when the card is gone.
+    /// </summary>
+    internal bool WritePromptBlock(string jobId, string start, string end, string block, string? watchPath, string? actor)
+    {
+        lock (_promptAppendLock)
+        {
+            if (_scanner.FindJob(jobId, watchPath) is not { } info) return false;
+            var path = Path.Combine(info.FolderPath, "prompt.md");
+            var prompt = File.Exists(path) ? File.ReadAllText(path).Replace("\r\n", "\n") : string.Empty;
+            var from = prompt.IndexOf(start, StringComparison.Ordinal);
+            var to = from < 0 ? -1 : prompt.IndexOf(end, from, StringComparison.Ordinal);
+            var updated = to >= 0 ? prompt[..from] + block + prompt[(to + end.Length)..]
+                : string.IsNullOrWhiteSpace(prompt) ? block + "\n" : prompt.TrimEnd() + "\n\n" + block + "\n";
+            return updated == prompt || UpdateJobFile(jobId, "prompt.md", updated, watchPath, actor);
+        }
+    }
+
     /// <summary>The first non-blank line of a section, trimmed; null for an empty section.</summary>
     public static string? PromptSectionMarker(string? section)
         => section?.Replace("\r\n", "\n").Split('\n').Select(line => line.Trim())

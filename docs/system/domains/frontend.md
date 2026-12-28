@@ -427,6 +427,13 @@ lives in `features/mobile/`:
   dock open until its composer took the text.
 - `a[appMobileLink]` links to another phone page. `.m-open`, which Decide and Team
   share, lets the link of a card or row cover all of it.
+- Cards that only the Owner may accept (AGT-5490) carry `ownerReason` in the
+  phone list and `ownerAcceptance` in the attention list. On Decisions,
+  `decisionWaitingGroups` puts them in their own group of `decision-waiting-list`;
+  `decision-owner-reason` shows the sentence and opens `decision-owner-detail`
+  in place, and `decision-owner-confirm` is the one confirmation. It shares
+  `decision-member-list` with `decision-batch`, and `OwnerAcceptanceService`
+  sends each card through `DecisionActionService`.
 - `ConnectionStatusService` reports an outage only for a live connection that
   was started and then lost. The phone view starts none, so the offline guard
   lets its writes through; `MobileConnectionService` (next section) reports an
@@ -560,7 +567,15 @@ writes nothing before "Send" on its last page.
 
 - Addresses: `#/apps/morning-round/<project>/all`, `/<role>` and `/minutes`. An incomplete
   address is completed with the project shown last on this device
-  (`atp.studio.morning-round.project`), else the first one.
+  (`atp.studio.morning-round.project`), else the first one. A page without a project,
+  such as `#/apps/morning-round/quality-lead`, is completed the same way.
+- `app-round-board` (AGT-5609) shows the six tiles on the start page and at the top of
+  `project-overview-dashboard`. The overview loads it through the port `ROUND_OVERVIEW`
+  (`core/navigation/`), for the Owner only, when `GET .../morning-round` has a date or
+  `.../settings` is enabled. `roundTile` in `models/round-tile.ts` decides what a tile shows.
+- `RoundBoardService` reads the round, `/board`, `/settings` and `/runs`. A route that answers
+  404 or 403 leaves its part out: without a board the tiles show the live figures, without
+  `/runs` there is no "Run again". An unfinished run is read again every five seconds.
 - `domain/morning-round/round-roles.ts` holds the six roles with their order, title
   and portrait (`src/assets/portraits/<role>.svg`, served as
   `assets/portraits/`, only through `<img>`). `models/round-role.ts` adds the line
@@ -569,6 +584,17 @@ writes nothing before "Send" on its last page.
   "Not available" and the others stay. The member of a role is the working instance
   placed in the project, else the one in the workspace. The sentence is
   `statusReason` of its newest completed report, else the first open item.
+- The page of a member (`components/round-member/`) shows the stored text of the round
+  (`GET /api/projects/{p}/morning-round`) with the live figures, charts and comparison
+  of `.../morning-round/board`, and who made the report from `.../morning-round/runs`
+  (hidden while that route answers 404). The service reads these three only after
+  `openReports()`, and the text again every 30 seconds while a member writes. A member
+  without a text today keeps the last one of the seven days before; without any, the
+  page shows the sentence of the team report. While the board cannot be read, the page
+  shows the one figure of the first page with the entries behind it.
+- `models/round-page.ts` holds the rules of that page as pure functions: the state of
+  the run, filled placeholders, marks, source links and a stored value that differs
+  from the live one. The prepared questions open in place, without a request.
 - The figures are pure functions in `models/round-figures.ts`. "Wait for review" is
   the median of the cycle-time stage `reviewWait`.
 - The server computes the same six figures for the
@@ -591,8 +617,10 @@ writes nothing before "Send" on its last page.
   link to Settings > Google Gemini (AGT-5605). Every page with speech uses the same
   `GeminiKeyLinkComponent` from `features/secrets`.
 - `reads` and `actions` in `sub-app.registry.ts` list every route the page requests;
-  `POST /api/operator/attention/detail` only reads. `frontend/e2e/sub-apps/morning-round.spec.ts`
-  and `morning-round-decisions.spec.ts` fail for a request that is not listed.
+  `POST /api/operator/attention/detail`, `POST /api/tasks/reference-status` and
+  `POST .../morning-round/runs/plan` only read.
+  `frontend/e2e/sub-apps/morning-round.spec.ts`, `morning-round-report.spec.ts`,
+  `morning-round-board.spec.ts` and `morning-round-decisions.spec.ts` fail for a request that is not listed.
 
 ### Round player (AGT-5607)
 

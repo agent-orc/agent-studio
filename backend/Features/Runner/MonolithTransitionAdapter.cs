@@ -113,7 +113,9 @@ public static class MonolithTransitionAdapter
 
     public static bool MayClaimMergeCheck(bool integration, int regularActive, int integrationActive, int regularSlots)
         => MergeCheckAdmissionPolicy.MayClaim(integration, regularActive, integrationActive, regularSlots);
-    public static int MergeCheckQueuePriority(bool integration) => MergeCheckAdmissionPolicy.Priority(integration);
+    public static int MergeCheckQueuePriority(bool integration, bool quickCheck = false)
+        => MergeCheckAdmissionPolicy.Priority(integration, quickCheck);
+    public static bool MayReclaimExpiredGate(bool quickCheck) => MergeCheckAdmissionPolicy.MayReclaimExpired(quickCheck);
     public static bool PostMergeHostHasCapacity(int occupiedSlots, int slots, double? load, double maxLoad)
         => PostMergeSchedulingPolicy.CodingHostHasCapacity(occupiedSlots, slots, load, maxLoad);
     public static bool PostMergeClaimGateHoldsWindow(Contract.ClaimLoadGateDto? gate, double maxLoad)

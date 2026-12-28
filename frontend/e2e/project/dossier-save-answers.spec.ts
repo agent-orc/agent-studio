@@ -6,6 +6,7 @@ import { captureDecisionSurface, releaseDecision, stubDecisionDetail } from '../
 import { setTheme } from '../helpers/theme';
 import { openSidebarItem } from '../helpers/studio-nav';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
+import { fixtureMilestoneList } from '../../src/app/features/progress-story/testing/milestone-fixtures';
 
 /**
  * AGT-3875 - The owner answered every decision point of a Dossier without a
@@ -123,6 +124,7 @@ async function installMocks(page: Page, promotion: Promotion, decisionEntries?: 
     project: PROJECT, focus: `document:${WORKBENCH_ID}`, nodes: [], edges: [], lineage: [],
     facets: { kinds: [], areas: [], states: [], owners: [] }, budget: 50, budgetExceeded: false, hasRelations: false,
   }));
+  await page.route(/\/api\/projects\/[^/]+\/milestones(\?|$)/, route => json(route, fixtureMilestoneList([])));
   await page.route('**/api/product-state**', route => json(route, {
     project: PROJECT, availability: 'unavailable', cards: [], documents: [], paths: [], environments: [], releases: [],
   }));

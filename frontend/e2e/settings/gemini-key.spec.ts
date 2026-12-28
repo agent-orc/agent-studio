@@ -3,6 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { expectNoHorizontalOverflow, json, mockBackend, phoneCapture } from '../helpers/mobile-phone';
 import { expectOnlyListedReads, expectTouchTargets, mockRound, openRound, secretsAnswer } from '../helpers/morning-round';
 import { setTheme } from '../helpers/theme';
+import { connectStudio } from '../helpers/touch-target';
 
 /**
  * AGT-5605: Settings > Google Gemini stores, tests, replaces and removes the
@@ -19,7 +20,7 @@ const WIDTHS = [{ width: 1440, height: 900 }, { width: 390, height: 844 }];
 async function mockKey(page: Page) {
   const boot = await mockBackend(page);
   // Without the live connection Studio counts as offline and sends no change.
-  await page.unroute('**/hubs/**');
+  await connectStudio(page);
   const state = { received: [] as string[], version: 0, lastUsedAt: null as string | null, result: 'ok', calls: [] as string[] };
   const record = () => ({
     reference: `secret://workspace/${NAME}`, scope: 'workspace', scopeKind: 'workspace', name: NAME, status: 'active',
@@ -141,7 +142,7 @@ for (const size of WIDTHS) {
       const link = page.getByTestId('gemini-key-link');
       await expect(link).toBeVisible();
       await expectNoHorizontalOverflow(page, 'the morning round');
-      await expectTouchTargets(page, 'the morning round');
+      if (size.width === 390) await expectTouchTargets(page, 'the morning round');
       for (const theme of ['light', 'dark'] as const) {
         await setTheme(page, theme);
         await store(page, `morning-round-${size.width}--${theme}`);

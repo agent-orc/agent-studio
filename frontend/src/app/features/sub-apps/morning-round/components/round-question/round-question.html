@@ -1,5 +1,5 @@
 <div class="question" role="group" [attr.aria-labelledby]="'question-' + row().id" data-testid="morning-round-question" [attr.data-occurrence]="row().id">
-  <h4 #heading class="question__title" tabindex="-1" [id]="'question-' + row().id">{{ title() }}</h4>
+  <h3 #heading class="question__title" tabindex="-1" [id]="'question-' + row().id">{{ title() }}</h3>
   @if (row().result?.kind === 'changed') {
     <p class="question__warning" role="alert" data-testid="morning-round-changed">This question changed since you read it. Nothing was sent. Please look again.</p>
   }
@@ -22,7 +22,8 @@
         <span class="option__body">
           <span class="option__label">{{ option.label }}</span>
           @if (option.recommended) { <app-status-indicator tone="success" label="Recommended" /> }
-          @if (option.text) { <span class="option__text">{{ option.text }}</span> }
+          @if (option.text?.trim()) { <span class="option__text">{{ option.text }}</span> }
+          @else if (noteOn(option.id); as said) { <span class="option__text" data-testid="morning-round-option-note">{{ said.name }}: {{ said.consequence }}</span> }
         </span>
       </label>
     }

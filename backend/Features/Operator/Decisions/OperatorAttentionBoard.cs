@@ -69,6 +69,10 @@ public sealed class OperatorAttentionBoard
         fact.Type == OperatorDecisionTypes.HumanReviewReady && fact.Project is not null && fact.CardKey is { } key
         && _projects.GetValueOrDefault(fact.Project)?.GetValueOrDefault(key) is { ConceptReview: not null };
 
+    /// <summary>The live card a project-scoped key names, or null.</summary>
+    internal TaskInfo? Card(string? project, string? key) => project is null || key is null ? null
+        : _projects.GetValueOrDefault(project)?.GetValueOrDefault(key);
+
     private string? WaitingBatch(TaskInfo card)
     {
         if (!_owners.TryGetValue(card, out var owner)) _owners[card] = owner = _waitingBatch(card);
