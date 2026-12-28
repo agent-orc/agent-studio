@@ -1,6 +1,6 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, computed, inject, signal } from '@angular/core';
-import { type Subscription, timeout } from 'rxjs';
+import { type Subscription, map, timeout } from 'rxjs';
 import type { MobilePageState } from '../../../models/state-line';
 import { DeviceCopyStore } from '../../../services/device-copy.store';
 import { MobileScrollService } from '../../../services/mobile-scroll.service';
@@ -8,7 +8,14 @@ import { onPersonGone } from '../../../services/person';
 import type { NowResponse } from '../models/now.model';
 
 export const NOW_REFRESH_MS = 20_000;
+/** Pages that only show the usage read it again after this time. */
+const USAGE_FRESH_MS = 5 * 60_000;
 const REQUEST_TIMEOUT_MS = 15_000;
+
+function checked(response: NowResponse): NowResponse {
+  if (!Array.isArray(response?.unavailable)) throw new Error('The answer is not the state of the Studio.');
+  return response;
+}
 
 /**
  * Reads `GET /api/operator/now` every 20 seconds while the page is open and
@@ -74,12 +81,19 @@ export class MobileNowService {
     };
   }
 
+  /** For the usage in the page header: ask only when the last answer is older than five minutes. */
+  ensure(): void {
+    const at = this.receivedAt();
+    if (this.request && !this.request.closed) return;
+    if (at === null || this.fromCopy() || Date.now() - at > USAGE_FRESH_MS) this.refresh();
+  }
+
   /** Ask now. A request that is still open belongs to an earlier look and is dropped. */
   refresh(): void {
     this.clockState.set(Date.now());
     this.request?.unsubscribe();
     const copied = this.response() ? null : this.showCopy();
-    this.request = this.http.get<NowResponse>('/api/operator/now').pipe(timeout(REQUEST_TIMEOUT_MS)).subscribe({
+    this.request = this.http.get<NowResponse>('/api/operator/now').pipe(timeout(REQUEST_TIMEOUT_MS), map(checked)).subscribe({
       next: response => {
         const now = Date.now();
         this.receivedAt.set(now);

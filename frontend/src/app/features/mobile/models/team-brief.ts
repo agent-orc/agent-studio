@@ -198,6 +198,15 @@ export function memberTitle(member: TeamMember): string {
   return member.name.toLowerCase().includes(role) ? member.name : `${member.name}, ${role}`;
 }
 
+/** Roles whose id is not their title in lower case. */
+const ROLE_IDS: Readonly<Record<string, string>> = { 'deployment-and-hosting': 'deployment-hosting', review: 'review-lead' };
+
+/** The id of an agent role from its title, for the portrait: "Chief of staff" is `chief-of-staff`. */
+export function roleId(title: string): string {
+  const id = title.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  return ROLE_IDS[id] ?? id;
+}
+
 export function lastRunText(member: TeamMember, now: Date): string {
   return member.lastRun ? `${member.lastRun.text} ${sentenceStart(momentText(member.lastRun.at, now))}` : 'No result yet';
 }

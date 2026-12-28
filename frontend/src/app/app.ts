@@ -247,7 +247,7 @@ export class App implements OnInit, OnDestroy {
   readonly subApps = inject(SubAppRouteService);
   /**
    * AGT-5394: the phone view (`#/m/...`). Injected next, so its entry rule
-   * can send a phone to `#/m/decide` before any desktop service reads the hash.
+   * can send a phone to `#/m/today` before any desktop service reads the hash.
    */
   readonly mobileRoute = inject(MobileRouteService);
   /** A sub-app or the phone view owns the window and the address; the desktop is not running. */
