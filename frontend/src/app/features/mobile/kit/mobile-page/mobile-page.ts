@@ -1,15 +1,15 @@
-import { NgTemplateOutlet } from '@angular/common';
-import { ChangeDetectionStrategy, Component, inject, input, output } from '@angular/core';
-import { MOBILE_MENU } from '../mobile-menu';
+import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
+import { MobileHeaderActionsComponent } from '../mobile-header-actions/mobile-header-actions';
 
 /**
  * Frame of one phone page: title, one line below it (the `lead` text, or the
  * `[mobileLead]` slot for a line with a status), the content slot, an optional
- * back button and a sticky action area (`[mobileActions]`).
+ * back button and a sticky action area (`[mobileActions]`). A page of the
+ * navigation bar also shows the usage of the AI subscriptions.
  */
 @Component({
   selector: 'app-mobile-page',
-  imports: [NgTemplateOutlet],
+  imports: [MobileHeaderActionsComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './mobile-page.html',
   styleUrl: './mobile-page.scss',
@@ -22,6 +22,4 @@ export class MobilePageComponent {
   /** Short text in the middle of the top row of a sub-page, for example "1 of 6". */
   readonly context = input<string | null>(null);
   readonly backRequest = output<void>();
-
-  protected readonly menu = inject(MOBILE_MENU, { optional: true });
 }

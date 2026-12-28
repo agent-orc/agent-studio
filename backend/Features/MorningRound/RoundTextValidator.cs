@@ -12,7 +12,7 @@ public static class RoundTextRefusals
     public const string InvalidId = "invalid-id";
     public const string MissingText = "missing-text";
     public const string TextTooLong = "text-too-long";
-    /// <summary>Too many or too few details, questions or decision notes.</summary>
+    /// <summary>Too many or too few details, questions, decision notes or spoken texts.</summary>
     public const string WrongCount = "wrong-count";
     /// <summary>The text contains <c>&lt;</c> or <c>&gt;</c>.</summary>
     public const string Markup = "markup";
@@ -45,6 +45,11 @@ public static class RoundTextValidator
     public const int AnswerLimit = 400;
     public const int ConsequenceLimit = 240;
     public const int ObjectionLimit = 240;
+    public const int ReportTitleLimit = 90;
+    public const int ReportPartLimit = 500;
+    public const int FirstSpokenLimit = 120;
+    public const int SpokenLimit = 300;
+    public const int MaxSpoken = 4;
     public const int MaxDetails = 4;
     public const int MinQuestions = 2;
     public const int MaxQuestions = 4;
@@ -125,6 +130,25 @@ internal sealed partial class RoundTextPass
                 Refuse(RoundTextRefusals.SelfObjection, "objection.toInstanceId", "A member does not object to its own text.");
             Text("objection.text", objection.Text, RoundTextValidator.ObjectionLimit);
             Sources("objection.sources", objection.Sources, required: true);
+        }
+        if (text.Report is { } report)
+        {
+            Text("report.title", report.Title, RoundTextValidator.ReportTitleLimit);
+            if (report.Parts is not { } parts) Missing("report.parts");
+            else
+            {
+                Text("report.parts.happened", parts.Happened, RoundTextValidator.ReportPartLimit);
+                Text("report.parts.reason", parts.Reason, RoundTextValidator.ReportPartLimit);
+                Text("report.parts.next", parts.Next, RoundTextValidator.ReportPartLimit);
+                Text("report.parts.unknown", parts.Unknown, RoundTextValidator.ReportPartLimit);
+            }
+        }
+
+        if (text.Spoken is { } spoken)
+        {
+            Count("spoken", spoken.Count, 1, RoundTextValidator.MaxSpoken);
+            for (var index = 0; index < spoken.Count; index++)
+                Text($"spoken[{index}]", spoken[index], index == 0 ? RoundTextValidator.FirstSpokenLimit : RoundTextValidator.SpokenLimit);
         }
         return new RoundTextCheck(_refusals, _used.OrderBy(fact => fact.Id, StringComparer.Ordinal).ToArray());
     }

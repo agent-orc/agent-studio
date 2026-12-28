@@ -969,6 +969,13 @@ stopped line: with `LineStopped` and an incident age of two hours it returns
 `EnvironmentEvidence` is set. Without `LineStopped` it keeps the AGT-4102
 behaviour and never asks.
 
+`ReviewRedTestPolicy` (AGT-5621) decides what a settled review with the outcome
+`IntegrationBranchDefect` means for one named test: `OpenRepair`, `AddEvidence`
+on the repair that already names it, or `Drop` with a reason. The facts and
+their order are in the [review domain](../domains/review.md). It has no action
+for a quarantine or a line stop. `ClosesWithRepair` closes an incident that only
+reviews reported when its repair card is Completed or archived.
+
 `PostMergeEnvironmentFaultPolicy` (AGT-4760) decides the environment-fault
 rules of post-merge measurement: `ProvidesReferenceEnvelope` (every cgroup kind
 except `unavailable`), `HostMayExecute` (the reported envelope, else the host's

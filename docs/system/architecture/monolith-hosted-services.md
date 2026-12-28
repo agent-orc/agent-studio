@@ -199,6 +199,7 @@ Registration abbreviations: `!PD` means not the PublicDemo execution profile;
 | ChroniclerWorker | !PD | report | Every five minutes, proposes one milestone per new release, approved concept or reached goal of a project with an active Chronicler and asks its team through `TeamDecisionCoordinator` to confirm it; a team decision is applied as the milestone's confirmation or rejection (AGT-5025, [chronicler](../contracts/chronicler.md)). No lane move. |
 | TeamMemberNotesWorker | !PD | apply-recover | Consolidates project team member notes and flushes the daily Git batch through the managed repository writer. |
 | TeamMemberRunNowWorker | !PD | apply-recover | Plans stored Run now requests with one team member pass per workspace, eight seconds after the first request and after a restart (AGT-5409, [Run now contract](../../persona-team/index.html#api-contract)). No lane move. |
+| MorningRoundWorker | !PD | apply-recover | Every 30 seconds and at once after a person starts a run, starts the morning round that is due, plans the sessions of its members and ends the ones no host took (AGT-5544, [runs of the morning round](../contracts/filesystem.md#runs-of-the-morning-round-agt-5544)). A project without the setting is skipped. No lane move. |
 | StudioProjectDataWorker | !PD | apply-recover | Copies each project's legacy goals and rules into the Studio data repository with an immutable receipt and removes the copied files through the managed repository writer (AGT-4983). |
 | GateEnvironmentRetryHostedService | !PD | decide, operator | AI Operator decider `gate-environment-retry` (`GateEnvironmentRetryPolicy`). Effect: `GateEnvironmentRetryService` replays or parks. The operator's Retry integration intent is validated, not decided. |
 | OperatorSweepHostedService | !PD | decide, switched | `OperatorSweep` profile (`OperatorSweepPolicy`). Effect: `MonolithOrchestrationApplier` with `OperatorSweepActions`. |
@@ -212,7 +213,7 @@ Registration abbreviations: `!PD` means not the PublicDemo execution profile;
 | HostedVolumeBackupWorker | !PD, not Test | infra | Authority host (IP-D5 daily declared-volume backups through the host adapter; no lane decision) |
 | BackupHostedService | not Test | infra | Authority host (AGT-3574 scheduled encrypted installation backups, retention, restore verification and off-host copy; no lane decision) |
 | CardPreviewSweep | !PD, not Test | infra | Authority host. Reconciles green deliveries, integration and expiry into fenced preview deploy and removal jobs; it does not move cards. |
-| QuickChangeWorker | !PD, not Test | infra | Authority host (AGT-5565). Checks each delivered card with a quick mark once, replays its change onto the live commit and stores a prepared or refused record; it does not move cards. |
+| QuickChangeWorker | !PD, not Test | infra | Authority host (AGT-5565, AGT-5566). Checks each delivered card with a quick mark once, replays its change onto the live commit and stores a prepared or refused record. Then runs the one short check of each prepared record on a gate host and stores its result; it does not move cards. |
 | InstanceDeployWorker | !PD, not Test | infra | Authority host (AGT-3879). Records the running version as the live instance release on first start and refreshes the git-derived instance deploy facts; it does not move cards. |
 | StudioReleasesWorker | !PD, not Test | infra | Authority host (AGT-4055). Refreshes the Studio release read model and remembers running revisions absent from deploy reports; no card, deploy or lane transition. |
 | ProductStateWorker | !PD, not Test | infra | Authority host (AGT-4785). Refreshes the product-state facts (deploy releases, environments, card badges and the commit-keyed path history of the integration branch) of the projects someone asked about, so `GET /api/product-state` starts no Git; no card, deploy or lane transition. |
@@ -224,6 +225,7 @@ Registration abbreviations: `!PD` means not the PublicDemo execution profile;
 | SteerTimeoutMonitorHostedService | !PD | decide, operator | AI Operator decider `steer-timeout` (`SteerTimeoutPolicy`). Effect: `SteerTimeoutMonitor`. |
 | ParkedCardRecallSweepHostedService | always | decide, operator | AI Operator decider `parked-review-recall`. The authority rechecks proof and applies the fenced review retry through `ParkedCardRecallSweep`. |
 | DocumentDecisionAcceptance | !PD, not Test | infra | Replays linked Accepted card evidence into document decisions. |
+| GoalPageReconciler | !PD, not Test | apply-recover | Every five minutes, moves the page of an Outcome whose goal move committed but whose page move failed or was interrupted ([Archive and return](../../operations/goals.md#archive-and-return)). No lane move. |
 | WikiCacheWarmupService | always | infra | Authority host |
 | WikiPublicationSyncService | always | infra | Authority host |
 | CliVersionMonitorHostedService | not Test | infra | Authority host |

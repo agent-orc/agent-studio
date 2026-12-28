@@ -119,7 +119,11 @@ internal sealed partial class MorningRoundStore(IConfiguration configuration, IL
     private static string PathFor(string folder, DateOnly date) =>
         Path.Combine(folder, date.ToString(DateFormat, CultureInfo.InvariantCulture) + ".json");
 
-    private string Folder(string workspaceId, string projectId) => ProjectFolder(_root!, workspaceId, projectId);
+    /// <summary>False without an installation task repository; nothing can be stored then.</summary>
+    internal bool Available => _root is not null;
+
+    /// <summary>The folder of a project's rounds; <see cref="RoundRunStore"/> keeps its files there too.</summary>
+    internal string Folder(string workspaceId, string projectId) => ProjectFolder(_root!, workspaceId, projectId);
 
     /// <summary>The folder of the stored rounds; null without an installation task repository.</summary>
     internal static string? RootOf(IConfiguration configuration) => configuration["TaskRepository"] is { Length: > 0 } repository

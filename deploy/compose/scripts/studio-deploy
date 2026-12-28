@@ -70,6 +70,9 @@ RETAINED_VERSIONS = 2
 RETAINED_SECONDS = 7 * 24 * 3600
 NOT_RETAINED = ("Open tabs lose their files at this switch: the frontend does not serve " + RETAINED_MOUNT
                 + ". Owner step: studio-deploy.md, Files for open tabs")
+# Two starts of 240 s, the records on the copy, the logs and the cleanup.
+PREFLIGHT_SECONDS = 900
+NO_WAY_BACK = "no-way-back"
 LIVE_MOUNT = "/srv/live"
 NOT_LIVE = "Quick interface changes are not possible: "
 APPROVER = "/usr/local/sbin/studio-deploy-approve"
@@ -356,6 +359,27 @@ def build_result(status):
 
 
 STACK_PATH = "deploy/compose/monolith-networked"
+
+
+def reverse_start_result(output):
+    """What the preflight said about the start of the live version on the copy the candidate wrote to."""
+    found = re.findall(r"^reverse-start=([a-z-]+) seconds=([0-9]+)$", output, re.M)
+    # An older installed preflight has no second start. That proves nothing about the way back.
+    result, seconds = found[-1] if found else ("not-reported", 0)
+    return {"result": result, "seconds": int(seconds)}
+
+
+def reverse_start_note(reverse):
+    if reverse["result"] == "healthy":
+        return None
+    return f"Way back not proven: {reverse['result']}. Owner fact {NO_WAY_BACK}"
+
+
+def way_back_facts(reverse, live, commit):
+    """The Owner fact of a second start that failed. The rule for waiting is not part of this service."""
+    if reverse is None or reverse["result"] == "healthy":
+        return []
+    return [{"rule": NO_WAY_BACK, "subject": "live version", "old": live, "new": commit}]
 
 
 def release_stack(commit):
@@ -843,6 +867,7 @@ class Installation:
     needs_token = True
     prepared = None
     check = None
+    reverse_start = None
     # Null until the attempt closes admission.
     phase = cause = None
     outage = None
@@ -860,7 +885,6 @@ class Installation:
     kind = None
     health_seconds = 180
     trial_options = ()
-    trial_seconds = 300
 
     def __init__(self, config, commit, skip_review):
         self.read_config(config)
@@ -1733,9 +1757,11 @@ class Installation:
                 raise Refusal("preflight API repository differs from the live stack")
             self.check_candidate_images()
             output = run(["sudo", "-n", self.studio["preflight"], self.tag, "240", *self.trial_options],
-                         seconds=self.trial_seconds)
+                         seconds=PREFLIGHT_SECONDS)
             (self.journal / "preflight.log").write_text(output + "\n")
-            return self.retain_web_assets(services)
+            self.reverse_start = reverse_start_result(output)
+            notes = (reverse_start_note(self.reverse_start), self.retain_web_assets(services))
+            return "\n".join(filter(None, notes)) or None
         except ERRORS as error:
             raise Refusal(f"preflight failed, not switched: {error}") from error
 
@@ -3029,7 +3055,10 @@ class Preparation(PreparedResult, Builder):
             "agentHostReleaseId": self.release_id, "workerCommit": self.worker_commit,
             "reviewImage": {"ref": self.review_ref, "id": self.review_id} if self.review_id else None,
             "verification": self.check and {key: self.check[key] for key in ("result", "repeatedTests")},
-            "ownerFacts": self.owner_facts, "serviceUpdate": self.service_update,
+            "reverseStart": self.reverse_start,
+            "ownerFacts": None if self.owner_facts is None else [
+                *self.owner_facts, *way_back_facts(self.reverse_start, self.previous, self.commit)],
+            "serviceUpdate": self.service_update,
         }
 
     def stack_check(self):
@@ -3077,9 +3106,8 @@ class ServerOnly(Builder):
     actions = ("scope", "verification", "builds", "catalog_before", "preflight",
                "switch_window", "idle_lane", "override", "switch")
     health_seconds = 240
-    # The live version starts on the same copy after the new one. Each start has 240 seconds.
+    # A live version that fails on the copy of the new one stops the attempt.
     trial_options = ("--then-live",)
-    trial_seconds = 720
 
     def __init__(self, config, commit, short_check):
         super().__init__(config, commit, not config.get("review"))

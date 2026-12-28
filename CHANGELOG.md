@@ -46,6 +46,7 @@ Studio, not in the generated sections.
 
 ### Added
 
+- Settings > Google Gemini stores the one Gemini key of the workspace for the speech functions. The Owner saves, tests, replaces and removes it there, and it is never shown again. `POST /api/workspace/gemini/test` answers `ok`, `refused`, `quota` or `unreachable`. See `docs/operations/security/secret-provider.md` (AGT-5605).
 - A prepared version names the changes that need the Owner: stored data, roles, sign-in and server setup, with the old and the new value. `prepared.json` lists them in `ownerFacts` and marks a new deploy service with `serviceUpdate`. Nothing is stopped. See `docs/operations/setup/studio-deploy.md`, "Owner facts" (AGT-5535).
 - The server computes the figures of the morning round (AGT-5603). `GET /api/projects/{project}/morning-round/board` returns three key figures, a comparison and the chart data of all widgets for each of the six roles, and says in plain words what nobody measures. The Owner chooses the widgets of the overview and the report per role with `PUT .../board/{roleId}/choice`.
 - The Studio web server can take the interface from the folder `web-live` below `STUDIO_DATA_DIR`. Switching its link `current` needs no restart, and without the link the interface comes from the image as before. A normal deploy removes the link, a way back restores it, and version folders older than seven days are removed. An installed stack needs one Owner step, described in `docs/operations/setup/studio-deploy.md` (AGT-5569).
@@ -78,6 +79,7 @@ Studio, not in the generated sections.
 - Legacy-plane completion contract test: claim over `/api/runner/claim`, the production slot, continuation evidence and completion request, accepted by `POST /api/runner/completion`; it fails on the 0.9.3 runner code (AGT-2985).
 - The deployment regression scenario runs the coding attempt on both runner planes: a new smoke step boots the backend monolith, a second real runner and a smart-HTTP fixture repository for the legacy plane the fleet uses (AGT-2985).
 - `agent-runner-deploy` waits up to ten minutes after a promotion for an accepted completion and otherwise prints the rollback command; `agent-runner-deploy verify-completions` reruns the check (AGT-2985).
+- The morning round has a page "Schedule and skills" for the Owner (AGT-5610), at `#/apps/morning-round/setup` and from the card "Team" in the general settings of a project. It holds the schedule, the tokens of the day, the run of today with "Write again" per member, the skills behind the reports, the widgets of each member, and earlier runs. A suggestion for a skill or a widget becomes a card in the backlog.
 
 ### Changed
 

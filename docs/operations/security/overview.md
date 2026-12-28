@@ -1313,7 +1313,8 @@ readers and people with `workspace.read` in a project of the workspace see the
 item. See [Team stands still](../../system/domains/tasks.md#team-stands-still-agt-5391).
 
 `GET .../team-members/brief` and its details
-`/brief/goals/{projectId}/{key}` and `/brief/members/{instanceId}` declare
+`/brief/goals/{projectId}/{key}`, `/brief/archive` and
+`/brief/members/{instanceId}` declare
 `workspace.read` as the other team member reads do; they return only goals,
 card titles and documents of projects the person may read, no grant ids, and
 whether the person is the Owner who may renew.

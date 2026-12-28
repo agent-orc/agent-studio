@@ -226,6 +226,15 @@ public static class GitReadSpawnScenarios
                 await host.Get("/api/admin/instructions/team-members/quality-lead");
                 await host.Get("/api/admin/instructions/");
             }),
+        Scenario("Skills of the morning round (AGT-5544)", "Morning round",
+            ["/api/projects/{projectName}/morning-round/skills"],
+            async host =>
+            {
+                // As above: the history of the skill files is read outside the request.
+                var url = $"/api/projects/{Uri.EscapeDataString(GitFactsBoardFixture.ProjectName)}/morning-round/skills";
+                await host.Get(url);
+                await host.Get(url);
+            }),
         Scenario("Morning round board: cold, warm (AGT-5603)", "Morning round",
             [Wiki + "/morning-round/board"],
             async host =>
@@ -287,13 +296,15 @@ public static class GitReadSpawnScenarios
                 Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             }),
         Scenario("Team view: cold and published catalogue", "R13",
-            ["/api/workspaces/{id}/team-members/brief", "/api/workspaces/{id}/team-members/brief/goals/{projectId}/{key}",
+            ["/api/workspaces/{id}/team-members/brief", "/api/workspaces/{id}/team-members/brief/archive",
+             "/api/workspaces/{id}/team-members/brief/goals/{projectId}/{key}",
              "/api/workspaces/{id}/team-members/brief/members/{instanceId}"],
             async host =>
             {
                 // TeamBriefEndpointsTests reads an existing goal and member under the same strict guard.
                 var url = $"/api/workspaces/{DefaultWorkspace.Id}/team-members/brief";
                 await host.GetCold(url);
+                await host.GetCold($"{url}/archive");
                 await host.GetCold($"{url}/goals/{host.ProjectId}/ALPHA-G1");
                 await host.GetCold($"{url}/members/prs_unknown");
                 host.Services.GetRequiredService<AgentStudio.Docs.ProjectDocsService>()

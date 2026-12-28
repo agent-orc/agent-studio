@@ -20,9 +20,14 @@
         <div class="goal-page__title">
           <h1 id="goal-page-title" data-testid="goal-page-title">{{ goal.title }}</h1>
           <span class="goal-page__key">{{ goal.key }}</span>
-          <app-status-indicator tone="neutral" [label]="lifecycle()" [compact]="true" detail="Lifecycle state" testId="goal-page-lifecycle" />
+          <app-status-indicator [tone]="goal.state === 'achieved' ? 'success' : 'neutral'" [label]="lifecycle()" [compact]="true" detail="Lifecycle state" testId="goal-page-lifecycle" />
           @if (computedState(); as state) {
             <app-status-indicator [tone]="state.tone" [label]="state.label" detail="Computed state" testId="goal-page-state" />
+          }
+          @if (archived() !== null) {
+            <p class="goal-page__archived" data-testid="goal-page-archived">
+              {{ lifecycle() }}@if (goal.archivedAt) { on {{ goal.archivedAt | date: 'd MMM y' }}}. {{ archived() }}
+            </p>
           }
         </div>
         @if (isOwner()) {

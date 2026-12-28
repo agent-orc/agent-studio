@@ -419,12 +419,17 @@ public sealed class RemoteReviewExecutor
             }
 
             var attached = DurableReviewProcess.Attach(slot);
+            await using var memoryThrottle = WorkerMemoryThrottleWatch.Start(
+                () => WorkerMemorySubject.From(slot.WorkerDirectory, slot.ProcessId, slot.ProcessStartedAtUtc),
+                slot.AttemptId, _options, _log,
+                line => ReviewWorkerMemoryEvidence.Append(slot.WorkerDirectory, line, _clock.GetUtcNow()));
             while (true)
             {
                 ThrowIfAuthorityLost();
                 var result = attached.ReadResult();
                 if (result is not null)
                 {
+                    await memoryThrottle.DisposeAsync();
                     slot = SaveSlot(slot with { Phase = "finalizing" });
                     return await FinalizeResultAsync(slot, workspace, result, shutdown);
                 }
@@ -456,6 +461,7 @@ public sealed class RemoteReviewExecutor
                         attached = DurableReviewProcess.Attach(slot);
                         continue;
                     }
+                    await memoryThrottle.DisposeAsync();
                     return await FinalizeInfrastructureAsync(
                         slot,
                         workspace,
@@ -808,6 +814,7 @@ public sealed class RemoteReviewExecutor
         if (failureClassification == "DiskFull")
             await RunnerDiskAdmission.WaitForRecoveryAsync(_options, _log, ct);
         if (!ReportWorkerEnvelope(slot)) return 3;
+        evidence = ReviewWorkerMemoryEvidence.Attach(evidence, slot.WorkerDirectory, _log);
         if (failureClassification is not null)
         {
             var capabilityLease = _authority.Lease;

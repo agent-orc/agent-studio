@@ -246,10 +246,14 @@ only replace it with another checked text.
 | `questions` | 2 to 4 of `{question, answer, mark, sources}`; at most 160 and 400 characters |
 | `decisionNotes` | At most 10 of `{subjectKey, optionId, consequence}`; at most 240 characters |
 | `objection` | `{toInstanceId, text, sources}` or null; at most 240 characters |
+| `report` | Optional: `{title, parts: {happened, reason, next, unknown}}`; at most 90 characters for the title and 500 for each part |
+| `spoken` | Optional: 1 to 4 texts for the voice; at most 120 characters for the first and 300 for the others |
 
 A mark is `proven`, `derived` or `unknown`. A source is `{kind, ref}` with kind
 `card`, `goal`, `deploy`, `report` or `figure`. The reference of a card is its
 key. The file holds no field for a card title or lane; the page reads both live.
+A text from before AGT-5544 has no `report` and no `spoken`; both are absent
+then and the text stays valid. A session of a member always has to send them.
 
 A number in a text is a placeholder `{f:<fact id>}`. It counts with the length of
 its value. The only digits written out are a date, a time or a version of the
@@ -267,7 +271,7 @@ refusal has a code, a field and a message, and a refused text is not stored:
 | `invalid-id` | A missing identifier, or one with `<` or `>` |
 | `missing-text` | An empty text or list entry |
 | `text-too-long` | A text over its limit |
-| `wrong-count` | Too many or too few details, questions or decision notes |
+| `wrong-count` | Too many or too few details, questions, decision notes or spoken texts |
 | `markup` | `<` or `>` in a text |
 | `typed-number` | Any other digit |
 | `malformed-placeholder` | A brace that is not part of `{f:<fact id>}` |
@@ -283,8 +287,65 @@ refusal has a code, a field and a message, and a refused text is not stored:
 returns the newest round. When no round is stored, `date` is null and `members`
 is empty. The route needs the Owner role (`workspace.administer`); any other
 signed-in person gets 403. An unknown project answers 404 `not-found`, another date format 400
-`invalid-date`, and an unreadable file 500 `round-unreadable`. No route writes a
-round; the sessions of the members do that inside Studio.
+`invalid-date`, and an unreadable file 500 `round-unreadable`. No route takes a
+text; the sessions of the members write them inside Studio.
+
+### Runs of the morning round (AGT-5544)
+
+Two files beside the rounds of a project hold its settings and its runs. They
+are data of the Studio server and never part of `project.yml`:
+
+- `settings.json`: `{schemaVersion, settings: {enabled, days, start, changedAtUtc}}`.
+  Without the file the round is off, with the days `working` and the start `07:00`.
+- `runs.json`: `{schemaVersion, runs: [...]}` with the runs of the last 35 local
+  days, newest first. A run has its id, local day, start, end, starter and
+  members. A member has its start time, state, tokens, reason, skills and the
+  values of its own facts, which later rounds compare themselves with.
+
+A switched-on round starts at `start` in the time zone of the workspace, on
+Saturday and Sunday only when `days` is `all`. When the clock skips that hour,
+it starts at the first time after the gap. Each day has one run of the schedule.
+A round that is switched on or changed after its start time runs for the first
+time on the next chosen day. One run at a time is open per project; the daily run
+waits for a run that a person started.
+
+The session of a member is a team member session with the wake cause
+`round.daily` or `round.manual`. The chief of staff starts when the others are
+finished, at the latest 20 minutes after them. A session that no host takes
+within 20 minutes of its start time ends with the reason `no-host`. All runs of
+one project and local day share 120,000 tokens; a session beyond them ends with
+`over-limit`. The sessions use the token pool of the workspace, but neither the
+weekly tokens nor the weekly sessions of their member.
+
+Studio reads the grounds inside the backend and gives every fact an id. The
+instructions come from two skills, `morning-round` and the one of the role:
+`.agents/skills/<name>/SKILL.md` of the project when it is a regular file of at
+most 6,000 characters with numbered rules, else
+`prompts/runtime/morning-round/<name>.md`. Texts are written in
+`Cards:ReaderLanguage`, and in German when it is not set. A refused answer goes
+back to the session once. A second refusal stores the member as `failed` with
+`round-text-refused`, or `response-schema-invalid` for a wrong format. A failed
+run never removes a text of the day.
+
+The routes below need the Owner role (`workspace.administer`). An unknown
+project answers 404 `not-found` and an unreadable file 500 `round-unreadable`.
+
+| Route under `/api/projects/{projectName}/morning-round` | Answer |
+|---|---|
+| `GET /settings` | `{enabled, days, start, tokenLimit, tokensUsedToday, nextRunUtc}` |
+| `PUT /settings` with `{enabled, days, start}` | The settings as above; 400 `invalid-settings` when a field is missing or unknown. Switching off ends the sessions that have not started with `round-switched-off` |
+| `POST /runs/plan` with `{scope, instanceIds?}` | `{instanceIds, estimatedTokens, tokensLeft}`; it starts nothing |
+| `POST /runs` with `{scope, instanceIds?, allowOverLimit?}` | 202 `{runId}` |
+| `GET /runs?limit=20` | The runs, newest first; `limit` is 1 to 100 |
+| `GET /skills` | The seven skills, the shared one first. `changedAtUtc` and `changedBy` are null when Studio has no Git history of the file |
+
+`scope` is `all`, `members` with `instanceIds`, or `changed`: the members with a
+fact that is new, gone or has another value than in their last text, and the
+chief of staff when another member is among them. `POST /runs` refuses with 409
+`over-limit` (with `estimatedTokens` and `tokensLeft`), `run-active` (with
+`runId`), `switched-off` or `nothing-to-run`. Both `POST` routes answer 400
+`invalid-scope` or `unknown-member`, and 503 `studio-starting` while the cards
+are not loaded after a start.
 
 ### Morning round board (AGT-5603)
 
@@ -372,12 +433,12 @@ calendar month in UTC. The limit is checked before each request, so the last
 sound may pass it.
 
 A stored round text wakes `RoundSpeechWorker`. It speaks what is missing of the
-newest round of every project with the setting on: the main sentence and the
-details in up to four parts, a fifth sentence joined to the last part, every
-`{f:<fact id>}` replaced by its stored value and signs such as "%" and card keys
-written out. A failure is logged and leaves the round as it is. A sound whose
-three requests failed is tried again after a restart or when the Owner switches
-the setting on.
+newest round of every project with the setting on: the `spoken` texts, or for a
+text without them the main sentence and the details in up to four parts, a fifth
+sentence joined to the last part. Every `{f:<fact id>}` is replaced by its stored
+value, and signs such as "%" and card keys are written out. A failure is logged
+and leaves the round as it is. A sound whose three requests failed is tried again
+after a restart or when the Owner switches the setting on.
 
 | Route | Answer |
 |---|---|

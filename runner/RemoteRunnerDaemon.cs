@@ -44,6 +44,7 @@ public sealed class RemoteRunnerDaemon
     internal Func<double>? AdmissionRoleQuotaProbe { get; init; }
     internal Func<HostDiskPressureDecision>? AdmissionDiskProbe { get; init; }
     internal Func<WorkerResourceEnvelope>? AdmissionEnvelopeProbe { get; init; }
+    internal Func<IReadOnlyList<WorkerMemoryPressure>>? AdmissionWorkerPressureProbe { get; init; }
 
     /// <param name="telemetryProbe">
     /// Test seam: replaces the host sampler so load-gate behaviour is
@@ -457,6 +458,10 @@ public sealed class RemoteRunnerDaemon
             }
         }
 
+        await using var workerPressure = WorkerPressureObserver.Start();
+        IReadOnlyList<WorkerMemoryPressure> WorkerPressure()
+            => AdmissionWorkerPressureProbe?.Invoke() ?? workerPressure.Current();
+
         TakeTelemetry();
         // AGT-4781: the gate starts on the threshold the client knows now (the
         // bootstrap value until Studio states the runner record's value) and
@@ -484,7 +489,7 @@ public sealed class RemoteRunnerDaemon
         AgentStudio.TaskServer.Contracts.ClaimLoadGateDto? ClaimLoadGateSnapshot()
         {
             if (lastLoadDecision is not { } decision) return null;
-            var memory = HostMemoryAdmission.Decide(latestTelemetry);
+            var memory = HostMemoryAdmission.Decide(latestTelemetry, WorkerPressure());
             var now = AdmissionClock.GetUtcNow().UtcDateTime;
             memoryClosedSince = memory.Closed ? memoryClosedSince ?? now : null;
             var memoryOnly = memory.Closed && !decision.Throttle;
@@ -519,7 +524,7 @@ public sealed class RemoteRunnerDaemon
             var decision = HostAdmissionPolicy.DecideResources(
                 sample, occupied + interactiveChat.HeavyCount, _client.HostMaxParallelism,
                 loadGate.Threshold, envelope, quota, disk, isReview: false, now,
-                declaredReviewSlots: _options.HostReviewSlots);
+                declaredReviewSlots: _options.HostReviewSlots, workers: WorkerPressure());
             if (sustainedLoad && decision.HoldCode is null)
                 decision = new(0, $"Sustained load gate closed at the {loadGate.Threshold:0.00} load/core threshold.",
                     decision.LoadPerCore, HoldCode: "host-load-gate");
@@ -616,7 +621,7 @@ public sealed class RemoteRunnerDaemon
         var postMergePoll = _options.Role == "coding" && _options.PostMergeEnabled && envelopeAvailable
             ? PostMergeHostScheduler.RunForHostAsync(_options, _client,
                 () => Volatile.Read(ref codingOccupancy) + interactiveChat.HeavyCount, _log, postMergeStop.Token,
-                () => HostMemoryAdmission.Decide(latestTelemetry) is { Closed: true } memory ? memory.Detail : null)
+                () => HostMemoryAdmission.Decide(latestTelemetry, WorkerPressure()) is { Closed: true } memory ? memory.Detail : null)
             : Task.CompletedTask;
         var invocationPoll = ClaimedInvocationCapture.PollAsync(_options, _client, _log, auxiliaryStop.Token);
         var decisionPoll = new OrchestratorDecisionJobAdmission(_options, _client, _log).PollAsync(auxiliaryStop.Token);

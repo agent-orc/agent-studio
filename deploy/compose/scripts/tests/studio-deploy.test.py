@@ -740,7 +740,7 @@ class RetainedWebAssetTests(ServerTransactionFixture):
 
         shared = self.namespace["stage_web_assets"].__globals__
         for patcher in (patch.dict(shared, run=docker), patch.object(shared["subprocess"], "run"),
-                        patch.dict(self.namespace, run=Mock(return_value="healthy"))):
+                        patch.dict(self.namespace, run=Mock(return_value="reverse-start=healthy seconds=1"))):
             patcher.start()
             self.addCleanup(patcher.stop)
 
@@ -1020,6 +1020,8 @@ def assert_complete(case, prepared, commit, live):
         case.assertTrue(image["ref"] and image["id"])
     case.assertRegex(prepared["agentHostReleaseId"], r"^\d{8}T\d{6}Z-v0\.9\.5-" + commit[:9] + "$")
     case.assertEqual(prepared["verification"], {"result": "green", "repeatedTests": []})
+    case.assertEqual(prepared["reverseStart"], {"result": "healthy", "seconds": 41})
+    case.assertNotIn("no-way-back", [fact["rule"] for fact in prepared["ownerFacts"]])
     case.assertEqual([step["name"] for step in prepared["steps"]], PREPARED_STEPS)
     for step in prepared["steps"]:
         case.assertEqual(step["outcome"], "succeeded")
@@ -1092,6 +1094,7 @@ printf '#!/bin/sh\\necho 0.9.5+sha.%s\\n' "$TARGET" > "$last/agent-host"; chmod 
 SUDO_STUB = """#!/bin/sh
 echo "sudo $*" >> "$STUB/calls"
 [ "$2" != /usr/local/sbin/studio-deploy-approve ] || touch "$STUB/approvals/$(cat "$STUB/publish/$3/release-id").sha256"
+[ "$2" != /stack/preflight-start.sh ] || cat "$STUB/preflight"
 """
 OLD, PREVIOUS, LIVE = "c" * 40, "b" * 40, "a" * 40
 
@@ -1149,6 +1152,8 @@ class HostFixture(unittest.TestCase):
                        "imageRepository": "review", "baseImage": "base@sha256:" + "0" * 64,
                        "services": {"review": {"clientId": "client", "workRoot": "/work"}}},
         }))
+        (root / "preflight").write_text("Preflight healthy after 37s\nreverse-start=healthy seconds=41\n"
+                                         "result=healthy seconds=37\n")
         self.now = 1000.0
         self.disk = SimpleNamespace(total=1000 * 10**9, free=500 * 10**9)
         environment = {"PATH": f"{root / 'bin'}:{os.environ['PATH']}", "STUB": str(root), "TARGET": self.commit,
@@ -1218,6 +1223,33 @@ class PreparationTests(HostFixture):
         self.assertEqual({row["role"] for row in rows if row["revision"] == self.commit}, {"studio", "gate"})
         # Images and releases must stay readable for the users of the containers.
         self.assertEqual((self.root / "publish" / self.commit / "agent-host.dll").stat().st_mode & 0o777, 0o644)
+
+    def test_failed_start_of_the_live_version_waits_for_the_owner(self):
+        for lines, reverse in ((["reverse-start=exited seconds=12", "result=healthy seconds=37"],
+                                {"result": "exited", "seconds": 12}),
+                               # An older installed preflight does not know the second start.
+                               (["result=healthy seconds=37"], {"result": "not-reported", "seconds": 0})):
+            with self.subTest(reverse=reverse):
+                (self.root / "preflight").write_text("\n".join(lines) + "\n")
+                code, prepared, stderr = self.prepare()
+                self.assertEqual((code, prepared["outcome"]), (0, "prepared"), stderr)
+                self.assertEqual(prepared["reverseStart"], reverse)
+                # The comparison of the two versions stays in the list.
+                self.assertEqual([fact["rule"] for fact in prepared["ownerFacts"]],
+                                 ["stored-data", "stored-data", "roles", "sign-in", "server-setup", "no-way-back"])
+                self.assertEqual(prepared["ownerFacts"][-1], {"rule": "no-way-back", "subject": "live version",
+                                                              "old": LIVE, "new": self.commit})
+                self.assertIn(f"Way back not proven: {reverse['result']}. Owner fact no-way-back",
+                              prepared["steps"][-1]["note"])
+
+    def test_failed_start_of_the_candidate_ends_the_preparation(self):
+        sudo = self.root / "bin/sudo"
+        sudo.write_text(SUDO_STUB + '[ "$2" != /stack/preflight-start.sh ] || exit 1\n')
+        code, prepared, _ = self.prepare()
+        self.assertEqual((code, prepared["outcome"], prepared["reverseStart"]), (1, "failed", None))
+        self.assertEqual([fact["rule"] for fact in prepared["ownerFacts"]],
+                         ["stored-data", "stored-data", "roles", "sign-in", "server-setup"])
+        self.assertIn("preflight failed, not switched", prepared["steps"][-1]["note"])
 
     def test_owner_facts_come_from_the_two_images_and_stop_nothing(self):
         # Images from before the answer existed, and a stack that cannot be read.

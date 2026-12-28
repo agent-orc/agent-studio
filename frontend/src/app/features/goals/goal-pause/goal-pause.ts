@@ -5,19 +5,25 @@ import { PendingButtonDirective } from '@studio/ui/components/async-feedback/ind
 import type { GoalView } from '../../../models/project-goals.model';
 import { ProjectGoalsService, type GoalMove } from '../../../services/project-goals.service';
 import { GoalChooseComponent } from '../goal-choose/goal-choose';
-import { earliestResumeDate, lifecycleAction } from '../goal-page.model';
+import { earliestResumeDate, ownerMove, type OwnerMove } from '../goal-page.model';
 
-const LABELS = {
-  start: { action: 'Start goal', pending: 'Starting…', failed: 'The goal could not be started.' },
-  pause: { action: 'Pause goal', pending: 'Pausing…', failed: 'The goal could not be paused.' },
-  resume: { action: 'Resume goal', pending: 'Resuming…', failed: 'The goal could not be resumed.' },
-} as const;
+const TEXTS: Record<OwnerMove, { readonly button: string; readonly hint: string; readonly pending: string; readonly failed: string }> = {
+  start: { button: 'Start goal', hint: 'Starting makes the goal active: its team works on it from now on.',
+    pending: 'Starting…', failed: 'The goal could not be started.' },
+  pause: { button: 'Pause goal', hint: 'A paused goal holds its Ready cards from pickup until it is resumed.',
+    pending: 'Pausing…', failed: 'The goal could not be paused.' },
+  resume: { button: 'Resume goal', hint: "Resuming lets the goal's Ready cards be picked up again.",
+    pending: 'Resuming…', failed: 'The goal could not be resumed.' },
+  'bring-back': { button: 'Bring back', hint: 'The goal becomes active again and its page leaves the archive.',
+    pending: 'Bringing back…', failed: 'The goal could not be brought back.' },
+};
 
 /**
  * Start (AGT-5559), Pause or Resume of an Outcome (AGT-5288, owner decision
- * E8), shown to the Owner. Each takes a reason, pausing also an optional
- * resume date. A start or resume refused without a responsible member offers
- * "Choose" beside the refusal and keeps the reason.
+ * E8), and its return from the archive (AGT-5558), shown to the Owner. Each
+ * takes a reason, pausing also an optional resume date. A move to active
+ * refused without a responsible member offers "Choose" beside the refusal and
+ * keeps the reason.
  */
 @Component({
   selector: 'app-goal-pause',
@@ -34,14 +40,13 @@ export class GoalPauseComponent {
 
   private readonly goals = inject(ProjectGoalsService);
   private readonly destroyRef = inject(DestroyRef);
-  readonly action = computed(() => lifecycleAction(this.goal()));
+  readonly action = computed(() => ownerMove(this.goal()));
+  readonly texts = computed(() => { const action = this.action(); return action && TEXTS[action]; });
   readonly open = signal(false);
   readonly saving = signal(false);
   readonly error = signal('');
   /** The server refused the move because no member answers for the goal. */
   readonly memberMissing = signal(false);
-  readonly label = computed(() => LABELS[this.action() ?? 'pause'].action);
-  readonly pendingLabel = computed(() => LABELS[this.action() ?? 'pause'].pending);
   readonly minResumeDate = signal(earliestResumeDate(new Date()));
 
   toggle(): void {
@@ -83,7 +88,7 @@ export class GoalPauseComponent {
       error: response => {
         this.saving.set(false);
         this.memberMissing.set(response?.error?.errorCode === 'responsible-missing');
-        this.error.set(response?.error?.error ?? LABELS[action].failed);
+        this.error.set(response?.error?.error ?? TEXTS[action].failed);
       },
     });
   }
