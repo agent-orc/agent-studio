@@ -259,6 +259,7 @@ test('creating an API token asks for the second factor over the form and keeps i
   await code.fill('000000');
   await confirm.click();
   await expect(dialog.getByRole('alert')).toContainText('The code is incorrect.');
+  await expect(code, 'the next code can be typed at once').toBeFocused();
   await capture('access-step-up-dialog-refused');
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.keyboard.press('Escape');

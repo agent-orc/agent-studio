@@ -13,11 +13,16 @@ import { OwnerStepUpComponent } from '../owner-step-up/owner-step-up';
 })
 export class StepUpDialogComponent {
   readonly requests = inject(StepUpRequestsService);
-  private readonly panel = viewChild(OwnerStepUpComponent, { read: ElementRef<HTMLElement> });
+  private readonly panel = viewChild(OwnerStepUpComponent);
+  private readonly panelElement = viewChild(OwnerStepUpComponent, { read: ElementRef<HTMLElement> });
 
   constructor() {
-    // The code is the only entry, so typing starts there.
-    afterRenderEffect(() => this.panel()?.nativeElement.querySelector('input')?.focus({ preventScroll: true }));
+    // The code is the only entry, so typing starts there, and again after a
+    // refused code: the input is disabled while it is checked and loses the focus.
+    afterRenderEffect(() => {
+      if (this.panel()?.pending() !== null) return;
+      this.panelElement()?.nativeElement.querySelector('input')?.focus({ preventScroll: true });
+    });
     // Leaving the page is the same as closing the dialog.
     inject(DestroyRef).onDestroy(() => this.requests.cancel());
   }
