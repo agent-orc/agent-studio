@@ -70,6 +70,8 @@ public static class AdHocUsageSources
     public const string FailureIntervention = "failure-intervention";
     /// <summary>AGT-4727: the brief check of a card entering Ready.</summary>
     public const string BriefCheck        = "brief-check";
+    /// <summary>AGT-5579: the six answers of one "Try it" on the page Look and voice.</summary>
+    public const string ToneSample        = "tone-sample";
     public const string Unknown           = "unknown";
 }
 

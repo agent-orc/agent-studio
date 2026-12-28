@@ -1,0 +1,43 @@
+<section class="samples" aria-labelledby="look-samples-title" data-testid="look-samples">
+  <div class="head">
+    <div>
+      <h3 id="look-samples-title">Try the new tone</h3>
+      <p class="quiet">{{ member().name }} answers three example questions as today and in the new tone. Both use the saved length for the chat. Nothing is saved.</p>
+    </div>
+    <button type="button" class="btn" data-testid="look-try" [appPendingButton]="asking() !== null" pendingLabel="Asking" [disabled]="same()"
+            [attr.aria-describedby]="same() ? 'look-samples-same' : null" (click)="ask()">Try it</button>
+  </div>
+  @if (same()) { <p class="quiet" id="look-samples-same" data-testid="look-samples-same">The style text is the saved one. Change the tone or the habit to compare.</p> }
+  <div role="status" class="state">
+    @if (asking(); as name) { <p data-testid="look-samples-asking">{{ name }} is answering. This takes up to 60 seconds.</p> }
+    @else if (shown(); as last) {
+      @if (last.problem) { <p class="problem" data-testid="look-samples-problem">{{ last.problem }}</p> }
+      @else { <p data-testid="look-samples-tokens">This try used <span class="number">{{ last.tokens }}</span> tokens.</p> }
+      @if (last.changed) { <p data-testid="look-samples-changed">The style text has changed since this try.</p> }
+    }
+  </div>
+  @if (shown(); as last) {
+    @for (row of last.rows; track row.question) {
+      <article class="row" [attr.data-testid]="'look-sample-' + $index">
+        <header>
+          <h4>{{ row.question }}</h4>
+          <p class="quiet">Example facts: {{ row.facts }}</p>
+        </header>
+        <div class="answers">
+          @for (answer of row.answers; track answer.key) {
+            <div class="answer" [attr.data-testid]="'look-sample-' + answer.key">
+              <h5>{{ answer.label }}</h5>
+              @if (answer.text) { <p class="said">{{ answer.text }}</p> } @else { <p class="quiet">{{ answer.failure }}</p> }
+            </div>
+          }
+        </div>
+        <p class="facts" data-testid="look-sample-facts">
+          @if (!row.comparison) { <app-status-indicator tone="neutral" label="Not compared" /> }
+          @else if (row.comparison.sameFacts) { <app-status-indicator tone="success" label="Same facts" /> }
+          @else { <app-status-indicator tone="warning" label="Check the facts" /> <span>{{ row.missing }}</span> }
+        </p>
+      </article>
+    }
+    @if (last.rows.length) { <p class="quiet">The check looks for the numbers, times and state words of the example facts. It is a hint. You can save in any case.</p> }
+  }
+</section>

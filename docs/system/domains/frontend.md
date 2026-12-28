@@ -817,6 +817,10 @@ general settings of a project link to it (`domain/team/team-presentation.ts`).
   pictures that are hard to tell apart), `role-suggestions.ts` and `style-text.ts`.
 - A member keeps its picture of every set until the page closes. A stored picture whose
   recipe this version cannot draw is shown and kept.
+- "Try it" (`components/look-samples/`, AGT-5579) shows three answers as today and in
+  the tone of the draft next to each other, with what one of them leaves out and the
+  tokens of the try. It saves nothing and never blocks a save. The answers stay until
+  the member or its saved style text changes; leaving the page ends the try.
 - After a change by somebody else the draft stays and the page offers to load the new
   version. While the installation does not write look and voice, only Save is off.
 - The card "Voice and length" (`components/look-speech/`) sets the voice, the speed and the
