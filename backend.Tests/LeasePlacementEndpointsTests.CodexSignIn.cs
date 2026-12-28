@@ -222,7 +222,9 @@ public sealed partial class LeasePlacementEndpointsTests
         Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
 
         var moved = await client.ClaimAsync(Claim("moved"), CancellationToken.None);
-        Assert.Equal("LP-MOVED", KeyOf(moved));
+        // An empty claim names no refusal; the card does.
+        if (KeyOf(moved) != "LP-MOVED")
+            Assert.Fail($"The moved card was not claimed: {moved}; card: {(await TaskAsync(http, "LP-MOVED")).ToJsonString()}");
         Assert.Equal((CliTypes.Claude, ModelIds.ClaudeSonnet5), (moved.RunSpec!.CliType, moved.RunSpec.Model));
         Assert.Equal("route-provider-changed", moved.FreshRunReason);
     }
