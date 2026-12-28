@@ -9,7 +9,11 @@ public static class TeamStandstillKinds
 }
 
 /// <summary>One case with its sentence for the owner and the members it applies to.</summary>
-public sealed record TeamStandstillCase(string Kind, string Text, IReadOnlyList<string> InstanceIds);
+public sealed record TeamStandstillCase(string Kind, string Text, IReadOnlyList<string> InstanceIds)
+{
+    /// <summary>When the first permission of an ending case ends; null for the other cases.</summary>
+    internal DateTime? EndsAtUtc { get; init; }
+}
 
 /// <summary>
 /// AGT-5391: the team of a workspace stands still, or is about to. The sentences are ready to show;

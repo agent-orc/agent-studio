@@ -18,6 +18,8 @@ public sealed record StudioDecisionVersion(string Kind, string Id, string Versio
 }
 public sealed record StudioDecisionDecider(string Kind, string Identity, string Verdict, DateTime AtUtc, bool Shadow = false)
 {
+    /// <summary>AGT-5592: the verdict of an answer in the decider's own words. The step has no choice; its reasons are the answer.</summary>
+    internal const string OwnAnswer = "own-answer";
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? Model { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
