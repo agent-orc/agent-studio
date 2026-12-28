@@ -7,7 +7,8 @@ readonly service_user="agent"
 readonly service_group="agent"
 readonly coding_results_root="/var/lib/agent-runner/work/tasks"
 readonly deploy_root="/var/lib/agent-runner/deploy"
-readonly incoming_root="$deploy_root/incoming"
+incoming_root="$deploy_root/incoming"
+readonly closed_host_upload="$deploy_root/closed-host-upload"
 readonly accepted_root="$deploy_root/accepted"
 readonly product_root="/opt/agent-host"
 readonly releases_root="$product_root/releases"
@@ -61,6 +62,10 @@ cli_launchers() {
 }
 readonly provider_auth_file="/etc/agent-runner/provider-auth.env"
 force_restart=0
+# Set while Studio gives this host no work, see promote_closed_release.
+closed_host=0
+readonly closed_host_stop_seconds=90
+activating_installed=0
 review_guard_state_dir=""
 review_guard_main_pid=""
 
@@ -792,7 +797,10 @@ replace_review_unit_and_wait_for_new_main_pid() {
     fi
     wait_for_unit_inactive "$unit" "$timeout_seconds" || return 11
   elif [[ "$active_state" == "activating" ]]; then
-    return 10
+    ((activating_installed)) || return 10
+    # A crash loop. The next automatic start already uses the restored link.
+    wait_for_new_main_pid "$unit" "$previous_main_pid" "$timeout_seconds" || return 11
+    return
   fi
 
   clear_review_drain_state "$state_dir" || return 10
@@ -813,7 +821,20 @@ restart_unit_and_wait_for_new_main_pid() {
       "$unit" "$previous_main_pid" "$timeout_seconds"
     return
   fi
-  systemctl restart "$unit" >/dev/null || return 10
+  if ((closed_host)); then
+    # A restart hides that the old process did not stop in time. The unit can
+    # have a longer limit of its own.
+    local stop_started="$SECONDS"
+    systemctl stop "$unit" >/dev/null || true
+    if ((SECONDS - stop_started > closed_host_stop_seconds)) \
+        || [[ "$(systemctl show --property=Result --value "$unit")" == timeout ]]; then
+      systemctl start "$unit" >/dev/null || return 10
+      return 12
+    fi
+    systemctl start "$unit" >/dev/null || return 10
+  else
+    systemctl restart "$unit" >/dev/null || return 10
+  fi
   wait_for_new_main_pid "$unit" "$previous_main_pid" "$timeout_seconds" || return 11
 }
 
@@ -1065,6 +1086,7 @@ restart_release_services() {
     case "$restart_result" in
       0) ;;
       10) post_restart_failure "$release_id" "$previous_release_id" "unit-restart-failed:$unit" ;;
+      12) post_restart_failure "$release_id" "$previous_release_id" "stop-timed-out:$unit" ;;
       *) post_restart_failure "$release_id" "$previous_release_id" "new-main-pid-timeout:$unit" ;;
     esac
     if [[ ! "$replacement_main_pid" =~ ^[1-9][0-9]*$ ]]; then
@@ -1408,6 +1430,18 @@ promote_release() {
     "$release_id" \
     "$previous_release_id" \
     "${before_restart_counts[@]}"
+  record_activation "$release_id" "$previous_release_id" "$incoming_root"
+  if ((closed_host)); then
+    printf 'agent-runner-deploy: the host is closed, so no completion is expected; studio-deploy observes the release\n'
+    return
+  fi
+  verify_completions
+}
+
+record_activation() {
+  local release_id="$1"
+  local previous_release_id="$2"
+  local source="$3"
   local invocation_id
   invocation_id="$(systemctl show --property=InvocationID --value "$coding_unit")" \
     || post_restart_failure "$release_id" "$previous_release_id" "coding-invocation-query-failed"
@@ -1417,10 +1451,57 @@ promote_release() {
   activated_epoch="$(date +%s)"
 
   logger -p authpriv.notice -t agent-runner-deploy \
-    "action=release release=$release_id previous=${previous_release_id:-none} source=$incoming_root target=$release_root result=activated" || true
-  printf 'agent-runner-deploy: promoted and activated release %s at %s\n' "$release_id" "$release_root"
+    "action=release release=$release_id previous=${previous_release_id:-none} source=$source target=$releases_root/$release_id result=activated" || true
+  printf 'agent-runner-deploy: promoted and activated release %s at %s\n' "$release_id" "$releases_root/$release_id"
   record_last_promotion "$release_id" "$previous_release_id" "$activated_epoch" "$invocation_id"
-  verify_completions
+}
+
+# AGT-5540: promote a published directory while Studio gives this host no work.
+# The approval digest authenticates the copy, so the source needs no trust. A
+# stop that systemd had to end by a kill fails the promotion. No completion can
+# arrive on a closed host, so the caller observes the release instead.
+promote_closed_release() {
+  local source="$1"
+
+  [[ "$source" == /* && -d "$source" && "$(readlink -f -- "$source")" == "$source" ]] \
+    || die "release source must be a canonical directory: $source"
+  closed_host=1
+  # Never touch an upload of an operator in the normal incoming directory.
+  incoming_root="$closed_host_upload"
+  rm -rf --one-file-system -- "$incoming_root"
+  install -d -o "$service_user" -g "$service_group" -m 0750 "$incoming_root"
+  # No mode of the source: a set-user-ID bit must not reach a file of root.
+  cp -R --no-preserve=all -- "$source/." "$incoming_root/"
+  [[ ! -f "$incoming_root/agent-host" || -L "$incoming_root/agent-host" ]] || chmod 0755 "$incoming_root/agent-host"
+  promote_release_after_review_drain
+}
+
+# AGT-5540: switch to a release that is already installed, for example back to
+# the last one after a failed promotion. The caller has closed the host, so the
+# busy-slot guard does not apply. Also ends a crash loop and a stopped Review.
+activate_release() {
+  local release_id="$1"
+  local release_root="$releases_root/$release_id"
+  local previous_release_id=""
+  local unit
+  local count
+  local -a before_restart_counts=()
+
+  [[ "$release_id" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || die "invalid release id"
+  [[ -d "$release_root" && ! -L "$release_root" ]] || die "release is not installed: $release_id"
+  verify_release_provenance "$release_root" "$release_id" \
+    || die "installed release has no matching trusted publisher approval: $release_id"
+  activating_installed=1
+  previous_release_id="$(current_release_id || true)"
+  ln -sfnT "$release_root" "$current_link"
+  chown -h root:root "$current_link"
+  for unit in "${release_units[@]}"; do
+    systemctl reset-failed "$unit" >/dev/null 2>&1 || true
+    count="$(restart_count "$unit")" || die "could not read restart counter for $unit"
+    before_restart_counts+=("$count")
+  done
+  restart_release_services "$release_id" "$previous_release_id" "${before_restart_counts[@]}"
+  record_activation "$release_id" "$previous_release_id" "$release_root"
 }
 
 main() {
@@ -1455,6 +1536,12 @@ main() {
     1:--restart-review-drain)
       promote_release_after_review_drain
       ;;
+    2:--closed-host)
+      promote_closed_release "$2"
+      ;;
+    2:activate)
+      activate_release "$2"
+      ;;
     1:drain)
       drain_review_unit
       ;;
@@ -1488,7 +1575,7 @@ main() {
       configure_role "$2" "$3" "$4"
       ;;
     *)
-      die "usage: agent-runner-deploy [--force|--restart-review-drain] | drain | restart-review [--force] | chown-results (task key on stdin) | verify-completions | update-clis <codex-version> <claude-version> [agy=<version>] | --install-agy <runtime-user> | config <coding|review> RUNNER_MAX_PARALLELISM <1-6> [--force]"
+      die "usage: agent-runner-deploy [--force|--restart-review-drain] | --closed-host <publish-directory> | activate <release-id> | drain | restart-review [--force] | chown-results (task key on stdin) | verify-completions | update-clis <codex-version> <claude-version> [agy=<version>] | --install-agy <runtime-user> | config <coding|review> RUNNER_MAX_PARALLELISM <1-6> [--force]"
       ;;
   esac
 }

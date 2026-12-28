@@ -1279,6 +1279,15 @@ counter change, replacement failure, or inactive unit makes the command fail
 and prints the previous release id plus an operator rollback one-liner. The
 failed release remains immutable for investigation.
 
+Two more commands serve [`studio-deploy`](studio-deploy.md#runner-hosts), which
+closes the host in Studio first. Both need the publisher approval of the release
+and skip the completion check, because a closed host gets no work:
+
+| Command | Effect |
+|---|---|
+| `agent-runner-deploy --closed-host <publish-directory>` | Copies the directory to `/var/lib/agent-runner/deploy/closed-host-upload`, drains Review and promotes the copy. The normal incoming directory stays untouched. Fails with `stop-timed-out:<unit>` when the old Coding process needs more than 90 seconds to stop. |
+| `agent-runner-deploy activate <release-id>` | Selects a release that is already installed, for example the last one after a failed promotion, and restarts both services. Also ends a crash loop. It has no busy-slot guard, so close the host and wait until it is idle first. |
+
 ### Release approval migration
 
 Existing hosts need approvals for the active release and each retained rollback

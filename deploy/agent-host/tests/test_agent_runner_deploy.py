@@ -257,7 +257,7 @@ class ControlPlanePromotionTests(unittest.TestCase):
         )
 
 
-class ReleaseProvenanceTests(unittest.TestCase):
+class ReleaseFixture(unittest.TestCase):
     """Disposable host layout; the unprivileged run substitutes only the trust UID."""
 
     def setUp(self):
@@ -313,6 +313,8 @@ class ReleaseProvenanceTests(unittest.TestCase):
     def verify(self):
         return self.run_helper(f'verify_release_provenance "{self.release}" "{self.release_id}"')
 
+
+class ReleaseProvenanceTests(ReleaseFixture):
     def test_approved_complete_tree_is_admitted(self):
         self.approve()
         result = self.verify()
@@ -714,6 +716,95 @@ class ReleaseProvenanceTests(unittest.TestCase):
         self.assertLess(verification, promotion.index('./agent-host --version'))
         self.assertIn('runuser -u "$service_user"', promotion)
         self.assertIn('assert_review_restart_is_safe "$(installed_agent_host_binary)"', promotion)
+
+
+class ClosedHostTests(ReleaseFixture):
+    """AGT-5540: studio-deploy installs a release while Studio gives this host no work."""
+
+    def restart(self, unit, result, setup):
+        return self.run_helper(f'''systemctl() {{
+              echo "$*" >>"{self.log}"
+              [[ "$1" != stop ]] || SECONDS=$((SECONDS + ${{stop_takes:-0}}))
+              if [[ "$*" == *--property=Result* ]]; then echo {result}; fi
+              if [[ "$*" == *--property=ActiveState* ]]; then printf 'ActiveState=activating\\nMainPID=0\\n'; fi
+            }}
+            review_state_dir() {{ echo "{self.root}"; }}
+            wait_for_new_main_pid() {{ echo 202; }}
+            {setup}
+            restart_unit_and_wait_for_new_main_pid {unit} 101''')
+
+    def test_stop_after_90_seconds_or_by_a_kill_fails_the_promotion(self):
+        for setup, result, code, commands in (
+                ("closed_host=1", "timeout", 12, ["stop", "show", "start"]),
+                ("closed_host=1", "success", 0, ["stop", "show", "start"]),
+                ("closed_host=1; stop_takes=100", "success", 12, ["stop", "start"]),
+                ("closed_host=0", "timeout", 0, ["restart"])):
+            with self.subTest(setup=setup, result=result):
+                self.log.write_text("")
+                run = self.restart("agent-runner.service", result, setup)
+                self.assertEqual((code, run.stdout), (code, "" if code else "202\n"), run.stderr)
+                self.assertEqual(code, run.returncode, run.stderr)
+                self.assertEqual(commands, [line.split()[0] for line in self.log.read_text().splitlines()])
+
+    def test_only_an_activation_ends_a_crash_loop_of_review(self):
+        self.assertEqual(10, self.restart("agent-runner-review.service", "success", "").returncode)
+        run = self.restart("agent-runner-review.service", "success", "activating_installed=1")
+        self.assertEqual((0, "202\n"), (run.returncode, run.stdout), run.stderr)
+
+    def activate(self, release):
+        return self.run_helper(f'''systemctl() {{ echo "$*" >>"{self.log}"; }}
+            chown() {{ :; }}
+            restart_count() {{ echo 4; }}
+            restart_release_services() {{ echo "restart $*" >>"{self.log}"; }}
+            record_activation() {{ echo "record $*" >>"{self.log}"; }}
+            activate_release "{release}"''')
+
+    def test_activate_goes_back_to_an_approved_installed_release(self):
+        newer = self.releases / "newer"
+        newer.mkdir()
+        self.current.unlink()
+        self.current.symlink_to(newer)
+        self.assertNotEqual(0, self.activate(self.release_id).returncode, "not approved")
+        self.approve()
+        for release, text in (("../newer", "invalid release id"), ("absent", "not installed"),
+                              ("newer", "no matching trusted publisher approval")):
+            refused = self.activate(release)
+            self.assertNotEqual(0, refused.returncode)
+            self.assertIn(text, refused.stderr)
+        self.assertEqual((newer, ""), (self.current.resolve(), self.log.read_text()))
+        run = self.activate(self.release_id)
+        self.assertEqual(0, run.returncode, run.stderr)
+        self.assertEqual(self.release, self.current.resolve())
+        self.assertEqual([
+            "reset-failed agent-runner.service", "reset-failed agent-runner-review.service",
+            f"restart {self.release_id} newer 4 4", f"record {self.release_id} newer {self.release}",
+        ], self.log.read_text().splitlines())
+
+    def promote_closed(self, source):
+        return self.run_helper(f'''install() {{ mkdir -p "${{@: -1}}"; }}
+            promote_release_after_review_drain() {{
+              echo "$closed_host $incoming_root"; stat -c '%a %n' "$incoming_root/agent-host"
+            }}
+            promote_closed_release "{source}"''')
+
+    def test_closed_host_promotion_copies_no_special_mode_and_keeps_an_operator_upload(self):
+        self.helper.write_text(self.helper.read_text().replace(
+            'readonly deploy_root="/var/lib/agent-runner/deploy"', f'readonly deploy_root="{self.root}/deploy"'))
+        operator = self.root / "deploy/incoming/release-id"
+        operator.parent.mkdir(parents=True)
+        operator.write_text("other")
+        leftover = self.root / "deploy/closed-host-upload/leftover"
+        leftover.parent.mkdir()
+        leftover.touch()
+        self.binary.chmod(0o4755)
+        run = self.promote_closed(self.release)
+        upload = self.root / "deploy/closed-host-upload"
+        self.assertEqual((0, f"1 {upload}\n755 {upload}/agent-host\n"), (run.returncode, run.stdout), run.stderr)
+        self.assertEqual(("other", False), (operator.read_text(), leftover.exists()))
+        for source in (self.current, "relative", self.root / "absent"):
+            refused = self.promote_closed(source)
+            self.assertNotEqual(0, refused.returncode)
+            self.assertIn("canonical directory", refused.stderr)
 
 
 if __name__ == "__main__":
