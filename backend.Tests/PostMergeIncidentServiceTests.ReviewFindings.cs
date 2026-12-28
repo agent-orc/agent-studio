@@ -16,7 +16,7 @@ namespace AgentStudio.Tests;
 /// <summary>AGT-5621: a settled review that finds develop red opens the repair without a post-merge run.</summary>
 public sealed partial class PostMergeIncidentServiceTests
 {
-    private const string GuardTest = "Demo.Tests.Guard";
+    private const string RedGuardTest = "Demo.Tests.Guard";
     private const string ReasonsTest = "Demo.Tests.Reasons";
 
     [Fact]
@@ -31,12 +31,12 @@ public sealed partial class PostMergeIncidentServiceTests
         Assert.Equal((CliTypes.Codex, ModelIds.Gpt62Sol, "medium"), (card.CliType, card.Model, card.ThinkingLevel));
         CardBriefAssert.HasSummaryAndSections(card);
         var brief = Brief(card);
-        Assert.All(new[] { review, "dotnet test", demo.Compared, GuardTest, ReasonsTest }, value => Assert.Contains(value, brief));
+        Assert.All(new[] { review, "dotnet test", demo.Compared, RedGuardTest, ReasonsTest }, value => Assert.Contains(value, brief));
         Assert.StartsWith("1. Repeat the named tests on the current tip of develop.",
             brief.Split("## Do")[1].TrimStart(), StringComparison.Ordinal);
         var incident = Assert.Single(Incidents(demo));
         Assert.Equal((card.Id, review), (incident.RepairCardId, incident.SourceReviewAttemptId));
-        Assert.Equal([GuardTest, ReasonsTest], incident.FailingTests);
+        Assert.Equal([RedGuardTest, ReasonsTest], incident.FailingTests);
         // Only a post-merge run may stop develop or quarantine a test.
         Assert.Null(demo.Store.Read(demo.Project.Id).LineStop);
         Assert.Equal("green", demo.Store.Read(demo.Project.Id).DevelopState);
@@ -135,10 +135,10 @@ public sealed partial class PostMergeIncidentServiceTests
     public void Evidence_goes_to_the_open_incident_of_a_post_merge_run()
     {
         var demo = ReviewSetup();
-        Record(demo.Store, demo.Service, demo.Project, TypedRed(test: GuardTest));
+        Record(demo.Store, demo.Service, demo.Project, TypedRed(test: RedGuardTest));
         var card = Assert.Single(Repairs(demo));
 
-        Report(demo, "review-1", [GuardTest]);
+        Report(demo, "review-1", [RedGuardTest]);
 
         Assert.Equal(card.Id, Assert.Single(Repairs(demo)).Id);
         Assert.Contains("Review: review-1", Brief(card));
@@ -149,13 +149,13 @@ public sealed partial class PostMergeIncidentServiceTests
     public void Evidence_goes_to_an_open_repair_card_without_an_incident_and_links_it()
     {
         var demo = ReviewSetup();
-        Report(demo, "review-1", [GuardTest, ReasonsTest]);
+        Report(demo, "review-1", [RedGuardTest, ReasonsTest]);
         var card = Assert.Single(Repairs(demo));
         // The server stopped after it created the card and before it recorded the incident.
         demo.Store.UpdateIncidents(demo.Project.Id, _ => []);
         var brief = Brief(card);
 
-        Report(demo, "review-1", [GuardTest, ReasonsTest]);
+        Report(demo, "review-1", [RedGuardTest, ReasonsTest]);
 
         Assert.Equal(card.Id, Assert.Single(Repairs(demo)).Id);
         Assert.Equal(brief, Brief(card));
@@ -169,21 +169,21 @@ public sealed partial class PostMergeIncidentServiceTests
     {
         var demo = ReviewSetup();
         var now = demo.Clock.GetUtcNow();
-        Quarantines(demo.Store).Start(demo.Project.Id, new("q", GuardTest, "AGT-1", DateOnly.MaxValue, null, "flaky",
+        Quarantines(demo.Store).Start(demo.Project.Id, new("q", RedGuardTest, "AGT-1", DateOnly.MaxValue, null, "flaky",
             "report-only", "owner", now, now.AddDays(7), "fp", [], []), []);
-        Report(demo, "review-1", [GuardTest]);
+        Report(demo, "review-1", [RedGuardTest]);
         Assert.Empty(Repairs(demo));
 
-        Report(demo, "review-2", [GuardTest, ReasonsTest]);
+        Report(demo, "review-2", [RedGuardTest, ReasonsTest]);
         Assert.Equal([ReasonsTest], Assert.Single(Incidents(demo)).FailingTests);
-        Assert.DoesNotContain(GuardTest, Brief(Assert.Single(Repairs(demo))));
+        Assert.DoesNotContain(RedGuardTest, Brief(Assert.Single(Repairs(demo))));
     }
 
     [Fact]
     public void A_compared_commit_outside_the_integration_branch_opens_no_card()
     {
         var demo = ReviewSetup();
-        Report(demo, "review-1", [GuardTest], new string('d', 40));
+        Report(demo, "review-1", [RedGuardTest], new string('d', 40));
         Assert.Empty(Repairs(demo));
         Assert.Empty(Incidents(demo));
     }
@@ -203,7 +203,7 @@ public sealed partial class PostMergeIncidentServiceTests
                 SuiteSelection = new([suite], ["backend-routine"], [])
                 { SuiteCommands = new Dictionary<string, string> { [suite] = "npm test", ["backend-routine"] = "dotnet test" } } };
         Record(demo.Store, demo.Service, demo.Project, run);
-        Report(demo, "review-1", [GuardTest]);
+        Report(demo, "review-1", [RedGuardTest]);
         Assert.Equal(opens ? 1 : 0, Repairs(demo).Length);
     }
 
@@ -215,11 +215,11 @@ public sealed partial class PostMergeIncidentServiceTests
         Record(demo.Store, demo.Service, demo.Project, Green("pass", Now) with { TipSha = later });
         demo.Clock.Advance(TimeSpan.FromMinutes(1));
         var red = Red() with { Id = "newer-red", TipSha = later, StartedAtUtc = Now.AddMinutes(1), FinishedAtUtc = Now.AddMinutes(1),
-            Failure = Red().Failure! with { FailingTests = [GuardTest] }, SuiteSelection = Green("pass", Now).SuiteSelection };
+            Failure = Red().Failure! with { FailingTests = [RedGuardTest] }, SuiteSelection = Green("pass", Now).SuiteSelection };
         // The receipt is stored and its own repair is not applied yet.
         Assert.NotNull(demo.Store.Record(demo.Project.Id, red with { Status = "running", Verdicts = [], FinishedAtUtc = null }));
         Assert.NotNull(demo.Store.Record(demo.Project.Id, red));
-        Report(demo, "review-1", [GuardTest]);
+        Report(demo, "review-1", [RedGuardTest]);
         Assert.Single(Repairs(demo));
     }
 
@@ -229,7 +229,7 @@ public sealed partial class PostMergeIncidentServiceTests
     public void The_settled_repair_card_closes_its_incident(string lane)
     {
         var demo = ReviewSetup();
-        Report(demo, "review-1", [GuardTest]);
+        Report(demo, "review-1", [RedGuardTest]);
         var card = Assert.Single(Repairs(demo));
         demo.Service.CloseCompletedReviewIncidents(demo.Project);
         Assert.Null(Assert.Single(Incidents(demo)).ResolvedAtUtc);
@@ -240,9 +240,9 @@ public sealed partial class PostMergeIncidentServiceTests
         Assert.Equal(demo.Clock.GetUtcNow(), Assert.Single(Incidents(demo)).ResolvedAtUtc);
 
         // A replay of the settled review never opens a second card; a new red measurement does.
-        Report(demo, "review-1", [GuardTest]);
+        Report(demo, "review-1", [RedGuardTest]);
         Assert.Single(Repairs(demo));
-        Report(demo, "review-2", [GuardTest]);
+        Report(demo, "review-2", [RedGuardTest]);
         Assert.Equal(2, Repairs(demo).Length);
     }
 
@@ -250,16 +250,16 @@ public sealed partial class PostMergeIncidentServiceTests
     public void A_review_that_compared_before_the_published_repair_opens_no_second_card()
     {
         var demo = ReviewSetup();
-        Report(demo, "review-1", [GuardTest]);
+        Report(demo, "review-1", [RedGuardTest]);
         var card = Assert.Single(Repairs(demo));
         var repair = demo.History.Commit();
         Settle(demo, card.Id, TaskStates.Completed);
         IntegrationVerificationStore.Write(demo.Scanner.FindJob(card.Id, demo.Project.StorageLocation)!.FolderPath,
             new IntegrationVerificationRecord { Sha = repair });
 
-        Report(demo, "review-2", [GuardTest]);
+        Report(demo, "review-2", [RedGuardTest]);
         Assert.Single(Repairs(demo));
-        Report(demo, "review-3", [GuardTest], repair);
+        Report(demo, "review-3", [RedGuardTest], repair);
         Assert.Equal(2, Repairs(demo).Length);
     }
 
@@ -267,7 +267,7 @@ public sealed partial class PostMergeIncidentServiceTests
     public void A_green_run_closes_the_incident_only_after_the_compared_commit()
     {
         var demo = ReviewSetup();
-        Report(demo, "review-1", [GuardTest]);
+        Report(demo, "review-1", [RedGuardTest]);
         var card = Assert.Single(Repairs(demo));
         demo.Clock.Advance(TimeSpan.FromMinutes(1));
         Record(demo.Store, demo.Service, demo.Project, Green("old", demo.Clock.GetUtcNow()) with { TipSha = demo.Before });
@@ -284,10 +284,10 @@ public sealed partial class PostMergeIncidentServiceTests
     public void A_later_post_merge_red_shares_the_repair_and_decides_about_the_stop()
     {
         var demo = ReviewSetup();
-        Report(demo, "review-1", [GuardTest + "(value: 1)"]);
+        Report(demo, "review-1", [RedGuardTest + "(value: 1)"]);
         var card = Assert.Single(Repairs(demo));
-        var red = TypedRed(category: "base", test: GuardTest) with { TipSha = demo.Compared,
-            Failure = Red().Failure! with { FailingTests = [GuardTest] } };
+        var red = TypedRed(category: "base", test: RedGuardTest) with { TipSha = demo.Compared,
+            Failure = Red().Failure! with { FailingTests = [RedGuardTest] } };
         red = red with { TestVerdicts = [red.TestVerdicts![0] with { Attempts =
             [new("initial", "fail", null, demo.Compared), new("repeat", "fail", 10, demo.Compared)] }] };
         Record(demo.Store, demo.Service, demo.Project, red);
@@ -306,7 +306,7 @@ public sealed partial class PostMergeIncidentServiceTests
         report = report with
         {
             Commands = [report.Commands[0] with { PreExistingFailures = [ReasonsTest] }],
-            Verdicts = [report.Verdicts[0] with { Summary = $"pre-existing failures: {ReasonsTest}; failed-tests={GuardTest}, {ReasonsTest}" }],
+            Verdicts = [report.Verdicts[0] with { Summary = $"pre-existing failures: {ReasonsTest}; failed-tests={RedGuardTest}, {ReasonsTest}" }],
         };
         Assert.Equal([ReasonsTest], Assert.Single(IntegrationBranchRedFinding.FromReport(report)).FailingTests);
     }
@@ -431,8 +431,8 @@ public sealed partial class PostMergeIncidentServiceTests
                 Now.UtcDateTime, Now.UtcDateTime, 1, null, "a", "b", BaselineSha: compared)],
             [],
             [new ReviewVerdictDto("build-tests", "pass", "IntegrationBranchDefect",
-                $"pre-existing failures: {GuardTest}, {ReasonsTest}; clean repeat found no new failures; "
-                + $"failed-tests={GuardTest}, {ReasonsTest}; confidence=1.00; baseline={compared} (baseline executed in this attempt)",
+                $"pre-existing failures: {RedGuardTest}, {ReasonsTest}; clean repeat found no new failures; "
+                + $"failed-tests={RedGuardTest}, {ReasonsTest}; confidence=1.00; baseline={compared} (baseline executed in this attempt)",
                 $"command:verify-2; baseline:{compared}", "none")], epoch);
 
     private static void Report(ReviewDemo demo, string review, string[] tests, string? compared = null)

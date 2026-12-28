@@ -97,6 +97,8 @@ public sealed class WorkspaceRepositoryMaintenanceService
         "/.metadata/failure-fingerprints/",
         // AGT-5543: morning rounds expire after 90 days; a commit would keep them.
         "/.metadata/morning-rounds/",
+        // AGT-5606: spoken sounds are deleted after about a week, and the budget changes with every sound.
+        "/.metadata/speech/",
         "*.bak",
         AgentStudio.Git.SecurityStorePathPolicy.IgnorePattern,
         AgentStudio.Magazine.MagazineStorePathPolicy.IgnorePattern,

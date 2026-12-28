@@ -278,6 +278,9 @@ public sealed record PostMergeIncident(string Fingerprint, string RepairCardId, 
     public string? SourceReviewAttemptId { get; init; }
     /// <summary>AGT-5621: reviews that found tests of this incident red on the integration branch, oldest first.</summary>
     public IReadOnlyList<PostMergeReviewEvidence> ReviewEvidence { get; init; } = [];
+    /// <summary>AGT-5584: why the causing card's tests did not find this regression. Null for any other incident.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public PostMergeMissedFault? MissedFault { get; init; }
     public double? RedMinutes => ResolvedAtUtc is { } resolved
         ? Math.Max(0, (resolved - FirstRedAtUtc).TotalMinutes) : null;
 }

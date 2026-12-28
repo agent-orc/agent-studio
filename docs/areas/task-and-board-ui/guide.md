@@ -101,13 +101,18 @@ The morning round shows where one project stands, through the six people who ans
 |---|---|
 | Project | Stands under the name in the bar. With several projects it is a picker; the last one opens again on this device |
 | All | Six live figures and six people, each with the date and one sentence from the latest report. A figure or a person opens the page of the member. "Start the round" goes through all six and ends at the minutes. The number at a portrait counts the questions without an answer |
-| One person | Portrait, figure, the goals this member leads and the latest report on one page, with the entries behind the figure. Cards, goals, the report and the Studio page of the figure are links |
+| One person | The report of one member: all six people at the top, the headline with a button to the matching Studio page, three key figures, the charts the member chose, the text in four parts ("What happened", "Why", "What I do next", "What I do not know"), the comparison, and "How this report was made". "Previous" and "Next" lead through all six |
+| Marks and sources | The text and each prepared answer say "Proven", "Derived" or "Unknown" and link their sources. A card shows the lane it is in now |
+| Prepared questions | A tap opens the answer the member wrote with the report. It asks no model and saves nothing |
+| Older figure | Figures and decisions are always live. When a figure changed after the text was written, the page says "The text is older than the figure" with both values and times |
+| New report | While a member writes, the last report stays. When a report failed, the picture is grey and the page gives the reason, the time and the last text with its date. On a day without a round the title names the last one, for example "Round of Friday" |
 | Decisions | The open questions of the project and of the whole workspace stand on the page of a member: releases and deploys with the release manager, an incident of an environment with deployment and hosting, all else with the chief of staff. Each shows its options, what an option leads to and the recommended one; none is chosen for you. A question Studio answers elsewhere has a link. Questions a member asks in a report stay on the Team page |
 | Minutes | Every decision with your answer, what it leads to and "Change". A question without an answer says "No answer yet" and stays open. "Send" sends the answers one after the other and shows for each: "Sent", "Waits for you", "Changed since you read it" or the reason it failed |
 | Second factor | Answers that need it wait until the others are sent. Each one has its own confirmation |
+| Read aloud | Off by default. The Owner switches on "Read the morning round aloud" in the project settings under General. The texts then go to Google, which turns them into sound; in the free tier Google may use them. The same place shows the monthly limit of the workspace, 5 US dollars by default, and the amount used, calculated from the list price |
 | Leaving | Chosen answers live in the open page only. Studio asks before you leave while some are not sent |
 | Old report | A report older than one day is shown as "Last report" with its date and age, not as the text of today |
-| Not staffed | Nobody holds this role in the project or its workspace. The figure stays |
+| Not staffed | Nobody holds this role in the project or its workspace. The figures stay, without a text |
 | Not available | Studio could not read this part. The other parts stay; "Load missing parts again" repeats only what failed |
 | Weekly quota used | Belongs to the subscriptions of the installation, not to one project. The figure is the most used subscription; the page of the cost controller lists all |
 

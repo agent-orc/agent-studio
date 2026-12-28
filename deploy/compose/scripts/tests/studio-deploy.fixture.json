@@ -17,7 +17,11 @@
       "agentHostReleaseId": "20261227T120000Z-v0.9.5-012345678",
       "workerCommit": "0123456789abcdef0123456789abcdef01234567",
       "reviewImage": {"ref": "agent-review-host:v0.9.5-012345678", "id": "sha256:fixture-review"},
-      "verification": {"result": "green", "repeatedTests": []}
+      "verification": {"result": "green", "repeatedTests": []},
+      "ownerFacts": [
+        {"rule": "stored-data", "subject": "TaskServerStore", "old": 48, "new": 49}
+      ],
+      "serviceUpdate": false
     }
   }
 }

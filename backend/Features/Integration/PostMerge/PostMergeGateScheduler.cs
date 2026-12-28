@@ -103,6 +103,7 @@ public sealed class PostMergeGateScheduler(IBatchGateSubjectAuthority gates, Pos
             {
                 incidents?.ReconcileEnvelopeLineStop(project);
                 incidents?.CloseCompletedReviewIncidents(project);
+                incidents?.RecordMissedFaults(project);
                 if (store.ReadGrant(project.Id)?.Lease.ExpiresAtUtc > clock.GetUtcNow()) continue;
                 var state = store.Read(project.Id);
                 if (state.GateSubjectId is { } subjectId)

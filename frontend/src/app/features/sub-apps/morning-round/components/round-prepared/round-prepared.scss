@@ -1,0 +1,41 @@
+@use '../../../../../../styles/mixins' as m;
+@use '../round-shared' as round;
+
+:host { display: block; }
+
+.prepared {
+  @include round.panel;
+
+  ul {
+    margin: var(--studio-spacing-2) 0 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  li + li { border-block-start: 1px solid var(--studio-border); }
+}
+
+.prepared__question {
+  @include m.disclosure-control;
+
+  min-height: var(--studio-target-coarse-min);
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-mobile-small);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+
+  // The marker keeps its own height beside the larger text.
+  app-disclosure-marker { line-height: 0; }
+}
+
+.prepared__answer {
+  padding: 0 var(--studio-spacing-2) var(--studio-spacing-3) var(--studio-spacing-5);
+
+  p {
+    max-width: 62ch;
+    margin: 0 0 var(--studio-spacing-2);
+    font-size: var(--studio-mobile-body);
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+  }
+}

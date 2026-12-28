@@ -758,7 +758,7 @@ Do **not** select by CSS class names; they belong to styling and change often.
 | `f20-diff-syntax-highlighting.spec.ts` | F20 - diff body syntax highlighting |
 | `f23-shared-menu.spec.ts` | F23 shared <app-menu> migrations, including the System tools menu in Workspace settings |
 | `job-screenshots-in-protocol.spec.ts` | Job artifacts harvesting (images-and-protocol) |
-| `member-pictures.spec.ts` | Member picture overview |
+| `member-pictures.spec.ts` | Member picture overview, and the six default faces in all drawing styles |
 | `presentation-capture.spec.ts` | presentation still 01 - cross-lane board |
 | `prompt-screenshot-attachment.spec.ts` | Prompt editor - screenshot attachments |
 | `readme-screenshots.spec.ts` | readme screenshots - board and task detail states |
