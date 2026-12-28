@@ -71,13 +71,6 @@ function environment(id: string, name: string, state: string) {
   return { environment: { id, name }, observed: { state }, runtimeIncident: null };
 }
 
-function goal(key: string, title: string, lead: string, computedState: string, reached: number, steps: number) {
-  return {
-    key, type: 'outcome', title, state: 'active', computedState, owner: 'owner', teamLeadRole: 'lead', teamLeadInstance: lead,
-    milestones: Array.from({ length: steps }, (_, index) => ({ id: `m${index}`, state: index < reached ? 'reached' : 'planned' })),
-  };
-}
-
 const bugDays = [
   { openBugCards: { count: 2, references: ['FIX-11', 'FIX-12'] }, bugCardsOpened: { references: [] } },
   { openBugCards: { count: 4, references: ['FIX-11', 'FIX-12', 'FIX-31', 'FIX-32'] }, bugCardsOpened: { references: ['FIX-31', 'FIX-32'] } },
@@ -128,10 +121,9 @@ export async function mockRound(page: Page, absent: readonly string[] = []): Pro
     { cliId: 'claude', subscriptionKey: 'a', primary: true, fetchedAt: '2026-12-28T08:05:00Z', ttlSeconds: 600, suspicious: false, availability: { status: 'complete' },
       windows: [{ id: 'claude/weekly', label: 'Current week (all models)', usedPct: 64, resetAtUtc: '2026-12-31T08:00:00Z', resetLabel: null, suspiciousReason: null }] },
   ] }));
-  await page.route('**/api/projects/*/goals', route => json(route, { items: [
-    goal('GOAL-1', 'A new customer signs in without help', 'jordan', 'at-risk', 1, 4),
-    goal('GOAL-2', 'Every deploy reaches all servers', 'sam', 'running', 2, 3),
-  ] }));
+  // Without a round of the texts, and on a Studio without the board and the runs.
+  await page.route(/\/morning-round(?:\?.*)?$/, route => json(route, { projectId: 'PROJ-001', date: null, members: [] }));
+  await page.route('**/api/projects/*/morning-round/{board,runs}**', route => route.fulfill({ status: 404, body: '' }));
   return { ...boot, sent };
 }
 
@@ -159,9 +151,10 @@ export function expectOnlyListedReads(traffic: Traffic): void {
   expect(traffic.errors).toEqual([]);
 }
 
-/** Every control a finger can reach is at least 44 px high. */
+/** Every control a finger can reach is at least 44 px high; a link inside a sentence has the height of its line. */
 export async function expectTouchTargets(page: Page, label: string): Promise<void> {
   const low = await page.locator('[data-testid="sub-app-root"]').locator('a, button, select').evaluateAll(controls => controls
+    .filter(control => getComputedStyle(control).display !== 'inline')
     .map(control => ({ name: control.getAttribute('aria-label') ?? control.textContent?.trim(), box: control.getBoundingClientRect() }))
     .filter(({ box }) => box.width > 0 && box.height > 0 && box.height < 44)
     .map(({ name, box }) => `${name}: ${box.height}`));

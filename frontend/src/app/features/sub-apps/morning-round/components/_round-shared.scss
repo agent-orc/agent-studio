@@ -1,4 +1,5 @@
 // Shared by the pages of the round; use it after `m.action-buttons`.
+@use '../../../../../styles/mixins' as m;
 
 /// The one action that goes on, and its neighbours, in the size of the agreed example.
 @mixin large-buttons {
@@ -21,4 +22,34 @@
 
     &:hover:not(:disabled) { background: color-mix(in srgb, var(--studio-accent-strong) 90%, var(--studio-fg)); }
   }
+}
+
+/// One panel of a member's page with its heading.
+@mixin panel {
+  @include m.deck-panel;
+
+  min-width: 0;
+  // The surface of the charts, so all panels of the page look alike in the dark theme.
+  background: var(--studio-bg-surface);
+
+  h2 {
+    margin: 0;
+    color: var(--studio-fg-strong);
+    font-size: var(--studio-font-size-lg);
+    font-weight: 650;
+    line-height: 1.3;
+  }
+}
+
+@mixin link {
+  min-height: var(--studio-target-coarse-min);
+  display: inline-flex;
+  align-items: center;
+  border-radius: 4px;
+  color: var(--studio-accent-strong);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  text-underline-offset: 2px;
+
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: -2px; }
 }

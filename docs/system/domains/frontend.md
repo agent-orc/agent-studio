@@ -568,6 +568,17 @@ writes nothing before "Send" on its last page.
   "Not available" and the others stay. The member of a role is the working instance
   placed in the project, else the one in the workspace. The sentence is
   `statusReason` of its newest completed report, else the first open item.
+- The page of a member (`components/round-member/`) shows the stored text of the round
+  (`GET /api/projects/{p}/morning-round`) with the live figures, charts and comparison
+  of `.../morning-round/board`, and who made the report from `.../morning-round/runs`
+  (hidden while that route answers 404). The service reads these three only after
+  `openReports()`, and the text again every 30 seconds while a member writes. A member
+  without a text today keeps the last one of the seven days before; without any, the
+  page shows the sentence of the team report. While the board cannot be read, the page
+  shows the one figure of the first page with the entries behind it.
+- `models/round-page.ts` holds the rules of that page as pure functions: the state of
+  the run, filled placeholders, marks, source links and a stored value that differs
+  from the live one. The prepared questions open in place, without a request.
 - The figures are pure functions in `models/round-figures.ts`. "Wait for review" is
   the median of the cycle-time stage `reviewWait`.
 - The decisions (AGT-5497) are the group `questions` of `DecideListService`, for the
@@ -583,8 +594,9 @@ writes nothing before "Send" on its last page.
   sent again. An answer in a document gives the document a new revision, so the next question
   of the same document is read again, and sent only when it still says the same.
 - `reads` and `actions` in `sub-app.registry.ts` list every route the page requests;
-  `POST /api/operator/attention/detail` only reads. `frontend/e2e/sub-apps/morning-round.spec.ts`
-  and `morning-round-decisions.spec.ts` fail for a request that is not listed.
+  `POST /api/operator/attention/detail` and `POST /api/tasks/reference-status` only read.
+  `frontend/e2e/sub-apps/morning-round.spec.ts`, `morning-round-report.spec.ts` and
+  `morning-round-decisions.spec.ts` fail for a request that is not listed.
 
 ## Manual task creation
 
