@@ -3037,7 +3037,7 @@ records the Owner's decisions for PT-14.
   code points prefixed with `u` for the name part. Handle collisions add a
   number before the place suffix. A role that disallows the kind returns `400 team-member-place-not-allowed`. Production and Review
   accept only a project place. Cost, Quality, Reliability, Security, Design,
-  Documentation and Product also accept project places. A full place returns
+  Performance, Documentation and Product also accept project places. A full place returns
   `409 team-member-place-limit`. Inactive Team members retain their slot and retired
   Team members free it. The Owner can send `PUT {collection}/{instanceId}/identity`
   with `displayName` to rename an instance in any state. A rename returns the

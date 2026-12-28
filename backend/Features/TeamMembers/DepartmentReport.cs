@@ -29,6 +29,8 @@ internal static partial class DepartmentReport
             response = response with { Figures = figures };
         if (grounds.DepartmentWatchReason is { } reason)
             response = response with { Status = "watch", StatusReason = reason };
+        else if (grounds.DepartmentGoodReason is { } good)
+            response = response with { Status = "good", StatusReason = good };
         return response;
     }
 

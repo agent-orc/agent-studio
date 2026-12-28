@@ -149,7 +149,7 @@ async function captureHiring(page: Page, panel: Locator, state: string) {
       expect(await panel.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
       await page.screenshot({ path: join(directory, `${state}-${width}-${theme}.png`), animations: 'disabled' });
       if (width === 390) {
-        const last = state === 'questions' ? panel.getByRole('group', { name: /^6\./ }) : panel.getByRole('radio').last();
+        const last = state !== 'candidates' ? panel.getByRole('group', { name: /^6\./ }) : panel.getByRole('radio').last();
         await last.evaluate(element => element.scrollIntoView({ block: 'center' }));
         await page.screenshot({ path: join(directory, `${state}-${width}-${theme}-continued.png`), animations: 'disabled' });
       }
@@ -326,6 +326,9 @@ test('the owner checks and publishes a project team and sees both members of a h
   await surface.getByRole('button', { name: 'Add team member' }).click();
   const hiring = surface.getByTestId('hiring');
   await hiring.getByLabel('Charter focus').fill('Make release notes easier to verify');
+  await hiring.getByLabel('Agent role').selectOption('performance-engineer');
+  await expect(hiring.getByLabel('Agent role').locator('option:checked')).toHaveText('Performance engineer');
+  await captureHiring(page, hiring, 'performance-engineer');
   await hiring.getByLabel('Agent role').selectOption('documentation-editor');
   await expect(hiring.getByLabel('Place')).toHaveValue(workspace.id);
   await hiring.getByLabel('Autonomy').selectOption('A1');
