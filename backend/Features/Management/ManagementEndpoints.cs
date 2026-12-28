@@ -471,7 +471,8 @@ public static class ManagementEndpoints
             {
                 return Results.Ok(service.Execute(
                     request, actor!, role!,
-                    context.Request.Headers["Idempotency-Key"].FirstOrDefault() ?? ""));
+                    context.Request.Headers["Idempotency-Key"].FirstOrDefault() ?? "",
+                    context.Items[AccessSecurityMiddleware.HumanPrincipalItem] as HumanPrincipal));
             }
             catch (ManagementException ex) { return Results.Json(new { error = ex.Message }, statusCode: ex.StatusCode); }
         });

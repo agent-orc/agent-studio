@@ -74,9 +74,22 @@ session=$(curl --silent --show-error --fail --cacert "$ca" -c "$cookie" -b "$coo
   '{username:"smoke.owner",password:$password,displayName:"Smoke Owner"}')" \
   "$origin/api/auth/bootstrap")
 csrf=$(jq -er '.csrfToken' <<< "$session")
-enrollment=$(curl --silent --show-error --fail --cacert "$ca" -c "$cookie" -b "$cookie" \
-  -H 'Content-Type: application/json' -H "X-CSRF-Token: $csrf" -H "Origin: $origin" \
-  -d '{"name":"smoke-runner"}' "$origin/api/auth/runner-enrollments")
+owner_post() {
+  curl --silent --show-error --fail --cacert "$ca" -c "$cookie" -b "$cookie" \
+    -H 'Content-Type: application/json' -H "X-CSRF-Token: $csrf" -H "Origin: $origin" --data-binary @- "$origin$1"
+}
+# An enrollment code hands out access, so the Owner confirms it with a second factor.
+totp_secret=$(printf '{}' | owner_post /api/auth/totp/start | jq -er '.secret')
+recovery_code=$(printf '%s' "$totp_secret" | node --input-type=module -e '
+  import { readFileSync } from "node:fs";
+  const { totp } = await import(process.argv[1]);
+  process.stdout.write(JSON.stringify({ code: totp(readFileSync(0, "utf8"), Date.now()) }));
+' "$repo_root/scripts/release/product-scenario/session.mjs" | owner_post /api/auth/totp/confirm | jq -er '.recoveryCodes[0]')
+enrollment_request='{"name":"smoke-runner"}'
+printf '%s' "$recovery_code" | jq -Rsc --arg body "$enrollment_request" '{code:., purpose:{
+  action:"runner-enrollment.create", method:"POST", path:"/api/auth/runner-enrollments", query:"", body:$body}}' \
+  | owner_post /api/auth/step-up >/dev/null
+enrollment=$(printf '%s' "$enrollment_request" | owner_post /api/auth/runner-enrollments)
 code=$(jq -er '.enrollmentCode' <<< "$enrollment")
 identity=$(curl --silent --show-error --fail --cacert "$ca" -H 'Content-Type: application/json' \
   -d "$(jq -nc --arg code "$code" '{code:$code}')" "$origin/api/auth/runner-enroll")

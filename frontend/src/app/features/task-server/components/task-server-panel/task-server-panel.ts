@@ -17,6 +17,7 @@ import {
   type ManagementActionKind,
 } from '../../models/task-server.model';
 import { IconComponent } from '../../../../components/icon/icon.component';
+import { StepUpDialogComponent } from '../../../../components/step-up-dialog/step-up-dialog';
 
 /**
  * Task-Server settings page (AGT-1924).
@@ -37,7 +38,7 @@ import { IconComponent } from '../../../../components/icon/icon.component';
 @Component({
   selector: 'app-task-server-panel',
   standalone: true,
-  imports: [IconComponent, TaskServerClientsCardComponent, TaskServerManagementPanelComponent, TooltipDirective, StatusIndicatorComponent],
+  imports: [IconComponent, StepUpDialogComponent, TaskServerClientsCardComponent, TaskServerManagementPanelComponent, TooltipDirective, StatusIndicatorComponent],
   templateUrl: './task-server-panel.html',
   styleUrl: './task-server-panel.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
