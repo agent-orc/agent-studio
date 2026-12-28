@@ -171,8 +171,8 @@ export interface WikiTreeNode {
   stewardship?: WikiPageStewardship | null;
 }
 
-/** The five document kinds the document board and the Wiki share (Owner decision E16). */
-export type WikiDocumentKind = 'plan' | 'decision' | 'research' | 'guide' | 'story';
+/** The document kinds the document board and the Wiki share (Owner decision E16); only a Dossier can be a `goal` (AGT-5554). */
+export type WikiDocumentKind = 'plan' | 'decision' | 'research' | 'guide' | 'story' | 'goal';
 
 /** Where a page's kind or owner comes from. */
 export type WikiStewardshipSource = 'sidecar' | 'dossier' | 'folder-rule' | 'default';

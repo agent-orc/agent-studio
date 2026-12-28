@@ -31,6 +31,7 @@ public sealed class TeamStandstillTests : TeamMemberEndpointsTests
         var item = Assert.Single(await ItemsAsync(owner));
         Assert.Equal("The team stands still", item.GetProperty("title").GetString());
         Assert.True(item.GetProperty("isDecision").GetBoolean());
+        Assert.StartsWith("/workspace/team?tab=people&workspace=", item.GetProperty("evidence")[0].GetProperty("href").GetString());
         var standstill = item.GetProperty("teamStandstill");
         Assert.Equal([TeamStandstillKinds.PermissionEnded], Kinds(item));
         Assert.StartsWith("The permission of 2 members ended ", standstill.GetProperty("cases")[0].GetProperty("text").GetString());

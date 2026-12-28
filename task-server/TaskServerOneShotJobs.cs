@@ -101,20 +101,23 @@ public sealed partial class TaskServerStore
     {
         await using var connection = await OpenReadyAsync(ct);
         await using var command = Command(connection, """
-            SELECT status, capability, text, error, usage_json, expires_at
+            SELECT status, capability, text, error, usage_json, expires_at, cause
               FROM one_shot_jobs WHERE id = $id;
             """, ("$id", id));
         await using var reader = await command.ExecuteReaderAsync(ct);
         if (!await reader.ReadAsync(ct)) return null;
         var status = reader.GetString(0);
         var error = reader.IsDBNull(3) ? null : reader.GetString(3);
+        var cause = reader.IsDBNull(6) ? null : reader.GetString(6);
         if (status is "pending" or "claimed" && Parse(reader.GetString(5)) <= UtcNow)
         {
             status = "failed";
             error = "one-shot job timed out";
+            // The runner reports a provider timeout itself. An expired job had no host or lost it.
+            cause = ProviderCallCauses.Unknown;
         }
         return new(id, status, reader.GetString(1), reader.IsDBNull(2) ? null : reader.GetString(2),
-            error, reader.IsDBNull(4) ? null : JsonSerializer.Deserialize<OneShotJobUsage>(reader.GetString(4)));
+            error, reader.IsDBNull(4) ? null : JsonSerializer.Deserialize<OneShotJobUsage>(reader.GetString(4)), cause);
     }
 
     // Both selection and the fenced update evaluate eligibility at their own timestamp.
@@ -262,7 +265,7 @@ public sealed partial class TaskServerStore
             var successful = completion.Success && !oversized && !string.IsNullOrWhiteSpace(completion.Text);
             accepted = await ExecuteAsync(connection, """
                 UPDATE one_shot_jobs AS j SET status = $status, text = $text, error = $error,
-                    usage_json = $usage WHERE j.id = $id AND j.runner_id = $runner
+                    usage_json = $usage, cause = $cause WHERE j.id = $id AND j.runner_id = $runner
                     AND j.claim_instance_id = $instance AND j.claim_token = $token
                     AND j.status = 'claimed' AND j.claim_expires_at > $now
                     AND j.expires_at > $now AND EXISTS (
@@ -273,6 +276,8 @@ public sealed partial class TaskServerStore
                 ("$text", oversized ? null : completion.Text),
                 ("$error", oversized ? OneShotJobErrors.OutputByteLimit
                     : successful ? null : completion.Error ?? "one-shot response was empty"),
+                ("$cause", oversized ? ProviderCallCauses.OutputLimitReached
+                    : completion.Cause is { } cause ? ProviderCallCauses.Normalize(cause) : null),
                 ("$usage", completion.Usage is null ? null : JsonSerializer.Serialize(completion.Usage)),
                 ("$id", completion.JobId), ("$runner", completion.RunnerId),
                 ("$instance", completion.InstanceId), ("$token", completion.ClaimToken),

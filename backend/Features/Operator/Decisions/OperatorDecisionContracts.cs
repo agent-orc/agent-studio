@@ -173,6 +173,8 @@ public sealed record OperatorDecisionFact(
     IReadOnlyList<OperatorOwnerOption>? OwnerOptions = null)
 {
     public string? BatchId { get; init; }
+    /// <summary>AGT-5405: a text for the reader that does not come from <see cref="Reason"/>, such as the short version of a finished card.</summary>
+    internal string? PlainReason { get; init; }
     internal string? DecisionId { get; init; }
     internal string? DecisionSource { get; init; }
     internal IReadOnlyList<StudioDecisionOption>? DecisionOptions { get; init; }

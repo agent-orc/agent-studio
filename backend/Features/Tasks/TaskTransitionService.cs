@@ -129,6 +129,10 @@ public sealed class TaskTransitionService
         _guardedDelivery = configuration?.GetValue("DeliveryChain:Guarded", true) ?? true;
     }
 
+    /// <inheritdoc cref="TaskStateMachine.DeliveryLaneRefusal"/>
+    internal string? DeliveryLaneRefusal(TaskInfo card, string targetState)
+        => _states.DeliveryLaneRefusal(card, targetState);
+
     /// <summary>
     /// Returns an agent-reported integration prerequisite to Ready under the
     /// existing dependency hold. Pickup rechecks published delivery integration;
@@ -908,6 +912,14 @@ public sealed class TaskTransitionService
 
             if (targetState == TaskStates.Archive)
                 TriggerBranchReclaimAfterArchive(jobId, watchPath, projectName, info);
+
+            // AGT-5487: the lane is written, so the publication of this card's
+            // delivery either sees the new lane or has recorded its start.
+            outcome = outcome with
+            {
+                Notice = AgentStudio.Integration.DeliveryLaneRule.MoveNotice(
+                    info, targetState, cause, outcome.NewFolderPath ?? info.FolderPath, _timeline),
+            };
         }
 
         return pendingIntentSupersedeFailed
@@ -2974,7 +2986,7 @@ public sealed class TaskTransitionService
         return outcome.Status switch
         {
             MoveJobStatus.Success =>
-                new BatchMoveItemResult { JobId = item.JobId, Status = "moved" },
+                new BatchMoveItemResult { JobId = item.JobId, Status = "moved", Message = outcome.Notice },
             MoveJobStatus.NotFound =>
                 new BatchMoveItemResult { JobId = item.JobId, Status = "not-found" },
             MoveJobStatus.TargetFolderExists =>

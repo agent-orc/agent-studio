@@ -1,0 +1,27 @@
+@use '../../../styles/mixins' as m;
+
+:host {
+  display: block;
+  min-width: 0;
+  font-size: var(--studio-font-size-sm);
+}
+
+.technical-details__toggle {
+  @include m.disclosure-control;
+
+  gap: var(--studio-spacing-1);
+  width: fit-content;
+  padding-inline: var(--studio-spacing-0);
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-sm);
+}
+
+.technical-details__body {
+  padding: var(--studio-spacing-2);
+  border-radius: var(--studio-action-radius-sm);
+  background: var(--studio-bg-hover);
+  color: var(--studio-fg);
+  overflow-wrap: anywhere;
+}
+
+.technical-details__body p { margin: var(--studio-spacing-0); }

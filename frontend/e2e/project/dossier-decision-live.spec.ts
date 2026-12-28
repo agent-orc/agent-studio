@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { setTheme, type Theme } from '../helpers/theme';
+import { chooseFullStudio } from '../helpers/mobile-phone';
 
 // AGT-3654: decide DEMO-W2 end to end against the isolated demo stack
 // (`npm run e2e` with the demo profile): a real backend, the seeded demo
@@ -130,6 +131,7 @@ const PHONE_POINTS = [
 
 test.describe('on a phone', () => {
   test.use({ hasTouch: true });
+  test.beforeEach(({ page }) => chooseFullStudio(page));
 
   for (const theme of ['light', 'dark'] as Theme[]) {
     test(`tapping option text answers both DEMO-W2 points and confirms (${theme})`, async ({ page, request }) => {

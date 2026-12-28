@@ -21,10 +21,11 @@ internal static class TeamStandstillPolicy
         var since = new List<DateTime>();
         var clock = new Clock(now, zone);
 
-        var ended = members.Where(member => member.Standing.StopReason == TeamStopReasons.PermissionEnded).ToArray();
+        // A paused permission needs the same renewal as an ended one.
+        var ended = members.Where(member => member.Standing.StopReason is TeamStopReasons.PermissionEnded or TeamStopReasons.PermissionPaused).ToArray();
         if (ended.Length > 0)
         {
-            var ends = ended.Select(member => member.Permission!.ExpiresAtUtc).Order().ToArray();
+            var ends = ended.Select(member => member.Standing.SinceUtc!.Value).Order().ToArray();
             var (first, last) = (clock.Day(ends[0]), clock.Day(ends[^1]));
             Add(TeamStandstillKinds.PermissionEnded, ended, ends[0],
                 $"The permission of {Count(ended)} ended {(first == last ? "on " + last : $"between {first} and {last}")}.");

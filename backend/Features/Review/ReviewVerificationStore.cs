@@ -75,6 +75,13 @@ public sealed record ReviewVerificationRecord
     /// </summary>
     public string? TestLevel { get; init; }
 
+    /// <summary>
+    /// Build commands the review left to the integration step. The verdict does
+    /// not cover them, so the integration gate cannot reuse it. Empty for a
+    /// record written before this field, whose review ran every build.
+    /// </summary>
+    public IReadOnlyList<string> DeferredBuildCommands { get; init; } = [];
+
     public DateTimeOffset VerifiedAtUtc { get; init; }
 }
 

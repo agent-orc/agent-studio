@@ -47,7 +47,7 @@ export class TeamStandstillComponent {
     const members = [...new Set(cases.flatMap(entry => entry.instanceIds))];
     if (members.length === 1) return { label: 'Open the member', href: this.memberHref(members[0]) };
     return this.onTeamPage() ? null
-      : { label: 'Open the Team view', href: teamHref({ kind: 'team', teamMemberId: null, workspaceId }, window.location.hash) };
+      : { label: 'Open the Team view', href: teamHref({ kind: 'team', teamMemberId: null, tab: 'people', workspaceId }, window.location.hash) };
   });
 
   protected memberHref(instanceId: string): string {

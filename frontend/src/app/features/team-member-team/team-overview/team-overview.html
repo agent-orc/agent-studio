@@ -19,7 +19,7 @@
     }
   </div>
 </header>
-@if (page() === 'manage') {
+@if (page() !== 'people') {
   <ng-content />
 } @else {
   <div class="people-bar">

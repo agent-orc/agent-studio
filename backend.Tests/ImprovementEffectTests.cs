@@ -123,6 +123,24 @@ public sealed class ImprovementEffectTests : IDisposable
     }
 
     [Fact]
+    public async Task The_value_before_is_that_of_the_deploy_day_not_the_start_value()
+    {
+        Store((-7, 33.0));
+        SeedCard("AGT-1");
+        await Put("AGT-1", Loss, 20);
+        Store((0, 29.4));
+        _live["AGT-1"] = LiveAt;
+        Assert.Equal(JsonValueKind.Null, Assert.Single(await Cards()).GetProperty("beforeMinutesPerCard").ValueKind);
+
+        Store((8, 18.1));
+        Assert.True(Service.Run(Project));
+
+        var row = Assert.Single(await Cards());
+        Assert.Equal((33.0, 29.4, 18.1), (row.GetProperty("startMinutesPerCard").GetDouble(),
+            row.GetProperty("beforeMinutesPerCard").GetDouble(), row.GetProperty("afterMinutesPerCard").GetDouble()));
+    }
+
+    [Fact]
     public async Task One_list_before_the_deploy_is_too_few()
     {
         Store((0, 29.4));

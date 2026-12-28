@@ -2,6 +2,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -11,6 +12,7 @@ spec = importlib.util.spec_from_file_location("hotspots", Path(__file__).with_na
 hotspots = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(hotspots)
 REPO = Path(__file__).resolve().parents[1]
+MARK = "The reviewed card itself changes this file"
 CONVERTED = ["docs/concepts/orchestrator-drive-to-conclusion.html",
              "docs/operations/security/overview.md", "docs/operations/setup/operator-agent.md"]
 GIT_TIME = dict(os.environ, GIT_AUTHOR_DATE="2026-11-24T12:00:00Z", GIT_COMMITTER_DATE="2026-11-24T12:00:00Z")
@@ -42,7 +44,7 @@ class RegistryHotspotTests(unittest.TestCase):
             rows[-1]["at"] = "2026-11-30T00:00:00Z"
             self.assertEqual([], hotspots.guard(rows, repo, set(), 8))
 
-    def test_concurrent_eighth_cards_warn_after_merge_and_only_block_a_touching_review(self):
+    def test_concurrent_eighth_cards_warn_after_merge_and_mark_a_touching_review(self):
         with tempfile.TemporaryDirectory() as folder:
             repo = Path(folder)
             path = "NewRegistration.cs"
@@ -68,6 +70,16 @@ class RegistryHotspotTests(unittest.TestCase):
                 self.assertEqual(exit_code, result.returncode, result.stdout + result.stderr)
                 return result.stdout + result.stderr
 
+            def check_draft(touched, review=True, checkout=repo):
+                text = check(0, review, checkout)
+                self.assertIn(f"WARNING: {path}: 9 distinct cards", text)
+                self.assertIn("Card draft: ", text)
+                self.assertEqual(touched, MARK in text)
+                report = json.loads((output / "registry-hotspots.json").read_text())
+                self.assertEqual([(path, touched)], [(draft["area"], draft["changedByReviewedCard"])
+                                                     for draft in report["cardDrafts"]])
+                self.assertEqual([touched], [MARK in warning for warning in report["warnings"]])
+
             git("init", "-q", "-b", "develop")
             git("config", "user.name", "Fixture")
             git("config", "user.email", "fixture@example.invalid")
@@ -92,17 +104,17 @@ class RegistryHotspotTests(unittest.TestCase):
             check(0)
             git("checkout", "--detach", "-q", "develop")
             commit("Integrate AGT-9: change registration", path, "// first\n" + content + "// last\n")
-            self.assertIn("Record the strategy", check(1))
+            check_draft(touched=True)
             subject = git("rev-parse", "HEAD")
             # The subject names an already counted card, not the owner of this review.
             git("merge", "--no-ff", "-qm", "Integrate AGT-8 follow-up into card work", "card-9")
-            self.assertIn("Record the strategy", check(1))
+            check_draft(touched=True)
             commit("AGT-9: finish after local merge", "notes.txt", "done")
-            self.assertIn("9 distinct cards", check(1))
+            check_draft(touched=True)
             git("checkout", "--detach", "-q", subject)
             commit("Finish the card\n\nIntegrate the notes.\n\nAgent-Studio-Task: AGT-9", "notes.txt", "done")
             ninth = git("rev-parse", "HEAD")
-            self.assertIn("9 distinct cards", check(1))
+            check_draft(touched=True)
             git("switch", "-q", "develop")
             git("merge", "--no-ff", "-qm", "Integrate AGT-9", "card-9")
             self.assertIn("WARNING", check(0, review=False))
@@ -110,14 +122,14 @@ class RegistryHotspotTests(unittest.TestCase):
             self.assertEqual([path], [draft["area"] for draft in report["cardDrafts"]])
             git("switch", "--detach", "-q")
             commit("AGT-10: unrelated", "notes.txt", "unrelated")
-            self.assertIn("WARNING", check(0))
+            check_draft(touched=False)
             # Review clones may contain the subject history without a named target branch.
             git("fetch", "-q", ".", "refs/heads/develop")
             git("update-ref", "-d", "refs/remotes/origin/develop")
             git("branch", "-D", "develop")
             check(0)
             git("checkout", "--detach", "-q", ninth)
-            self.assertIn("scripts/registry-hotspots.json", check(1))
+            check_draft(touched=True)
 
             # The private review transport fetches the target through a temporary ref.
             git("checkout", "--detach", "-q", ninth + "~2")
@@ -127,17 +139,49 @@ class RegistryHotspotTests(unittest.TestCase):
             git("fetch", "-q", ".", "refs/agent-review/fetched")
             git("update-ref", "-d", "refs/agent-review/fetched")
             commit("AGT-10: unrelated", "notes.txt", "unrelated")
-            self.assertIn("WARNING", check(0))
+            check_draft(touched=False)
             # Baseline worktrees and clean repeats use the candidate's integration fetch.
             baseline = repo / "baseline"
             git("worktree", "add", "--detach", "-q", str(baseline), "HEAD^")
-            self.assertIn("WARNING", check(0, checkout=baseline))
+            check_draft(touched=False, checkout=baseline)
             repeat = repo / "repeat"
             git("clone", "-q", "--shared", "--no-checkout", folder, str(repeat))
             git("-C", str(repeat), "checkout", "-q", "--detach", ninth)
-            self.assertIn("9 distinct cards", check(1, checkout=repeat))
+            check_draft(touched=True, checkout=repeat)
             git("fetch", "-q", ".", "refs/heads/card-9")
             self.assertIn("Fetch the 'develop' branch", check(1))
+
+    def review_with_config(self, config, branch="develop"):
+        """Review a one-commit card with a copy of the script next to the given config text."""
+        with tempfile.TemporaryDirectory() as folder:
+            repo, scripts = Path(folder) / "repo", Path(folder) / "scripts"
+            repo.mkdir()
+            scripts.mkdir()
+            script = shutil.copy(hotspots.__file__, scripts)
+            if config is not None:
+                (scripts / "registry-hotspots.json").write_text(config)
+            for args in (["init", "-q", "-b", branch], ["config", "user.name", "Fixture"],
+                         ["config", "user.email", "fixture@example.invalid"],
+                         ["commit", "--allow-empty", "-qm", "base"], ["switch", "-qc", "card"],
+                         ["commit", "--allow-empty", "-qm", "AGT-1: card"]):
+                subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, env=GIT_TIME)
+            result = subprocess.run([sys.executable, script, "--guard", "review", "--repo", str(repo),
+                                     "--output", str(repo / "report")], capture_output=True, text=True)
+            return result.returncode, result.stdout + result.stderr
+
+    def test_review_exits_1_when_the_target_ref_is_unavailable(self):
+        config = json.dumps(dict(weeklyCardLimit=8, handled=[]))
+        self.assertEqual(0, self.review_with_config(config)[0])
+        code, text = self.review_with_config(config, branch="other")
+        self.assertEqual(1, code, text)
+        self.assertIn("Fetch the 'develop' branch", text)
+
+    def test_review_exits_1_when_the_hotspot_config_is_unreadable(self):
+        for config, error in [(None, "FileNotFoundError"), ("{", "JSONDecodeError")]:
+            with self.subTest(error=error):
+                code, text = self.review_with_config(config)
+                self.assertEqual(1, code, text)
+                self.assertIn(error, text)
 
     def test_ledger_filters_project_target_period_and_deduplicates_collisions(self):
         with tempfile.TemporaryDirectory() as folder:

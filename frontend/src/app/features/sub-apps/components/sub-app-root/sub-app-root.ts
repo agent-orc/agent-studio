@@ -1,11 +1,12 @@
-import { NgComponentOutlet } from '@angular/common';
-import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, untracked, type Type } from '@angular/core';
+import { NgComponentOutlet, NgTemplateOutlet } from '@angular/common';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, computed, effect, inject, signal, untracked, viewChild, type Type } from '@angular/core';
 import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/index';
 import { EmptyStateComponent } from '@studio/ui/components/empty-state/empty-state.component';
 import { MenuComponent } from '@studio/ui/components/menu/menu.component';
 import type { MenuItem } from '@studio/ui/components/menu/menu.types';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { StudioIconComponent } from '@studio/ui/components/studio-icon/studio-icon.component';
+import { SubAppBar } from '../../services/sub-app-bar';
 import { SubAppRouteService } from '../../services/sub-app-route.service';
 import type { SubAppManifest } from '../../sub-app.registry';
 
@@ -16,11 +17,13 @@ function day(value: string): string {
 /**
  * The frame every sub-app gets: its name, the Experiment label and the
  * "Studio" control that leads back and holds "Open at start on this device".
- * The page of the sub-app loads lazily below it.
+ * The page of the sub-app loads lazily below it and may add its subject and
+ * its navigation to the bar (`SubAppBar`).
  */
 @Component({
   selector: 'app-sub-app-root',
-  imports: [NgComponentOutlet, EmptyStateComponent, LoadingSurfaceComponent, MenuComponent, StatusIndicatorComponent, StudioIconComponent],
+  imports: [NgComponentOutlet, NgTemplateOutlet, EmptyStateComponent, LoadingSurfaceComponent, MenuComponent, StatusIndicatorComponent, StudioIconComponent],
+  providers: [SubAppBar],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './sub-app-root.html',
   styleUrl: './sub-app-root.scss',
@@ -29,6 +32,10 @@ export class SubAppRootComponent {
   private readonly route = inject(SubAppRouteService);
   private readonly destroyRef = inject(DestroyRef);
 
+  private readonly page = viewChild<ElementRef<HTMLElement>>('page');
+  private shownPath: string | null = null;
+
+  protected readonly bar = inject(SubAppBar);
   protected readonly app = this.route.app;
   protected readonly component = signal<Type<unknown> | null>(null);
   protected readonly loadFailed = signal(false);
@@ -50,6 +57,18 @@ export class SubAppRootComponent {
     effect(() => {
       const app = this.app();
       untracked(() => { if (app) this.load(app); });
+    });
+    // A followed link inside the sub-app opens its page at the top, and the keyboard goes there too.
+    effect(() => {
+      const path = this.route.route()?.subPath.join('/') ?? null;
+      const before = this.shownPath;
+      this.shownPath = path;
+      // The first page and the correction of an address are no step of the person.
+      if (path === null || before === null || path === before || this.route.addressCorrected()) return;
+      const page = untracked(this.page)?.nativeElement;
+      if (!page) return;
+      page.scrollTop = 0;
+      page.focus({ preventScroll: true });
     });
   }
 

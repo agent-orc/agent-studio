@@ -17,6 +17,8 @@ export interface OperatorAttentionItem {
   dossierId?: string | null;
   cards: string[];
   reason: string;
+  /** AGT-5405: the reason for a person who does not know the code. Older servers do not send it. */
+  plainReason?: string;
   observedAt: string;
   suggestedOperations: string[];
   enrollmentRequest?: RunnerEnrollmentRequest | null;
@@ -43,6 +45,8 @@ export interface PendingRelease {
   freedCount: number;
   readyCount: number;
   canRelease: boolean;
+  /** AGT-5469: why the green deploy policy holds the release; absent while the project setting is off. */
+  policyHold?: string | null;
 }
 
 export interface OperatorAttentionResponse {

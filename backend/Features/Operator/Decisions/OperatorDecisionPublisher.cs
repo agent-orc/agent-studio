@@ -5,7 +5,9 @@ namespace AgentStudio.Operator;
 /// lets <see cref="OperatorDecisionPolicy.Diff"/> pick the occurrences not yet
 /// published, appends them to the log, and saves the published keys. It runs
 /// on the configured interval (at most 5 seconds) and at once after a lane
-/// move. It publishes facts only: it moves no card and decides no transition.
+/// move or a written deploy record. Before the facts, the sweep runs the green
+/// deploy releases (AGT-5469), so a card the policy released is not published
+/// as pending. The publisher itself only publishes facts.
 /// Each read also keeps the current facts, which the attention list
 /// (AGT-3576) serves through <see cref="CurrentFactsAsync"/>.
 /// </summary>
@@ -13,6 +15,7 @@ public sealed class OperatorDecisionPublisher : BackgroundService
 {
     private readonly OperatorDecisionLog _log;
     private readonly OperatorAttentionDismissals? _dismissals;
+    private readonly GreenDeployReleases? _releases;
     private readonly IReadOnlyList<IOperatorDecisionFactSource> _sources;
     private readonly IReadOnlyList<OperatorDecisionFact>[] _sourceFacts;
     private readonly OperatorDecisionOptions _options;
@@ -26,8 +29,9 @@ public sealed class OperatorDecisionPublisher : BackgroundService
 
     public OperatorDecisionPublisher(OperatorDecisionLog log, IEnumerable<IOperatorDecisionFactSource> sources,
         OperatorDecisionOptions options, TimeProvider clock, ILogger<OperatorDecisionPublisher> logger,
-        OperatorAttentionDismissals? dismissals = null)
+        OperatorAttentionDismissals? dismissals = null, GreenDeployReleases? releases = null)
     {
+        _releases = releases;
         _log = log;
         _dismissals = dismissals;
         _sources = sources.ToArray();
@@ -71,6 +75,8 @@ public sealed class OperatorDecisionPublisher : BackgroundService
 
     public async Task<IReadOnlyList<OperatorDecisionEvent>> SweepOnceAsync(CancellationToken ct = default)
     {
+        // Outside the sweep lock: a slow check read must not hold back a reader of the attention list.
+        if (_releases is not null) await _releases.RunAsync(ct).ConfigureAwait(false);
         await _sweep.WaitAsync(ct).ConfigureAwait(false);
         try
         {

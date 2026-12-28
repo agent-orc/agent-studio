@@ -64,6 +64,8 @@ describe('TeamStandstillComponent', () => {
   it.each([[false, 'Open the Team view'], [true, undefined]])('leads to the team for several failing members (on the Team page: %s)', (onTeamPage, label) => {
     const { find } = render({ cases: [{ ...failed, instanceIds: ['quinn', 'mara'] }] }, { onTeamPage });
     expect(find('link')?.textContent).toBe(label);
+    // The tiles of the members are on People, not on the Work tab the page opens with.
+    if (label) expect(find('link')?.getAttribute('href')).toContain('/workspace/team?tab=people&workspace=ws');
   });
 
   it('asks for the second factor when the server does and reports the renewal once', async () => {

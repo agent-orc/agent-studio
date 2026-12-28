@@ -38,7 +38,7 @@ internal sealed class TeamStandstillReader(TeamStandingReader standings, TeamMem
     internal TeamStandstill? Read(HttpContext context, string workspaceId)
         => Read(workspaceId) is { } standstill ? standstill with { CanRenew = CanRenew(context) } : null;
 
-    internal bool CanRenew(HttpContext context) => StudioDecisionContext.Owner(context, security) is not null;
+    internal bool CanRenew(AccessViewer viewer) => StudioDecisionContext.Owner(viewer, security) is not null;
 
     internal OperatorDecisionFact? Fact(string workspaceId)
         => Read(workspaceId) is not { } standstill ? null
@@ -53,7 +53,7 @@ internal sealed class TeamStandstillReader(TeamStandingReader standings, TeamMem
             };
 
     private static string TeamPage(TeamStandstill standstill)
-        => $"/workspace/team?workspace={Uri.EscapeDataString(standstill.WorkspaceId)}";
+        => $"/workspace/team?tab=people&workspace={Uri.EscapeDataString(standstill.WorkspaceId)}";
 
     /// <summary>
     /// The sessions that started and ended. Most members record them in the ledger; a member that works on

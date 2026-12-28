@@ -661,6 +661,236 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
         Assert.Null(reservation);
     }
 
+    /// <summary>
+    /// AGT-5532: with the coding slots within the share only the machine load is missing,
+    /// which the reservation cannot lower. It ends after ten minutes, the host takes coding
+    /// work for the usual yield, and the window starts in it once the load falls.
+    /// </summary>
+    [Fact]
+    public async Task ReservationWaitingForTheLoadAloneYieldsAfterTenMinutesAndTheWindowStartsDuringTheYield()
+    {
+        var target = (await CreateProjectsAsync())[0];
+        using var host = new FakeHost([target]);
+        var wait = new ReservationWait(host, _root, target) { Occupied = 2, Load = 1.21 };
+        await wait.TickAsync();
+        Assert.Equal("load/core 1.21, above the limit of 0.50", wait.Reservation);
+        Assert.False(wait.HostAdmitsCoding);
+
+        await wait.AdvanceAsync(9);
+        Assert.False(wait.HostAdmitsCoding);
+        await wait.AdvanceAsync(1);
+        Assert.True(wait.HostAdmitsCoding);
+        Assert.StartsWith($"post-merge project={target.ProjectId}: coding reservation yielded after 10 minutes without a start "
+            + "(bound 10 minutes), waiting for: load/core 1.21, above the limit of 0.50; coding work resumes until 2026-11-22T09:00:00Z",
+            Assert.Single(wait.Yields), StringComparison.Ordinal);
+
+        // The yield lasts as long as after a wait for slots, and the window keeps its place in it.
+        await wait.AdvanceAsync(49);
+        Assert.True(wait.HostAdmitsCoding);
+        Assert.Empty(host.Runs);
+        wait.Load = 0.4;
+        await wait.TickAsync();
+        Assert.Contains(host.Runs, run => run.Project == target.ProjectId && run.Status == "green");
+        Assert.True(wait.HostAdmitsCoding);
+        Assert.Single(wait.Yields);
+    }
+
+    [Fact]
+    public async Task ReservationWaitingForTheLoadAloneReservesAgainAfterTheFullYield()
+    {
+        var target = (await CreateProjectsAsync())[0];
+        using var host = new FakeHost([target]);
+        var wait = new ReservationWait(host, _root, target) { Occupied = 0, Load = 1.21 };
+        await wait.TickAsync();
+        await wait.AdvanceAsync(10 + 49);
+        Assert.True(wait.HostAdmitsCoding);
+        await wait.AdvanceAsync(1);
+        Assert.False(wait.HostAdmitsCoding);
+        // The new reservation measures its own load wait.
+        await wait.AdvanceAsync(9);
+        Assert.False(wait.HostAdmitsCoding);
+        await wait.AdvanceAsync(1);
+        Assert.True(wait.HostAdmitsCoding);
+    }
+
+    [Theory]
+    [InlineData(0.1)]
+    [InlineData(1.21)]
+    public async Task ReservationWaitingForSlotsYieldsAfterFiftyMinutesAtAnyLoad(double load)
+    {
+        var target = (await CreateProjectsAsync())[0];
+        using var host = new FakeHost([target]);
+        var wait = new ReservationWait(host, _root, target) { Occupied = 3, Load = load };
+        await wait.TickAsync();
+        await wait.AdvanceAsync(49);
+        Assert.False(wait.HostAdmitsCoding);
+        await wait.AdvanceAsync(1);
+        Assert.True(wait.HostAdmitsCoding);
+        Assert.Contains("yielded after 50 minutes without a start (bound 50 minutes), waiting for: coding slots 3/5 in use",
+            Assert.Single(wait.Yields));
+    }
+
+    [Fact]
+    public async Task LoadWaitStartsWhenTheWaitChangesFromSlotsToLoad()
+    {
+        var target = (await CreateProjectsAsync())[0];
+        using var host = new FakeHost([target]);
+        var wait = new ReservationWait(host, _root, target) { Occupied = 3, Load = 1.21 };
+        await wait.TickAsync();
+        await wait.AdvanceAsync(19);
+        wait.Occupied = 2;
+        await wait.AdvanceAsync(1);
+        await wait.AdvanceAsync(9);
+        Assert.False(wait.HostAdmitsCoding);
+        await wait.AdvanceAsync(1);
+        Assert.True(wait.HostAdmitsCoding);
+        Assert.Contains("yielded after 30 minutes without a start (bound 10 minutes)", Assert.Single(wait.Yields));
+    }
+
+    /// <summary>The refusal arrives in the very poll in which the load wait would reach its bound.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LoadWaitStartsFromZeroWhenAnotherConditionRefusesAgain(bool memory)
+    {
+        var target = (await CreateProjectsAsync())[0];
+        using var host = new FakeHost([target]);
+        var wait = new ReservationWait(host, _root, target) { Occupied = 2, Load = 1.21 };
+        await wait.TickAsync();
+        await wait.AdvanceAsync(9);
+        if (memory) wait.Memory = "memory available 10%";
+        else wait.Occupied = 3;
+        await wait.AdvanceAsync(1);
+        Assert.False(wait.HostAdmitsCoding);
+
+        (wait.Occupied, wait.Memory) = (2, null);
+        await wait.AdvanceAsync(1);
+        await wait.AdvanceAsync(9);
+        Assert.False(wait.HostAdmitsCoding);
+        await wait.AdvanceAsync(1);
+        Assert.True(wait.HostAdmitsCoding);
+        Assert.Contains("yielded after 21 minutes without a start (bound 10 minutes)", Assert.Single(wait.Yields));
+    }
+
+    [Theory]
+    [InlineData(1.5, true)]
+    [InlineData(0.5, false)]
+    public async Task WindowStartsUpToTheLoadLimitOfItsHost(double limit, bool starts)
+    {
+        var target = (await CreateProjectsAsync())[0];
+        using var host = new FakeHost([target]);
+        var wait = new ReservationWait(host, _root, target, Options(limit)) { Load = 1.2 };
+        await wait.TickAsync();
+
+        Assert.Equal(limit, Assert.Single(host.Claims).MaxLoadPerCore);
+        Assert.Equal(starts, host.Runs.Any(run => run.Status == "green"));
+        if (starts) return;
+        Assert.Equal("load/core 1.20, above the limit of 0.50", host.Observations[target.ProjectId].AdmissionReason);
+        Assert.Equal("load/core 1.20, above the limit of 0.50", wait.Reservation);
+    }
+
+    [Theory]
+    [InlineData(2.0, 0, null, "load/core 2.00, above the limit of 1.50")]
+    [InlineData(0.1, 0, "memory available 10%", "memory available 10%")]
+    [InlineData(0.1, 5, null, "coding slots 5/5 in use, above the post-merge share of 50%")]
+    public async Task DedicatedHostReservesNoCodingSlotWhileItWaitsAndNamesTheCondition(
+        double load, int occupied, string? memory, string reason)
+    {
+        var target = (await CreateProjectsAsync())[0];
+        using var host = new FakeHost([target]);
+        var wait = new ReservationWait(host, _root, target, Options(1.5, dedicated: true))
+            { Load = load, Occupied = occupied, Memory = memory };
+        await wait.TickAsync();
+        for (var minute = 0; minute < 60; minute++)
+        {
+            Assert.True(wait.HostAdmitsCoding);
+            await wait.AdvanceAsync(1);
+        }
+
+        Assert.False(wait.EverReserved);
+        Assert.Empty(wait.Yields);
+        Assert.All(host.Claims, claim => Assert.True(claim.Dedicated));
+        // The runner puts the age in front of a reason after six hours.
+        Assert.EndsWith(": " + reason, host.Observations[target.ProjectId].AdmissionReason);
+        Assert.Empty(host.Runs);
+
+        (wait.Load, wait.Occupied, wait.Memory) = (1.2, 0, null);
+        await wait.TickAsync();
+        Assert.Contains(host.Runs, run => run.Status == "green");
+    }
+
+    [Fact]
+    public async Task DedicatedHostThatRunsAnotherProjectIsNamedAsTheWaitingReason()
+    {
+        var targets = await CreateProjectsAsync();
+        using var host = new FakeHost(targets) { HoldFirstRun = true };
+        var clock = new Clock { UtcNow = Now.AddHours(7), PollDelay = TimeSpan.FromMilliseconds(100) };
+        var scheduler = new PostMergeHostScheduler(() => Client(host), _root, () => 1, [], clock,
+            () => new(0.1, 0), _ => { }, Options(1.5, dedicated: true))
+            { CommandExecutor = (_, _) => Task.FromResult((0, false, "")) };
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        var tick = scheduler.TickAsync(cancellation.Token);
+        try
+        {
+            Assert.Equal(targets[1].ProjectId, await host.PlacementReleases.Reader.ReadAsync(cancellation.Token));
+            Assert.EndsWith($": window waits for dedicated host heavy-host: run of {targets[0].ProjectId} active",
+                host.Observations[targets[1].ProjectId].AdmissionReason);
+        }
+        finally
+        {
+            host.ReleaseFirstRun.TrySetResult();
+            await tick;
+        }
+    }
+
+    private RunnerOptions Options(double limit, bool dedicated = false) => new()
+    {
+        ServerUrl = "http://fake/", RunnerId = "runner-id", RunnerName = "fixture", Hostname = "heavy-host",
+        BackendName = "fixture", WorkDir = _root, BaseBranch = "main", StateDir = _root,
+        PostMergeMaxLoadPerCore = limit, PostMergeDedicated = dedicated,
+    };
+
+    /// <summary>One due window on a host with five coding slots, polled once a minute.</summary>
+    private sealed class ReservationWait
+    {
+        private readonly FakeTimeProvider _clock = new(Now.AddHours(5));
+        private readonly ConcurrentQueue<string> _logs = new();
+        private readonly PostMergeHostScheduler _scheduler;
+
+        public ReservationWait(FakeHost host, string root, PostMergeProjectTarget target, RunnerOptions? options = null)
+        {
+            _scheduler = new(() => Client(host), root, () => 5, [], _clock, () => new(Load, Occupied), _logs.Enqueue, options)
+            {
+                CodingCapacityReserved = value => { Reservation = value; EverReserved |= value is not null; },
+                MemoryRefusal = () => Memory,
+                CommandExecutor = (_, _) => Task.FromResult((0, false, "")),
+            };
+            Yields = _logs.Where(line => line.StartsWith($"post-merge project={target.ProjectId}: coding reservation yielded",
+                StringComparison.Ordinal));
+        }
+
+        public int Occupied { get; set; }
+        public double Load { get; set; }
+        public string? Memory { get; set; }
+        public string? Reservation { get; private set; }
+        public bool EverReserved { get; private set; }
+        public IEnumerable<string> Yields { get; }
+
+        public bool HostAdmitsCoding => HostAdmissionPolicy.ReservePostMergeCapacity(
+            new HostResourceAdmissionDecision(1, "load/core is below 0.85", Load), Reservation).Admitted;
+
+        public Task TickAsync() => _scheduler.TickAsync(default);
+
+        public async Task AdvanceAsync(int minutes)
+        {
+            for (var minute = 0; minute < minutes; minute++)
+            {
+                _clock.Advance(TimeSpan.FromMinutes(1));
+                await TickAsync();
+            }
+        }
+    }
+
     private async Task<List<PostMergeProjectTarget>> CreateProjectsAsync()
     {
         Directory.CreateDirectory(_root);
@@ -740,6 +970,7 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
         public bool ClaimConflict { get; init; }
         public bool PrimaryPlacementOnly { get; init; }
         public ConcurrentQueue<(string ProjectId, string Kind)> Placements { get; } = new();
+        public ConcurrentQueue<PostMergeClaimRequest> Claims { get; } = new();
         public bool AllowManual { get; set; }
         public Action? OnEscalationCheck { get; init; }
         public ConcurrentQueue<PostMergeRunRecord> Runs { get; } = new();
@@ -761,6 +992,7 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
                 }
                 var primary = !request.Headers.Contains("X-Client-Id");
                 var claim = (await request.Content!.ReadFromJsonAsync<PostMergeClaimRequest>(ct))!;
+                Claims.Enqueue(claim);
                 var lease = new PostMergeGrant(Guid.NewGuid().ToString("N"), Now.AddMinutes(3))
                 {
                     PlacementOnly = claim.PlacementOnly || primary && PrimaryPlacementOnly,

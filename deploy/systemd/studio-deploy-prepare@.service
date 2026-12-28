@@ -14,8 +14,8 @@ WorkingDirectory=/opt/agent-studio-deploy/current
 StateDirectory=agent-studio-deploy
 StateDirectoryMode=0700
 ExecStart=/opt/agent-studio-deploy/current/deploy/compose/scripts/studio-deploy --prepare-only --commit %i --config /etc/agent-studio/studio-deploy.json
-# Three images, two publishes, the full verification and the review image, with their limits.
-TimeoutStartSec=8h
+# Three images, two publishes, the full check with one new run, and the review image, with their limits.
+TimeoutStartSec=10h
 TimeoutStopSec=2min
 # No sandbox options here. The preflight and the release approval go through sudo, and most
 # options turn on NoNewPrivileges for a normal user. A private mount namespace would hide

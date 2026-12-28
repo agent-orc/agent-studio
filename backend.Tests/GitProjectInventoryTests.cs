@@ -233,6 +233,7 @@ public class GitProjectInventoryTests : IDisposable
 
     [Fact]
     [Trait("Category", "MachineBound")]
+    [Trait("Measurement", "true")]
     public async Task Inventory_IgnoresTwoThousandRemoteResultRefs()
     {
         var (repoRoot, watchPath) = SetupRepo();

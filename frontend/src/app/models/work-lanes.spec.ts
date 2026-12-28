@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { GroupedJobs, TaskInfo } from './task.model';
 import {
-  completedPerDay, laneAge, oldestInLane, projectWorkTable, sum, sumSentence, summarizeOpenWork,
+  completedPerDay, laneAge, oldestInLane, projectWorkTable, sum, sumSentence, summarizeOpenWork, withUnloadedCards,
 } from './work-lanes';
 
 const NOW = Date.parse('2026-12-14T12:00:00Z');
@@ -68,6 +68,27 @@ describe('projectWorkTable (R3)', () => {
 
     expect(partial.rows.map(row => row.project)).toEqual(['Alpha', 'Beta']);
     expect(partial.totals.open).toBe(summarizeOpenWork(BOARD).total);
+  });
+
+  it('counts completed cards within the window the caller names', () => {
+    const board = grouped([card('Alpha', '6-completed', '2026-12-08T12:00:00Z'), card('Alpha', '6-completed', '2026-12-07T11:00:00Z')]);
+
+    expect(projectWorkTable(board, ['Alpha'], NOW).totals.completedRecent).toBe(0);
+    expect(projectWorkTable(board, ['Alpha'], NOW, 7).totals.completedRecent).toBe(1);
+  });
+
+  it('counts the cards the board feed holds back, each card once and where the feed shows it', () => {
+    const at = '2026-12-14T10:00:00Z';
+    const shown = card('Alpha', '6-completed');
+    const reopened = card('Beta', '3-progress');
+    const board = withUnloadedCards(grouped([shown, reopened]), { completed: [
+      { projectName: 'Alpha', key: shown.key!, enteredLaneAt: at },
+      { projectName: 'Alpha', key: 'K-held-back', enteredLaneAt: at },
+      { projectName: 'Beta', key: reopened.key!, enteredLaneAt: at },
+    ] });
+
+    const counts = projectWorkTable(board, ['Alpha', 'Beta'], NOW).rows.map(row => [row.project, row.completedRecent, row.summary.total]);
+    expect(counts).toEqual([['Alpha', 2, 0], ['Beta', 0, 1]]);
   });
 
   it('makes every total-row cell the column sum of its rows', () => {

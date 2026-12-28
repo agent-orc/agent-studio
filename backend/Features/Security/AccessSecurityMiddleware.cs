@@ -725,7 +725,9 @@ public sealed class AccessSecurityMiddleware
             && required.Permission is not (IamPermissions.EnvironmentProductionDeployApprove
                 or IamPermissions.ProjectCardsReview)
             && !(required.Permission == IamPermissions.MagazineRead
-                && endpoint.Metadata.GetMetadata<AgentStudio.Magazine.MagazineReadRoute>() is not null))
+                && endpoint.Metadata.GetMetadata<AgentStudio.Magazine.MagazineReadRoute>() is not null)
+            // AGT-5446: a viewer registers the own phone; the route changes nothing else.
+            && endpoint.Metadata.GetMetadata<AgentStudio.Operator.OwnPhoneRoute>() is null)
         {
             await Reject(context, 403, "role-denied", "Viewer role is read-only.");
             return;
@@ -1366,7 +1368,7 @@ public sealed class AccessSecurityMiddleware
         return new ParameterDigest("sha256:" + Convert.ToHexStringLower(hash.GetHashAndReset()), complete);
     }
 
-    private static StudioUser ProjectedUser(
+    internal static StudioUser ProjectedUser(
         StudioUser user, ProjectedAccess projected, IamSubject subject, IReadOnlyList<RoleBinding> bindings)
         => user with
         {
@@ -2057,7 +2059,9 @@ public sealed class AccessSecurityMiddleware
         if (segments[chatIndex + 1].Equals("follow-ups", StringComparison.OrdinalIgnoreCase))
             return tail is 1 or 2
                 || tail == 3 && segments[chatIndex + 3].Equals("send-now", StringComparison.OrdinalIgnoreCase);
-        if (!segments[chatIndex + 1].Equals("turns", StringComparison.OrdinalIgnoreCase)) return false;
+        // CH-1 turns and AGT-5519 lookups share the form `/x`, `/x/{id}/events` and `/x/{id}/stop`.
+        if (!segments[chatIndex + 1].Equals("turns", StringComparison.OrdinalIgnoreCase)
+            && !segments[chatIndex + 1].Equals("lookups", StringComparison.OrdinalIgnoreCase)) return false;
         return tail == 1
             || tail == 3 && (segments[chatIndex + 3].Equals("events", StringComparison.OrdinalIgnoreCase)
                 || segments[chatIndex + 3].Equals("stop", StringComparison.OrdinalIgnoreCase));

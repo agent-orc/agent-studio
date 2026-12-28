@@ -37,6 +37,7 @@ public sealed class GitFactsBenchmarks(GitFactsBoardFixture board, ITestOutputHe
     private static readonly TimeSpan RunDeadline = TimeSpan.FromSeconds(90);
 
     [Fact]
+    [Trait("Measurement", "true")]
     public async Task Unchanged_input_index_runs_stay_under_the_frozen_s1_ceiling()
     {
         var runs = new IndexRunLog();

@@ -139,6 +139,9 @@ public sealed class DossierAuthoringService
         var kind = Text(body.Kind);
         if (kind is not null && !DossierKinds.IsKind(kind))
             return KindRefusal("", kind);
+        if (kind == GoalDocumentPolicy.Kind)
+            return Failure("", GoalDocumentPolicy.ErrorCode,
+                "A Goal document belongs to exactly one goal. Create the document without a kind, link it to its goal, then set the kind goal.");
         var format = Text(body.Format) ?? DossierEntryFormats.Markdown;
         var content = body.Body ?? DefaultPage(format, title, summary);
         if (DossierPagePolicy.Check(format, content) is { } refusal)
@@ -277,6 +280,7 @@ public sealed class DossierAuthoringService
         {
             var descriptor = snapshot.Descriptor;
             var status = snapshot.Item.Status;
+            var kindChanged = false;
             if (title is not null) descriptor["title"] = title;
             if (summary is not null) descriptor["summary"] = summary;
             if (body.Area is not null || body.Tags is not null)
@@ -308,10 +312,14 @@ public sealed class DossierAuthoringService
                 AppendHistory(descriptor, target.State, target.Status, actor,
                     reason ?? (previousKind is null ? $"Kind set to {kind}." : $"Kind changed from {previousKind} to {kind}."),
                     kind);
+                if (GoalDocumentPolicy.Refusal(_catalogue, snapshot) is { } broken)
+                    return Failure(id, GoalDocumentPolicy.ErrorCode, broken);
+                kindChanged = true;
             }
             else Touch(snapshot, actor);
             return new Plan("set", $"docs(dossier): set fields of {Label(snapshot)}", [snapshot.DescriptorRelPath], snapshot.EntryPath,
-                () => _writer.Write(snapshot.DescriptorPath, RepositoryTextLayout.IndentedJsonFor(snapshot.DescriptorPath, descriptor)));
+                () => _writer.Write(snapshot.DescriptorPath, RepositoryTextLayout.IndentedJsonFor(snapshot.DescriptorPath, descriptor)),
+                GoalRule: kindChanged);
         });
     }
 
@@ -356,9 +364,13 @@ public sealed class DossierAuthoringService
             if (state is not null) descriptor["state"] = state;
             Touch(snapshot, actor);
             AppendHistory(descriptor, state ?? status, status, actor, reason, kind);
+            var reopened = GoalDocumentPolicy.IsArchived(snapshot.Item);
+            if (reopened && GoalDocumentPolicy.Refusal(_catalogue, snapshot) is { } broken)
+                return Failure(id, GoalDocumentPolicy.ErrorCode, broken);
             return new Plan("move", $"docs(dossier): move {Label(snapshot)} to {state ?? status}", [snapshot.DescriptorRelPath],
                 snapshot.EntryPath,
-                () => _writer.Write(snapshot.DescriptorPath, RepositoryTextLayout.IndentedJsonFor(snapshot.DescriptorPath, descriptor)));
+                () => _writer.Write(snapshot.DescriptorPath, RepositoryTextLayout.IndentedJsonFor(snapshot.DescriptorPath, descriptor)),
+                GoalRule: reopened);
         });
     }
 
@@ -486,9 +498,12 @@ public sealed class DossierAuthoringService
 
     // --- shared write path ---------------------------------------------------
 
-    /// <summary>A prepared write: the commit, its paths, the entry it leaves, and the file changes.</summary>
+    /// <summary>
+    /// A prepared write: the commit, its paths, the entry it leaves, and the file changes.
+    /// With <c>GoalRule</c> the rules of goal documents are checked again under the repository gate.
+    /// </summary>
     private sealed record Plan(string Operation, string Message, IReadOnlyList<string> Paths, string EntryPath,
-        Action Write, string? DescriptorRevision = null, StudioDecisionWrite[]? Records = null);
+        Action Write, string? DescriptorRevision = null, StudioDecisionWrite[]? Records = null, bool GoalRule = false);
 
     /// <summary>
     /// Resolves the Dossier, takes its gate, checks the expected revision and a
@@ -536,7 +551,8 @@ public sealed class DossierAuthoringService
                         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { text = null; }
                         return text is null || WorkbenchCatalogueService.ComputeDescriptorFingerprint(text) != descriptorFingerprint
                             || WorkbenchCatalogueService.ComputeWorkbenchFingerprint(snapshot.DescriptorPath, snapshot.EntryPath) != snapshot.Fingerprint
-                            ? "The Dossier changed while the write was being applied." : null;
+                            ? "The Dossier changed while the write was being applied."
+                            : plan.GoalRule ? GoalDocumentPolicy.Refusal(_catalogue, snapshot) : null;
                     });
                 return mutation.Success;
             }

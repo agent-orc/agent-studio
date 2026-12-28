@@ -375,6 +375,7 @@ public sealed class ProjectChatMigrationTests : IDisposable
     // MachineBound 22.07.: 5s-Laufzeitbudget - unter Gate-Parallellast 17s+ (Nacht-Kaskade 21./22.07.), solo gruen
     [Trait("Category", "MachineBound")]
     [Fact]
+    [Trait("Measurement", "true")]
     public void Migration_IsIdempotent_AndProducesPerMonthFiles()
     {
         // Seed legacy JSONL with 1000 turns spanning two months.

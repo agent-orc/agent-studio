@@ -1,3 +1,9 @@
+// One layer per sheet, so a later sheet covers an earlier one with its backdrop, too.
+:host {
+  position: relative;
+  z-index: 40;
+}
+
 .m-sheet-backdrop {
   position: fixed;
   inset: 0;

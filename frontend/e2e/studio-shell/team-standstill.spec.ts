@@ -49,7 +49,7 @@ async function install(page: Page, options: { kinds: Kind[]; canRenew?: boolean 
     return facts ? [{ id: `team-standstill|${WORKSPACE}|${state.kinds.join('+')}`, type: 'team-standstill', isDecision: true, project: null,
       cardKey: null, cards: [], title: 'The team stands still', reason: [...facts.cases.map(entry => entry.text), LAST].join('\n'),
       observedAt: facts.sinceUtc, suggestedOperations: ['owner.decide'], teamStandstill: facts,
-      evidence: [{ label: 'Team page', href: `/workspace/team?workspace=${WORKSPACE}` }] }] : [];
+      evidence: [{ label: 'Team page', href: `/workspace/team?tab=people&workspace=${WORKSPACE}` }] }] : [];
   };
   await page.route('**/hubs/v1/studio/negotiate**', route => json(route, {
     connectionId: 'standstill', connectionToken: 'standstill', negotiateVersion: 1,
@@ -129,7 +129,7 @@ async function openNeedsYou(page: Page): Promise<Locator> {
 }
 
 async function openTeam(page: Page): Promise<Locator> {
-  await page.evaluate(workspace => { location.hash = `#/workspace/team?workspace=${workspace}`; }, WORKSPACE);
+  await page.evaluate(workspace => { location.hash = `#/workspace/team?tab=people&workspace=${workspace}`; }, WORKSPACE);
   const view = page.getByTestId('team-page');
   await expect(view.getByTestId('team-node-quinn')).toBeVisible();
   return view;
@@ -281,7 +281,8 @@ test('the Attention shortcuts and the session list of a member state the same in
   await expect(shortcut.getByTestId('attention-row-reason')).toHaveText([ENDED, FAILED, LAST].join('\n'), { useInnerText: true });
   await capture(page, 'attention-shortcuts', shortcut);
   await shortcut.getByRole('button', { name: 'Open team page' }).click();
-  await expect(page.getByTestId('team-page')).toBeVisible();
+  // The chart with the tiles is on People, not on the Work tab the page opens with.
+  await expect(page.getByTestId('team-page').getByTestId('team-node-quinn')).toBeVisible();
 
   await page.evaluate(workspace => { location.hash = `#/workspace/team/quinn?workspace=${workspace}`; }, WORKSPACE);
   await page.getByTestId('team-member-tabs').getByRole('button', { name: 'Sheet' }).click();

@@ -333,7 +333,10 @@ public sealed class ReviewPlaneGateLogicTests
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var integrated = new List<string>();
-        var admissible = new HashSet<string>(StringComparer.Ordinal) { "reissued", "still-owed" };
+        var admissible = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "blocker", "reissued", "still-owed", "batch-member", "batch-withdrawn",
+        };
         var coordinator = new RemoteDeliveryIntegrationCoordinator(
             async request =>
             {
@@ -351,15 +354,20 @@ public sealed class ReviewPlaneGateLogicTests
                 lock (admissible) return admissible.Contains(request.JobId);
             });
 
-        // A batch member carries no ReviewAttemptId and is never re-checked.
+        // Since AGT-5487 every queued delivery is re-checked at dequeue, also a batch member without a ReviewAttemptId.
         var blocker = coordinator.EnqueueAsync(Request("blocker", minute: 0, reviewAttemptId: null));
         await entered.Task.WaitAsync(Bounded);
         var reissued = coordinator.EnqueueAsync(Request("reissued", minute: 1, "review-reissued"));
         var stillOwed = coordinator.EnqueueAsync(Request("still-owed", minute: 2, "review-still-owed"));
         var batchMember = coordinator.EnqueueAsync(Request("batch-member", minute: 3, reviewAttemptId: null));
+        var batchWithdrawn = coordinator.EnqueueAsync(Request("batch-withdrawn", minute: 4, reviewAttemptId: null));
 
-        // The card is reissued while the blocker holds the gate.
-        lock (admissible) admissible.Remove("reissued");
+        // One card is reissued and one batch member is taken out of review while the blocker holds the gate.
+        lock (admissible)
+        {
+            admissible.Remove("reissued");
+            admissible.Remove("batch-withdrawn");
+        }
         hold.SetResult();
 
         Assert.Equal(MergeIntoIntegrationOutcome.Merged, (await blocker.WaitAsync(Bounded)).Outcome);
@@ -368,6 +376,9 @@ public sealed class ReviewPlaneGateLogicTests
         Assert.StartsWith(RemoteDeliveryIntegrationCoordinator.ReviewedDeliverySupersededError, refused.Error);
         Assert.Equal(MergeIntoIntegrationOutcome.Merged, (await stillOwed.WaitAsync(Bounded)).Outcome);
         Assert.Equal(MergeIntoIntegrationOutcome.Merged, (await batchMember.WaitAsync(Bounded)).Outcome);
+        var withdrawn = await batchWithdrawn.WaitAsync(Bounded);
+        Assert.Equal(MergeIntoIntegrationOutcome.Error, withdrawn.Outcome);
+        Assert.StartsWith(RemoteDeliveryIntegrationCoordinator.ReviewedDeliverySupersededError, withdrawn.Error);
         lock (integrated) Assert.Equal(new[] { "blocker", "still-owed", "batch-member" }, integrated);
     }
 

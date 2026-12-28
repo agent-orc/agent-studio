@@ -13,6 +13,8 @@ public sealed record ProcessResult(
     internal string? RunnerFailureReason { get; init; }
     internal AgentStudio.TaskServer.Contracts.ReviewTestRunEvidenceDto? ReviewTestRun { get; init; }
     internal string? ReviewTestReportPath { get; init; }
+    /// <summary>How the provider call of a review agent ended, decided before its frames are reduced to the reply.</summary>
+    internal string? ProviderCause { get; init; }
     /// <summary>
     /// AGT-5237: the main process exited, but a descendant kept the redirected
     /// output open past the caller's drain bound. The result carries the main

@@ -15,7 +15,7 @@ const PAGES = [
   { name: 'operations', hash: '#/operations', ready: 'run-operations', figure: 'run-tile-escalations-value', lane: null },
   { name: 'decisions', hash: '#/decisions', ready: 'decisions-area', figure: 'decisions-lane-sum', lane: null },
   { name: 'goals', hash: '#/workspace/team/goals', ready: 'workspace-goals', figure: 'workspace-goals-meta', lane: null },
-  { name: 'team', hash: '#/workspace/team', ready: 'team-page', figure: null, lane: null },
+  { name: 'team', hash: '#/workspace/team?tab=people', ready: 'team-page', figure: null, lane: null },
   { name: 'team-manage', hash: '#/workspace/team?tab=manage', ready: 'team-page', figure: 'team-pool', lane: null },
 ] as const;
 

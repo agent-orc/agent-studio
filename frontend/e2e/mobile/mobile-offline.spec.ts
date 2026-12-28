@@ -76,8 +76,10 @@ async function fillCopy(page: Page, context: BrowserContext): Promise<void> {
   await page.getByTestId('read-row').filter({ hasText: SERVERS_TITLE }).tap();
   await expect(page.getByTestId('mobile-page-title')).toHaveText(SERVERS_TITLE);
   await page.getByTestId('mobile-page-back').tap();
+  await page.getByTestId('mobile-tab-team').tap();
+  await expect(page.getByTestId('team-member')).toHaveCount(4);
   await page.getByTestId('mobile-tab-decide').tap();
-  await expect.poll(async () => (await storedKeys(page)).length).toBe(5);
+  await expect.poll(async () => (await storedKeys(page)).length).toBe(6);
   await appStored(page);
 }
 
@@ -106,7 +108,8 @@ async function watchFor(page: Page, text: string): Promise<() => Promise<boolean
 test('starts without a connection, reads from the copy and says what it cannot do', async ({ page, context }) => {
   await fillCopy(page, context);
   studio.offline = true;
-  await open(page);
+  await open(page, '/m');
+  await expect(page).toHaveURL(`${studio.origin}/#/m/decide`);
   await expect(items(page)).toHaveCount(8);
   await expect(line(page)).toHaveText(OFFLINE);
   await expect(page.getByTestId('mobile-tab-decide').locator('app-count-badge')).toHaveText('8');
@@ -234,6 +237,9 @@ const REPLACED = [{
     const added = { ...project.documents[0], id: 'new-document', key: 'AGT-W99', title: 'A new document at the top', updatedAt: new Date().toISOString() };
     studio.documents = { count: BRIEF.count + 1, projects: [{ ...project, documents: [added, ...project.documents] }] };
   },
+}, {
+  name: 'the team', address: '/#/m/team', route: /team-members\/brief/, item: 'team-member', text: 'Quinn', added: 'A new goal at the top',
+  change: () => { studio.team = { ...studio.team, goals: [{ ...studio.team.goals[0], key: 'G9', title: 'A new goal at the top' }, ...studio.team.goals] }; },
 }];
 for (const { name, address, route, item, text, added, change } of REPLACED) {
   test(`fresh answers replace the copy of ${name} without moving what the person reads`, async ({ page, context }) => {
@@ -262,6 +268,38 @@ for (const { name, address, route, item, text, added, change } of REPLACED) {
     expect(Math.abs(await place() - before)).toBeLessThanOrEqual(1);
   });
 }
+
+test('Team opens from its copy while the server does not answer, says its age and loads the new state', async ({ page, context }) => {
+  await fillCopy(page, context);
+  studio.hold = /team-members\/brief/;
+  await open(page, '/#/m/team');
+  await expect(page.getByTestId('team-member')).toHaveCount(4);
+  await expect(page.getByTestId('team-copy-age')).toHaveText(/^This is from (just now|\d+ minutes? ago)\.$/);
+  await expect(line(page)).toHaveText(/^State from \d\d:\d\d\. Updating\.$/);
+  studio.team = { ...studio.team, members: studio.team.members.slice(1) };
+  studio.release();
+  await expect(page.getByTestId('team-member')).toHaveCount(3);
+  await expect(page.getByTestId('team-copy-age')).toHaveCount(0);
+  await expect(line(page)).toHaveText('');
+
+  // Without a connection the new state is the copy; a renewal waits for the connection.
+  studio.offline = true;
+  await open(page, '/#/m/team');
+  await expect(page.getByTestId('team-member')).toHaveCount(3);
+  await expect(line(page)).toHaveText(OFFLINE);
+  await expect(page.getByTestId('team-renew')).toBeDisabled();
+  await expect(page.getByTestId('team-offline')).toHaveText('You are offline. You can send this when the connection is back.');
+  studio.offline = false;
+  await expect(line(page)).toHaveText('', { timeout: 40_000 });
+  await expect(page.getByTestId('team-renew')).toBeEnabled();
+
+  // Another workspace is chosen on this device: the copy does not belong to it.
+  await page.evaluate(() => localStorage.setItem('studio.workspaceScope', 'ws-other'));
+  studio.offline = true;
+  await open(page, '/#/m/team');
+  await expect(page.getByTestId('mobile-state-offline')).toBeVisible();
+  await expect(page.getByTestId('team-member')).toHaveCount(0);
+});
 
 test('offers a new version in one line, but not while an answer is open', async ({ page, context }) => {
   await fillCopy(page, context);
@@ -404,6 +442,10 @@ for (const theme of ['light', 'dark'] as const) {
     await page.getByRole('radio', { name: 'The Studio does it on its own' }).tap();
     await expect(page.getByTestId('read-offline')).toBeVisible();
     await shot('10-document-offline');
+    await open(page, '/#/m/team');
+    await expect(page.getByTestId('team-member')).toHaveCount(4);
+    await expect(line(page)).toHaveText(OFFLINE);
+    await shot('13-team-offline');
     await page.goto(`${studio.origin}/#/m/decide`);
     studio.offline = false;
     await expect(page.getByTestId('mobile-not-sent-retry')).toBeEnabled({ timeout: 40_000 });
@@ -414,5 +456,9 @@ for (const theme of ['light', 'dark'] as const) {
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
     await expect(page.getByTestId('mobile-update')).toBeVisible({ timeout: 30_000 });
     await shot('12-new-version');
+    studio.hold = /team-members\/brief/;
+    await open(page, '/#/m/team');
+    await expect(page.getByTestId('team-copy-age')).toBeVisible();
+    await shot('14-team-updating');
   });
 }

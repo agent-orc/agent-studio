@@ -116,6 +116,10 @@ public static class MonolithTransitionAdapter
     public static int MergeCheckQueuePriority(bool integration) => MergeCheckAdmissionPolicy.Priority(integration);
     public static bool PostMergeHostHasCapacity(int occupiedSlots, int slots, double? load, double maxLoad)
         => PostMergeSchedulingPolicy.CodingHostHasCapacity(occupiedSlots, slots, load, maxLoad);
+    public static bool PostMergeClaimGateHoldsWindow(Contract.ClaimLoadGateDto? gate, double maxLoad)
+        => PostMergeSchedulingPolicy.ClaimGateHoldsWindow(gate, maxLoad);
+    public static bool PostMergeLeftToDedicatedHost(DateTimeOffset? dedicatedAskedAt, DateTimeOffset now)
+        => PostMergeSchedulingPolicy.LeftToDedicatedHost(dedicatedAskedAt, now);
     public static bool PostMergeMayClaimWindow(bool grantLive, bool ownsGrant, bool mayRecover, bool mayReplace,
         bool codingHasCapacity, bool mayObserveAndPlace)
         => PostMergeSchedulingPolicy.MayClaimWindow(grantLive, ownsGrant, mayRecover, mayReplace,
@@ -175,6 +179,10 @@ public static class MonolithTransitionAdapter
         => IntegrationConflictPolicy.Round(outcome, used, maximum);
     public static QueuedConflictPrecheckAction QueuedConflictPrecheck(QueuedConflictPrecheckFacts facts)
         => IntegrationConflictPolicy.Precheck(facts);
+    public static QueuedDeliveryLaneAction QueuedDeliveryLane(QueuedDeliveryLaneFacts facts)
+        => QueuedDeliveryLanePolicy.Decide(facts);
+    public static string QueuedDeliveryExpectedLane(string? catalogRetrySourceLane)
+        => QueuedDeliveryLanePolicy.ExpectedLane(catalogRetrySourceLane);
     public static bool IntegrationConflictRetry(bool deliveryChanged, bool targetChanged, bool pathsChanged)
         => IntegrationConflictPolicy.MayRetry(deliveryChanged, targetChanged, pathsChanged);
     public static IReadOnlyList<string> IntegrationConflictReservationPaths(IReadOnlyList<string> paths,

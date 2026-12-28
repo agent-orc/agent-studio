@@ -338,6 +338,11 @@ URL. Each move confirmation ends with its card's URL. With `--json`, read
 `link` in each `card` summary, `snap` progress, escalation and accept-verdict
 entry, and `deps` edge. For `move`, read `items[].answer.link`.
 
+A move cannot stop a delivery whose push has started. `move` then prints the
+sentence from Studio below the confirmation and exits 0: "This delivery is
+already being merged into develop. Moving the card does not stop it." With
+`--json`, read `items[].answer.notice`; the field is absent otherwise.
+
 ```text
 escalated AGT-5114 2026-12-15T10:00:00Z https://studio.example.com/#/tasks/AGT-5114 Needs an Owner decision.
 ```
@@ -587,7 +592,7 @@ The existing advanced operator commands remain available:
 | `park <card> --reason <text> [--stop]` | `GET /api/attempts/tasks/{card}`, `.../attention`, `POST /api/tasks/{card}/park`; with `--stop` and a live run first `POST /api/tasks/{card}/stop` | Holds the card out of dispatch in its lane. `run-live` (6) with a live run and no `--stop`. Operation `card.requeue`. |
 | `unpark <card>` | `.../attention`, `POST /api/tasks/{card}/unpark` | Returns the card to dispatch; says so when it was not parked. Operation `card.requeue`. |
 | `exclusive <card> on --reason <text>` / `exclusive <card> off` | `.../attention`, `PUT /api/tasks/{card}/exclusive` | `on` marks the card to run alone in its project with a one-line reason (8 to 500 characters); `off` clears the mark and says so when there was none. Operation `card.exclusive`. See [Single-card operations](#single-card-operations). |
-| `improvement <card> --loss <key> --target <minutes>` / `improvement <card> --clear` | `.../attention`, `PUT` or `DELETE /api/tasks/{card}/improvement` | Names the loss the card should reduce and the target in minutes per finished card, or removes both. An unknown key prints the known ones; `improvement-fixed` (6) once the card is live. The routes have the rights of the tags route: they need `project.cards.write` and are not catalogued for an operator session, which is refused. See [Improvements](../improvements.md#improvement-of-a-card). |
+| `improvement <card> --loss <key> --target <minutes>` / `improvement <card> --clear` | `.../attention`, `PUT` or `DELETE /api/tasks/{card}/improvement` | Names the loss the card should reduce and the target in minutes per finished card, or removes both. An unknown key prints the known ones; `improvement-fixed` (6) once the card is live. The routes need `project.cards.write`. Operation `card.improvement`. See [Improvements](../improvements.md#improvement-of-a-card). |
 | `brief <card> [--file <f>]` | `GET /api/tasks/{card}`; with `--file` also `GET /api/attempts/tasks/{card}`, `.../attention`, `PUT /api/tasks/{card}/files/prompt.md` | Prints the brief; `--file` replaces it (up to 256 KB) and prints a short diff. `run-live` (6) while a run is live. |
 | `delete <card> --yes [--reason <text>]` | `GET /api/tasks/{card}`, `GET /api/attempts/tasks/{card}`, `.../attention`, `DELETE /api/tasks/{card}` | Drafts that never started only. `data.delete`, `second-factor` by default: prints the confirmation link and exits 12; with `--wait` it waits for the Owner and repeats the request. |
 | `short-version <card> [text]` | `GET /api/tasks/{card}` to read, `.../attention` and `PUT /api/tasks/{card}/short-version` to replace | Optional project flag. The command prints the text and marks generated text. Manual text takes priority. |
@@ -633,7 +638,7 @@ The existing advanced operator commands remain available:
 | `doc delete <id> --project <p> [--revision <r>]` | `GET /api/projects/{p}/dossiers/{id}`, `DELETE /api/projects/{p}/dossiers/{id}?expectedRevision=<r>` | Removes a Dossier that is still a Draft, its `docs/<slug>/` folder included, in one managed commit. A Dossier outside the Draft column exits 6 (`not-draft`) and can be archived with `doc move`. In `public-demo-readonly`, the DELETE returns HTTP 403 with `error: execution-disabled` and `admissionPath: start` before the write. The chat Undo of a `document.create` uses the same service. Operation `data.delete`, like deleting a card. |
 | `doc decide <key> <decision-id> [--project <p>] [--option <id>] [--reason <text>]` | `GET /api/workbenches`, `POST /api/projects/{p}/dossiers/{id}/decisions` | Record a choice for an Open or Assumed decision. Operation `dossier.decision`. |
 | `doc confirm-assumed <key> [--project <p>] [--all]` | `GET /api/workbenches`, `POST /api/projects/{p}/dossiers/{id}/decisions` | Confirm a document's sole Assumed decision, or use `--all` for several. Operation `dossier.decision`. |
-| `doc list [--project <p>] [--kind <k>] [--area <a>] [--tag <t>]... [--status <s>]` | `GET /api/workbenches` | One line per Dossier: key, kind and state (or status), title, tags. |
+| `doc list [--project <p>] [--kind <k>] [--area <a>] [--tag <t>]... [--status <s>]` | `GET /api/workbenches` | One line per Dossier: key, kind label from Studio and state (or status), title, tags. `--json` has both `kind` and `kindLabel`. |
 | `doc show <id> --project <p> [--page]` | `GET /api/projects/{p}/dossiers/{id}` (with `--page` `?page=true`) | Fields, revision, cards done of total, Open and Assumed counts, decisions and history; `--page` prints the page. |
 | `doc board [--project <p>] [--kind <k>] [--area <a>] [--tag <t>]... [--status <s>]` | `GET /api/dossiers/kinds`, `GET /api/workbenches` | The Dossiers grouped by the five board columns, each with its count, cards done of total and open decisions. |
 | `magazine publish <file.md> [--scope <scope>] [--slug <slug>] [--team-member <name>]` | `GET` and `PUT /api/magazine/{scope}/{slug}` | See [Magazine](#magazine). Needs `magazine.write`, which the `operator-agent` role holds. |
@@ -1161,7 +1166,7 @@ after a conflict.
   Dossier id is refused with `slug-taken` (exit 6); nothing is overwritten.
   The new Dossier gets the next `PROJECT-W<n>` key at once.
 - **Kinds and states.** `--kind` is one of `plan`, `decision`, `research`,
-  `guide` and `story`. Each kind has its own states, and every state belongs to
+  `guide`, `story` and `goal`. Each kind has its own states, and every state belongs to
   one of the five board columns Draft, Proposed, In delivery, Current and
   Archived. The one map is `backend/Policies/dossier-kinds.v1.json`, served at
   `GET /api/dossiers/kinds`; `doc board` reads its columns from there.
@@ -1173,6 +1178,14 @@ after a conflict.
   | decision | draft | open | - | decided | superseded |
   | research | draft | - | in-progress | published | outdated |
   | guide | draft | - | - | current | archived |
+  | goal | draft | proposed | active | - | done |
+
+  A `goal` document belongs to exactly one goal, and a goal has at most one
+  that is not archived. `doc new` and `doc publish --new` refuse the kind;
+  link the Dossier with `doc set <id> --goal <key>` first, then use
+  `doc set <id> --kind goal`. A write that breaks a rule is refused with
+  `goal-document` (exit 6). See
+  [The page of a goal](../goals.md#the-page-of-a-goal).
 
   A Dossier without a kind keeps the develop statuses `draft`,
   `decision-pending`, `active`, `decided`, `documented` and `archived`.

@@ -12,7 +12,7 @@ public static class ImprovementStates
 /// <summary>One card of <c>GET /api/projects/{projectName}/improvements</c>.</summary>
 public sealed record ImprovementCard(string Key, string Title, string Lane, string LossKey, string Label,
     double? StartMinutesPerCard, DateOnly? StartDay, double TargetMinutesPerCard, DateTime? LiveSince, string State,
-    string? Outcome, double? AfterMinutesPerCard, bool? TargetReached, string? Reason);
+    string? Outcome, double? BeforeMinutesPerCard, double? AfterMinutesPerCard, bool? TargetReached, string? Reason);
 
 public sealed record ImprovementCardsResponse(IReadOnlyList<ImprovementCard> Cards);
 
@@ -45,6 +45,9 @@ public class ImprovementEffectService(
     /// <summary>Applies <see cref="ImprovementTargetPolicy"/> with the newest list of the project.</summary>
     internal ImprovementTargetDecision Decide(string? projectId, SetImprovementRequest? request)
         => ImprovementTargetPolicy.Decide(request, projectId is null ? null : store.ReadNewest(projectId));
+
+    /// <summary>The newest list of the project, or null without one.</summary>
+    internal ImprovementLossList? NewestList(string projectId) => store.ReadNewest(projectId);
 
     internal ImprovementSaveOutcome Save(TaskInfo card, string? projectId, SetImprovementRequest? request)
     {
@@ -167,7 +170,7 @@ public class ImprovementEffectService(
             improvement.StartMinutesPerCard, improvement.StartDay, improvement.TargetMinutesPerCard, liveSince,
             effect is not null ? ImprovementStates.Closed
                 : liveSince is not null ? ImprovementStates.Measuring : ImprovementStates.Planned,
-            effect?.Outcome, effect?.AfterMinutesPerCard, effect?.TargetReached, effect?.Reason);
+            effect?.Outcome, effect?.BeforeMinutesPerCard, effect?.AfterMinutesPerCard, effect?.TargetReached, effect?.Reason);
     }
 
     private IReadOnlyList<TaskInfo> Cards(ProjectRecord project)

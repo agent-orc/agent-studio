@@ -5,6 +5,7 @@ import { TeamEvaluationComponent } from '../team-evaluation/team-evaluation';
 import { teamEvaluationProject } from '../team-evaluation.model';
 import { teamEditorProject } from '../team-editor.model';
 import { TeamOverviewComponent, type TeamPageTab } from '../team-overview/team-overview';
+import { TeamWorkComponent } from '../team-work/team-work';
 import { TeamManageComponent, type TeamManageTarget } from '../team-manage/team-manage';
 import { NO_TEAM_RIGHTS, teamRights, type TeamRights, type TeamRightsList } from '../team-rights.model';
 import type { TeamStandstill } from '../../../models/team-standstill.model';
@@ -59,7 +60,7 @@ import type { ReviewMember } from '../team-monthly-reviews/team-monthly-reviews'
 interface PendingChange { request: ChangePreviewRequest; label: string; save: (previewId: string) => void }
 
 @Component({ selector: 'app-team-member-team-view', standalone: true,
-  imports: [TeamPoolComponent, FirstLoadComponent, TeamOverviewComponent, TeamManageComponent, TeamTemplateCatalogComponent, SkillLibraryComponent, TeamEditorComponent, TeamEvaluationComponent, TeamMemberNameFormComponent, RelatedLayoutComponent, InstallationTeamComponent, NgTemplateOutlet, TeamMemberStatsTemplateDirective, OwnerStepUpComponent, GuardianReviewComponent, DatePipe, DecimalPipe, LoadingSurfaceComponent, SegmentedControlComponent, WeeklyIssueViewComponent, DispatchReviewComponent, TeamMemberReportCardComponent, TeamMemberReportContentComponent, AgentRoleCatalogueComponent, TeamMemberInstructionsComponent, ReleaseManagerKnowledgeComponent, TeamMemberCharterSummaryComponent, EnvironmentProposalPathsComponent, StatusIndicatorComponent, TitleCasePipe, GoalsViewComponent, WorkspaceGoalsComponent, TeamMemberMemoryComponent, TeamMemberProfileComponent, DepartmentsViewComponent, ChangePreviewComponent, TeamMemberSettingsComponent, TeamMemberHandoverComponent, TeamMemberSessionsComponent, TeamMemberControlsComponent], templateUrl: './team-member-team-view.html', styleUrl: './team-member-team-view.scss',
+  imports: [TeamPoolComponent, FirstLoadComponent, TeamOverviewComponent, TeamWorkComponent, TeamManageComponent, TeamTemplateCatalogComponent, SkillLibraryComponent, TeamEditorComponent, TeamEvaluationComponent, TeamMemberNameFormComponent, RelatedLayoutComponent, InstallationTeamComponent, NgTemplateOutlet, TeamMemberStatsTemplateDirective, OwnerStepUpComponent, GuardianReviewComponent, DatePipe, DecimalPipe, LoadingSurfaceComponent, SegmentedControlComponent, WeeklyIssueViewComponent, DispatchReviewComponent, TeamMemberReportCardComponent, TeamMemberReportContentComponent, AgentRoleCatalogueComponent, TeamMemberInstructionsComponent, ReleaseManagerKnowledgeComponent, TeamMemberCharterSummaryComponent, EnvironmentProposalPathsComponent, StatusIndicatorComponent, TitleCasePipe, GoalsViewComponent, WorkspaceGoalsComponent, TeamMemberMemoryComponent, TeamMemberProfileComponent, DepartmentsViewComponent, ChangePreviewComponent, TeamMemberSettingsComponent, TeamMemberHandoverComponent, TeamMemberSessionsComponent, TeamMemberControlsComponent], templateUrl: './team-member-team-view.html', styleUrl: './team-member-team-view.scss',
   changeDetection: ChangeDetectionStrategy.OnPush })
 export class TeamMemberTeamViewComponent {
   readonly editorProject = computed(() => teamEditorProject(this.teamMemberId()));
@@ -92,7 +93,7 @@ export class TeamMemberTeamViewComponent {
   readonly selectedWorkspaces = computed(() => this.workspaces().filter(w => w.id === this.workspaceId()));
   readonly teamMemberId = input<string | null>(null);
   /** The tab of the Team page; the address carries it (`?tab=manage`). */
-  readonly pageTab = input<TeamPageTab>('people');
+  readonly pageTab = input<TeamPageTab>('work');
   readonly memberSection = input<'notes' | null>(null);
   readonly reportId = input<string>();
   readonly goalKey = input<string | null>(null);
@@ -230,7 +231,7 @@ export class TeamMemberTeamViewComponent {
   }
 
   showPage(page: TeamPageTab, workspaceId = this.workspaceId()): void {
-    this.tabs.open({ kind: 'team', teamMemberId: null, ...(page === 'manage' ? { tab: page } : {}), workspaceId });
+    this.tabs.open({ kind: 'team', teamMemberId: null, ...(page === 'work' ? {} : { tab: page }), workspaceId });
   }
 
   openManaged({ page, issueId }: TeamManageTarget): void {
@@ -356,7 +357,8 @@ export class TeamMemberTeamViewComponent {
       this.tabs.open({ ...active, memberSection: undefined });
     }
   }
-  open(id: string | null): void { this.tabs.open({ kind: 'team', teamMemberId: id, workspaceId: this.workspaceId() }); this.sections.selection.set('feed'); }
+  /** The pages below Team lead back to People; Work links to them and Back in the browser returns to it. */
+  open(id: string | null): void { this.tabs.open({ kind: 'team', teamMemberId: id, ...(id ? {} : { tab: 'people' }), workspaceId: this.workspaceId() }); this.sections.selection.set('feed'); }
   /** Returns the answer of the server, or null when the action failed or the workspace changed meanwhile. */
   async action<T = unknown>(path: string, key: string, rollback?: () => void, previewId?: string, body: object = {},
     stepUp?: () => void, method: 'POST' | 'PUT' = 'POST'): Promise<T | null> {

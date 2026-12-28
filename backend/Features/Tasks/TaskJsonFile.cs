@@ -129,13 +129,17 @@ internal static class TaskJsonFile
         }
     }
 
-    /// <summary>Replaces or adds multiple top-level fields in one atomic rewrite.</summary>
+    /// <summary>
+    /// Replaces or adds multiple top-level fields in one atomic rewrite, which
+    /// also drops <paramref name="removeField"/> when it is set and present.
+    /// </summary>
     internal static bool UpdateFields(
         string jobDir,
         IReadOnlyDictionary<string, object> values,
         ILogger logger,
-        IAtomicJsonFileWriter? fileWriter = null)
-        => RewriteFields(jobDir, values, logger, fileWriter).Status == TaskJsonWriteStatus.Persisted;
+        IAtomicJsonFileWriter? fileWriter = null,
+        string? removeField = null)
+        => RewriteFields(jobDir, values, logger, fileWriter, removeField: removeField).Status == TaskJsonWriteStatus.Persisted;
 
     internal static TaskJsonWriteStatus UpdateFieldWithStatus(
         string jobDir,
@@ -173,10 +177,13 @@ internal static class TaskJsonFile
                 var current = ReadFields(path);
                 if (removeField is not null)
                 {
-                    if (!current.Remove(removeField) && !writeIfAbsent)
-                        return new(TaskJsonWriteStatus.Missing);
-                    Write(path, current, fileWriter);
-                    return new(TaskJsonWriteStatus.Persisted);
+                    var removed = current.Remove(removeField);
+                    if (values is null)
+                    {
+                        if (!removed && !writeIfAbsent) return new(TaskJsonWriteStatus.Missing);
+                        Write(path, current, fileWriter);
+                        return new(TaskJsonWriteStatus.Persisted);
+                    }
                 }
 
                 var content = ReplaceFields(path, current, values!, fileWriter);

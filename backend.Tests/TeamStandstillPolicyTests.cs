@@ -96,7 +96,10 @@ public sealed class TeamStandstillPolicyTests
     /// <summary>The standing comes from the real policy, so both agree on what an ended permission is.</summary>
     private static TeamStandstillMember Member(string name, DateTime ends, bool untilEnded = false, params TeamSessionEnd[] sessions)
     {
-        var permission = new TeamMemberPermission(ends.AddDays(-7), ends, null, ends > Now) { UntilEnded = untilEnded };
+        var permission = new TeamMemberPermission(ends.AddDays(-7), ends, null, ends > Now)
+        {
+            UntilEnded = untilEnded, PausedAtUtc = untilEnded && ends <= Now ? ends : null,
+        };
         var standing = Assert.Single(TeamStandingPolicy.Evaluate(
             [new(name, TeamMemberStates.Active, ends.AddDays(-7), true, true, permission)], false, Now).Members);
         return new(name, name, standing, permission, sessions);
