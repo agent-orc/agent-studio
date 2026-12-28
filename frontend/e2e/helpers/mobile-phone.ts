@@ -9,8 +9,8 @@ export const PHONES = [
   { width: 390, height: 844 },
   { width: 360, height: 740 },
 ];
-/** The board, the task list and the live board connection. */
-const BOARD_TRAFFIC = /\/api\/(?:v1\/)?tasks(?:[/?]|$)|\/api\/v1\/studio\/board|\/hubs\//;
+/** The board, the task list and the live board connection; the lanes of named cards are none of them. */
+const BOARD_TRAFFIC = /\/api\/(?:v1\/)?tasks(?:\/(?!reference-status$)|\?|$)|\/api\/v1\/studio\/board|\/hubs\//;
 
 export function json(route: Route, body: unknown): Promise<void> {
   return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
@@ -66,6 +66,8 @@ export async function mockBackend(page: Page, options: { networked?: boolean } =
   await page.route('**/api/workspaces/*/team-members/brief', route => json(route,
     { team: { state: 'standing-still', reason: 'no-members', canRenew: false, members: 0, workingMembers: 0 }, goals: [], members: [], activity: [] }));
   await page.route('**/api/operator/attention/brief', route => json(route, { counts: { questions: 0, accept: 0, stuck: 0 }, items: [], unread: 0 }));
+  await page.route('**/api/operator/projects/brief', route => json(route,
+    { measuredAt: null, workspaces: [], projects: [], totals: ['build', 'release', 'run', 'use', 'learn'].map(stage => ({ stage, value: null })) }));
   await page.route('**/api/crash-recovery/pending', route => json(route, { pending: [] }));
   await page.route('**/api/environment**', route => json(route, { isDev: false, devTools: {} }));
   // The desktop reads these as objects when "Open the full Studio" or "/" starts it.
@@ -91,19 +93,21 @@ export async function setTheme(page: Page, theme: 'light' | 'dark'): Promise<voi
   await page.addInitScript(value => { if (window === window.top) localStorage.setItem('atp.studio.theme', value); }, theme);
 }
 
-export async function expectNoHorizontalOverflow(page: Page, label: string): Promise<void> {
-  const overflow = await page.evaluate(() => {
+/** `scrolls` selects an area that may scroll inside itself, such as a wide table. */
+export async function expectNoHorizontalOverflow(page: Page, label: string, scrolls = ':not(*)'): Promise<void> {
+  const overflow = await page.evaluate(inside => {
     const width = window.innerWidth;
     const wide = [...document.querySelectorAll<HTMLElement>('body *')]
       .filter(element => {
         const rect = element.getBoundingClientRect();
         return rect.width > 0 && rect.height > 0 && (rect.right > width + 0.5 || rect.left < -0.5)
-          && getComputedStyle(element).position !== 'fixed' && !element.closest('[aria-hidden="true"]');
+          && getComputedStyle(element).position !== 'fixed' && !element.closest('[aria-hidden="true"]')
+          && !element.parentElement?.closest(inside);
       })
       .slice(0, 5)
       .map(element => `${element.tagName.toLowerCase()}.${element.className}`);
     return { scroll: document.documentElement.scrollWidth - width, wide };
-  });
+  }, scrolls);
   expect(overflow.scroll, `${label}: the document is not wider than the screen`).toBeLessThanOrEqual(0);
   expect(overflow.wide, `${label}: no element reaches past the screen`).toEqual([]);
 }

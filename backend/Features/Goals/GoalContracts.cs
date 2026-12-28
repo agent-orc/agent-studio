@@ -35,14 +35,14 @@ public static partial class GoalContracts
     public static readonly IReadOnlyList<string> OutcomeStates = ["proposed", "active", "paused", "achieved", "closed", "dropped"];
     public static readonly IReadOnlyList<string> GuardrailStates = ["defined", "healthy", "at-risk", "breached"];
 
-    /// <summary>Allowed state moves. Outcomes end in Closed or Dropped; a breached Guardrail returns to Healthy.</summary>
+    /// <summary>Allowed state moves. The Owner brings an achieved or closed Outcome back (AGT-5558); Dropped is final. A breached Guardrail returns to Healthy.</summary>
     private static readonly Dictionary<string, string[]> OutcomeMoves = new(StringComparer.Ordinal)
     {
         ["proposed"] = ["active", "dropped"],
         ["active"] = ["achieved", "paused", "dropped"],
         ["paused"] = ["active", "dropped"],
-        ["achieved"] = ["closed"],
-        ["closed"] = [],
+        ["achieved"] = ["closed", "active"],
+        ["closed"] = ["active"],
         ["dropped"] = [],
     };
 
@@ -53,6 +53,13 @@ public static partial class GoalContracts
         ["at-risk"] = ["healthy", "breached"],
         ["breached"] = ["healthy"],
     };
+
+    /// <summary>AGT-5558: an achieved, closed or dropped Outcome is in the archive; a Guardrail never is.</summary>
+    public static bool IsArchived(string? type, string? state) =>
+        type == Outcome && state is "achieved" or "closed" or "dropped";
+
+    /// <summary>The Owner's move of an achieved or closed Outcome back to active.</summary>
+    public static bool IsReturn(string? from, string? to) => to == "active" && from is "achieved" or "closed";
 
     public static string InitialState(string type) => type == Outcome ? "proposed" : "defined";
 
@@ -370,6 +377,16 @@ public sealed record GoalReportView(DateTime AtUtc, string State, string Trend);
 public sealed record GoalDecisionResponse(string Id, string Question, string Status, string? Choice,
     string? DecidedByKind, DateTime AtUtc);
 
+/// <summary>
+/// The one member that answers for a goal (AGT-5559): the resolved team lead of an Outcome, else the resolved
+/// owner. <see cref="Filled"/> is false when no member resolves; the role then stays named and the other fields are null.
+/// </summary>
+public sealed record GoalResponsible(string? Handle, string? Name, string? Role, bool Filled)
+{
+    /// <summary>The member's stable id, which also gives its avatar colour; null for the Owner.</summary>
+    public string? InstanceId { get; init; }
+}
+
 public sealed record GoalView
 {
     public string Key { get; init; } = "";
@@ -378,6 +395,7 @@ public sealed record GoalView
     public string State { get; init; } = "";
     public string Owner { get; init; } = "";
     public string? OwnerName { get; init; }
+    public GoalResponsible Responsible { get; init; } = new(null, null, null, false);
     public string[] ContributorNames { get; init; } = [];
     [System.Text.Json.Serialization.JsonIgnore]
     internal string? OwnerInstanceId { get; init; }
@@ -403,6 +421,8 @@ public sealed record GoalView
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public int? ProblemCount { get; init; }
     public string? PausedUntil { get; init; }
+    /// <summary>The time of the move to achieved, closed or dropped, read from the history; null for a goal outside the archive.</summary>
+    public string? ArchivedAt { get; init; }
     public string? HeldAs { get; init; }
     public GoalCheck? Check { get; init; }
     public GoalThreshold? Threshold { get; init; }

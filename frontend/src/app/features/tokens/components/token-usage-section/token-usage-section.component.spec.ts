@@ -64,24 +64,17 @@ describe('TokenUsageSectionComponent (smoke)', () => {
     fixture.destroy();
   });
   it('compiles + instantiates without throwing', async () => {
-    try {
-      await TestBed.configureTestingModule({
-        imports: [TokenUsageSectionComponent],
-        providers: [
-          provideZonelessChangeDetection(),
-          provideHttpClient(),
-          provideHttpClientTesting(),
-          provideRouter([]),
-        ],
-      }).compileComponents();
-      const fixture = TestBed.createComponent(TokenUsageSectionComponent);
-      try { fixture.detectChanges(); } catch (e) {
-        console.warn('[smoke] TokenUsageSectionComponent initial render skipped:', (e as Error).message);
-      }
-      expect(fixture.componentInstance).toBeTruthy();
-    } catch (e) {
-      console.warn('[smoke] TokenUsageSectionComponent TestBed setup skipped:', (e as Error).message);
-      expect(TokenUsageSectionComponent).toBeTruthy();
-    }
+    await TestBed.configureTestingModule({
+      imports: [TokenUsageSectionComponent],
+      providers: [
+        provideZonelessChangeDetection(),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        provideRouter([]),
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(TokenUsageSectionComponent);
+    fixture.detectChanges();
+    expect(fixture.componentInstance).toBeTruthy();
   });
 });

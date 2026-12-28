@@ -1,0 +1,33 @@
+<sui-dialog widthTier="lg" testid="owner-confirm" [closable]="!busy()"
+  [title]="title()"
+  (closeRequest)="cancel()" (backdropClick)="cancel()">
+  <div class="owner-confirm">
+    @if (done()) {
+      <p role="status" data-testid="owner-confirm-summary">{{ summary() }}</p>
+    } @else {
+      <p>You accept each card as it is now. Its reason is recorded on the card.</p>
+    }
+    <app-decision-member-list [rows]="members()" [editable]="true" [disabled]="busy()"
+      (reasonChange)="editReason($event.index, $event.reason)" />
+    @if (loading()) { <p role="status">Checking whether the cards can be accepted…</p> }
+    @if (error(); as message) { <p class="owner-confirm-error" role="alert">{{ message }}</p> }
+    @if (factor(); as target) {
+      <section aria-label="Second factor" data-testid="owner-confirm-factor">
+        <p role="alert">This acceptance needs your second factor. It is sent right after that, and another card may ask for its own.</p>
+        <app-owner-step-up [purpose]="target" codeLabel="Verify and accept" inputTestId="owner-confirm-code" (verified)="submit()" />
+      </section>
+    }
+  </div>
+  <div footer class="owner-confirm-actions">
+    @if (done()) {
+      <button #doneButton type="button" class="btn btn--primary" data-testid="owner-confirm-done" (click)="cancel()">Done</button>
+    } @else {
+      <button type="button" class="btn" [disabled]="busy()" (click)="cancel()">Cancel</button>
+      @if (!factor()) {
+        <button type="button" class="btn btn--primary" data-testid="owner-confirm-submit"
+          [appPendingButton]="busy()" pendingLabel="Accepting…" [disabled]="busy() || loading()" (click)="submit()">
+          {{ ready().length === 1 ? 'Accept 1 card' : 'Accept ' + ready().length + ' cards' }}</button>
+      }
+    }
+  </div>
+</sui-dialog>

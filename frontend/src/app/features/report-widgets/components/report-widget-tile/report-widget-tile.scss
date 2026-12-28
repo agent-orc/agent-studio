@@ -1,0 +1,14 @@
+:host {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--studio-spacing-3);
+  min-width: 0;
+}
+
+.caption {
+  margin: calc(var(--studio-spacing-1) * -1) 0 0;
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-sm);
+  line-height: 1.35;
+}

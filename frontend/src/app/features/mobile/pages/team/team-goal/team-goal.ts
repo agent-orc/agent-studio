@@ -1,10 +1,11 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { GoalResponsibleComponent } from '../../../../goals';
 import { MobileLinkDirective } from '../../../kit/mobile-link/mobile-link';
 import { MobilePageComponent } from '../../../kit/mobile-page/mobile-page';
 import { MobileStateComponent } from '../../../kit/mobile-state/mobile-state';
 import {
-  goalSince, goalState, limitText, momentText, stepBar, stepDate, stepState, type TeamGoalDetail,
+  goalSince, goalState, isEnded, limitText, momentText, stepBar, stepDate, stepState, type TeamGoalDetail,
 } from '../../../models/team-brief';
 import { MobileRouteService } from '../../../services/mobile-route.service';
 import { TeamBriefService, readFailure } from '../../../services/team-brief.service';
@@ -12,7 +13,7 @@ import { TeamBriefService, readFailure } from '../../../services/team-brief.serv
 /** One goal or limit: where it stands, its steps, what happens next, its latest entries and documents. */
 @Component({
   selector: 'app-mobile-team-goal',
-  imports: [MobileLinkDirective, MobilePageComponent, MobileStateComponent, StatusIndicatorComponent],
+  imports: [GoalResponsibleComponent, MobileLinkDirective, MobilePageComponent, MobileStateComponent, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './team-goal.html',
   styleUrl: './team-goal.scss',
@@ -56,7 +57,9 @@ export class TeamGoalComponent {
   }
 
   protected back(): void {
-    this.route.up([]);
+    // An ended goal stands in the archive, not in the list of the team.
+    const goal = this.detail()?.goal;
+    this.route.up(goal && isEnded(goal) ? ['archive'] : []);
   }
 
   protected async load(): Promise<void> {

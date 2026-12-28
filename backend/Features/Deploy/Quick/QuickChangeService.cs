@@ -28,6 +28,13 @@ public sealed class QuickChangeService(DeployService deploy, DeployStore store, 
             ? store.ReadQuickChanges(name).Reverse().OrderByDescending(record => record.States[0].AtUtc).ToArray()
             : null;
 
+    /// <summary>The record of one card; null when the project or the record does not exist.</summary>
+    public QuickChangeRecord? Record(string project, string cardKey)
+        => deploy.ResolveDeploySettingsProject(project) is { } name
+            ? store.ReadQuickChanges(name).FirstOrDefault(record =>
+                string.Equals(record.CardKey, cardKey, StringComparison.OrdinalIgnoreCase))
+            : null;
+
     /// <summary>Why <paramref name="card"/> may not go to <paramref name="target"/> as a quick change; null when it may.</summary>
     public string? Refusal(TaskInfo card, string target)
     {
@@ -129,7 +136,7 @@ public sealed class QuickChangeService(DeployService deploy, DeployStore store, 
             logger.LogWarning("Quick commit of {CardKey} could not be kept: {Error}", KeyOf(card), error);
             return LaterOr("Studio could not store the quick commit in the repository.", baseCommit);
         }
-        return Record(card, delivery, quick, baseCommit, QuickChangeStates.Prepared, null);
+        return NewRecord(card, delivery, quick, baseCommit, QuickChangeStates.Prepared, null);
     }
 
     private bool FetchDelivery(TaskInfo card, string repo, string branch, string delivery, CancellationToken ct)
@@ -155,7 +162,7 @@ public sealed class QuickChangeService(DeployService deploy, DeployStore store, 
             QuickChangeModes.BetaAndMaster => null,
             QuickChangeModes.Beta when target == QuickMarkTargets.Beta => null,
             QuickChangeModes.Beta => "Quick changes of this application may only go to Beta.",
-            _ => "Quick changes are off for this application.",
+            _ => QuickReleasePolicy.Off,
         };
 
     private static string NoLiveVersion(string target)
@@ -168,17 +175,21 @@ public sealed class QuickChangeService(DeployService deploy, DeployStore store, 
     private DateTime Now => clock.GetUtcNow().UtcDateTime;
 
     private QuickChangeRecord Refused(TaskInfo card, string? delivery, string? baseCommit, string reason)
-        => Record(card, delivery, null, baseCommit, QuickChangeStates.Refused, reason);
+        => NewRecord(card, delivery, null, baseCommit, QuickChangeStates.Refused, reason);
 
-    private QuickChangeRecord Record(TaskInfo card, string? delivery, string? quick, string? baseCommit,
+    private QuickChangeRecord NewRecord(TaskInfo card, string? delivery, string? quick, string? baseCommit,
         string state, string? reason)
         => new(card.ProjectName, KeyOf(card), card.Quick!.Target, delivery, quick, baseCommit, state, reason,
             [new(state, Now)]);
 }
 
-/// <summary>Looks for delivered quick changes; the first round after a restart picks up what is open.</summary>
-public sealed class QuickChangeWorker(QuickChangeService quick, TaskScannerService scanner,
-    ILogger<QuickChangeWorker> logger) : BackgroundService
+/// <summary>
+/// Looks for delivered quick changes, begins their short check, and moves the
+/// checked ones on to Beta and back; the first round after a restart picks up
+/// what is open.
+/// </summary>
+public sealed class QuickChangeWorker(QuickChangeService quick, QuickCheckService checks, QuickChangeLiveService live,
+    TaskScannerService scanner, ILogger<QuickChangeWorker> logger) : BackgroundService
 {
     private static readonly TimeSpan Interval = TimeSpan.FromSeconds(10);
 
@@ -188,7 +199,12 @@ public sealed class QuickChangeWorker(QuickChangeService quick, TaskScannerServi
         using var timer = new PeriodicTimer(Interval);
         do
         {
-            try { quick.PrepareDelivered(stoppingToken); }
+            try
+            {
+                quick.PrepareDelivered(stoppingToken);
+                checks.StartOpen(stoppingToken);
+                live.Advance(stoppingToken);
+            }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
                 logger.LogError(exception, "Quick change round failed");

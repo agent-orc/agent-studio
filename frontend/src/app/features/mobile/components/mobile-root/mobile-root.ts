@@ -7,12 +7,12 @@ import { CountBadgeComponent } from '@studio/ui/components/count-badge/count-bad
 import { MOBILE_PAGES, type MobilePage } from '../../mobile-pages';
 import { MOBILE_MENU, type MobileMenu } from '../../kit/mobile-menu';
 import { MobileStateComponent } from '../../kit/mobile-state/mobile-state';
-import { mobileRoutePath, type MobilePageId } from '../../models/mobile-route';
+import { MOBILE_DEFAULT_PAGE, mobileRoutePath, type MobilePageId } from '../../models/mobile-route';
 import { MobileBadgesService } from '../../services/mobile-badges.service';
-import { DecideListService } from '../../services/decide-list.service';
+import { DECIDE_LIST_HOST, DecideListService, DecideQuestionService } from '../../../decide';
 import { DecideOutboxService } from '../../services/decide-outbox.service';
-import { DecideQuestionService } from '../../services/decide-question.service';
 import { MobileConnectionService } from '../../services/mobile-connection.service';
+import { MobileDecideListHost } from '../../services/mobile-decide-list-host';
 import { MobileInstallService } from '../../services/mobile-install.service';
 import { MobileMessagesService } from '../../services/mobile-messages.service';
 import { MobileRouteService } from '../../services/mobile-route.service';
@@ -37,6 +37,7 @@ import { MobileStateLineComponent } from '../mobile-state-line/mobile-state-line
   styleUrl: './mobile-root.scss',
   providers: [
     { provide: MOBILE_MENU, useExisting: MobileRootComponent },
+    { provide: DECIDE_LIST_HOST, useClass: MobileDecideListHost },
     MobileBadgesService, MobileConnectionService, MobileMessagesService, MobileUpdateService, DecideListService, DecideQuestionService, DecideOutboxService,
   ],
 })
@@ -46,11 +47,11 @@ export class MobileRootComponent implements MobileMenu {
   private readonly destroyRef = inject(DestroyRef);
   private readonly scroller = viewChild.required<ElementRef<HTMLElement>>('scroller');
 
-  protected readonly pages = MOBILE_PAGES;
+  protected readonly pages = MOBILE_PAGES.filter(page => page.tab);
   protected readonly updates = inject(MobileUpdateService);
   protected readonly badges = inject(MobileBadgesService).counts;
-  protected readonly activePage = computed(() => this.route.page() ?? 'decide');
-  protected readonly subPage = computed(() => this.route.subPath().length > 0);
+  protected readonly activePage = computed(() => this.route.page() ?? MOBILE_DEFAULT_PAGE);
+  protected readonly subPage = computed(() => this.route.subPath().length > 0 || !this.pages.some(page => page.id === this.activePage()));
   protected readonly component = signal<Type<unknown> | null>(null);
   protected readonly loadFailed = signal(false);
   readonly menuOpen = signal(false);

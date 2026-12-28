@@ -8,13 +8,17 @@ export interface PictureColour {
   readonly light: string;
 }
 
-/** One SVG path. A shape is either filled or stroked. */
+/** One SVG path, filled, stroked or both. */
 export interface PictureShape {
   readonly path: string;
   readonly fill?: string;
   readonly stroke?: string;
   readonly strokeWidth?: number;
   readonly opacity?: number;
+  /** Ends a stroke at its last point instead of rounding it. */
+  readonly flatEnds?: boolean;
+  /** Draws without smoothing, so that neighbouring squares leave no gap. */
+  readonly sharpEdges?: boolean;
 }
 
 export interface MemberPicture {

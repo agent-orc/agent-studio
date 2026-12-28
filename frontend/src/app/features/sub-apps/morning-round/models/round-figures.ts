@@ -1,6 +1,8 @@
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { cliLabel } from '../../../../components/task-live-status/task-live-status.util';
+import type { DecideItem } from '../../../decide';
 import type { RoundProject } from './round-project';
+import { isRoundQuestion } from './round-question';
 import { DAY_MS, amountOfTime, counted, inSentence, momentText, waitText, weekdayTime } from './round-text';
 
 export type FigureId = 'questions' | 'deploys' | 'environments' | 'bugs' | 'review' | 'quota';
@@ -16,6 +18,9 @@ interface FigureRow {
   readonly state: { readonly label: string; readonly tone: StatusTone } | null;
 }
 
+/** A page of Studio with the words of its link. */
+interface StudioPage { readonly label: string; readonly route: string }
+
 /** One key figure, read live from Studio. */
 export interface RoundFigure {
   readonly value: string;
@@ -26,8 +31,13 @@ export interface RoundFigure {
   readonly rowsTitle: string;
   /** At most `MAX_ROWS` entries. */
   readonly rows: readonly FigureRow[];
-  readonly more: { readonly label: string; readonly route: string };
+  readonly more: StudioPage;
+  /** The values under the fact ids a text of the round uses, so an old text can be told from the figure. */
+  readonly facts: Readonly<Record<string, string>>;
 }
+
+/** A figure with the time it was read. */
+export interface LiveFigure extends RoundFigure { readonly readAt: number }
 
 export const MAX_ROWS = 6;
 
@@ -39,32 +49,30 @@ function projectRoute(project: RoundProject, page: string): string {
   return `/projects/${encodeURIComponent(project.id)}/${page}`;
 }
 
-/** The fields read from `GET /api/operator/attention/brief`. */
-export interface AttentionAnswer {
-  readonly items: readonly {
-    readonly occurrenceId: string;
-    readonly subjectKind: string;
-    readonly subjectKey: string;
-    readonly group: string;
-    readonly title: string;
-    readonly waitingSince: string;
-    readonly project?: string;
-    readonly cardKey?: string;
-  }[];
-  readonly unread?: number;
+const PAGES: Readonly<Record<FigureId, StudioPage>> = {
+  questions: { label: 'Open Decisions', route: '/decisions' },
+  deploys: { label: 'Open Deploy', route: 'deploy' },
+  environments: { label: 'Open Operations', route: 'deploy?view=operations' },
+  bugs: { label: 'Open the board', route: 'board' },
+  review: { label: 'Open Cycle time', route: 'cycle-time' },
+  quota: { label: 'Open Usage', route: '/development/usage' },
+};
+
+/** The Studio page behind a figure; a route without a leading slash is one of the project. */
+export function studioPageOf(figure: FigureId, project: RoundProject): StudioPage {
+  const { label, route } = PAGES[figure];
+  return { label, route: route.startsWith('/') ? route : projectRoute(project, route) };
 }
 
-type AttentionItem = AttentionAnswer['items'][number];
-
-function questionRoute(item: AttentionItem): string {
+function questionRoute(item: DecideItem): string {
   if (item.subjectKind === 'card') return cardRoute(item.cardKey ?? item.subjectKey);
   return item.subjectKind === 'record' ? `/decisions/${encodeURIComponent(item.subjectKey)}` : '/decisions';
 }
 
-export function questionsFigure(answer: AttentionAnswer, project: RoundProject, nowMs: number): RoundFigure {
-  const items = answer.items.filter(item => item.group === 'questions' && item.project === project.id)
+/** `unread` counts the sources the server could not read for the list. */
+export function questionsFigure(waiting: readonly DecideItem[], unread: number, project: RoundProject, nowMs: number): RoundFigure {
+  const items = waiting.filter(item => isRoundQuestion(item, project))
     .sort((a, b) => Date.parse(a.waitingSince) - Date.parse(b.waitingSince));
-  const unread = answer.unread ?? 0;
   const oldest = items.length ? nowMs - Date.parse(items[0].waitingSince) : 0;
   return {
     value: String(items.length), unit: items.length === 1 ? 'question' : 'questions',
@@ -76,7 +84,8 @@ export function questionsFigure(answer: AttentionAnswer, project: RoundProject, 
       id: item.occurrenceId, label: item.cardKey ?? (item.subjectKind === 'record' ? item.subjectKey : 'Question'),
       route: questionRoute(item), text: item.title, meta: waitText(nowMs - Date.parse(item.waitingSince)), state: null,
     })),
-    more: { label: 'Open Decisions', route: '/decisions' },
+    more: studioPageOf('questions', project),
+    facts: { 'questions.open': String(items.filter(item => item.project).length) },
   };
 }
 
@@ -110,7 +119,8 @@ export function deploysFigure(succeeded: DeployRunPage, failed: DeployRunPage, p
       id: run.id, label: TRIGGERS[run.trigger] ?? run.trigger, route: projectRoute(project, 'deploy'),
       text: run.environmentId, meta: momentText(new Date(at), new Date(nowMs)), state,
     })),
-    more: { label: 'Open Deploy', route: projectRoute(project, 'deploy') },
+    more: studioPageOf('deploys', project),
+    facts: { 'deploys.week': String(total), 'deploys.week-failed': String(failed.total) },
   };
 }
 
@@ -150,7 +160,12 @@ export function environmentsFigure(answer: OperationsAnswer, project: RoundProje
     rows: rows.slice(0, MAX_ROWS).map(row => ({
       id: row.environment.id, label: row.environment.name, route, text: '', meta: '', state: { label: row.label, tone: row.tone },
     })),
-    more: { label: 'Open Operations', route },
+    more: studioPageOf('environments', project),
+    facts: {
+      'environments.total': String(rows.length), 'environments.not-observed': String(unobserved),
+      // Without a single observation the number of running ones is not known.
+      ...(rows.length > 0 && unobserved === rows.length ? {} : { 'environments.running': String(running) }),
+    },
   };
 }
 
@@ -175,7 +190,8 @@ export function bugsFigure(answer: BugsAnswer, project: RoundProject): RoundFigu
     rows: keys.slice(0, MAX_ROWS).map(key => ({
       id: key, label: key, route: cardRoute(key), text: recent.has(key) ? 'Reported in the last 7 days' : 'Older than 7 days', meta: '', state: null,
     })),
-    more: { label: 'Open the board', route: projectRoute(project, 'board') },
+    more: studioPageOf('bugs', project),
+    facts: { 'bugs.open': String(today.count) },
   };
 }
 
@@ -206,7 +222,12 @@ export function reviewFigure(answer: CycleTimeAnswer, project: RoundProject): Ro
       const wait = amountOfTime(task.stages!.reviewWait * 1000);
       return { id: task.taskKey, label: task.taskKey, route: cardRoute(task.taskKey), text: task.title, meta: `${wait.value} ${wait.unit}`, state: null };
     }),
-    more: { label: 'Open Cycle time', route: projectRoute(project, 'cycle-time') },
+    more: studioPageOf('review', project),
+    facts: {
+      'review.cards': String(stage.count),
+      // The facts write days as "d".
+      ...(median ? { 'review.median': `${median.value} ${median.unit === 'days' ? 'd' : median.unit}` } : {}),
+    },
   };
 }
 
@@ -262,6 +283,7 @@ export function quotaFigure(answer: QuotaAnswer, nowMs: number): RoundFigure {
     rows: rows.slice(0, MAX_ROWS).map(row => ({
       id: row.id, label: row.name, route: '/development/usage', text: `${row.used} % used`, meta: row.when, state: null,
     })),
-    more: { label: 'Open Usage', route: '/development/usage' },
+    more: PAGES.quota,
+    facts: { 'quota.used': String(top.used) },
   };
 }

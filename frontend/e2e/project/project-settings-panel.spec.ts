@@ -21,7 +21,7 @@ const topics = [
   ['deploy', ['url-preview-quick-setup']],
 ] as const;
 const blocks = {
-  general: ['app-project-basics-card', 'app-project-detail'],
+  general: ['app-project-basics-card', 'app-morning-round-speech-settings', 'app-project-detail'],
   repository: ['app-project-basics-card', 'app-project-repository-card', 'app-server-checkout-notice'],
   agents: ['app-project-basics-card', 'app-project-cli-environment-section', 'app-autonomy-slider', 'app-project-detail'],
   execution: ['app-project-execution-definition', 'app-execution-assignment-card', 'app-parallel-execution-card', 'app-project-detail'],
@@ -222,7 +222,7 @@ test('owner can configure and test a production incident webhook', async ({ page
 
 test('Owner changes the deploy class, automatic hold and quick changes', async ({ page }) => {
   let settings = { deployClass: 'K2', holdAutomatic: false, quickChanges: 'off' };
-  const note = 'Quick changes are not available yet. Studio stores your choice.';
+  const note = 'This application has no Beta. Declare one in the deploy settings.';
   const response = () => ({ ...settings, quickChangesNote: settings.quickChanges === 'off' ? null : note });
   await page.route(/\/api\/projects\/[^/]+\/deploy\/settings$/, async route => {
     if (route.request().method() === 'PUT') {
@@ -389,6 +389,73 @@ test('Owner switches the release after a green deploy on with a second factor', 
   await expect(toggle).toBeDisabled();
   await expect(section.getByTestId('green-deploy-release-refusal')).toHaveText('Only the Owner can change this setting, with a verified second factor.');
   await expect(section.getByRole('button')).toHaveCount(0);
+  expect(pageErrors).toEqual([]);
+});
+
+test('Owner switches the spoken morning round on and changes the monthly limit', async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on('pageerror', error => pageErrors.push(error.message));
+  let setting = { enabled: false, canEdit: true };
+  let budget = { keyStored: false, month: '2026-12', monthlyLimitUsd: 5, usedUsd: 0.42, calculated: true };
+  const writes: unknown[] = [];
+  await page.route(/\/api\/projects\/[^/]+\/morning-round\/speech\/setting$/, async route => {
+    if (route.request().method() === 'PUT') {
+      writes.push(route.request().postDataJSON());
+      setting = { ...setting, ...route.request().postDataJSON() };
+    }
+    await route.fulfill({ json: setting });
+  });
+  await page.route(/\/api\/workspace\/speech(\/limit)?$/, async route => {
+    if (route.request().method() === 'PUT') {
+      writes.push(route.request().postDataJSON());
+      budget = { ...budget, ...route.request().postDataJSON() };
+    }
+    await route.fulfill({ json: budget });
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`/#/projects/${slug}/settings/general`);
+  const section = page.getByTestId('morning-round-speech-settings');
+  const toggle = section.getByRole('switch', { name: 'Read the morning round aloud' });
+  await expect(toggle).not.toBeChecked();
+  await expect(section).toContainText('The texts of the round go to Google');
+  await expect(section).toContainText('In the free tier Google may use the texts');
+  await expect(section.getByRole('link', { name: 'Open secrets' })).toHaveAttribute('href', '#/workspace/settings/secrets');
+  await expect(section.getByTestId('morning-round-speech-used'))
+    .toHaveText('Used in December 2026: $0.42 of $5.00, calculated from the list price.');
+  const capture = async (name: string) => {
+    for (const [width, height] of [[1440, 900], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      for (const theme of ['light', 'dark'] as const) {
+        await setTheme(page, theme);
+        expect(await section.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+        // Actions keep the width of their label on a phone too.
+        for (const action of await section.locator('.btn').all()) expect((await action.boundingBox())!.width).toBeLessThan(200);
+        await section.evaluate(element => element.scrollIntoView({ block: 'center' }));
+        await page.screenshot({ path: path.join(results, `${name}-${width}-${theme}.png`), animations: 'disabled' });
+      }
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+  };
+  await capture('morning-round-speech-off');
+
+  await toggle.check();
+  await section.getByRole('button', { name: 'Save setting' }).click();
+  await expect(section.getByRole('status')).toHaveText('Setting saved.');
+  await section.getByRole('spinbutton', { name: 'Monthly limit in US dollars' }).fill('12.5');
+  await section.getByRole('button', { name: 'Save limit' }).click();
+  await expect(section.getByTestId('morning-round-speech-used')).toContainText('of $12.50');
+  expect(writes).toEqual([{ enabled: true }, { monthlyLimitUsd: 12.5 }]);
+  budget = { ...budget, keyStored: true };
+  await page.reload();
+  await expect(toggle).toBeChecked();
+  await expect(section.getByTestId('morning-round-speech-no-key')).toHaveCount(0);
+  await capture('morning-round-speech-on');
+
+  setting = { ...setting, canEdit: false };
+  await page.reload();
+  await expect(toggle).toBeDisabled();
+  await expect(section.getByRole('button')).toHaveCount(0);
+  await expect(section.getByRole('spinbutton')).toHaveCount(0);
   expect(pageErrors).toEqual([]);
 });
 

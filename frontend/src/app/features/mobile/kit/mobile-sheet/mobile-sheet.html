@@ -1,9 +1,0 @@
-@if (open()) {
-  <button type="button" class="m-sheet-backdrop" tabindex="-1" aria-label="Close" data-testid="mobile-sheet-backdrop"
-          (click)="close()"></button>
-  <div #panel class="m-sheet" role="dialog" aria-modal="true" tabindex="-1" [attr.aria-label]="label()"
-       data-testid="mobile-sheet" (keydown)="onKeydown($event)">
-    <span class="m-sheet__grip" aria-hidden="true"></span>
-    <ng-content />
-  </div>
-}

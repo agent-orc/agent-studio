@@ -1,6 +1,7 @@
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using AgentStudio.Goals;
 
 namespace AgentStudio.TeamMembers;
 
@@ -137,7 +138,8 @@ internal sealed record TeamBriefJournalEntry(DateTime At, string By, string Text
 /// <summary>A document of the goal; <see cref="Key"/> opens it in Read.</summary>
 internal sealed record TeamBriefDocument(string Project, string Key, string Title);
 
-internal sealed record TeamBriefGoalResponse(TeamBriefGoal Goal, string? Who, IReadOnlyList<TeamBriefStep> Steps,
+/// <summary>One goal. <see cref="Responsible"/> is the member that answers for it, as the goal read names it.</summary>
+internal sealed record TeamBriefGoalResponse(TeamBriefGoal Goal, GoalResponsible Responsible, string? Who, IReadOnlyList<TeamBriefStep> Steps,
     IReadOnlyList<TeamBriefJournalEntry> Journal, IReadOnlyList<TeamBriefDocument> Documents)
 {
     /// <summary>The page of the goal, its document of the kind goal (AGT-5554); absent without one.</summary>
@@ -156,6 +158,12 @@ internal sealed record TeamBriefMemberResponse(TeamBriefMember Member, string Pu
     /// <summary>Absent while the member cannot answer.</summary>
     public TeamBriefChat? Chat { get; init; }
 }
+
+/// <summary>One achieved, closed or dropped goal (AGT-5558). <see cref="By"/> is the member that answers for it.</summary>
+internal sealed record TeamBriefArchivedGoal(string Project, string Key, string Title, string State, string? By, DateTime? At);
+
+/// <summary>The archive of the goals, newest first.</summary>
+internal sealed record TeamBriefArchiveResponse(IReadOnlyList<TeamBriefArchivedGoal> Goals);
 
 internal sealed record TeamBriefErrorResponse(string Error, string Message);
 

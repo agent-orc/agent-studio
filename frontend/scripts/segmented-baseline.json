@@ -47,6 +47,7 @@
       "reason": "The project auto-mode and dock controls are independent toggles. They do not form a single-choice group.",
       "controls": [
         "testid:studio-titlebar-auto-toggle:class",
+        "testid:orch-side-sheet-toggle:pressed",
         "testid:orch-side-sheet-toggle:pressed"
       ]
     },
@@ -297,6 +298,12 @@
       "reason": "Decision options are full-width rows with an explanation, and a question can allow several answers. A segmented control fits neither.",
       "controls": [
         "testid:read-option:checked"
+      ]
+    },
+    "src/app/features/mobile/kit/mobile-line-chart/mobile-line-chart.html": {
+      "reason": "AGT-5590: the buttons are the weeks of a line chart, invisible tap areas over the plot that show the value of one week. A segmented control has no place for them.",
+      "controls": [
+        "testid:line-chart-week:pressed"
       ]
     }
   }

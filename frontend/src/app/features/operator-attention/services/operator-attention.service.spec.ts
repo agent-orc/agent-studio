@@ -47,6 +47,19 @@ describe('OperatorAttentionService first state (AGT-5403)', () => {
     expect(service.countRead.state()).toBe('loaded');
   });
 
+  it('drops the answer to a read that began before a change and reads again', () => {
+    service.readAgain();
+    const row = { id: 'team-standstill|ws|permission-ended', type: 'team-standstill', project: null, cardKey: null, cards: [],
+      reason: 'It ended.', observedAt: '2026-12-23T00:00:00Z', suggestedOperations: [] };
+    http.expectOne('/api/operator/attention').flush({ items: [row], count: 1 });
+    expect(service.decisions()).toEqual([]);
+    http.expectOne('/api/operator/attention').flush({ items: [], count: 0 });
+    expect(service.decisions()).toEqual([]);
+    expect(service.factsRead.state()).toBe('loaded');
+    http.expectOne('/api/workbenches').flush({ items: [] });
+    http.expectOne('/api/operator/backups').flush(BACKUPS);
+  });
+
   it('keeps earlier facts as stale after a failure, and drops them when access is refused', () => {
     http.expectOne('/api/operator/attention').flush({ items: [], count: 0 });
     http.expectOne('/api/workbenches').flush({ items: [] });

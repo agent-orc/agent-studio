@@ -42,6 +42,7 @@ public sealed class RemoteResultFinalizationService
     private readonly ILogger<RemoteResultFinalizationService> _logger;
     private readonly ILoadThrottleGate? _load;
     private readonly WorkspaceArtifactCommitService? _artifactCommits;
+    private readonly PicturePairService? _picturePairs;
     private readonly object _pendingLock = new();
     private bool _restoredPending;
     private readonly ConcurrentDictionary<string, PendingEntry> _pending =
@@ -54,7 +55,8 @@ public sealed class RemoteResultFinalizationService
         IConfiguration configuration,
         ILogger<RemoteResultFinalizationService> logger,
         ILoadThrottleGate? load = null,
-        WorkspaceArtifactCommitService? artifactCommits = null)
+        WorkspaceArtifactCommitService? artifactCommits = null,
+        PicturePairService? picturePairs = null)
     {
         _summaries = summaries;
         _scanner = scanner;
@@ -63,6 +65,7 @@ public sealed class RemoteResultFinalizationService
         _logger = logger;
         _load = load;
         _artifactCommits = artifactCommits;
+        _picturePairs = picturePairs;
     }
 
     /// <summary>The summaries still owed, for diagnostics and tests.</summary>
@@ -86,6 +89,7 @@ public sealed class RemoteResultFinalizationService
         TerminalRunOutcome? runOutcome = null,
         string? resultSha = null)
     {
+        _picturePairs?.CheckDelivery(task);
         resultSha = ResolveResultSha(task, resultSha);
         var previous = FindPending(task);
         // CancellationToken.None on purpose: the request may be aborted by the
@@ -284,6 +288,7 @@ public sealed class RemoteResultFinalizationService
 
     internal async Task FinalizeLocalAsync(TaskInfo task, TerminalRunOutcome? runOutcome)
     {
+        _picturePairs?.CheckDelivery(task);
         var outcome = await _summaries.FinalizeAsync(task, runOutcome);
         if (outcome.Deferred)
             Schedule(task, ResultSummaryDelivery.Pending, outcome.Error, runOutcome, ResolveResultSha(task, null),

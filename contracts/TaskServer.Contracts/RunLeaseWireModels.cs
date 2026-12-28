@@ -101,6 +101,13 @@ public sealed record RunLeaseHeartbeatRequest(
 /// the automatic continuation round instead of returning the card to Ready with
 /// no context.
 /// </para>
+///
+/// <para>
+/// A release after an exhausted lease deadline (the host was down) names the
+/// salvage as well. The server then only records it for the next run's prompt.
+/// <see cref="SalvageChangedFiles"/> counts the files that differ from the
+/// integration branch; null from an older runner or when it could not be read.
+/// </para>
 /// </summary>
 public sealed record RunLeaseReleaseRequest(
     string TaskKey,
@@ -113,7 +120,8 @@ public sealed record RunLeaseReleaseRequest(
     string? Outcome = null,
     string? SalvageBranch = null,
     string? SalvageCommitSha = null,
-    string? Detail = null);
+    string? Detail = null,
+    int? SalvageChangedFiles = null);
 
 /// <summary>
 /// Server -> Runner: an operator asked this attempt to stop. It travels on the

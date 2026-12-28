@@ -160,29 +160,13 @@ public static class ReviewProjectionEndpoints
              string? project,
              string? watchPath,
              AgentStudio.Tasks.TaskScannerService scanner,
-             ReviewProjectionService projections,
-             AttemptAuthorityService authority,
-             AgentStudio.Tasks.TaskListGitProjectionCache gitSnapshots,
+             AcceptanceHintReader hints,
              AgentStudio.Registry.ProjectRegistry projectRegistry) =>
         {
             watchPath = ResolveWatchPath(projectRegistry, project, watchPath);
             var info = scanner.FindJob(jobId, watchPath);
-            if (info == null) return Results.NotFound(new { error = $"No job '{jobId}'" });
-            var projection = projections.Read(info);
-            // AGT-5228: studio-op accept reads the docs-only evidence class here.
-            // The read stays Git-free: the cached integration snapshot, and no
-            // page content, so a delivery with a documentation page is unknown.
-            if (info.State == TaskStates.HumanReview)
-            {
-                var docsOnly = AgentStudio.Tasks.DocsOnlyAcceptanceEvidenceReader.Read(info, authority,
-                    gitSnapshots.ReadCacheOnly([info]).Integration.GetValueOrDefault(info.TaskKey), readFile: null);
-                projection = projection with
-                {
-                    AcceptanceEvidence = new ReviewAcceptanceEvidenceView(docsOnly.EvidenceClass, docsOnly.Satisfied,
-                        docsOnly.Reason, docsOnly.ReviewId, docsOnly.IntegrationSha),
-                };
-            }
-            return Results.Ok(projection);
+            // AGT-5490: studio-op accept reads the acceptance hint of a Human Review card here.
+            return info == null ? Results.NotFound(new { error = $"No job '{jobId}'" }) : Results.Ok(hints.Read(info));
         });
     }
 }

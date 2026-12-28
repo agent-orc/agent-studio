@@ -15,10 +15,12 @@
 </ng-template>
 
 <ng-template #navigation>
-  @if (project()) { <app-round-rail [start]="start()" [stops]="stops()" /> }
+  @if (project()) { <app-round-rail [start]="start()" [stops]="stops()" [minutes]="minutes()" /> }
 </ng-template>
 
-@if (round.projects.status() === 'error') {
+@if (closed()) {
+  <app-empty-state title="Only the Owner can open this page" testid="morning-round-owner-only" />
+} @else if (round.projects.status() === 'error') {
   <app-empty-state title="The projects could not be read" testid="morning-round-error" role="alert">
     <button type="button" class="btn" data-testid="morning-round-reload" (click)="round.projects.reload()">Try again</button>
   </app-empty-state>
@@ -28,10 +30,14 @@
   </app-empty-state>
 } @else if (project(); as shown) {
   <div class="round" data-testid="morning-round">
-    @if (stop(); as current) {
-      <app-round-member [seat]="current.seat" [project]="shown" [next]="next()" [startHref]="start().href" />
+    @if (setup(); as open) {
+      <app-round-setup [project]="shown" [member]="open.member" />
+    } @else if (stop(); as current) {
+      <app-round-member [seat]="current.seat" [stops]="stops()" [project]="shown" [overviewHref]="start().href" [minutesHref]="minutes().href" />
+    } @else if (minutes().current) {
+      <app-round-minutes [project]="shown" [stops]="stops()" />
     } @else {
-      <app-round-start [stops]="stops()" [project]="shown" [incomplete]="round.incomplete()" (retry)="round.retry()" />
+      <app-round-start [stops]="stops()" [project]="shown" />
     }
   </div>
 } @else if (round.projects.hasValue()) {

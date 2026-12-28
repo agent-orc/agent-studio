@@ -30,7 +30,9 @@
   }
 
   <dl class="goal__facts">
-    <div><dt>{{ item.state === 'draft' || item.state === 'rejected' ? 'Proposed owner' : 'Owner' }}</dt><dd data-testid="goal-owner">{{ item.ownerName || teamMemberLabel(item.owner) }}</dd></div>
+    <div><dt>Responsible</dt><dd>
+      <app-goal-responsible [responsible]="item.responsible" [projectId]="projectId()" [goalKey]="item.key" [goal]="item" (chosen)="chosen.emit($event)" />
+    </dd></div>
     <div><dt>Contributors</dt><dd data-testid="goal-contributors">{{ contributors() || 'None' }}</dd></div>
     @if (inspector() || item.stale || item.lastReport) {
       <div class="goal__wide">

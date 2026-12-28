@@ -1,0 +1,20 @@
+<app-dialog [title]="subject().heading" testid="round-wish" (closeRequest)="close()" (backdropClick)="leave()">
+  @if (card(); as created) {
+    <div class="wish" role="status">
+      <p data-testid="round-wish-created">Card <a [href]="created.href">{{ created.key }}</a> is in the backlog. {{ trial }}</p>
+      <div class="wish__actions"><button type="button" class="btn" data-testid="round-wish-done" (click)="close()">Close</button></div>
+    </div>
+  } @else {
+    <!-- The dialog keeps the space key from its backdrop; here it belongs to the text. -->
+    <form class="wish" (submit)="send($event)" (keydown.space)="$event.stopPropagation()">
+      <label class="wish__label" for="round-wish-text">{{ subject().question }}</label>
+      <textarea #field id="round-wish-text" rows="5" data-testid="round-wish-text" [value]="text()" (input)="text.set(field.value)"></textarea>
+      <p class="wish__note">This becomes a card in the backlog. {{ trial }}</p>
+      @if (failure(); as sentence) { <p class="wish__failure" role="alert" data-testid="round-wish-failure">{{ sentence }}</p> }
+      <div class="wish__actions">
+        <button type="button" class="btn btn--ghost" data-testid="round-wish-cancel" [disabled]="sending()" (click)="close()">Cancel</button>
+        <button type="submit" class="btn btn--primary" data-testid="round-wish-send" [appPendingButton]="sending()" pendingLabel="Sending" [disabled]="!text().trim()">Send</button>
+      </div>
+    </form>
+  }
+</app-dialog>

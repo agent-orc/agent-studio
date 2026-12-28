@@ -11,7 +11,7 @@ Ziele", decisions E3 to E6 (AGT-4768), and the team member concept decision E7 o
 
 | Type | Meaning | Done when |
 |---|---|---|
-| Outcome | A result the project wants to reach, for example "Restore takes one hour". | It is achieved. |
+| Outcome | A result the project wants to reach, for example "Restore takes one hour". | It is achieved. With milestones this happens when the last one is reached; see [Archive and return](#archive-and-return). |
 | Guardrail | A condition the project must keep, for example "The software is secure". | Never. It is held, checked again and again. |
 
 An achieved Outcome can continue as a Guardrail: the result is reached and
@@ -45,6 +45,37 @@ as the answering team member. The read field `teamLeadInstance` contains that
 handle. If no instance resolves, Studio retains the existing owner reference
 and returns `teamLeadInstance: null`. A create without a resolved lead still
 requires an owner.
+
+### Responsible member
+
+Every goal has exactly one responsible member (AGT-5559). Goal reads and
+writes return it as `responsible`:
+
+| Field | Meaning |
+|---|---|
+| `handle` | Handle of the member, `owner` for the Owner, null when unfilled. |
+| `name` | Display name of the member, null when unfilled. |
+| `role` | Role id of the member. An unfilled goal keeps the role that should answer. Null for the Owner and when the goal names no role. |
+| `filled` | `false` when nobody is responsible. |
+| `instanceId` | Stable id of the member, null for the Owner and when unfilled. |
+
+Studio takes the first of these that applies:
+
+1. For an Outcome with `teamLeadRole`, the member that resolves for this role
+   in the named team.
+2. The member that `owner` names. This also covers an Outcome whose lead role
+   is vacant, for example after a handover to a successor.
+3. The Owner, when `owner` is `owner`.
+4. Nobody: `filled` is `false`, and `role` is the lead role, else the owner's role.
+
+An inactive or retired member does not count. A paused member still does. Contributors and
+`humanOwner` never change `responsible`; `humanOwner` is the person who decides.
+
+An Outcome becomes `active` only with a responsible member. The move from
+`proposed` or `paused` to `active` is refused with 409 `responsible-missing`
+while `filled` is `false`. A goal that is already active and loses its member
+keeps running. To fill a goal, write a member's handle to `owner` with
+`PUT /api/projects/{p}/goals/{key}` and the current `expectedRevision`.
 
 ## Team member drafts and Owner decisions
 
@@ -180,8 +211,9 @@ remains independent of this derived display value.
 All six routes below take optional `expectedRevision` and return the standard
 goal write result with the new revision. Each successful request writes one
 data commit and appends one history entry with `field: "milestone"` and the
-milestone id in its reason. Reach then writes the chronicle link as a second
-commit, described below. Owner and operators with `project.cards.write`
+milestone id in its reason. The reach of the last milestone also moves the
+Outcome to `achieved` in the same commit ([Archive and return](#archive-and-return)).
+Reach then writes the chronicle link as a second commit, described below. Owner and operators with `project.cards.write`
 and the T1 `goal.change` operation may write. Team-lead authorization follows
 AGT-5286.
 
@@ -228,7 +260,8 @@ Outcome:
 | `proposed` (start) | `active`, `dropped` |
 | `active` | `achieved`, `paused`, `dropped` |
 | `paused` | `active`, `dropped` |
-| `achieved` | `closed` |
+| `achieved` | `closed`, `active` (Owner only) |
+| `closed` | `active` (Owner only) |
 
 The Owner lifecycle calls `proposed` draft (the adopted Outcome before work starts).
 The stored states `draft` and `rejected` still represent Team member proposals and
@@ -256,6 +289,46 @@ with a [computed state](#computed-state). Goal reads still return the stored
 outside `active`), but the field route refuses a `health` write with 400
 `validation` and the error `health is computed`.
 
+### Archive and return
+
+An Outcome in the state `achieved`, `closed` or `dropped` is in the archive
+(AGT-5558). It leaves the lists of open goals and starts no goal sessions. A
+Guardrail is never in the archive. The cards of the goal keep their lanes.
+
+**Achieved without a click.** When a reach leaves an `active` Outcome with
+every milestone reached, Studio moves the Outcome to `achieved` in the same
+data commit. The history entry has the actor `Studio` and the reason `All
+milestones reached`, after the entry of the milestone. No automatic move
+happens in these cases:
+
+- One milestone is `missed` or still planned. Decide yourself with the move
+  route whether the result is reached.
+- The Outcome is `paused` or `proposed`. It keeps its state. After the return
+  to `active` use the move route.
+- The Outcome has no milestones, or all of them were already reached before
+  this rule existed. Use the move route.
+
+**`archivedAt`.** Goal reads and writes return the time of the move to
+`achieved`, `closed` or `dropped`, or null for every other goal. Studio
+computes it from the history and does not store it. After `achieved` to
+`closed` it is the time of the move to `closed`.
+
+**Return.** `achieved` to `active` and `closed` to `active` are reserved for
+the Owner and need a reason; other callers get 403 with `errorCode:
+"owner-required"`. `dropped` stays final. The milestones keep their state. A
+returned Outcome with all milestones reached stays `active` until a further
+milestone is added and reached, or until somebody moves it. `heldAs` stays
+too, so an Outcome that continues as a Guardrail cannot do so a second time.
+
+**The page follows.** The [page of the goal](#the-page-of-a-goal) moves to its
+state `done` when the Outcome enters the archive and back to `active` when it
+returns, with the same reason. The document lives in the project repository,
+so this is a second commit after the goal's data commit. If it fails, the goal
+move stands, the backend logs `goal-page-move-failed`, and a background check
+repeats the missed move every five minutes. The check also moves the pages of
+goals that ended before this rule existed. A page whose state somebody changed
+after the goal moved is left as it is.
+
 Guardrail:
 
 | From | To |
@@ -267,7 +340,8 @@ Guardrail:
 
 A `to` value that is not a state of the goal's type is refused with 400
 `validation`. A known state that the table does not allow from the current
-state is refused with 409 `invalid-transition`.
+state is refused with 409 `invalid-transition`. A move of an Outcome to
+`active` also needs a [responsible member](#responsible-member).
 
 ## Computed state
 
@@ -364,7 +438,7 @@ newest first; each has `id`, `at` (UTC), `author`, `authorKind`, `kind`,
 | `state` | A goal `history` entry without `field`. | No, derived at read time. |
 | `milestone` | A goal `history` entry with `field: "milestone"` (`refs` holds the milestone id), or a [chronicle milestone](../system/contracts/milestones.md) with `sourceKind` `goal` and the goal key as `sourceRef`: one entry when proposed, one when confirmed or rejected. | No, derived at read time. |
 | `governance` | A goal `history` entry with any other `field` (`rank`, `hardLimit`, `threshold`, `owner`, `heldAs`, `fields`). | No, derived at read time. |
-| `decision` | A decision record that names the goal in `places.goalKeys` and that the caller may read, at its effective decision time. `refs` holds the record id. | No, derived at read time. |
+| `decision` | A decision record that names the goal in `places.goalKeys` and that the caller may read, at its effective decision time. `refs` holds the record id. Saved document answers write one entry per answer with the [cards they started](decision-cards.md#cards-that-a-document-option-starts); `refs` adds the card keys. | Derived at read time; the entries of saved answers are stored like the authored entries and replace the derived entry of their record. |
 | `team-lead-report`, `operator` | Authored entries. | Yes, in `<TaskRepository>/.metadata/goals/journal.sqlite`, table `entries(id, project, goal_key, at, author, author_kind, kind, text, refs)`, next to the milestones file. |
 
 `authorKind` of a history entry is `owner` for a `human:` actor,
@@ -642,7 +716,7 @@ publication from measured team member evidence.
 ## API
 
 `{p}` accepts the project display name, registry id or short code (`AGT`).
-JSON is camelCase. Goal reads include `lastReport` (the current owner's
+JSON is camelCase. Goal reads include [`responsible`](#responsible-member), `lastReport` (the current owner's
 latest goal report with `atUtc`, `state` and `trend`, or null) and the
 boolean `stale`. Team member report responses include `goalReports` entries
 with `projectId`, `key`, `state` and `trend`. Older team member reports have
@@ -652,11 +726,12 @@ carries `errorCode` and an `error` sentence:
 | Status | `errorCode` | When |
 |---|---|---|
 | 400 | `validation` | A field, the reason or the actor is invalid, or the destination state is unknown for the goal's type. For the Dossier goals route, also an unknown or malformed goal key. |
-| 403 | `owner-required` | The move enters or leaves `paused` without the Owner role. |
+| 403 | `owner-required` | The move enters or leaves `paused`, or returns an `achieved` or `closed` Outcome to `active`, without the Owner role. |
 | 404 | `not-found` | The project, goal or Dossier is unknown, the goal file does not parse, or the project has no writable checkout. Reads answer the same way. |
 | 409 | `stale-revision` | See [Storage](#storage). |
 | 409 | `goal-document` | Dossier goals route: a document of the kind `goal` would not name exactly one goal, or the goal already has another one. See [The page of a goal](#the-page-of-a-goal). |
 | 409 | `invalid-transition` | A move to a known state is not allowed from the current state, or the Outcome is not achieved or already continues as a Guardrail. |
+| 409 | `responsible-missing` | An Outcome moves to `active` and has no [responsible member](#responsible-member). |
 | 409 | `rank-taken` | Another Guardrail holds the rank. |
 | 409 | `write-failed` | The goals could not be read or written, the data commit failed (for example another write moved the data branch), or no key could be issued. Read the goal again before you repeat the change. |
 
@@ -668,7 +743,7 @@ no `errorCode`. A request body that is not JSON gets 400 without
 
 | Method | Route | Purpose |
 |---|---|---|
-| GET | `/api/projects/{p}/goals` | All goals: Guardrails by rank, then Outcomes by key number, and files that do not parse (`invalid`). Each `active` or `paused` Outcome carries `computedState`, the `state` of the status route; other goals omit it. Every goal carries `problemCount`, the number of its [problems](#problems). |
+| GET | `/api/projects/{p}/goals` | All goals: Guardrails by rank, then Outcomes by key number, and files that do not parse (`invalid`). Each `active` or `paused` Outcome carries `computedState`, the `state` of the status route; other goals omit it. Every goal carries `problemCount`, the number of its [problems](#problems), and [`archivedAt`](#archive-and-return). |
 | GET | `/api/projects/{p}/goals/{key}` | One goal with history, `documents`, `revision` and `page`: `id`, `title` and `entryPath` of [its document of the kind `goal`](#the-page-of-a-goal), or null. |
 | GET | `/api/projects/{p}/goals/{key}/status` | The [computed state](#computed-state), permission `project.read`: `key`, `state` and `rule` (null for a goal that is not an `active` or `paused` Outcome), `reasons` (`rule`, `state`, `facts`), `forecast` (`milestoneId`, `title`, `due`, `openCards`, `medianLeadTimeHours`, `medianSource` `goal`, `project` or `none`, `acceptedGoalCards`, `forecastDate`, `late`; null without a planned milestone), `continuesWhen`, `lastTeamLeadRunAtUtc`, `spendShare`, `evaluatedAtUtc` and `problems` (`kind`, `ref`, `title`, `since`, `onIt`; see [Problems](#problems)). 404 `not-found` for an unknown project or goal. |
 | GET | `/api/projects/{p}/goals/{key}/decisions` | Readable decision records naming the goal, newest first. |
@@ -686,9 +761,21 @@ no `errorCode`. A request body that is not JSON gets 400 without
 ## Goals page
 
 Studio shows the goals of a project under **Goals** in the main navigation, at
-`#/workspace/team/goals:<project>`. The **Goals, decisions and
-cards** table shows each goal's owner, linked decisions and task cards, latest
-reported trend and status. Select a goal to read its threshold and linked
+`#/workspace/team/goals:<project>`. The tab **Open** lists the Guardrails and
+every Outcome outside the [archive](#archive-and-return). The tab **Archive**
+lists the achieved, closed and dropped Outcomes with result, responsible
+member and date, newest first. When the responsible member has left, the
+archive names the owner stored in the goal. With All projects chosen, the list
+of the workspace has the same two tabs. The Goals item of the navigation counts
+the open goals.
+
+The table of open goals shows each goal's responsible member, linked decisions and task
+cards, latest reported trend and status. A goal without a responsible member
+reads "No one is responsible" and stands first in its group. The Owner sees
+**Choose** next to it: it lists the members of the project team and the
+workspace team and saves the choice as the goal's `owner`. If the goal changed
+in the meantime, the page asks to load it again and keeps the choice. The workspace
+Goals page offers the same in its goal inspector. Select a goal to read its threshold and linked
 work and reports. The table counts decisions that name the goal as a
 criterion and distinct task cards contained in a contributing Dossier or
 shaped by those decisions. Counts followed by a plus sign are lower bounds
@@ -696,9 +783,10 @@ when the graph response reaches its node budget. Graph-backed links follow
 the [Focus Graph permission and report visibility rules](../system/contracts/focus-graph.md#response).
 
 **Trace on System Canvas** opens the selected goal in the graph within the
-Goals view. The **Goal board** groups Guardrails and Outcomes by lifecycle
-state and keeps rank or key order within each state. Existing `?focus=<goal>`
-links open the table with the named goal selected. The Goals item sits in the
+Goals view. The **Goal board** groups the open Guardrails and Outcomes by
+lifecycle state. Each state lists goals without a responsible member first,
+then by rank or key order. Existing `?focus=<goal>` links open the tab that
+holds the named goal, with the goal selected. The Goals item sits in the
 Work navigation group (AGT-5288).
 
 ## Goal page
@@ -708,12 +796,17 @@ of one goal at `#/goals/<project>/<goal-key>` (AGT-5288, owner decision E8).
 Its header (U1) shows the title, the stored lifecycle state (a proposed
 Outcome reads as Draft), the computed state and the continues-when sentence
 from `GET /api/projects/{p}/goals/{key}/status`, the measure, the next
-milestone, the owner (`humanOwner`, else the answering team member) and the
-team lead (`teamLeadInstance`, else its role, else the answering team
-member). Only a session with the Owner role sees **Pause goal** on an active
-Outcome and **Resume goal** on a paused one; both post
-`/api/projects/{p}/goals/{key}/move` with a reason, and Pause takes an
-optional resume date after today. The milestone timeline (U2) lists the
+milestone, the [responsible member](#responsible-member) under **Responsible**
+and `humanOwner`, when set, under **Decides**. The goal on the phone shows
+**Responsible** too. Only a session with the Owner role sees **Start goal** on
+a proposed Outcome, **Pause goal** on an active one, **Resume goal** on a
+paused one and **Bring back** on an achieved or closed one; all post
+`/api/projects/{p}/goals/{key}/move` with a reason, and Pause takes an optional
+resume date after today. When a start, resume or return is refused because
+nobody is responsible, the message and **Choose** appear next to the button and
+the reason stays. A goal in the archive says when and why it ended, after an
+automatic move "Achieved on 20 Dec 2026. All milestones are reached." The
+milestone timeline (U2) lists the
 milestones by due date with their display state and criteria done of total;
 opening a milestone shows its criteria and its moves with their reasons.
 
@@ -724,7 +817,9 @@ shown and cannot be changed here. A goal without a page shows nothing in this
 place. The phone page of the goal (`#/m/team`) shows **Open page**, which
 opens the document in the phone reader; `GET
 /api/workspaces/{w}/team-members/brief/goals/{projectId}/{key}` names it in
-`page` (`project`, `key`, `title`) and omits the field without one.
+`page` (`project`, `key`, `title`) and omits the field without one. The phone
+Team page lists the open goals; its link **Archive** opens `#/m/team/archive`
+with the ended goals of the workspace, their result, person and date.
 
 **Cards by milestone** (U3, AGT-5289) lists the cards whose `goal.key` names
 the goal, read from the full board, under their `goal.milestone` in due-date
@@ -749,7 +844,7 @@ The journal (U5, AGT-5290) reads
 **Load older** passes the page's `nextBefore` (the `at` of the last entry with
 its id as tie-break) as `before` and disappears on the last page. The kind
 filter (All, Reports, Decisions, Milestones) narrows the loaded entries, since
-the route has no kind parameter. The team area (U6) shows `humanOwner`,
+the route has no kind parameter. The team area (U6) shows `humanOwner` as **Decides**,
 `team`, `teamLeadRole`, `teamLeadInstance` and `mode` (a missing mode reads
 Shadow) with the cadence "daily 08:00 and on goal events"; without a
 `teamLeadInstance` mode and cadence read "not running". The costs area (U7,
@@ -783,6 +878,7 @@ studio-op goal new --project AGT --type outcome --title "Restore takes one hour"
   --owner operations-warden --measure "restore drill duration" --target-date 2027-03-31
 studio-op goal set AGT-G9 --measure "restore drill duration in minutes"
 studio-op goal move AGT-G9 --to active --reason "Work on the restore drill starts"
+studio-op goal move AGT-G9 --to achieved --reason "The drill took 48 minutes"
 studio-op goal continue AGT-G9 --check "Restore drill duration" --frequency monthly \
   --threshold "Restore in under one hour" --consequence "Plan a restore drill" --rank 9 \
   --reason "Keep the restore time"

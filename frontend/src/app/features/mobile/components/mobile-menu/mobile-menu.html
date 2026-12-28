@@ -31,6 +31,13 @@
                                (valueChange)="setTheme($event)" />
       </div>
     </div>
+    <div class="m-menu__group">
+      <span class="m-section">Stages of a project</span>
+      <div class="m-segments">
+        <app-segmented-control ariaLabel="Stages of a project" [options]="stageOptions" [value]="stages.view()"
+                               (valueChange)="stages.set($event)" />
+      </div>
+    </div>
     <div class="m-menu__actions">
       @for (app of subApps; track app.id) {
         <button type="button" class="btn" [attr.data-testid]="'mobile-sub-app-' + app.id" (click)="openSubApp(app.id)">

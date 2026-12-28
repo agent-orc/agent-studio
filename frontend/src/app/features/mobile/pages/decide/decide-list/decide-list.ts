@@ -3,11 +3,13 @@ import { SegmentedControlComponent } from '@studio/ui/components/segmented-contr
 import { MobilePageComponent } from '../../../kit/mobile-page/mobile-page';
 import { MobileNotSentComponent } from '../../../kit/mobile-not-sent/mobile-not-sent';
 import { MobileStateComponent } from '../../../kit/mobile-state/mobile-state';
-import { DECIDE_GROUPS, countText, sentenceStart, waitingText, type DecideGroup, type DecideItem } from '../../../models/decide-item';
+import {
+  DECIDE_GROUPS, DecideListService, OWNER_CHECK_TEXT, countText, sentenceStart, waitingText,
+  type DecideGroup, type DecideItem,
+} from '../../../../decide';
 import { mobileRoutePath } from '../../../models/mobile-route';
 import { DecideOutboxService } from '../../../services/decide-outbox.service';
 import { MobileConnectionService } from '../../../services/mobile-connection.service';
-import { DecideListService } from '../../../services/decide-list.service';
 import { MobileRouteService } from '../../../services/mobile-route.service';
 
 /** Reading time and choice of one item, for "about 4 minutes" on the start card. */
@@ -18,6 +20,11 @@ const LABELS: Readonly<Record<DecideGroup, { segment: string; one: string; many:
   accept: { segment: 'Accept', one: 'finished card', many: 'finished cards', empty: 'No finished work waits for you.' },
   stuck: { segment: 'Stuck', one: 'stuck card', many: 'stuck cards', empty: 'Nothing is stuck.' },
 };
+
+interface DecideSection {
+  readonly title: string | null;
+  readonly items: readonly DecideItem[];
+}
 
 /** Everything that waits for the person, in three groups, longest wait first. */
 @Component({
@@ -33,6 +40,16 @@ export class DecideListComponent {
   private readonly route = inject(MobileRouteService);
 
   protected readonly items = computed(() => this.list.of(this.list.group()));
+  /** AGT-5490: finished cards that only the Owner may accept come first, under their own heading. */
+  protected readonly sections = computed((): readonly DecideSection[] => {
+    const owner = this.items().filter(item => item.ownerReason);
+    const others = this.items().filter(item => !item.ownerReason);
+    return [
+      { title: owner.length ? 'Finished, only you can accept' : null, items: owner },
+      { title: owner.length ? 'Other finished cards' : null, items: others },
+    ].filter(section => section.items.length > 0);
+  });
+  protected readonly checkText = OWNER_CHECK_TEXT;
   protected readonly labels = computed(() => LABELS[this.list.group()]);
   protected readonly lead = computed(() => {
     if (this.list.state() !== 'ready') return null;
@@ -42,11 +59,6 @@ export class DecideListComponent {
   protected readonly segments = computed(() => DECIDE_GROUPS.map(value => ({
     value, label: `${LABELS[value].segment} ${this.list.of(value).length}`, testid: `decide-segment-${value}`,
   })));
-  protected readonly effort = computed(() => {
-    const { one, many } = this.labels();
-    const minutes = Math.max(1, Math.round(this.items().length * MINUTES_PER_ITEM));
-    return `${countText(this.items().length, one, many)}, about ${countText(minutes, 'minute', 'minutes')}`;
-  });
 
   constructor() {
     inject(MobileConnectionService).describe(this.list.pageState);
@@ -62,15 +74,21 @@ export class DecideListComponent {
     return '#' + mobileRoutePath({ page: 'decide', subPath: [item.occurrenceId] });
   }
 
-  protected start(): void {
-    const [first] = this.list.startWalk(this.list.group());
-    if (first) this.route.open('decide', [first.occurrenceId]);
+  protected effort({ items }: DecideSection): string {
+    const { one, many } = this.labels();
+    const minutes = Math.max(1, Math.round(items.length * MINUTES_PER_ITEM));
+    return `${countText(items.length, one, many)}, about ${countText(minutes, 'minute', 'minutes')}`;
+  }
+
+  protected start({ items: [first] }: DecideSection): void {
+    this.list.startWalk(first);
+    this.route.open('decide', [first.occurrenceId]);
   }
 
   protected open(event: MouseEvent, item: DecideItem): void {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    this.list.startWalk(item.group);
+    this.list.startWalk(item);
     this.route.open('decide', [item.occurrenceId]);
   }
 }

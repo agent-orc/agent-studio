@@ -1,7 +1,7 @@
 import { signal, type WritableSignal } from '@angular/core';
 import { STEP_UP_ACTIONS, type StepUpAction, type StepUpTarget } from '../../../models/step-up.model';
 import type { TeamGrantRenewal, TeamManageAction, TeamManageVerification } from '../team-manage/team-manage';
-import { TEAM_RIGHTS_DURATIONS, type TeamRightsDuration } from '../team-rights.model';
+import { TEAM_RIGHTS_DURATIONS, type TeamRightsDuration } from '../../../models/team-standstill.model';
 import type { TeamMemberEntry } from './team-member-team.model';
 
 type StepUp = (target: StepUpTarget) => void;

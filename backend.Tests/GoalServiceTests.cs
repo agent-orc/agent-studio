@@ -66,7 +66,8 @@ public sealed class GoalServiceTests : IDisposable
             Assert.Equal(GoalContracts.ThresholdProposed, goal.Threshold!.Status);
             Assert.Equal(GoalContracts.KeyNumber(goal.Key), goal.Rank);
             Assert.NotNull(new TeamMemberCatalogue().Find(goal.Owner));
-            Assert.All(goal.Contributors, id => Assert.NotNull(new TeamMemberCatalogue().Find(id)));
+            // The only role with a member in this fixture reads as its handle.
+            Assert.All(goal.Contributors.Where(id => id != "@pat-project"), id => Assert.NotNull(new TeamMemberCatalogue().Find(id)));
             Assert.Equal("defined", goal.LastStateChange!.To);
         });
         Assert.Equal(["AGT-G1", "AGT-G2"], list.Items.Where(goal => goal.HardLimit).Select(goal => goal.Key));
@@ -328,6 +329,81 @@ public sealed class GoalServiceTests : IDisposable
     }
 
     [Fact]
+    public void The_team_lead_is_responsible_and_the_owner_is_when_no_lead_resolves()
+    {
+        var (goals, lead, other, _) = TeamLedProject();
+        var led = goals.Create("Project", TeamLedOutcome).Goal!;
+        Assert.Equal(new GoalResponsible(lead.Handle, "Quinn", "quality-lead", true) { InstanceId = lead.InstanceId }, led.Responsible);
+
+        var byOwner = new GoalResponsible("@pat-project", "Pat", "product-manager", true) { InstanceId = "product-instance" };
+        Assert.Equal(byOwner, goals.Get("Project", other)!.Responsible);
+
+        // The new lead role has only an inactive member, so the chosen owner answers.
+        Assert.True(goals.Set("Project", led.Key, new() { TeamLeadRole = "design-lead" }).Success);
+        var chosen = goals.Set("Project", led.Key, new() { Owner = "@pat-project" });
+        Assert.True(chosen.Success, chosen.Error);
+        Assert.Equal(byOwner, chosen.Goal!.Responsible);
+        Assert.Equal(byOwner, goals.List("Project")!.Items.Single(goal => goal.Key == led.Key).Responsible);
+    }
+
+    [Fact]
+    public void An_outcome_without_a_responsible_member_names_the_role_and_cannot_start()
+    {
+        var (goals, lead, _, registry) = TeamLedProject();
+        var led = goals.Create("Project", TeamLedOutcome).Goal!;
+        goals = Restarted(lead with { State = TeamMemberStates.Inactive }, ProductManager(registry));
+        var byRole = goals.Create("Project", new() { Type = "outcome", Title = "Costs fall", Owner = "cost-controller" }).Goal!;
+        Assert.Equal(new GoalResponsible(null, null, "quality-lead", false), goals.Get("Project", led.Key)!.Responsible);
+        Assert.Equal(new GoalResponsible(null, null, "cost-controller", false), byRole.Responsible);
+
+        var before = DataFile(byRole.Key);
+        var refused = goals.Move("Project", byRole.Key, new() { To = "active", Reason = "Start." });
+        Assert.Equal("responsible-missing", refused.ErrorCode);
+        Assert.Contains("No one is responsible", refused.Error);
+        Assert.Equal(before, DataFile(byRole.Key));
+        Assert.Equal("responsible-missing", goals.Move("Project", led.Key, new() { To = "active", Reason = "Start." }).ErrorCode);
+
+        var chosen = goals.Set("Project", byRole.Key, new() { Owner = "@pat-project", ExpectedRevision = byRole.Revision });
+        Assert.True(chosen.Goal!.Responsible.Filled, chosen.Error);
+        var started = goals.Move("Project", byRole.Key, new() { To = "active", Reason = "Start.", ExpectedRevision = chosen.Goal.Revision });
+        Assert.True(started.Success, started.Error);
+    }
+
+    [Fact]
+    public void An_active_outcome_that_loses_its_member_keeps_running_and_needs_one_only_to_start_again()
+    {
+        var (goals, _, _, registry) = TeamLedProject();
+        var owner = new StudioUser
+        {
+            Id = "usr_owner", Username = "owner", DisplayName = "Owner", Role = StudioRoles.Owner,
+            PasswordHash = "unused", CreatedAt = Now.UtcDateTime, PasswordChangedAt = Now.UtcDateTime,
+        };
+        var key = CreateOutcome(goals);
+        Assert.True(goals.Move("Project", key, new() { To = "active", Reason = "Start." }).Success);
+
+        goals = Restarted(ProductManager(registry) with { State = TeamMemberStates.Retired });
+        var running = goals.Get("Project", key)!;
+        Assert.Equal(("active", new GoalResponsible(null, null, "product-manager", false)), (running.State, running.Responsible));
+        var edited = goals.Set("Project", key, new() { Title = "Still running" });
+        Assert.Equal("active", edited.Goal!.State);
+
+        Assert.True(goals.Move("Project", key, new() { To = "paused", Reason = "Wait." }, owner).Success);
+        Assert.Equal("responsible-missing", goals.Move("Project", key, new() { To = "active", Reason = "Resume." }, owner).ErrorCode);
+        Assert.Equal("paused", goals.Get("Project", key)!.State);
+    }
+
+    [Fact]
+    public void A_goal_handed_over_to_the_Owner_has_the_Owner_as_responsible()
+    {
+        var (goals, _, other, registry) = TeamLedProject();
+        var project = registry.FindByIdOrDisplayName("Project")!;
+        var moved = Assert.Single(goals.HandOver(project, ProductManager(registry), null, "Operator", "Retired.", StudioDataAuthor.Studio));
+        Assert.Equal(other, moved.Key);
+        Assert.Equal(new GoalResponsible("owner", "Owner", null, true), moved.Responsible);
+        Assert.True(goals.Move("Project", other, new() { To = "active", Reason = "Start." }).Success);
+    }
+
+    [Fact]
     public void An_outcome_is_created_moved_to_achieved_and_continues_as_a_guardrail()
     {
         var (goals, _, shortCode) = Services();
@@ -365,7 +441,7 @@ public sealed class GoalServiceTests : IDisposable
         Assert.Equal(GoalContracts.Guardrail, guardrail.Type);
         Assert.Equal("defined", guardrail.State);
         Assert.Equal(key, guardrail.ContinuesOutcome);
-        Assert.Equal("product-manager", guardrail.Owner);
+        Assert.Equal("@pat-project", guardrail.Owner);
         Assert.Equal(["design-lead"], guardrail.Contributors);
         Assert.Equal(GoalContracts.ThresholdProposed, guardrail.Threshold!.Status);
         var outcome = continued.Outcome!;
@@ -748,7 +824,7 @@ public sealed class GoalServiceTests : IDisposable
                 new Dictionary<string, string?> { ["TaskRepository"] = _root }).Build(), NullLogger<ClientIdentityStore>.Instance),
             registry, new TaskChangeNotifier(NullLogger<TaskChangeNotifier>.Instance), NullLogger<TaskMutationService>.Instance);
 
-    private static TeamMemberActivationV1 Activation(string role)
+    internal static TeamMemberActivationV1 Activation(string role)
     {
         var entry = new TeamMemberCatalogue().Find(role)!;
         var descriptor = entry.Descriptor;
@@ -847,6 +923,174 @@ public sealed class GoalServiceTests : IDisposable
         Assert.All(chronicle.Requests, call => Assert.Equal("Operator", call.Request.ProposedBy));
     }
 
+    private static readonly StudioUser Owner = new()
+    {
+        Id = "usr_owner", Username = "owner", DisplayName = "Owner", Role = StudioRoles.Owner, PasswordHash = "",
+    };
+
+    private static GoalView Done(GoalWriteResult result) =>
+        result.Success ? result.Goal! : throw new InvalidOperationException($"{result.ErrorCode}: {result.Error}");
+
+    /// <summary>An active Outcome with milestones M1 to M<paramref name="milestones"/> without criteria.</summary>
+    private static string ActiveOutcome(GoalService goals, int milestones, string? key = null)
+    {
+        key ??= CreateOutcome(goals);
+        for (var index = 1; index <= milestones; index++)
+            Done(goals.AddMilestone("Project", key, new($"Step {index}", $"2027-01-0{index}", [], null), null));
+        Done(goals.Move("Project", key, new() { To = "active", Reason = "Start." }));
+        return key;
+    }
+
+    // AGT-5558: reaching the last milestone achieves the Outcome in the same commit.
+    [Fact]
+    public void Reaching_the_last_milestone_achieves_the_active_outcome_in_the_same_commit()
+    {
+        var (goals, _, _) = Services();
+        var key = ActiveOutcome(goals, milestones: 2);
+
+        var first = Done(goals.ReachMilestone("Project", key, "M1", new(null), Owner));
+        Assert.Equal(("active", null), (first.State, first.ArchivedAt));
+
+        var before = _data!.Published!.CommitSha;
+        var done = Done(goals.ReachMilestone("Project", key, "M2", new(first.Revision), Owner));
+
+        Assert.Equal(("achieved", "2026-12-08T09:30:00Z", null), (done.State, done.ArchivedAt, done.Health));
+        Assert.Equal(["M2: Reached.", "All milestones reached"], done.History[^2..].Select(entry => entry.Reason));
+        Assert.Equal(("Studio", "active", "achieved", null),
+            (done.LastStateChange!.Actor, done.LastStateChange.From, done.LastStateChange.To, done.LastStateChange.Field));
+        // The goal file knows only one version between the first milestone and the achieved goal.
+        Assert.NotEqual(before, _data.Published!.CommitSha);
+        Assert.Equal(_data.Published.CommitSha, done.Revision);
+        Assert.Equal(first.History.Length + 2, done.History.Length);
+    }
+
+    [Fact]
+    public void The_chronicle_link_of_the_last_milestone_lands_on_the_achieved_outcome()
+    {
+        var chronicle = new FakeChronicle();
+        var (goals, _, _, _) = ServicesWithDocs(chronicle: chronicle);
+        var key = ActiveOutcome(goals, milestones: 1);
+
+        var done = Done(goals.ReachMilestone("Project", key, "M1", new(null), Owner));
+
+        Assert.Equal(("achieved", "MS-1"), (done.State, done.Milestones[0].ChronicleMilestoneId));
+        Assert.Single(chronicle.Requests);
+    }
+
+    [Fact]
+    public void A_missed_milestone_a_paused_outcome_and_an_outcome_without_milestones_are_not_achieved_automatically()
+    {
+        var (goals, _, _) = Services();
+        var missed = ActiveOutcome(goals, milestones: 2);
+        Done(goals.MissMilestone("Project", missed, "M1", new("No time.", null), Owner));
+        Assert.Equal("active", Done(goals.ReachMilestone("Project", missed, "M2", new(null), Owner)).State);
+
+        var paused = ActiveOutcome(goals, milestones: 1);
+        Done(goals.Move("Project", paused, new() { To = "paused", Reason = "Later." }, Owner));
+        Assert.Equal("paused", Done(goals.ReachMilestone("Project", paused, "M1", new(null), Owner)).State);
+
+        var none = ActiveOutcome(goals, milestones: 0);
+        Assert.Equal("active", goals.Get("Project", none)!.State);
+        Assert.Equal("achieved", Done(goals.Move("Project", none, new() { To = "achieved", Reason = "Done." })).State);
+    }
+
+    [Fact]
+    public void Archived_at_is_the_time_of_the_move_into_the_current_archive_state()
+    {
+        var clock = new FakeTimeProvider(Now);
+        var (goals, _, _, _) = ServicesWithDocs(clock);
+        var key = ActiveOutcome(goals, milestones: 0);
+        Assert.Null(goals.Get("Project", key)!.ArchivedAt);
+        string? Moved(string to, StudioUser? user = null)
+        {
+            clock.Advance(TimeSpan.FromDays(1));
+            Done(goals.Move("Project", key, new() { To = to, Reason = "Move." }, user));
+            return goals.Get("Project", key)!.ArchivedAt;
+        }
+
+        Assert.Equal("2026-12-09T09:30:00Z", Moved("achieved"));
+        Assert.Equal("2026-12-10T09:30:00Z", Moved("closed"));
+        Assert.Null(Moved("active", Owner));
+        Assert.Equal("2026-12-12T09:30:00Z", Moved("dropped"));
+    }
+
+    [Theory]
+    [InlineData("achieved")]
+    [InlineData("closed")]
+    public void The_owner_brings_an_archived_outcome_back_with_a_reason(string from)
+    {
+        var (goals, _, _) = Services();
+        var key = ActiveOutcome(goals, milestones: 1);
+        Done(goals.ReachMilestone("Project", key, "M1", new(null), Owner));
+        if (from == "closed") Done(goals.Move("Project", key, new() { To = "closed", Reason = "Filed." }));
+
+        Assert.Equal("owner-required", goals.Move("Project", key, new() { To = "active", Reason = "More to do." }).ErrorCode);
+        Assert.Equal("owner-required", goals.Move("Project", key, new() { To = "active", Reason = "More to do." },
+            Owner with { Role = StudioRoles.Operator }).ErrorCode);
+        Assert.Equal("validation", goals.Move("Project", key, new() { To = "active" }, Owner).ErrorCode);
+        var back = Done(goals.Move("Project", key, new() { To = "active", Reason = "More to do." }, Owner));
+
+        Assert.Equal(("active", null, "More to do."), (back.State, back.ArchivedAt, back.LastStateChange!.Reason));
+        // The next milestone achieves it again.
+        Done(goals.AddMilestone("Project", key, new("Step 2", "2027-02-01", [], null), null));
+        Assert.Equal("achieved", Done(goals.ReachMilestone("Project", key, "M2", new(null), Owner)).State);
+    }
+
+    [Fact]
+    public void An_automatically_achieved_outcome_continues_as_a_guardrail()
+    {
+        var (goals, _, _) = Services();
+        var key = ActiveOutcome(goals, milestones: 1);
+        var achieved = Done(goals.ReachMilestone("Project", key, "M1", new(null), Owner));
+
+        var continued = goals.ContinueAsGuardrail("Project", key, new ContinueAsGuardrailRequest
+        {
+            CheckWhat = "Restore test", CheckFrequency = "weekly", Threshold = "One hour", Consequence = "Fix it first.",
+            Rank = 4, Reason = "Keep it.", ExpectedRevision = achieved.Revision,
+        });
+
+        Assert.Equal((key, "defined"), (Done(continued).ContinuesOutcome, continued.Goal!.State));
+        Assert.Equal(("achieved", continued.Goal.Key, achieved.ArchivedAt),
+            (continued.Outcome!.State, continued.Outcome.HeldAs, continued.Outcome.ArchivedAt));
+    }
+
+    [Fact]
+    public void An_archived_outcome_starts_no_goal_session()
+    {
+        var (goals, lead, _, registry) = TeamLedProject();
+        var key = ActiveOutcome(goals, milestones: 1, goals.Create("Project", TeamLedOutcome).Goal!.Key);
+        var project = registry.FindByIdOrDisplayName("Project")!;
+        var (_, _, scanner, _) = Core();
+        var journalStore = new GoalJournalStore(Config());
+        var decisions = new StudioDecisionStore(Config(), registry);
+        using var timeline = new TimelineLog(NullLogger<TimelineLog>.Instance);
+        var clock = new FakeTimeProvider(Now.AddDays(1));
+        var state = new GoalStateService(goals, scanner, registry, timeline, decisions, clock, journal: journalStore);
+        var runtime = new TeamMemberGoals(goals, scanner, new TaskStateMachine(scanner, NullLogger<TaskStateMachine>.Instance),
+            Mutations(registry, scanner), registry, new RunLeaseService(NullLogger<RunLeaseService>.Instance),
+            Journal(goals, registry), state, decisions);
+        var now = clock.GetUtcNow().UtcDateTime;
+        TeamMemberTrigger[] Triggers() => runtime.GoalTriggers(lead, [project], now, TimeZoneInfo.Utc).ToArray();
+        var before = Triggers();
+        Assert.NotEmpty(before);
+
+        Done(goals.ReachMilestone("Project", key, "M1", new(null), Owner));
+        Assert.Empty(Triggers());
+        // A session admitted before the move finds no open goal.
+        var receipt = new TeamMemberOccurrenceReceipt("session", project.WorkspaceId, lead.TeamMemberId,
+            lead.RoleId!, lead.DescriptorRevision, now, now, TeamMemberOccurrenceStates.Admitted, null,
+            [before[0].Ref], null) { WakeCause = before[0].Type };
+        Assert.Null(runtime.OccurrenceGround(receipt, lead));
+        Assert.Equal(TeamMemberClaimSkip.GoalNotOpen, runtime.OccurrenceSkip(receipt, lead));
+
+        Done(goals.Move("Project", key, new() { To = "closed", Reason = "Filed." }));
+        Assert.Empty(Triggers());
+        Done(goals.Move("Project", key, new() { To = "active", Reason = "More to do." }, Owner));
+        Assert.NotEmpty(Triggers());
+        Done(goals.Move("Project", key, new() { To = "dropped", Reason = "Not needed." }));
+        Assert.Empty(Triggers());
+    }
+
     /// <summary>An Outcome with milestone M1 "Review" whose criteria are done; returns the key and the current revision.</summary>
     private static (string Key, string Revision) ReachableMilestone(GoalService goals)
     {
@@ -919,14 +1163,46 @@ public sealed class GoalServiceTests : IDisposable
         HumanOwner = "human-1", Team = "project", TeamLeadRole = "quality-lead",
     };
 
+    /// <summary>The member that answers for the Outcomes these tests create with the role <c>product-manager</c>.</summary>
+    private static TeamMemberActivationV1 ProductManager(ProjectRegistry registry) => Activation("product-manager") with
+    {
+        InstanceId = "product-instance", Name = "Pat", DisplayName = "Pat", Handle = "@pat-project",
+        Place = new TeamMemberPlace(TeamMemberPlaces.Project, registry.FindByIdOrDisplayName("Project")!.Id),
+    };
+
+    internal static void WriteMembers(string folder, string workspaceId, params TeamMemberActivationV1[] members)
+    {
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, workspaceId + ".json"),
+            JsonSerializer.Serialize(new TeamMemberWorkspaceStateV1(1, workspaceId, members, []),
+                new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+    }
+
+    /// <summary>The same goals after a restart that finds these members.</summary>
+    private GoalService Restarted(params TeamMemberActivationV1[] members)
+    {
+        var clock = new FakeTimeProvider(Now);
+        var (registry, catalogue, scanner, git) = Core();
+        var docs = new ProjectDocsService(scanner, registry, NullLogger<ProjectDocsService>.Instance, git, catalogue);
+        return new(scanner, registry, docs, new TeamMemberCatalogue(), ProjectData(registry, scanner, git), clock,
+            activations: Members(registry, clock, members));
+    }
+
+    private TeamMemberActivationStore Members(ProjectRegistry registry, TimeProvider clock, params TeamMemberActivationV1[] members)
+    {
+        var workspaceId = registry.FindByIdOrDisplayName("Project")!.WorkspaceId;
+        WriteMembers(Path.Combine(_root, "members"), workspaceId, members);
+        return new(Path.Combine(_root, "members"), new TeamMemberCatalogue(),
+            new AccessSecurityStore(Config(), NullLogger<AccessSecurityStore>.Instance, clock),
+            id => id == workspaceId ? id : null, clock, registry.FindById);
+    }
+
     /// <summary>A project team whose quality lead @quinn-project leads <see cref="TeamLedOutcome"/>; <c>other</c> is an Outcome without a team.</summary>
     private (GoalService Goals, TeamMemberActivationV1 Lead, string Other, ProjectRegistry Registry) TeamLedProject()
     {
         var clock = new FakeTimeProvider(Now);
         var (registry, catalogue, scanner, git) = Core();
         var project = registry.FindByIdOrDisplayName("Project")!;
-        var membersRoot = Path.Combine(_root, "members");
-        Directory.CreateDirectory(membersRoot);
         var lead = Activation("quality-lead") with
         {
             InstanceId = "quality-instance", Name = "Quinn", DisplayName = "Quinn", Handle = "@quinn-project",
@@ -937,12 +1213,7 @@ public sealed class GoalServiceTests : IDisposable
             InstanceId = "design-instance", Name = "Dana", DisplayName = "Dana", Handle = "@dana-project",
             Place = lead.Place, State = TeamMemberStates.Inactive,
         };
-        File.WriteAllText(Path.Combine(membersRoot, project.WorkspaceId + ".json"),
-            JsonSerializer.Serialize(new TeamMemberWorkspaceStateV1(1, project.WorkspaceId, [lead, unavailable], []),
-                new JsonSerializerOptions(JsonSerializerDefaults.Web)));
-        var activations = new TeamMemberActivationStore(membersRoot, new TeamMemberCatalogue(),
-            new AccessSecurityStore(Config(), NullLogger<AccessSecurityStore>.Instance, clock),
-            id => id == project.WorkspaceId ? id : null, clock, registry.FindById);
+        var activations = Members(registry, clock, lead, unavailable, ProductManager(registry));
         var docs = new ProjectDocsService(scanner, registry, NullLogger<ProjectDocsService>.Instance, git, catalogue);
         // Lives as long as the GoalService that validates team definitions through it.
         var services = new ServiceCollection().AddSingleton(activations).BuildServiceProvider();
@@ -1045,6 +1316,17 @@ public sealed class GoalServiceTests : IDisposable
         Assert.Equal(before, DataFile(key));
         Assert.Empty(journalStore.List(project.Id, other));
         Assert.Empty(decisions.ListGoal(project.Id, key));
+
+        // AGT-5556: saved answers of a document are a decided record that names
+        // its goals, so the team lead gets a goal event also without a card.
+        clock.Advance(TimeSpan.FromHours(1));
+        var answeredAt = clock.GetUtcNow().UtcDateTime;
+        decisions.Create(StudioDecisionWriter.Source("dossier-gate", project.Id, "docs/a.html", "operation-one"), "Project",
+            "Dossier gate for A", [], new StudioDecisionPlaces { GoalKeys = [key] },
+            StudioDecisionWriter.Step("dossier-gate", answeredAt, "record-only", null, "Ada Owner", "owner"));
+        var decided = runtime.GoalTriggers(lead, [project], answeredAt, TimeZoneInfo.Utc)
+            .Single(trigger => trigger.Type == GoalOccurrence.Event);
+        Assert.Equal((answeredAt, GoalOccurrence.Reference(project.Id, key)), (decided.At, decided.Ref));
     }
 
     private IConfiguration Config() => new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
@@ -1173,8 +1455,9 @@ public sealed class GoalServiceTests : IDisposable
     {
         var (registry, catalogue, scanner, git) = Core();
         var docs = new ProjectDocsService(scanner, registry, NullLogger<ProjectDocsService>.Instance, git, catalogue);
+        clock ??= new FakeTimeProvider(Now);
         var goals = new GoalService(scanner, registry, docs, new TeamMemberCatalogue(), ProjectData(registry, scanner, git),
-            clock ?? new FakeTimeProvider(Now), reports: reports, versions: versions?.Invoke(registry), chronicle: chronicle);
+            clock, reports: reports, activations: Members(registry, clock, ProductManager(registry)), versions: versions?.Invoke(registry), chronicle: chronicle);
         var shortCode = registry.FindByIdOrDisplayName("Project")!.ShortCode;
         return (goals, new WorkbenchGoalService(catalogue, goals, git), shortCode, docs);
     }

@@ -250,6 +250,10 @@ as `instanceId` and `pausedAtUtc`. `PUT .../team-members/grant-duration` changes
 the choice ([Duration of team rights](team-definition.md#duration-of-team-rights)).
 Standing grant responses carry `untilEnded` and `pausedAt`, and their `state`
 can be `paused`.
+`standstill` (AGT-5391) says why members stand still and is null while the team
+works: `workspaceId`, `workspaceName`, `cases[]` (`kind`, `text`, `instanceIds`),
+`sinceUtc`, `lastCompletedAtUtc`, `lastCompletedText`, `renewalDuration` and
+`canRenew` ([Team stands still](../domains/tasks.md#team-stands-still-agt-5391)).
 `GET /api/workspaces/{id}/team-members/reports` returns report rows. The latest
 `publishedAtUtc` for the matching `teamMemberId` is the last report. These reads
 use `workspace.read`.

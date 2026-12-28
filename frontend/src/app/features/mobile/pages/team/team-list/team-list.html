@@ -28,8 +28,14 @@
         <p class="m-meta">{{ row.progress }}</p>
       </article>
     } @empty {
-      <app-mobile-state kind="empty" message="There is no goal yet. The owner creates goals on the desktop." />
+      <app-mobile-state kind="empty" message="There is no open goal. The owner creates goals on the desktop." />
     }
+    <div class="m-list">
+      <div class="m-row m-open" data-testid="team-archive-link">
+        <div><h3><a appMobileLink="team" [subPath]="['archive']">Archive</a></h3><p>Goals that ended</p></div>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+      </div>
+    </div>
     @if (limits().length > 0) {
       <p class="m-section">Limits</p>
       <div class="m-list">

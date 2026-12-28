@@ -30,6 +30,9 @@
     "cli": [
       "features/cli/index.ts"
     ],
+    "decide": [
+      "features/decide/index.ts"
+    ],
     "deployments": [
       "features/deployments/index.ts"
     ],
@@ -93,8 +96,14 @@
     "remote-hosts": [
       "features/remote-hosts/index.ts"
     ],
+    "report-widgets": [
+      "features/report-widgets/index.ts"
+    ],
     "retention": [
       "features/retention/index.ts"
+    ],
+    "round-player": [
+      "features/round-player/index.ts"
     ],
     "run-timeline": [
       "features/run-timeline/index.ts"
@@ -172,6 +181,10 @@
     ],
     "watcher": [
       "features/watcher/index.ts"
+    ],
+    "secrets": [
+      "features/secrets/index.ts",
+      "features/secrets/lazy.ts"
     ],
     "run-area": [
       "features/run-area/index.ts"

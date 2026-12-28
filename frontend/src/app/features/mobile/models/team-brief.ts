@@ -1,6 +1,7 @@
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { dateText, momentText, type TeamBrief, type TeamFacts, type TeamGoal, type TeamMember, type TeamPermissionDuration, type TeamResult, type TeamTarget } from '../../../domain/team/team-brief';
-import { countText, sentenceStart } from './decide-item';
+import type { GoalResponsible } from '../../../models/project-goals.model';
+import { countText, sentenceStart } from '../../decide';
 export { initial, momentText, readTeamBrief } from '../../../domain/team/team-brief';
 export type { TeamBrief, TeamFacts, TeamGoal, TeamMember, TeamResult, TeamTarget } from '../../../domain/team/team-brief';
 
@@ -13,6 +14,8 @@ export interface TeamStep {
 
 export interface TeamGoalDetail {
   readonly goal: TeamGoal;
+  /** The member that answers for the goal (AGT-5559). */
+  readonly responsible: GoalResponsible;
   /** Who takes the next step. */
   readonly who?: string;
   readonly steps: readonly TeamStep[];
@@ -20,6 +23,17 @@ export interface TeamGoalDetail {
   readonly documents: readonly { readonly project: string; readonly key: string; readonly title: string }[];
   /** The goal's own document (AGT-5554); absent without one. */
   readonly page?: { readonly project: string; readonly key: string; readonly title: string };
+}
+
+/** One achieved, closed or dropped goal (AGT-5558). */
+export interface TeamArchivedGoal {
+  readonly project: string;
+  readonly key: string;
+  readonly title: string;
+  readonly state: string;
+  /** Who answers for the goal; absent when nobody is known. */
+  readonly by?: string;
+  readonly at?: string;
 }
 
 export interface TeamMemberDetail {
@@ -135,7 +149,17 @@ const GOAL_STATES: Readonly<Record<string, StateText>> = {
   defined: { tone: 'neutral', label: 'Not checked yet' },
 };
 
-export function goalState(goal: TeamGoal, owner: boolean): StateText {
+/** The ended goals; the archive holds them. */
+export function isEnded(goal: Pick<TeamGoal, 'state'>): boolean {
+  return ['achieved', 'closed', 'dropped'].includes(goal.state);
+}
+
+/** "Quinn · 23 December" */
+export function archivedText(goal: TeamArchivedGoal, now: Date): string {
+  return [goal.by, goal.at ? dateText(goal.at, now) : null].filter(Boolean).join(' · ');
+}
+
+export function goalState(goal: Pick<TeamGoal, 'state'>, owner: boolean): StateText {
   if (goal.state === 'waiting-for-owner' && owner) return { tone: 'warning', label: 'Waits for you' };
   return GOAL_STATES[goal.state] ?? { tone: 'neutral', label: 'Unknown' };
 }
@@ -193,6 +217,15 @@ export function memberState(member: TeamMember): StateText {
 export function memberTitle(member: TeamMember): string {
   const role = member.role.toLowerCase();
   return member.name.toLowerCase().includes(role) ? member.name : `${member.name}, ${role}`;
+}
+
+/** Roles whose id is not their title in lower case. */
+const ROLE_IDS: Readonly<Record<string, string>> = { 'deployment-and-hosting': 'deployment-hosting', review: 'review-lead' };
+
+/** The id of an agent role from its title, for the portrait: "Chief of staff" is `chief-of-staff`. */
+export function roleId(title: string): string {
+  const id = title.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  return ROLE_IDS[id] ?? id;
 }
 
 export function lastRunText(member: TeamMember, now: Date): string {

@@ -11,9 +11,7 @@ describe('ConfirmDialogComponent (smoke)', () => {
       providers: [provideZonelessChangeDetection()],
     }).compileComponents();
     const fixture = TestBed.createComponent(ConfirmDialogComponent);
-    try { fixture.detectChanges(); } catch (e) {
-      console.warn('[smoke] ConfirmDialogComponent initial render skipped:', (e as Error).message);
-    }
+    fixture.detectChanges();
     expect(fixture.componentInstance).toBeTruthy();
   });
 });

@@ -77,4 +77,32 @@ describe('SecretsService', () => {
       { status: 403, statusText: 'Forbidden' });
     expect(service.error()).toBe('Workspace secrets need access to every project.');
   });
+
+  it('removes a secret, also one that is already gone, and keeps it when the server fails', () => {
+    const service = TestBed.inject(SecretsService);
+    const http = TestBed.inject(HttpTestingController);
+    const names = () => service.overview()!.secrets.map(item => item.name);
+    const load = () => {
+      service.load();
+      http.expectOne('/api/secrets').flush({ store: 'builtin', keySource: 'key-file', canWriteWorkspace: true, unreadable: [],
+        secrets: [metadata('workspace', 'MAIL_KEY', 1), metadata('workspace', 'OTHER', 1)] });
+    };
+    load();
+    service.remove('workspace', 'MAIL_KEY').subscribe({ error: () => undefined });
+    http.expectOne({ method: 'DELETE', url: '/api/secrets/workspace/MAIL_KEY' })
+      .flush({ message: 'The store is closed.' }, { status: 503, statusText: 'Unavailable' });
+    expect(names()).toEqual(['MAIL_KEY', 'OTHER']);
+    expect(service.error()).toBe('The store is closed.');
+
+    service.remove('workspace', 'MAIL_KEY').subscribe();
+    http.expectOne('/api/secrets/workspace/MAIL_KEY').flush(null, { status: 204, statusText: 'No Content' });
+    expect(names()).toEqual(['OTHER']);
+    expect(service.error()).toBeNull();
+
+    load();
+    service.remove('workspace', 'MAIL_KEY').subscribe();
+    http.expectOne('/api/secrets/workspace/MAIL_KEY').flush({ message: 'No secret.' }, { status: 404, statusText: 'Not Found' });
+    expect(names()).toEqual(['OTHER']);
+    expect(service.error()).toBeNull();
+  });
 });

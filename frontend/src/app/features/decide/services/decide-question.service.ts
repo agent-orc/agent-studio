@@ -1,0 +1,209 @@
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
+import { Injectable, inject } from '@angular/core';
+import { firstValueFrom } from 'rxjs';
+import type { PrepareWorkbenchDecisionRequest } from '../../../models/project-docs.model';
+import { AuthSessionState } from '../../../services/auth.service';
+import { STEP_UP_ACTIONS, type StepUpTarget } from '../../../models/step-up.model';
+import { connectionLost } from '../../../services/server-connection.service';
+import { needsStepUp, refusedStepUp } from '../../../services/step-up-error';
+import { TaskService } from '../../../services/task.service';
+import { WorkbenchDecisionStore } from '../../../services/workbench-decision.store';
+import { approvalIdFromOccurrence, type OperatorApproval } from '../../access';
+import {
+  DecisionActionService, decisionTaskLink, evidenceValue, staleDecision, type DecisionDetail, type DecisionDetailQuery,
+} from '../../operator-attention';
+import type { DecideItem } from '../models/decide-item';
+import {
+  OWN_INSTRUCTION, approvalQuestion, deliveryAcceptance, detailQuestion, recordQuestion, type DecideQuestion, type DecideRecord, type DecideReply,
+} from '../models/decide-question';
+
+/** What the server made of an answer. */
+export type DecideOutcome =
+  | { readonly kind: 'sent' }
+  /** The question changed since the person read it; nothing was sent or recorded. */
+  | { readonly kind: 'changed' }
+  /** The answer needs a second factor given for exactly this request. */
+  | { readonly kind: 'step-up'; readonly target: StepUpTarget }
+  | { readonly kind: 'failed'; readonly message: string };
+
+const DETAIL = '/api/operator/attention/detail';
+const APPROVALS = '/api/auth/iam/operator-approvals';
+const FAILED = 'Your answer was not saved. Please try again.';
+/** Identifiers a server message may carry and the phone does not show. */
+const MACHINE_TEXT = /\brun_\w+|\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,64}\b|^[a-z0-9]+(-[a-z0-9]+)+$/i;
+
+function recordUrl(item: DecideItem): string {
+  return '/api/decision-records/' + encodeURIComponent(item.subjectKey);
+}
+
+function operationKey(): string {
+  // `randomUUID` exists only on a secure origin.
+  return 'phone-' + (globalThis.crypto?.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`);
+}
+
+function keyId(question: DecideQuestion, reply: DecideReply): string {
+  return JSON.stringify([question.item.occurrenceId, question.detail?.revision, reply]);
+}
+
+function failureText(error: unknown): string {
+  if (connectionLost(error)) return 'There is no connection. Your answer was not confirmed.';
+  const body = error instanceof HttpErrorResponse ? error.error : error;
+  const message = typeof body?.message === 'string' ? body.message.trim() : '';
+  if (message && message.length <= 200 && !MACHINE_TEXT.test(message)) return message;
+  return error instanceof HttpErrorResponse && error.status === 403 ? 'You do not have the right to answer this.' : FAILED;
+}
+
+/** Reads one waiting question and sends its answer through the calls the desktop uses. */
+@Injectable({ providedIn: 'root' })
+export class DecideQuestionService {
+  private readonly http = inject(HttpClient);
+  private readonly tasks = inject(TaskService);
+  private readonly dossiers = inject(WorkbenchDecisionStore);
+  private readonly deliveries = inject(DecisionActionService);
+  private readonly session = inject(AuthSessionState);
+  /** One key per answer: a repeat after a lost connection is the same request for the server. */
+  private readonly keys = new Map<string, string>();
+
+  /** The question behind an item, or null when it does not wait any more. */
+  async load(item: DecideItem): Promise<DecideQuestion | null> {
+    try {
+      if (item.subjectKind === 'record') return recordQuestion(item, await firstValueFrom(this.http.get<DecideRecord>(recordUrl(item))));
+      const detail = await this.read(item);
+      if (detail.dueState === 'decided') return null;
+      const question = detailQuestion(item, detail);
+      return approvalIdFromOccurrence(item.occurrenceId) ? await this.approval(question) : question;
+    } catch (error: unknown) {
+      if (error instanceof HttpErrorResponse && error.status === 404) return null;
+      throw error;
+    }
+  }
+
+  /** The key of an answer that is on its way or was lost, else a new one. */
+  keyOf(question: DecideQuestion, reply: DecideReply): string {
+    return this.keys.get(keyId(question, reply)) ?? operationKey();
+  }
+
+  async send(question: DecideQuestion, reply: DecideReply, key = this.keyOf(question, reply)): Promise<DecideOutcome> {
+    const id = keyId(question, reply);
+    this.keys.set(id, key);
+    try {
+      await this.deliver(question, reply, key);
+      this.keys.delete(id);
+      return { kind: 'sent' };
+    } catch (error: unknown) {
+      // The server answered, so the next attempt is a new request. A second factor admits only the unchanged one.
+      if (!connectionLost(error) && !needsStepUp(error)) this.keys.delete(id);
+      const label = question.options.find(option => option.id === reply.optionIds[0])?.label ?? reply.optionIds[0];
+      const target = refusedStepUp(error, question.kind === 'approval' ? STEP_UP_ACTIONS.operatorApprovalDecide : STEP_UP_ACTIONS.teamMemberChange,
+        `You confirm the answer “${label}” to “${question.title}”.`);
+      if (target) return { kind: 'step-up', target };
+      return this.changed(question, error) ? { kind: 'changed' } : { kind: 'failed', message: failureText(error) };
+    }
+  }
+
+  private async deliver(question: DecideQuestion, reply: DecideReply, key: string): Promise<void> {
+    const { item, detail } = question;
+    const [choice] = reply.optionIds;
+    switch (question.kind) {
+      case 'card': return this.decideCard(detail!, choice, this.reason(question, reply));
+      case 'dossier': return this.decideDossier(question, reply, key);
+      case 'delivery': return this.review(question, reply, key);
+      case 'stuck': return this.instruct(question, reply);
+      case 'approval':
+        await firstValueFrom(this.http.post(`${APPROVALS}/${encodeURIComponent(approvalIdFromOccurrence(item.occurrenceId)!)}/${choice}`, {}));
+        return;
+      case 'hire':
+        await firstValueFrom(this.http.post(recordUrl(item) + '/approve-team-hire', null));
+        return;
+      case 'revert':
+        await firstValueFrom(this.http.post(recordUrl(item) + '/revert', { choice, reason: null }));
+        return;
+      default: throw { message: 'Answer this question in the full Studio.' };
+    }
+  }
+
+  private async decideCard(detail: DecisionDetail, choice: string, reason: string): Promise<void> {
+    const task = decisionTaskLink(detail.owner);
+    if (!task) throw { message: FAILED };
+    const result = await firstValueFrom(this.tasks.decideCard(task.id, choice, reason, undefined,
+      { project: task.project, revision: detail.cardRevision! }));
+    if (result.decision?.status !== 'decided' || result.decision.chosenOptionId !== choice) throw { message: FAILED };
+  }
+
+  private async decideDossier(question: DecideQuestion, reply: DecideReply, key: string): Promise<void> {
+    const detail = question.detail!;
+    const request: PrepareWorkbenchDecisionRequest = {
+      operationId: key, outcome: 'record-only', archiveReason: null, task: null,
+      expectedRevision: detail.dossierRevision ?? null, expectedFingerprint: detail.dossierFingerprint ?? null,
+      actor: this.session.status()?.user?.displayName ?? 'Operator',
+      responses: [
+        ...(detail.dossierResponses ?? []).filter(response => response.decisionId !== detail.decisionId),
+        { decisionId: detail.decisionId!, kind: detail.decisionKind!, selectedOptionIds: [...reply.optionIds], comment: this.reason(question, reply) },
+      ],
+    };
+    const prepared = await firstValueFrom(this.dossiers.prepare(detail.project!, detail.subjectKey, request));
+    if (!prepared.success) throw prepared;
+    const result = await firstValueFrom(this.dossiers.confirm(detail.project!, detail.subjectKey,
+      { ...request, expectedRevision: prepared.revision, expectedFingerprint: prepared.fingerprint, confirmed: true }));
+    if (!result.success) throw result;
+    const recorded = result.responses.find(response => response.decisionId === detail.decisionId);
+    if (result.decisionStage !== 'succeeded' || !reply.optionIds.every(id => recorded?.selectedOptionIds.includes(id)))
+      throw { message: FAILED };
+  }
+
+  private async review(question: DecideQuestion, reply: DecideReply, key: string): Promise<void> {
+    const detail = question.detail!;
+    const sendBack = reply.optionIds[0] === 'send-back';
+    const receipt = await firstValueFrom(this.deliveries.submit(detail, sendBack ? 'send-back' : deliveryAcceptance(question.item, detail) ?? 'accept', {
+      occurrenceId: detail.occurrenceId, revision: detail.revision, idempotencyKey: key,
+      reason: this.reason(question, reply), ...(sendBack ? { instruction: reply.instruction } : {}),
+    }));
+    if (receipt?.status === 'applied') return;
+    throw receipt?.status === 'pending-approval'
+      ? { message: 'This answer waits for an approval in the full Studio.' } : receipt?.failure ?? { message: FAILED };
+  }
+
+  /** The next round starts with the instruction. The call has no revision, so the question is read again first. */
+  private async instruct(question: DecideQuestion, reply: DecideReply): Promise<void> {
+    const task = decisionTaskLink(question.detail!.owner);
+    if (!task) throw { message: FAILED };
+    await this.read(question.item, question.detail!.revision);
+    const choice = question.options.find(option => option.id === reply.optionIds[0] && option.id !== OWN_INSTRUCTION);
+    const prompt = choice
+      ? [`The owner decided: ${choice.label}`, `Question: ${question.title}`, choice.text].filter(Boolean).join('\n\n')
+      : reply.instruction;
+    await firstValueFrom(this.tasks.continueJob(task.id, prompt, undefined, undefined, undefined, undefined, 'steer',
+      undefined, undefined, undefined, task.project));
+  }
+
+  private read(item: DecideItem, revision?: string): Promise<DecisionDetail> {
+    const query: DecisionDetailQuery & { view: 'brief'; revision?: string } = {
+      occurrenceId: item.occurrenceId, subjectKind: item.subjectKind as DecisionDetailQuery['subjectKind'], subjectKey: item.subjectKey,
+      project: item.project ?? null, ...(item.decisionId ? { decisionId: item.decisionId } : {}), ...(revision ? { revision } : {}), view: 'brief',
+    };
+    return firstValueFrom(this.http.post<DecisionDetail>(DETAIL, query));
+  }
+
+  private async approval(question: DecideQuestion): Promise<DecideQuestion | null> {
+    if (!question.detail?.personStep?.canAct) return approvalQuestion(question, null);
+    const id = approvalIdFromOccurrence(question.item.occurrenceId);
+    const approval = (await firstValueFrom(this.http.get<OperatorApproval[]>(APPROVALS))).find(entry => entry.id === id);
+    return approval?.state === 'pending' ? approvalQuestion(question, approval) : null;
+  }
+
+  private reason(question: DecideQuestion, reply: DecideReply): string {
+    if (reply.instruction) return reply.instruction.slice(0, 4000);
+    const advice = question.detail ? evidenceValue(question.detail.recommendation) : null;
+    const followed = reply.optionIds.length === 1 && advice?.optionId === reply.optionIds[0];
+    return followed ? ('Followed the recommendation. ' + (evidenceValue(advice!.reason) ?? '')).trim().slice(0, 4000)
+      : ['Chosen in the phone view.', question.item.ownerReason?.sentence].filter(Boolean).join(' ');
+  }
+
+  private changed(question: DecideQuestion, error: unknown): boolean {
+    if (staleDecision(error)) return true;
+    if (!(error instanceof HttpErrorResponse)) return false;
+    // An item that does not wait any more reads 404. The routes of an approval and a
+    // team question have no revision: a conflict there means somebody else answered.
+    return error.status === 404 || error.status === 409 && ['approval', 'hire', 'revert'].includes(question.kind);
+  }
+}

@@ -13,6 +13,7 @@ internal static class TasksRegistration
         registrations.AddSingleton<CliOutputLogMaintenanceService>();
         registrations.AddSingleton<TaskKeyResolver>();
         registrations.AddSingleton<ScreenshotIndexService>();
+        registrations.AddSingleton<PicturePairService>();
         // F21: TaskStateMachine, TaskMutationService, and TaskAccessService share
         // the per-project lane mutex. See docs/system/architecture/runner-lanes/progress-lane-writers.md.
         registrations.AddSingleton<LaneMutexRegistry>();

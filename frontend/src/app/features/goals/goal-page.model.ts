@@ -1,6 +1,6 @@
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import type {
-  GoalComputedState, GoalCostAccount, GoalJournalEntry, GoalMilestone, GoalMilestoneDisplayState, GoalView,
+  GoalComputedState, GoalCostAccount, GoalJournalEntry, GoalMilestone, GoalMilestoneDisplayState, GoalTeam, GoalView,
 } from '../../models/project-goals.model';
 import type { RegistryProjectSummary } from '../../models/task.model';
 import { goalStateLabel, teamMemberLabel } from '../../domain/goals/goal-labels';
@@ -61,31 +61,34 @@ export function criteriaDone(milestone: GoalMilestone): number {
   return milestone.criteria.filter(criterion => criterion.done).length;
 }
 
-/** The accountable person: the human owner of the goal read (AGT-5286), else the answering team member. */
-export function goalOwnerLabel(goal: GoalView): string {
-  return goal.humanOwner?.trim() || answeringMember(goal);
-}
+/** What the Owner can do with an Outcome: start it, pause it, resume it, or bring it back from the archive (AGT-5558). */
+export type OwnerMove = 'start' | 'pause' | 'resume' | 'bring-back';
 
-/** The team lead instance, else its role, else the answering team member. */
-export function goalTeamLeadLabel(goal: GoalView): string {
-  const lead = goal.teamLeadInstance?.trim() || goal.teamLeadRole?.trim();
-  return lead ? teamMemberLabel(lead) : answeringMember(goal);
-}
-
-/** Pause and Resume apply to an active or paused Outcome only. */
-export function pauseAction(goal: GoalView): 'pause' | 'resume' | null {
+/** The next move of the Owner; a dropped Outcome is final. */
+export function ownerMove(goal: GoalView): OwnerMove | null {
   if (goal.type !== 'outcome') return null;
-  return goal.state === 'active' ? 'pause' : goal.state === 'paused' ? 'resume' : null;
+  switch (goal.state) {
+    case 'proposed': return 'start';
+    case 'active': return 'pause';
+    case 'paused': return 'resume';
+    case 'achieved':
+    case 'closed': return 'bring-back';
+    default: return null;
+  }
+}
+
+/** Why the goal is in the archive, as one sentence: Studio's own move or the reason somebody gave. */
+export function archiveReason(goal: GoalView): string {
+  const change = goal.lastStateChange;
+  if (!change) return '';
+  if (change.actor === 'Studio' && change.reason === 'All milestones reached') return 'All milestones are reached.';
+  return /[.!?]$/.test(change.reason) ? change.reason : `${change.reason}.`;
 }
 
 /** The earliest resume date the move route accepts: tomorrow (UTC), as yyyy-MM-dd. */
 export function earliestResumeDate(now: Date): string {
   const tomorrow = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
   return tomorrow.toISOString().slice(0, 10);
-}
-
-function answeringMember(goal: GoalView): string {
-  return goal.ownerName || teamMemberLabel(goal.owner);
 }
 
 function idNumber(id: string): number {
@@ -174,4 +177,23 @@ export function goalCostPresentation(account: GoalCostAccount | null): GoalCostP
     ledgerWarning: status === 'complete' ? null
       : account.freshness?.warning?.trim() || (status === 'unavailable' ? 'The token ledger could not be read.' : 'The token ledger was read only in part.'),
   };
+}
+
+/** One entry of "Choose"; a contributor of the goal cannot answer for it as well. */
+interface MemberOption { id: string; handle: string; label: string; contributes: boolean }
+
+/** The present members of the project team, then those of the workspace team; an empty team has no group. */
+export function memberGroups(team: GoalTeam, contributors: readonly string[]): { label: string; members: MemberOption[] }[] {
+  const options = (ids: readonly string[]) => team.members
+    .filter(member => ids.includes(member.id) && member.state !== 'inactive' && member.state !== 'retired')
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map(member => {
+      const contributes = contributors.includes(member.handle);
+      const name = member.name.toLowerCase().includes(member.role.toLowerCase()) ? member.name : `${member.name}, ${member.role}`;
+      return { id: member.id, handle: member.handle, contributes, label: contributes ? `${name} (contributes already)` : name };
+    });
+  return [
+    { label: 'Project team', members: options(team.definition.members) },
+    { label: 'Workspace team', members: options(team.workspaceMembers) },
+  ].filter(group => group.members.length > 0);
 }

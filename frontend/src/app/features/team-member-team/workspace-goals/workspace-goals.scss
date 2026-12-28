@@ -4,6 +4,7 @@
 }
 
 .workspace-goals__body {
+  margin-top: var(--studio-spacing-3);
   display: grid;
   grid-template-columns: minmax(0, 1.45fr) minmax(300px, 0.95fr);
   align-items: start;
@@ -25,8 +26,15 @@
 
 .workspace-goals__title {
   display: block;
+  overflow-wrap: anywhere;
+  white-space: normal;
   color: var(--studio-fg-strong);
   font-weight: 600;
+}
+
+.workspace-goals__date {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .workspace-goals__none,

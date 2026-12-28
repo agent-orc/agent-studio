@@ -1,0 +1,30 @@
+@if (view(); as state) {
+  <section class="quick-change" data-testid="quick-change-panel" aria-label="Quick change">
+    <div class="quick-change__head">
+      <app-status-indicator [tone]="state.tone" [label]="state.text" [wrap]="true" testId="quick-change-state" />
+      @if (state.started) { <span class="quick-change__time" data-testid="quick-change-time">{{ state.started }}</span> }
+    </div>
+    @if (state.failedStep) {
+      <p class="quick-change__text" data-testid="quick-change-failed-step">Failed step: <strong>{{ state.failedStep }}</strong></p>
+    }
+    @if (state.reason) { <p class="quick-change__text" data-testid="quick-change-reason">{{ state.reason }}</p> }
+    @if (state.beta) {
+      <a class="quick-change__text" data-testid="quick-change-beta" [href]="state.beta" target="_blank" rel="noopener noreferrer">Open Beta</a>
+    }
+    @if (state.pictures.length > 0) {
+      <ul class="quick-change__pictures" data-testid="quick-change-pictures" aria-label="Pictures of the short check">
+        @for (picture of state.pictures; track picture.name) {
+          <li>
+            <a class="quick-change__picture" [href]="picture.url" target="_blank" rel="noopener">
+              <img [src]="picture.url" [alt]="picture.label + ' at ' + picture.width + ' px'" loading="lazy" decoding="async" />
+              <span class="quick-change__caption">
+                <span class="quick-change__name">{{ picture.label }}</span>
+                <span class="quick-change__time">{{ picture.width }} px</span>
+              </span>
+            </a>
+          </li>
+        }
+      </ul>
+    }
+  </section>
+}

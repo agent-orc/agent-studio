@@ -62,6 +62,17 @@ export function petal(
   );
 }
 
+/**
+ * Adds the mirror image of a path, across the vertical centre line of the drawing area.
+ * The path may only hold absolute commands that take pairs of x and y.
+ */
+export const mirrored = (path: string): string =>
+  path +
+  path.replace(
+    /(-?[\d.]+) (-?[\d.]+)/g,
+    (_, x: string, y: string) => `${round(200 - Number(x))} ${y}`,
+  );
+
 /** Joins the paths of `count` shapes spread evenly around a circle. */
 export const ring = (
   count: number,
@@ -84,9 +95,18 @@ export function grid(
   return paths;
 }
 
-/** A repeatable random sequence (mulberry32), so a picture always looks the same. */
-export function seededRandom(seed: number): () => number {
-  let state = seed * 7919 + 13;
+/** A repeatable random sequence, so a picture always looks the same. */
+export const seededRandom = (seed: number): (() => number) => mulberry32(seed * 7919 + 13);
+
+/** A repeatable random sequence that starts from a text. */
+export function randomFromText(seed: string): () => number {
+  let hash = 2166136261;
+  for (const character of seed) hash = Math.imul(hash ^ character.charCodeAt(0), 16777619);
+  return mulberry32(hash);
+}
+
+function mulberry32(start: number): () => number {
+  let state = start;
   return () => {
     state = (state + 0x6d2b79f5) | 0;
     let t = Math.imul(state ^ (state >>> 15), 1 | state);

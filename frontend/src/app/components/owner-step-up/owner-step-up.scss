@@ -16,3 +16,19 @@ input { @include m.form-control('sm'); }
   margin: 0 0 var(--studio-spacing-2);
   overflow-wrap: anywhere;
 }
+
+// For a page with large controls: a finger hits them, and iOS does not zoom into the input.
+:host(.touch-size) {
+  label {
+    flex: 1 1 14rem;
+    font-size: var(--studio-mobile-small);
+  }
+
+  .btn,
+  input {
+    min-height: var(--studio-mobile-tap);
+    padding-inline: var(--studio-spacing-4);
+    font-family: inherit;
+    font-size: var(--studio-mobile-body);
+  }
+}

@@ -4,7 +4,7 @@ import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components
 import { OwnerStepUpComponent } from '../../../../components/owner-step-up/owner-step-up';
 import { teamHref } from '../../../../core/navigation/studio-route';
 import type { TeamGrantRenewal, TeamManageVerification } from '../../team-manage/team-manage';
-import { TEAM_RIGHTS_DURATIONS, type TeamRightsDuration } from '../../team-rights.model';
+import { TEAM_RIGHTS_DURATIONS, type TeamRightsDuration } from '../../../../models/team-standstill.model';
 import type { TeamWork } from '../team-work.model';
 import { workFacts, workNotice, workSentence } from '../work-sentence';
 

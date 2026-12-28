@@ -106,6 +106,8 @@ the workspace has no token limit; an Owner can set the pool through
 Goal sessions of a team lead use the pool but not the member's weekly
 allowance; their daily limits and the `goals` field of the budget route are
 described in [Goal session limits](../operations/goals.md#goal-session-limits).
+Sessions of the morning round do the same with a limit of 120,000 tokens per
+project and day; see [Runs of the morning round](../system/contracts/filesystem.md#runs-of-the-morning-round-agt-5544).
 
 New coding runs, review and gate claims, publish and deploy actions check
 quota at admission. The monolith gate store reads the queued subjects'

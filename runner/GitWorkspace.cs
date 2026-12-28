@@ -996,6 +996,34 @@ public sealed partial class GitWorkspace
              $"salvageRefs={availableRefs}; shared worktree registration pruned");
     }
 
+    /// <summary>
+    /// What this worktree holds beyond the integration branch, without changing
+    /// anything. Null when that cannot be told: no Git metadata, or a checkout
+    /// whose creation never finished.
+    /// </summary>
+    internal async Task<UndeliveredWork?> InspectUndeliveredWorkAsync(CancellationToken ct)
+    {
+        if (!File.Exists(Path.Combine(RepoPath, ".git")) || IncompleteCreation() is not null) return null;
+        var integration = $"refs/remotes/origin/{ToBranchName(_preparedIntegrationBranch ?? _baseBranch)}";
+        var head = (await Git(["rev-parse", "HEAD"], RepoPath, ct)).StdOut.Trim();
+        var forkPoint = (await Git(["merge-base", "HEAD", integration], RepoPath, ct)).StdOut.Trim();
+        var tracked = (await Git(["diff", "--name-only", "-z", forkPoint], RepoPath, ct)).StdOut;
+        var untracked = (await Git(["ls-files", "--others", "--exclude-standard", "-z"], RepoPath, ct)).StdOut;
+        var files = (tracked + "\0" + untracked).Split('\0')
+            .Select(path => path.Trim('\r', '\n')).Where(path => path.Length > 0)
+            .Distinct(StringComparer.Ordinal).Count();
+        return new UndeliveredWork(head, forkPoint, files);
+    }
+
+    /// <summary>
+    /// Removes a worktree that <see cref="InspectUndeliveredWorkAsync"/> found clean.
+    /// Its commit is part of the integration branch, so no ref is published for it.
+    /// </summary>
+    internal Task RemoveCleanWorktreeAsync(UndeliveredWork work, CancellationToken ct)
+        => work.IsClean
+            ? RemoveOrDeferAsync(WorktreeTeardownResult.Clean(work.HeadSha), ct)
+            : throw new InvalidOperationException($"Worktree '{RepoPath}' holds undelivered work.");
+
     public Task<WorktreeTeardownResult> TeardownAsync(string outcome, CancellationToken ct)
         => TeardownAsync(outcome, sourceRunAttemptId: null, ct);
 
@@ -2568,6 +2596,13 @@ public sealed class ContinuationMergePreparationException(ContinuationMergePrepa
     : InvalidOperationException($"Continuation merge preparation {preparation.Outcome}: {preparation.Error}")
 {
     public ContinuationMergePreparation Preparation { get; } = preparation;
+}
+
+/// <summary>The difference between a worktree and the commit it left the integration branch at.</summary>
+internal sealed record UndeliveredWork(string HeadSha, string ForkPointSha, int ChangedFiles)
+{
+    public bool IsClean => ChangedFiles == 0
+        && string.Equals(HeadSha, ForkPointSha, StringComparison.OrdinalIgnoreCase);
 }
 
 public sealed record WorktreeTeardownResult(

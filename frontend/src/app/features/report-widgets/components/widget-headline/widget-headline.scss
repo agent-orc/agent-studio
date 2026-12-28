@@ -1,0 +1,28 @@
+:host {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-1) var(--studio-spacing-3);
+  min-width: 0;
+}
+
+.value {
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-mobile-title);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+
+.value--words { font-size: var(--studio-font-size-xl); }
+
+.words {
+  flex: 1 1 120px;
+  display: grid;
+  justify-items: start;
+  min-width: 0;
+  color: var(--studio-fg);
+  font-size: var(--studio-font-size-md);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}

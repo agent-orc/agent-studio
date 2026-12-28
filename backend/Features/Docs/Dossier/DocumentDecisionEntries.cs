@@ -11,6 +11,10 @@ public sealed record DocumentDecisionEntry(
 {
     [System.Text.Json.Serialization.JsonIgnore]
     internal string[] GoalCriteria { get; init; } = [];
+
+    /// <summary>The cards each option starts (AGT-5556); absent for an entry without the map.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, IReadOnlyList<DocumentOptionCard>>? OptionCards { get; init; }
 }
 
 public sealed record DocumentDecisionChange
@@ -83,8 +87,9 @@ public static class DocumentDecisionEntries
     private static DocumentDecisionEntry Project(Entry entry)
     {
         var data = entry.Data;
+        var options = Options(data);
         return new(entry.Id, Text(data["decisionId"]), Text(data["title"]) ?? entry.Id,
-            Text(data["question"]), Options(data), Text(data["options"]), Text(data["recommended"]),
+            Text(data["question"]), options, Text(data["options"]), Text(data["recommended"]),
             Text(data["recommendation"]), Text(data["rationale"]), entry.Status, Text(data["assumedOption"]),
             Text(data["selectedOption"]), Text(data["confirmedBy"]) ?? Text(data["decidedBy"]),
             Text(data["supersedes"]), Text(data["supersededBy"]),
@@ -92,6 +97,7 @@ public static class DocumentDecisionEntries
         {
             GoalCriteria = data["goalCriteria"] is JsonArray criteria
                 ? criteria.Select(Text).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToArray() : [],
+            OptionCards = DocumentOptionCards.Read(data, entry.Id, options),
         };
     }
 
@@ -101,12 +107,16 @@ public static class DocumentDecisionEntries
                 .ToDictionary(pair => pair.Key, pair => Text(pair.Value)!, StringComparer.Ordinal)
             : new(StringComparer.Ordinal);
 
-    internal static bool CanAssume(IReadOnlyList<DocumentDecisionEntry>? entries, string decisionId)
+    internal static bool CanAssume(IReadOnlyList<DocumentDecisionEntry>? entries, string decisionId) =>
+        Find(entries, decisionId) is { Status: "open", Recommended: not null };
+
+    /// <summary>The entry with this id, else the only entry with it as <c>decisionId</c>.</summary>
+    internal static DocumentDecisionEntry? Find(IReadOnlyList<DocumentDecisionEntry>? entries, string? id)
     {
-        if (entries is null) return false;
-        var exact = entries.FirstOrDefault(entry => Same(entry.Id, decisionId));
-        var aliases = exact is null ? entries.Where(entry => Same(entry.DecisionId, decisionId)).Take(2).ToArray() : [];
-        return (exact ?? (aliases.Length == 1 ? aliases[0] : null)) is { Status: "open", Recommended: not null };
+        if (entries is null) return null;
+        if (entries.FirstOrDefault(entry => Same(entry.Id, id)) is { } exact) return exact;
+        var aliases = entries.Where(entry => Same(entry.DecisionId, id)).Take(2).ToArray();
+        return aliases.Length == 1 ? aliases[0] : null;
     }
 
     internal static bool Assume(JsonObject descriptor, string decisionId, string card,
@@ -156,6 +166,8 @@ public static class DocumentDecisionEntries
                 if (change.Options?.Any(pair => string.IsNullOrWhiteSpace(pair.Key)
                     || string.IsNullOrWhiteSpace(pair.Value)) == true)
                     return ("validation", "Each option needs an id and label.");
+                if (change.Options is not null && DocumentOptionCards.MissingOption(data, change.Options) is { } named)
+                    return ("validation", $"Option '{named}' starts cards. Remove it from optionCards before you remove the option.");
                 var values = new JsonNode?[] { change.Title, change.Question,
                     JsonSerializer.SerializeToNode(change.Options), change.Rationale };
                 var edits = new JsonObject();

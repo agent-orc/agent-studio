@@ -1,6 +1,6 @@
-import type { RoundFigure } from './round-figures';
+import type { LiveFigure } from './round-figures';
 import type { RoundRole } from './round-role';
-import type { RoundGoal, RoundReport } from './round-team';
+import type { RoundReport } from './round-team';
 
 /** A part of the page that loads on its own. */
 export type Part<T> = { readonly state: 'loading' | 'failed' } | { readonly state: 'ready'; readonly value: T };
@@ -10,13 +10,12 @@ export interface RoundMember {
   readonly name: string;
   /** Null inside a ready part: the member has not reported yet. */
   readonly report: Part<RoundReport | null>;
-  readonly goals: Part<readonly RoundGoal[]>;
 }
 
 /** One place of the round: the role, its figure and the member who holds it, null while nobody does. */
 export interface RoundSeat {
   readonly role: RoundRole;
-  readonly figure: Part<RoundFigure>;
+  readonly figure: Part<LiveFigure>;
   readonly member: Part<RoundMember | null>;
 }
 
@@ -25,6 +24,8 @@ export interface RoundStop {
   readonly seat: RoundSeat;
   readonly href: string;
   readonly current: boolean;
+  /** Questions on the page that still need an answer. */
+  readonly open: number;
 }
 
 /** The value of a part that arrived, else null. */

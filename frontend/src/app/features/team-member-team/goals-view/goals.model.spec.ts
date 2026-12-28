@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { GoalView, goalStateLabel, goalStateTone, goalsProjectOf, goalsRoute, healthTone, lastStateChange, teamMemberLabel, sortGuardrails, sortOutcomes, transitionLabel } from './goals.model';
+import { GoalView, archivedGoals, goalStateLabel, goalStateTone, goalsProjectOf, goalsRoute, healthTone, lastStateChange, openGoals, teamMemberLabel, sortGuardrails, sortOutcomes, transitionLabel } from './goals.model';
 
-const goal = (key: string, type: GoalView['type'], rank: number | null = null): GoalView => ({
-  key, type, title: key, state: type === 'guardrail' ? 'defined' : 'proposed', owner: 'quality-lead', contributors: [],
+const goal = (key: string, type: GoalView['type'], rank: number | null = null, filled = true): GoalView => ({
+  key, type, title: key, state: type === 'guardrail' ? 'defined' : 'proposed', owner: 'quality-lead', responsible: { name: 'Quinn', filled }, contributors: [],
   measure: null, targetDate: null, health: null, heldAs: null, check: null, threshold: null, consequence: null,
   reviewDate: null, rank, hardLimit: false, continuesOutcome: null, history: [], lastStateChange: null, documents: [],
   path: `docs/goals/${key}.json`, revision: 'r1',
@@ -24,6 +24,21 @@ describe('goals model', () => {
       goal('AGT-G2', 'outcome'), goal('AGT-G1', 'guardrail', 1), goal('AGT-G11', 'guardrail', 3)];
     expect(sortGuardrails(items).map(g => g.key)).toEqual(['AGT-G1', 'AGT-G3', 'AGT-G11', 'AGT-G9']);
     expect(sortOutcomes(items).map(g => g.key)).toEqual(['AGT-G2', 'AGT-G10']);
+  });
+
+  it('puts goals without a responsible member first within Guardrails and Outcomes', () => {
+    const items = [goal('AGT-G1', 'guardrail', 1), goal('AGT-G2', 'guardrail', 2, false), goal('AGT-G3', 'guardrail', 3, false),
+      goal('AGT-G4', 'outcome'), goal('AGT-G5', 'outcome', null, false)];
+    expect(sortGuardrails(items).map(g => g.key)).toEqual(['AGT-G2', 'AGT-G3', 'AGT-G1']);
+    expect(sortOutcomes(items).map(g => g.key)).toEqual(['AGT-G5', 'AGT-G4']);
+  });
+
+  it('splits open goals from ended Outcomes, newest end first and an unknown date last (AGT-5558)', () => {
+    const ended = (key: string, state: GoalView['state'], archivedAt: string | null) => ({ ...goal(key, 'outcome'), state, archivedAt });
+    const items = [ended('AGT-G4', 'closed', null), ended('AGT-G5', 'achieved', '2026-12-01T09:00:00Z'), goal('AGT-G2', 'outcome'),
+      ended('AGT-G6', 'dropped', '2026-12-03T09:00:00Z'), { ...goal('AGT-G7', 'outcome'), state: 'paused' as const }, goal('AGT-G1', 'guardrail', 1)];
+    expect(openGoals(items).map(g => g.key)).toEqual(['AGT-G1', 'AGT-G2', 'AGT-G7']);
+    expect(archivedGoals(items).map(g => g.key)).toEqual(['AGT-G6', 'AGT-G5', 'AGT-G4']);
   });
 
   it('maps states and health to labels and tones, unknown states to neutral', () => {

@@ -607,7 +607,9 @@ diagnostic; it does not make Git or scanner work permissible on a core read.
   same on the card and in Documents (`0 of 8` until the Dossier records the
   answers). Confirming writes the whole answer set as a `record-only` decision
   through `POST /api/projects/{project}/workbenches/{id}/decisions/prepare` and
-  `/decisions/confirm` with the actor `Owner`. Section comments in the rail's
+  `/decisions/confirm` with the actor `Owner`. The rail names the cards an
+  option starts and shows each card's result after confirming
+  ([rules](../../operations/decision-cards.md#cards-that-a-document-option-starts)). Section comments in the rail's
   Comments tab go out with **Send comments as follow-up round** as one
   `POST /api/tasks/{id}/continue` with `modeOverride: concept` whose prompt
   names the section heading of each comment. The other HTML files of the
@@ -1742,7 +1744,8 @@ filesystem mutation under `agent-taskboard-workspace/projects/**` or
   file outside `docs/` are never documentation-only, and a shortened or
   unknown path list fails closed. `DocsOnlyAcceptanceClassifier` and
   `DocsOnlyAcceptancePolicy` own the rule. The ordinary acceptance paths
-  apply it: `studio-op accept` reads it from
+  apply it: `studio-op accept` reads it through the
+  [acceptance hint](#acceptance-hint-and-the-owners-group-agt-5490) of
   `GET /api/tasks/{id}/review-projection` as `acceptanceEvidence`
   (`evidenceClass`, `satisfied`, `reason`, `reviewId`, `integrationSha`;
   only that route fills it) and accepts in place of build and test evidence
@@ -2687,6 +2690,101 @@ read again at most once a minute. `GreenDeployReleasePolicy` in the
 `GreenDeployReleases` collects the facts. The rule does not change who may
 release by hand, approves no deploy and starts none.
 
+#### Acceptance hint and the Owner's group (AGT-5490)
+
+`AcceptanceHintPolicy` is the server's one place for the rule which cards can
+be accepted without the Owner. It reads the card and its review projection. The
+hint has `acceptable`, `reasons[]` (`code`, `detail`, and `facts[]` with
+`source`, `detail` and the review's own words as `finding`) and `evidence`, the
+review attempt it read. `acceptable` is true only without a reason. The codes
+are those of [`studio-op accept`](../../operations/setup/studio-op.md#accept).
+The hint grants nothing: every acceptance route keeps its own permission,
+evidence and second factor checks, and the hint changes no card.
+
+`GET /api/tasks/{id}/review-projection` returns it as `acceptanceHint` for a
+card in Human Review, and the decision detail as `delivery.review.acceptanceHint`.
+The review projection on board and task reads has no hint. `studio-op accept`
+uses the hint of the server and keeps its codes and exit codes. For a server
+without the hint it applies the same rule itself. The server and the CLI run
+the same cases in `tools/studio-op/test/accept-policy-fixtures.json`.
+
+Decisions shows the group **Finished, only you can accept** in Human Review. It
+holds each card whose delivery is integrated and whose hint names a reason, the
+longest wait first. Concept reviews keep their own group. Only a reader who may
+accept against open evidence receives the group: `GET /api/operator/attention`
+then returns `ownerAcceptance` on the item. An operator token or an operator
+session never receives it.
+
+| Field | Meaning |
+|---|---|
+| `codes` | The reason codes of the hint. |
+| `sentence` | Why the card waits, in one sentence, see below. |
+| `selectable` | False while the card has an open question. Then the row only offers **Open card**. |
+| `shortVersion` | The short version of the card. Absent when it says no more than the title. |
+| `laterCheck` | `sentence`, `runId`, `tipSha`, `finishedAtUtc` and `href` of a later green full check. Absent when there is none. |
+
+| Cause | Sentence |
+|---|---|
+| Open decision | "The card still has an open question." |
+| Another finding of the last review | "The last review found a problem: ..." with the first sentence of the finding |
+| Develop was red | "The review failed because develop was red at that time, not because of this card." |
+| No evidence | "There is no proof that build and tests passed for this delivery." |
+
+When several causes apply, the first one in this table counts.
+
+A later full check is a green after-merge run that left out no test suite,
+whose tested commit contains the delivery, and that ended after the last review
+of the card. When the time of that review is unknown, the row says nothing; a
+card without any review needs only the first two. The row links to that run on the Operations page of the project.
+Without such a run the row says nothing about it. The check is information
+only; it does not change the hint.
+
+A row opens in place and shows the result, the pictures and the full finding.
+**Accept** on a row and **Accept N selected** open one confirmation with every
+card, its reason sentence and an editable written reason. Each card is then
+sent on its own through
+`POST /api/operator/attention/{project}/cards/{cardKey}/{action}`, with the
+revision the confirmation has read: `accept` when the server permits it,
+otherwise `accept-with-reason`. A refused or changed card does not stop the
+others, and each card shows its own outcome. A missing second factor holds the
+open cards until it is given. These cards are not part of the routine group
+answer of `POST /api/tasks/batch-move/preview`.
+
+The phone page Decide shows the same cards first under Accept and goes through
+them one after the other. Its list reads them as `ownerReason` from
+`GET /api/operator/attention/brief`.
+
+#### Team stands still (AGT-5391)
+
+Needs you shows at most one `team-standstill` item per workspace, titled "The
+team stands still". It has one sentence for each case that applies to an active
+or shadow member, in this order:
+
+| `kind` | Applies when | Example |
+|---|---|---|
+| `permission-ended` | The permission of a member ended, or paused after 30 days without a completed run | The permission of 7 members ended on 23 December. |
+| `permission-ending` | A dated permission ends within 24 hours | The permission of 7 members ends today at 17:40. |
+| `sessions-failed` | The last three started sessions of a member failed and none completed after them | The last three sessions of Quinn failed: The text for the session was too long. |
+
+A last line names the last completed session, or says that no session was
+completed so far. Times are in the zone of the workspace, or marked `UTC`. A
+session that no host started does not count as failed. While a permission ends
+within 24 hours, the item replaces `team-rights.ending`.
+
+`TeamStandstillPolicy` writes the sentences and `TeamStandstillReader` reads the
+facts. `GET /api/operator/attention` returns them as `teamStandstill`, and
+`GET /api/workspaces/{id}/team-members` as `standstill`, so Needs you and the
+Team page say the same. `canRenew` is true for a signed-in Owner only.
+
+With a permission case the item offers the renewal for the duration of the
+workspace, **Renew for 7 days** by default. It calls the existing `renew-grants`
+route and opens the code field when the server asks for a second factor. Anybody
+else reads "Only the owner can renew the permission.". With failed sessions
+alone the item links to the member, or to **People** on the Team page when
+several members fail. The item disappears when no case applies; a failed renewal keeps it and
+shows the error. The item stands under **Other decisions**, so the number of the
+Needs you button, which counts cards, does not include it.
+
 #### Acceptance candidates (AGT-4290)
 
 Send `includeCandidates: true` to the same readiness POST for a scoped
@@ -2700,10 +2798,13 @@ the cutoff when pickup wins.
 
 The acceptance observer publishes `acceptance-rail.candidate-changed` through
 the project-scoped operator decision feed on task, review, verification and
-publication changes. It reconciles at startup and once a minute to recover
-missed inputs. Available candidates go to the acceptance rail where its
-existing policy permits automatic acceptance. Queued Ready rounds go to the
-human operator. A verification gap identifies the tree to attest or awaits
+publication changes. A change to one card checks that card and its open
+observation. A new repository index or a green post-merge run checks every
+card of the project, at most once in 10 seconds per project; a wake-up inside
+that time runs when the time is over. The observer reconciles all cards at
+startup and once a minute to recover missed inputs. Available candidates go
+to the acceptance rail where its existing policy permits automatic
+acceptance. Queued Ready rounds go to the human operator. A verification gap identifies the tree to attest or awaits
 covering post-merge green. A content gap requests a verdict for the current
 brief.
 
@@ -3230,6 +3331,8 @@ records the Owner's decisions for PT-14.
   `createdAtUtc`, `lastNoCallAtUtc`, `noCalls` (`atUtc`, `reason`) and
   `refusedAnswers` (`id`, `atUtc`, `detail`, `url`) for
   [answers with a wrong format](runner.md#second-try-for-an-answer-with-a-wrong-format).
+  Consecutive `waiting` receipts with the same reason share one row (AGT-5391):
+  `waitingSinceUtc` is the time of the first one, `reasonText` its sentence.
   `url` opens the stored text and is null when it could not be stored; the
   [claim codes](runner.md#team-member-occurrences-pt-4) name why no host ran a session. Rates include denominators and hide below five decided items;
   priced cost uses the historical token price catalogue and unknown-price
@@ -3412,6 +3515,8 @@ from completion backfill, cycle time, throughput, and environment flow metrics.
   `TaskScopedTestEvidenceReader.cs`: project-wide test-run lifecycle plus the
   read-time card evidence projection derived from the latest task-owned commit,
   Git ancestry, Remote Review build-tests grades, and deterministic gate logs.
+  `TaskEvidenceFileStore.cs` keeps the parsed result of each report and gate
+  log until its length or last write time changes, for at most 20,000 files.
 - [`backend/Features/Tasks/ReviewEvidenceLog.cs`](../../../backend/Features/Tasks/ReviewEvidenceLog.cs) and
   `ScreenshotIndexService.cs`: review evidence and visual proof.
 - `backend/Features/TeamMembers/`: team member descriptor, catalogue, workspace

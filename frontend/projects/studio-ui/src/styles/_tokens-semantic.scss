@@ -410,6 +410,14 @@
   --studio-accent-border:   rgba(224, 130, 99, 0.34);
   --studio-chart-primary:   #7ca7ff;
   --studio-chart-soft:      rgba(124, 167, 255, 0.18);
+  // Report widgets (AGT-5604): one data colour, one quiet grey, one track. The
+  // state colours are fills; a mark or a word always stands beside them.
+  --studio-chart-data:      #5c86f5;
+  --studio-chart-quiet:     #56647a;
+  --studio-chart-track:     #2a3444;
+  --studio-chart-watch:     #e0a03c;
+  --studio-chart-bad:       #c8443f;
+  --studio-chart-on-bad:    #ffffff;
   --studio-state-danger:        var(--studio-accent-6);
   --studio-state-danger-bg:     rgba(243, 139, 168, 0.13);
   --studio-state-danger-border: rgba(243, 139, 168, 0.32);
@@ -984,6 +992,11 @@
   --studio-accent-border:   rgba(182, 95, 68, 0.30);
   --studio-chart-primary:   #3b63d6;
   --studio-chart-soft:      rgba(59, 99, 214, 0.14);
+  --studio-chart-data:      #1d4ed8;
+  --studio-chart-quiet:     #aab4c3;
+  --studio-chart-track:     #e6eaf0;
+  --studio-chart-watch:     var(--studio-status-warning);
+  --studio-chart-bad:       var(--studio-status-danger);
   --studio-state-danger:        var(--studio-accent-6);
   --studio-state-danger-bg:     rgba(198, 54, 43, 0.09);
   --studio-state-danger-border: rgba(198, 54, 43, 0.24);

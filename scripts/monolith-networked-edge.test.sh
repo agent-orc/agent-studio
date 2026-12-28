@@ -238,3 +238,6 @@ docker stop "$run_id-frontend" > /dev/null
 response="$(request "$cloudflare_peer" /api/whoami "${spoof[@]}")"
 expect 'API while frontend is stopped' "$response" '^HTTP/[0-9.]* 200'
 expect 'API while frontend is stopped' "$response" '^client=198\.51\.100\.7 proto=https$'
+
+# The interface switches in the running frontend (AGT-5569).
+CADDY_IMAGE="$caddy_image" python3 "$repo_root/scripts/monolith-networked-live-interface.test.py"

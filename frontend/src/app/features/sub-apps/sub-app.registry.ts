@@ -10,7 +10,7 @@ interface SubAppBase {
   readonly owner: string;
   /** Day it was delivered, `YYYY-MM-DD`. */
   readonly since: string;
-  /** Every route the sub-app reads, as `GET /api/...` templates. Empty while it reads nothing. */
+  /** Every route the sub-app reads, as `<METHOD> /api/...` templates; a POST here only reads. Empty while it reads nothing. */
   readonly reads: readonly string[];
   /** Every route that writes, as `<METHOD> /api/...` templates. Empty means read-only. */
   readonly actions: readonly string[];
@@ -70,10 +70,58 @@ export const SUB_APPS: readonly SubAppManifest[] = [
       'GET /api/projects/{project}/deploy/operations',
       'GET /api/projects/{project}/bugs',
       'GET /api/projects/{project}/cycle-time',
-      'GET /api/projects/{project}/goals',
       'GET /api/usage/cockpit',
+      // Whether the key for speech is stored; the answer never holds a value.
+      'GET /api/secrets',
+      // The texts, figures and charts of the round, its schedule, and the runs that wrote the texts.
+      'GET /api/projects/{project}/morning-round',
+      'GET /api/projects/{project}/morning-round/board',
+      'GET /api/projects/{project}/morning-round/settings',
+      'GET /api/projects/{project}/morning-round/runs',
+      // The spoken text of the round and its sound files.
+      'GET /api/projects/{project}/morning-round/speech',
+      'GET /api/speech/sounds/{id}',
+      // What a run would cost; it starts nothing.
+      'POST /api/projects/{project}/morning-round/runs/plan',
+      // The lanes of the cards a text names; the keys are the body.
+      'POST /api/tasks/reference-status',
+      // One open question; the detail takes its query as a body.
+      'POST /api/operator/attention/detail',
+      'GET /api/auth/iam/operator-approvals',
+      'GET /api/decision-records/{id}',
+      // Whether a member can answer here, and the project chat its answer comes from.
+      'POST /api/runner/{chat}/orchestrator-chat/recipient',
+      'GET /api/runner/{chat}/orchestrator-chat',
+      'GET /api/runner/{chat}/orchestrator-chat/follow-ups',
+      'GET /api/runner/{chat}/orchestrator-chat/turns/{turn}/events',
+      // Schedule and skills, for the Owner; it reads the schedule, the runs and the board as well.
+      'GET /api/projects/{project}/morning-round/skills',
     ],
-    actions: [],
+    actions: [
+      'POST /api/projects/{project}/morning-round/runs',
+      'POST /api/tasks/{card}/decision',
+      'POST /api/projects/{project}/workbenches/{dossier}/decisions/prepare',
+      'POST /api/projects/{project}/workbenches/{dossier}/decisions/confirm',
+      'POST /api/auth/iam/operator-approvals/{approval}/approve',
+      'POST /api/auth/iam/operator-approvals/{approval}/reject',
+      'POST /api/decision-records/{id}/approve-team-hire',
+      'POST /api/decision-records/{id}/revert',
+      // The second factor; which address answers depends on the server.
+      'POST /api/auth/step-up',
+      'POST /api/auth/passkeys/step-up-options',
+      'POST /api/v1/studio/auth/step-up',
+      'POST /api/v1/studio/auth/passkeys/step-up-options',
+      // A question to a member goes to the project chat, or into its queue while an answer runs.
+      'POST /api/runner/{chat}/orchestrator-chat/turns',
+      'POST /api/runner/{chat}/orchestrator-chat/turns/{turn}/stop',
+      'POST /api/runner/{chat}/orchestrator-chat/follow-ups',
+      'DELETE /api/runner/{chat}/orchestrator-chat/follow-ups/{question}',
+      'POST /api/runner/{chat}/orchestrator-chat/follow-ups/{question}/send-now',
+      'PUT /api/projects/{project}/morning-round/settings',
+      'PUT /api/projects/{project}/morning-round/board/{role}/choice',
+      // A suggestion becomes a card.
+      'POST /api/tasks',
+    ],
     phone: true,
     load: () => import('./morning-round/morning-round').then(m => m.MorningRoundComponent),
   },

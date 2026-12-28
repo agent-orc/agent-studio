@@ -2,7 +2,7 @@ import { toSignal } from '@angular/core/rxjs-interop';
 import { BreakpointObserver } from '@angular/cdk/layout';
 import { FocusGraphComponent } from '../focus-graph';
 import { UpdateVersionBadgeComponent } from '../update';
-import { SUB_APPS, SubAppRouteService } from '../sub-apps';
+import { SUB_APP_MENU } from '../../core/navigation/sub-app-menu.port';
 import { DossierCatalogueService } from '../../services/dossier-catalogue.service';
 import { UpdateClientService } from '../../services/update.service';
 import {
@@ -248,11 +248,10 @@ export class StudioShellComponent {
   /** Bubbles to app.ts so the parent can flip the orchestrator side
    *  sheet open without the shell needing a reference to it. */
   readonly chatToggle = output<void>();
-  /** AGT-5394: "Phone view" in the compact header's More menu opens `#/m/decide`. */
+  /** AGT-5394: "Phone view" in the compact header's More menu opens `#/m/today`. */
   readonly phoneViewRequested = output<void>();
   /** AGT-5495: the sub-apps the More menu lists after the phone view; wider headers list them in the account menu. */
-  readonly subAppList = SUB_APPS;
-  readonly subApps = inject(SubAppRouteService);
+  readonly subApps = inject(SUB_APP_MENU);
   readonly toggleAuto = output<string>();
   readonly headerCockpit = new StudioHeaderCockpit(this);
 

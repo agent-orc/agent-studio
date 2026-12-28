@@ -549,6 +549,8 @@ internal static class PromptDescriptionCatalog
             "Docs-only Dossier contract injected for concept-mode runs.", "Runner"),
         ["mode-framing-verification-scope.md"] = new("Mode framing: verification scope",
             "Coding-mode verification scope and the author checklist for changed public contracts.", "Runner"),
+        ["mode-framing-picture-pairs.md"] = new("Mode framing: picture pairs",
+            "Before and after pictures with numbered marks for coding runs that change the interface.", "Runner"),
         ["documentation-impact-severity.md"] = new("Documentation impact severity",
             "Shared severity rules for coding authors and the documentation-impact review aspect.", "Review"),
         ["code-quality-checklist.md"] = new("Code quality checklist",

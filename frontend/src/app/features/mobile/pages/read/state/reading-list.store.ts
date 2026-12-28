@@ -71,8 +71,11 @@ export class ReadingListStore {
     });
   }
 
-  /** Reads the list again; the old one stays visible until the new one is there. */
-  refresh(): void {
+  /**
+   * Reads the list again; the old one stays visible until the new one is there.
+   * Today counts new documents only and reads the list without `extras`.
+   */
+  refresh(extras = true): void {
     this.running?.unsubscribe();
     if (this.documents() === null) this.failure.set(null);
     let answered = false;
@@ -97,13 +100,14 @@ export class ReadingListStore {
         this.fromCopy.set(false);
         this.failure.set(null);
         this.keep();
-        return this.readExtras(brief.projects);
+        return extras ? this.readExtras(brief.projects) : of(null);
       }),
     ).subscribe({
-      next: extras => {
-        const missing = extras.includes(null);
+      next: parts => {
+        if (!parts) return;
+        const missing = parts.includes(null);
         // A source that failed keeps the entries it had.
-        if (!missing || this.extras().length === 0) this.scroll.keep(() => this.extras.set(extras.flatMap(part => part ?? [])));
+        if (!missing || this.extras().length === 0) this.scroll.keep(() => this.extras.set(parts.flatMap(part => part ?? [])));
         this.extrasFailed.set(missing);
         this.keep();
       },

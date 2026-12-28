@@ -2,20 +2,31 @@
   "schemaVersion": 1,
   "id": "mobile-app",
   "title": "Agent Studio on the phone",
-  "summary": "The agreed design of the phone view at #/m: four pages, Decide, Read, Team and Now, behind a navigation bar at the bottom, in light and dark. AGT-5394 built the frame, the navigation, the menu, the entry rule and the shared kit; AGT-5395 to AGT-5398 fill the pages from the six phones of this design. The phone view loads no board and the desktop stays as it is.",
+  "summary": "The agreed design of the phone view at #/m: five pages, Today, Decide, Projects, Read and Team, with Operations below Today and the usage of the AI providers as rings in the header. The app opens with Today, which says whether anything needs you. It replaces the design with four pages of AGT-5394 and names the card that builds each part.",
   "entrypoint": "index.html",
   "status": "decided",
   "phase": "informational",
   "pattern": "ui",
-  "updatedAt": "2026-12-27T12:00:00Z",
+  "updatedAt": "2026-12-28T04:31:00Z",
   "sourceTaskKeys": [
+    "AGT-5588",
     "AGT-5394"
   ],
   "relatedTaskKeys": [
     "AGT-5395",
     "AGT-5396",
     "AGT-5397",
-    "AGT-5398"
+    "AGT-5398",
+    "AGT-5586",
+    "AGT-5587",
+    "AGT-5589",
+    "AGT-5590",
+    "AGT-5591",
+    "AGT-5592",
+    "AGT-5593",
+    "AGT-5594",
+    "AGT-5595",
+    "AGT-5596"
   ],
   "tags": [
     "task-and-board-ui"

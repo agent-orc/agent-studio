@@ -8,6 +8,7 @@ import { TeamOverviewComponent, type TeamPageTab } from '../team-overview/team-o
 import { TeamWorkComponent } from '../team-work/team-work';
 import { TeamManageComponent, type TeamManageTarget } from '../team-manage/team-manage';
 import { NO_TEAM_RIGHTS, teamRights, type TeamRights, type TeamRightsList } from '../team-rights.model';
+import type { TeamStandstill } from '../../../models/team-standstill.model';
 import { TeamMemberNameFormComponent } from '../team-member-name-form/team-member-name-form';
 import { RelatedLayoutComponent } from '../../focus-graph/related-layout/related-layout';
 import { DatePipe, DecimalPipe, NgTemplateOutlet, TitleCasePipe } from '@angular/common';
@@ -116,6 +117,7 @@ export class TeamMemberTeamViewComponent {
   readonly busy = signal('');
   readonly verification = signal<StepUpTarget | null>(null);
   readonly rights = signal<TeamRights>(NO_TEAM_RIGHTS);
+  readonly standstill = signal<TeamStandstill | null>(null);
   readonly entries = signal<TeamMemberEntry[]>([]);
   readonly agentRoles = signal<TeamMemberEntry[]>([]);
   readonly items = signal<TeamMemberItem[]>([]);
@@ -243,7 +245,7 @@ export class TeamMemberTeamViewComponent {
     if (id !== this.loadedWorkspace()) this.loadStatus.reset();
     this.loading.set(true); this.error.set('');
     const root = `/api/workspaces/${encodeURIComponent(id)}/team-members`;
-    return forkJoin({ list: this.http.get<{ teamMembers: TeamMemberEntry[]; instances?: TeamMemberInstance[]; modelCategories?: string[] } & TeamRightsList>(root),
+    return forkJoin({ list: this.http.get<{ teamMembers: TeamMemberEntry[]; instances?: TeamMemberInstance[]; modelCategories?: string[]; standstill?: TeamStandstill | null } & TeamRightsList>(root),
       budget: this.http.get<TeamMemberBudget>(`${root}/budget`),
       items: this.http.get<TeamMemberItem[]>(`${root}/items`),
       reports: this.http.get<TeamMemberReport[]>(`${root}/reports`) }).subscribe({
@@ -254,6 +256,7 @@ export class TeamMemberTeamViewComponent {
         this.modelCategories.set(data.list.modelCategories ?? []);
         this.entries.set(instanceEntries(data.list.teamMembers, data.list.instances));
         this.rights.set(teamRights(data.list, this.reviewMembers()));
+        this.standstill.set(data.list.standstill ?? null);
         this.budget.set(data.budget);
         this.loadStatus.succeed();
         this.items.set(data.items); this.reports.set(data.reports); this.loading.set(false);
