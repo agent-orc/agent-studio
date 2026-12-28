@@ -81,3 +81,20 @@ export async function stubMockedStudioSession(page: Page, options: MockedStudioS
     });
   }
 }
+
+/** A connected hub: without one the app blocks every write after a few seconds. */
+export async function mockConnectedHub(page: Page): Promise<void> {
+  await page.route('**/hubs/v1/studio/negotiate**', route => route.fulfill({ json: {
+    negotiateVersion: 1, connectionId: 'mocked-hub', connectionToken: 'mocked-hub',
+    availableTransports: [{ transport: 'WebSockets', transferFormats: ['Text', 'Binary'] }] } }));
+  await page.routeWebSocket('**/hubs/v1/studio**', socket => {
+    let keepAlive: ReturnType<typeof setInterval> | undefined;
+    socket.onMessage(message => {
+      if (typeof message === 'string' && message.includes('"protocol":"json"')) {
+        socket.send('{}\u001e');
+        keepAlive ??= setInterval(() => socket.send('{"type":6}\u001e'), 5000);
+      }
+    });
+    socket.onClose(() => clearInterval(keepAlive));
+  });
+}

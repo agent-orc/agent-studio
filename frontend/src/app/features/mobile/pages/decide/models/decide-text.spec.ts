@@ -32,7 +32,7 @@ describe('Texts of the Decide page', () => {
     const asked = question({ kind: 'member', item, detail: undefined });
     expect(rowText(item, NOW.getTime())).toBe('Question · asked by Casey, Release manager · waiting 2 h');
     expect(whyYou(asked)).toBe('Asked by Casey, Release manager.');
-    expect(adviceOf(asked, [])).toEqual({ member, option: 'Yes', reason: null });
+    expect(adviceOf(asked, [])).toEqual({ member: { ...member, id: member.instanceId }, option: 'Yes', reason: null });
     const casey = { id: 'TMI-2', name: 'Casey', role: 'Release manager' } as TeamMember;
     expect(adviserOf(asked, [casey]), 'the member to talk to').toBe(casey);
     expect(adviserOf(asked, [])).toBeNull();
