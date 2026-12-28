@@ -176,7 +176,7 @@ It gets the digest from `agent-runner-deploy --release-digest` and never execute
 
 ### Install or update the unit
 
-The unit runs an installed copy of the scripts, never the scripts of the target commit. Run these commands on the Studio host from a trusted checkout of the approved script version. The paths are those of the example configuration. Repeat the first block to update the scripts.
+The unit runs an installed copy of the scripts, never the scripts of the target commit. Run these commands on the Studio host from a trusted checkout of the approved script version. The script paths are fixed in the units. Repeat the first block to update the scripts. An installation from before the [checks](#checks-and-watch) also needs the steps in [Add the checks to an existing installation](#add-the-checks-to-an-existing-installation) before its next switch.
 
 ```sh
 (
@@ -204,7 +204,7 @@ The unit runs an installed copy of the scripts, never the scripts of the target 
 )
 ```
 
-Prepare the configuration and the directories once. Set `origin` to the SSH URL of the Studio repository.
+Prepare the configuration and the directories once. First [create the configuration file](#configure-the-installation), because the block reads `journalDirectory` from it. The other paths are those of the example configuration, so replace the ones that differ. Set `origin` to the SSH URL of the Studio repository.
 
 ```sh
 (
@@ -214,11 +214,12 @@ Prepare the configuration and the directories once. Set `origin` to the SSH URL 
   sudo chmod 0755 /etc/agent-studio
   sudo chmod 0644 /etc/agent-studio/studio-deploy.json
   sudo install -d -m 0755 /etc/agent-host /etc/agent-host/release-approvals
-  sudo install -d -o studio-deploy -g studio-deploy -m 0700 /var/lib/agent-studio-deploy
+  journal=$(python3 -c 'import json; print(json.load(open("/etc/agent-studio/studio-deploy.json"))["journalDirectory"])')
+  sudo install -d -o studio-deploy -g studio-deploy -m 0700 "$journal"
   sudo install -d -o studio-deploy -g studio-deploy -m 0755 /srv/agent-studio/deploy-build-status \
     /srv/agent-studio/runner-builds /srv/agent-studio/source /srv/agent-studio/data/runtime-compatibility
   # Files of earlier deploys, so that the unit can add catalog rows and read the deploy records.
-  sudo chown -R studio-deploy:studio-deploy /srv/agent-studio/data/runtime-compatibility /var/lib/agent-studio-deploy
+  sudo chown -R studio-deploy:studio-deploy /srv/agent-studio/data/runtime-compatibility "$journal"
   sudo -H -u studio-deploy git clone --no-checkout "$origin" /srv/agent-studio/source
 )
 ```
@@ -247,6 +248,15 @@ sudo systemctl enable --now studio-deploy-load.timer
 ```
 
 If an existing stack operator account already has these rights, use its name in the sudo rule and in a drop-in with `User=` for all four services (`sudo systemctl edit studio-deploy-prepare@.service`, and the same for `studio-deploy-switch@.service`, `studio-deploy-resume.service` and `studio-deploy-load.service`).
+
+#### Add the checks to an existing installation
+
+Do this once, after the first block has installed the scripts and units with the checks. Do not repeat the second block.
+
+1. Give the token in `/etc/agent-studio/studio-deploy.env` the [rights of the checks](#load-records-and-rights). Without them a check fails before the switch, and no version is switched.
+2. If the other units have a drop-in with `User=`, add the same drop-in to `studio-deploy-load.service`.
+3. Start `studio-deploy-load.timer` as above, at least 35 minutes before the next switch. Without an older sample the load check reports `not measured`.
+4. Decide on the [test project](#load-records-and-rights). Without `watch.testProject` in the configuration the check reports `not configured`, and no other change of the configuration is needed.
 
 ## Start the builds
 
@@ -323,20 +333,44 @@ For the way back the script closes integration admission, waits at most 5 minute
 
 | Check on the old version | Result |
 | --- | --- |
-| Passes | The new version caused the failure. The file `<journalDirectory>/excluded/<sha40>` excludes it. `--switch` and `--commit` refuse this commit until an operator removes the file. |
+| Passes | The new version caused the failure. The file `<journalDirectory>/excluded/<sha40>` excludes it. `--switch` and a deploy with `--commit` refuse this commit until an operator [removes the file](#clear-a-hold-or-an-exclusion). `--prepare-only` and `--hosts` do not read it. |
 | Does not pass within 15 minutes | The record says `Cause outside of the version`. The version is not excluded. The script creates the hold. |
 
-**The hold** is the empty file `<journalDirectory>/hold`. While it exists, no further switch and no host update starts. A running switch or way back is finished, and a preparation is still possible. An operator can also create the file by hand. Find the cause, then remove it:
+**The hold** is the empty file `<journalDirectory>/hold`. While it exists, no further switch and no host update starts. A running switch or way back is finished, and a preparation is still possible. An operator can also create the file by hand.
+
+### Clear a hold or an exclusion
+
+The file `hold` and the directory `excluded` are directly in the `journalDirectory` of `/etc/agent-studio/studio-deploy.json`, beside the attempt directories and not inside one. With the example configuration the paths are `/var/lib/agent-studio-deploy/hold` and `/var/lib/agent-studio-deploy/excluded/<sha40>`. The commands below read the directory from the configuration. Only the unit's account and root can open it.
+
+Set the hold by hand:
 
 ```sh
-sudo rm /var/lib/agent-studio-deploy/hold
+journal=$(python3 -c 'import json; print(json.load(open("/etc/agent-studio/studio-deploy.json"))["journalDirectory"])')
+sudo touch "$journal/hold"
 ```
+
+Remove the hold after you have found and repaired the cause:
+
+```sh
+journal=$(python3 -c 'import json; print(json.load(open("/etc/agent-studio/studio-deploy.json"))["journalDirectory"])')
+sudo rm "$journal/hold"
+```
+
+An excluded version normally stays excluded, and a new commit replaces it. The file holds the failed check, its reason and the name of the attempt. To allow the same commit again, set `commit` to its full SHA in lowercase, read the file and then remove it:
+
+```sh
+journal=$(python3 -c 'import json; print(json.load(open("/etc/agent-studio/studio-deploy.json"))["journalDirectory"])')
+sudo cat "$journal/excluded/$commit"
+sudo rm "$journal/excluded/$commit"
+```
+
+### Load, records and rights
 
 **CPU and error rate.** `studio-deploy-load.timer` runs `studio-deploy --sample-load` every 5 minutes and keeps two hours of samples in `<journalDirectory>/load.jsonl`. The CPU value is the sum of the API, frontend and engine containers. The error rate counts the `ERR` and `FTL` lines of the API log. An excess below 0.25 cores or 1 error per minute does not count. The check needs a sample that is 30 to 65 minutes old and belongs to the containers that still run. Without one it reports `not measured` and never leads to a way back.
 
 **Records.** The deploy record gets one step per check and stage, for example `Watch: Board and one card`, with first start, last end, last result, the number of runs and failures, and the last failure. `checks.jsonl` in the attempt directory holds every run with its times.
 
-**Rights of the token.** `workspace.read` for board and live updates, `workspace.operate` for hosts and catalog, `project.read` for the cards and claim decisions of all projects, and `project.cards.write` in the test project. The script creates and archives the test cards as the registered client `local-default`.
+**Rights of the token.** `workspace.read` for the version and live updates, `workspace.operate` for hosts and catalog, `project.read` for the board, the cards and the claim decisions of all projects, and `project.cards.write` in the test project. The script creates and archives the test cards as the registered client `local-default`.
 
 **Owner step: test project.** Without a test project the check reports `not configured` and never leads to a way back. The script never creates a project. To turn the check on:
 
@@ -436,7 +470,8 @@ Afterwards start the same prepared attempt again, or prepare a new commit. `--re
 Read the cause first:
 
 ```sh
-sudo sh -c 'cat "$(cat /var/lib/agent-studio-deploy/switch-pending)/phase.json"'
+journal=$(python3 -c 'import json; print(json.load(open("/etc/agent-studio/studio-deploy.json"))["journalDirectory"])')
+sudo cat "$(sudo cat "$journal/switch-pending")/phase.json"
 ```
 
 - **`way-back-failed`**: the unit repeats the way back. Repair the reason in `detail`, for example a full disk or a stopped Docker daemon. The next try ends the attempt.
@@ -449,7 +484,8 @@ sudo sh -c 'cat "$(cat /var/lib/agent-studio-deploy/switch-pending)/phase.json"'
 4. Remove the marker. It is the last step, because it allows the next deploy:
 
    ```sh
-   sudo rm /var/lib/agent-studio-deploy/switch-pending
+   journal=$(python3 -c 'import json; print(json.load(open("/etc/agent-studio/studio-deploy.json"))["journalDirectory"])')
+   sudo rm "$journal/switch-pending"
    ```
 
 Integration admission needs no repair. It opens by itself at most 15 minutes after the script last asked for it.

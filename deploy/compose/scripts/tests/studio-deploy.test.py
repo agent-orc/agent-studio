@@ -8,6 +8,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import shutil
 import signal
@@ -1592,6 +1593,15 @@ class WatchTests(SwitchFixture):
         self.assertEqual(len(moves), sum(path == "/api/tasks/" for path, *_ in self.requests()))
         self.assertEqual({body["targetState"] for body in moves}, {"7-archive"})
 
+    def runbook(self, last_line):
+        """Run the runbook's command block that ends in this line, against the fixture's configuration."""
+        text = (SCRIPTS.parents[2] / "docs/operations/setup/studio-deploy.md").read_text()
+        block, = [block for block in re.findall(r"(?ms)^```sh\n(.*?)^```$", text) if block.endswith(last_line + "\n")]
+        self.assertIn("/etc/agent-studio/studio-deploy.json", block)
+        block = block.replace("/etc/agent-studio/studio-deploy.json", str(self.config)).replace("sudo ", "")
+        return subprocess.run(["sh", "-euc", block], check=True, capture_output=True, text=True,
+                              env={**os.environ, "commit": self.commit}).stdout
+
     def test_two_failures_go_back_and_exclude_the_version(self):
         self.assertEqual(self.switch(fail=[["tasks/grouped", "new", 2, 9]]), 1, self.output)
         self.assert_excluded()
@@ -1600,7 +1610,8 @@ class WatchTests(SwitchFixture):
         self.assertEqual(self.step("Server switch")["outcome"], "failed")
         self.assertEqual(self.switch(), 1)
         self.assertIn("is not tried again", self.output)
-        (self.journal / "excluded" / self.commit).unlink()
+        excluded = json.loads(self.runbook('sudo rm "$journal/excluded/$commit"'))
+        self.assertEqual((excluded["commit"], excluded["check"]), (self.commit, "board"))
         self.assertEqual(self.switch(), 0, self.output)
         self.assert_version("new")
 
@@ -1629,8 +1640,24 @@ class WatchTests(SwitchFixture):
                      ("--hosts", "--commit", self.commit, "--prepared", self.prepared["id"])):
             self.assertEqual(self.finish(self.start(*args)), 1)
             self.assertIn("the hold is set", self.output)
-        (self.journal / "hold").unlink()
+        self.runbook('sudo rm "$journal/hold"')
+        self.assertFalse((self.journal / "hold").exists())
+        self.runbook('sudo touch "$journal/hold"')
+        self.assertEqual(self.switch(), 1)
+        self.assertIn("the hold is set", self.output)
+        self.runbook('sudo rm "$journal/hold"')
         self.assertEqual(self.switch(), 0, self.output)
+
+    def test_hold_that_the_operator_set_during_the_watch_stays_untouched(self):
+        self.assertEqual(self.switch(stop="watching"), -9)
+        hold = self.journal / "hold"
+        self.runbook('sudo touch "$journal/hold"')
+        # A new time would fail on a file that belongs to root.
+        os.utime(hold, (1, 1))
+        self.assertEqual(self.resume(fail=[["tasks/grouped", "oldnew", 0, 999]]), 0, self.output)
+        self.assertEqual(self.phase()[0], "went-back")
+        self.assertIn("Cause outside of the version", self.record()["note"])
+        self.assertEqual(hold.stat().st_mtime, 1)
 
     def test_healthy_version_that_refuses_every_claim_goes_back_within_15_minutes(self):
         self.assertEqual(self.switch(unclaimed="new"), 1, self.output)

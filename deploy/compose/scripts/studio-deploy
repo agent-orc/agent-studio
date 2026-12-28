@@ -1865,7 +1865,9 @@ class Installation:
         self.retire_canary()
         text = f"The server went back. {CHECKS[key][0]} failed: {reason}. "
         if failed:
-            self.hold.touch()
+            # An operator may have set it as root, and touch() fails on a file of another account.
+            if not self.hold.exists():
+                self.hold.touch()
             sync(self.journal_root)
             text += (f"Cause outside of the version: the check does not pass on the old version either: {failed[1]}. "
                      f"The version is not excluded. The hold is set: {self.hold}")
