@@ -52,6 +52,8 @@ On success (exit 0), the directory contains three outputs.
   (`project`) each run at 1440 x 900 and 390 x 844.
 - `result.json` contains a `steps` array in execution order. Each entry has
   `name`, `result` (`passed` or `failed`) and `durationMs` (elapsed milliseconds).
+  `buildMode` is `normal`, or `warm` when `QUICK_WARM_DIR` named a ready
+  [warm copy](../remote-hosts.md#warm-copy-of-the-interface-for-quick-checks-agt-5573).
 
 An invalid or missing directory exits 2 before the build. The first failed
 step stops the check with exit 1 and prints `quick-check failed: <step>`.
