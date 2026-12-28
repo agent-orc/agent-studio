@@ -1,0 +1,27 @@
+<article class="lookup" data-testid="morning-round-lookup" [attr.data-state]="lookup().state">
+  <header class="lookup__head">
+    <app-status-indicator [tone]="state().tone" [label]="state().label" testId="morning-round-lookup-state" />
+    <span class="lookup__facts" data-testid="morning-round-lookup-facts">{{ facts() }}</span>
+    @if (lookup().state === 'checking') {
+      <button type="button" class="btn lookup__stop" data-testid="morning-round-lookup-stop" [disabled]="lookup().stopping"
+              (click)="stopLookup.emit(lookup().key)">{{ lookup().stopping ? 'Stopping' : 'Stop' }}</button>
+    }
+  </header>
+  <h4 class="lookup__question">{{ lookup().question }}</h4>
+  @if (lookup().result; as result) {
+    <p class="lookup__text" data-testid="morning-round-lookup-text">{{ result.text }}</p>
+    <p class="lookup__sources" data-testid="morning-round-lookup-sources">
+      @if (sources().length) {
+        <span>Sources</span>
+        @for (source of sources(); track source.name) {
+          @if (source.href) { <a class="lookup__source" [href]="source.href">{{ source.name }}</a> }
+          @else { <span class="lookup__source">{{ source.name }}</span> }
+        }
+      } @else { No source }
+    </p>
+  } @else if (lookup().state === 'checking') {
+    <p class="lookup__step" data-testid="morning-round-lookup-step">{{ lookup().step ?? 'Starting' }}</p>
+  } @else if (lookup().state === 'failed') {
+    <p class="lookup__step" role="alert">{{ lookup().error ?? 'The lookup failed.' }}</p>
+  }
+</article>

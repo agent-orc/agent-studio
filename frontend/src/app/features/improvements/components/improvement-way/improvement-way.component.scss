@@ -53,31 +53,7 @@
   outline-offset: 1px;
 }
 
-.bar {
-  display: grid;
-  grid-template-columns: 3rem minmax(2rem, 1fr) auto;
-  align-items: center;
-  gap: var(--studio-spacing-2);
-  width: 100%;
-}
-
-.bar__track {
-  height: 8px;
-  background: var(--studio-bg-muted);
-}
-
-.bar__fill {
-  display: block;
-  height: 100%;
-  background: var(--studio-fg-dim);
-}
-
-[data-bar='After'] .bar__fill { background: var(--studio-accent-3); }
-
-.bar__value {
-  color: var(--studio-fg-strong);
-  font-variant-numeric: tabular-nums;
-}
+app-result-bars { width: 100%; }
 
 @media (max-width: 1099.98px) {
   .way { grid-template-columns: repeat(3, minmax(0, 1fr)); }

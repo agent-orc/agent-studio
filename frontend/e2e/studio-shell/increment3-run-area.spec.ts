@@ -19,6 +19,7 @@ const TABS = [
   { area: 'delivery', view: 'environments', hash: '#/delivery', ready: 'run-delivery' },
   { area: 'delivery', view: 'flow', hash: '#/delivery/flow', ready: 'run-delivery' },
   { area: 'delivery', view: 'history', hash: '#/delivery/history', ready: 'run-delivery' },
+  { area: 'delivery', view: 'studio-version', hash: '#/delivery/studio-version', ready: 'run-studio-version' },
   { area: 'delivery', view: 'runbooks', hash: '#/delivery/runbooks', ready: 'run-delivery-runbooks' },
   { area: 'operations', view: 'overview', hash: '#/operations', ready: 'run-operations-tiles' },
   { area: 'operations', view: 'monitoring', hash: '#/operations/monitoring', ready: 'run-operations-monitoring' },
