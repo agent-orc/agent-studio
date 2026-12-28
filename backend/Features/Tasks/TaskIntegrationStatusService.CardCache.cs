@@ -48,6 +48,7 @@ public sealed partial class TaskIntegrationStatusService
         TaskIntegrationStatus Result, VerificationEvidenceStage EvidenceStage, string? SharedEvidence)
     {
         public HumanReviewProjection? Projection;
+        public FullCheckProjection? FullCheck;
 
         public bool MatchesReach(IReadOnlyDictionary<RepoBranchKey, RepoIntegration> current)
         {
@@ -84,6 +85,41 @@ public sealed partial class TaskIntegrationStatusService
         });
         Volatile.Write(ref cached.Projection, new(projected, postMerge, pending, now, expiresAt));
         return projected;
+    }
+
+    private sealed record FullCheckProjection(PostMergeAcceptanceEvidence Evidence, TaskFullCheck? Check);
+
+    /// <summary>
+    /// AGT-5490: adds the newest green full check whose commit contains the
+    /// delivery. It is a fact beside the verification verdict and never changes
+    /// it, so a card the policy leaves to the Owner stays there.
+    /// </summary>
+    private TaskIntegrationStatus WithFullCheck(TaskInfo job, CardStatus cached, TaskIntegrationStatus status,
+        VerificationEvidenceReads evidence)
+    {
+        if (status is not { Status: IntegrationStatuses.Integrated, ContainingPublishedTip: { } tip }
+            || cached.Work.PrimaryKey?.Root is not { } root
+            || evidence.PostMerge(job.ProjectName) is not { FullChecks.Count: > 0 } postMerge) return status;
+        var known = Volatile.Read(ref cached.FullCheck);
+        if (known is null || !ReferenceEquals(known.Evidence, postMerge))
+        {
+            var delivery = DeliveryContainmentPolicy.FullDeliverySha(status, CurrentReviewSubject(job)?.ResultSha ?? status.Sha);
+            if (!ReviewSubjectStore.IsValidResultSha(delivery)) return status;
+            try
+            {
+                var graph = VerificationGraph(root, tip);
+                known = new(postMerge, postMerge.FullChecks.FirstOrDefault(check =>
+                    DeliveryContainmentPolicy.TreeContainsDelivery(status, delivery!, graph.IsAncestor, check.TipSha)));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // Unknown is not a green check: the card then says nothing about one.
+                SilentCatch.Note(ex, "TaskIntegrationStatusService: full check containment could not be read");
+                return status;
+            }
+            Volatile.Write(ref cached.FullCheck, known);
+        }
+        return known.Check is { } check ? status with { FullCheck = check } : status;
     }
 
     private enum VerificationEvidenceStage { None, External, Published, PostMerge, BatchBase, BatchPublication, Unreadable }

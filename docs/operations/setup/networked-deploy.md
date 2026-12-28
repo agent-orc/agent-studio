@@ -307,7 +307,10 @@ Install `preflight-start.sh` and `studio-copy.py` from the release's
 `deploy/compose/monolith-networked/` directory. The tool starts the pinned API on
 a copy-on-write view of the production workspace, projects and home data, with
 disposable writes and no network beyond loopback. It prints the image reference,
-then the final health result and elapsed seconds after cleanup. Keep the exit
+then the final health result and elapsed seconds after cleanup. The line before
+it, `reverse-start`, says whether the live version can read the data the
+candidate wrote to the copy. Do not prepare the plan without the Owner if it is
+not `healthy`. Keep the exit
 status and digest of the private tool log. See the [preflight configuration and
 exit statuses](../studio-host-tools.md#release-preflight).
 

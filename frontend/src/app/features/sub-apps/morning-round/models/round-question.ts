@@ -1,7 +1,9 @@
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import type { RoundRoleId } from '../../../../domain/morning-round/round-roles';
 import type { DecideItem, DecideOption, DecideQuestion } from '../../../decide';
+import { filled } from './round-page';
 import type { RoundProject } from './round-project';
+import type { RoundStoredText } from './round-record';
 import { counted } from './round-text';
 
 /** What became of a chosen answer; null while it was not sent. */
@@ -85,6 +87,25 @@ export function chosenText(row: RoundRow): string {
 /** What the chosen options lead to; empty when the question does not say. */
 export function consequenceText(row: RoundRow): string {
   return row.chosen.map(option => option.text?.trim()).filter(Boolean).join(' ');
+}
+
+/** A member with the text that may explain decisions. */
+export interface NoteAuthor { readonly name: string; readonly text: RoundStoredText }
+
+/** What an option leads to in the words of a member. */
+export interface RoundNote { readonly optionId: string; readonly name: string; readonly consequence: string }
+
+/**
+ * The notes on a question, one per option, the first author wins. A note names the subject only, so it fits
+ * none of several questions of one document.
+ */
+export function notesFor(row: RoundRow, rows: readonly RoundRow[], authors: readonly NoteAuthor[]): readonly RoundNote[] {
+  const { subjectKey, subjectKind, project } = row.item;
+  if (subjectKind === 'dossier' && rows.some(other => other.id !== row.id && other.item.subjectKind === 'dossier'
+    && other.item.subjectKey === subjectKey && other.item.project === project)) return [];
+  const notes = authors.flatMap(({ name, text }) => text.decisionNotes.filter(note => note.subjectKey === subjectKey)
+    .map(note => ({ optionId: note.optionId, name, consequence: filled(note.consequence, text.facts) })));
+  return notes.filter((note, index) => notes.findIndex(other => other.optionId === note.optionId) === index);
 }
 
 const RESULTS: Readonly<Record<RoundResult['kind'], { readonly label: string; readonly tone: StatusTone }>> = {

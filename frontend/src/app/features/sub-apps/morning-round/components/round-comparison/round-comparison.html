@@ -1,0 +1,22 @@
+<section class="comparison" aria-labelledby="round-comparison-title" data-testid="morning-round-comparison">
+  <h2 id="round-comparison-title">Comparison</h2>
+  <table aria-labelledby="round-comparison-title">
+    <thead>
+      <tr>
+        <td></td>
+        @for (column of comparison().columns; track $index) { <th scope="col">{{ column }}</th> }
+      </tr>
+    </thead>
+    <tbody>
+      @for (row of comparison().rows; track row.label) {
+        <tr>
+          <th scope="row">
+            {{ row.label }}
+            @if (words[row.judgement]; as word) { <app-status-indicator [tone]="tones[row.judgement]" [label]="word" [compact]="true" /> }
+          </th>
+          @for (value of row.values; track $index) { <td>{{ value }}</td> }
+        </tr>
+      }
+    </tbody>
+  </table>
+</section>

@@ -32,6 +32,9 @@ public static class PullGateDaemon
             Task.Delay, Console.Error.WriteLine, shutdown, identity);
     }
 
+    /// <summary>AGT-5566: the run kinds beside the ordinary gate that this worker knows.</summary>
+    private static readonly string[] RunKinds = [QuickCheckRuns.Kind];
+
     internal static readonly TimeSpan IdleInterval = TimeSpan.FromSeconds(2);
     internal static readonly TimeSpan BusyInterval = TimeSpan.FromSeconds(5);
 
@@ -46,7 +49,7 @@ public static class PullGateDaemon
             try
             {
                 using (var registration = await client.PostAsJsonAsync("api/pull-gates/register",
-                    new PullGateRegistration(name, identity), Json, shutdown))
+                    new PullGateRegistration(name, identity, RunKinds), Json, shutdown))
                 {
                     registration.EnsureSuccessStatusCode();
                     serverSlots = (await registration.Content.ReadFromJsonAsync<PullGateHost>(Json, shutdown))?.Slots ?? 1;
@@ -74,7 +77,7 @@ public static class PullGateDaemon
         RuntimeReaderIdentity? identity = null)
     {
         using var response = await client.PostAsJsonAsync("api/pull-gates/claim",
-            new PullGateClaimRequest(identity), Json, ct);
+            new PullGateClaimRequest(identity, RunKinds), Json, ct);
         response.EnsureSuccessStatusCode();
         if (response.StatusCode == System.Net.HttpStatusCode.NoContent) return null;
         var body = await response.Content.ReadAsStringAsync(ct);

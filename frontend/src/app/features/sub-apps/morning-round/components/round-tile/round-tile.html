@@ -1,0 +1,25 @@
+<article class="tile" [attr.data-testid]="'round-tile-' + tile().role.id" [attr.aria-label]="tile().name" [attr.aria-busy]="loading() || !tile().widget">
+  <!-- The listen button of the player (AGT-5607) goes to the end of this row. -->
+  <header class="who">
+    <img class="who__face" [class.who__face--absent]="tile().absent" [src]="portrait()" alt="" width="38" height="38" />
+    <h3 class="who__name">{{ tile().name }}@if (tile().name !== tile().role.title) { <span class="who__role">{{ tile().role.title }}</span> }</h3>
+  </header>
+  @if (tile().writing; as writing) {
+    <div class="writing" data-testid="round-tile-writing">
+      <app-status-indicator [compact]="true" [tone]="writing === 'writing' ? 'running' : 'neutral'" [label]="writing === 'writing' ? tile().name + ' is writing' : 'Waits'" />
+    </div>
+  } @else if (loading()) {
+    <p class="quiet">Loading the round</p>
+  } @else {
+    @if (tile().headline; as headline) { <p class="headline" data-testid="round-tile-headline">{{ headline }}</p> }
+    @if (tile().line; as line) {
+      <app-status-indicator class="line" data-testid="round-tile-line" [compact]="true" [wrap]="true" [tone]="line.tone" [label]="line.label" />
+    }
+    @if (tile().widget; as widget) { <app-report-widget-tile class="figure" data-testid="round-tile-figure" [widget]="widget" /> }
+    @else { <p class="quiet figure">Loading the figure</p> }
+  }
+  <footer class="foot">
+    @if (tile().deadline; as deadline) { <app-status-indicator data-testid="round-tile-deadline" tone="warning" [label]="deadline" /> }
+    <a class="foot__link" data-testid="round-tile-report" [href]="href()" [attr.aria-label]="'Full report by ' + tile().name">Full report →</a>
+  </footer>
+</article>

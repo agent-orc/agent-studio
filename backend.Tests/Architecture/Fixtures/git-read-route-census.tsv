@@ -309,6 +309,8 @@
 /api/projects/{projectName}/deploy/operations	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/deploy/operations/logs	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/deploy/quick-changes	free	-	-	-
+/api/projects/{projectName}/deploy/quick-changes/{cardKey}	free	-	-	-
+/api/projects/{projectName}/deploy/quick-changes/{cardKey}/pictures/{name}	free	-	-	-
 /api/projects/{projectName}/deploy/release-gate	free	-	-	-
 /api/projects/{projectName}/deploy/release-knowledge	reachable	gap	Deploy and environments	Repository root from the project registry
 /api/projects/{projectName}/deploy/release-pages	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
@@ -377,6 +379,11 @@
 /api/projects/{projectName}/milestones	free	-	-	-
 /api/projects/{projectName}/morning-round	free	-	-	-
 /api/projects/{projectName}/morning-round/board	reachable	measured-zero	-	-
+/api/projects/{projectName}/morning-round/runs	free	-	-	-
+/api/projects/{projectName}/morning-round/settings	free	-	-	-
+/api/projects/{projectName}/morning-round/skills	reachable	measured-zero	-	-
+/api/projects/{projectName}/morning-round/speech	free	-	-	-
+/api/projects/{projectName}/morning-round/speech/setting	free	-	-	-
 /api/projects/{projectName}/operator-sweeps	free	-	-	-
 /api/projects/{projectName}/post-work/shadow	free	-	-	-
 /api/projects/{projectName}/pipeline-definition	reachable	gap	Pipeline	Pipeline reads from the Git fact store
@@ -663,6 +670,8 @@
 /api/workbenches	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
 /api/workspace/model-calls/reports	free	-	-	-
 /api/workspace/screenshots	free	-	-	-
+/api/workspace/speech/	free	-	-	-
+/api/workspace/speech/sounds/{id}	free	-	-	-
 /api/workspace/summary	reachable	gap	Registry and diagnostics	Repository facts from the Git fact store
 /api/workspace/tokens/analysis	free	-	-	-
 /api/workspace/tokens/cli-window	free	-	-	-

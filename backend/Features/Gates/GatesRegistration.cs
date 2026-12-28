@@ -76,6 +76,10 @@ internal static class GatesRegistration
         registrationOrder.Add(830, () => registrations.AddHostedService<RemoteGateOrphanSweepService>());
         registrations.AddSingleton<PullGateTransport>();
         registrations.AddSingleton<ConventionalGateTransport>();
+        registrations.AddSingleton(new QuickCheckOutputStore(
+            AgentStudio.Gates.BatchGateStorageRoot.ForInstance(
+                hostEnvironment.ContentRootPath, hostConfiguration["TaskRepository"], "quick-checks")));
+        registrations.AddSingleton<QuickCheckTransport>();
         registrations.AddSingleton<GateShardTimingStore>();
         // AGT-3232: the conventional pull-or-SSH transport stays the primary gate host;
         // a subject that declares a sharded suite also spreads shards across

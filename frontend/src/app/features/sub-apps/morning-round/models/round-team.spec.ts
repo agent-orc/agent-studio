@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { GoalView } from '../../../../models/project-goals.model';
 import type { RoundProject } from './round-project';
 import { ROUND_ROLES } from './round-role';
-import { goalsOf, latestReport, memberOf, nameOf, type RoundInstance, type RoundReportRecord } from './round-team';
+import { latestReport, memberOf, nameOf, type RoundInstance, type RoundReportRecord } from './round-team';
 
 const ROLE = ROUND_ROLES.find(role => role.id === 'quality-lead')!;
 const PROJECT: RoundProject = { id: 'PROJ-1', name: 'One', shortCode: 'ONE', workspaceId: 'ws', workspaceName: 'W', segment: 'one' };
@@ -47,7 +46,7 @@ describe('latestReport', () => {
   it('takes the newest completed report of this instance', () => {
     const rows = [report('old', 9 * HOUR), report('new', 2 * HOUR), report('stub', HOUR, { state: 'stub' }), report('other', HOUR, { instanceId: 'I2' })];
     expect(latestReport(instance(), rows, NOW)).toEqual({
-      id: 'new', sentence: 'Says new', date: 'Today, 07:00', age: null, status: { label: 'Watch', tone: 'warning' },
+      id: 'new', sentence: 'Says new', date: 'Today, 07:00', publishedAtUtc: new Date(NOW - 2 * HOUR).toISOString(), age: null, status: { label: 'Watch', tone: 'warning' },
     });
     expect(latestReport(instance(), [rows[2], rows[3]], NOW)).toBeNull();
   });
@@ -63,25 +62,5 @@ describe('latestReport', () => {
     const old = latestReport(instance(), [report('r', 6 * 24 * HOUR)], NOW);
     expect(old?.date).toMatch(/^Tuesday,? 22 December$/);
     expect(old?.age).toBe('6 days old');
-  });
-});
-
-describe('goalsOf', () => {
-  const goal = (key: string, over: object) => ({ key, title: key, state: 'active', owner: 'owner', milestones: [], ...over }) as unknown as GoalView;
-
-  it('takes the goals this member leads, also under an earlier handle, without the ended ones', () => {
-    const goals = [
-      goal('lead', { teamLeadInstance: 'jordan', computedState: 'at-risk', milestones: [{ state: 'reached' }, { state: 'planned' }] }),
-      goal('earlier', { teamLeadInstance: 'jo' }),
-      goal('answers', { owner: 'jordan' }),
-      goal('not-placed', { owner: 'jordan', teamLeadRole: 'quality-lead' }),
-      goal('other', { teamLeadInstance: 'riley' }),
-      goal('ended', { teamLeadInstance: 'jordan', state: 'achieved' }),
-    ];
-    const own = goalsOf(instance({ previousHandles: ['jo'] }), goals);
-    expect(own.map(row => row.key)).toEqual(['lead', 'earlier', 'answers']);
-    expect(own[0]).toMatchObject({ tone: 'warning', steps: [true, false], note: '1 of 2 steps' });
-    expect(own[1].note).toBe('');
-    expect(goalsOf(instance({ handle: null }), [goal('nobody', { teamLeadRole: 'x', teamLeadInstance: null })])).toEqual([]);
   });
 });

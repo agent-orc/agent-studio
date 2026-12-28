@@ -11,7 +11,8 @@ import { setTheme, type Theme } from './theme';
  * A delivered concept card on the isolated demo stack (AGT-5018): a concept card
  * in Human review with its own committed Dossier and a passing concept review,
  * shared by the Concept tab specs. `extraFiles` adds files below the Dossier
- * folder, such as the HTML mockups the AGT-5027 previews frame.
+ * folder, such as the HTML mockups the AGT-5027 previews frame. `windowCards`
+ * names the cards each option of the retention window starts (AGT-5556).
  */
 export const PROJECT = 'Demo App';
 const DESIGN = resolve(__dirname, '..', '..', '..', 'docs', 'design');
@@ -31,7 +32,8 @@ export async function openCard(page: Page, concept: Planted, theme: Theme): Prom
 }
 
 /** A delivered concept card in Human review with its own placed, reviewed Dossier. */
-export async function plantConcept(label: string, extraFiles: Readonly<Record<string, string>> = {}): Promise<Planted> {
+export async function plantConcept(label: string, extraFiles: Readonly<Record<string, string>> = {},
+  windowCards?: Readonly<Record<string, readonly string[]>>): Promise<Planted> {
   const watchPaths = await api<WatchPath[]>('/api/watch-paths');
   const wp = watchPaths.find(candidate => candidate.name === PROJECT) ?? watchPaths[0];
   const suffix = `${Date.now().toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`;
@@ -44,7 +46,7 @@ export async function plantConcept(label: string, extraFiles: Readonly<Record<st
     { timeout: 30_000 }).not.toBeNull();
   const key = (await readCard(created.id, wp.path)).key!;
   const slug = `concept-review-${label}-${suffix}`;
-  writeDossier(resolve(process.env['PW_E2E_WORKSPACE']!, 'projects', 'demo-app'), slug, key, extraFiles);
+  writeDossier(resolve(process.env['PW_E2E_WORKSPACE']!, 'projects', 'demo-app'), slug, key, extraFiles, windowCards);
 
   await moveJob(created.id, wp.path, '5-human-review');
   const folder = (await getJob(created.id, wp.path)).folderPath;
@@ -85,7 +87,7 @@ async function seedPassingConceptReview(jobId: string, watchPath: string): Promi
 }
 
 function writeDossier(repository: string, slug: string, cardKey: string,
-  extraFiles: Readonly<Record<string, string>>): void {
+  extraFiles: Readonly<Record<string, string>>, windowCards?: Readonly<Record<string, readonly string[]>>): void {
   const directory = join(repository, 'docs', slug);
   mkdirSync(directory, { recursive: true });
   writeFileSync(join(directory, 'workbench.json'), JSON.stringify({
@@ -100,6 +102,7 @@ function writeDossier(repository: string, slug: string, cardKey: string,
         options: { 'window-7': '7 days', 'window-30': '30 days' }, recommended: 'window-30',
         recommendation: '30 days covers a full monthly reporting cycle.',
         rationale: 'Most customers download their exports once a month.', status: 'open',
+        ...(windowCards ? { optionCards: windowCards } : {}),
       },
       {
         id: 'CR-D2', decisionId: 'proof', title: 'Deletion proof',

@@ -170,6 +170,7 @@
   <ItemGroup>
     <Content Include="..\prompts\runtime\*.md" Link="prompts\runtime\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\prompts\runtime\*.md.meta.json" Link="prompts\runtime\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\prompts\runtime\morning-round\*.md;..\prompts\runtime\morning-round\*.md.meta.json" Link="prompts\runtime\morning-round\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="..\build-manifest.json" Link="build-manifest.json" CopyToOutputDirectory="PreserveNewest" Condition="Exists('..\build-manifest.json')" />
     <EmbeddedResource Include="../.agents/skills/**/*"
                       Exclude="../.agents/skills/**/scripts/**;../.agents/skills/**/tests/**"
@@ -222,6 +223,28 @@
     </PropertyGroup>
     <ItemGroup>
       <AssemblyMetadata Include="StudioDesignRuleRevision" Value="$(DesignRuleRevision)" />
+    </ItemGroup>
+  </Target>
+  <!-- AGT-5535: the deploy service compares this digest to find a changed sign-in.
+       sign-in-sources.txt names the files, one repository path per line. A listed
+       file that does not exist fails the build. -->
+  <Target Name="DigestSignInSources" BeforeTargets="GetAssemblyAttributes">
+    <ReadLinesFromFile File="$(MSBuildProjectDirectory)/sign-in-sources.txt">
+      <Output TaskParameter="Lines" ItemName="SignInSourceName" />
+    </ReadLinesFromFile>
+    <ItemGroup>
+      <SignInSource Include="@(SignInSourceName->'$(MSBuildProjectDirectory)/../%(Identity)')" />
+    </ItemGroup>
+    <GetFileHash Files="@(SignInSource)" Algorithm="SHA256">
+      <Output TaskParameter="Items" ItemName="SignInSourceHash" />
+    </GetFileHash>
+    <PropertyGroup>
+      <SignInSourceNames>@(SignInSourceName)</SignInSourceNames>
+      <SignInSourceHashes>@(SignInSourceHash->'%(FileHash)')</SignInSourceHashes>
+    </PropertyGroup>
+    <ItemGroup>
+      <AssemblyMetadata Include="StudioSignInSources"
+                        Value="$([MSBuild]::StableStringHash('$(SignInSourceNames)|$(SignInSourceHashes)', 'Sha256'))" />
     </ItemGroup>
   </Target>
 </Project>
