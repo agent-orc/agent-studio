@@ -23,7 +23,7 @@ describe('SUB_APPS', () => {
       for (const path of app.icon) expect(path).toMatch(/^[Mm]/);
       expect(['experiment', 'adopted']).toContain(app.state);
       expect(isDay(app.since), 'since is a day').toBe(true);
-      for (const route of app.reads) expect(route, 'a GET, or the one POST that only reads').toMatch(/^(?:GET \/api\/|POST \/api\/operator\/attention\/detail$)/);
+      for (const route of app.reads) expect(route, 'a GET, or a POST that only reads').toMatch(/^(?:GET \/api\/|POST \/api\/(?:operator\/attention\/detail|tasks\/reference-status)$)/);
       for (const route of app.actions) expect(route).toMatch(/^(POST|PUT|PATCH|DELETE) \/api\//);
       expect(typeof app.phone).toBe('boolean');
       expect(typeof await app.load()).toBe('function');
