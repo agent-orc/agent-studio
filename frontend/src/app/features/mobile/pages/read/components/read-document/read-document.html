@@ -43,7 +43,7 @@
           }
         </article>
         @if (sent(); as text) { <p #sentMessage class="m-hint" role="status" data-testid="read-sent">{{ text }}</p> }
-        <app-read-questions #questionCards [questions]="questions()" [locked]="busy()" (picked)="pick($event)" />
+        <app-read-questions #questionCards [questions]="questions()" [locked]="busy()" [pages]="questionPages()" (picked)="pick($event)" />
       }
     }
   } @else {

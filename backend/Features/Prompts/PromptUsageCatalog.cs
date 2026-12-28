@@ -34,7 +34,11 @@ internal static class PromptUsageCatalog
     {
         ["prod-promotion-verdict.md"] = new[]
         {
-            new PromptUsageRef("ProdPromotionVerdictRunner", "ReadAsync", "Requests a read-only verdict on an exact production promotion candidate."),
+            new PromptUsageRef("ReleaseVerdictRunner", "ReadAsync", "Requests a read-only verdict on an exact production promotion candidate."),
+        },
+        ["beta-release-verdict.md"] = new[]
+        {
+            new PromptUsageRef("ReleaseVerdictRunner", "ReadAsync", "Asks the release manager whether the ready Beta version of a project goes to Master."),
         },
         ["runner-fresh-start.md"] = new[]
         {

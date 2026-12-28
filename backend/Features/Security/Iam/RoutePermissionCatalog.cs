@@ -351,7 +351,7 @@ public static class RoutePermissionCatalog
             "/api/projects/{}/deploy/runbooks/runs/{}", "/api/projects/{}/deploy/runbooks/runs/{}/log",
             "/api/projects/{}/deploy/release-knowledge", "/api/projects/{}/deploy/settings",
             "/api/projects/{}/deploy/quick-changes", "/api/projects/{}/deploy/quick-changes/{}",
-            "/api/projects/{}/deploy/quick-changes/{}/pictures/{}");
+            "/api/projects/{}/deploy/quick-changes/{}/pictures/{}", "/api/projects/{}/deploy/beta-release");
         Add("PUT", IamPermissions.WorkspaceAdminister, "/api/projects/{}/deploy/settings", "/api/projects/{}/acceptance-rail",
             "/api/projects/{}/green-deploy-release", "/api/projects/{}/voice-conversation");
         // Release notes are product copy, written like project documentation.
@@ -368,6 +368,9 @@ public static class RoutePermissionCatalog
             "/api/projects/{}/deploy/releases/{}/deployments", "environmentId");
         Environment("POST", IamPermissions.EnvironmentProductionDeployApprove,
             "/api/projects/{}/deploy/deployments/{}/approve", IamEnvironments.Production);
+        // AGT-5572: releasing the Beta to Master is the same approval in one step.
+        Environment("POST", IamPermissions.EnvironmentProductionDeployApprove,
+            "/api/projects/{}/deploy/beta-release", IamEnvironments.Production);
         Environment("POST", IamPermissions.EnvironmentProductionDeployApprove,
             "/api/projects/{}/deploy/deployments/{}/reject", IamEnvironments.Production);
         Environment("POST", IamPermissions.EnvironmentProductionDeploy,

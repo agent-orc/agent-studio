@@ -57,6 +57,7 @@ POST /api/projects/{projectId}/completed-lane/audit | Review
 POST /api/projects/{projectId}/delivery-claims/reconcile | Review
 POST /api/projects/{projectName}/brief-check/evaluate | Preview
 POST /api/projects/{projectName}/build-profile/validate | Preview
+POST /api/projects/{projectName}/deploy/beta-release | Start
 POST /api/projects/{projectName}/deploy/deployments/{deploymentId}/approve | Continue
 POST /api/projects/{projectName}/deploy/deployments/{deploymentId}/cancel | Continue
 POST /api/projects/{projectName}/deploy/deployments/{deploymentId}/intervention | Continue
