@@ -6,12 +6,18 @@ using AgentStudio.Registry;
 using AgentStudio.Shared;
 using AgentStudio.Tasks;
 using AgentStudio.Watcher;
+using System.Text.Json.Serialization;
 
 namespace AgentStudio.TeamMembers;
 
 /// <summary>Body for <c>POST /api/workspaces/{id}/team-members/items/{itemId}/decision</c>.</summary>
-public sealed record TeamMemberItemDecision(string Outcome, string? Reason = null, DateTime? ReviewAtUtc = null,
-    string? MeasuredResult = null);
+public sealed record TeamMemberItemDecision(string? Outcome = null, string? Reason = null, DateTime? ReviewAtUtc = null,
+    string? MeasuredResult = null)
+{
+    /// <summary>AGT-5548: the text of one option of a decision request. It implies the outcome <c>accepted</c>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ChosenOption { get; init; }
+}
 
 /// <summary>A decision the lifecycle refuses with <c>409</c>, for example an already-decided item.</summary>
 public sealed class TeamMemberDecisionConflictException(string code, string message) : Exception(message)
@@ -79,16 +85,8 @@ public sealed class TeamMemberProposalLifecycle
         if (item.RoleId == PlatformRole.Id && TeamMemberDecisionV1.Includes(item) &&
             (managerId is not null || string.IsNullOrWhiteSpace(actor)))
             throw new TeamMemberDecisionConflictException("platform-owner-approval-required", "Only the Owner decides Platform proposals and requests.");
-        var outcome = request.Outcome?.Trim().ToLowerInvariant() ?? "";
-        var valid = item.Kind switch
-        {
-            TeamMemberItemKinds.Proposal => outcome is Accepted or Rejected or Deferred or "changed",
-            TeamMemberItemKinds.DecisionRequest or TeamMemberItemKinds.Objection =>
-                outcome is Accepted or Rejected or Resolved or "changed",
-            _ => outcome == Resolved,
-        };
-        if (!valid)
-            throw new ArgumentException("This outcome is unavailable for the team member item kind.");
+        var (outcome, refusal) = TeamMemberItemDecisionPolicy.Decide(item.Kind, item.Options, request);
+        if (refusal is not null) throw new ArgumentException(refusal);
         if (outcome == "changed" && string.IsNullOrWhiteSpace(request.Reason))
             throw new ArgumentException("Describe the owner's change.");
         if (request.MeasuredResult is { Length: > 1_200 })
@@ -123,7 +121,8 @@ public sealed class TeamMemberProposalLifecycle
                 break;
         }
         return _items.RecordDecision(workspaceId, itemId, outcome, reason, now, deferredUntil, promoted, actor,
-                string.IsNullOrWhiteSpace(request.MeasuredResult) ? null : request.MeasuredResult.Trim(), managerId, managerSources, managerCitations, managerRun)
+                string.IsNullOrWhiteSpace(request.MeasuredResult) ? null : request.MeasuredResult.Trim(), managerId, managerSources, managerCitations, managerRun,
+                request.ChosenOption)
             ?? throw new TeamMemberDecisionConflictException("team-member-item-already-decided", "The team member item is already decided.");
     }
 

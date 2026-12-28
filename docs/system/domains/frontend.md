@@ -458,7 +458,11 @@ lives in `features/mobile/`:
   reads the detail with `view: "brief"` and sends the answer through the
   desktop's calls: `decideCard`, `WorkbenchDecisionStore`,
   `DecisionActionService`, the operator approval and decision record routes,
-  and `continueJob` for a stuck card. A repeat after a lost connection reuses
+  and `continueJob` for a stuck card. A question of a team member (kind
+  `team-member-item`) is read from its item and answered with `chosenOption` on the
+  decision route of the item. That route takes no revision, so the service reads the
+  item again first and sends nothing when the question changed; a comment is
+  sent as `reason`. A repeat after a lost connection reuses
   the idempotency key. A question that the detail marks with `acceptsOwnAnswer`
   also takes the person's own words, and every answer can carry a comment. It is
   written in `app-comment-field` (`components/comment-field/`, four rows that grow
@@ -686,7 +690,9 @@ conversation (below) starts lookups. "Schedule and skills" saves at once.
   project and for the whole workspace (operator approvals name no project).
   `roleOfQuestion` in `models/round-question.ts` picks the page: release and deploy
   for the release manager, `environment.incident-open` for deployment and hosting,
-  all else for the chief of staff.
+  all else for the chief of staff. A question of a team member stands on the page of
+  that member, whatever its title says; one of a member without a page in this round
+  goes to the chief of staff.
 - `RoundAnswersService` keeps the chosen answers in memory, for as long as the round
   is open, and sends them one after the other through `DecideQuestionService`, so the
   requests are those of the Decide page. An answer the server refuses with `step-up-required`

@@ -130,6 +130,25 @@ public sealed partial class TeamMemberOccurrenceTests : IDisposable
         Assert.Equal(10, TeamMemberGroundsPolicy.DecisionGrounds(decided, 30_000, json).Decisions!.Count);
     }
 
+    [Theory]
+    [InlineData(4_000)]
+    [InlineData(200)]
+    public void A_long_comment_does_not_hide_the_chosen_option_or_older_decisions(int length)
+    {
+        var json = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+        var comment = new string('a', length);
+        TeamMemberDecisionV1 Decided(string id, string reason, string? option, int minutes) => new(id, "prs_one", "decision-request",
+            "Choose a day", "Question", [], Now, "accepted", new("accepted", reason, "owner", Now.AddMinutes(minutes)) { ChosenOption = option });
+
+        var (packed, _) = TeamMemberGroundsPolicy.DecisionGrounds(
+            [Decided("older", "Fine.", null, 0), Decided("newest", comment, "On Monday", 1)], 8_000, json);
+
+        Assert.Equal(["newest", "older"], packed!.Select(row => row.Id));
+        Assert.Equal("On Monday", packed![0].ChosenOption);
+        Assert.InRange(packed[0].Reason!.Length, 1, 200);
+        Assert.Equal(length <= 200, packed[0].Reason == comment);
+    }
+
     [Fact]
     public void Unresolvable_reference_and_out_of_scope_project_fail_the_receipt()
     {
@@ -172,6 +191,28 @@ public sealed partial class TeamMemberOccurrenceTests : IDisposable
             [new TeamMemberEvidenceV1("card:one", true)]));
         Assert.Equal(0.5, TeamMemberImportanceService.CapConfidence(1,
             [new TeamMemberEvidenceV1("card:one"), new TeamMemberEvidenceV1("case:one")]));
+    }
+
+    [Fact]
+    public void Option_notes_are_optional_and_name_one_consequence_per_option()
+    {
+        var activation = Warden();
+        var grounds = new TeamMemberGroundsV1(1, "key", activation.TeamMemberId, activation.RoleId!, "main",
+            activation.DescriptorRevision, activation.DescriptorDigest,
+            [new("card:one", "card", "Alpha", 20, "A card", true)], []);
+        var request = Draft("Alpha", "card:one") with
+        {
+            Kind = TeamMemberItemKinds.DecisionRequest, Body = "Without an answer nothing changes.",
+            Options = ["Daily", "Weekly"], RecommendedOption = "Daily", DeadlineUtc = Now.AddDays(1),
+        };
+        string? Validate(TeamMemberItemDraftV1 draft) =>
+            TeamMemberOutputValidator.Validate(new([draft]), grounds, activation, [], [], [], Now);
+
+        Assert.Null(Validate(request));
+        Assert.Null(Validate(request with { OptionNotes = ["More load.", "Less data."] }));
+        foreach (var notes in new string[][] { ["More load."], ["More load.", " "], ["More load.", new('x', 301)] })
+            Assert.Equal("decision-option-notes-invalid", Validate(request with { OptionNotes = notes }));
+        Assert.Equal("decision-option-notes-invalid", Validate(Draft("Alpha", "card:one") with { OptionNotes = ["More load."] }));
     }
 
     [Fact]

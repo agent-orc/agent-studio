@@ -106,7 +106,7 @@
           <p class="decisions__hint">{{ answers.state() === 'ready' ? 'No decision waits for you here.' : answers.state() === 'loading' ? 'Loading the questions' : 'The questions could not be read' }}</p>
         }
         @if (member(); as person) {
-          <a class="link" data-testid="morning-round-team-questions" [href]="memberHref()">Questions {{ person.name }} asks in own reports are on the Team page</a>
+          <a class="link" data-testid="morning-round-team-questions" [href]="memberHref()">Proposals and objections of {{ person.name }} are on the Team page</a>
         }
       </section>
     </div>

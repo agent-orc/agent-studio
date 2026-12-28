@@ -99,6 +99,7 @@ public static class TeamMemberRunReasons
         ["item-schema-invalid"] = WrongFormat,
         ["proposal-schema-invalid"] = WrongFormat,
         ["decision-options-invalid"] = WrongFormat,
+        ["decision-option-notes-invalid"] = WrongFormat,
         ["draft-card-kind-invalid"] = WrongFormat,
         ["proposal-lesson-invalid"] = "The answer proposed a lesson that only the improvement scout may propose.",
         ["proposal-improvement-invalid"] = "The answer proposed an improvement without a valid target.",
