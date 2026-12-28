@@ -111,6 +111,7 @@ export class SecretsService {
       return;
     }
     this.state.set('loading');
+    this.error.set(null);
     this.http.get<SecretOverview>('/api/secrets').subscribe({
       next: overview => {
         this.overview.set(overview);
@@ -147,6 +148,27 @@ export class SecretsService {
   revoke(scope: SecretScopeKey, name: string, version: number | null): Observable<SecretMetadata> {
     return this.mutate(this.http!.post<SecretMetadata>(
       `${secretScopeRoute(scope)}/${encodeURIComponent(name)}/revoke`, { version }));
+  }
+
+  /** Removes the secret with every version. One that is already gone counts as removed. */
+  remove(scope: SecretScopeKey, name: string): Observable<void> {
+    this.error.set(null);
+    return this.http!.delete<void>(`${secretScopeRoute(scope)}/${encodeURIComponent(name)}`).pipe(
+      catchError((error: unknown) => {
+        if (error instanceof HttpErrorResponse && error.status === 404) return of(undefined);
+        throw error;
+      }),
+      map(() => {
+        const current = this.overview();
+        if (current) {
+          this.overview.set({ ...current, secrets: current.secrets.filter(item => item.reference !== `secret://${scope}/${name}`) });
+        }
+      }),
+      catchError((error: unknown) => {
+        this.error.set(messageOf(error));
+        throw error;
+      }),
+    );
   }
 
   selectBackend(binding: SecretBackendBinding): Observable<SecretBackendBinding> {

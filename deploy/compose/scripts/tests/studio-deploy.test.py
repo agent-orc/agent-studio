@@ -1434,23 +1434,26 @@ service = next((name for name, value in state.items() if value is entry), None)
 if args[:2] == ["compose", "--project-directory"] and args[3] != "ps":
     # The review Compose project.
     entry = state[args[-1]]
-    if args[3] == "stop": entry["exit"] = "137" if args[-1] in named("stuck") else "0"
+    if args[3] == "stop": entry.update(exit="137" if args[-1] in named("stuck") else "0", status="exited")
     else:
         ref = os.environ["REVIEW_IMAGE_REF"]
-        entry.update(id=entry["id"] + "+", image=image(ref)[0], ref=ref, restarts=0)
+        entry.update(id=entry["id"] + "+", image=image(ref)[0], ref=ref, restarts=0, status="running")
     save()
 elif args[0] == "inspect" and ("State.ExitCode" in args[2] or "RestartCount" in args[2] or "Config" in args[2]
-                               or "{{.State.Health.Status}}" == args[2]):
+                               or args[2] in ("{{.State.Health.Status}}", "{{.State.Status}}")):
     if "RestartCount" in args[2]:
         if service in named("loop") and entry["image"] != "id-review:old":
             entry["restarts"] += 1
             save()
         print(entry["id"] + "/start " + str(entry["restarts"]))
     elif "ExitCode" in args[2]: print(entry["exit"])
+    elif "{{.State.Status}}" == args[2]: print(entry.get("status", "running"))
     elif "json" in args[2]: print(json.dumps(["RUNNER_RELEASE_ID=" + entry["image"], "RUNNER_RELEASE_COMMIT=" + image(entry["image"])[1]]))
     elif "Config.Image" in args[2]: print(entry.get("ref", "review:old"), entry["image"])
     else: print("unhealthy" if entry["image"] in named("unhealthy") else "healthy")
 elif args[0] == "top":
+    if next(value for value in state.values() if value["id"] == args[1]).get("status", "running") != "running":
+        sys.exit("Error response from daemon: container " + args[1] + " is not running")
     rows = stub / ("top-" + next(name for name, value in state.items() if value["id"] == args[1]))
     print("PID ELAPSED COMMAND\\n7 90000 /opt/agent-host/agent-host --role x" + ("\\n" + rows.read_text() if rows.exists() else ""))
 elif args[0] == "cp":
@@ -1651,6 +1654,11 @@ def run(argv, **options):
             with (stub / "calls").open("a") as log: log.write("review file operation " + " ".join(words[4:]) + "\\n")
             return subprocess.CompletedProcess(argv, 0, "", "")
         argv = words
+        if scenario.get("sleep_after") in words:
+            # The command still ends well. Then the host sleeps.
+            result = start(argv, **options)
+            (stub / "asleep").write_text("client client-2 coding")
+            return result
     if argv[0] != "docker" or "cp" in argv or "up" in argv and "--project-directory" not in argv: return start(argv, **options)
     output, caller, code, error = io.StringIO(), (sys.argv, os.getcwd()), 0, ""
     try:
@@ -2039,6 +2047,22 @@ class HostsTests(SwitchFixture):
         self.assertEqual((set(self.hosts().values()), self.closed()), ({"done"}, set()))
         for client in ("client", "client-2", "coding"):
             self.assertEqual([entry[2] for entry in self.admission() if entry[:2] == ["resume", client]], [self.commit])
+
+    def test_host_that_sleeps_with_a_stopped_container_is_updated_when_it_is_back(self):
+        self.switched()
+        self.assertEqual(self.follow(sleep_after="stop"), 0, self.output)
+        self.assertEqual(json.loads(self.containers.read_text())["review"]["status"], "exited")
+        self.assertEqual((self.hosts()[self.review], self.closed()), ("asleep", {"client", "client-2", "coding"}))
+        (self.root / "asleep").unlink()
+        self.assertEqual(self.follow(), 0, self.output)
+        self.assertEqual((set(self.hosts().values()), self.closed()), ({"done"}, set()))
+
+    def test_stop_signal_after_a_lost_installation_ends_the_wait_for_a_busy_host(self):
+        self.switched()
+        self.busy("runner", 10**9)
+        self.assertEqual(self.follow(sleep_after="stop", stop_at=12000, signal=signal.SIGTERM, host_poll=600), 1, self.output)
+        self.assertIn("deploy interrupted by signal 15", self.output)
+        self.assertEqual(self.hosts_record()["outcome"], "stopped-before-switch")
 
     def test_restart_loop_puts_the_last_release_back_and_stops_the_rollout(self):
         self.switched()

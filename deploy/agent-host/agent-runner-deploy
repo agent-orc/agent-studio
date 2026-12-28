@@ -1469,10 +1469,13 @@ promote_closed_release() {
   # Never touch an upload of an operator in the normal incoming directory.
   incoming_root="$closed_host_upload"
   rm -rf --one-file-system -- "$incoming_root"
-  install -d -o "$service_user" -g "$service_group" -m 0750 "$incoming_root"
+  # The agent gets the directory only after the copy. Before that it could place a
+  # symbolic link in it, and root would write to the target of the link.
+  install -d -o root -g root -m 0700 "$incoming_root"
   # No mode of the source: a set-user-ID bit must not reach a file of root.
   cp -R --no-preserve=all -- "$source/." "$incoming_root/"
   [[ ! -f "$incoming_root/agent-host" || -L "$incoming_root/agent-host" ]] || chmod 0755 "$incoming_root/agent-host"
+  chown "$service_user:$service_group" "$incoming_root"
   promote_release_after_review_drain
 }
 

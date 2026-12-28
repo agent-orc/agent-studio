@@ -190,10 +190,23 @@ public class TaskScannerArtifactsTests : IDisposable
         File.WriteAllText(Path.Combine(dir, "aspect-code-quality.md"), "verdict: ok");
         File.WriteAllText(Path.Combine(dir, "exploration.htm"), "<button>switch</button>");
 
+        // The refused files must exist: the reader also returns null for a missing file.
+        var outsideJobRoot = Path.Combine(dir, "..", "escape.md");
+        var inSubfolder = Path.Combine(dir, "logs", "inner.md");
+        var unsupportedType = Path.Combine(dir, "not-markdown.txt");
+        Directory.CreateDirectory(Path.Combine(dir, "logs"));
+        File.WriteAllText(outsideJobRoot, "outside the job root");
+        File.WriteAllText(inSubfolder, "inside a subfolder");
+        File.WriteAllText(unsupportedType, "unsupported file type");
+
         var scanner = BuildScanner();
 
         Assert.Equal("verdict: ok", scanner.ReadJobFile("read-aspect", "aspect-code-quality.md", _watchPath));
         Assert.Equal("<button>switch</button>", scanner.ReadJobFile("read-aspect", "exploration.htm", _watchPath));
+
+        Assert.True(File.Exists(outsideJobRoot));
+        Assert.True(File.Exists(inSubfolder));
+        Assert.True(File.Exists(unsupportedType));
         Assert.Null(scanner.ReadJobFile("read-aspect", "../escape.md", _watchPath));
         Assert.Null(scanner.ReadJobFile("read-aspect", "logs/inner.md", _watchPath));
         Assert.Null(scanner.ReadJobFile("read-aspect", "not-markdown.txt", _watchPath));

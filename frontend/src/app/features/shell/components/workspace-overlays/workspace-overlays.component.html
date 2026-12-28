@@ -99,6 +99,11 @@
           <app-github-app-panel />
         }
       }
+      @case ('gemini') {
+        @defer (on immediate) {
+          <app-gemini-key-card />
+        }
+      }
       @case ('secrets') {
         @defer (on immediate) {
           <app-secrets-panel [projects]="watchPaths()" />

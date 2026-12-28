@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""Write Cloudflare's IPv4 ranges into the files of the public entrance (AGT-5601).
+
+    update-cloudflare-ranges [--check]
+
+Source: deploy/compose/monolith-networked/cloudflare-ips.caddy, which
+update-cloudflare-ips.sh beside it refreshes. Targets: the Traefik values and
+the firewall example. --check writes nothing and exits 1 when a target differs.
+"""
+
+import ipaddress
+from pathlib import Path
+import re
+import sys
+
+HOSTING = Path(__file__).resolve().parent
+SOURCE = HOSTING.parents[1] / "compose/monolith-networked/cloudflare-ips.caddy"
+# Target -> how one range is written there.
+TARGETS = {
+    HOSTING / "environment-repository/clusters/hosting/platform/ingress.yaml": "- {}",
+    HOSTING / "firewall/hosting.nft.example": "{},",
+}
+BLOCK = re.compile(r"(?ms)^(?P<indent> *)(?P<begin># BEGIN cloudflare-ipv4[^\n]*\n).*?^ *# END cloudflare-ipv4$")
+
+
+def ranges():
+    entries = re.findall(r"(?m)^\s+([0-9A-Fa-f.:]+/[0-9]+)", SOURCE.read_text())
+    found = [entry for entry in entries if ipaddress.ip_network(entry).version == 4]
+    if not found:
+        raise SystemExit(f"{SOURCE} lists no IPv4 range")
+    return found
+
+
+def rewritten(text, line, name):
+    def block(match):
+        indent = match["indent"]
+        lines = "".join(f"{indent}{line.format(entry)}\n" for entry in ranges())
+        return f"{indent}{match['begin']}{lines}{indent}# END cloudflare-ipv4"
+
+    text, count = BLOCK.subn(block, text)
+    if count != 1:
+        raise SystemExit(f"{name} needs exactly one cloudflare-ipv4 block, found {count}")
+    return text
+
+
+def main(arguments):
+    if arguments not in ([], ["--check"]):
+        raise SystemExit("Usage: update-cloudflare-ranges [--check]")
+    # Compute every file before the first write, so an error changes nothing.
+    changes = {}
+    for path, line in TARGETS.items():
+        current = path.read_text()
+        wanted = rewritten(current, line, path.name)
+        if wanted != current:
+            changes[path] = wanted
+    for path, wanted in changes.items():
+        if arguments:
+            print(f"{path} differs from {SOURCE.name}", file=sys.stderr)
+        else:
+            path.write_text(wanted)
+            print(f"Updated {path}")
+    if not changes:
+        print("The Cloudflare ranges match their source.")
+    return 1 if arguments and changes else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

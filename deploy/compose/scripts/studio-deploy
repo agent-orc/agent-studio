@@ -2767,6 +2767,10 @@ class ReviewContainer:
         return self.inspect("{{.State.Health.Status}}") == "healthy"
 
     def processes(self):
+        # A connection that ended between stop and start leaves the container down. It then runs nothing,
+        # and docker top would fail.
+        if self.inspect("{{.State.Status}}") not in ("running", "paused"):
+            return []
         lines = self.driver.review_repeat("docker", "top", self.container, "-eo", "pid,etimes,args").splitlines()[1:]
         return [(int(pid), int(seconds), argv) for pid, seconds, argv in (line.split(None, 2) for line in lines)]
 
@@ -3045,6 +3049,10 @@ class Hosts(Installation):
                 heed_signals()
             self.publish_reader(host)
             self.prove(host)
+        except Unreachable:
+            # The other hosts still have their turn, and a stop signal must end it.
+            heed_signals()
+            raise
         except Abort:
             raise
         except ERRORS as error:
