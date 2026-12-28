@@ -90,6 +90,7 @@ export interface DecisionDelivery {
   stop?: {
     code: string;
     reason: string;
+    plainReason?: string;
     aspect?: string | null;
     runAttemptId?: string | null;
     reviewAttemptId?: string | null;
@@ -128,6 +129,7 @@ export interface DecisionDetail {
   question?: string | null;
   requester: DecisionEvidence<string>;
   whyNow: string;
+  plainReason?: string;
   observedAt?: string | null;
   whatWaits: DecisionEvidence<{ key: string; link?: DecisionLink | null }[]>;
   noAnswerOutcome: DecisionEvidence<string>;
@@ -192,7 +194,7 @@ export function evidenceValue<T>(evidence?: DecisionEvidence<T> | null): T | nul
 
 export function evidenceHref(link: DecisionLink): string | null {
   if (/^\/api\//.test(link.href)) return link.href;
-  if (/^\/workspace\/settings\//.test(link.href)) return '#' + link.href;
+  if (/^\/(workspace\/settings|projects)\//.test(link.href)) return '#' + link.href;
   return null;
 }
 

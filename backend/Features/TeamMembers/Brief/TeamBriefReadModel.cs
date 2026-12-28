@@ -15,11 +15,11 @@ namespace AgentStudio.TeamMembers;
 /// A result is a completed report, an entry of a goal session, a checked card or a proposed milestone;
 /// a planned run that did not happen left a stub and is never one.
 /// </summary>
-internal sealed class TeamBriefReadModel(TeamMemberActivationStore activations, AccessSecurityStore security,
+internal sealed partial class TeamBriefReadModel(TeamMemberActivationStore activations, AccessSecurityStore security,
     TeamMemberSchedulingService scheduling, TeamMemberReportStore reports, TeamMemberItemStore items,
     WorkspaceSettingsService settings, WorkspaceQuotaService quota, ProjectRegistry projects, TaskScannerService scanner,
-    GoalService goals, GoalStateService states, GoalJournal journal, GoalJournalStore journalStore, MilestoneStore milestones,
-    ProjectDocsService docs, TimeProvider clock)
+    TeamStandingReader standings, GoalService goals, GoalStateService states, GoalJournal journal, GoalJournalStore journalStore,
+    MilestoneStore milestones, ProjectDocsService docs, TimeProvider clock)
 {
     internal const int ActivityLimit = 20;
     internal const int MemberResults = 5;
@@ -29,12 +29,16 @@ internal sealed class TeamBriefReadModel(TeamMemberActivationStore activations, 
     internal TeamBriefResponse Read(HttpContext context, string workspaceId)
     {
         var view = View(context, workspaceId);
-        var results = Results(view, view.Members);
+        return Read(context, view, Results(view, view.Members));
+    }
+
+    private TeamBriefResponse Read(HttpContext context, TeamView view, IReadOnlyList<PendingResult> results)
+    {
         var last = results.GroupBy(result => result.Result.Member).ToDictionary(group => group.Key, group => group.First().Resolve());
         var standing = view.Standing;
         return new(
             new(standing.State, standing.SinceUtc, standing.Reason, standing.PermissionEndsAtUtc, standing.Permission,
-                StudioDecisionContext.Owner(context, security) is not null, standing.Members.Count,
+                security.TeamGrantDuration(view.WorkspaceId), StudioDecisionContext.Owner(context, security) is not null, standing.Members.Count,
                 standing.Members.Count(member => member.Works)),
             view.Projects.SelectMany(project => Goals(view, project)).OrderBy(goal => goal.Kind == TeamBriefGoalKinds.Limit)
                 .ThenBy(goal => Order(goal.State)).ThenBy(goal => goal.Since ?? DateTime.MaxValue)
@@ -42,6 +46,17 @@ internal sealed class TeamBriefReadModel(TeamMemberActivationStore activations, 
             view.Members.Select(member => Member(view, member, last.GetValueOrDefault(member.InstanceId!)))
                 .OrderBy(member => member.Name, StringComparer.OrdinalIgnoreCase).ToArray(),
             results.Take(ActivityLimit).Select(result => result.Resolve()).ToArray());
+    }
+
+    /// <summary>The achieved, closed and dropped goals of the readable projects, newest first (AGT-5558).</summary>
+    internal TeamBriefArchiveResponse ReadArchive(HttpContext context, string workspaceId)
+    {
+        var view = View(context, workspaceId);
+        return new(view.Projects.SelectMany(project => view.GoalList(project)
+                .Where(goal => GoalContracts.IsArchived(goal.Type, goal.State))
+                .Select(goal => new TeamBriefArchivedGoal(project.Id, goal.Key, view.Text.Title(goal.Title), goal.State,
+                    goal.Responsible.Name ?? goal.OwnerName, GoalStanding.Date(goal.ArchivedAt))))
+            .OrderByDescending(goal => goal.At ?? DateTime.MinValue).ThenBy(goal => goal.Key, StringComparer.Ordinal).ToArray());
     }
 
     /// <summary>One goal with its steps, journal and documents; null for an unknown, hidden or drafted goal.</summary>
@@ -52,14 +67,17 @@ internal sealed class TeamBriefReadModel(TeamMemberActivationStore activations, 
             || view.GoalList(project).FirstOrDefault(goal => goal.Key == key) is not { } goal) return null;
         var standing = states.Standings(project.Id, [goal], view.CanRead)[goal.Key];
         var entries = journal.Read(project.Id, goal, null, JournalEntries, view.CanRead).Entries;
-        return new(Goal(view, project, goal, standing), Who(view, goal, standing),
+        return new(Goal(view, project, goal, standing), goal.Responsible, Who(view, goal, standing),
             goal.Milestones.OrderBy(step => step.Due, StringComparer.Ordinal)
                 .Select(step => new TeamBriefStep(view.Text.Title(step.Title), step.Due, step.DisplayState)
                     { ReachedAt = GoalStanding.Date(step.ReachedAt) }).ToArray(),
             entries.Select(entry => new TeamBriefJournalEntry(entry.At, By(view, entry), JournalText(view, goal, entry)))
                 .Where(entry => entry.Text.Length > 0).ToArray(),
             goal.Documents.Select(document => new TeamBriefDocument(project.Id, document.Key ?? document.Id,
-                view.Text.Title(document.Title))).ToArray());
+                view.Text.Title(document.Title))).ToArray())
+        {
+            Page = goal.Page is { } page ? new TeamBriefDocument(project.Id, page.Id, view.Text.Title(page.Title)) : null,
+        };
     }
 
     /// <summary>One member with its purpose, last results and budget; null for an unknown or former member.</summary>
@@ -84,30 +102,12 @@ internal sealed class TeamBriefReadModel(TeamMemberActivationStore activations, 
     private TeamView View(HttpContext context, string workspaceId)
     {
         var now = clock.GetUtcNow().UtcDateTime;
-        var list = activations.List(workspaceId);
-        var open = projects.List().Where(project => !project.Archived
-            && string.Equals(project.WorkspaceId, list.WorkspaceId, StringComparison.OrdinalIgnoreCase)).ToArray();
-        // A former member does not work any more, and neither does the member of an archived project.
-        var members = list.Instances.Where(member => member.InstanceId is not null
-            && member.State is not (TeamMemberStates.Inactive or TeamMemberStates.Retired)
-            && (member.Place?.Kind != TeamMemberPlaces.Project || open.Any(project => project.Id == member.Place.Id))).ToArray();
-        var permissions = security.TeamMemberPermissions(list.WorkspaceId, now);
-        var standing = TeamStandingPolicy.Evaluate(members.Select(member => new TeamMemberStandingFacts(member.InstanceId!,
-            member.State, StateSince(member), member.Hiring is not { Onboarded: false }, NeedsPermission(member),
-            permissions.GetValueOrDefault(member.InstanceId!))).ToArray(), security.OperatorKillRequested, now);
-        return new(list.WorkspaceId, now, members, standing,
-            open.Where(project => StudioDecisionEndpoints.CanReadProject(context, project.Id, projects)).ToArray(),
+        var workspace = activations.List(workspaceId).WorkspaceId;
+        var (members, facts) = standings.Facts(workspace, now);
+        return new(workspace, now, members, TeamStandingPolicy.Evaluate(facts, security.OperatorKillRequested, now),
+            standings.OpenProjects(workspace).Where(project => StudioDecisionEndpoints.CanReadProject(context, project.Id, projects)).ToArray(),
             record => StudioDecisionEndpoints.CanRead(context, record, projects), projects, scanner, goals, docs);
     }
-
-    /// <summary>The start of the current state: a pause, or the last change into running.</summary>
-    private static DateTime StateSince(TeamMemberActivationV1 member)
-        => member is { State: TeamMemberStates.Paused, PausedAt: { } paused } ? paused
-            : member.History.LastOrDefault(change => change.Action is "activate" or "resume")?.At ?? member.ActivatedAt;
-
-    /// <summary>A member whose every operation is observation or dispatch never gets a standing grant.</summary>
-    private static bool NeedsPermission(TeamMemberActivationV1 member)
-        => member.Operations.Any(AccessSecurityStore.NeedsTeamMemberGrant);
 
     private TeamBriefMember Member(TeamView view, TeamMemberActivationV1 member, TeamBriefResult? last)
     {
@@ -216,8 +216,9 @@ internal sealed class TeamBriefReadModel(TeamMemberActivationStore activations, 
     private IReadOnlyList<PendingResult> Results(TeamView view, IReadOnlyList<TeamMemberActivationV1> members)
     {
         var found = new List<PendingResult>();
-        void Add(TeamMemberActivationV1 member, DateTime at, Func<(string Text, TeamBriefTarget? Target)> read)
-            => found.Add(new(new(at, member.InstanceId!, ""), read));
+        void Add(TeamMemberActivationV1 member, DateTime at, Func<(string Text, TeamBriefTarget? Target)> read,
+            string? run = null, string? milestone = null)
+            => found.Add(new(new(at, member.InstanceId!, ""), read) { Run = run, MilestoneState = milestone });
 
         var byReport = reports.List(view.WorkspaceId).Where(report => report.IsCompleted)
             .ToLookup(report => members.FirstOrDefault(member => member.OwnsRecord(report.TeamMemberId, report.InstanceId)));
@@ -227,7 +228,7 @@ internal sealed class TeamBriefReadModel(TeamMemberActivationStore activations, 
             foreach (var report in byReport[member])
             {
                 published.Add((member.Handle, report.PublishedAtUtc));
-                Add(member, report.PublishedAtUtc, () => Report(view, report));
+                Add(member, report.PublishedAtUtc, () => Report(view, report), report.OccurrenceKey);
             }
             if (CardStewardRole.Is(member))
                 foreach (var run in scheduling.ProfileRecords(view.WorkspaceId, member).Log.Select(entry => entry.Event)
@@ -239,7 +240,8 @@ internal sealed class TeamBriefReadModel(TeamMemberActivationStore activations, 
             foreach (var milestone in milestones.List(project.Id))
                 if (members.FirstOrDefault(member => member.InstanceId == milestone.ProposedBy) is { } author)
                     Add(author, milestone.CreatedAt, () => ($"Proposed a milestone: {view.Text.Title(milestone.Name)}.",
-                        milestone.SourceKind == MilestoneSourceKinds.Goal ? view.Target(milestone.SourceRef) : null));
+                        milestone.SourceKind == MilestoneSourceKinds.Goal ? view.Target(milestone.SourceRef) : null),
+                        milestone: milestone.State);
             foreach (var goal in view.GoalList(project))
                 foreach (var entry in journalStore.List(project.Id, goal.Key).Where(entry => entry.Kind == GoalJournalKinds.TeamLeadReport))
                     // A department report about a goal is also copied into its journal; it is one result.
@@ -269,6 +271,10 @@ internal sealed class TeamBriefReadModel(TeamMemberActivationStore activations, 
 
     private sealed record PendingResult(TeamBriefResult Result, Func<(string Text, TeamBriefTarget? Target)> Read)
     {
+        /// <summary>The session that published the result; its proposals say what came of it.</summary>
+        internal string? Run { get; init; }
+        internal string? MilestoneState { get; init; }
+
         internal TeamBriefResult Resolve()
         {
             var (text, target) = Read();
@@ -305,7 +311,7 @@ internal sealed class TeamBriefReadModel(TeamMemberActivationStore activations, 
         internal Func<StudioDecisionRecord, bool> CanRead { get; }
         internal TeamBriefText Text { get; }
 
-        internal static string Name(TeamMemberActivationV1 member) => member.Name ?? member.DisplayName ?? member.Descriptor.Title;
+        internal static string Name(TeamMemberActivationV1 member) => TeamStandingReader.Name(member);
 
         internal static bool Answers(TeamMemberActivationV1 member, string handle)
             => member.Handle == handle || member.PreviousHandles.Contains(handle, StringComparer.Ordinal);
@@ -325,6 +331,10 @@ internal sealed class TeamBriefReadModel(TeamMemberActivationStore activations, 
             => Find(key) is { Name: { Title: { Length: > 0 } title, Kind: var kind }, Project: var project }
                 ? new(kind, title, project.Id, key) : null;
 
+        internal WorkbenchListItem? Document(string projectId, string key)
+            => _docs.GetPublishedWikiWorkbenches(projectId)
+                .FirstOrDefault(item => string.Equals(item.Key, key, StringComparison.OrdinalIgnoreCase));
+
         private (TeamBriefName Name, ProjectRecord Project)? Find(string key)
         {
             if (_names.TryGetValue(key, out var known)) return known;
@@ -340,8 +350,7 @@ internal sealed class TeamBriefReadModel(TeamMemberActivationStore activations, 
             var title = Projects.All(readable => readable.Id != project.Id) ? null : kind switch
             {
                 TeamBriefTargets.Goal => GoalList(project).FirstOrDefault(goal => goal.Key == key)?.Title,
-                TeamBriefTargets.Document => _docs.GetPublishedWikiWorkbenches(project.Id)
-                    .FirstOrDefault(item => string.Equals(item.Key, key, StringComparison.OrdinalIgnoreCase))?.Title,
+                TeamBriefTargets.Document => Document(project.Id, key)?.Title,
                 _ => _scanner.FindPublishedJob(key, project.StorageLocation)?.Title,
             };
             return _names[key] = (new(kind, title is null ? null

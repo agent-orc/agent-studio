@@ -170,6 +170,7 @@ Options:
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void OrchestratorPrompts_TeachSteer()
     {
         // The prompts the runner sends are the contract behind the parser.

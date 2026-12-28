@@ -29,7 +29,9 @@ public sealed class DurableLocalCliRestartTests : IDisposable
     [Fact]
     public async Task Worker_still_running_at_reattach_completes_once_through_replacement_host()
     {
-        var worker = StartWorker(delaySeconds: 8, includeResultSentinel: true);
+        // The worker ends when the test says so: starting two hosts can take
+        // longer than any fixed delay on a busy machine.
+        var worker = StartWorker(delaySeconds: 0, includeResultSentinel: true, waitForRelease: true);
         SeedActiveJob(worker, "AGT-running");
 
         await using (var stoppedHost = BuildHost())
@@ -48,6 +50,7 @@ public sealed class DurableLocalCliRestartTests : IDisposable
 
         var running = Assert.Single(service.RunningExecutions());
         Assert.Equal("AGT-running", running.Execution.JobId);
+        await File.WriteAllTextAsync(Path.Combine(_root, ReleaseFile), "");
         var execution = await finished.Task.WaitAsync(TimeSpan.FromSeconds(15));
         Assert.Equal(0, execution.ExitCode);
         Assert.Equal("completed", execution.Status);
@@ -179,7 +182,9 @@ public sealed class DurableLocalCliRestartTests : IDisposable
         Assert.Empty(afterContiguous.ReadUnacknowledged());
     }
 
-    private DurableLocalCliProcess StartWorker(int delaySeconds, bool includeResultSentinel)
+    private const string ReleaseFile = "release-worker";
+
+    private DurableLocalCliProcess StartWorker(int delaySeconds, bool includeResultSentinel, bool waitForRelease = false)
     {
         Directory.CreateDirectory(_root);
         var start = new ProcessStartInfo
@@ -196,15 +201,19 @@ public sealed class DurableLocalCliRestartTests : IDisposable
             start.ArgumentList.Add("/d");
             start.ArgumentList.Add("/c");
             var delay = delaySeconds == 0 ? "" : $"ping -n {delaySeconds + 1} 127.0.0.1 >nul & ";
-            start.ArgumentList.Add(delay + (includeResultSentinel
+            var output = includeResultSentinel
                 ? "echo durable-output & echo [[TASK_DONE]]"
-                : "echo started"));
+                : "echo started";
+            start.ArgumentList.Add(waitForRelease
+                ? $"for /l %i in (0,0,1) do @(if exist {ReleaseFile} ({output} & exit 0)) & ping -n 2 127.0.0.1 >nul"
+                : delay + output);
         }
         else
         {
             start.ArgumentList.Add("-c");
             start.ArgumentList.Add(
-                $"sleep {delaySeconds}; printf 'durable-output\\n{(includeResultSentinel ? "[[TASK_DONE]]\\n" : "")} '");
+                (waitForRelease ? $"while [ ! -f {ReleaseFile} ]; do sleep 0.05; done; " : $"sleep {delaySeconds}; ")
+                + $"printf 'durable-output\\n{(includeResultSentinel ? "[[TASK_DONE]]\\n" : "")} '");
         }
 
         var worker = DurableLocalCliProcess.Start(

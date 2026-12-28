@@ -671,6 +671,13 @@ export interface ExclusiveMark {
   at: string;
 }
 
+/** AGT-5565: who marked a card as a quick change, when and for which target. Mirrors backend `QuickMark`. */
+interface QuickMark {
+  target: 'beta' | 'master';
+  at: string;
+  by: string;
+}
+
 export interface TaskInfo {
   attentionHolder?: string | null;
   qualityStudioVerdict?: 'pass' | 'concerns' | 'block' | string | null;
@@ -861,6 +868,8 @@ export interface TaskInfo {
    * card of its project runs. Null when not marked.
    */
   exclusive?: ExclusiveMark | null;
+  /** AGT-5565: the mark of a quick change. Null when the card is not marked. */
+  quick?: QuickMark | null;
   /**
    * Auto-mode "stuck loop" snapshot - populated only while the orchestrator is
    * actively answering NEEDS_INPUT for this job. Mirrors backend
@@ -970,6 +979,8 @@ export interface TaskInfo {
   pickupHold?: PickupHoldStatus | null;
   /** Short reason computed by the server from recorded claim facts. */
   waitingReason?: string | null;
+  /** AGT-5405: the reason line for a person who does not know the code; absent when the stored text is already plain. */
+  plainReason?: string | null;
   dispatchPlanPosition?: number | null;
   /** Active cards that reach this human-review card through dependsOn edges. */
   transitiveWaiters?: TransitiveWaitersStatus | null;
@@ -2963,6 +2974,14 @@ export interface ReviewProjectionView {
   blockingAspects: ReviewProjectionBlockingAspect[];
   delivery: ReviewDeliveryState;
   decisionRequired: ReviewDecisionRequired;
+  /** Whether a Human Review card can be accepted without the Owner; absent on the projection of a board card. */
+  acceptanceHint?: ReviewAcceptanceHint | null;
+}
+
+/** The server's answer of the one acceptance rule for operators. It admits nothing by itself. */
+interface ReviewAcceptanceHint {
+  acceptable: boolean;
+  reasons: { code: string; detail: string; facts: { source: string; detail: string; finding?: string | null }[] }[];
 }
 
 export interface CrashRecoveryPending {

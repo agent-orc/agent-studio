@@ -1,6 +1,7 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { Observable, Subscription, catchError, defaultIfEmpty, forkJoin, from, map, mergeMap, of, switchMap, toArray } from 'rxjs';
+import { studioProjectSlug } from '../../../../../core/navigation/studio-project-slug.util';
 import { ProjectDocsService } from '../../../../../services/project-docs.service';
 import { connectionLost } from '../../../../../services/server-connection.service';
 import { ReleasePagesService } from '../../../../release-pages';
@@ -70,8 +71,11 @@ export class ReadingListStore {
     });
   }
 
-  /** Reads the list again; the old one stays visible until the new one is there. */
-  refresh(): void {
+  /**
+   * Reads the list again; the old one stays visible until the new one is there.
+   * Today counts new documents only and reads the list without `extras`.
+   */
+  refresh(extras = true): void {
     this.running?.unsubscribe();
     if (this.documents() === null) this.failure.set(null);
     let answered = false;
@@ -96,13 +100,14 @@ export class ReadingListStore {
         this.fromCopy.set(false);
         this.failure.set(null);
         this.keep();
-        return this.readExtras(brief.projects);
+        return extras ? this.readExtras(brief.projects) : of(null);
       }),
     ).subscribe({
-      next: extras => {
-        const missing = extras.includes(null);
+      next: parts => {
+        if (!parts) return;
+        const missing = parts.includes(null);
         // A source that failed keeps the entries it had.
-        if (!missing || this.extras().length === 0) this.scroll.keep(() => this.extras.set(extras.flatMap(part => part ?? [])));
+        if (!missing || this.extras().length === 0) this.scroll.keep(() => this.extras.set(parts.flatMap(part => part ?? [])));
         this.extrasFailed.set(missing);
         this.keep();
       },
@@ -141,10 +146,10 @@ export class ReadingListStore {
     if (this.documents() === null && (this.running === null || this.running.closed)) this.refresh();
   }
 
-  /** The document of an address; project and document may be named by id, name or key. */
+  /** The document of an address; project and document may be named by id, name or key, the project also as in a desktop address. */
   find(project: string, document: string): ReadingItem | null {
     return this.items().find(item => item.document && item.project
-      && (item.project.id === project || item.project.name === project)
+      && (item.project.id === project || item.project.name === project || studioProjectSlug(item.project.name) === project)
       && (item.document.id === document || item.document.key === document)) ?? null;
   }
 

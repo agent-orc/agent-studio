@@ -194,7 +194,7 @@ public static class GoalEndpoints
                 if (result.Success) docs.InvalidateWikiContent(projectName);
                 return result.Success ? Results.Ok(result)
                     : result.ErrorCode == "not-found" ? Results.NotFound(result)
-                    : result.ErrorCode is "stale-revision" or "write-failed" ? Results.Conflict(result)
+                    : result.ErrorCode is "stale-revision" or "write-failed" or GoalDocumentPolicy.ErrorCode ? Results.Conflict(result)
                     : Results.BadRequest(result);
             })
             .RequireStudioRole(StudioRoles.Operator).RequirePermission(IamPermissions.ProjectCardsWrite);

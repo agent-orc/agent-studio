@@ -1,0 +1,12 @@
+<div class="member-player" [attr.data-testid]="'member-player-' + instanceId()">
+  @if (host.ready() && member()) {
+    <!-- One button for both, so that the keyboard focus stays when the sound starts, stops or ends. -->
+    <button type="button" class="btn" [attr.data-testid]="host.playing() ? 'member-stop' : 'member-play'" (click)="toggle()">
+      @if (host.playing()) { Stop } @else { Play {{ name() ?? 'this member' }} <span class="time">{{ time() }}</span> }
+    </button>
+    @if (host.problem(); as problem) { <p class="problem" role="alert" data-testid="round-problem">{{ problem }}</p> }
+    @if (host.speaker()) { <app-round-speaker [names]="names()" /> }
+  } @else {
+    <app-round-notice [read]="host.read()" [project]="project()" [members]="member() ? [member()!] : []" [names]="names()" (retry)="host.retry()" />
+  }
+</div>

@@ -1,0 +1,9 @@
+<div class="rows" [class.rows--large]="large()" [appChartPoints]="rows().length">
+  @for (row of rows(); track $index) {
+    <div class="row" [class.row--highlighted]="row.highlighted" [appChartPoint]="tips()[$index]" [appChartPointIndex]="$index" [appTooltipDelay]="0">
+      <span class="row__name">{{ row.label }}</span>
+      <span class="row__line"><i [style.width.%]="row.share"></i></span>
+      <b class="row__value">{{ row.amount }}</b>
+    </div>
+  }
+</div>

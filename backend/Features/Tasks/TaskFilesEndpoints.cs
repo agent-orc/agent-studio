@@ -297,6 +297,13 @@ public static class TaskFilesEndpoints
             });
         });
 
+        // The before and after pictures of the card, matched by view, width and
+        // theme, with the marks of results/picture-pairs.json (AGT-5597).
+        group.MapGet("/{jobId}/picture-pairs", (string jobId, string? project, string? watchPath, PicturePairService pairs, AgentStudio.Registry.ProjectRegistry projects) =>
+            pairs.Read(jobId, ResolveWatchPath(projects, project, watchPath)) is { } response
+                ? Results.Ok(response)
+                : Results.NotFound());
+
         // Compatibility image endpoint used by screenshot listings. General
         // result links now use the guarded, sub-path-aware /results route above.
         // Path traversal is rejected inside ResolveScreenshotFile.

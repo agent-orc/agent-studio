@@ -36,6 +36,7 @@ internal static class DocsRegistration
         registrations.AddSingleton<WorkbenchChangeNotifier>();
         registrations.AddSingleton<IWorkbenchSpawnedCardCleanup, WorkbenchSpawnedCardCleanup>();
         registrations.AddSingleton<WorkbenchDecisionService>();
+        registrations.AddSingleton<DecisionCardStartService>();
         registrations.AddSingleton<WorkbenchRevisionRoundService>();
         registrations.AddSingleton<WorkbenchPromotionService>();
         registrations.AddSingleton<WorkbenchReviewService>();
@@ -53,7 +54,9 @@ internal static class DocsRegistration
             sp.GetService<AgentStudio.DecisionRecords.StudioDecisionStore>(),
             sp.GetService<ILogger<AgentStudio.Goals.GoalService>>(),
             // AGT-5279: a reached goal milestone proposes its chronicle milestone.
-            sp.GetService<AgentStudio.Goals.IGoalChronicle>()));
+            sp.GetService<AgentStudio.Goals.IGoalChronicle>(),
+            // AGT-5558: the page of a goal follows it into the archive and back.
+            sp.GetRequiredService<DocumentStateService>()));
         // AGT-5282: the computed Outcome state (owner decision E3).
         registrations.AddSingleton(sp => new AgentStudio.Goals.GoalStateService(sp.GetRequiredService<AgentStudio.Goals.GoalService>(),
             sp.GetRequiredService<TaskScannerService>(), sp.GetRequiredService<ProjectRegistry>(),
@@ -71,6 +74,9 @@ internal static class DocsRegistration
         registrations.AddSingleton<DocumentDecisionAcceptance>();
         if (!underTestHost && !publicDemoExecutionProfile)
             registrationOrder.Add(1560, () => registrations.AddHostedService(services => services.GetRequiredService<DocumentDecisionAcceptance>()));
+        // AGT-5558: repeats a page move that failed or was interrupted after its goal commit.
+        if (!underTestHost && !publicDemoExecutionProfile)
+            registrationOrder.Add(1565, () => registrations.AddHostedService<AgentStudio.Goals.GoalPageReconciler>());
 
         // Wiki-grading maintenance run (AGT-2051): the maintenance-model default (its own
         // config class in the CLI-management area), the companion sidecar writer, the

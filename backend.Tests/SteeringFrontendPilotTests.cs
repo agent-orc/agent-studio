@@ -25,6 +25,7 @@ public sealed class SteeringFrontendPilotTests : IDisposable
     private readonly string _repository = RepositoryRoot.Find();
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Proposed_cap_serializes_frontend_builds_across_workers_and_keeps_capacity_admission()
     {
         if (!OperatingSystem.IsLinux()) return;
@@ -80,6 +81,7 @@ public sealed class SteeringFrontendPilotTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Service_death_stops_the_proposed_build_where_the_current_script_waits_for_the_run_budget()
     {
         if (!OperatingSystem.IsLinux()) return;
@@ -115,6 +117,7 @@ public sealed class SteeringFrontendPilotTests : IDisposable
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData("compiler-failure")]
     [InlineData("success")]
     [InlineData("cgroup-oom")]
@@ -173,13 +176,14 @@ public sealed class SteeringFrontendPilotTests : IDisposable
 
     // Fault injection with the real esbuild service: the test kills it with SIGKILL during a build,
     // as the kernel did on kori-gate, and the stand-in waits like Angular did afterwards.
-    [Fact]
+    [SkippableFact]
     [Trait("Category", "MachineBound")]
     public async Task A_killed_real_esbuild_service_ends_the_proposed_build_with_its_own_error()
     {
         if (!OperatingSystem.IsLinux()) return;
         var esbuild = Path.Combine(_repository, "frontend", "node_modules", "esbuild", "lib", "main.js");
-        Assert.True(File.Exists(esbuild), "Install the frontend dependencies first: bash scripts/npm-frontend.sh ci");
+        Skip.IfNot(File.Exists(esbuild),
+            "Missing requirement: the frontend dependencies. Install them with bash scripts/npm-frontend.sh ci");
         var cli = $$"""
             const esbuild = require({{Js(esbuild)}});
             const fs = require('node:fs');

@@ -11,12 +11,12 @@ import { PHONES, boardTraffic, expectNoHorizontalOverflow, json, load, mockBacke
 const DESKTOP = { viewport: { width: 1440, height: 900 } };
 const PHONE = { viewport: PHONES[0], hasTouch: true, isMobile: true };
 const START_KEY = 'atp.studio.sub-app.start';
-const APP_URL = /#\/apps\/morning-round$/;
+const APP_URL = /#\/apps\/morning-round\/fixture-project\/all$/;
 const capture = phoneCapture('sub-apps');
 
 async function expectMorningRound(page: Page): Promise<void> {
   await expect(page.getByTestId('sub-app-name')).toHaveText('Morning round');
-  await expect(page.getByTestId('morning-round-empty')).toBeVisible();
+  await expect(page.getByTestId('morning-round')).toBeVisible();
   await expect(page).toHaveURL(APP_URL);
   await expect(page.getByTestId('app-shell')).toHaveCount(0);
   await expect(page.getByTestId('mobile-root')).toHaveCount(0);
@@ -144,11 +144,11 @@ test.describe('phone at 390 px', () => {
     await page.goto('/');
     await expectMorningRound(page);
     await page.getByTestId('sub-app-studio').tap();
-    await expect(page.getByTestId('mobile-page-title')).toHaveText('Decide');
+    await expect(page.getByTestId('mobile-page-title')).toHaveText('Nothing needs you today');
     await load(page, '/#/m/now');
-    await expect(page.getByTestId('mobile-page-title')).toHaveText('Now');
+    await expect(page.getByTestId('mobile-page-title')).toHaveText('The technology works');
     await load(page, '/#/apps/nope');
-    await expect(page.getByTestId('mobile-page-title')).toHaveText('Decide');
+    await expect(page.getByTestId('mobile-page-title')).toHaveText('Nothing needs you today');
     expect(boot.errors).toEqual([]);
   });
 

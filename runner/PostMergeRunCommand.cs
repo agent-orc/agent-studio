@@ -112,7 +112,7 @@ public sealed class PostMergeRunCommand
     }
 
     /// <summary>A window waits for coding capacity; the argument names the condition with value and limit.</summary>
-    internal Action<string>? OnWindowNeedsCodingCapacity { get; init; }
+    internal Action<PostMergeCapacityWait>? OnWindowNeedsCodingCapacity { get; init; }
     internal Action? OnCodingCapacityAcquired { get; init; }
     internal string? PlacementOnlyReason { get; init; }
     internal PostMergeRunProgress? Progress { get; init; }
@@ -210,6 +210,8 @@ public sealed class PostMergeRunCommand
         }
     }
 
+    private double MaxLoadPerCore => _hostOptions?.PostMergeMaxLoadPerCore ?? PostMergeClaimProtocol.MaxLoadPerCore;
+
     private string? CodingRefusal(CoverageHostLoad host) => MemoryRefusal?.Invoke()
         ?? PostMergeCodingAdmission.Share(host, _options.MaxSlots)
         ?? (host.ReservableSlots >= _options.MaxSlots
@@ -251,7 +253,7 @@ public sealed class PostMergeRunCommand
                 if (!_options.GateExecution && CodingRefusal(_probeHost()) is { } recoveryRefusal)
                 {
                     _output.WriteLine($"post-merge recovery waiting: {recoveryRefusal}");
-                    if (_journal.Started.Kind == "window") OnWindowNeedsCodingCapacity?.Invoke(recoveryRefusal);
+                    if (_journal.Started.Kind == "window") OnWindowNeedsCodingCapacity?.Invoke(new(recoveryRefusal, OtherRefuses: true, LoadRefuses: false));
                     return 0;
                 }
                 return await ExecuteOwnedAsync(ct);
@@ -262,7 +264,7 @@ public sealed class PostMergeRunCommand
         using (var escalation = await Request(token => _http.PostAsync(StateUrl() + "/escalation-check", null, token), ct))
             PostMergeHostScheduler.EnsureAccepted(escalation, "escalation check");
         var host = _probeHost();
-        var admissionReason = PostMergeCodingAdmission.SlotsOrLoad(host, _options.MaxSlots);
+        var admissionReason = PostMergeCodingAdmission.SlotsOrLoad(host, _options.MaxSlots, MaxLoadPerCore);
         // AGT-4234: a due window is promoted past the slot and load reason above,
         // but never past the coding share: a suite started beside a full coding
         // host is what pushed the host into swap on 27.11.2026.
@@ -402,7 +404,8 @@ public sealed class PostMergeRunCommand
             }
             if (destination?.Executor == "closed") return 0;
             if ((placementOnly || codingShareReason is not null || memoryReason is not null) && _options.Mode == "window" && destination?.Executor == "run")
-                OnWindowNeedsCodingCapacity?.Invoke(admissionReason ?? "coding host has no execution capacity");
+                OnWindowNeedsCodingCapacity?.Invoke(PostMergeCodingAdmission.Wait(
+                    admissionReason, host, _options.MaxSlots, memoryReason is not null, MaxLoadPerCore));
         }
         var promoted = _options.Mode == "window"
             && (fresh || PostMergeSchedulingPolicy.DeadlineReached(windowOpened, windowMinutes, now));
@@ -448,7 +451,7 @@ public sealed class PostMergeRunCommand
             if (_options.Mode == "window")
             {
                 await ObserveWindow(tip, windowOpened, _clock.GetUtcNow(), windowMinutes, refusal, ct);
-                OnWindowNeedsCodingCapacity?.Invoke(refusal);
+                OnWindowNeedsCodingCapacity?.Invoke(new(refusal, OtherRefuses: true, LoadRefuses: false));
             }
             return 0;
         }
@@ -517,6 +520,7 @@ public sealed class PostMergeRunCommand
         var freeSlots = _journal.FreeSlots;
         var selection = started.SuiteSelection!;
         var host = new CoverageHostLoad(started.StartLoadPerCore, started.StartOccupiedSlots ?? 0);
+        WorkspaceWritten();
         _testHome = Path.Combine(CommandWorkspace, "home");
         Directory.CreateDirectory(_testHome);
         // Completed commands in older journals can still reference the original temp path.
@@ -627,7 +631,7 @@ public sealed class PostMergeRunCommand
             _journal!.Checkpoint = started with { Verdicts = verdicts.ToArray(),
                 TestVerdicts = ledger.HasTests ? ledger.Verdicts() : null, FocusedRuns = ledger.FocusedRuns() };
             Step("workspace checkpoint");
-            _journal.WorkspaceDigest = CheckpointDigest(ct);
+            _journal.WorkspaceDigest = KeptCheckpointDigest() ?? CheckpointDigest(ct);
             SaveJournal();
             if (AfterCheckpoint is not null) await AfterCheckpoint(ct).WaitAsync(ct);
         }
@@ -976,6 +980,21 @@ public sealed class PostMergeRunCommand
 
     internal Action<string, CancellationToken>? BeforeDigestEntry { get; init; }
 
+    // AGT-5523: only this process keeps a checksum. Journal writes do not count, because the
+    // checksum leaves the journal and its temporary copy out.
+    private long _workspaceWrites;
+    private (string? Digest, long Writes) _keptDigest;
+
+    private void WorkspaceWritten() => Interlocked.Increment(ref _workspaceWrites);
+
+    /// <summary>The checksum taken after the last command, or null when it was given up or the runner wrote since.</summary>
+    private string? KeptCheckpointDigest()
+    {
+        if (_keptDigest.Digest is not { } digest || _keptDigest.Writes != Interlocked.Read(ref _workspaceWrites)) return null;
+        _output.WriteLine("post-merge checkpoint entries=0 durationMs=0 kept");
+        return digest;
+    }
+
     private string? CheckpointDigest(CancellationToken ct)
     {
         var progress = new DigestProgress();
@@ -1002,7 +1021,7 @@ public sealed class PostMergeRunCommand
         }
         finally
         {
-            _output.WriteLine($"post-merge checkpoint entries={Volatile.Read(ref progress.Count)} durationMs={_clock.GetElapsedTime(started).TotalMilliseconds:0}");
+            _output.WriteLine($"post-merge checkpoint entries={Volatile.Read(ref progress.Count)} durationMs={_clock.GetElapsedTime(started).TotalMilliseconds:0} calculated");
         }
     }
 
@@ -1113,6 +1132,7 @@ public sealed class PostMergeRunCommand
 
     private void CleanupWorkspace(string workspace)
     {
+        WorkspaceWritten();
         try
         {
             RequireUnlinkedWorkRoot();
@@ -1626,6 +1646,8 @@ public sealed class PostMergeRunCommand
         {
             lock (_journalGate)
             {
+                // The setup above already used the command home, also when the result is a saved one.
+                WorkspaceWritten();
                 if (ordinal < _journal.Commands.Count && _journal.Commands[ordinal] is { } cached)
                 {
                     // Older journals included the observed host load in the hash.
@@ -1672,9 +1694,14 @@ public sealed class PostMergeRunCommand
                 _runningCommands--;
                 // Flush the result before hashing potentially large generated outputs.
                 SaveJournal();
+                // Stop this command's leftover processes first, so that nothing it started
+                // can change the folder after the checksum.
+                envelope.Dispose();
                 if (_runningCommands == 0)
                 {
+                    var writes = Interlocked.Read(ref _workspaceWrites);
                     _journal.WorkspaceDigest = CheckpointDigest(ct);
+                    _keptDigest = (_journal.WorkspaceDigest, writes);
                     _journal.InFlight = false;
                     SaveJournal();
                 }
@@ -1782,14 +1809,18 @@ public sealed class PostMergeRunCommand
     private Task<ProcessResult> Git(CancellationToken ct, params string[] arguments)
     {
         Step("git " + arguments[0]);
+        WorkspaceWritten(); // Even a reading Git command can refresh the index.
         return RunGitBoundedAsync(token => ProcessRunner.RunAsync("git", ["-C", _options.Checkout, .. arguments],
             environment: _options.StateProjectId is null ? null : PostMergeHostScheduler.GitEnvironment,
             isolateProcessGroup: OperatingSystem.IsLinux(), ct: token), ct);
     }
 
     private Task<ProcessResult> FetchAsync(CancellationToken ct)
-        => RunGitBoundedAsync(token => RepositoryCredentialRouting.FetchScheduledAsync(_options.Checkout, _options.Remote,
+    {
+        WorkspaceWritten();
+        return RunGitBoundedAsync(token => RepositoryCredentialRouting.FetchScheduledAsync(_options.Checkout, _options.Remote,
             _options.PinnedTipSha ?? _options.Branch, token, isolateProcessGroup: true), ct);
+    }
 
     private async Task<ProcessResult> RunGitBoundedAsync(Func<CancellationToken, Task<ProcessResult>> run, CancellationToken ct)
     {

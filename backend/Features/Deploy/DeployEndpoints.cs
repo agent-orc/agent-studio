@@ -13,11 +13,25 @@ public static class DeployEndpoints
         project.MapGet("/settings", (HttpContext context, string projectName, DeployService deploy) =>
             deploy.DeploySettings(projectName) is { } settings
                 ? Results.Ok(new { settings.DeployClass, settings.HoldAutomatic,
+                    settings.QuickChanges, settings.QuickChangesNote,
                     CanEdit = Actor(context, projectName).ApprovalRole == "Owner" })
                 : UnknownProject(projectName));
 
         project.MapPut("/settings", (HttpContext context, string projectName, DeploySettingsRequest request,
             DeployService deploy) => Respond(deploy.SaveDeploySettings(projectName, request, Actor(context, projectName))));
+
+        // AGT-5565: the quick changes of the project and how far each one came, newest first.
+        project.MapGet("/quick-changes", (string projectName, QuickChangeService quick) =>
+            quick.Records(projectName) is { } value ? Results.Ok(value) : UnknownProject(projectName));
+
+        // AGT-5566: the quick change of one card, 204 while there is none, and the pictures of its short check.
+        project.MapGet("/quick-changes/{cardKey}", (string projectName, string cardKey, QuickChangeService quick) =>
+            quick.Record(projectName, cardKey) is { } value ? Results.Ok(value) : Results.NoContent());
+        project.MapGet("/quick-changes/{cardKey}/pictures/{name}", (string projectName, string cardKey, string name,
+            QuickChangeService quick, QuickCheckOutputStore outputs) =>
+            quick.Record(projectName, cardKey)?.Check is { RunId: { } runId } check
+                && check.Pictures.Any(picture => picture.Name == name) && outputs.Open(runId, name) is { } path
+                ? Results.File(path, "image/png") : Results.NotFound());
 
         project.MapGet("/environments", (string projectName, DeployService deploy) =>
             deploy.Environments(projectName) is { } value ? Results.Ok(value) : UnknownProject(projectName));

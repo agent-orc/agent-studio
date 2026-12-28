@@ -1,18 +1,17 @@
 import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
+import { routeSegmentOf } from '../../../core/navigation/url-hash.util';
+import { SubAppRouteService } from '../../sub-apps';
+import { isPhone, pathBelow, phoneEntryRoute, shortAddressRoute, type EntryAddress } from '../models/mobile-entry';
 import {
-  MOBILE_DEFAULT_PAGE, hashWithRoute, mobileEntryRoute, mobileRoutePath, needsCanonicalMobilePath, parseMobileRoute,
-  type MobilePageId, type MobileRoute,
+  MOBILE_DEFAULT_PAGE, hashWithRoute, mobileRoutePath, needsCanonicalMobilePath, parentRoute, parseMobileRoute, type MobilePageId, type MobileRoute,
 } from '../models/mobile-route';
 
-/** Set when the person chose "Open the full Studio"; the entry rule then keeps the desktop. */
+/**
+ * Set in the session storage while this browser tab shows the full Studio; the
+ * entry rule then keeps the desktop. Earlier versions kept the same key in the
+ * local storage for ever.
+ */
 export const MOBILE_FULL_STUDIO_KEY = 'atp.studio.mobile.full-studio';
-/** The entry rule's media facts: a touch pointer and a viewport below 768 px. */
-const COARSE_POINTER_QUERY = '(pointer: coarse)';
-const NARROW_QUERY = '(max-width: 767.98px)';
-
-function matches(query: string): boolean {
-  return typeof window.matchMedia === 'function' && window.matchMedia(query).matches;
-}
 
 interface MobileHistoryState {
   /** Route path of the entry this one was pushed from, so the in-app back can return to it. */
@@ -20,27 +19,44 @@ interface MobileHistoryState {
 }
 
 function readFullStudioChoice(): boolean {
-  try { return localStorage.getItem(MOBILE_FULL_STUDIO_KEY) === '1'; } catch { return false; }
+  try { return sessionStorage.getItem(MOBILE_FULL_STUDIO_KEY) === '1'; } catch { return false; }
 }
 
 function writeFullStudioChoice(chosen: boolean): void {
   try {
-    if (chosen) localStorage.setItem(MOBILE_FULL_STUDIO_KEY, '1');
-    else localStorage.removeItem(MOBILE_FULL_STUDIO_KEY);
-  } catch { /* Storage blocked: the choice lasts for this visit only. */ }
+    if (chosen) sessionStorage.setItem(MOBILE_FULL_STUDIO_KEY, '1');
+    else sessionStorage.removeItem(MOBILE_FULL_STUDIO_KEY);
+  } catch { /* Storage blocked: the choice lasts until the next page load. */ }
 }
 
-/**
- * The phone route a device opens for an address without a route, or null for
- * the desktop. Leaving a sub-app that was opened at start uses it too.
- */
-export function mobileHomeRoute(hash = ''): string | null {
-  return mobileEntryRoute({
-    hash,
-    coarsePointer: matches(COARSE_POINTER_QUERY),
-    narrow: matches(NARROW_QUERY),
-    fullStudioChosen: readFullStudioChoice(),
+function forgetOldChoice(): void {
+  try { localStorage.removeItem(MOBILE_FULL_STUDIO_KEY); } catch { /* Storage blocked: there is no old choice. */ }
+}
+
+function basePath(): string {
+  return new URL(document.baseURI).pathname;
+}
+
+function currentAddress(): EntryAddress {
+  const { pathname, search, hash } = window.location;
+  return { path: pathBelow(pathname, basePath()), search, hash };
+}
+
+function onPhone(): boolean {
+  return isPhone({
+    coarsePointer: typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches,
+    screenWidth: window.screen.width, screenHeight: window.screen.height,
   });
+}
+
+/** The phone route this device opens instead of an address, or null to keep the address. */
+function entryRoute(address: EntryAddress): string | null {
+  return onPhone() && !readFullStudioChoice() ? phoneEntryRoute(address) : null;
+}
+
+/** What this device opens without an address, null for the desktop; leaving a sub-app that was opened at start uses it. */
+export function mobileHomeRoute(): string | null {
+  return entryRoute({ path: '', search: '', hash: '' });
 }
 
 function sameRoute(a: MobileRoute | null, b: MobileRoute | null): boolean {
@@ -50,27 +66,51 @@ function sameRoute(a: MobileRoute | null, b: MobileRoute | null): boolean {
 
 /**
  * Whether the phone view is active, and which page and sub-path it shows,
- * read from the hash (`#/m/<page>/<sub-path>`). The app root injects this
- * service first, so the entry rule runs before the desktop reads the address.
+ * read from the hash (`#/m/<page>/<sub-path>`). It exists before the app root,
+ * so the short address `/m` and the entry rule are applied before the desktop
+ * reads the address or sends a request.
  */
 @Injectable({ providedIn: 'root' })
 export class MobileRouteService {
   private readonly state = signal<MobileRoute | null>(null, { equal: sameRoute });
   readonly route = this.state.asReadonly();
+  private readonly outside = signal(true);
+  /** The browser opened this address and not the app: a push message, a link, a start or Back. */
+  readonly openedOutside = this.outside.asReadonly();
   /** True while the address names the phone view; the desktop shell stays unmounted then. */
   readonly active = computed(() => this.state() !== null);
   readonly page = computed(() => this.state()?.page ?? null);
   readonly subPath = computed<readonly string[]>(() => this.state()?.subPath ?? []);
 
+  /** The full Studio was open since this page loaded, so its history entries stay reachable. */
+  private studioShown = false;
+
   constructor() {
+    // The choice "Open at start on this device" of a sub-app comes before the phone rule.
+    const subApps = inject(SubAppRouteService);
+    const noteStudio = () => { if (!this.active() && !subApps.active()) this.studioShown = true; };
+    forgetOldChoice();
+    this.applyShortAddress();
     this.applyEntryRule();
     this.sync();
-    const follow = () => this.sync();
+    noteStudio();
+    this.outside.set(true);
+    const follow = () => {
+      // A saved address opened over the phone view changes only the hash; the page does not load again.
+      if (this.active() && !this.studioShown) this.applyEntryRule();
+      // A sheet that closes goes back in history and keeps the address.
+      if (!sameRoute(parseMobileRoute(window.location.hash), this.state())) this.outside.set(true);
+      this.sync();
+      noteStudio();
+    };
     window.addEventListener('popstate', follow);
     window.addEventListener('hashchange', follow);
+    const followLink = (event: MouseEvent) => this.followLink(event);
+    document.addEventListener('click', followLink);
     inject(DestroyRef).onDestroy(() => {
       window.removeEventListener('popstate', follow);
       window.removeEventListener('hashchange', follow);
+      document.removeEventListener('click', followLink);
     });
   }
 
@@ -89,22 +129,20 @@ export class MobileRouteService {
   }
 
   /**
-   * The in-app back button of a sub-page: return to the parent path, by default
-   * one segment up. When the
-   * parent is the entry before this one, go back in history so the browser
-   * Back button does not return to the sub-page; otherwise replace the address.
-   * `target` names a parent further up, for an address whose middle has no page.
+   * The in-app back button of a sub-page: return to the page of the phone view
+   * this one was opened from. A sub-page the browser opened directly has none;
+   * then its parent takes its place. `target` names a parent further up, for an
+   * address whose middle has no page.
    */
   up(target?: readonly string[]): void {
     const route = this.state();
-    if (!route || route.subPath.length === 0) return;
-    const parent = mobileRoutePath({ page: route.page, subPath: target ?? route.subPath.slice(0, -1) });
-    const from = (window.history.state as MobileHistoryState | null)?.mobileFrom;
-    if (from === parent) window.history.back();
-    else this.write(parent, 'replaceState', {});
+    const parent = route && parentRoute(route, target);
+    if (!parent) return;
+    if ((window.history.state as MobileHistoryState | null)?.mobileFrom !== undefined) window.history.back();
+    else this.write(mobileRoutePath(parent), 'replaceState', {});
   }
 
-  /** Open the phone view from the desktop; an explicit choice clears the full-Studio preference. */
+  /** Open the phone view from the desktop; an explicit choice ends the full Studio of this tab. */
   enter(): void {
     writeFullStudioChoice(false);
     if (this.state()) return;
@@ -112,18 +150,52 @@ export class MobileRouteService {
   }
 
   /**
-   * "Open the full Studio": remember the choice on this device and leave the
+   * "Open the full Studio": keep the choice for this browser tab and leave the
    * phone route, so the desktop starts as it does for `/`. `replace` replaces
    * the current entry instead of adding one, for an entry a sheet pushed.
    */
   leave(replace = false): void {
     writeFullStudioChoice(true);
+    this.studioShown = true;
     this.write(null, replace ? 'replaceState' : 'pushState', {});
   }
 
+  /** Open one page of the full Studio from the phone view, for example `#/tasks/<key>`. */
+  openStudio(hash: string, replace = false): void {
+    this.allowStudio(hash);
+    if (replace) window.location.replace(hash);
+    else window.location.assign(hash);
+  }
+
+  /** A link of the phone view to a page of the full Studio opens it; the browser follows the link itself. */
+  private followLink(event: MouseEvent): void {
+    if (!this.active() || event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[href]') : null;
+    if (!link || (link.target && link.target !== '_self')) return;
+    // A query in the address, as after "/m?lang=en", makes the same link load the page again.
+    if (link.origin === window.location.origin && link.pathname === basePath()
+      && routeSegmentOf(link.hash) !== null && parseMobileRoute(link.hash) === null) this.allowStudio(link.hash);
+  }
+
+  /** A page the entry rule would replace stays open in this tab, also after a reload. */
+  private allowStudio(hash: string): void {
+    if (phoneEntryRoute({ path: '', search: '', hash }) === null) return;
+    writeFullStudioChoice(true);
+    this.studioShown = true;
+  }
+
+  /** `/m` and `/m/<page>` open the phone view on every device and become `/#/m/<page>`. */
+  private applyShortAddress(): void {
+    const short = shortAddressRoute(currentAddress().path);
+    if (!short) return;
+    const { search, hash } = window.location;
+    const route = parseMobileRoute(hash) ?? short;
+    window.history.replaceState(window.history.state, '', basePath() + search + hashWithRoute(hash, mobileRoutePath(route)));
+  }
+
   private applyEntryRule(): void {
-    const path = mobileHomeRoute(window.location.hash);
-    if (path) this.write(path, 'replaceState', window.history.state);
+    const path = entryRoute(currentAddress());
+    if (path) window.history.replaceState(window.history.state, '', this.url(path));
   }
 
   private sync(): void {
@@ -136,6 +208,7 @@ export class MobileRouteService {
 
   private write(path: string | null, method: 'pushState' | 'replaceState', state: unknown): void {
     window.history[method](state, '', this.url(path));
+    this.outside.set(false);
     this.sync();
   }
 

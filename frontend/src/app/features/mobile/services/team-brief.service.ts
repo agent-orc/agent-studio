@@ -2,50 +2,85 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import type { RegistryWorkspaceListItem } from '../../../models/task.model';
+import { connectionLost } from '../../../services/server-connection.service';
 import { stepUpErrorCode } from '../../../services/step-up-error';
 import { TaskService } from '../../../services/task.service';
 import { readStoredWorkspaceScope } from '../../../services/workspace-scope.service';
-import { readTeamBrief, type TeamBrief, type TeamGoalDetail, type TeamMemberDetail } from '../models/team-brief';
+import type { MobilePageState } from '../models/state-line';
+import { readTeamBrief, type TeamArchivedGoal, type TeamBrief, type TeamGoalDetail, type TeamMemberDetail } from '../models/team-brief';
+import { DeviceCopyStore } from './device-copy.store';
+import { MobileScrollService } from './mobile-scroll.service';
+import { onPersonGone } from './person';
 
 /** A team older than this is read again when the person returns to the phone. */
 const STALE_MS = 60_000;
+
+interface WorkspaceTeam {
+  readonly workspace: string;
+  readonly brief: TeamBrief;
+}
+
+/** The team as this device keeps it. */
+interface CopiedTeam extends WorkspaceTeam {
+  /** The workspace that was chosen on this device when the team was read; null without a choice. */
+  readonly chosen: string | null;
+}
 
 export type RenewOutcome = { readonly kind: 'renewed' } | { readonly kind: 'step-up' } | { readonly kind: 'failed'; readonly message: string };
 
 /** What a failed read shows. */
 export function readFailure(error: unknown): 'gone' | 'offline' | 'error' {
   if (!(error instanceof HttpErrorResponse)) return 'error';
-  return error.status === 404 ? 'gone' : error.status === 0 && !navigator.onLine ? 'offline' : 'error';
+  return error.status === 404 ? 'gone' : connectionLost(error) ? 'offline' : 'error';
 }
 
 /**
  * The team of one workspace: `GET /api/workspaces/{id}/team-members/brief`,
- * its goals and members one by one, and the renewal of the permission.
+ * its goals and members one by one, and the renewal of the permission. The
+ * first team comes from this device when it has one (AGT-5529).
  */
 @Injectable({ providedIn: 'root' })
 export class TeamBriefService {
   private readonly http = inject(HttpClient);
   private readonly tasks = inject(TaskService);
-  private readonly answer = signal<{ readonly workspace: string; readonly brief: TeamBrief } | null>(null);
+  private readonly copy = inject(DeviceCopyStore);
+  private readonly scroll = inject(MobileScrollService);
+  private readonly answer = signal<WorkspaceTeam | null>(null);
   private readonly failure = signal<'error' | 'offline' | null>(null);
   private reading: Promise<void> | null = null;
-  private readAt = 0;
+  /** Counts how often the team was forgotten, so a read that started before has no effect. */
+  private turn = 0;
+  /** The workspace chosen on this device that `answer` belongs to; null without a choice. */
+  private chosen: string | null = null;
+  /** When the server gave the shown team. */
+  private readonly readAt = signal<number | null>(null);
+  private readonly fromCopy = signal(false);
 
   readonly brief = computed(() => this.answer()?.brief ?? null);
   /** A read that failed keeps an earlier team on the screen. */
   readonly state = computed(() => this.answer() ? 'ready' : this.failure() ?? 'loading');
+  readonly pageState = computed<MobilePageState>(() => ({
+    at: this.readAt(), fromCopy: this.fromCopy(), failed: this.failure() !== null,
+  }));
 
   constructor() {
     const onVisible = () => {
-      if (document.visibilityState === 'visible' && this.readAt > 0 && Date.now() - this.readAt > STALE_MS) void this.load();
+      const readAt = this.readAt();
+      if (document.visibilityState === 'visible' && readAt !== null && Date.now() - readAt > STALE_MS) void this.load();
     };
     document.addEventListener('visibilitychange', onVisible);
+    onPersonGone(() => this.forget());
     inject(DestroyRef).onDestroy(() => document.removeEventListener('visibilitychange', onVisible));
   }
 
   /** Read the team; a read that is still running answers every caller. */
   load(): Promise<void> {
-    return this.reading ??= this.read().finally(() => { this.reading = null; });
+    const chosen = readStoredWorkspaceScope() || null;
+    if (chosen !== this.chosen) this.forget();
+    this.chosen = chosen;
+    if (this.reading) return this.reading;
+    const reading = this.read(this.turn, chosen).finally(() => { if (this.reading === reading) this.reading = null; });
+    return this.reading = reading;
   }
 
   async goal(project: string, key: string): Promise<TeamGoalDetail> {
@@ -53,18 +88,23 @@ export class TeamBriefService {
       `${await this.url()}/brief/goals/${encodeURIComponent(project)}/${encodeURIComponent(key)}`));
   }
 
+  /** The achieved, closed and dropped goals, newest first (AGT-5558). */
+  async archive(): Promise<readonly TeamArchivedGoal[]> {
+    return (await firstValueFrom(this.http.get<{ goals: TeamArchivedGoal[] }>(`${await this.url()}/brief/archive`))).goals;
+  }
+
   async member(id: string): Promise<TeamMemberDetail> {
     return firstValueFrom(this.http.get<TeamMemberDetail>(`${await this.url()}/brief/members/${encodeURIComponent(id)}`));
   }
 
-  /** Renew the permission of every member for seven days. The server asks for a second factor first. */
+  /** Renew the permission of every member for the duration the Owner chose. The server asks for a second factor first. */
   async renew(): Promise<RenewOutcome> {
     try {
       await firstValueFrom(this.http.post(`${await this.url()}/renew-grants`, {}));
     } catch (error: unknown) {
       if (stepUpErrorCode(error) === 'step-up-required') return { kind: 'step-up' };
       const status = error instanceof HttpErrorResponse ? error.status : -1;
-      return { kind: 'failed', message: status === 0 ? 'There is no connection. The permission may not be renewed.'
+      return { kind: 'failed', message: connectionLost(error) ? 'There is no connection. The permission may not be renewed.'
         : status === 403 ? 'You do not have the right to renew the permission.' : 'The permission was not renewed. Please try again.' };
     }
     // A read that started before the renewal does not count.
@@ -81,27 +121,63 @@ export class TeamBriefService {
     return `/api/workspaces/${encodeURIComponent(workspace)}/team-members`;
   }
 
-  private async read(): Promise<void> {
+  private forget(): void {
+    ++this.turn;
+    this.reading = null;
+    this.answer.set(null);
+    this.readAt.set(null);
+    this.fromCopy.set(false);
     this.failure.set(null);
+  }
+
+  private async read(turn: number, chosen: string | null): Promise<void> {
+    if (!this.answer()) this.failure.set(null);
+    const request = this.find(chosen);
+    const copied = this.answer() ? null : this.showCopy(turn, chosen);
     try {
-      this.answer.set(await this.find());
-      this.readAt = Date.now();
+      const team = await request;
+      if (turn !== this.turn) return;
+      const now = Date.now();
+      this.scroll.keep(() => this.answer.set(team));
+      this.readAt.set(now);
+      this.fromCopy.set(false);
+      this.failure.set(null);
+      void this.copy.write('team', { ...team, chosen } satisfies CopiedTeam, now);
     } catch (error: unknown) {
-      this.failure.set(readFailure(error) === 'offline' ? 'offline' : 'error');
+      // The copy must not appear after the error.
+      await copied;
+      if (turn !== this.turn) return;
+      if (error instanceof HttpErrorResponse && error.status === 403) {
+        this.answer.set(null);
+        this.readAt.set(null);
+        this.fromCopy.set(false);
+        void this.copy.remove('team');
+      }
+      this.failure.set(connectionLost(error) ? 'offline' : 'error');
     }
+  }
+
+  /** The copy of another workspace than the chosen one stays hidden; the next answer replaces it. */
+  private async showCopy(turn: number, chosen: string | null): Promise<void> {
+    const copy = await this.copy.read<CopiedTeam>('team');
+    if (!copy || copy.value.chosen !== chosen || turn !== this.turn || this.answer()) return;
+    this.answer.set({ workspace: copy.value.workspace, brief: copy.value.brief });
+    this.readAt.set(copy.at);
+    this.fromCopy.set(true);
   }
 
   /**
    * The team of the workspace chosen in the Studio on this device. Without a
    * choice it is the first workspace that has members, the default one first.
    */
-  private async find(): Promise<{ workspace: string; brief: TeamBrief }> {
-    const known = this.answer()?.workspace;
+  private async find(chosenId: string | null): Promise<WorkspaceTeam> {
+    // The workspace of a copy may be gone by now, so only one the server answered for counts.
+    const known = this.fromCopy() ? null : this.answer()?.workspace;
     if (known) return this.readTeam(known);
     const workspaces: readonly RegistryWorkspaceListItem[] = await firstValueFrom(this.tasks.getRegistryWorkspaces());
-    const chosen = workspaces.find(workspace => workspace.id === readStoredWorkspaceScope());
+    const chosen = workspaces.find(workspace => workspace.id === chosenId);
     if (chosen) return this.readTeam(chosen.id);
-    let first: { workspace: string; brief: TeamBrief } | null = null;
+    let first: WorkspaceTeam | null = null;
     for (const workspace of [...workspaces].sort((a, b) => Number(b.isDefault) - Number(a.isDefault))) {
       const team = await this.readTeam(workspace.id);
       if (team.brief.members.length > 0) return team;
@@ -111,7 +187,7 @@ export class TeamBriefService {
     return first;
   }
 
-  private async readTeam(workspace: string): Promise<{ workspace: string; brief: TeamBrief }> {
+  private async readTeam(workspace: string): Promise<WorkspaceTeam> {
     const brief = readTeamBrief(await firstValueFrom(
       this.http.get<unknown>(`/api/workspaces/${encodeURIComponent(workspace)}/team-members/brief`)));
     if (!brief) throw new Error('The answer is not a team.');

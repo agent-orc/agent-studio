@@ -1,0 +1,34 @@
+<div class="live">
+  <section class="live__figure" data-testid="morning-round-own-figure">
+    <h2>{{ seat().role.figureLabel }}</h2>
+    @if (figure(); as shown) {
+      <p class="live__value">{{ shown.value }}@if (shown.unit) {<span> {{ shown.unit }}</span>}</p>
+      <p class="live__note" [attr.data-tone]="shown.tone">{{ shown.note }}</p>
+    } @else {
+      <p class="live__value live__value--words">{{ seat().figure.state === 'failed' ? 'Not available' : 'Loading' }}</p>
+    }
+  </section>
+  @if (figure(); as shown) {
+    <section class="live__behind" data-testid="morning-round-behind">
+      <h2>{{ shown.rowsTitle }}</h2>
+      @if (shown.rows.length) {
+        <ul class="rows">
+          @for (row of shown.rows; track row.id) {
+            <li class="rows__row">
+              @if (row.route; as route) { <a class="link" [href]="studioHref(route)">{{ row.label }}</a> }
+              @else { <span>{{ row.label }}</span> }
+              <span class="rows__text">{{ row.text }}</span>
+              <span class="rows__end">
+                @if (row.meta) { <span class="rows__meta">{{ row.meta }}</span> }
+                @if (row.state; as state) { <app-status-indicator [tone]="state.tone" [label]="state.label" /> }
+              </span>
+            </li>
+          }
+        </ul>
+      } @else {
+        <p class="live__note">Nothing to show</p>
+      }
+      <a class="link" [href]="studioHref(shown.more.route)">{{ shown.more.label }}</a>
+    </section>
+  }
+</div>

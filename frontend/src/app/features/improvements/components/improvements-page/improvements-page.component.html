@@ -1,0 +1,151 @@
+<app-workspace-view title="Improvements" testid="improvements">
+  <ng-container meta>{{ summary() }}</ng-container>
+  <app-filter-select controls class="improvements__project" label="Project" [allLabel]="null" testid="improvements-project"
+                     [options]="projects()" [value]="projectName()" (valueChange)="openProject($event)" />
+
+  <section class="improvements__section" aria-labelledby="improvements-losses-title" data-testid="improvements-losses">
+    <h2 class="improvements__title" id="improvements-losses-title">Where the time goes</h2>
+    @if (losses.error()) {
+      <div class="improvements__error" role="alert" data-testid="improvements-losses-error">
+        <span>Could not load where the time goes.</span>
+        <button type="button" class="studio-button studio-button--secondary" (click)="losses.reload()">Try again</button>
+      </div>
+    } @else if (losses.isLoading()) {
+      <p class="improvements__note" role="status">Loading where the time goes…</p>
+    } @else if (list(); as current) {
+      <ul class="improvements__list" data-testid="improvements-rows">
+        @for (row of rows(); track row.key) {
+          @let open = openKeys().has(row.key);
+          <li class="improvements__item" [attr.data-loss]="row.key">
+            <button type="button" class="loss" [attr.aria-expanded]="open" (click)="toggle(row.key)">
+              <app-disclosure-marker [open]="open" />
+              <span class="loss__label">{{ row.label }}</span>
+              <span class="loss__track" aria-hidden="true"><span class="loss__bar" [style.width.%]="row.share"></span></span>
+              <span class="loss__hours">{{ row.hours }}</span>
+              <span class="loss__per-card">{{ row.perCard }}</span>
+              <span class="loss__change" [attr.data-direction]="row.change.direction">
+                @if (row.change.icon; as icon) { <app-icon [name]="icon" /> }
+                {{ row.change.text }}
+              </span>
+            </button>
+            @if (open) {
+              <p class="improvements__examples" data-testid="improvements-examples">
+                @if (row.examples.length) {
+                  <span>Example cards</span>
+                  @for (key of row.examples; track key) { <a class="improvements__key" [href]="href(key)">{{ key }}</a> }
+                } @else {
+                  <span>This figure has no example cards.</span>
+                }
+              </p>
+            }
+          </li>
+        } @empty {
+          <li class="improvements__note">No time was recorded in these seven days.</li>
+        }
+      </ul>
+      @if (hasMore()) {
+        <button type="button" class="studio-button studio-button--secondary improvements__more" data-testid="improvements-show-all"
+                [attr.aria-expanded]="showAll()" (click)="showAll.set(!showAll())">
+          <app-disclosure-marker [open]="showAll()" />
+          Show all
+        </button>
+      }
+      <p class="improvements__note" data-testid="improvements-overlap">{{ current.overlapNote }}</p>
+    } @else {
+      <p class="improvements__note" data-testid="improvements-no-list">The first list appears tomorrow morning.</p>
+    }
+  </section>
+
+  @if (cards.error()) {
+    <div class="improvements__error" role="alert" data-testid="improvements-cards-error">
+      <span>Could not load the improvement cards.</span>
+      <button type="button" class="studio-button studio-button--secondary" (click)="cards.reload()">Try again</button>
+    </div>
+  } @else if (cards.isLoading()) {
+    <p class="improvements__note" role="status">Loading improvement cards…</p>
+  } @else {
+    <section class="improvements__section" aria-labelledby="improvements-work-title" data-testid="improvements-work">
+      <h2 class="improvements__title" id="improvements-work-title">In work</h2>
+      <ul class="improvements__list">
+        @for (entry of inWork(); track entry.card.key) {
+          <li class="improvements__item card-row" [attr.data-card]="entry.card.key">
+            <a class="card-row__card" [href]="href(entry.card.key)"><span class="improvements__key">{{ entry.card.key }}</span> {{ entry.card.title }}</a>
+            <span class="card-row__loss">{{ entry.card.label }}</span>
+            <span class="card-row__figures">{{ entry.figures }}</span>
+            <span class="card-row__state">{{ entry.wait }}</span>
+          </li>
+        } @empty {
+          <li class="improvements__note">No improvement card is in work.</li>
+        }
+      </ul>
+    </section>
+
+    <section class="improvements__section" aria-labelledby="improvements-closed-title" data-testid="improvements-closed">
+      <h2 class="improvements__title" id="improvements-closed-title">What helped</h2>
+      <ul class="improvements__list">
+        @for (entry of closed(); track entry.card.key) {
+          <li class="improvements__item card-row" [attr.data-card]="entry.card.key">
+            <a class="card-row__card" [href]="href(entry.card.key)"><span class="improvements__key">{{ entry.card.key }}</span> {{ entry.card.title }}</a>
+            <span class="card-row__loss">{{ entry.card.label }}</span>
+            <span class="card-row__figures">{{ entry.figures }}</span>
+            <app-status-indicator class="card-row__state" [tone]="entry.badge.tone" [label]="entry.badge.label" testId="improvements-outcome" />
+            @if (entry.card.reason; as reason) { <span class="card-row__reason">{{ reason }}</span> }
+          </li>
+        } @empty {
+          <li class="improvements__note">Results appear eight days after a deploy.</li>
+        }
+      </ul>
+    </section>
+  }
+
+  <section class="improvements__section" aria-labelledby="improvements-missed-title" data-testid="improvements-missed">
+    <h2 class="improvements__title" id="improvements-missed-title">Faults that the tests of a card did not find</h2>
+    @if (missed.error()) {
+      <div class="improvements__error" role="alert" data-testid="improvements-missed-error">
+        <span>Could not load the missed faults.</span>
+        <button type="button" class="studio-button studio-button--secondary" (click)="missed.reload()">Try again</button>
+      </div>
+    } @else if (missed.isLoading()) {
+      <p class="improvements__note" role="status">Loading the missed faults…</p>
+    } @else if (missedList(); as current) {
+      @if (current.total) {
+        <p class="improvements__note">Faults of the full check in the last {{ current.days }} days, by the reason why the last review of the causing card did not find them.</p>
+        <ul class="improvements__list">
+          @for (row of reasons(); track row.key) {
+            @let open = openKeys().has(row.key);
+            <li class="improvements__item" [attr.data-reason]="row.reason">
+              @if (row.count) {
+                <button type="button" class="reason reason--control" [attr.aria-expanded]="open" (click)="toggle(row.key)">
+                  <app-disclosure-marker [open]="open" />
+                  <span class="reason__label">{{ row.label }}</span>
+                  <span class="reason__count">{{ row.count }}</span>
+                </button>
+              } @else {
+                <p class="reason">
+                  <span class="reason__label">{{ row.label }}</span>
+                  <span class="reason__count">0</span>
+                </p>
+              }
+              @if (open) {
+                <ul class="faults" data-testid="improvements-faults">
+                  @for (fault of row.faults; track fault.id) {
+                    <li class="fault">
+                      <span class="fault__test">{{ fault.test }}</span>
+                      <span class="fault__facts">
+                        <span>{{ fault.red }}</span>
+                        @if (fault.cardKey; as key) { <a class="improvements__key" [href]="href(key)">{{ key }}</a> } @else { <span>No card</span> }
+                        <a class="fault__run" [href]="runHref(fault.runId)">Open the run</a>
+                      </span>
+                    </li>
+                  }
+                </ul>
+              }
+            </li>
+          }
+        </ul>
+      } @else {
+        <p class="improvements__note" data-testid="improvements-no-missed">The full check confirmed no fault of a card in the last {{ current.days }} days.</p>
+      }
+    }
+  </section>
+</app-workspace-view>

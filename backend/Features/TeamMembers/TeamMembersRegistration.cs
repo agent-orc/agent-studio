@@ -96,7 +96,10 @@ internal static partial class TeamMembersRegistration
             sp.GetRequiredService<TeamMemberReportStore>(), sp.GetRequiredService<SteeringCaseLedger>(),
             sp.GetRequiredService<AgentStudio.Milestones.MilestoneStore>(), sp.GetRequiredService<HiringStore>(),
             sp.GetRequiredService<ProjectRegistry>()));
+        registrations.AddSingleton<TeamStandingReader>();
+        registrations.AddSingleton<TeamStandstillReader>();
         registrationOrder.Add(15, () => registrations.AddSingleton<IOperatorDecisionFactSource, TeamGrantEndFactSource>());
+        registrationOrder.Add(16, () => registrations.AddSingleton<IOperatorDecisionFactSource, TeamStandstillFactSource>());
         registrations.AddSingleton<TeamMemberSweepCoordinator>();
         registrations.AddSingleton<FleetDiagnosisGrounds>();
         registrations.AddSingleton<InstallationModelWatch>();

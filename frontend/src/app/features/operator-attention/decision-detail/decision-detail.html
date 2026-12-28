@@ -75,8 +75,8 @@
 @if (delivery().stop; as stop) {
   <section class="sheet-section" aria-labelledby="desk-stop">
     <h3 id="desk-stop">What stopped this work</h3>
-    <p>{{ stop.reason }}</p>
-    <p><code>{{ stop.code }}</code> @if (stop.aspect) { · {{ stop.aspect }} }</p>
+    <p>{{ stop.plainReason ?? stop.reason }}</p>
+    <app-technical-details [stored]="stop.reason" [shown]="stop.plainReason" [code]="stop.aspect ? stop.code + ' · ' + stop.aspect : stop.code" />
     @if (stop.reviewAttemptId) { <p>Review attempt <code>{{ stop.reviewAttemptId }}</code></p> }
     @if (stop.missingReport) { <p>Missing report <code>{{ stop.missingReport }}</code></p> }
     @if (stop.uncoveredPublication) { <p>Uncovered publication <code>{{ stop.uncoveredPublication }}</code></p> }

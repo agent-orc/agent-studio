@@ -284,6 +284,7 @@ public sealed class CarWorkerExecutionTests : IDisposable
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData("before-decision")]
     [InlineData("before-launch")]
     [InlineData("kept")]
@@ -671,6 +672,7 @@ public sealed class CarWorkerExecutionTests : IDisposable
     [Fact]
     [Trait("Category", "MachineBound")]
     [Trait("Category", "ReviewFlaky")]
+    [Trait("Measurement", "true")]
     public async Task Provider_host_flight_deadline_stops_car_cli_and_releases_lock()
     {
         if (NodeMissing()) return;

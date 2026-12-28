@@ -29,6 +29,7 @@ export type ProjectRailKey =
   | 'quality-studio'
   | 'token-usage'
   | 'cycle-time'
+  | 'improvements'
   | 'agent-activity'
   | 'observability'
   | 'steering'
@@ -76,6 +77,19 @@ export interface ProjectRailItem {
   parent?: ProjectRailKey;
   /** Whether selecting the row routes to a panel. Defaults to true. */
   navigable?: boolean;
+}
+
+/** A top-level rail entry plus any tree-expandable children beneath it. */
+export interface ProjectRailNode {
+  item: ProjectRailItem;
+  children: readonly ProjectRailItem[];
+}
+
+/** A collapsible main segment of the rail with its top-level nodes. */
+export interface ProjectRailGroupView {
+  id: ProjectRailGroup;
+  label: string;
+  nodes: readonly ProjectRailNode[];
 }
 
 export const PROJECT_RAIL_ITEMS: readonly ProjectRailItem[] = [
@@ -179,6 +193,15 @@ export const PROJECT_RAIL_ITEMS: readonly ProjectRailItem[] = [
     description: 'Machine cycle, resource waits, daily throughput, tokens and cost for completed tasks',
     empty: 'No completed task in the selected window.',
     icon: '◷',
+    railIcon: 'activity',
+  },
+  {
+    key: 'improvements',
+    group: 'insight',
+    label: 'Improvements',
+    panelTitle: 'Improvements',
+    description: 'Where the time goes, which cards change it, and what helped',
+    empty: 'The first list appears tomorrow morning.',
     railIcon: 'activity',
   },
 

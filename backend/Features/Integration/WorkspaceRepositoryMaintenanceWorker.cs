@@ -95,6 +95,10 @@ public sealed class WorkspaceRepositoryMaintenanceService
         "/.metadata/move-follow-ups/",
         // AGT-5420: failure events of the last 30 days are runtime state.
         "/.metadata/failure-fingerprints/",
+        // AGT-5543: morning rounds expire after 90 days; a commit would keep them.
+        "/.metadata/morning-rounds/",
+        // AGT-5606: spoken sounds are deleted after about a week, and the budget changes with every sound.
+        "/.metadata/speech/",
         "*.bak",
         AgentStudio.Git.SecurityStorePathPolicy.IgnorePattern,
         AgentStudio.Magazine.MagazineStorePathPolicy.IgnorePattern,

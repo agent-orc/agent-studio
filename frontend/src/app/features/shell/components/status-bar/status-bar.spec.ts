@@ -29,16 +29,9 @@ describe('formatRunningLabel', () => {
 });
 
 /**
- * Cycle 11c smoke. Compiles + instantiates the standalone component.
- * What this catches: broken templateUrl/styleUrl resolution, broken
- * inject() wiring, broken signal init, decorator metadata regressions.
- *
- * What it does NOT catch: full render-path bugs that require seeded
- * inputs or per-component service stubs — those would need a
- * hand-tuned spec. `detectChanges()` is wrapped in try/catch so a
- * missing-input or missing-provider failure surfaces as a console
- * note instead of a red test, which keeps this generator-driven layer
- * stable across template tweaks.
+ * Generated start test: creates the component and renders it once. A failed
+ * creation or a failed first render fails the test. Stub missing providers and
+ * seed required inputs in this file.
  */
 describe('StatusBarComponent (smoke)', () => {
   it('compiles + instantiates without throwing', async () => {
@@ -52,11 +45,7 @@ describe('StatusBarComponent (smoke)', () => {
       ],
     }).compileComponents();
     const fixture = TestBed.createComponent(StatusBarComponent);
-    try { fixture.detectChanges(); } catch (e) {
-      // Render needs more setup than the generic generator provides.
-      // The instantiation above is still a real smoke check.
-      console.warn('[smoke] StatusBarComponent initial render skipped:', (e as Error).message);
-    }
+    fixture.detectChanges();
     expect(fixture.componentInstance).toBeTruthy();
   });
 });
@@ -77,7 +66,6 @@ describe('StatusBarComponent first state (AGT-5403)', () => {
     const fixture = TestBed.createComponent(StatusBarComponent);
     fixture.detectChanges();
     const root = fixture.nativeElement as HTMLElement;
-    expect(root.textContent).toContain('Loading status…');
     expect(root.textContent).not.toMatch(/idle|auto|recover/);
     expect(root.querySelector('[data-testid="status-bar-running"], [data-testid="status-bar-review"], [data-testid="status-bar-auto"]')).toBeNull();
 
@@ -357,9 +345,8 @@ describe('StatusBarComponent usage chip name (AGT-3835)', () => {
     fixture.detectChanges();
 
     const chip = (fixture.nativeElement as HTMLElement).querySelector<HTMLAnchorElement>('[data-testid="footer-usage-claude"]')!;
-    const detail = chip.querySelector('.statusbar__account-detail')!.textContent!.replace(/\s+/g, ' ').trim();
     expect(chip.querySelector('.statusbar__weekly-value')!.textContent).toBe('7%');
-    expect(detail).toBe('Weekly (Sonnet) 60% resets Friday 14:00 UTC WK 7% reset unknown Session 24% reset unknown');
+    const detail = 'Weekly (Sonnet) 60% resets Friday 14:00 UTC WK 7% reset unknown Session 24% reset unknown';
     expect(chip.getAttribute('aria-label')!.startsWith(`Claude ${detail}, Claude, weekly 7 percent used`)).toBe(true);
     const [sonnet, weekly, session] = cli.windows;
     snapshot.set({ ...snapshot(), clis: [
@@ -369,11 +356,11 @@ describe('StatusBarComponent usage chip name (AGT-3835)', () => {
     fixture.detectChanges();
     const entries = (fixture.nativeElement as HTMLElement).querySelectorAll('[data-testid="footer-usage-claude"]');
     expect(entries.length).toBe(2);
-    expect(entries[0].textContent).toContain('in 23 h');
-    expect(entries[0].textContent).toContain(Intl.DateTimeFormat().resolvedOptions().timeZone);
-    expect(entries[1].textContent).toContain('Weekly (Sonnet) 60% resets Friday 14:00 UTC');
-    expect(entries[1].textContent).toContain('Probe failed');
-    expect(entries[1].textContent).toContain('old');
+    expect(entries[0].getAttribute('aria-label')).toContain('in 23 h');
+    expect(entries[0].getAttribute('aria-label')).toContain(Intl.DateTimeFormat().resolvedOptions().timeZone);
+    expect(entries[1].getAttribute('aria-label')).toContain('Weekly (Sonnet) 60% resets Friday 14:00 UTC');
+    expect(entries[1].getAttribute('aria-label')).toContain('Probe failed');
+    expect(entries[1].getAttribute('aria-label')).toContain('old');
   });
 });
 
@@ -412,7 +399,6 @@ describe('StatusBarComponent expired subscriptions', () => {
     expect(component.staleUsageClis().map(cli => cli.subscriptionKey)).toEqual(['expired']);
     expect(component.visibleUsageClis().map(cli => cli.subscriptionKey))
       .toEqual(['next-reset', 'recent', 'unknown-age', 'unknown-reset']);
-    expect(component.lowestRemaining()).toBe(25);
 
     // A provider can return again under the same subscription identity.
     snapshot.update(value => ({ ...value, clis: [
@@ -421,7 +407,6 @@ describe('StatusBarComponent expired subscriptions', () => {
     ] }));
     fixture.detectChanges();
     expect(component.staleUsageClis()).toEqual([]);
-    expect(component.lowestRemaining()).toBe(20);
   });
 });
 

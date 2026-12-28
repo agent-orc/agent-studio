@@ -2,11 +2,11 @@
 
 | Use | Command from the installed stack directory | Success means |
 | --- | --- | --- |
-| Before switching a release | `sudo ./preflight-start.sh IMAGE-TAG [DEADLINE-SECONDS]` | The candidate API passed its image health check against the installation's data and cleanup succeeded. |
+| Before switching a release | `sudo ./preflight-start.sh IMAGE-TAG [DEADLINE-SECONDS [--then-live]]` | The candidate API passed its image health check against the installation's data and cleanup succeeded. The line `reverse-start` says whether the live version can read the data afterwards. With `--then-live`, success also means that it can. |
 | Inspect owner pages or compare two releases | `sudo ./shadow-studio.sh start [IMAGE-TAG]` | The API is healthy. The web container is healthy if its image defines a health check, or running if it has none. Forward the printed web address over SSH. |
 | Recover runner disk space between attempts | `sudo env RUNNER_WORKDIR="$RUNNER_WORKDIR" ./prune-prep-runs.sh PROJECT` | The sweep completed for that project's preparation cache. |
 
-Install the three executable scripts and `studio-copy.py` together from the release's `deploy/compose/monolith-networked/` directory. Use a trusted, operator-controlled installation directory. Each script accepts `--help`. Use Linux and Python 3.12 or newer. The two Studio tools need root, a local Docker Engine with Compose, util-linux mount tools, and an overlayfs-compatible scratch filesystem. The shadow also needs the system systemd manager. The prune tool runs on the runner host and works independently of Docker.
+Install the three executable scripts and `studio-copy.py` together from the release's `deploy/compose/monolith-networked/` directory. Use a trusted, operator-controlled installation directory. Each script accepts `--help`. Use Linux and Python 3.12 or newer. The two Studio tools need root, a local Docker Engine with Compose, util-linux mount tools including `findmnt`, and an overlayfs-compatible scratch filesystem. The shadow also needs the system systemd manager. The prune tool runs on the runner host and works independently of Docker.
 
 ## Configuration and isolation
 
@@ -25,6 +25,16 @@ Run the command before switching traffic. Its default health deadline is 240 sec
 The tool prints bounded recent API logs, startup phases and memory use. Its private per-tag log lives under the preflight scratch directory. A completed probe ends with a line such as `result=healthy seconds=37`. The other results are `unhealthy` for a deadline or tool failure and `exited` for a stopped API. Exit 0 allows the switch. Exit 1 means the health probe failed, 2 covers input or admission, and 3 covers setup or teardown. Use the process exit status in the deploy job. A busy mount leaves its scratch intact and makes cleanup fail. After resolving the busy mount, rerun preflight to reclaim the stopped session.
 
 A failed container health inspection reports `unknown` in shadow status. Preflight, shadow startup and the shadow watchdog check again on the next poll. Preflight reports `unhealthy` if its deadline expires before it can confirm health or exit.
+
+### Start of the live version on the same copy
+
+When the candidate is healthy, the tool checks the way back. It writes one card through the candidate's API on the copy, stops the candidate, starts the image of the running API container on the same copy, and reads the card. The live version must also log at least as many workspaces and projects as the candidate did. The deadline applies to each start. Writing and reading have 60 seconds each. The line before the last one gives the result, for example `reverse-start=healthy seconds=41`. The [deploy runbook](setup/studio-deploy.md#way-back-on-the-copy) lists all results. Without `--then-live`, the exit status and the `result` line describe only the candidate, so read both lines before a switch. The `reverse-start` line is missing when the candidate itself failed.
+
+With `--then-live` the way back decides too. If its result is `healthy`, the output also has `reverse=healthy seconds=N` before the `reverse-start` line. With any other result, that line is `reverse=no-way-back`, the final line is `result=no-way-back seconds=N`, and the exit status is 1. The seconds of the final line are those of the candidate. If there is no running live container, the tool stops with exit status 2 before it makes a copy. [`studio-deploy --server-only`](setup/studio-deploy.md#switch-only-the-server) uses this option.
+
+The copy keeps the live security profile, which answers no request without a credential. Therefore the tool adds a service account with a random token to the access state of the copy before the first start. It has the role `developer` and expires after one hour. The live access state does not change. The token is not logged, is not passed as a command argument, and is removed with the copy. The tool calls the API with `curl` inside the container, because the copy has no network.
+
+After the mounts, the tool reads the mount options of each overlay and stops if a live directory is not its lower, read-only layer. SIGTERM, SIGHUP and SIGINT remove the copy and its containers. After a SIGKILL or a power loss, the next preflight removes them.
 
 ## Screenshot through an SSH forward
 

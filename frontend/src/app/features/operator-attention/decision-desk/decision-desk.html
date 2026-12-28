@@ -1,4 +1,6 @@
-@if (allowed()) {
+@if (!allowed()) {
+  <p class="desk-state" role="status">You do not have access to the Decision Desk.</p>
+} @else {
   <div class="desk-head">
     <div class="desk-tools">
       <button type="button" class="btn" (click)="refresh()">Refresh</button>
@@ -6,10 +8,6 @@
       <button type="button" class="btn" (click)="openStandingGrants.emit()">Standing grants</button>
     </div>
   </div>
-}
-@if (!allowed()) {
-  <p class="desk-state" role="status">You do not have access to the Decision Desk.</p>
-} @else {
   @if (pinnedTeamEntries().length && view() === 'open') {
     <app-team-decision-list class="desk-history" title="Pinned team decisions" [entries]="pinnedTeamEntries()" [read]="teamRead" />
   }
@@ -74,7 +72,8 @@
     <div class="desk-grid">
       <app-decision-waiting-list [panels]="panels()" [read]="panelsRead()" [decisions]="visibleDecisions()" [selectedId]="selectedId()"
         (inspectRequested)="inspect($event)" (selectionRequested)="select($event)"
-        (roundRequested)="round.set($event)" />
+        (roundRequested)="round.set($event)" (acceptRequested)="accepting.set($event)" />
+      @defer (when accepting()) { @if (accepting(); as rows) { <app-decision-owner-confirm [rows]="rows" (dismissed)="accepting.set(null)" (settled)="refresh()" /> } }
       @if (round(); as row) {
         <app-decision-round [row]="row" [current]="roundCurrent()" (dismissed)="round.set(null)" (settled)="refresh()" />
       }
@@ -97,11 +96,17 @@
           <h2 #questionHeading id="desk-question" data-testid="decision-question" tabindex="-1">{{ data?.question || row.title }}</h2>
           @if (row.item.decisionId; as decisionId) { <a [href]="'#/decisions/' + decisionId">Decision trail · {{ decisionId }}</a> }
           @if (row.item.enrollmentRequest; as request) {
-            <app-decision-enrollment [request]="request" [reason]="row.item.reason" [actionLabel]="ownerLabel()" (review)="goToOwner(row)" />
+            <app-decision-enrollment [request]="request" [reason]="row.item.plainReason ?? row.item.reason" [actionLabel]="ownerLabel()" (review)="goToOwner(row)" />
           } @else if (row.item.pendingRelease; as release) {
             <app-pending-release [item]="row.item" [release]="release" (released)="refresh()" />
+          } @else if (row.item.teamStandstill) {
+            <p class="question-context question-context--lines">{{ row.item.reason }}</p>
+            <div class="sheet-actions"><button type="button" class="btn" data-testid="decision-owner-action" (click)="goToOwner(row)">{{ ownerLabel() }}</button></div>
           } @else if (data) {
-            @if (!approvalId()) { <p class="question-context">{{ data.whyNow }}</p> }
+            @if (!approvalId()) {
+              <p class="question-context">{{ data.plainReason ?? data.whyNow }}</p>
+              <app-technical-details class="question-details" [stored]="data.whyNow" [shown]="data.plainReason" />
+            }
             @if (approvalId(); as approval) {
               <app-approval-decision [approvalId]="approval" [headline]="false" (decided)="refresh()" />
             } @else if (data.personStep; as step) {
@@ -113,7 +118,7 @@
                   <h3 id="desk-recommendation">Recommendation</h3>
                   @if (recommendation(); as advice) {
                     <strong>{{ recommendedLabel() || advice.optionId }}</strong>
-                    <p>{{ value(advice.reason) || advice.reason.explanation || 'Recommendation reason unavailable.' }}</p>
+                    <p>{{ plain(value(advice.reason)) || advice.reason.explanation || 'Recommendation reason unavailable.' }}</p>
                   } @else {
                     <p>{{ data.recommendation.explanation || 'No recommendation recorded.' }}</p>
                   }
@@ -234,7 +239,8 @@
             @for (row of notices(); track row.item.id) {
               <li>
                 <strong>{{ row.title }}</strong>
-                <p>{{ row.item.reason }}</p>
+                <p>{{ row.item.plainReason ?? row.item.reason }}</p>
+                <app-technical-details [stored]="row.item.reason" [shown]="row.item.plainReason" />
                 <button type="button" class="btn" (click)="openOwner.emit(row)">{{ actionLabel(row.item, row.spec) }}</button>
               </li>
             } @empty { <li>No current notices.</li> }

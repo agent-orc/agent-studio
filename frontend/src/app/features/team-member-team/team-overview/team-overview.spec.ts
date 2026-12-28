@@ -31,6 +31,10 @@ describe('TeamOverviewComponent rights line', () => {
     expect(render({ rights: value }).line()).toBe(expected);
   });
 
+  it('leaves the Work tab to its own notice', () => {
+    expect(render({ page: 'work', rights: rights({ untilEnded: true }) }).line()).toBeNull();
+  });
+
   it('stays out until the team has loaded', () => {
     expect(render({ ready: false, rights: rights({ untilEnded: true }) }).line()).toBeNull();
   });
@@ -48,5 +52,17 @@ describe('TeamOverviewComponent rights line', () => {
     fixture.componentRef.setInput('owner', false);
     fixture.detectChanges();
     expect(proceed()).toBeNull();
+  });
+
+  it('shows on People why the team stands still, with the only renewal of the page', () => {
+    const { fixture, proceed } = render({ page: 'people', rights: rights({ untilEnded: true, paused: ['Quinn'] }), standstill: {
+      workspaceId: 'team', workspaceName: 'Team', sinceUtc: '2026-12-23T00:00:00Z', lastCompletedAtUtc: null, lastCompletedText: 'None.',
+      renewalDuration: 'until-ended', canRenew: true, cases: [{ kind: 'permission-ended', text: 'It ended.', instanceIds: ['quinn'] }] } });
+    const line = () => (fixture.nativeElement as HTMLElement).querySelector('app-team-standstill');
+    expect(line()?.textContent).toContain('It ended.');
+    expect(proceed()).toBeNull();
+    fixture.componentRef.setInput('page', 'manage');
+    fixture.detectChanges();
+    expect(line()).toBeNull();
   });
 });

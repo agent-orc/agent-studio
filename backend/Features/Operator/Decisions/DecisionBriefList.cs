@@ -35,12 +35,26 @@ internal sealed record DecisionBriefItem(string OccurrenceId, string SubjectKind
     public int Choices { get; init; }
     /// <summary>Label of the recommended choice.</summary>
     public string? Recommended { get; init; }
+    /// <summary>When the answer is due, for a question that has a date.</summary>
+    public DateTime? DueAt { get; init; }
+    /// <summary>AGT-5490: why a finished card waits for the Owner; null outside that group.</summary>
+    public DecisionBriefOwnerReason? OwnerReason { get; init; }
 }
+
+/// <param name="CheckHref">The page of a later green full check that contains the delivery, or null.</param>
+internal sealed record DecisionBriefOwnerReason(string Sentence, bool Selectable, string? CheckHref);
 
 internal sealed record DecisionBriefCounts(int Questions, int Accept, int Stuck);
 
 /// <summary><see cref="Unread"/> counts the project document catalogues and Dossiers that could not be read.</summary>
 internal sealed record DecisionBriefAnswer(DecisionBriefCounts Counts, IReadOnlyList<DecisionBriefItem> Items, int Unread);
+
+/// <summary>
+/// What waits for one person, longest wait first. <see cref="UnreadProjects"/> are the projects whose
+/// Dossier questions are missing because their documents are not loaded.
+/// </summary>
+internal sealed record WaitingDecisions(IReadOnlyList<DecisionBriefItem> Items, int Unread,
+    IReadOnlyList<string> UnreadProjects);
 
 /// <summary>
 /// AGT-5395: <c>GET /api/operator/attention/brief</c>, everything that waits for this person in plain
@@ -54,8 +68,10 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
     /// <summary>The answer shortens its titles and texts together until it fits; the detail has the full text.</summary>
     internal const int MaxBytes = 58_000;
     private const int TitleLimit = 120;
+    /// <summary>The fixed owner sentences stay whole; only a quoted finding gets shorter.</summary>
+    private const int OwnerSentenceMinimum = 100;
     private static readonly (int Text, int Title)[] Limits =
-        [(DecisionShortText.Limit, TitleLimit), (220, TitleLimit), (160, 100), (110, 90), (80, 80), (60, 60), (40, 40), (30, 30)];
+        [(DecisionShortText.Limit + PlainReasonCatalog.MissingLimit, TitleLimit), (DecisionShortText.Limit, TitleLimit), (220, TitleLimit), (160, 100), (110, 90), (80, 80), (60, 60), (40, 40), (30, 30)];
     // The body is JSON for a script, never markup, so quotes and accents stay one character.
     private static readonly JsonSerializerOptions Wire = new(JsonSerializerDefaults.Web)
     {
@@ -65,25 +81,48 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
 
     internal async Task<byte[]> Read(HttpContext context, CancellationToken ct)
     {
-        var items = (await attention.Read(context, ct)).Items.Where(item => item.IsDecision)
-            .Select(Item).ToList();
-        var unread = 0;
+        var waiting = Join(context, (await attention.Read(context, ct)).Items, ct);
+        return Write(waiting.Items, waiting.Unread);
+    }
+
+    /// <summary>
+    /// The same list for a person who sends no request (AGT-5446). Null until the task board is
+    /// loaded after a start, because its cards would be missing. It refreshes a changed board first:
+    /// without an open browser nobody else may have read it since the change.
+    /// </summary>
+    internal async Task<WaitingDecisions?> ReadFor(AccessViewer viewer, CancellationToken ct)
+    {
         if (!personSteps.UsesStandalone)
         {
-            foreach (var project in projects.List().Where(project => !project.Archived && desk.CanRead(context, project)))
+            if (!scanner.TryAcquireBoardRead(out _)) return null;
+            scanner.ScanAllJobs();
+        }
+        return Join(viewer, (await attention.Read(viewer, ct)).Items, ct);
+    }
+
+    private WaitingDecisions Join(AccessViewer viewer, IReadOnlyList<OperatorAttentionItem> open, CancellationToken ct)
+    {
+        var items = open.Where(item => item.IsDecision).Select(Item).ToList();
+        var unread = 0;
+        var unreadProjects = new List<string>();
+        if (!personSteps.UsesStandalone)
+        {
+            foreach (var project in projects.List().Where(project => !project.Archived && desk.CanRead(viewer, project)))
             {
                 var missing = new List<string>();
-                var questions = desk.OpenDossierQuestions(context, project, missing, ct, published: true);
+                var questions = desk.OpenDossierQuestions(viewer, project, missing, ct, published: true);
+                if (questions is null) unreadProjects.Add(project.Id);
                 unread += questions is null ? 1 : missing.Count;
                 items.AddRange((questions ?? []).Select(question => Dossier(project, question.Workbench, question.Detail)));
             }
-            var owner = StudioDecisionContext.Owner(context, security) is not null;
-            items.AddRange(StudioDecisionEndpoints.TeamEntries(context, records, projects, owner)
+            var owner = StudioDecisionContext.Owner(viewer, security) is not null;
+            items.AddRange(StudioDecisionEndpoints.TeamEntries(viewer, records, projects, owner)
                 .Where(entry => owner && entry.Pinned && (entry.Approval is not null || entry.AddresseeKind == "owner"))
                 .Select(entry => records.Read(entry.Id)).OfType<StudioDecisionRecord>()
                 .Where(record => record.Status == StudioDecisionStatuses.Open).Select(Record));
         }
-        return Write(items.OrderBy(item => item.WaitingSince).ThenBy(item => item.OccurrenceId, StringComparer.Ordinal).ToArray(), unread);
+        return new(items.OrderBy(item => item.WaitingSince).ThenBy(item => item.OccurrenceId, StringComparer.Ordinal).ToArray(),
+            unread, unreadProjects);
     }
 
     internal static byte[] Write(IReadOnlyList<DecisionBriefItem> items, int unread = 0)
@@ -100,6 +139,8 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
                     Title = DecisionShortText.Cut(item.Title, title),
                     ShortText = DecisionShortText.Cut(item.ShortText, text),
                     Recommended = item.Recommended is null ? null : DecisionShortText.Cut(item.Recommended, title),
+                    OwnerReason = item.OwnerReason is { } reason
+                        ? reason with { Sentence = DecisionShortText.Cut(reason.Sentence, Math.Max(text, OwnerSentenceMinimum)) } : null,
                     WaitingSince = item.WaitingSince.AddTicks(-(item.WaitingSince.Ticks % TimeSpan.TicksPerSecond)),
                 }).ToArray(), unread), Wire);
             if (answer.Length <= MaxBytes) break;
@@ -127,8 +168,9 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
             ?? parked?.Options.FirstOrDefault(option => option.Recommended)?.Label;
         return new(item.Id, card is null ? "attention" : "card", card is null ? item.Id : item.CardKey!, group,
             Title(FirstText(native?.Question, parked?.Question, card?.Title, item.Title, item.Reason)),
-            card is null ? DecisionShortText.Of(item.Reason, item.Title) : DecisionShortText.Of(card), item.ObservedAt)
+            native is null ? item.PlainReason : PlainReason.OfCard(card!), item.ObservedAt)
         {
+            OwnerReason = item.OwnerAcceptance is { } owner ? new(owner.Sentence, owner.Selectable, owner.LaterCheck?.Href) : null,
             Project = project?.Id ?? item.Project,
             ProjectName = project?.DisplayName ?? item.Project,
             CardKey = item.CardKey,
@@ -138,6 +180,8 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
             Choices = item.OwnerOptions?.Count ?? native?.Options.Count ?? parked?.Options.Count
                 ?? (group == DecisionBriefGroups.Accept || item.RequiresPersonalApproval ? 2 : 0),
             Recommended = Label(advised),
+            // The desk reads the date of a card as UTC too.
+            DueAt = native?.DueDate is { } due ? DateTime.SpecifyKind(due, DateTimeKind.Utc) : null,
         };
     }
 
@@ -152,6 +196,7 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
             HeldCards = detail.WhatWaits.Value?.Count ?? 0,
             Choices = detail.Options.Count,
             Recommended = Label(detail.Options.FirstOrDefault(option => option.Id == detail.Recommendation.Value?.OptionId)?.Label),
+            DueAt = detail.DueAt?.UtcDateTime,
         };
 
     private DecisionBriefItem Record(StudioDecisionRecord record)

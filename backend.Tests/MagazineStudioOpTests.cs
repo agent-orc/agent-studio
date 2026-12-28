@@ -18,6 +18,7 @@ namespace AgentStudio.Tests;
 /// local profile serves plain HTTP on loopback; token scopes are covered by
 /// <see cref="MagazineEndpointTests"/>.
 /// </summary>
+[Trait("Category", "Guard")]
 public sealed class MagazineStudioOpTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "magazine-studio-op-" + Guid.NewGuid().ToString("N"));

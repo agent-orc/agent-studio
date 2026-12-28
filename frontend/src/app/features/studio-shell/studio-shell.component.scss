@@ -98,27 +98,43 @@
     min-width: 0;
   }
 
+  // AGT-5561: the name opens the Workspaces page, the arrow beside it the menu.
   .studio &__workspace {
     display: inline-flex;
     flex: 0 0 auto;
-    align-items: center;
-    gap: var(--studio-spacing-1);
+    align-items: stretch;
     max-width: 42ch;
+    font-size: var(--studio-shell-nav-size);
+  }
+
+  .studio &__workspace-name,
+  .studio &__workspace-switch {
+    display: inline-flex;
+    align-items: center;
     min-height: var(--studio-shell-control-h);
-    padding: 0 var(--studio-spacing-2);
     border-radius: var(--studio-shell-radius-sm);
     color: var(--studio-fg-strong);
-    font-size: var(--studio-shell-nav-size);
+
+    &:hover { background: var(--studio-bg-hover); }
+  }
+
+  .studio &__workspace-name {
+    min-width: 0;
+    padding: 0 var(--studio-spacing-2);
+    font-size: inherit;
     font-weight: 600;
     text-align: start;
     white-space: nowrap;
+  }
 
-    &:hover { background: var(--studio-bg-hover); }
-    app-studio-icon { flex: none; }
+  .studio &__workspace-switch {
+    flex: none;
+    justify-content: center;
+    min-width: 24px;
   }
 
   // AGT-5402: a long name never breaks; it ends with an ellipsis and the
-  // trigger's tooltip carries the full name.
+  // button's tooltip carries the full name.
   &__workspace-label {
     min-width: 0;
     overflow: hidden;
@@ -221,7 +237,8 @@
   @media (pointer: coarse) {
     .studio &__search,
     .studio &__iconbtn,
-    .studio &__workspace,
+    .studio &__workspace-name,
+    .studio &__workspace-switch,
     .studio-pill--picker {
       min-height: var(--studio-target-coarse-min);
     }
@@ -1210,7 +1227,13 @@ app-workspace-deployment-dashboard { flex: 1; min-height: 0; }
   }
 
   .studio {
-    --studio-footer-h: var(--studio-target-coarse-min);
+    --studio-footer-h: 0px;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+
+  // The phone page Now shows what the status bar tells on a wide screen.
+  .studio > .studio-statusbar {
+    display: none;
   }
 
   .studio-topbar {
@@ -1262,6 +1285,7 @@ app-workspace-deployment-dashboard { flex: 1; min-height: 0; }
     }
 
     .studio &__theme,
+    .studio &__chat,
     .studio &__phone {
       width: auto;
       gap: var(--studio-spacing-1);

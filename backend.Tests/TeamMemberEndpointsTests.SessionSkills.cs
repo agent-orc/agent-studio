@@ -23,6 +23,7 @@ namespace AgentStudio.Tests;
 public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpointsTests
 {
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Design_lead_walk_session_receives_its_declared_skill_and_records_it_in_the_run_versions()
     {
         using var factory = BuildFactory();

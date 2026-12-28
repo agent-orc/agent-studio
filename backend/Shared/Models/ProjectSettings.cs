@@ -14,6 +14,9 @@ public sealed record StackedIntegrationQueueSettings(bool Enabled = true, int Wi
     internal bool AllowsLookAhead => Enabled && Width >= 2;
 }
 
+/// <summary>AGT-5589: the number of the project brief that measures success, and its target in the unit of that number.</summary>
+public sealed record SuccessMeasure(string NumberId, double Target);
+
 public record ProjectSettings
 {
     public bool AcceptanceRailMayAccept { get; init; }
@@ -27,6 +30,17 @@ public record ProjectSettings
     /// default; only the Owner changes it, with a verified second factor.
     /// </summary>
     public bool ReleaseAfterGreenDeploy { get; init; }
+
+    /// <summary>
+    /// AGT-5606: the texts of the morning round are sent to Google and stored as sound.
+    /// Off by default; only the Owner changes it. Only the Studio server reads it.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ReadMorningRoundAloud { get; init; }
+
+    /// <summary>AGT-5589: null means that nobody chose what success means for this project. Only the Studio server reads it.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public SuccessMeasure? SuccessMeasure { get; init; }
 
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<string, ReviewRouteCanary>? ReviewRouteCanaries { get; init; }

@@ -16,7 +16,9 @@ export interface WaitingRow {
   key: string | null;
   project: string | null;
   title: string;
+  /** The stored reason; its category prefix selects the group. */
   reason: string;
+  plainReason: string;
   since: string;
   task?: TaskInfo;
   decision?: DecisionQueueRow;
@@ -35,7 +37,11 @@ interface WaitingPanel {
 interface WaitingGroup {
   title: string;
   rows: WaitingRow[];
+  /** AGT-5490: the rows can be selected and accepted together. */
+  owner?: boolean;
 }
+
+const OWNER_GROUP_TITLE = 'Finished, only you can accept';
 
 const BLOCKER_CAUSE: Readonly<Record<string, WaitingCause>> = {
   'operator-decision': 'Owner decision',
@@ -114,12 +120,13 @@ function laneRows(queue: readonly DecisionQueueRow[], tasks: readonly TaskInfo[]
     remaining.delete(lookup);
     return {
       id: item.id, key, project: item.project, title: decision.title, since: item.observedAt,
-      reason: item.reason, task, decision,
+      reason: item.reason, plainReason: item.plainReason ?? item.reason, task, decision,
     };
   });
   return [...rows, ...Array.from(remaining, ([id, task]) => ({
     id, key: task.key ?? task.id, project: task.projectName, title: task.title,
     since: task.parkedBlocker?.parkedAt ?? task.enteredLaneAt ?? '', reason: task.parkedBlocker?.reason ?? '',
+    plainReason: task.plainReason ?? (task.state === TaskState.HumanReview ? task.shortVersion : null) ?? task.parkedBlocker?.reason ?? '',
     task,
   }))];
 }
@@ -141,11 +148,15 @@ export function decisionWaitingGroups(queue: readonly DecisionQueueRow[], lanes:
     const rows = causes.get(title);
     return rows ? [{ title, rows }] : [];
   });
+  const concepts = review.filter(row => row.decision?.spec.key === 'concept-review');
+  const owner = review.filter(row => !concepts.includes(row) && row.decision?.item.ownerAcceptance);
+  const deliveries = review.filter(row => !concepts.includes(row) && !owner.includes(row));
   const panels: WaitingPanel[] = [
     { key: 'escalated', title: laneName(TaskState.Escalated), count: escalated.length, groups },
     { key: 'human-review', title: laneName(TaskState.HumanReview), count: review.length, groups: [
-      { title: '', rows: review.filter(row => row.decision?.spec.key !== 'concept-review') },
-      { title: 'Concept review', rows: review.filter(row => row.decision?.spec.key === 'concept-review') },
+      { title: OWNER_GROUP_TITLE, rows: owner, owner: true },
+      { title: owner.length ? 'Other deliveries' : '', rows: deliveries },
+      { title: 'Concept review', rows: concepts },
     ].filter(group => group.rows.length) },
   ];
   // A release is one answer that can start several cards, so these rows come first.

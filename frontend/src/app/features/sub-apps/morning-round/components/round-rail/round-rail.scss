@@ -1,0 +1,130 @@
+$half: calc(var(--studio-spacing-1) / 2);
+
+:host { display: contents; }
+
+.rail {
+  min-width: 0;
+  display: flex;
+  gap: var(--studio-spacing-1);
+}
+
+.rail__stop {
+  position: relative;
+  min-width: 0;
+  min-height: var(--studio-target-coarse-min);
+  display: flex;
+  align-items: center;
+  gap: var(--studio-spacing-2);
+  padding: var(--studio-spacing-1) var(--studio-spacing-3) var(--studio-spacing-1) var(--studio-spacing-1);
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--studio-fg);
+  font-size: var(--studio-font-size-lg);
+  text-decoration: none;
+
+  &:hover { background: var(--studio-bg-hover); }
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: -2px; }
+
+  &[aria-current='page'] {
+    border-color: var(--studio-accent-border);
+    background: var(--studio-accent-soft);
+    color: var(--studio-fg-strong);
+    font-weight: 600;
+  }
+}
+
+.rail__stop--page {
+  padding-inline-start: var(--studio-spacing-3);
+
+  app-studio-icon {
+    display: grid;
+    place-items: center;
+  }
+}
+
+.rail__face {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+}
+
+.rail__face--absent {
+  filter: grayscale(1);
+  opacity: 0.55;
+}
+
+// The number of open questions, at the corner of the portrait.
+.rail__count {
+  --studio-count-badge-display: flex;
+
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 26px;
+}
+
+.rail__word {
+  min-width: 0;
+  max-width: 10em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+// Between the phone and a wide screen the faces stand alone; their links keep the name.
+@media (768px <= width <= 1240px) {
+  .rail__stop:not(.rail__stop--page) {
+    padding: var(--studio-spacing-1);
+
+    .rail__word { display: none; }
+  }
+}
+
+@media (768px <= width <= 1000px) {
+  .rail { flex: none; }
+
+  .rail__stop--page {
+    padding: var(--studio-spacing-1) var(--studio-spacing-3);
+
+    .rail__word { display: none; }
+  }
+}
+
+@media (width < 768px) {
+  .rail {
+    position: fixed;
+    z-index: 4;
+    inset: auto 0 0;
+    gap: 0;
+    padding: var(--studio-spacing-1) var(--studio-spacing-1) calc(var(--studio-spacing-1) + env(safe-area-inset-bottom));
+    border-top: 1px solid var(--studio-border);
+    background: var(--studio-bg-surface);
+  }
+
+  // Every stop is as wide as its word needs; a long name gives way first.
+  .rail__stop,
+  .rail__stop--page {
+    flex: 1 1 auto;
+    flex-direction: column;
+    justify-content: flex-end;
+    gap: $half;
+    padding: var(--studio-spacing-1) 0;
+    font-size: var(--studio-mobile-micro);
+    line-height: 1.3;
+  }
+
+  .rail__stop--page {
+    flex-shrink: 0;
+
+    app-studio-icon { height: 32px; }
+  }
+
+  .rail__face {
+    width: 32px;
+    height: 32px;
+  }
+
+  .rail__count { inset-inline-start: calc(50% + var(--studio-spacing-1)); }
+
+  .rail__word { max-width: 100%; }
+}

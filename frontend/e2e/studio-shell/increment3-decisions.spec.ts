@@ -17,6 +17,23 @@ const CASES = [
   ['Agent blocker', 'agent-blocked', 'Validate the migration script', 'The agent could not find a migration fixture.'],
 ] as const;
 
+/** AGT-5405: reasons as the server stores them, and the text it adds for the reader. */
+const SHA = '52ac0d1' + 'b'.repeat(33);
+const STORED: Readonly<Record<string, { stored: string; plain: string }>> = {
+  'integration-recovery-exhausted': {
+    stored: `[integration-recovery-exhausted] The **integration branch** advanced (${SHA}). [Report](/home/agent/runner-work/release/report.md:12)`,
+    plain: 'The integration branch advanced.',
+  },
+  'agent-blocked': {
+    stored: 'The remote agent reported a blocker: h11-codex-delivery-proof',
+    plain: 'The agent could not continue: the proof of a delivery with Codex is missing.',
+  },
+};
+const REVIEW_REASON = {
+  reason: `**Accepted by review** at commit ${SHA}, see [notes](/home/agent/runner-work/release/notes.md).`,
+  plainReason: 'The release notes are signed. The work is not merged yet.',
+};
+
 test('one Decisions queue groups waits and applies row actions through confirmation', async ({ context, page }) => {
   await common(context);
   const errors: string[] = [];
@@ -27,7 +44,8 @@ test('one Decisions queue groups waits and applies row actions through confirmat
     const key = 'REL-' + (20 + index);
     return {
       id: key, key, title, projectName: 'release-control', watchPath: WATCH_PATH,
-      state: '5e-escalated', enteredLaneAt: NOW, parkedBlocker: { blockerType, reason, parkedAt: NOW },
+      state: '5e-escalated', enteredLaneAt: NOW, plainReason: STORED[blockerType]?.plain,
+      parkedBlocker: { blockerType, reason: STORED[blockerType]?.stored ?? reason, parkedAt: NOW },
       ...(index === 2 ? { integration: { failure: { code: 'gate-environment-failure' } } } : {}),
     };
   });
@@ -57,7 +75,7 @@ test('one Decisions queue groups waits and applies row actions through confirmat
     { id: 'CH-REL-1', question: 'Update the release gate', atUtc: NOW, kind: 'change-record' },
   ] }));
   await context.route('**/api/operator/attention', route => route.fulfill({ json: { count: 1, items: [
-    { ...attention('release-review', 'human-review.ready', review.title), cardKey: review.key, cards: [review.key] },
+    { ...attention('release-review', 'human-review.ready', review.title), cardKey: review.key, cards: [review.key], ...REVIEW_REASON },
   ] } }));
   await context.route('**/api/operator/attention/detail', route => route.fulfill({ json: {
     ...deliveryDetail('rev-1', ['accept']), occurrenceId: 'release-review', subjectKey: review.key, title: review.title,
@@ -101,6 +119,21 @@ test('one Decisions queue groups waits and applies row actions through confirmat
   const human = page.getByRole('region', { name: 'Human review', exact: true });
   await expect(escalations.getByRole('heading', { level: 3 })).toHaveText(CASES.map(([cause]) => cause + ' · 1'));
   await expect(human.getByTestId('decision-waiting-row')).toHaveCount(1);
+  // AGT-5405: the reader sees sentences; the stored text stays behind "Technical details".
+  for (const region of [escalations, human]) {
+    const text = await region.innerText();
+    expect(text).not.toContain('**');
+    expect(text).not.toContain('](');
+    expect(text).not.toMatch(/(^|[\s(])\/home\//);
+    expect(text).not.toMatch(/\b[0-9a-f]{7,}\b/);
+  }
+  await expect(escalations).toContainText(STORED['agent-blocked'].plain);
+  await expect(human).toContainText(REVIEW_REASON.plainReason);
+  const details = human.getByRole('button', { name: 'Technical details' });
+  await details.click();
+  await expect(human.getByTestId('technical-details-body').locator('strong')).toHaveText('Accepted by review');
+  await expect(human.getByTestId('technical-details-body')).toContainText(SHA);
+  await details.click();
   await human.getByRole('button', { name: 'Review', exact: true }).click();
   await expect(page.getByTestId('decision-question')).toBeFocused();
   await expect(page.getByRole('radio', { name: /Accept as delivered/ })).toBeVisible();

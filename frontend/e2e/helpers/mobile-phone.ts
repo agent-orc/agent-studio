@@ -9,8 +9,8 @@ export const PHONES = [
   { width: 390, height: 844 },
   { width: 360, height: 740 },
 ];
-/** The board, the task list and the live board connection. */
-const BOARD_TRAFFIC = /\/api\/(?:v1\/)?tasks(?:[/?]|$)|\/api\/v1\/studio\/board|\/hubs\//;
+/** The board, the task list and the live board connection; the lanes of named cards are none of them. */
+const BOARD_TRAFFIC = /\/api\/(?:v1\/)?tasks(?:\/(?!reference-status$)|\?|$)|\/api\/v1\/studio\/board|\/hubs\//;
 
 export function json(route: Route, body: unknown): Promise<void> {
   return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
@@ -42,6 +42,15 @@ export async function emptyCopy(page: Page): Promise<void> {
       transaction.onabort = () => reject(transaction.error);
     };
   }), PHONE_COPY);
+}
+
+/** The choice "Open the full Studio" of one browser tab. */
+export const FULL_STUDIO_KEY = 'atp.studio.mobile.full-studio';
+
+/** For the desktop at phone size with touch: starts the tab as after "Open the full Studio". */
+export async function chooseFullStudio(page: Page): Promise<void> {
+  // The script also runs in sandboxed frames, which have no storage.
+  await page.addInitScript(key => { if (window === window.top) sessionStorage.setItem(key, '1'); }, FULL_STUDIO_KEY);
 }
 
 /** Mock the backend as a signed-in local session and record every request. */
@@ -82,19 +91,21 @@ export async function setTheme(page: Page, theme: 'light' | 'dark'): Promise<voi
   await page.addInitScript(value => { if (window === window.top) localStorage.setItem('atp.studio.theme', value); }, theme);
 }
 
-export async function expectNoHorizontalOverflow(page: Page, label: string): Promise<void> {
-  const overflow = await page.evaluate(() => {
+/** `scrolls` selects an area that may scroll inside itself, such as a wide table. */
+export async function expectNoHorizontalOverflow(page: Page, label: string, scrolls = ':not(*)'): Promise<void> {
+  const overflow = await page.evaluate(inside => {
     const width = window.innerWidth;
     const wide = [...document.querySelectorAll<HTMLElement>('body *')]
       .filter(element => {
         const rect = element.getBoundingClientRect();
         return rect.width > 0 && rect.height > 0 && (rect.right > width + 0.5 || rect.left < -0.5)
-          && getComputedStyle(element).position !== 'fixed' && !element.closest('[aria-hidden="true"]');
+          && getComputedStyle(element).position !== 'fixed' && !element.closest('[aria-hidden="true"]')
+          && !element.parentElement?.closest(inside);
       })
       .slice(0, 5)
       .map(element => `${element.tagName.toLowerCase()}.${element.className}`);
     return { scroll: document.documentElement.scrollWidth - width, wide };
-  });
+  }, scrolls);
   expect(overflow.scroll, `${label}: the document is not wider than the screen`).toBeLessThanOrEqual(0);
   expect(overflow.wide, `${label}: no element reaches past the screen`).toEqual([]);
 }

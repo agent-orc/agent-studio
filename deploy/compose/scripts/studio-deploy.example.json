@@ -3,6 +3,7 @@
   "reporter_token_file": null,
   "project": "Agent Studio",
   "journalDirectory": "/var/lib/agent-studio-deploy",
+  "watch": {"testProject": null},
   "studio": {
     "hostname": "runner-01",
     "stack": "/srv/agent-studio/website",

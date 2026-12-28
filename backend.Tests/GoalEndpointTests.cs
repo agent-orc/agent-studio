@@ -7,6 +7,7 @@ using AgentStudio.Goals;
 using AgentStudio.Security;
 using AgentStudio.DecisionRecords;
 using AgentStudio.Operator;
+using AgentStudio.TeamMembers;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.Routing;
@@ -244,6 +245,33 @@ public sealed class GoalEndpointTests : IDisposable
         Assert.All(list.GetProperty("items").EnumerateArray(), item => Assert.Equal(1, item.GetProperty("problemCount").GetInt32()));
     }
 
+    [Fact]
+    public async Task A_start_without_a_responsible_member_is_refused_with_409_until_the_Owner_chooses_one()
+    {
+        using var factory = Factory();
+        using var client = await OwnerClient(factory);
+        using var created = await client.PostAsJsonAsync("/api/projects/Project/goals", new
+        {
+            type = "outcome", title = "Costs fall", owner = "cost-controller",
+        });
+        var goal = (await created.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("goal");
+        var url = $"/api/projects/Project/goals/{goal.GetProperty("key").GetString()}";
+        var responsible = goal.GetProperty("responsible");
+        Assert.Equal((false, "cost-controller"), (responsible.GetProperty("filled").GetBoolean(), responsible.GetProperty("role").GetString()));
+
+        using var refused = await client.PostAsJsonAsync(url + "/move", new { to = "active", reason = "Start." });
+        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        Assert.Equal("responsible-missing", (await refused.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("errorCode").GetString());
+
+        using var chosen = await client.PutAsJsonAsync(url, new { owner = "@pat", expectedRevision = goal.GetProperty("revision").GetString() });
+        Assert.Equal(HttpStatusCode.OK, chosen.StatusCode);
+        var read = (await client.GetFromJsonAsync<JsonElement>(url)).GetProperty("responsible");
+        Assert.Equal((true, "@pat", "Pat", "product-manager"), (read.GetProperty("filled").GetBoolean(), read.GetProperty("handle").GetString(),
+            read.GetProperty("name").GetString(), read.GetProperty("role").GetString()));
+        using var started = await client.PostAsJsonAsync(url + "/move", new { to = "active", reason = "Start." });
+        Assert.Equal(HttpStatusCode.OK, started.StatusCode);
+    }
+
     [Theory]
     [InlineData("active", true)]
     [InlineData("dropped", false)]
@@ -313,6 +341,18 @@ public sealed class GoalEndpointTests : IDisposable
         var final = (await ownerClient.GetFromJsonAsync<GoalView>(url))!;
         Assert.Equal((destination, null, "End pause."), (final.State, final.PausedUntil, final.LastStateChange!.Reason));
         Assert.Equal(destination == "active" ? "on-track" : null, final.Health);
+
+        // AGT-5558: only the Owner brings an archived Outcome back; a dropped one stays.
+        var back = new MoveGoalRequest { To = "active", Reason = "More to do." };
+        if (destination == "active")
+        {
+            using var achieved = await operatorClient.PostAsJsonAsync(move, new { to = "achieved", reason = "Done." });
+            Assert.True(achieved.IsSuccessStatusCode, await achieved.Content.ReadAsStringAsync());
+            await Refused(operatorClient, back);
+            await Refused(tokenClient, back);
+        }
+        using var returned = await ownerClient.PostAsJsonAsync(move, back);
+        Assert.Equal(destination == "active" ? HttpStatusCode.OK : HttpStatusCode.Conflict, returned.StatusCode);
 
         HttpClient NewClient() => factory.CreateClient(new WebApplicationFactoryClientOptions
             { BaseAddress = new Uri("https://studio.test"), HandleCookies = false });
@@ -649,6 +689,13 @@ public sealed class GoalEndpointTests : IDisposable
 
     private WebApplicationFactory<Program> Factory(string profile = SecurityProfiles.Local)
     {
+        // The Outcomes these tests start belong to the role product-manager; this member fills it.
+        GoalServiceTests.WriteMembers(Path.Combine(_root, ".metadata", "team-members"), DefaultWorkspace.Id,
+            GoalServiceTests.Activation("product-manager") with
+            {
+                InstanceId = "product-instance", Name = "Pat", DisplayName = "Pat", Handle = "@pat",
+                Place = new TeamMemberPlace(TeamMemberPlaces.Workspace, DefaultWorkspace.Id),
+            });
         var factory = new TestHostFactory().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Test");

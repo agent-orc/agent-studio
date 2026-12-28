@@ -20,7 +20,7 @@ import { MediaLightboxService } from '@studio/ui/services/media-lightbox.service
 import { loadReferenceHydratorsOnFirstDocument } from './services/reference-hydrator-loader';
 import { ProviderAuthStatusService } from './features/remote-hosts';
 import { mobileHomeRoute } from './features/mobile';
-import { STUDIO_HOME_ROUTE } from './features/sub-apps';
+import { ROUND_OVERVIEW_PROVIDER, STUDIO_HOME_ROUTE, SUB_APP_MENU_PROVIDER, SubAppRouteService } from './features/sub-apps';
 import { ShellAccessService } from './services/shell-access.service';
 import { WORKSPACE_DIRECTORY_PROVIDER } from './services/workspace-directory.provider';
 
@@ -50,6 +50,8 @@ export const appConfig: ApplicationConfig = {
     WORKSPACE_DIRECTORY_PROVIDER,
     // A sub-app left without a page before it opens what this device opens without an address.
     { provide: STUDIO_HOME_ROUTE, useValue: () => mobileHomeRoute() },
+    SUB_APP_MENU_PROVIDER,
+    ROUND_OVERVIEW_PROVIDER,
     {
       provide: ENVIRONMENT_INITIALIZER,
       multi: true,
@@ -59,7 +61,8 @@ export const appConfig: ApplicationConfig = {
       provide: ENVIRONMENT_INITIALIZER,
       multi: true,
       // AGT-5399: the copy of the phone view belongs to one person, also when the desktop signs out.
-      useValue: () => { inject(MobileDeviceService); inject(MobileInstallService); },
+      // The device service reads the phone route, and the start choice of a sub-app comes before the phone rule.
+      useValue: () => { inject(SubAppRouteService); inject(MobileDeviceService); inject(MobileInstallService); },
     },
     {
       provide: ENVIRONMENT_INITIALIZER,

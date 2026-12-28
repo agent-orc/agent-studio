@@ -10,7 +10,7 @@ interface SubAppBase {
   readonly owner: string;
   /** Day it was delivered, `YYYY-MM-DD`. */
   readonly since: string;
-  /** Every route the sub-app reads, as `GET /api/...` templates. Empty while it reads nothing. */
+  /** Every route the sub-app reads, as `<METHOD> /api/...` templates; a POST here only reads. Empty while it reads nothing. */
   readonly reads: readonly string[];
   /** Every route that writes, as `<METHOD> /api/...` templates. Empty means read-only. */
   readonly actions: readonly string[];
@@ -28,6 +28,16 @@ export type SubAppManifest = SubAppBase & (
   | { readonly state: 'experiment'; readonly reviewOn: string }
   | { readonly state: 'adopted'; readonly reviewOn: null }
 );
+
+/** What Studio itself reads on every page, also while a sub-app is open. */
+const STUDIO_READS: readonly string[] = [
+  'GET /api/auth/status',
+  'GET /api/v1/studio/auth/status',
+  'GET /api/environment',
+  // The state of the provider sign-ins, for operators.
+  'GET /api/v1/management/remote-hosts',
+  'GET /api/v1/management/links',
+];
 
 /** The registry behind the header menu, the phone menu, the addresses and the start choice. */
 export const SUB_APPS: readonly SubAppManifest[] = [
@@ -47,8 +57,60 @@ export const SUB_APPS: readonly SubAppManifest[] = [
     state: 'experiment',
     since: '2026-12-27',
     reviewOn: '2027-01-24',
-    reads: [],
-    actions: [],
+    reads: [
+      ...STUDIO_READS,
+      // The project list of the picker; which address answers depends on the server.
+      'GET /api/v1/workspaces',
+      'GET /api/workspaces',
+      'GET /api/v1/projects',
+      'GET /api/workspaces/{workspaceId}/team-members/instances',
+      'GET /api/workspaces/{workspaceId}/team-members/reports',
+      'GET /api/operator/attention/brief',
+      'GET /api/projects/{project}/deploy/deployments/page',
+      'GET /api/projects/{project}/deploy/operations',
+      'GET /api/projects/{project}/bugs',
+      'GET /api/projects/{project}/cycle-time',
+      'GET /api/usage/cockpit',
+      // Whether the key for speech is stored; the answer never holds a value.
+      'GET /api/secrets',
+      // The texts, figures and charts of the round, its schedule, and the runs that wrote the texts.
+      'GET /api/projects/{project}/morning-round',
+      'GET /api/projects/{project}/morning-round/board',
+      'GET /api/projects/{project}/morning-round/settings',
+      'GET /api/projects/{project}/morning-round/runs',
+      // The spoken text of the round and its sound files.
+      'GET /api/projects/{project}/morning-round/speech',
+      'GET /api/speech/sounds/{id}',
+      // What a run would cost; it starts nothing.
+      'POST /api/projects/{project}/morning-round/runs/plan',
+      // The lanes of the cards a text names; the keys are the body.
+      'POST /api/tasks/reference-status',
+      // One open question; the detail takes its query as a body.
+      'POST /api/operator/attention/detail',
+      'GET /api/auth/iam/operator-approvals',
+      'GET /api/decision-records/{id}',
+      // Schedule and skills, for the Owner; it reads the schedule, the runs and the board as well.
+      'GET /api/projects/{project}/morning-round/skills',
+    ],
+    actions: [
+      'POST /api/projects/{project}/morning-round/runs',
+      'POST /api/tasks/{card}/decision',
+      'POST /api/projects/{project}/workbenches/{dossier}/decisions/prepare',
+      'POST /api/projects/{project}/workbenches/{dossier}/decisions/confirm',
+      'POST /api/auth/iam/operator-approvals/{approval}/approve',
+      'POST /api/auth/iam/operator-approvals/{approval}/reject',
+      'POST /api/decision-records/{id}/approve-team-hire',
+      'POST /api/decision-records/{id}/revert',
+      // The second factor; which address answers depends on the server.
+      'POST /api/auth/step-up',
+      'POST /api/auth/passkeys/step-up-options',
+      'POST /api/v1/studio/auth/step-up',
+      'POST /api/v1/studio/auth/passkeys/step-up-options',
+      'PUT /api/projects/{project}/morning-round/settings',
+      'PUT /api/projects/{project}/morning-round/board/{role}/choice',
+      // A suggestion becomes a card.
+      'POST /api/tasks',
+    ],
     phone: true,
     load: () => import('./morning-round/morning-round').then(m => m.MorningRoundComponent),
   },

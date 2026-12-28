@@ -19,8 +19,10 @@
   }
 
   <app-first-load [read]="read" kind="list" label="goals">
-    <div class="workspace-goals__body">
-      <app-data-grid label="Goals of the workspace" testId="workspace-goals-table" [columns]="columns" [rows]="rows()"
+    <sui-pane-tabs [tabs]="viewTabs()" [activeTabId]="activeTab()" panelId="workspace-goals-panel"
+      ariaLabel="Goals views" (tabChange)="activeTab.set($event)" />
+    <div id="workspace-goals-panel" role="tabpanel" [attr.aria-labelledby]="'workspace-goals-panel-tab-' + activeTab()" class="workspace-goals__body">
+      <app-data-grid label="Goals of the workspace" testId="workspace-goals-table" [columns]="columns()" [rows]="rows()"
                      [rowId]="rowId" [rowLabel]="rowLabel" [rowTestId]="rowTestId" [selectable]="true"
                      [selectedId]="selected()?.id ?? null" (rowSelect)="selectedId.set($event.id)">
         <ng-template appGridCell="goal" [appGridCellOf]="rows()" let-row>
@@ -30,7 +32,7 @@
         <ng-template appGridCell="project" [appGridCellOf]="rows()" let-row>
           <span data-testid="workspace-goal-project">{{ row.project }}</span>
         </ng-template>
-        <ng-template appGridCell="owner" [appGridCellOf]="rows()" let-row>{{ row.goal.ownerName ?? teamMemberLabel(row.goal.owner) }}</ng-template>
+        <ng-template appGridCell="owner" [appGridCellOf]="rows()" let-row><app-goal-responsible [responsible]="responsible(row.goal)" /></ng-template>
         <ng-template appGridCell="health" [appGridCellOf]="rows()" let-row>
           @if (row.goal.health; as health) {
             <app-status-indicator [tone]="healthTone(health)" [label]="healthLabel(health)" [compact]="true" />
@@ -39,15 +41,18 @@
         <ng-template appGridCell="state" [appGridCellOf]="rows()" let-row>
           <app-status-indicator [tone]="goalStateTone(row.goal)" [label]="goalStateLabel(row.goal.state)" />
         </ng-template>
+        <ng-template appGridCell="date" [appGridCellOf]="rows()" let-row>
+          <span class="workspace-goals__date">{{ row.goal.archivedAt ? (row.goal.archivedAt | date: 'd MMM y') : 'Unknown' }}</span>
+        </ng-template>
         <p gridEmpty class="workspace-goals__status" data-testid="workspace-goals-empty">
-          @if (unread()) { No goals in the projects that could be read. } @else if (activeProject()) { This project has no goals yet. } @else { No project in this workspace has goals yet. }
+          @if (unread()) { No goals in the projects that could be read. } @else if (activeTab() === 'archive') { No goal is in the archive yet. } @else if (archivedCount()) { No goal is open. Finished goals are in the Archive. } @else if (activeProject()) { This project has no goals yet. } @else { No project in this workspace has goals yet. }
         </p>
       </app-data-grid>
 
       @if (selected(); as row) {
         <aside class="workspace-goals__inspector" aria-label="Goal inspector" data-testid="workspace-goal-inspector">
           <p class="workspace-goals__inspector-project">{{ row.project }}</p>
-          <app-goal-card [goal]="row.goal" [inspector]="true" />
+          <app-goal-card [goal]="row.goal" [inspector]="true" [projectId]="row.projectId" (chosen)="replaceGoal(row.projectId, $event)" />
           <button type="button" class="studio-button studio-button--secondary" data-testid="workspace-goal-open"
                   (click)="openInProject(row)">Open in {{ row.project }} goals</button>
         </aside>

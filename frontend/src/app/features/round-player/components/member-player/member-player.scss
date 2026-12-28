@@ -1,0 +1,26 @@
+@use '../../../../../styles/mixins' as m;
+@use '../../../../../styles/large-buttons' as large;
+
+@include m.action-buttons;
+@include large.large-buttons;
+
+:host { display: block; }
+
+.member-player {
+  display: grid;
+  justify-items: start;
+  gap: var(--studio-spacing-4);
+}
+
+.btn { gap: var(--studio-spacing-2); }
+
+.time {
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+}
+
+.problem {
+  margin: 0;
+  color: var(--studio-status-danger);
+  font-size: var(--studio-mobile-body);
+}

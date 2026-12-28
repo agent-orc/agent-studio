@@ -9,6 +9,7 @@ namespace AgentStudio.Tests;
 
 // clock-independent: fixed evidence timestamps are never compared with the current date.
 
+[Trait("Category", "Guard")]
 public sealed class ProjectTestSelectionTests : IDisposable
 {
     private const string LegacyDefinition = """

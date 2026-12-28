@@ -79,6 +79,36 @@ public sealed class LocalFirstRunGitSetupTests : IDisposable
     }
 
     [Fact]
+    public async Task A_copy_registered_during_the_clone_is_verified_and_the_second_copy_removed()
+    {
+        Directory.CreateDirectory(_root);
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["TaskRepository"] = _root,
+        }).Build();
+        var projects = new ProjectRegistry(config, NullLogger<ProjectRegistry>.Instance);
+        var workspaces = new WorkspaceRegistry(config, NullLogger<WorkspaceRegistry>.Instance);
+        var project = projects.EnsureProjectForStorage(Path.Combine(_root, "project"), "Raced", "ws-default");
+        project = projects.Update(project.Id, new UpdateProjectRequest
+        {
+            RepositoryUrl = "https://github.com/example/demo.git",
+        }, workspaces);
+        var other = Path.Combine(_root, "repository-checkouts", project.Id);
+        Directory.CreateDirectory(Path.Combine(other, ".git"));
+        var git = new GitProbe { OnClone = () => projects.RegisterServerCheckout(project, other) };
+        var setup = new LocalFirstRunGitSetup(projects, new LocalFirstRunRepositoryProbe(new FakeTimeProvider(), git),
+            Path.Combine(_root, "secrets"), Path.Combine(_root, "gitconfig"), git: git);
+        var started = await setup.StartAsync(new(project.Id, "token", "test-" + new string('x', 36)), default);
+
+        var verified = await setup.VerifyAsync(started.Id, default);
+
+        Assert.Equal("verified", verified?.State);
+        Assert.Equal(other, projects.FindById(project.Id)!.RepositoryPath);
+        Assert.Empty(Directory.GetDirectories(Path.Combine(_root, "secrets", "checkouts")));
+        Assert.True(Directory.Exists(other));
+    }
+
+    [Fact]
     public async Task Token_stays_in_protected_host_file_and_verify_uses_real_probe_result()
     {
         Directory.CreateDirectory(_root);
@@ -204,6 +234,7 @@ public sealed class LocalFirstRunGitSetupTests : IDisposable
 
     private sealed class GitProbe : ILocalFirstRunGitCommand
     {
+        public Action? OnClone { get; init; }
         public List<IReadOnlyList<string>> Calls { get; } = [];
         public List<IReadOnlyDictionary<string, string?>> Environments { get; } = [];
         private string _remote = "https://github.com/example/demo.git";
@@ -224,6 +255,7 @@ public sealed class LocalFirstRunGitSetupTests : IDisposable
             {
                 Directory.CreateDirectory(args[^1]);
                 Directory.CreateDirectory(Path.Combine(args[^1], ".git"));
+                OnClone?.Invoke();
             }
             if (args.Count > 3 && args[0] == "config" && args[2] == "remote.origin.url")
                 _remote = args[3];

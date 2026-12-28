@@ -58,6 +58,7 @@ import { mergeByTimestamp, projectConversation } from 'coding-agent-chat/core';
 import { BeautifulResultsComponent } from '../../beautiful-results/beautiful-results.component';
 import { ResultViewComponent } from '../result-view/result-view.component';
 import { PreviousResultsControlComponent } from '../previous-results-control/previous-results-control.component';
+import { TaskPicturePairsComponent } from '../task-picture-pairs/task-picture-pairs.component';
 import { FileSourceHistoryComponent } from '../../../../../components/file-source-history/file-source-history.component';
 import { SourceViewerComponent, type SourceViewerRequest } from '../../source-viewer/source-viewer.component';
 import { MenuComponent } from '@studio/ui/components/menu/index';
@@ -138,6 +139,7 @@ interface InterimSummaryState {
     BeautifulResultsComponent,
     ResultViewComponent,
     PreviousResultsControlComponent,
+    TaskPicturePairsComponent,
     FileSourceHistoryComponent,
     SourceViewerComponent,
     MenuComponent,

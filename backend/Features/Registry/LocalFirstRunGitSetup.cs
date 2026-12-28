@@ -161,11 +161,16 @@ public sealed class LocalFirstRunGitSetup
             {
                 project = _projects.RegisterServerCheckout(project, checkout);
             }
-            catch
+            catch (Exception ex)
             {
                 // The refused copy is not registered anywhere; the next attempt clones again.
                 NetworkedRepositoryCheckout.Discard(checkout);
-                throw;
+                // A new project starts its own copy. When that one is registered first, it is the one to verify.
+                if (ex is not InvalidOperationException
+                    || _projects.FindById(project.Id) is not { RepositoryPath: { Length: > 0 } registered } current
+                    || current.Urls.FirstOrDefault(url => url.Id == "repo")?.Url != origin) throw;
+                project = current;
+                checkout = registered;
             }
         }
         if (string.IsNullOrWhiteSpace(project.RootPath))

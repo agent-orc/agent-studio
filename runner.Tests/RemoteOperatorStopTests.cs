@@ -78,7 +78,7 @@ public sealed class RemoteOperatorStopTests : IDisposable
         using var client = new TaskServerClient(http, options.RunnerId, options: options);
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(120));
         var logs = new ConcurrentQueue<string>();
-        var daemon = new RemoteRunnerDaemon(options, client, logs.Enqueue);
+        var daemon = new RemoteRunnerDaemon(options, client, logs.Enqueue, IdleHost.Sample);
         var daemonTask = daemon.RunAsync(stop.Token);
         Process? worker = null;
 

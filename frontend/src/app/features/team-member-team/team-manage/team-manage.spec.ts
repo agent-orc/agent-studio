@@ -5,7 +5,8 @@ import type { RegistryWorkspaceListItem } from '../../../models/task.model';
 import { AuthService } from '../../../services/auth.service';
 import { StudioTabStateService } from '../../studio-shell/services/studio-tab-state.service';
 import { ReadStatus } from '../../../utils/first-load';
-import type { TeamRights, TeamRightsDuration } from '../team-rights.model';
+import type { TeamRightsDuration } from '../../../models/team-standstill.model';
+import type { TeamRights } from '../team-rights.model';
 import { TeamManageComponent, type TeamManageAction, type TeamManageTarget } from './team-manage';
 
 const workspace = { id: 'ws', displayName: 'Studio', projects: [

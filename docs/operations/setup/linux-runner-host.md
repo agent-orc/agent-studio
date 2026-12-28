@@ -1376,6 +1376,8 @@ identity values such as `RUNNER_ID=example-runner` are not renamed.
 | `RUNNER_SERVER_URL` | `--server` | `http://localhost:5030` | Task Server base URL (or the tunnelled address). |
 | `RUNNER_POST_MERGE_STATE_URL` | `--post-merge-state-url` | `RUNNER_SERVER_URL` | Studio API URL for T3 containment facts. Set it when the integration host connects directly to the Task Server. |
 | `RUNNER_POST_MERGE_ENABLED` | `--post-merge` | `true` | Set to `false` in a coding role to keep after-merge claims off that role. |
+| `RUNNER_POST_MERGE_MAX_LOAD_PER_CORE` | `--post-merge-max-load-per-core` | `0.5` | Load per core up to which an after-merge check starts on this host, from 0.1 to 4.0. Another value stops the start. The coverage run keeps `COVERAGE_RUN_MAX_LOAD_PER_CORE`. |
+| `RUNNER_POST_MERGE_DEDICATED` | `--post-merge-dedicated` | `false` | Set to `true` to set this coding host aside for after-merge checks. Other hosts leave the windows to it while it asks for them. See [dedicated host](#post-merge-develop-checks). |
 | `RUNNER_ID` | `--runner-id` | `agent-runner-<host>` | Stable lease owner identity. Fencing is per task, not per pid. |
 | `RUNNER_NAME` | `--runner-name` | `example-runner` | Board-facing runner/project name. |
 | `RUNNER_CLIENT_ID` | `--client-id` | (none) | Optional attribution label. It is not authentication and grants no access. |
@@ -1630,6 +1632,24 @@ and in the admission line of the journal:
 ```text
 coding slot admission closed, memory-available: 7.5GiB available is below 9.3GiB (15% of the host's memory), sample age 0.012s, envelope 1.00 cores/slot, occupiedSlots=10
 ```
+
+**Pressure from one worker (AGT-5623).** The kernel counts a worker it slows
+down at its own `memory.high` as memory pressure of the whole host. When
+`some avg10` reaches the 10 % limit, both roles therefore compare it with the
+worker cgroups of every `*.service` unit beside their own. The gate stays open
+when all of these hold:
+
+- exactly one worker is throttled (its `high` counter grew in every sample of
+  60 seconds and its `some avg60` is at or above 40 %);
+- the pressure this worker leaves unexplained and the `some avg10` of every
+  other worker are each below 10 %;
+- `MemAvailable` is known and above the 15 % minimum.
+
+The open gate then carries `reason=worker-throttled` and
+`throttledWorker=<unit>/<cgroup>` next to the memory fields. In all other cases
+the gate closes as described above, also on a host without cgroup v2 or PSI for
+its workers. What the runner does about the throttled worker is in the memory
+paragraph below [the derivation](#per-worker-resource-envelope).
 
 - Check both load gates when free slots and claimable work coexist. Read the
   daemon's effective load-per-core threshold (the environment variable above
@@ -1924,6 +1944,8 @@ of replacing it.
 | `pids.max` | cores per slot x 512, clamped to 1024..4096 (counts threads; a fork bomb fuse, not a throttle) | 1536 |
 | `memory.max` | (`MemTotal` minus a reserve of 10 %, at least 4 GiB) / all declared slots, at least 8 GiB, never more than the host minus its reserve | 14.0 GiB on 62 GiB |
 | `memory.high` | 90 % of `memory.max`: the kernel reclaims and throttles the worker before it kills | 12.6 GiB |
+| `memory.max` of a throttled worker | 150 % of the limit in force, at most twice per worker, while `MemAvailable` minus the same host reserve covers the difference | 21.0 GiB, then 31.5 GiB |
+| `memory.high` of a throttled worker | 90 % of the raised `memory.max` | 18.9 GiB, then 28.4 GiB |
 | `memory.swap.max` | `0`: a worker that outgrows its memory is stopped inside its envelope instead of swapping the host | 0 |
 | Full post-merge suite `memory.max` | 150% of the latest command peak on this host, at least 8 GiB. First measurement uses 16 GiB. Cap either at `MemAvailable` minus the same host reserve and round down to a page. | 18 GiB for a 12 GiB peak with 36 GiB available |
 | Full post-merge suite `memory.high` | 90% of the test leaf maximum, rounded down to a page | 16.2 GiB |
@@ -2024,6 +2046,45 @@ units carry. Without it the daemon logs at start
 worker keeps its CPU and task ceiling, and the `worker-envelope` line says
 `memoryLimit=not-enforced`.
 
+**A worker throttled at `memory.high` (AGT-5623).** Between `memory.high` and
+`memory.max` the kernel does not kill, it only slows every process of the
+worker down. On 28.12.2026 a build stood there for 45 minutes while the host had
+39 GB available. The daemon now reads `memory.events` and `memory.pressure` of
+each running coding and review worker every 15 seconds. A worker is throttled
+when the `high` counter grew in every sample of 60 seconds and `some avg60` is
+at or above 40 %. Then:
+
+1. *Raise.* The worker gets the raised limits of the table above. A second raise
+   needs another throttled minute. There is no third. The count is kept in
+   `memory-raises.json` in the worker directory, so a daemon restart does not
+   reset it.
+2. *Wait.* When the host has no memory to spare, both raises are used, or the
+   raise failed, the daemon waits 5 minutes. Memory that becomes free in that
+   time is used for a raise that is still allowed.
+3. *Stop.* Then the daemon ends the largest command of the agent with
+   everything below it and the compiler server it left behind. The agent CLI
+   keeps running and sees a failed command (exit code 137). It does not see
+   the reason, which is in the journal and in the run evidence.
+
+The minute and the wait are kept in memory, so a daemon restart begins them
+again. A worker without a memory limit, without cgroup v2 or without PSI is left
+alone. The limits of the full post-merge suite and of the separate cgroup for
+review tool commands do not change.
+
+Each raise and each stop is one line in the journal, with the limits before and
+after and the available memory:
+
+```text
+[runner] worker-memory-throttle action=raised attempt=<id> worker=worker-<id> memoryMaxBefore=8.0GiB memoryMaxAfter=12.0GiB memoryHighBefore=7.2GiB memoryHighAfter=10.8GiB memoryAvailable=36.3GiB pressureAvg60=80.0% raise=1/2 The kernel slowed this worker down at 7.2GiB for a minute and the host had memory to spare, so the limit was raised.
+[runner] worker-memory-throttle action=stopped attempt=<id> worker=worker-<id> memoryMaxBefore=8.0GiB memoryMaxAfter=8.0GiB memoryHighBefore=7.2GiB memoryHighAfter=7.2GiB memoryAvailable=9.0GiB pressureAvg60=80.0% obstacle=host-memory pid=41233 processes=14 rss=6.1GiB The kernel slowed this worker down at 7.2GiB for more than 5 minutes and the host had no memory to spare, so the runner stopped its largest command 'dotnet exec ... csc.dll ...'. The agent keeps running. Run fewer builds side by side or a narrower test selection.
+```
+
+`obstacle` is `host-memory`, `raises-used` or `raise-refused`. The same line is
+in the run log of a coding card, which the run view shows. For a review it is in
+the section "Worker memory limit" of the review report and in the report
+artifact `worker-memory.log`. `action=raise-failed` and `action=stop-failed`
+report an attempt that changed nothing and are in the journal only.
+
 **Reading the report.** Every finished run logs one line, in the journal and in
 the run summary shipped with the delivery:
 
@@ -2058,6 +2119,9 @@ cat /sys/fs/cgroup/system.slice/agent-runner.service/strays/cgroup.procs
 
 # What the envelope refused, and what the startup sweep found.
 journalctl -u agent-runner -g 'worker-envelope|worker cgroup attach failed|worker memory limit'
+
+# Raised limits and stopped commands of throttled workers.
+journalctl -u agent-runner -u agent-runner-review -g worker-memory-throttle
 journalctl -u agent-runner -g 'unit cgroup stray|unit cgroup sweep'
 ```
 
@@ -2415,6 +2479,20 @@ restart procedure. Settings → Environment shows **After-merge work** on the
 coding role, with **Excluded** after the new role advertises. The default is
 **Enabled**. During rollout, deploy Studio first and upgrade the participating
 runners to the claim protocol. Older coding daemons cannot claim windows.
+
+To set one machine aside for the check, add both options to its coding role
+environment file and apply them with the same drain and restart procedure:
+
+```bash
+RUNNER_POST_MERGE_DEDICATED=true
+RUNNER_POST_MERGE_MAX_LOAD_PER_CORE=1.5
+```
+
+This host then starts a check up to a load of 1.5 per core and holds no coding
+slots back for it. Other hosts and gates leave a project's window to it until
+five minutes after its last request. Deploy Studio first: an older Studio
+ignores both options. The [API contract](../../system/contracts/post-merge-api.md#dedicated-host-and-load-limit)
+describes the exact rules.
 
 A coding host probes the configured integration branch with its service
 account's Git credentials. Failed access produces one log line per outage for

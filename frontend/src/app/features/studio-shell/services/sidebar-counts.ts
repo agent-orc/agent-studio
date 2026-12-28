@@ -2,6 +2,7 @@ import { effect, inject, signal, untracked, type Signal } from '@angular/core';
 import { defer, map, type Observable } from 'rxjs';
 import { readEachProject } from '../../../core/workspace/per-project-reads';
 import { InstructionCatalogService, instructionsInProject } from '../../../services/instruction-catalog.service';
+import { isArchivedGoal } from '../../../domain/goals/goal-labels';
 import { ProjectGoalsService } from '../../../services/project-goals.service';
 import type { StudioNavItemId } from '../studio-nav.model';
 
@@ -19,10 +20,12 @@ export function sidebarCounts(scope: {
   const goalList = inventory('goals', () => {
     const projects = scope.available() ? scope.goalsProjects() : [];
     if (!projects.length) return undefined;
+    // The badge counts what the tab Open lists, so an ended goal leaves it (AGT-5558).
     // A project whose goals cannot be read adds nothing; with none readable the badge stays absent.
     return readEachProject(projects, project => goals.list(project)).pipe(
       map(reads => reads.every(read => !read.value) ? undefined
-        : reads.reduce((total, read) => total + (read.value?.items?.length ?? 0), 0)));
+        : reads.reduce((total, read) =>
+          total + (read.value?.items?.filter(goal => !isArchivedGoal(goal)).length ?? 0), 0)));
   });
   const instructionList = inventory('instructions', () => scope.operator()
     ? defer(() => instructions.catalog()).pipe(map(catalogue => catalogue.items))

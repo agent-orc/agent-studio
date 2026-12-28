@@ -352,7 +352,7 @@ stays the only executor; releases and runs describe and steer it.
 
 The Owner manages the class and automatic hold in Project settings. Studio stores
 them under the project deploy directory in `deploy-settings.json`. A missing
-settings file resolves to K2 with automatic hold off.
+settings file resolves to K2 with automatic hold off and quick changes `off`.
 
 | Class | Production admission after a green check |
 |---|---|
@@ -373,13 +373,38 @@ K1 and K3 projects can therefore declare Production alone. A separately
 requested Stage run remains available when the project declares it.
 Automatic rollback remains the existing host recovery path.
 
+#### Quick changes (AGT-5563)
+
+The same settings hold `quickChanges`: how far a small change may go live after a
+short check, while its normal review, integration and all tests follow
+afterwards. Beta is the declared environment of kind Staging, Master the
+environment of kind Production. Only the Owner changes the value.
+
+| Value | In Project settings | Meaning |
+|---|---|---|
+| `off` | Off | Every change waits for the full way. |
+| `beta` | Beta only | A quick change may reach Beta. |
+| `beta-and-master` | Beta and Master | A quick change may reach Beta and Master. |
+
+Studio stores `beta` for every project it creates. A project without a settings
+file, or with a file written before this value existed, reads as `off` until the
+Owner changes it. This includes a project that Studio registers from an existing
+task folder at startup. The setting alone puts nothing live: quick changes are not
+available yet, and `quickChangesNote` says so for `beta` and `beta-and-master`.
+How a card is marked and its quick commit is prepared is described in
+[Quick changes](../operations/quick-changes.md).
+
+#### Settings and admission API
+
 The following operations use `/api/projects/{projectName}/deploy` as their base.
 
-- `GET /settings` returns `{deployClass, holdAutomatic, canEdit}`. Unknown
+- `GET /settings` returns `{deployClass, holdAutomatic, quickChanges,
+  quickChangesNote, canEdit}`. `quickChangesNote` is null for `off`. Unknown
   projects return 404. `canEdit` reflects the authenticated Owner role.
-- `PUT /settings` accepts `{deployClass, holdAutomatic?}` and returns
-  `{deployClass, holdAutomatic}`. Only K1, K2 and K3 are accepted (400 otherwise).
-  Omitting hold preserves the current value. Only a signed-in Owner may change
+- `PUT /settings` accepts `{deployClass, holdAutomatic?, quickChanges?}` and returns
+  `{deployClass, holdAutomatic, quickChanges, quickChangesNote}`. Only K1, K2 and
+  K3, and only `off`, `beta` and `beta-and-master`, are accepted (400 otherwise).
+  Omitting hold or quick changes preserves the current value. Only a signed-in Owner may change
   settings (403 otherwise). A changed value and its actor, timestamp and old
   and new values are saved atomically.
 - Production `POST /releases/{id}/deployments` and environment redeploy/rollback

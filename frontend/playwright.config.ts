@@ -140,10 +140,10 @@ export default defineConfig({
             '**/task-detail/concept-review-on-card.spec.ts', '**/task-detail/concept-previews-on-card.spec.ts', '**/studio-shell/increment3-*.spec.ts',
             '**/studio-shell/first-load-states.spec.ts']
           : profile === 'public-demo' ? '**/system/public-demo-shell.spec.ts' : '**/*.spec.ts',
-        testIgnore: profile === 'standard'
+        testIgnore: [/quick\//, profile === 'standard'
           ? /team-member-team\/team-editor\.spec\.ts|magazine\/owner-notification\.spec\.ts|workspace\/one-box-(project-registration|publication)\.spec\.ts|visual-evidence\/|board\/owner-day-acceptance\.spec\.ts|task-detail\/owner-day-demo-19-acceptance-refusal\.spec\.ts|tokens\/owner-day-token-usage\.spec\.ts|batch-gate\/owner-day-real-backend\.spec\.ts|system\/crash-recovery-prompt\.spec\.ts|settings\/first-run-journey\.spec\.ts|settings\/first-run-integration-release\.spec\.ts|settings\/first-run-review-host-restart\.spec\.ts|settings\/second-project-server-checkout\.spec\.ts|settings\/first-run-off-stable-grade\.spec\.ts|settings\/first-run-networked-monolith\.spec\.ts|settings\/run-host-enrollment\.spec\.ts|security\/(product-session-networked-https|owner-second-factor-human-pace|owner-bootstrap-networked-https|reviewer-role\.networked-https|terminal-sign-in\.networked-https|operator-batch\.networked-https|networked-project-checkout(?:-later)?|product-card-detail)\.spec\.ts|operator\/studio-op-operator-cli\.spec\.ts|usage-cockpit\/cockpit-integration-matrix\.spec\.ts|project\/(dossier-decision-live|concept-remote-journey|deploy-staging-retry-production-approval)\.spec\.ts|orchestrator\/(chat-follow-up-queue|chat-second-opinion-live|chat-session-steering|member-recipient-chip)\.spec\.ts|task-detail\/concept-(review|previews)-on-card\.spec\.ts|studio-shell\/(increment3-(shell|routes)|first-load-states)\.spec\.ts/
-          : /visual-evidence\//,
-      } : { testIgnore: /visual-evidence\// }),
+          : /visual-evidence\//],
+      } : { testIgnore: [/quick\//, /visual-evidence\//] }),
       use: { ...devices['Desktop Chrome'], channel: undefined },
     },
     {

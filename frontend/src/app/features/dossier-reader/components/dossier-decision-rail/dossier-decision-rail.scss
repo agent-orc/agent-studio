@@ -111,6 +111,37 @@
   font-size: var(--studio-compat-type-10);
 }
 
+// Sits under the option's text: checkbox width plus the option's gap.
+.rail__starts {
+  display: flex;
+  align-items: baseline;
+  gap: var(--studio-spacing-1);
+  min-width: 0;
+  // The space below keeps the cards with their own option, not with the next one.
+  padding-block-end: var(--studio-spacing-2);
+  padding-inline-start: var(--studio-spacing-4);
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-compat-type-10);
+}
+.rail__cards {
+  display: grid;
+  gap: var(--studio-spacing-1);
+  min-width: 0;
+  margin: var(--studio-spacing-0);
+  padding: var(--studio-spacing-0);
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+.rail__result {
+  padding: var(--studio-spacing-1) var(--studio-spacing-2);
+  border-radius: var(--studio-radius-sm);
+  background: var(--studio-bg-hover);
+  color: var(--studio-fg);
+}
+// The status always takes its own line, however short the card's title is.
+.rail__result li { display: grid; }
+.rail__message { margin: var(--studio-spacing-0); color: var(--studio-fg); overflow-wrap: anywhere; }
+
 .rail__why { margin: var(--studio-spacing-0); color: var(--studio-fg-muted); font-size: var(--studio-compat-type-10); overflow-wrap: anywhere; }
 .rail__reason { color: var(--studio-fg-muted); }
 

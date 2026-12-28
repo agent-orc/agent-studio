@@ -40,7 +40,12 @@
   display: flex;
   align-items: center;
   gap: var(--studio-spacing-3);
+
+  // A long subject is cut before the label is.
+  app-status-indicator { flex: none; }
 }
+
+.sub-app__heading { min-width: 0; max-width: 100%; }
 
 .sub-app__name {
   min-width: 0;
@@ -87,6 +92,17 @@
   min-height: 0;
   overflow: hidden auto;
   overscroll-behavior: contain;
+  outline: none;
+}
+
+// Beside a subject and a navigation, the name takes the place of the icon.
+@media (width <= 1000px) {
+  .sub-app--subject .sub-app__icon { display: none; }
+}
+
+// The navigation leaves no room for the label beside the name.
+@media (width <= 840px) {
+  .sub-app--subject app-status-indicator { display: none; }
 }
 
 @media (width < 768px) {

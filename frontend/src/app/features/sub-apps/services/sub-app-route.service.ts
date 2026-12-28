@@ -46,6 +46,9 @@ export class SubAppRouteService {
   private readonly startId = signal(readStartChoice());
   /** Where "Studio" returns to, for entries a link inside the sub-app added. */
   private from: string | undefined;
+  private corrected = false;
+  /** Asked when the address leaves the open sub-app; true keeps its page open. */
+  private keepsOpen: (() => boolean) | null = null;
 
   readonly route = this.state.asReadonly();
   /** True while the address names a sub-app; the Studio shell stays unmounted then. */
@@ -57,8 +60,14 @@ export class SubAppRouteService {
   constructor() {
     this.applyStartChoice();
     this.sync();
-    const onPop = () => this.sync();
+    const onPop = () => {
+      if (this.stay()) return;
+      this.corrected = false;
+      this.sync();
+    };
     const onHash = (event: HashChangeEvent) => {
+      if (this.stay()) return;
+      this.corrected = false;
       this.sync();
       this.rememberPageBefore(event.oldURL);
     };
@@ -82,6 +91,37 @@ export class SubAppRouteService {
     this.sync();
   }
 
+  /** Address of a page inside the open sub-app, for its links; the filters of other surfaces stay in it. */
+  href(subPath: readonly string[]): string {
+    const route = this.state();
+    return withRouteSegment(window.location.hash, route && subAppRoutePath({ id: route.id, subPath }));
+  }
+
+  /** Open a page inside the open sub-app; `replace` corrects the address without a new history entry. */
+  open(subPath: readonly string[], replace = false): void {
+    if (!this.active()) return;
+    this.corrected = replace;
+    const state: SubAppHistoryState = this.from === undefined ? {} : { subAppFrom: this.from };
+    window.history[replace ? 'replaceState' : 'pushState'](state, '',
+      window.location.pathname + window.location.search + this.href(subPath));
+    this.sync();
+  }
+
+  /**
+   * Ask `keepsOpen` whenever Back or a typed address leaves the sub-app. Its
+   * page never closes meanwhile, so what it holds is not lost. Returns the way
+   * to stop asking.
+   */
+  askBeforeLeaving(keepsOpen: () => boolean): () => void {
+    this.keepsOpen = keepsOpen;
+    return () => { if (this.keepsOpen === keepsOpen) this.keepsOpen = null; };
+  }
+
+  /** Whether the sub-app itself completed the current address, so the person took no step. */
+  addressCorrected(): boolean {
+    return this.corrected;
+  }
+
   /**
    * "Studio": return to the page the sub-app was opened from. Without one, as
    * after the start choice or a link, the normal Studio opens as it does on
@@ -91,8 +131,7 @@ export class SubAppRouteService {
     const from = this.from;
     window.history.pushState({}, '', this.url(from === undefined ? this.homeRoute() : from || null));
     this.sync();
-    // pushState is silent; the phone view and the task selection follow the address as for browser Back.
-    window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
+    this.announce();
   }
 
   /** Set or clear "Open at start on this device" for the open sub-app. */
@@ -100,6 +139,23 @@ export class SubAppRouteService {
     const id = open ? this.state()?.id ?? null : null;
     this.startId.set(id);
     writeStartChoice(id);
+  }
+
+  /** The address already changed: when the sub-app keeps its page, that page goes back on top of it. */
+  private stay(): boolean {
+    const open = this.state();
+    if (!open) return false;
+    const next = parseSubAppRoute(window.location.hash);
+    if (next !== null && next !== 'unknown' && next.id === open.id) return false;
+    if (!this.keepsOpen?.()) return false;
+    this.open(open.subPath);
+    this.announce();
+    return true;
+  }
+
+  /** pushState is silent; the phone view and the task selection follow the address as for browser Back. */
+  private announce(): void {
+    window.dispatchEvent(new PopStateEvent('popstate', { state: window.history.state }));
   }
 
   private applyStartChoice(): void {

@@ -251,7 +251,17 @@ public sealed record ReviewSuiteSelectionDto(IReadOnlyList<string> SelectedSuite
     public IReadOnlyDictionary<string, string> SuiteCommands { get; init; } = new Dictionary<string, string>();
     public IReadOnlyList<string> AttemptedSuites { get; init; } = [];
     public IReadOnlyDictionary<string, string> SuiteSteps { get; init; } = new Dictionary<string, string>();
+
+    /// <summary>Declared build commands this review leaves out. Null when it keeps them all.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ReviewOmittedBuildDto>? OmittedBuilds { get; init; }
 }
+
+/// <summary>
+/// A build command left out of a review plan. <paramref name="RunsAtIntegration"/>
+/// marks a check the delivery still owes: the integration step has to run it.
+/// </summary>
+public sealed record ReviewOmittedBuildDto(string Command, string Reason, bool RunsAtIntegration = false);
 
 /// <summary>Frozen engine decision visible with the review subject before any review command runs.</summary>
 public sealed record DeepReviewDecisionDto(string ReceiptId, string Mode, bool Selected,
@@ -671,6 +681,12 @@ public sealed record ReviewCommandEvidenceDto(
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? ObservedCliType { get; init; }
+    /// <summary>
+    /// How the provider call of an agent command ended, one of <see cref="ProviderCallCauses"/>.
+    /// Null for tool commands and for runners that do not send it.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ProviderCause { get; init; }
     public string? PinnedModel { get; init; }
     public bool ModelMismatch { get; init; }
     public string? ModelSource { get; init; }
@@ -966,6 +982,17 @@ public sealed record ReviewVerdictDto(
 
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? PreviousRecheck { get; init; }
+
+    /// <summary>
+    /// Exact texts of the brief that a content block claims are missing from <see cref="ExpectedIn"/>.
+    /// Null from an executor that does not know the field; see <see cref="ReviewContentClaimPolicy"/>.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? Expected { get; init; }
+
+    /// <summary>Repository path of the delivered file that should contain <see cref="Expected"/>.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ExpectedIn { get; init; }
 }
 
 public sealed record NonBlockingReviewResult(
@@ -1005,6 +1032,16 @@ public static class ReviewVerdictCitationPolicy
                 && CodeQualityReviewPolicy.IsHumanFeedback(verdict.Classification)
                 && ReviewGradingPolicy.IsBlockingToken(request.Verdicts[index].Status)
                 && ReviewGradingPolicy.IsConcernToken(verdict.Status)).FirstOrDefault();
+        return SettleDowngrade(request, verdicts, downgrade);
+    }
+
+    /// <summary>
+    /// Stores checked verdicts. When a block was downgraded and no other verdict
+    /// blocks, the refusal it caused no longer stands and the report passes.
+    /// </summary>
+    internal static ReviewReportRequest SettleDowngrade(
+        ReviewReportRequest request, IReadOnlyList<ReviewVerdictDto> verdicts, ReviewVerdictDto? downgrade)
+    {
         var downgraded = downgrade is not null;
         var stillBlocked = verdicts.Any(verdict => ReviewGradingPolicy.IsBlockingToken(verdict.Status));
         return request with
@@ -1053,6 +1090,12 @@ public sealed record ReviewArtifactEvidenceDto(
     string Sha256,
     long SizeBytes,
     string? ContentBase64 = null);
+
+public static class ReviewArtifactNames
+{
+    /// <summary>AGT-5623: one line per raise of the review worker's memory limit and per command stopped at it.</summary>
+    public const string WorkerMemory = "worker-memory.log";
+}
 
 public static class ReviewToolchainFailurePolicy
 {

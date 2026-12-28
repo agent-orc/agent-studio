@@ -12,6 +12,18 @@
         <p class="m-meta">{{ view.stepsText }}</p>
       }
     </article>
+    <article class="m-card" data-testid="team-goal-responsible">
+      <p class="m-meta">Responsible</p>
+      <app-goal-responsible [responsible]="view.detail.responsible" [showRole]="true" [projectId]="project()" [goalKey]="goalKey()" (chosen)="load()" />
+    </article>
+    @if (view.detail.page; as page) {
+      <div class="m-list">
+        <div class="m-row m-open" data-testid="team-goal-page">
+          <div><h3><a appMobileLink="read" [subPath]="[page.project, page.key]" [attr.aria-label]="'Open page: ' + page.title">Open page</a></h3><p>{{ page.title }}</p></div>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+        </div>
+      </div>
+    }
     @if (view.next) {
       <article class="m-card m-card--accent" data-testid="team-goal-next">
         <p class="m-meta">What happens next</p>

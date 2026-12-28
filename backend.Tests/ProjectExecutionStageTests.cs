@@ -346,6 +346,7 @@ public sealed class ProjectExecutionStageTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Studio_declaration_binds_the_live_command_lists_without_slot_caps()
     {
         var root = RepositoryRoot.Find();
@@ -369,6 +370,7 @@ public sealed class ProjectExecutionStageTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Studio_declaration_groups_full_gate_commands_and_runs_backend_whole()
     {
         var root = RepositoryRoot.Find();

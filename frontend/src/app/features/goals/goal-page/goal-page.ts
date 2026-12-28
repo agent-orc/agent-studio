@@ -13,28 +13,33 @@ import { TaskService } from '../../../services/task.service';
 import { boardCards, goalCards } from '../goal-cards.model';
 import { GoalCardsComponent } from '../goal-cards/goal-cards';
 import { GoalCostsComponent } from '../goal-costs/goal-costs';
+import { GoalDocumentComponent } from '../goal-document/goal-document';
 import { GoalJournalComponent } from '../goal-journal/goal-journal';
 import { GoalMilestonesComponent } from '../goal-milestones/goal-milestones';
 import { GoalPauseComponent } from '../goal-pause/goal-pause';
 import { GoalProblemsComponent } from '../goal-problems/goal-problems';
+import { GoalResponsibleComponent } from '../goal-responsible/goal-responsible';
 import { GoalTeamComponent } from '../goal-team/goal-team';
+import { isArchivedGoal } from '../../../domain/goals/goal-labels';
 import {
-  computedStatePresentation, criteriaDone, goalOwnerLabel, goalTeamLeadLabel, lifecycleLabel, nextMilestone,
+  archiveReason, computedStatePresentation, criteriaDone, lifecycleLabel, nextMilestone,
 } from '../goal-page.model';
 
 /**
  * The page of one goal (AGT-5288, owner decision E8 of 21 December 2026):
  * U1, the header with title, lifecycle, computed state, continues-when,
- * owner, team lead and the Owner's Pause or Resume; U2, the milestone
+ * the responsible member (AGT-5559) and the Owner's Start, Pause or Resume; U2, the milestone
  * timeline (AGT-5288); U3, the goal's cards by milestone, and U4, its
  * problems and decisions with hard-limit escalations first (AGT-5289); U5,
- * the journal, U6, the team, and U7, the costs (AGT-5290).
+ * the journal, U6, the team, and U7, the costs (AGT-5290). The goal's own
+ * document stands below the header (AGT-5554).
  */
 @Component({
   selector: 'app-goal-page',
   imports: [
-    DatePipe, GoalCardsComponent, GoalCostsComponent, GoalJournalComponent, GoalMilestonesComponent, GoalPauseComponent,
-    GoalProblemsComponent, GoalTeamComponent, LoadingSurfaceComponent, OfflineBannerComponent, StatusIndicatorComponent],
+    DatePipe, GoalCardsComponent, GoalCostsComponent, GoalDocumentComponent, GoalJournalComponent, GoalMilestonesComponent,
+    GoalPauseComponent, GoalProblemsComponent, GoalResponsibleComponent, GoalTeamComponent, LoadingSurfaceComponent,
+    OfflineBannerComponent, StatusIndicatorComponent],
   templateUrl: './goal-page.html',
   styleUrl: './goal-page.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -62,13 +67,13 @@ export class GoalPageComponent {
   readonly decisionsFailed = signal(false);
   private request = 0;
 
-  /** Pause and Resume are Owner decisions; the move route refuses every other role. */
+  /** Start, Pause, Resume and Bring back are shown to the Owner; the move route refuses all but Start from every other role. */
   readonly isOwner = computed(() => this.auth.status()?.user?.role === 'owner');
   readonly lifecycle = computed(() => { const goal = this.goal(); return goal ? lifecycleLabel(goal.state) : ''; });
   readonly computedState = computed(() => { const state = this.status()?.state; return state ? computedStatePresentation(state) : null; });
-  readonly owner = computed(() => { const goal = this.goal(); return goal ? goalOwnerLabel(goal) : ''; });
-  readonly teamLead = computed(() => { const goal = this.goal(); return goal ? goalTeamLeadLabel(goal) : ''; });
   readonly next = computed(() => nextMilestone(this.goal()?.milestones));
+  /** AGT-5558: why the goal is in the archive; null for an open goal. */
+  readonly archived = computed(() => { const goal = this.goal(); return goal && isArchivedGoal(goal) ? archiveReason(goal) : null; });
   readonly criteriaDone = criteriaDone;
   /** A status from a server before AGT-5283 carries no problem list; it reads as none. */
   readonly problems = computed(() => { const status = this.status(); return status ? status.problems ?? [] : null; });
@@ -110,7 +115,7 @@ export class GoalPageComponent {
 
   reloadDecisions(): void { this.loadDecisions(this.projectId(), this.goalKey(), this.request); }
 
-  /** After Pause or Resume the stored state changed, so the computed state is read again. */
+  /** After a move or a chosen member the goal changed, so the computed state is read again. */
   onMoved(goal: GoalView): void {
     if (goal.key !== this.goal()?.key) return;
     this.goal.set(goal);

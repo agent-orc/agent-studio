@@ -1,0 +1,212 @@
+# Quick changes (AGT-5565, AGT-5566)
+
+A quick change is a card whose change goes live after a short check, while its
+normal review, integration and all tests follow afterwards. It contains only
+itself and what is already live: Studio puts the change on top of the live
+version, so unfinished work on `develop` does not come along.
+
+Beta is the declared environment of kind Staging, Master is the environment of
+kind Production.
+
+Today Studio prepares the commit, builds it, opens it in a browser and shows the
+pictures on the card. Nothing goes live yet: AGT-5567 adds the way to Beta.
+
+## Mark a card
+
+`PUT /api/tasks/{id}/quick?project=<project>` accepts `{ "target": "beta" }`,
+`{ "target": "master" }` or `{ "target": null }`, which removes the mark. The
+answer is `{ key, state, quick, changed }`. Studio stores the mark as
+`task.json.quick` with `target`, `by` and `at`, and `GET /api/tasks/{id}`
+returns it as `info.quick`; a card without the mark has no such field. Each
+change appends one `quick_mark_changed` timeline row with `target`,
+`previousTarget` and the lane. Sending the same target again changes nothing.
+
+Setting or removing the mark needs `project.cards.write`. Setting it also needs
+the right to deploy to the target:
+
+| Target | Right |
+|---|---|
+| `beta` | `environment.deploy` on Staging |
+| `master` | `environment.production.deploy` on Production |
+
+| Answer | When |
+|---|---|
+| 400 | `target` is missing, or is not `beta`, `master` or `null` (`quick-target-invalid`) |
+| 403 `quick-deploy-right-required` | The person may not deploy to the target |
+| 404 | The card is unknown |
+| 409 `quick-refused` | The setting is `off`; the setting is `beta` and the target is `master`; nothing is live at the target; or the card is not a coding card |
+| 409 `card-delivered` | The coding run has delivered. From then on the mark can be neither set nor removed |
+| 409 `card-quick-busy` | A run is being admitted at this moment; try again |
+
+The setting is `quickChanges` in the
+[deploy settings](../concepts/deployment-first-class.md#quick-changes-agt-5563).
+The Product role cannot use this route although it writes cards: as for the
+exclusive mark, its route list does not name it (403 `role-denied`).
+A signed-in operator session cannot use it either: it is not in the operator
+catalogue.
+
+## The live version
+
+- The project the running Studio is built from: Master is the commit of the live
+  release in the [instance deploy record](instance-deploy-records.md). While a
+  failed or stalled run leaves open which release the server runs, there is no
+  live version.
+- Every other project, and Beta: the commit of the release that the last healthy
+  deploy job put on the environment. Jobs of a tenant, a preview or a runbook do
+  not count, and a stopped environment has no live version.
+
+The live commit is the base, also when it is itself a quick commit.
+
+## The rule
+
+`QuickChangePolicy` reads the changed files of the whole delivery. All of this
+must hold:
+
+- One to five files. An empty list and a list Studio could not read are refused.
+- Files are added or edited. A deleted or renamed file is refused.
+- Each file is below `frontend/src/`, `src/app/`, `src/assets/` or `public/`,
+  counted from the root of the repository.
+- Each file ends in `.html`, `.scss`, `.css`, `.ts`, `.svg`, `.png`, `.webp` or
+  `.md`.
+- No file is a package or lock file, and no folder or file name starts with a dot.
+- No part of the path contains one of the excluded words below, in upper or lower
+  case. A name that only happens to contain one, such as `author`, is refused too.
+
+| Excluded area | Words |
+|---|---|
+| Sign-in | `auth`, `login`, `sign-in`, `signin` |
+| Rights and security | `security`, `permission`, `iam`, `role` |
+| Deletion and stored data | `delete`, `deletion`, `retention`, `migration` |
+
+## From the delivery to the quick commit
+
+Studio looks for delivered cards with the mark every ten seconds. The first
+delivery of a card decides; a later review round goes the normal way only.
+
+1. Studio lists the changed files of the delivery and applies the rule.
+2. It writes the change as one commit on top of the live commit, without touching
+   a checkout or a branch, and applies the rule to the result again.
+3. It checks that the same version is still live.
+4. It keeps the commit under `refs/agent-studio/quick/<card key>` in the project
+   repository on the server. The ref is not pushed.
+5. It stores the record.
+
+If Studio stops in between, the next round starts again from step 1. If Git
+cannot read the delivery or the live commit, Studio tries again for 30 minutes
+after the delivery and then refuses the quick change.
+
+## States
+
+A card has one record per project, in
+`<TaskRepository>/deployments/projects/<project>/quick-changes.json`.
+
+| State | Meaning |
+|---|---|
+| `prepared` | The quick commit exists. Nothing is live yet. |
+| `refused` | The change does not qualify. `reason` says why. The card goes on as a normal card. |
+| `checking` | The [short check](#the-short-check) waits for a gate host or runs there. |
+| `check-green` | The short check passed. The built files and pictures of its run are stored. |
+| `check-red` | The short check failed. `reason` says why. The card goes on as a normal card. |
+
+Besides the rule, these cases give `refused`: the change conflicts with the live
+version or is already live, another version went live while Studio prepared the
+commit, the setting was turned off, nothing is live any more, the delivery is
+already part of `develop` or contains work of other cards, or the card was coded
+again before Studio could prepare it.
+
+`GET /api/projects/{projectName}/deploy/quick-changes` returns the records, newest
+first, and needs `project.read`. Each record has `project`, `cardKey`, `target`,
+`deliveryCommit`, `quickCommit`, `baseCommit`, `state`, `reason` and `states`, a
+list of `{ state, atUtc }`. `quickCommit` is null for a refused change. An
+unknown project is 404.
+
+`GET /api/projects/{projectName}/deploy/quick-changes/{cardKey}` returns the record
+of one card, or 204 when the card has none. It needs `project.read` as well.
+
+Once the short check has begun, a record also has `check`. In records from before
+AGT-5566 it is null.
+
+| Field of `check` | Value |
+|---|---|
+| `runId` | The gate run. Null while none was offered to a gate host |
+| `siteSha256` | SHA-256 of `site.tar.gz` |
+| `failedStep` | The step that ended a red check, when it is known |
+| `steps` | List of `{ name, result, durationMs }` from `result.json` |
+| `pictures` | List of `{ name, width }`; the width is read from the picture |
+
+`GET /api/projects/{projectName}/deploy/quick-changes/{cardKey}/pictures/{name}`
+returns one of these pictures as `image/png`, and 404 for any other name.
+
+## The short check
+
+The short check builds the quick commit and opens it in a browser. It starts on
+its own as soon as the record is `prepared` and runs beside the normal review. It
+never changes the card: review, integration and all tests start and end the same
+way with a green, a red and no short check.
+
+The card detail shows the state, the time since the quick change started, the
+failed step with its reason, and the pictures with their width.
+
+### The run kind `quick-check`
+
+- Each quick commit gets one gate run with the single command
+  `bash scripts/quick-check.sh`. There is no second try, also not after a restart
+  of Studio: the run ID is stored before a gate host can start the run, and a
+  restarted Studio waits for that same run.
+- The run goes over the pull way when a gate host asks Studio for work, and over
+  SSH (`RemoteGate:SshHost`) otherwise.
+- It is offered before waiting runs of other kinds, and it takes the next free
+  gate slot on the host. A running gate is never stopped for it.
+- The gate worker checks out exactly the quick commit and runs `commands.prepare`
+  of `.agent-studio/project.yml`, as for every gate. The script may rely on what
+  that step installs. It gets the memory reservation and the environment
+  variables of the largest declared build stage of the project.
+
+### The contract of `scripts/quick-check.sh`
+
+The script of this repository builds the interface, checks the templates and takes
+the pictures (steps `build`, `templates` and `pages`). Every other project adds
+its own script with the same contract.
+
+| | |
+|---|---|
+| Runs | From the root of the checkout, with `bash` |
+| Input | `QUICK_OUTPUT_DIR`, the absolute path of an empty folder |
+| Limit | 10 minutes. Then the script and everything it started is stopped |
+
+| Output in `QUICK_OUTPUT_DIR` | Content |
+|---|---|
+| `site/` | The built files, as a web server would serve them |
+| `pages/<name>-<width>.png` | One picture per page and width. The name consists of letters, digits, `.`, `_` and `-` |
+| `result.json` | `{ "steps": [ { "name": "build", "result": "passed", "durationMs": 61000 } ] }`. `result` is `passed` or `failed` |
+
+| Exit code | Meaning |
+|---|---|
+| 0 | All steps passed |
+| 1 | A step failed. `result.json` names it |
+| 2 | The script could not run, for example because a tool is missing |
+
+Studio treats every code other than 0 as red. The script prints
+`quick-check: <step>` before it starts a step, so the card can name the step also
+when the script was stopped before it wrote `result.json`.
+
+The worker packs the content of `site/` as `site.tar.gz` and returns it with the
+pictures and `result.json`. Links are left out. Studio stores the files of a run
+in one folder below `quick-checks` in its local instance storage, no matter which
+way they came. Nothing removes them automatically yet.
+
+### When it is red
+
+| Case | `reason` |
+|---|---|
+| The quick commit has no script; no run is created | This project has no short check yet. Add scripts/quick-check.sh. |
+| A step failed | The step "pages" of the short check failed. |
+| Another exit code than 0 without a failed step | The short check ended with exit code 2. |
+| The limit was reached | The short check did not finish within 10 minutes. |
+| An output file is missing | The short check left out the pictures. |
+| No host took the run within 10 minutes | No gate host took the short check within 10 minutes. |
+| The host started the run and then stopped answering | The gate host stopped answering during the short check. |
+| Every reachable gate host has an older worker | The gate host is too old for short checks. |
+
+The remaining reasons name a problem outside the script: the gate host could not
+prepare the commit, or Studio could not read the commit or store the files.

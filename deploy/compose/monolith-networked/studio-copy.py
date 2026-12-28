@@ -2,24 +2,29 @@
 
 from collections import deque
 from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import signal
 import stat
 import subprocess
 import sys
 import time
+from urllib.parse import quote
 import uuid
 
 
 TOOLS = Path(__file__).resolve().parent
 DATA = ("workspace", "projects", "home")
 LABEL = "studio.operator-copy"
+# Time to write the records on the copy, and again to read them back.
+RECORD_SECONDS = 60
 CADDY = """:8080 {
     encode zstd gzip
     @api path /api /api/* /hubs /hubs/* /healthz /healthz/* /.well-known/agent-studio/*
@@ -48,11 +53,15 @@ class CommandFailure(Failure):
     pass
 
 
-def command(*args, cwd=None):
+class Interrupted(Failure):
+    pass
+
+
+def command(*args, cwd=None, stdin=None):
     # Compose output contains credentials. Never include stdout, stderr or
     # command arguments in a failure reported to the terminal or the journal.
     try:
-        result = subprocess.run(args, cwd=cwd, capture_output=True, check=True,
+        result = subprocess.run(args, cwd=cwd, input=stdin, capture_output=True, check=True,
                                 timeout=90, text=True, errors="replace")
     except (OSError, subprocess.SubprocessError):
         raise CommandFailure(f"{args[0]} {args[1]} failed") from None
@@ -86,7 +95,7 @@ def image_for(stack, name, service, tag):
         image = command("docker", "inspect", "-f", "{{.Image}}", live)
     try:
         command("docker", "image", "inspect", "-f", "{{.Id}}", image)
-    except Failure:
+    except CommandFailure:
         raise Failure(f"Local image missing for {name}: {image}", 2) from None
     return image
 
@@ -143,6 +152,15 @@ def bind(source, target, readonly=False):
     return ["--mount", spec + (",readonly" if readonly else "")]
 
 
+def require_readonly_source(lower, upper, merged):
+    """Overlayfs never writes to its lower directory. Prove that the live directory is one."""
+    mounts = json.loads(command("findmnt", "-J", "-o", "FSTYPE,OPTIONS", "--mountpoint", merged))["filesystems"]
+    options = mounts[0]["options"].split(",")
+    if (len(mounts) != 1 or mounts[0]["fstype"] != "overlay"
+            or not {f"lowerdir={lower}", f"upperdir={upper}"} <= set(options)):
+        raise Failure(f"The live data is not the read-only layer of {merged}")
+
+
 def api_mounts(run, service):
     env = service["environment"]
     volumes = {v["target"]: v for v in service["volumes"] if v["type"] == "bind"}
@@ -164,6 +182,7 @@ def api_mounts(run, service):
         shutil.copystat(lower, upper)
         command("mount", "-t", "overlay", "overlay", "-o",
                 f"lowerdir={lower},upperdir={upper},workdir={work}", merged)
+        require_readonly_source(lower, upper, merged)
         mounts.extend(bind(merged, target))
     files = [env["Secrets__KeyFile"]]
     if "/app/appsettings.Local.json" in volumes:
@@ -187,6 +206,7 @@ class Copies:
     def __init__(self, stack, state, kind):
         self.stack = stack.resolve(strict=True)
         self.state = state.absolute()
+        self.kind = kind
         private_dir(self.state)
         key = hashlib.sha256(os.fsencode(self.stack)).hexdigest()[:16]
         self.root = self.state / f"{kind}-{key}"
@@ -207,7 +227,9 @@ class Copies:
     def begin(self):
         old = self.existing()
         if old:
-            if command("docker", "ps", "-q", "--filter", label_filter(old)):
+            # A shadow outlives its command. A preflight does not, and it holds the lock,
+            # so a container of an earlier preflight belongs to a killed one.
+            if self.kind == "shadow" and command("docker", "ps", "-q", "--filter", label_filter(old)):
                 raise Failure("A copy is already running", 2)
             cleanup(old)
         run = self.root / f"run-{uuid.uuid4().hex}"
@@ -255,12 +277,12 @@ def launch(service, run, image, network, memory, cpus, args):
                    *user, *args, image)
 
 
-def prepare_api(run, service, shadow):
+def environment_file(run, service, shadow):
     envfile = run / "api.env"
     with envfile.open("x") as output:
         for key, value in environment(service, shadow).items():
             print(f"{key}={value}", file=output)
-    return ["--env-file", envfile, *api_mounts(run, service)]
+    return ["--env-file", envfile]
 
 
 def health(container):
@@ -300,11 +322,155 @@ def diagnostics(container, service, log):
                     line = line.replace(value, "[redacted]")
                 log(line[:220])
         log(command("docker", "stats", "--no-stream", "--format", "{{.MemUsage}} cpu={{.CPUPerc}}", container))
-    except (Failure, OSError, subprocess.SubprocessError):
+    except (CommandFailure, OSError, subprocess.SubprocessError):
         log("Some container diagnostics are unavailable")
 
 
-def preflight(copies, tag, deadline):
+def await_health(container, deadline):
+    start = time.monotonic()
+    while True:
+        result = health(container)
+        elapsed = int(time.monotonic() - start)
+        if result in ("healthy", "exited"):
+            return result, elapsed
+        if elapsed >= deadline:
+            return "unhealthy", elapsed
+        time.sleep(min(3, deadline - elapsed))
+
+
+def add_account(workspace):
+    """Add a service account for the records to the access state of the copy and return its token.
+
+    The API keeps its networked profile, so that both starts run with the live
+    settings, and that profile answers no request without a credential. The
+    token is random, stays in this process and ends with the copy.
+    """
+    path = workspace / ".security/access-state.json"
+    state = json.loads(path.read_text())
+    account, token = "sa_" + uuid.uuid4().hex, uuid.uuid4().hex
+    secret = f"sat.{token}.{secrets.token_urlsafe(32)}"
+    now = datetime.now(timezone.utc)
+    created, expires = (value.isoformat().replace("+00:00", "Z") for value in (now, now + timedelta(hours=1)))
+    state.setdefault("ServiceAccounts", []).append({
+        "Id": account, "Name": account, "CreatedAt": created,
+        "Tokens": [{"Id": token, "SecretHash": hashlib.sha256(secret.encode()).hexdigest(),
+                    "CreatedAt": created, "ExpiresAt": expires}]})
+    state.setdefault("RoleBindings", []).append({
+        "Id": "rb_" + uuid.uuid4().hex, "PrincipalKind": "service-account", "PrincipalId": account,
+        "Role": "developer", "Scope": {"Kind": "workspace"}, "Source": "manual", "CreatedAt": created})
+    path.write_text(json.dumps(state))
+    return secret
+
+
+class RecordClient:
+    """Calls the API from inside its container, because the copy has no network."""
+
+    def __init__(self, container, service, token):
+        self.container = container
+        self.headers = [f"Host: {service['environment'].get('STUDIO_DOMAIN') or 'localhost'}",
+                        "X-Forwarded-Proto: https", f"Authorization: Bearer {token}", "Content-Type: application/json"]
+        self.end = time.monotonic() + RECORD_SECONDS
+
+    def call(self, method, path, body=None):
+        """Return the decoded answer, or None while the API still builds its card index."""
+        remaining = int(self.end - time.monotonic())
+        if remaining <= 0:
+            raise CommandFailure(f"{method} {path} had no time left")
+        # The token goes through standard input. Arguments are visible to every process of the host.
+        config = [("url", "http://127.0.0.1:5031" + path), ("request", method), ("max-time", str(min(30, remaining))),
+                  ("write-out", "\n%{http_code}"), *(("header", header) for header in self.headers)]
+        if body is not None:
+            config.append(("data", json.dumps(body)))
+        output = command("docker", "exec", "-i", self.container, "curl", "--silent", "--config", "-",
+                         stdin="".join(f"{key} = {json.dumps(value)}\n" for key, value in config))
+        answer, _, status = output.rpartition("\n")
+        if status == "202":
+            return None
+        if status != "200":
+            raise CommandFailure(f"{method} {path} answered {status}")
+        try:
+            return json.loads(answer)
+        except ValueError:
+            raise CommandFailure(f"{method} {path} gave no JSON") from None
+
+
+def write_records(client):
+    """Create one card, then change its title and its prompt. Return what a reader must find."""
+    marker = "preflight-" + uuid.uuid4().hex
+    refused = CommandFailure("the copy has no active project for a card")
+    for project in client.call("GET", "/api/projects") or []:
+        address = f"?project={quote(project['id'], safe='')}"
+        try:
+            card = client.call("POST", "/api/tasks", {
+                "id": marker, "title": marker, "project": project["id"], "targetState": "0-backlog",
+                "promptMarkdown": f"{marker} first"})
+            break
+        except CommandFailure as error:
+            # One project can refuse cards, for example because its folder is gone.
+            refused = error
+    else:
+        raise refused
+    path = f"/api/tasks/{quote(card['id'], safe='')}"
+    client.call("PUT", f"{path}/title{address}", {"title": f"{marker} changed"})
+    client.call("POST", f"{path}/prompt/append{address}", {"section": f"{marker} second"})
+    return path + address, f"{marker} changed", (f"{marker} first", f"{marker} second")
+
+
+def read_records(client, records):
+    path, title, sections = records
+    while (card := client.call("GET", path)) is None:
+        time.sleep(2)
+    if card["info"]["title"] != title or not all(section in card["promptMarkdown"] for section in sections):
+        raise CommandFailure(f"GET {path} gave another content")
+
+
+def registry_size(container):
+    """Workspaces and projects that a started API read from its data, or None if its log does not say."""
+    try:
+        result = subprocess.run(["docker", "logs", container], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                timeout=90, check=True, text=True, errors="replace")
+    except (OSError, subprocess.SubprocessError):
+        raise CommandFailure("docker logs failed") from None
+    found = re.findall(r"registry-bootstrap-complete workspaces=(\d+) .*?projectsTotal=(\d+)", result.stdout)
+    return tuple(map(int, found[-1])) if found else None
+
+
+def reverse_start(run, service, live, mounts, candidate, token, deadline, log):
+    """Start the live version on the copy that the candidate has written to."""
+    if token is None or live is None:
+        return "not-started", 0
+    try:
+        records = write_records(RecordClient(candidate, service, token))
+    except (CommandFailure, KeyError, TypeError) as error:
+        log(f"The candidate wrote no records: {error}")
+        return "not-written", 0
+    try:
+        written = registry_size(candidate)
+        # Both versions must never write to the copy at the same time. A normal stop, as in a real
+        # way back, lets the candidate write what it still holds.
+        command("docker", "stop", "-t", "30", candidate)
+        container = launch(service, run, live, "none", "12g", "6", [*environment_file(run, service, False), *mounts])
+    except CommandFailure as error:
+        log(f"The live version was not started: {error}")
+        return "not-started", 0
+    (run / "api.env").unlink()
+    result, elapsed = await_health(container, deadline)
+    if result == "healthy":
+        try:
+            read_records(RecordClient(container, service, token), records)
+            read = registry_size(container)
+            if written and (not read or any(old < new for old, new in zip(read, written))):
+                raise CommandFailure(f"it reads {read} workspaces and projects instead of {written}")
+        except (CommandFailure, KeyError, TypeError) as error:
+            log(f"The live version did not read the records: {error}")
+            result = "unreadable"
+    diagnostics(container, service, log)
+    return result, elapsed
+
+
+def preflight(copies, tag, deadline, option=None):
+    if option not in (None, "--then-live"):
+        raise Failure("The only option after the deadline is --then-live", 2)
     log_key = tag[7:] if re.fullmatch(r"sha256:[a-f0-9]{64}", tag) else image_tag(tag)
     deadline = 0 if deadline == "0" else positive(deadline, "Deadline")
     with copies.lock(blocking=False), (copies.root / f"preflight-{log_key}.log").open("w") as logfile:
@@ -315,26 +481,44 @@ def preflight(copies, tag, deadline):
         services, api, _ = load_services(copies.stack, False)
         service = services[api]
         image = image_for(copies.stack, api, service, tag)
+        live = token = reverse = None
+        try:
+            live = image_for(copies.stack, api, service, None)
+        except Failure as error:
+            if option or isinstance(error, Interrupted):
+                raise
+            log(f"No live version to start: {error}")
         run = copies.begin()
         try:
             log(f"Preflight of {image}, deadline {deadline}s")
-            args = prepare_api(run, service, False)
-            start = time.monotonic()
-            container = launch(service, run, image, "none", "12g", "6", args)
+            mounts = api_mounts(run, service)
+            log("Live data is mounted as the read-only layer of the copy")
+            try:
+                token = add_account(run / "merged-workspace")
+            except (OSError, ValueError, TypeError, AttributeError) as error:
+                log(f"No records without an access state ({type(error).__name__})")
+            container = launch(service, run, image, "none", "12g", "6",
+                               [*environment_file(run, service, False), *mounts])
             (run / "api.env").unlink()
-            while True:
-                result = health(container)
-                elapsed = int(time.monotonic() - start)
-                if result in ("healthy", "exited"):
-                    break
-                if elapsed >= deadline:
-                    result = "unhealthy"
-                    break
-                time.sleep(min(3, deadline - elapsed))
+            result, elapsed = await_health(container, deadline)
             diagnostics(container, service, log)
+            if result == "healthy":
+                reverse, reverse_elapsed = reverse_start(run, service, live, mounts, container, token, deadline, log)
         finally:
-            cleanup(run)
+            # A stop at this very moment still raises here, once. It must not skip the cleanup.
+            try:
+                ignore_signals()
+            finally:
+                cleanup(run)
         log(f"Preflight {result} after {elapsed}s")
+        if reverse:
+            if option:
+                if reverse != "healthy":
+                    result = "no-way-back"
+                    print(f"No way back: the start of the live version on the copy ended as {reverse}",
+                          file=sys.stderr, flush=True)
+                log(f"reverse={result} seconds={reverse_elapsed}")
+            log(f"reverse-start={reverse} seconds={reverse_elapsed}")
         log(f"result={result} seconds={elapsed}")
         return 0 if result == "healthy" else 1
 
@@ -399,7 +583,7 @@ def start_shadow(copies, tag):
         command("systemd-run", "--collect", "--service-type=exec", *docker_env, f"--unit=studio-shadow-{run.name}",
                 "--property=Restart=on-failure", "--property=RestartSec=5s",
                 sys.executable, "-I", Path(__file__).resolve(), "watch", copies.stack, copies.state, run.name)
-        args = prepare_api(run, services[api], True)
+        args = [*environment_file(run, services[api], True), *api_mounts(run, services[api])]
         caddy = run / "Caddyfile"
         caddy.write_text(CADDY)
         caddy.chmod(0o644)  # The frontend image reads the bind as UID 10001.
@@ -467,13 +651,24 @@ def shadow(copies, action, tag):
                           "{{.Name}} {{.MemUsage}} cpu={{.CPUPerc}}", session["api"], session["web"]))
 
 
+STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP, signal.SIGINT)
+
+
+def ignore_signals():
+    for signum in STOP_SIGNALS:
+        signal.signal(signum, signal.SIG_IGN)
+
+
 def interrupted(signum, _frame):
-    raise Failure(f"Interrupted by signal {signum}")
+    # A stopped unit signals this process directly and once more through sudo.
+    # The second signal must not end the cleanup that the first one started.
+    ignore_signals()
+    raise Interrupted(f"Interrupted by signal {signum}")
 
 
 def main():
-    signal.signal(signal.SIGTERM, interrupted)
-    signal.signal(signal.SIGHUP, interrupted)
+    for signum in STOP_SIGNALS:
+        signal.signal(signum, interrupted)
     os.umask(0o077)
     mode, *args = sys.argv[1:]
     if mode == "watch":
@@ -492,7 +687,7 @@ if __name__ == "__main__":
     invoked = time.monotonic()
     try:
         sys.exit(main())
-    except (Failure, OSError, KeyError, ValueError, KeyboardInterrupt) as exc:
+    except (Failure, OSError, KeyError, ValueError) as exc:
         # Parser failures must never reveal a value taken from the Compose environment.
         print(str(exc) if isinstance(exc, Failure) else f"Failed to read host configuration or state ({type(exc).__name__})",
               file=sys.stderr, flush=True)

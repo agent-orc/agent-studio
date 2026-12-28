@@ -1,8 +1,11 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -27,6 +30,7 @@ public sealed class MoveRouteLatencyTests(ITestOutputHelper output)
     private const int Moves = 50;
 
     [Fact]
+    [Trait("Measurement", "true")]
     public async Task Move_route_answers_under_one_second_at_p95_on_2000_cards()
     {
         var root = Path.Combine(Path.GetTempPath(), "move-route-latency-" + Guid.NewGuid().ToString("N"));
@@ -37,25 +41,7 @@ public sealed class MoveRouteLatencyTests(ITestOutputHelper output)
         {
             SeedRepository(repo, Moves);
             Seed(watch, CardCount);
-            using var factory = new TestHostFactory().WithWebHostBuilder(builder =>
-            {
-                builder.UseEnvironment("Test");
-                builder.ConfigureAppConfiguration((_, cfg) => cfg.AddInMemoryCollection(new Dictionary<string, string?>
-                {
-                    ["TaskRepository"] = root,
-                    ["WatchPaths:0:Name"] = "board",
-                    ["WatchPaths:0:Path"] = watch,
-                    ["WatchPaths:0:RepositoryPath"] = repo,
-                    ["TaskIndexCache:ReconciliationSeconds"] = "3600",
-                    ["GitStateIndex:MaxRetries"] = "0",
-                    ["DeliveryChain:Guarded"] = "false",
-                }));
-                builder.ConfigureLogging(logging =>
-                {
-                    logging.AddProvider(logger);
-                    logging.AddFilter("AgentStudio.Tasks.TaskOperationTimingFilter", LogLevel.Debug);
-                });
-            });
+            using var factory = CreateFactory(root, watch, repo, logger);
             using var client = factory.CreateClient();
             client.DefaultRequestHeaders.Add("X-Client-Id", "local-default");
             factory.Services.GetRequiredService<TaskIndexCache>().ForceRefresh();
@@ -79,9 +65,7 @@ public sealed class MoveRouteLatencyTests(ITestOutputHelper output)
 
             samples.Sort();
             var p95 = samples[(int)Math.Ceiling(samples.Count * 0.95) - 1];
-            var breakdowns = logger.Lines
-                .Where(line => line.Contains("POST /api/tasks/{jobId}/move", StringComparison.Ordinal))
-                .Select(Breakdown).Where(b => b is not null).Select(b => b!.Value).ToArray();
+            var breakdowns = MoveBreakdowns(logger.Lines);
             Assert.True(breakdowns.Length == Moves,
                 $"{breakdowns.Length} breakdowns of {logger.Lines.Count} timing lines: " + string.Join("\n", logger.Lines.Take(3)));
             var stages = breakdowns.SelectMany(b => b.GetProperty("stages").EnumerateObject())
@@ -95,6 +79,7 @@ public sealed class MoveRouteLatencyTests(ITestOutputHelper output)
             {
                 cards = CardCount,
                 moves = Moves,
+                withinBudget = logger.Lines.Count(WithinBudget),
                 p50Ms = Math.Round(samples[samples.Count / 2], 2),
                 p95Ms = Math.Round(p95, 2),
                 maxMs = Math.Round(samples[^1], 2),
@@ -115,13 +100,80 @@ public sealed class MoveRouteLatencyTests(ITestOutputHelper output)
         }
     }
 
+    /// <summary>
+    /// AGT-5625: the server writes the line of a move within the 30 ms budget
+    /// at debug level. The latency test must count that line too.
+    /// </summary>
+    [Fact]
+    public async Task Timing_line_of_a_move_within_the_budget_is_counted()
+    {
+        const int maxRequests = 200;
+        var root = Path.Combine(Path.GetTempPath(), "move-route-timing-" + Guid.NewGuid().ToString("N"));
+        var watch = Path.Combine(root, "projects", "board");
+        var repo = Path.Combine(root, "repo");
+        var logger = new TimingLogger();
+        try
+        {
+            SeedRepository(repo, 0);
+            Seed(watch, 1);
+            using var factory = CreateFactory(root, watch, repo, logger);
+            using var client = factory.CreateClient();
+            client.DefaultRequestHeaders.Add("X-Client-Id", "local-default");
+            var url = "/api/tasks/card-missing/move?watchPath=" + Uri.EscapeDataString(watch);
+
+            // A move of an unknown card does no Git or file work, so it falls
+            // below the budget even on a slow host once the route is warm.
+            var requests = 0;
+            while (requests < maxRequests && !logger.Lines.Any(WithinBudget))
+            {
+                using var response = await client.PostAsJsonAsync(url, new { targetState = TaskStates.Ready });
+                Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+                requests++;
+            }
+
+            Assert.True(logger.Lines.Any(WithinBudget),
+                $"no exceeded=false line after {requests} moves, {logger.Lines.Count} timing lines");
+            Assert.NotEmpty(MoveBreakdowns(logger.Lines.Where(WithinBudget)));
+            Assert.Equal(requests, MoveBreakdowns(logger.Lines).Length);
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    private static bool WithinBudget(string line) => line.Contains(" exceeded=false ", StringComparison.Ordinal);
+
+    private static WebApplicationFactory<Program> CreateFactory(string root, string watch, string repo, TimingLogger logger)
+        => new TestHostFactory().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Test");
+            builder.ConfigureAppConfiguration((_, cfg) => cfg.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["TaskRepository"] = root,
+                ["WatchPaths:0:Name"] = "board",
+                ["WatchPaths:0:Path"] = watch,
+                ["WatchPaths:0:RepositoryPath"] = repo,
+                ["TaskIndexCache:ReconciliationSeconds"] = "3600",
+                ["GitStateIndex:MaxRetries"] = "0",
+                ["DeliveryChain:Guarded"] = "false",
+            }));
+            // The host logs through Serilog with a fixed Information minimum.
+            // It ignores logging filters and drops debug lines before any
+            // provider sees them, so the timing filter gets this logger directly.
+            builder.ConfigureTestServices(services =>
+                services.AddSingleton<ILogger<TaskOperationTimingFilter>>(logger));
+        });
+
+    private static JsonElement[] MoveBreakdowns(IEnumerable<string> lines) => lines
+        .Where(line => line.Contains("POST /api/tasks/{jobId}/move", StringComparison.Ordinal))
+        .Select(Breakdown).Where(b => b is not null).Select(b => b!.Value).ToArray();
+
     private static JsonElement? Breakdown(string line)
     {
         var at = line.IndexOf("breakdown=", StringComparison.Ordinal);
         if (at < 0) return null;
         var text = line[(at + "breakdown=".Length)..];
-        // The structured logger quotes the JSON value.
-        if (text.StartsWith('"')) text = JsonSerializer.Deserialize<string>(text)!;
         if (!text.StartsWith('{')) return null;
         using var document = JsonDocument.Parse(text);
         return document.RootElement.Clone();
@@ -171,11 +223,9 @@ public sealed class MoveRouteLatencyTests(ITestOutputHelper output)
         }
     }
 
-    private sealed class TimingLogger : ILoggerProvider, ILogger
+    private sealed class TimingLogger : ILogger<TaskOperationTimingFilter>
     {
         public ConcurrentBag<string> Lines { get; private set; } = [];
-        public ILogger CreateLogger(string categoryName) => this;
-        public void Dispose() { }
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
         public bool IsEnabled(LogLevel level) => true;
         public void Log<TState>(LogLevel level, EventId eventId, TState state, Exception? exception,

@@ -42,6 +42,11 @@ internal static class DeployRegistration
         registrations.AddSingleton<ProductionReleaseEvidence>();
         registrations.AddSingleton<RunbookVerifier>();
         registrations.AddSingleton<RunbookService>();
+        registrations.AddSingleton<QuickChangeLiveVersion>();
+        registrations.AddSingleton<QuickChangeService>();
+        registrations.AddSingleton<QuickCheckService>();
+        if (!publicDemoExecutionProfile && !hostEnvironment.IsEnvironment("Test") && !hostEnvironment.IsEnvironment("Testing"))
+            registrationOrder.Add(395, () => registrations.AddHostedService<QuickChangeWorker>());
         registrations.AddSingleton<CardPreviewService>();
         if (!publicDemoExecutionProfile && !hostEnvironment.IsEnvironment("Test") && !hostEnvironment.IsEnvironment("Testing"))
             registrationOrder.Add(400, () => registrations.AddHostedService<CardPreviewSweep>());

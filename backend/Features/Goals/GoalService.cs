@@ -37,6 +37,7 @@ public sealed partial class GoalService
     private readonly AgentStudio.DecisionRecords.StudioDecisionStore? _versions;
     private readonly ILogger<GoalService>? _logger;
     private readonly IGoalChronicle? _chronicle;
+    private readonly DocumentStateService? _pages;
 
     internal GoalService(
         TaskScannerService scanner,
@@ -50,8 +51,10 @@ public sealed partial class GoalService
         TeamMemberGoalDecisionStore? decisions = null,
         AgentStudio.DecisionRecords.StudioDecisionStore? versions = null,
         ILogger<GoalService>? logger = null,
-        IGoalChronicle? chronicle = null)
+        IGoalChronicle? chronicle = null,
+        DocumentStateService? pages = null)
     {
+        _pages = pages;
         _versions = versions;
         _scanner = scanner;
         _registry = registry;
@@ -335,13 +338,14 @@ public sealed partial class GoalService
         if (actor == null) return Validation("actor is invalid.");
         if (GoalContracts.LineError(body.Reason, "reason", 500) is { } reasonError) return Validation(reasonError);
         var to = body.To?.Trim().ToLowerInvariant() ?? "";
-        return Mutate(projectName, key, body.ExpectedRevision, $"Move goal {key} to {to}", user, (_, goal) =>
+        return FollowPage(projectName, Mutate(projectName, key, body.ExpectedRevision, $"Move goal {key} to {to}", user, (context, goal) =>
         {
             var type = goal["type"]!.GetValue<string>();
             var from = goal["state"]!.GetValue<string>();
             if (!GoalContracts.IsState(type, to))
                 return Refusal("validation", $"'{to}' is not a {type} state.");
-            if ((to == "paused" || from == "paused") && user?.Role != StudioRoles.Owner)
+            if ((to == "paused" || from == "paused" || type == GoalContracts.Outcome && GoalContracts.IsReturn(from, to))
+                && user?.Role != StudioRoles.Owner)
                 return Refusal("owner-required", "Owner role is required.");
             if (!GoalContracts.CanMove(type, from, to))
             {
@@ -350,6 +354,8 @@ public sealed partial class GoalService
                     ? $"{key} is {from}; that state is final."
                     : $"{key} is {from}; it can move to {string.Join(" or ", next)}.");
             }
+            if (GoalResponsiblePolicy.RefusesMove(type, to, Responsible(goal, GoalTeamMembers(context.Project), context.Project, context.Snapshot)))
+                return Refusal("responsible-missing", $"No one is responsible for {key}. Choose a member, then start the goal.");
             if (body.PausedUntil is { } date)
             {
                 if (to != "paused") return Refusal("validation", "pausedUntil is only allowed when pausing an Outcome.");
@@ -367,7 +373,7 @@ public sealed partial class GoalService
             }
             AppendHistory(goal, actor, body.Reason!.Trim(), from, to, field: null);
             return null;
-        });
+        }));
     }
 
     /// <summary>
@@ -725,6 +731,23 @@ public sealed partial class GoalService
         IReadOnlyList<TeamMemberActivationV1> candidates, ProjectRecord? project) =>
         ResolveTeamMember(role, candidates.Where(member => member.State != TeamMemberStates.Inactive).ToArray(), project);
 
+    /// <summary>Collects who could answer for a goal; a member that left the team does not count.</summary>
+    private GoalResponsible Responsible(JsonObject goal, IReadOnlyList<TeamMemberActivationV1> teamMembers,
+        ProjectRecord? project, StudioDataSnapshot snapshot)
+    {
+        var owner = Text(goal["owner"])!;
+        var role = Text(goal["teamLeadRole"]);
+        var present = teamMembers.Where(member => member.State is not (TeamMemberStates.Inactive or TeamMemberStates.Retired)).ToArray();
+        return GoalResponsiblePolicy.Decide(new(
+            role is null ? null : ResolveTeamLead(role, TeamLeadCandidates(goal, present, project, snapshot), project),
+            ResolveTeamMember(owner, present, project))
+        {
+            HeldByOwner = owner == OwnerReference,
+            LeadRole = role,
+            OwnerRole = ResolveTeamMember(owner, teamMembers, project)?.RoleId ?? (GoalContracts.IsTeamMemberId(owner) ? owner : null),
+        });
+    }
+
     /// <summary>Goal-specific authority, evaluated against current team membership and instance identity.</summary>
     public bool HoldsPursue(string goalKey, string memberHandle)
     {
@@ -892,7 +915,7 @@ public sealed partial class GoalService
         return (goals, invalid);
     }
 
-    private GoalView Project(LoadedGoal loaded, IReadOnlyDictionary<string, List<GoalDocumentLink>> documents,
+    private GoalView Project(LoadedGoal loaded, GoalDocuments documents,
         IReadOnlyList<TeamMemberActivationV1> teamMembers, ProjectRecord? project, StudioDataSnapshot snapshot)
     {
         var goal = loaded.Goal;
@@ -912,14 +935,17 @@ public sealed partial class GoalService
         var resolvedOwner = lead ?? ResolveTeamMember(owner, teamMembers, project);
         var contributors = Strings(goal["contributors"]).OfType<string>().ToArray();
         var resolvedContributors = contributors.Select(id => ResolveTeamMember(id, teamMembers, project)).ToArray();
+        var type = goal["type"]!.GetValue<string>();
+        var state = goal["state"]!.GetValue<string>();
         return new GoalView
         {
             Key = loaded.Key,
-            Type = goal["type"]!.GetValue<string>(),
+            Type = type,
             Title = goal["title"]!.GetValue<string>(),
-            State = goal["state"]!.GetValue<string>(),
+            State = state,
             Owner = resolvedOwner?.Handle ?? owner,
             OwnerName = resolvedOwner?.DisplayName ?? (owner == OwnerReference ? "Owner" : null),
+            Responsible = Responsible(goal, teamMembers, project, snapshot),
             OwnerInstanceId = resolvedOwner?.InstanceId,
             OwnerRoleId = resolvedOwner?.RoleId,
             Contributors = contributors.Select((id, i) => resolvedContributors[i]?.Handle ?? id).ToArray(),
@@ -934,6 +960,8 @@ public sealed partial class GoalService
             TargetDate = Text(goal["targetDate"]),
             Health = Text(goal["health"]),
             PausedUntil = Text(goal["pausedUntil"]),
+            ArchivedAt = GoalContracts.IsArchived(type, state)
+                ? history.LastOrDefault(entry => entry.Field == null && entry.To == state)?.At : null,
             HeldAs = Text(goal["heldAs"]),
             Check = check == null ? null : new GoalCheck(Text(check["what"]) ?? "", Text(check["frequency"]) ?? ""),
             Threshold = threshold == null ? null
@@ -951,7 +979,9 @@ public sealed partial class GoalService
                 .ToArray(),
             History = history,
             LastStateChange = history.LastOrDefault(entry => entry.Field == null),
-            Documents = documents.TryGetValue(loaded.Key, out var links) ? [.. links] : [],
+            Documents = documents.Links.TryGetValue(loaded.Key, out var links) ? [.. links] : [],
+            Page = GoalDocumentPolicy.PageOf(loaded.Key, documents.Items) is { } page
+                ? new GoalPageLink(page.Id, page.Title, page.EntryPath) : null,
             Path = loaded.RelPath,
             Revision = loaded.Revision,
         };
@@ -976,11 +1006,14 @@ public sealed partial class GoalService
         ? (0, goal.Rank ?? int.MaxValue, GoalContracts.KeyNumber(goal.Key))
         : (1, 0, GoalContracts.KeyNumber(goal.Key));
 
-    /// <summary>Dossiers by the goal keys their <c>goals</c> field names.</summary>
-    private IReadOnlyDictionary<string, List<GoalDocumentLink>> Documents(string projectName) =>
+    /// <summary>The project's Dossiers, and their links by the goal keys their <c>goals</c> field names.</summary>
+    private sealed record GoalDocuments(IReadOnlyList<WorkbenchListItem> Items,
+        IReadOnlyDictionary<string, List<GoalDocumentLink>> Links);
+
+    private GoalDocuments Documents(string projectName) =>
         Documents(_docs.GetWikiWorkbenchCatalogue(projectName, includeHistory: true)?.Items ?? []);
 
-    private static IReadOnlyDictionary<string, List<GoalDocumentLink>> Documents(IReadOnlyList<WorkbenchListItem> items)
+    private static GoalDocuments Documents(IReadOnlyList<WorkbenchListItem> items)
     {
         var result = new Dictionary<string, List<GoalDocumentLink>>(StringComparer.Ordinal);
         foreach (var item in items)
@@ -992,7 +1025,7 @@ public sealed partial class GoalService
                 links.Add(new GoalDocumentLink(item.Id, item.Key, item.Title, item.Status, item.EntryPath));
             }
         }
-        return result;
+        return new(items, result);
     }
 
     private static string RelPath(string key) => $"{Folder}/{key}.json";

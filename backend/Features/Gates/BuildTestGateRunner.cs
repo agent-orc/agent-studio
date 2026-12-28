@@ -125,7 +125,15 @@ public sealed record BuildTestGateRequest(
     /// <summary>Stacked candidates use ordinary host slots and isolated workspaces.</summary>
     public bool StackedIntegration { get; init; }
 
-    internal IntegrationGateHandoffBinding? IntegrationHandoff { get; init; }
+    internal DetachedGateBinding? DetachedRun { get; init; }
+
+    /// <summary>AGT-5566: <see cref="QuickCheckRuns.Kind"/> for the short check of a quick change; null for every other gate.</summary>
+    public string? RunKind { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsQuickCheck => RunKind == QuickCheckRuns.Kind;
+
+    /// <summary>Receives the folder with the output files of a finished short check before its result is accepted.</summary>
+    internal Action<string>? OnArtifacts { get; init; }
 
     /// <summary>Worker-owned persistent repository, serialized by its integration workspace lease.</summary>
     public bool WarmIntegrationWorkspace { get; init; }
@@ -696,7 +704,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                     if (lease is null)
                     {
                         var budget = NewBudgetEvidence(
-                            "machine-gate-queue", queueWaitTimeout, queueWatch.Elapsed, "queue");
+                            QueueBudget, queueWaitTimeout, queueWatch.Elapsed, "queue");
                         var reason = BudgetFailureReason("machine build/test gate queue wait", budget);
                         completed = InfrastructureFailure(
                             BuildTestGateFailureKind.Timeout,

@@ -1,0 +1,13 @@
+<div class="notice" role="status" [attr.data-testid]="'round-notice-' + state()">
+  <p>{{ notice().text }}</p>
+  @if (notice().link; as link) { <a class="notice__link" data-testid="round-notice-link" [href]="link.href">{{ link.label }}</a> }
+  @if (state() === 'failed') {
+    <button type="button" class="btn" data-testid="round-notice-retry" (click)="retry.emit()">Try again</button>
+  }
+</div>
+@for (text of texts(); track text.id) {
+  <section class="text" [attr.data-testid]="'round-text-' + text.id">
+    <h3 class="text__name">{{ text.heading }}</h3>
+    @for (part of text.parts; track $index) { <p>{{ part.text }}</p> }
+  </section>
+}

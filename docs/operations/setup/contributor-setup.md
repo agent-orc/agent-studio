@@ -147,6 +147,8 @@ npm start --prefix frontend
 (or the VS Code task "Frontend: Start"). Serves on `http://localhost:4010`, proxying `/api` and `/hubs` to the backend on `:5030` (`frontend/proxy.conf.json`). Open it in a browser - you should see the board, empty, with no projects yet.
 
 Startup skips lint. Run `npm --prefix frontend run lint` to check the frontend.
+For a build, template lint and six browser captures, use the
+[quick frontend check](./worktree-test-stack.md#quick-frontend-check).
 
 ### 2.6 Optional: the self-update service
 

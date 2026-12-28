@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test, expect, type Locator, type Page } from '@playwright/test';
 import { FIRST_RUN_ORIGIN, prepareFirstRunProject, verifyFirstRunGit } from '../helpers/first-run-setup';
 import { setTheme } from '../helpers/theme';
-import { openSidebarItem, openWorkspaceManagement } from '../helpers/studio-nav';
+import { openWorkspaceManagement } from '../helpers/studio-nav';
 
 /**
  * AGT-3809 (playthrough AGT-3795): a second project added by repository URL on
@@ -107,9 +107,9 @@ test('a second URL project creates its server checkout from the UI and integrate
   expect(branch.ok(), await branch.text()).toBeTruthy();
 
   // Settings: one actionable notice before the first card runs.
-  const verifyGate = page.waitForResponse(response => response.url().endsWith('/build-profile'));
   await page.goto(`/#/projects/${encodeURIComponent(name.toLowerCase().replaceAll(' ', '-'))}/settings/repository`);
-  // A fresh page forgets the refused start and reads the registry fact.
+  // A fresh page forgets the refused start, reads the registry fact and loads the gate again.
+  const verifyGate = page.waitForResponse(response => response.url().endsWith('/build-profile'));
   await page.reload();
   const settingsNotice = page.getByTestId('project-settings-setup').getByTestId('server-checkout-notice');
   await expect(settingsNotice).toHaveAttribute('data-state', 'missing', { timeout: 30_000 });
@@ -121,9 +121,8 @@ test('a second URL project creates its server checkout from the UI and integrate
   await expect(page.getByTestId('project-settings-no-verify-commands')).toHaveCount(0);
   await capture(page, page.getByTestId('project-settings-panel'), 'settings-basics-without-checkout');
 
-  // The board shows the same notice above the Ready card.
-  await page.goto('/');
-  await openSidebarItem(page, 'taskboard');
+  // The board shows one line for the project above its Ready card.
+  await page.goto('/#/board');
   await page.getByTestId('studio-board-add-task').click();
   await page.getByTestId('create-title').fill('Second project first card');
   await page.getByTestId('create-project-select').selectOption({ label: name });
@@ -132,7 +131,7 @@ test('a second URL project creates its server checkout from the UI and integrate
   await page.getByTestId('create-submit').click();
   await expect(page.getByTestId('create-submit')).toHaveCount(0);
   const boardNotice = page.getByTestId('server-checkout-board-notice');
-  await expect(boardNotice.getByTestId('server-checkout-notice')).toHaveCount(1);
+  await expect(boardNotice.getByTestId('server-checkout-board-line')).toHaveCount(1);
   await expect(boardNotice).toContainText(name);
   await expect(boardNotice).not.toContainText(first);
   const card = page.locator('[data-testid="lane-scroll-2-ready"] app-task-card, [data-testid="lane-scroll-2-ready"] app-job-card')
@@ -144,7 +143,7 @@ test('a second URL project creates its server checkout from the UI and integrate
 
   // Create the checkout from the board: progress, then the resulting path.
   await boardNotice.getByTestId('server-checkout-create').click();
-  const boardState = boardNotice.getByTestId('server-checkout-notice');
+  const boardState = boardNotice.getByTestId('server-checkout-board-line');
   await expect(boardState).toHaveAttribute('data-state', /running|ready/);
   await expect(boardState).toHaveAttribute('data-state', 'ready', { timeout: 120_000 });
   const checkout = (await boardState.getByTestId('server-checkout-path').innerText()).trim();

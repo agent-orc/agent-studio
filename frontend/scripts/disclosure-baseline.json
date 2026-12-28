@@ -10,11 +10,16 @@
   ],
   "enforced": [
     "src/app/components/more-options/more-options.component.html",
+    "src/app/features/sub-apps/morning-round/components/round-prepared/round-prepared.html",
+    "src/app/features/sub-apps/morning-round/components/round-question/round-question.html",
+    "src/app/components/technical-details/technical-details.html",
+    "src/app/features/board/components/server-checkout-board-notice/server-checkout-board-notice.component.html",
     "src/app/features/access/components/approval-explanation/approval-explanation.html",
     "src/app/features/task-detail/task-detail.html",
     "src/app/features/task-detail/components/concept-preview-workbench/concept-preview-workbench.component.html",
     "src/app/features/task-detail/components/command-deck/command-deck.component.html",
     "src/app/features/progress-story/milestone-card/milestone-card.html",
+    "src/app/features/goals/goal-choose/goal-choose.html",
     "src/app/features/goals/goal-milestones/goal-milestones.html",
     "src/app/features/goals/goal-pause/goal-pause.html",
     "src/app/features/team-member-team/departments-view/departments-view.html",
@@ -24,9 +29,11 @@
     "src/app/features/team-member-team/team-overview/team-overview.html",
     "src/app/features/project-cycle-time/components/cycle-time-task-run-time/cycle-time-task-run-time.component.html",
     "src/app/features/project-cycle-time/components/run-time-cards/run-time-cards.component.html",
+    "src/app/features/improvements/components/improvements-page/improvements-page.component.html",
     "src/app/features/project-cycle-time/components/task-journeys/task-journeys.component.html",
     "src/app/features/operator-attention/decision-commit-files/decision-commit-files.html",
     "src/app/features/operator-attention/decision-desk/decision-desk.html",
+    "src/app/features/operator-attention/decision-desk/decision-owner-reason/decision-owner-reason.html",
     "src/app/features/credentials/credential-inventory/credential-inventory.component.html",
     "src/app/features/tokens/components/model-call-explorer/model-call-explorer.component.html",
     "src/app/features/orchestrator/components/orchestrator-feed-burst/orchestrator-feed-burst.html",
@@ -60,16 +67,25 @@
     "src/app/features/structure/structure-view/structure-view.component.html",
     "src/app/features/structure/live/live-structure-view/live-structure-view.component.html",
     "src/app/features/usage-cockpit/components/usage-detail-panel/usage-detail-panel.html",
-    "src/app/features/work-area/work-projects/work-projects.html"
+    "src/app/features/work-area/work-projects/work-projects.html",
+    "src/app/features/work-area/work-workspaces/work-workspaces.html"
   ],
   "documented": {
+    "src/app/features/sub-apps/morning-round/components/round-run/round-run.html": {
+      "kind": "popup-trigger",
+      "reason": "Run again opens a popover with the choices of a run over the tiles; nothing expands in place."
+    },
+    "src/app/features/project-detail/components/project-phone-nav/project-phone-nav.component.html": {
+      "kind": "popup-trigger",
+      "reason": "The project menu button of the phone layout opens the shared bottom sheet; nothing expands in place."
+    },
     "src/app/features/studio-shell/studio-shell.component.html": {
       "kind": "popup-trigger",
       "reason": "The top bar More button opens a controls popover below the header."
     },
     "src/app/features/shell/components/status-bar/status-bar.html": {
       "kind": "popup-trigger",
-      "reason": "The phone summary and desktop stale count open a details popover above the footer."
+      "reason": "The stale usage note opens a details popover above the footer."
     },
     "src/app/features/shell/components/onboard-repository-input/onboard-repository-input.component.html": {
       "kind": "popup-trigger",

@@ -1,4 +1,5 @@
-import type { GoalCostAccount, GoalDecision, GoalJournalEntry, GoalStatus, GoalView } from '../../../models/project-goals.model';
+import type { GoalCostAccount, GoalDecision, GoalJournalEntry, GoalStatus, GoalTeam, GoalView } from '../../../models/project-goals.model';
+import type { WorkbenchDocument } from '../../../models/project-docs.model';
 import type { GroupedJobs, TaskInfo } from '../../../models/task.model';
 
 const created = { at: '2026-12-21T09:00:00Z', actor: 'Operator', reason: 'Owner decision E9.', from: null, to: 'proposed' };
@@ -10,6 +11,7 @@ export function exampleGoal(overrides: Partial<GoalView> = {}): GoalView {
     ownerName: 'Deployment and hosting', contributors: [], measure: 'MemoWikis serves from the hosting cluster',
     targetDate: '2027-02-19', health: null, heldAs: null, check: null, threshold: null, consequence: null, reviewDate: null,
     rank: null, hardLimit: false, continuesOutcome: null, history: [created], lastStateChange: created, documents: [],
+    responsible: { handle: 'hosting-lead', name: 'Harper', role: 'deployment-and-hosting', filled: true, instanceId: 'prs_harper' },
     humanOwner: 'Ada Owner', team: 'project', teamLeadRole: 'deployment-and-hosting', teamLeadInstance: 'hosting-lead',
     milestones: [
       { id: 'M3', title: 'Production switch-over', due: '2027-02-05', state: 'planned', displayState: 'planned', moves: [],
@@ -26,6 +28,38 @@ export function exampleGoal(overrides: Partial<GoalView> = {}): GoalView {
     ],
     path: 'docs/goals/MEMO-G10.json', revision: 'r7', ...overrides,
   };
+}
+
+/** Two members in the project team, one in the workspace team, and one that left. */
+export function exampleTeam(): GoalTeam {
+  const member = (name: string, role: string, state = 'active') =>
+    ({ id: `prs_${name.toLowerCase()}`, name, handle: `@${name.toLowerCase()}`, role, state });
+  return {
+    definition: { members: ['prs_noah', 'prs_harper', 'prs_rowan'] }, workspaceMembers: ['prs_quinn'],
+    members: [member('Noah', 'Reliability engineer'), member('Harper', 'Deployment and hosting'),
+      member('Rowan', 'Cost controller', 'retired'), member('Quinn', 'Quality lead'), member('Iris', 'Design lead')],
+  };
+}
+
+/** The document of the kind `goal` that explains the migration (AGT-5554). */
+export const examplePage = { id: 'memowikis-page', title: 'MemoWikis moves to the new cluster', entryPath: 'docs/memowikis-page/index.html' };
+
+export function examplePageDocument(): WorkbenchDocument {
+  return {
+    workbench: { id: examplePage.id, key: 'MEMO-W4', title: examplePage.title, summary: 'Why and how MemoWikis moves.', status: 'decided',
+      phase: null, updatedAtUtc: '2027-01-18T09:00:00Z', entryPath: examplePage.entryPath, valid: true, error: null, sourceTaskKeys: [],
+      kind: 'goal', kindLabel: 'Goal', state: 'active', goals: ['MEMO-G10'] },
+    html: `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${examplePage.title}</title><style>
+      body{margin:0;padding:24px;font:16px/1.55 system-ui;color:CanvasText;background:Canvas} table{border-collapse:collapse;width:100%}
+      td,th{border-bottom:1px solid GrayText;padding:8px 4px;text-align:left} h1{margin-top:0;font-size:26px}</style></head><body>
+      <h1>${examplePage.title}</h1><p>MemoWikis runs on one old server today. After the move it runs on the hosting cluster and a restore takes one hour.</p>
+      <h2>Steps</h2><table><tr><th>Step</th><th>Date</th><th>Done when</th></tr>
+      <tr><td>Server joins the cluster</td><td>12 January</td><td>The node is ready</td></tr>
+      <tr><td>Stage runs with a verified backup</td><td>22 January</td><td>A restore on Stage worked</td></tr>
+      <tr><td>Production switch-over</td><td>5 February</td><td>All wikis answer from the cluster</td></tr></table>
+      <h2>What does not change</h2><p>The addresses of the wikis and the accounts stay the same.</p></body></html>`,
+    branch: 'develop', revision: null, workingTreeModified: false, fingerprint: 'f1',
+  } as WorkbenchDocument;
 }
 
 export function exampleStatus(overrides: Partial<GoalStatus> = {}): GoalStatus {

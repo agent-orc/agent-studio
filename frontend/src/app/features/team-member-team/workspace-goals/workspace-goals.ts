@@ -1,4 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, signal, untracked } from '@angular/core';
+import { DatePipe } from '@angular/common';
+import { PaneTabsComponent } from '@studio/ui/components/pane-tabs/pane-tabs.component';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { DataGridComponent, GridCellDirective, type GridColumn } from '../../../components/data-grid';
 import { FirstLoadComponent } from '../../../components/first-load/first-load';
@@ -9,8 +11,9 @@ import { readEachProject, sameProjects, type ProjectRead } from '../../../core/w
 import { ProjectGoalsService } from '../../../services/project-goals.service';
 import { WorkspaceScopeService } from '../../../services/workspace-scope.service';
 import { StudioTabStateService } from '../../../core/navigation/studio-tab-state.service';
+import { GoalResponsibleComponent } from '../../goals';
 import { GoalCardComponent } from '../goal-card/goal-card';
-import { goalStateLabel, goalStateTone, goalsRoute, healthLabel, healthTone, sortGuardrails, sortOutcomes, teamMemberLabel, type GoalList, type GoalView } from '../goals-view/goals.model';
+import { archivedGoals, archivedResponsible, goalStateLabel, goalStateTone, goalsRoute, healthLabel, healthTone, isArchivedGoal, newestArchivedFirst, openGoals, type GoalList, type GoalView } from '../goals-view/goals.model';
 
 /** One goal of the workspace table. */
 interface WorkspaceGoalRow {
@@ -29,8 +32,8 @@ interface WorkspaceGoalRow {
  */
 @Component({
   selector: 'app-workspace-goals',
-  imports: [DataGridComponent, FilterSelectComponent, GoalCardComponent, FirstLoadComponent, GridCellDirective,
-    StatusIndicatorComponent, WorkspaceViewComponent],
+  imports: [DataGridComponent, DatePipe, FilterSelectComponent, GoalCardComponent, GoalResponsibleComponent, FirstLoadComponent, GridCellDirective,
+    PaneTabsComponent, StatusIndicatorComponent, WorkspaceViewComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './workspace-goals.html',
   styleUrl: './workspace-goals.scss',
@@ -58,15 +61,26 @@ export class WorkspaceGoalsComponent {
     return (this.reads() ?? []).flatMap(read => {
       const project = projects.get(read.project);
       const items = read.value?.items ?? [];
-      return project ? [...sortGuardrails(items), ...sortOutcomes(items)].map(goal => ({
+      return project ? [...openGoals(items), ...archivedGoals(items)].map(goal => ({
         id: `${project.id}:${goal.key}`, project: project.displayName, projectId: project.id, workspaceId: project.workspaceId, goal,
       })) : [];
     });
   });
-  readonly rows = computed(() => {
+  readonly activeTab = signal('open');
+  private readonly projectRows = computed(() => {
     const project = this.activeProject();
     return project ? this.allRows().filter(row => row.projectId === project) : this.allRows();
   });
+  private readonly openRows = computed(() => this.projectRows().filter(row => !isArchivedGoal(row.goal)));
+  /** AGT-5558: the ended Outcomes of every project, newest first. */
+  private readonly archiveRows = computed(() => this.projectRows().filter(row => isArchivedGoal(row.goal))
+    .sort((a, b) => newestArchivedFirst(a.goal, b.goal)));
+  readonly rows = computed(() => this.activeTab() === 'archive' ? this.archiveRows() : this.openRows());
+  readonly archivedCount = computed(() => this.archiveRows().length);
+  readonly viewTabs = computed(() => [
+    { id: 'open', label: 'Open', badge: this.openRows().length },
+    { id: 'archive', label: 'Archive', badge: this.archivedCount() },
+  ]);
   readonly selected = computed<WorkspaceGoalRow | null>(() => this.rows().find(row => row.id === this.selectedId()) ?? this.rows()[0] ?? null);
   readonly failed = computed(() => {
     const names = new Map(this.projects().map(project => [project.id, project.displayName]));
@@ -77,21 +91,30 @@ export class WorkspaceGoalsComponent {
     && (!this.activeProject() || read.project === this.activeProject())));
   readonly goalProjects = computed(() => new Set(this.allRows().map(row => row.projectId)).size);
 
-  readonly columns: readonly GridColumn[] = [
+  readonly columns = computed(() => this.activeTab() === 'archive' ? this.archiveColumns : this.openColumns);
+  private readonly archiveColumns: readonly GridColumn[] = [
     { key: 'goal', header: 'Goal', role: 'identity', width: '40%' },
     { key: 'project', header: 'Project', role: 'summary', width: '18%' },
-    { key: 'owner', header: 'Owner', role: 'meta' },
+    { key: 'state', header: 'Result', role: 'state', width: '9rem' },
+    { key: 'owner', header: 'Responsible', role: 'meta' },
+    { key: 'date', header: 'Date', role: 'meta' },
+  ];
+  private readonly openColumns: readonly GridColumn[] = [
+    { key: 'goal', header: 'Goal', role: 'identity', width: '40%' },
+    { key: 'project', header: 'Project', role: 'summary', width: '18%' },
+    { key: 'owner', header: 'Responsible', role: 'meta' },
     { key: 'health', header: 'Health', role: 'meta' },
     { key: 'state', header: 'State', role: 'state', width: '9rem' },
   ];
   readonly rowId = (row: WorkspaceGoalRow) => row.id;
   readonly rowLabel = (row: WorkspaceGoalRow) => `${row.goal.key} ${row.goal.title}`;
   readonly rowTestId = () => 'workspace-goal-row';
+  /** In the archive a member that left still has a name. */
+  readonly responsible = (goal: GoalView) => isArchivedGoal(goal) ? archivedResponsible(goal) : goal.responsible;
   readonly goalStateLabel = goalStateLabel;
   readonly goalStateTone = goalStateTone;
   readonly healthLabel = healthLabel;
   readonly healthTone = healthTone;
-  readonly teamMemberLabel = teamMemberLabel;
 
   constructor() {
     effect(onCleanup => {
@@ -112,6 +135,13 @@ export class WorkspaceGoalsComponent {
 
   reload(): void {
     this.revision.update(value => value + 1);
+  }
+
+  replaceGoal(projectId: string, goal: GoalView): void {
+    // A chosen member moves the goal in the table; the inspector stays on the goal it shows.
+    this.selectedId.set(this.selected()?.id ?? null);
+    this.reads.update(reads => reads && reads.map(read => read.project === projectId && read.value
+      ? { ...read, value: { ...read.value, items: read.value.items.map(item => item.key === goal.key ? { ...item, ...goal } : item) } } : read));
   }
 
   /** The project's own Goals page, focused on the goal. */

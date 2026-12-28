@@ -40,6 +40,7 @@ public sealed class TeamBriefEndpointsTests : TeamMemberEndpointsTests
             (Text(Team(started), "state"), Text(Team(started), "permission"), Team(started).GetProperty("canRenew").GetBoolean(),
                 Team(started).GetProperty("workingMembers").GetInt32()));
         Assert.True(started.GetProperty("members")[0].TryGetProperty("nextRunAt", out _));
+        Assert.Equal(TeamGrantDurations.SevenDays, Text(Team(started), "permissionDuration"));
 
         _clock.SetUtcNow(ends.AddHours(-23));
         using (var owner = await OwnerClientAsync(factory))
@@ -60,6 +61,46 @@ public sealed class TeamBriefEndpointsTests : TeamMemberEndpointsTests
         Assert.Equal(("Quinn", "Reliability engineer", TeamStopReasons.PermissionEnded), (Text(row, "name"), Text(row, "role"), Text(row, "state")));
         Assert.False(row.TryGetProperty("lastRun", out _));
         Assert.False(row.TryGetProperty("nextRunAt", out _));
+
+        await ReadOk(later.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
+        await ReadOk(later.PostAsJsonAsync(team + "/renew-grants", new { }));
+        Assert.Equal((TeamStandings.Working, TeamPermissionStates.Valid), States(await ReadOk(later.GetAsync(team + "/brief"))));
+    }
+
+    [Fact]
+    public async Task A_team_without_an_end_date_pauses_after_30_idle_days_and_the_same_renewal_continues_it()
+    {
+        using var factory = BuildFactory();
+        var project = RegisterAlpha(factory);
+        var team = $"/api/workspaces/{project.WorkspaceId}/team-members";
+        DateTime deadline;
+        using (var owner = await OwnerClientAsync(factory))
+        {
+            var member = await CreateNoteTeamMember(owner, team + "/instances",
+                new("reliability-engineer", new(TeamMemberPlaces.Project, project.Id), "Quinn"));
+            await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
+            await ReadOk(owner.PutAsJsonAsync(team + "/grant-duration", new { duration = TeamGrantDurations.UntilEnded }));
+            deadline = factory.Services.GetRequiredService<AccessSecurityStore>()
+                .TeamMemberPermissions(project.WorkspaceId, _clock.GetUtcNow().UtcDateTime)[member.InstanceId!].ExpiresAtUtc;
+        }
+
+        _clock.SetUtcNow(deadline.AddHours(-5));
+        using (var owner = await OwnerClientAsync(factory))
+        {
+            var working = await ReadOk(owner.GetAsync(team + "/brief"));
+            Assert.Equal((TeamStandings.Working, TeamPermissionStates.Valid), States(working));
+            Assert.Equal(TeamGrantDurations.UntilEnded, Text(Team(working), "permissionDuration"));
+            Assert.False(Team(working).TryGetProperty("permissionEndsAt", out _));
+        }
+
+        _clock.SetUtcNow(deadline.AddDays(2));
+        using var later = await OwnerClientAsync(factory);
+        var paused = await ReadOk(later.GetAsync(team + "/brief"));
+        Assert.Equal((TeamStandings.StandingStill, null), States(paused));
+        Assert.Equal((TeamStopReasons.PermissionPaused, deadline.AddTicks(-(deadline.Ticks % TimeSpan.TicksPerSecond))),
+            (Text(Team(paused), "reason"), Team(paused).GetProperty("since").GetDateTime()));
+        Assert.False(Team(paused).TryGetProperty("permissionEndsAt", out _));
+        Assert.Equal(TeamStopReasons.PermissionPaused, Text(paused.GetProperty("members")[0], "state"));
 
         await ReadOk(later.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
         await ReadOk(later.PostAsJsonAsync(team + "/renew-grants", new { }));
@@ -122,9 +163,20 @@ public sealed class TeamBriefEndpointsTests : TeamMemberEndpointsTests
         Assert.Equal(["The checks run at night", "The check takes 20 minutes"], detail.GetProperty("steps").EnumerateArray().Select(step => Text(step, "title")));
         Assert.Equal("reached", Text(detail.GetProperty("steps")[0], "state"));
         Assert.Equal("Quinn", Text(detail, "who"));
+        var responsible = detail.GetProperty("responsible");
+        Assert.Equal((member.Handle, "reliability-engineer", true),
+            (Text(responsible, "handle"), Text(responsible, "role"), responsible.GetProperty("filled").GetBoolean()));
         var journal = detail.GetProperty("journal").EnumerateArray().Select(entry => Text(entry, "text")).ToArray();
         Assert.Contains("Started. Start.", journal);
         Assert.Contains("The checks run at night: Reached.", journal);
+
+        // AGT-5558: an achieved goal leaves the list for the archive.
+        Assert.Empty((await ReadOk(owner.GetAsync(team + "/brief/archive"))).GetProperty("goals").EnumerateArray());
+        var achieved = Done(goals.ReachMilestone(project.Id, goal.Key, "M2", new(null), null));
+        var archived = Assert.Single((await ReadOk(owner.GetAsync(team + "/brief/archive"))).GetProperty("goals").EnumerateArray());
+        Assert.Equal((project.Id, goal.Key, "A new version every day", "achieved", "Quinn", achieved.ArchivedAt), (Text(archived, "project"),
+            Text(archived, "key"), Text(archived, "title"), Text(archived, "state"), Text(archived, "by"), Text(archived, "at")));
+        Assert.Equal([limit.Key], (await ReadOk(owner.GetAsync(team + "/brief"))).GetProperty("goals").EnumerateArray().Select(row => Text(row, "key")));
 
         var person = await ReadOk(owner.GetAsync($"{team}/brief/members/{member.InstanceId}"));
         Assert.Equal(5, person.GetProperty("results").GetArrayLength());

@@ -4,19 +4,23 @@
     <ul>
       @for (session of rows(); track session.key) {
         <li>
-          <div class="sessions__head">
-            <time [attr.datetime]="session.createdAtUtc">{{ session.createdAtUtc | date:'MMM d, y, HH:mm':'UTC' }} UTC</time>
-            <app-status-indicator [tone]="tone(session.state)" [label]="session.state | titlecase" [compact]="true" />
-          </div>
-          @for (answer of session.refusedAnswers; track answer.id) {
-            <p class="sessions__refused"><time [attr.datetime]="answer.atUtc">{{ answer.atUtc | date:'HH:mm':'UTC' }}</time> The answer had the wrong format: {{ answer.detail }}
-              @if (answer.url) { <a [href]="answer.url" target="_blank" rel="noopener" data-testid="team-member-refused-answer">Open answer</a> }</p>
-          }
-          @if (session.endReason; as reason) {
-            <p>{{ reasonLabel(reason) }}</p>
-          }
-          @for (attempt of session.noCalls; track attempt.atUtc + attempt.reason) {
-            <p><time [attr.datetime]="attempt.atUtc">{{ attempt.atUtc | date:'HH:mm':'UTC' }}</time> {{ reasonLabel(attempt.reason) }}</p>
+          @if (session.waitingSince; as since) {
+            <p class="sessions__waiting" data-testid="team-member-sessions-waiting">No session since <time [attr.datetime]="since.atUtc">{{ since.atUtc | date:since.format:'UTC' }}</time>{{ session.reasonText ? ': ' + session.reasonText : '' }}</p>
+          } @else {
+            <div class="sessions__head">
+              <time [attr.datetime]="session.createdAtUtc">{{ session.createdAtUtc | date:'MMM d, y, HH:mm':'UTC' }} UTC</time>
+              <app-status-indicator [tone]="tone(session.state)" [label]="session.state | titlecase" [compact]="true" />
+            </div>
+            @for (answer of session.refusedAnswers; track answer.id) {
+              <p class="sessions__refused"><time [attr.datetime]="answer.atUtc">{{ answer.atUtc | date:'HH:mm':'UTC' }}</time> The answer had the wrong format: {{ answer.detail }}
+                @if (answer.url) { <a [href]="answer.url" target="_blank" rel="noopener" data-testid="team-member-refused-answer">Open answer</a> }</p>
+            }
+            @if (session.endReason; as reason) {
+              <p>{{ reason }}</p>
+            }
+            @for (attempt of session.noCalls; track attempt.atUtc + attempt.reason) {
+              <p><time [attr.datetime]="attempt.atUtc">{{ attempt.atUtc | date:'HH:mm':'UTC' }}</time> {{ reasonLabel(attempt.reason) }}</p>
+            }
           }
         </li>
       }

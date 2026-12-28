@@ -4,16 +4,30 @@ import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-mark
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import type { GoalView } from '../../../models/project-goals.model';
 import { ProjectGoalsService, type GoalMove } from '../../../services/project-goals.service';
-import { earliestResumeDate, pauseAction } from '../goal-page.model';
+import { GoalChooseComponent } from '../goal-choose/goal-choose';
+import { earliestResumeDate, ownerMove, type OwnerMove } from '../goal-page.model';
+
+const TEXTS: Record<OwnerMove, { readonly button: string; readonly hint: string; readonly pending: string; readonly failed: string }> = {
+  start: { button: 'Start goal', hint: 'Starting makes the goal active: its team works on it from now on.',
+    pending: 'Starting…', failed: 'The goal could not be started.' },
+  pause: { button: 'Pause goal', hint: 'A paused goal holds its Ready cards from pickup until it is resumed.',
+    pending: 'Pausing…', failed: 'The goal could not be paused.' },
+  resume: { button: 'Resume goal', hint: "Resuming lets the goal's Ready cards be picked up again.",
+    pending: 'Resuming…', failed: 'The goal could not be resumed.' },
+  'bring-back': { button: 'Bring back', hint: 'The goal becomes active again and its page leaves the archive.',
+    pending: 'Bringing back…', failed: 'The goal could not be brought back.' },
+};
 
 /**
- * Pause or Resume of an Outcome (AGT-5288, owner decision E8). The page shows
- * it to the Owner only; the move route refuses everyone else. Pausing takes a
- * reason and an optional resume date, resuming a reason.
+ * Start (AGT-5559), Pause or Resume of an Outcome (AGT-5288, owner decision
+ * E8), and its return from the archive (AGT-5558), shown to the Owner. Each
+ * takes a reason, pausing also an optional resume date. A move to active
+ * refused without a responsible member offers "Choose" beside the refusal and
+ * keeps the reason.
  */
 @Component({
   selector: 'app-goal-pause',
-  imports: [DisclosureMarkerComponent, PendingButtonDirective],
+  imports: [DisclosureMarkerComponent, GoalChooseComponent, PendingButtonDirective],
   templateUrl: './goal-pause.html',
   styleUrl: './goal-pause.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -26,15 +40,29 @@ export class GoalPauseComponent {
 
   private readonly goals = inject(ProjectGoalsService);
   private readonly destroyRef = inject(DestroyRef);
-  readonly action = computed(() => pauseAction(this.goal()));
+  readonly action = computed(() => ownerMove(this.goal()));
+  readonly texts = computed(() => { const action = this.action(); return action && TEXTS[action]; });
   readonly open = signal(false);
   readonly saving = signal(false);
   readonly error = signal('');
+  /** The server refused the move because no member answers for the goal. */
+  readonly memberMissing = signal(false);
   readonly minResumeDate = signal(earliestResumeDate(new Date()));
 
   toggle(): void {
     this.open.update(open => !open);
+    this.clearRefusal();
+  }
+
+  /** The chosen member lifts the refusal; a goal that was only read again keeps it. */
+  onChosen(goal: GoalView): void {
+    if (goal.responsible.filled) this.clearRefusal();
+    this.moved.emit(goal);
+  }
+
+  private clearRefusal(): void {
     this.error.set('');
+    this.memberMissing.set(false);
   }
 
   submit(event: SubmitEvent): void {
@@ -49,7 +77,7 @@ export class GoalPauseComponent {
     const move: GoalMove = { to: action === 'pause' ? 'paused' : 'active', reason, expectedRevision: goal.revision,
       ...(action === 'pause' && resumeOn ? { pausedUntil: resumeOn } : {}) };
     this.saving.set(true);
-    this.error.set('');
+    this.clearRefusal();
     this.goals.move(this.projectId(), goal.key, move).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: result => {
         this.saving.set(false);
@@ -59,7 +87,8 @@ export class GoalPauseComponent {
       },
       error: response => {
         this.saving.set(false);
-        this.error.set(response?.error?.error ?? (action === 'pause' ? 'The goal could not be paused.' : 'The goal could not be resumed.'));
+        this.memberMissing.set(response?.error?.errorCode === 'responsible-missing');
+        this.error.set(response?.error?.error ?? TEXTS[action].failed);
       },
     });
   }

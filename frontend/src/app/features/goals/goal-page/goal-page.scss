@@ -33,6 +33,8 @@
   overflow-wrap: anywhere;
 }
 
+.goal-page__archived { flex: 1 0 100%; margin: 0; color: var(--studio-fg-strong); font-size: var(--studio-font-size-lg); font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+
 .goal-page__continues,
 .goal-page__wide,
 .goal-page__facts { grid-column: 1 / -1; }
@@ -104,7 +106,8 @@
 
 .goal-page__grid--no-u2 { grid-template-areas: 'u1 u1' 'u3 u4' 'u5 u5'; }
 
-.goal-page__header { grid-area: u1; }
+// The goal's document shares U1 with the header, so a goal without one leaves no gap (AGT-5554).
+.goal-page__top { display: flex; flex-direction: column; grid-area: u1; gap: var(--studio-spacing-4); min-width: 0; }
 .goal-page__u2 { grid-area: u2; }
 .goal-page__u3 { grid-area: u3; }
 .goal-page__u4 { grid-area: u4; }

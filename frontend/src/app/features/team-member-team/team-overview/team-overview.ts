@@ -4,6 +4,8 @@ import { ChangeDetectionStrategy, Component, computed, effect, inject, input, LO
 import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-marker/disclosure-marker.component';
 import { SegmentedControlComponent } from '@studio/ui/components/segmented-control/segmented-control.component';
 import { catchError, from, mergeMap, of, toArray } from 'rxjs';
+import { TeamStandstillComponent } from '../../../components/team-standstill/team-standstill';
+import type { TeamStandstill } from '../../../models/team-standstill.model';
 import type { RegistryWorkspaceListItem } from '../../../models/task.model';
 import { versionHistoryUrl, type VersionHistory } from '../../../models/version-history';
 import { DepartmentsViewComponent, type WorkspaceRows } from '../departments-view/departments-view';
@@ -14,13 +16,13 @@ import { memberNames, NO_TEAM_RIGHTS, type TeamRights } from '../team-rights.mod
 import { TeamRosterComponent } from '../team-roster/team-roster';
 
 type OverviewTab = 'chart' | 'members' | 'departments';
-export type TeamPageTab = 'people' | 'manage';
+export type TeamPageTab = 'work' | 'people' | 'manage';
 interface TeamChange { decisionId: string; question: string; atUtc: string; actor: string; reason: string }
 
 @Component({
   selector: 'app-team-overview',
   imports: [DatePipe, DisclosureMarkerComponent, SegmentedControlComponent,
-    DepartmentsViewComponent, TeamEditorAddComponent, TeamRosterComponent],
+    DepartmentsViewComponent, TeamEditorAddComponent, TeamRosterComponent, TeamStandstillComponent],
   templateUrl: './team-overview.html',
   styleUrl: './team-overview.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -30,11 +32,13 @@ export class TeamOverviewComponent {
   private readonly locale = inject(LOCALE_ID);
   readonly workspaces = input.required<readonly RegistryWorkspaceListItem[]>();
   readonly workspaceId = input.required<string>();
-  /** Manage renders the projected settings list; People renders the views of this component. */
+  /** Work and Manage render the projected content; People renders the views of this component. */
   readonly page = input<TeamPageTab>('people');
   readonly ready = input(false);
   readonly owner = input(false);
   readonly rights = input<TeamRights>(NO_TEAM_RIGHTS);
+  /** Why the team stands still (AGT-5391). */
+  readonly standstill = input<TeamStandstill | null>(null);
   readonly cards = input.required<readonly TeamMemberCard[]>();
   readonly modelCategories = input<readonly string[]>([]);
   readonly verification = input<TemplateRef<unknown>>();
@@ -73,15 +77,18 @@ export class TeamOverviewComponent {
       rights: definitions.flatMap(definition => definition.rights),
     } };
   });
-  /** Until when the rights of the team last. Ended rights are named in Manage only. */
+  /** Until when the rights of the team last. Ended rights are named in Manage; the Work tab has its own notice. */
   protected readonly rightsLine = computed(() => {
-    if (!this.ready()) return '';
+    if (!this.ready() || this.page() === 'work') return '';
     const { endsAt, untilEnded, paused } = this.rights();
     if (paused.length) return `Rights paused for ${memberNames(paused)}: no completed run for 30 days`;
     if (endsAt) return Date.parse(endsAt) > Date.now() ? `Rights last until ${formatDate(endsAt, 'd MMMM y, HH:mm', this.locale)}` : '';
     return untilEnded ? 'Rights last until you end them' : '';
   });
+  /** The standstill offers the renewal itself, so the header does not offer it a second time. */
+  protected readonly renewsBelow = computed(() => !!this.standstill()?.cases.some(entry => entry.kind !== 'sessions-failed'));
   protected readonly pages = [
+    { value: 'work', label: 'Work' },
     { value: 'people', label: 'People' },
     { value: 'manage', label: 'Manage' },
   ] as const;

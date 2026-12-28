@@ -8,6 +8,7 @@ import { catchError, from, map, mergeMap, of, toArray } from 'rxjs';
 import { CountBadgeComponent } from '@studio/ui/components/count-badge/count-badge.component';
 import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-marker/disclosure-marker.component';
 import { StudioIconComponent } from '@studio/ui/components/studio-icon/studio-icon.component';
+import { TechnicalDetailsComponent } from '../../../components/technical-details/technical-details';
 import { FirstLoadComponent } from '../../../components/first-load/first-load';
 import { ReadStatus, type FirstLoadRead } from '../../../utils/first-load';
 import { ApprovalDecisionComponent, approvalIdFromOccurrence } from '../../access';
@@ -36,6 +37,7 @@ import {
 import { TaskService } from '../../../services/task.service';
 import { DecisionListReads } from '../decisions-area/decision-list-reads';
 import { DecisionWaitingListComponent } from './decision-waiting-list/decision-waiting-list';
+import { DecisionOwnerConfirmComponent } from './decision-owner-confirm/decision-owner-confirm';
 import { DecisionRoundComponent } from './decision-round/decision-round';
 import type { decisionWaitingGroups, WaitingRow } from './decision-waiting';
 
@@ -97,7 +99,7 @@ class DecisionDeskReads {
 @Component({
   selector: 'app-decision-desk',
   standalone: true,
-  imports: [ApprovalDecisionComponent, CountBadgeComponent, FirstLoadComponent, DecisionBatchComponent, DatePipe, NgTemplateOutlet, DecisionActionComponent, DevelopStopLiftComponent, DecisionDetailComponent, DecisionEnrollmentComponent, DecisionHistoryComponent, DecisionListCountComponent, PendingReleaseComponent, PersonRequiredStepComponent, DisclosureMarkerComponent, DecisionRoundComponent, DecisionWaitingListComponent, StudioIconComponent, TeamDecisionListComponent, ChangeDecisionListComponent],
+  imports: [ApprovalDecisionComponent, CountBadgeComponent, FirstLoadComponent, DecisionBatchComponent, DatePipe, NgTemplateOutlet, DecisionActionComponent, DevelopStopLiftComponent, DecisionDetailComponent, DecisionEnrollmentComponent, DecisionHistoryComponent, DecisionListCountComponent, PendingReleaseComponent, PersonRequiredStepComponent, DisclosureMarkerComponent, DecisionOwnerConfirmComponent, DecisionRoundComponent, DecisionWaitingListComponent, StudioIconComponent, TeamDecisionListComponent, TechnicalDetailsComponent, ChangeDecisionListComponent],
   templateUrl: './decision-desk.html',
   styleUrl: './decision-desk.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -140,6 +142,8 @@ export class DecisionDeskComponent {
     return !!round && this.panels().some(panel => panel.groups.some(group => group.rows.some(row =>
       row.id === round.id && row.since === round.since && row.action === round.action)));
   });
+  /** AGT-5490: the cards the Owner asked to accept together. */
+  protected readonly accepting = signal<readonly WaitingRow[] | null>(null);
   protected readonly teamOpen = signal(false);
   protected readonly teamEntries = signal<readonly TeamDecisionEntry[]>([]);
   protected readonly pinnedTeamEntries = computed(() => this.teamEntries().filter(entry => entry.pinned));
@@ -201,6 +205,12 @@ export class DecisionDeskComponent {
     return detail ? decisionOptions(detail) : [];
   });
   readonly recommendation = computed(() => evidenceValue(this.detail()?.recommendation));
+  /** The recommendation repeats a stored reason of the same answer, which carries its own plain text. */
+  protected plain(text: string | null | undefined): string | null | undefined {
+    const delivery = this.detail()?.delivery;
+    const source = [delivery?.stop, delivery?.readiness].find(row => row?.plainReason && row.reason === text);
+    return source?.plainReason ?? text;
+  }
   readonly recommendedLabel = computed(() => this.options().find(option => option.id === this.recommendation()?.optionId)?.label);
   readonly verifiedWork = computed(() => evidenceValue(this.detail()?.whatWaits));
   readonly ownerLabel = computed(() => {
@@ -281,7 +291,7 @@ export class DecisionDeskComponent {
       const row = this.selected();
       const key = this.selection();
       const retry = this.retry();
-      if (!row || row.item.enrollmentRequest || row.item.pendingRelease || !key || this.view() !== 'open') return;
+      if (!row || row.item.enrollmentRequest || row.item.pendingRelease || row.item.teamStandstill || !key || this.view() !== 'open') return;
       const index = row.item.dossierId ? this.dossier() : null;
       if (row.item.dossierId && (index?.row !== row || index.retry !== retry)) return;
       const dossier = index?.read;

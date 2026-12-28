@@ -2,7 +2,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BoardSourceStatus } from '../../../../services/board-source.service';
 import { BoardSourcePanelComponent } from './board-source-panel.component';
 
@@ -37,10 +37,6 @@ function status(overrides: Partial<BoardSourceStatus> = {}): BoardSourceStatus {
   };
 }
 
-async function settle(): Promise<void> {
-  for (let index = 0; index < 5; index++) await new Promise(resolve => setTimeout(resolve, 0));
-}
-
 describe('BoardSourcePanelComponent', () => {
   let http: HttpTestingController;
 
@@ -58,7 +54,7 @@ describe('BoardSourcePanelComponent', () => {
     const fixture = TestBed.createComponent(BoardSourcePanelComponent);
     fixture.detectChanges();
     http.expectOne(statusUrl).flush(view);
-    await settle();
+    await vi.waitFor(() => expect(fixture.componentInstance.status()).toEqual(view), { timeout: 15_000, interval: 5 });
     fixture.detectChanges();
     return fixture;
   }
@@ -118,7 +114,7 @@ describe('BoardSourcePanelComponent', () => {
       explainedDifferences: 1,
       differences: [{ ...explained.differences[0], explainedAt: '2026-10-27T09:05:00Z', explanation: 'Title trimmed on import', explainedBy: 'local-default' }],
     });
-    await settle();
+    await vi.waitFor(() => expect(fixture.componentInstance.explaining()).toBeNull(), { timeout: 15_000, interval: 5 });
     fixture.detectChanges();
 
     expect(text(root, 'board-source-differences-count')).toBe('0 unexplained, 1 explained');

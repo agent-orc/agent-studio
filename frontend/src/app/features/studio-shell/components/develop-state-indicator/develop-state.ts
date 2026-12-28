@@ -11,12 +11,23 @@ export interface DevelopStateRow {
   lastGreenSha: string | null;
   quarantinedCount?: number;
   lineStop?: string | null;
+  /** The latest red full run while `lineStop` is set; at most three failed commands. */
+  lastRed?: {
+    runId: string;
+    tipSha: string;
+    finishedAtUtc: string | null;
+    failedCommands: string[];
+    failedCommandCount: number;
+  } | null;
   quarantines?: TestQuarantine[];
   /** The next full run while it waits for admission. */
   pendingWindow?: { openedAtUtc: string | null; admissionReason: string | null } | null;
 }
 
 const POLL_MS = 30_000;
+
+/** Label of a line stop. The text of `lineStop` is an internal record and stays in the detail. */
+export const LINE_STOP_LABEL = 'Last full run failed';
 
 function quarantined(row: DevelopStateRow | null): number {
   return row?.quarantinedCount ?? row?.quarantines?.length ?? 0;
@@ -28,7 +39,7 @@ export function developStateKnown(row: DevelopStateRow | null): row is DevelopSt
 }
 
 export function developLabel(row: DevelopStateRow | null): string {
-  if (row?.lineStop) return 'Develop stopped · ' + row.lineStop;
+  if (row?.lineStop) return LINE_STOP_LABEL;
   if (row?.developState === 'running') return 'Develop running';
   const count = quarantined(row);
   return (row?.developState === 'green' ? 'Develop green' : 'Develop not verified') + (count ? ` · ${count} quarantined` : '');
@@ -45,13 +56,23 @@ export function developTone(row: DevelopStateRow | null): StatusTone {
   }
 }
 
+/** The first failed command of the last red run and how many more failed, or null without one. */
+export function developFailedCommands(row: DevelopStateRow | null): string | null {
+  const red = row?.lineStop ? row.lastRed : null;
+  const first = red?.failedCommands[0];
+  if (!red || !first) return null;
+  const more = red.failedCommandCount - 1;
+  return more > 0 ? `${first} and ${more} more` : first;
+}
+
 /** Why the next full run waits, or null while develop is green or nothing waits. */
 export function developWaitReason(row: DevelopStateRow | null): string | null {
   return row?.developState === 'green' ? null : row?.pendingWindow?.admissionReason || null;
 }
 
 export function developDetail(row: DevelopStateRow | null): string {
-  return `${row?.project} last green develop SHA: ${row?.lastGreenSha || 'not recorded'}`
+  return (row?.lineStop ? row.lineStop + '\n' : '')
+    + `${row?.project} last green develop SHA: ${row?.lastGreenSha || 'not recorded'}`
     + (row?.quarantines ?? []).map(entry => `\n${entry.test} · ${entry.kind} · ends ${entry.expiresAtUtc}`).join('');
 }
 

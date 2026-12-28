@@ -14,6 +14,7 @@ using AgentStudio.Tasks;
 using AgentStudio.Watcher;
 using AgentStudio.Magazine;
 using AgentStudio.Quota;
+using AgentStudio.Improvements;
 using AgentStudio.Runner;
 using AgentStudio.TaskServer.Contracts;
 
@@ -82,6 +83,9 @@ public sealed record TeamMemberGroundsV1(int SchemaVersion, string OccurrenceKey
     public QuotaStewardRoundGround? DistributionRound { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public GoalOccurrenceGround? GoalOccurrence { get; init; }
+    /// <summary>AGT-5544: the grounds of a session of the morning round.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public RoundOccurrenceGround? Round { get; init; }
 }
 
 /// <summary>
@@ -241,6 +245,8 @@ public static class TeamMemberOutputValidator
                 return "dossier-reference-unresolvable";
             if (item.DraftCard && item.Kind != TeamMemberItemKinds.Proposal)
                 return "draft-card-kind-invalid";
+            if (item.Improvement is not null && (!item.DraftCard || ImprovementTargetPolicy.Decide(item.Improvement, null).Refusal is not null))
+                return "proposal-improvement-invalid";
             var operation = item.Kind switch
             {
                 TeamMemberItemKinds.Finding => "team-member.item.publish",
@@ -343,6 +349,9 @@ public sealed partial class TeamMemberOccurrenceService
     private readonly TeamMemberCardPlanning? _planning;
     private readonly QuotaStewardRounds? _steward;
     private readonly WorkspaceSkillStore? _workspaceSkills;
+    private readonly ImprovementMissedFaultService? _missedFaults;
+    private readonly ImprovementEffectService? _improvements;
+    private readonly IRoundSessions? _rounds;
     private readonly HashSet<string> _wardenDays = new(StringComparer.Ordinal);
     private readonly string? _root;
 
@@ -360,8 +369,13 @@ public sealed partial class TeamMemberOccurrenceService
         FleetDiagnosisGrounds? fleetGrounds = null, CardWritingGuide? cardGuide = null, TeamMemberNotesService? notes = null,
         TeamMemberGoals? goals = null, TeamMemberHistory? history = null, StudioDecisionStore? versions = null,
         WorkspaceSettingsService? workspaceSettings = null, TeamMemberCardPlanning? planning = null,
-        QuotaStewardRounds? steward = null, WorkspaceSkillStore? workspaceSkills = null)
+        QuotaStewardRounds? steward = null, WorkspaceSkillStore? workspaceSkills = null,
+        ImprovementMissedFaultService? missedFaults = null, ImprovementEffectService? improvements = null,
+        IRoundSessions? rounds = null)
     {
+        _missedFaults = missedFaults;
+        _rounds = rounds;
+        _improvements = improvements;
         _workspaceSkills = workspaceSkills;
         _versions = versions;
         _managers = managers;
@@ -579,6 +593,11 @@ public sealed partial class TeamMemberOccurrenceService
                     Skip(receipt, _goals?.OccurrenceSkip(receipt, activation) ?? TeamMemberClaimSkip.GoalNotOpen);
                     continue;
                 }
+                if (RoundOccurrence.IsRound(receipt.WakeCause) && grounds.Round is null)
+                {
+                    Skip(receipt, TeamMemberClaimSkip.RoundGroundsPending);
+                    continue;
+                }
                 if (grounds.CardPlanning is not null && (!request.CardPlanningSupported
                     || !CodexExecutionModelCatalogue.SupportsCardPlanning(host, now)))
                 {
@@ -671,7 +690,7 @@ public sealed partial class TeamMemberOccurrenceService
                     TeamMemberSessionSkills.Kind(fleet, false, grounds.CardPlanning is not null, investigation), runId,
                     catalogue: _workspaceSkills?.Catalogue(workspace));
                 var skillPreface = TeamMemberSessionSkills.Preface(skills);
-                (string cardGuide, IReadOnlyList<StudioDecisionSource> rules) = fleet || hiringShadow || walkMaterial is not null || grounds.GoalOccurrence is not null
+                (string cardGuide, IReadOnlyList<StudioDecisionSource> rules) = fleet || hiringShadow || walkMaterial is not null || grounds.GoalOccurrence is not null || grounds.Round is not null
                     ? ("", []) : CardGuide(workspace, activation);
                 TeamMemberSessionPrompt? session = null;
                 if (!fleet && walkMaterial is null)
@@ -688,9 +707,10 @@ public sealed partial class TeamMemberOccurrenceService
                 var effort = route.ThinkingLevel ?? activation.Descriptor.Model.Thinking;
                 var sourceProjects = grounds.AllowedProjects;
                 var claimed = _scheduling.Claim(workspace, receipt.Key, host.RunnerId, now, digest, model,
-                    grounds.GoalOccurrence?.Project ?? grounds.CardPlanning?.Project ?? (fleet && sourceProjects.Count == 1 ? sourceProjects[0] : null),
+                    grounds.GoalOccurrence?.Project ?? grounds.Round?.Project ?? grounds.CardPlanning?.Project ?? (fleet && sourceProjects.Count == 1 ? sourceProjects[0] : null),
                     route.CliType, effort, selection.TeamMemberRouting,
                     grounds.Sources.Select(source => source.Ref)
+                        .Concat(grounds.Round?.Facts.Select(fact => fact.Id) ?? [])
                         .Concat(grounds.Decisions?.Select(decision => decision.Id) ?? [])
                         .Concat(grounds.NoteProject is { } noteProject
                             ? grounds.Notes?.Select(note => $"note:{noteProject}:{note.Note.Id}") ?? [] : [])
@@ -799,7 +819,7 @@ public sealed partial class TeamMemberOccurrenceService
                 EvidenceOnly: goal is not null || TeamMemberActivationStore.IsHiringShadow(activation) || PlatformRole.Is(activation),
                 DescriptorRevision: Grounds.DescriptorRevision, ModelMode: shadow ? "shadow" : "live",
                 Host: host, CliType: cliType, HistorySupported: Grounds.HistoryFrom is not null,
-                Project: goal?.Project ?? Grounds.CardPlanning?.Project, CardPlanning: Grounds.CardPlanning is not null);
+                Project: goal?.Project ?? Grounds.Round?.Project ?? Grounds.CardPlanning?.Project, CardPlanning: Grounds.CardPlanning is not null);
         }
     }
 
@@ -855,11 +875,13 @@ public sealed partial class TeamMemberOccurrenceService
             (grounds.ReportTemplate == DepartmentReport.Template ? DepartmentReport.Prompt + "\n" : "") +
             (grounds.HistoryFrom is not null ? HistoryPrompt + "\n" : "") +
             (PlatformRole.Is(activation) ? PlatformRole.Prompt + "\n" : "") +
+            (ImprovementScoutRole.Is(activation) ? ImprovementScoutRole.Prompt : "") +
             DecisionGroundsPrompt + goalPrompt + (grounds.CardPlanning is null ? "" : TeamMemberCardPlanning.Prompt) +
             (grounds.DistributionRound is null ? "" : QuotaStewardRounds.Prompt) + (grounds.NoteProject is null || hiringShadow ? "" : NoteChangesPrompt) +
             shadowPrompt +
             cardGuide;
         if (grounds.GoalOccurrence is not null) prompt = GoalOccurrence.Prompt;
+        if (grounds.Round is { } round) prompt = round.Prompt;
         var inputLimit = grounds.CardPlanning is null
             ? TeamMemberLeaseProtocol.SessionMaxInputTokens : TeamMemberLeaseProtocol.CardPlanningMaxInputTokens;
         grounds = grounds with { MaxInputTokens = inputLimit };
@@ -1016,7 +1038,7 @@ public sealed partial class TeamMemberOccurrenceService
         {
             if (_scheduling.PendingReports(receipt.WorkspaceId).TryGetValue(receipt.Key, out var queued))
                 await PublishCompletedAsync(receipt, queued, ct);
-            if (GoalOccurrence.IsGoal(receipt.WakeCause) ||
+            if (GoalOccurrence.IsGoal(receipt.WakeCause) || RoundOccurrence.IsRound(receipt.WakeCause) ||
                 _reports.List(receipt.WorkspaceId).Any(r => r.OccurrenceKey == receipt.Key && r.IsCompleted))
                 return (true, null);
         }
@@ -1062,6 +1084,17 @@ public sealed partial class TeamMemberOccurrenceService
             var finishedGoal = _scheduling.FinishWithPublication(completion, goalGround.Project, goalPublication, now);
             if (finishedGoal is null) return (false, "stale-team-member-lease");
             await PublishCompletedAsync(finishedGoal, goalPublication, ct);
+            return (true, null);
+        }
+        if (grounds.Round is { } roundGround)
+        {
+            if (_rounds is null) return Fail("grounds-unavailable");
+            var (text, roundDetail, roundReason) = _rounds.Read(roundGround, receipt, activation, completion.Response, StrictJson);
+            if (text is null) return RefuseFormat(roundDetail!, roundReason!);
+            var roundPublication = new TeamMemberReportPublication(activation, new TeamMemberOccurrenceResponseV1([])) { Round = text };
+            var finishedRound = _scheduling.FinishWithPublication(completion, roundGround.Project, roundPublication, now);
+            if (finishedRound is null) return (false, "stale-team-member-lease");
+            await PublishCompletedAsync(finishedRound, roundPublication, ct);
             return (true, null);
         }
         var (answer, formatDetail) = TeamMemberAnswerFormat.Read<TeamMemberOccurrenceResponseV1>(completion.Response, StrictJson);
@@ -1112,6 +1145,11 @@ public sealed partial class TeamMemberOccurrenceService
         }
         else if (response.GoalReports is not null || response.GuardrailBreaches is not null)
             return Fail("fleet-diagnosis-only");
+        IReadOnlyList<ImprovementRefusedDraft> refusedDrafts = [];
+        if (ImprovementScoutRole.Is(activation))
+            (response, refusedDrafts) = ImprovementScoutRole.ReviewDrafts(response, grounds, existing,
+                name => _improvements is not null && _projects.FindByIdOrDisplayName(name) is { } owner ? _improvements.List(owner).Cards : [],
+                (name, improvement) => _improvements?.Decide(_projects.FindByIdOrDisplayName(name)?.Id, improvement).Refusal?.Error);
         var error = TeamMemberOutputValidator.Validate(response, grounds, activation, existing, watcherProposals, cards, now);
         if (error is not null) return Fail(error);
         if (PlatformRole.Is(activation))
@@ -1137,13 +1175,16 @@ public sealed partial class TeamMemberOccurrenceService
             return (true, null);
         }
         var project = grounds.CardPlanning?.Project ?? response.Items.FirstOrDefault(i => i.Project is not null)?.Project;
-        var publication = new TeamMemberReportPublication(activation, response);
+        var publication = new TeamMemberReportPublication(activation, response)
+        {
+            RefusedDrafts = refusedDrafts.Count == 0 ? null : refusedDrafts,
+        };
         var finished = _scheduling.FinishWithPublication(completion, project, publication, now);
         if (finished is null) return (false, "stale-team-member-lease");
         await PublishCompletedAsync(finished, publication, ct);
         return (true, null);
 
-        (bool, string?) RefuseFormat(string detail)
+        (bool, string?) RefuseFormat(string detail, string reason = TeamMemberAnswerFormat.Refused)
         {
             var refused = RefuseAnswer(completion, detail, now);
             if (refused is null) return (false, "stale-team-member-lease");
@@ -1152,7 +1193,7 @@ public sealed partial class TeamMemberOccurrenceService
                     completion.CacheReadTokens, completion.CacheWriteTokens)
                 <= FleetOperatorPolicy.InputLimit(TeamMemberSchedulingService.IsInvestigation(receipt));
             return refused.RefusedAnswers!.Count == 1 && affordable
-                ? (false, TeamMemberAnswerFormat.Refused) : Fail(TeamMemberAnswerFormat.Refused);
+                ? (false, TeamMemberAnswerFormat.Refused) : Fail(reason);
         }
 
         (bool, string?) Fail(string reason)
@@ -1262,6 +1303,11 @@ public sealed partial class TeamMemberOccurrenceService
             _scheduling.MarkReportPublished(receipt, [entry], []);
             return;
         }
+        if (grounds.Round is { } roundGround)
+        {
+            _scheduling.MarkReportPublished(receipt, [_rounds!.Publish(receipt, roundGround, publication.Round!)], []);
+            return;
+        }
         if (receipt.HistoryReadSources is { Count: > 0 } history)
             grounds = grounds with { DecisionReadSources = [.. grounds.DecisionReadSources ?? [], .. history] };
         if (TeamMemberActivationStore.IsHiringShadow(activation))
@@ -1292,11 +1338,28 @@ public sealed partial class TeamMemberOccurrenceService
             breached = _goals.ApplyBreaches(publication.Response, grounds, activation, receipt.Key);
         }
 
+        // The platform writes this line, so no signal threshold applies to it.
+        var lead = ImprovementScoutRole.Is(activation) ? ImprovementScoutRole.ReportLine(grounds,
+            ReportedSources(receipt.WorkspaceId, activation, receipt.Key), publication.RefusedDrafts ?? []) : null;
+        var leadItemId = lead is null ? null : (await StoreAsync(lead, 0)).Id;
         foreach (var output in publication.Response.Items)
         {
             var draft = TeamMemberGoals.DescribeDecision(output, grounds);
             var floor = draft.HardLimitConflict ? 100 : EvidenceFloor(draft, grounds);
-            if (!MeetsSignalThreshold(draft, floor, activation.Attributes.SignalThreshold)) continue;
+            if (MeetsSignalThreshold(draft, floor, activation.Attributes.SignalThreshold)) await StoreAsync(draft, floor);
+        }
+        var goalReports = TeamMemberGoals.ReportsForPublication(publication.Response, grounds, breached);
+        var report = _reports.SaveCompleted(receipt.WorkspaceId, receipt, activation, grounds,
+            _items.List(receipt.WorkspaceId).Where(i => activation.OwnsRecord(i.TeamMemberId, i.InstanceId)).ToArray(),
+            completionItems, now, goalReports, publication.Response, leadItemId);
+        // A resumed publication repeats this with the same time; the journal keeps one entry per report.
+        _goals?.JournalTeamLeadReports(activation, goalReports, now);
+        await PublishReportAsync(report, ct, receipt.SessionId);
+        await PublishLifecycleAsync(receipt.TeamMemberId, receipt.Key, "completed", null, ct, replayable: true);
+        _scheduling.MarkReportPublished(receipt, [report.Id, .. completionItems.Select(item => item.ItemId)], memoryWrites, planResult);
+
+        async Task<TeamMemberItemV1> StoreAsync(TeamMemberItemDraftV1 draft, int floor)
+        {
             var item = _items.Upsert(receipt.WorkspaceId, activation.TeamMemberId,
                 receipt.RoleId, receipt.Key, draft, floor, now, grounds, replaySafe: true,
                 shadow: receipt.WindowEndUtc <= activation.ShadowUntil,
@@ -1305,16 +1368,29 @@ public sealed partial class TeamMemberOccurrenceService
             completionItems.Add(new TeamMemberReportItemV1(item.Id, draft.Title, change.Importance) { Body = draft.Body });
             if (TeamMemberDecisionV1.Includes(item)) memoryWrites.Add(item.Id);
             await PublishAsync(item, receipt.Key, ct, receipt.SessionId, replayable: true);
+            return item;
         }
-        var goalReports = TeamMemberGoals.ReportsForPublication(publication.Response, grounds, breached);
-        var report = _reports.SaveCompleted(receipt.WorkspaceId, receipt, activation, grounds,
-            _items.List(receipt.WorkspaceId).Where(i => activation.OwnsRecord(i.TeamMemberId, i.InstanceId)).ToArray(),
-            completionItems, now, goalReports, publication.Response);
-        // A resumed publication repeats this with the same time; the journal keeps one entry per report.
-        _goals?.JournalTeamLeadReports(activation, goalReports, now);
-        await PublishReportAsync(report, ct, receipt.SessionId);
-        await PublishLifecycleAsync(receipt.TeamMemberId, receipt.Key, "completed", null, ct, replayable: true);
-        _scheduling.MarkReportPublished(receipt, [report.Id, .. completionItems.Select(item => item.ItemId)], memoryWrites, planResult);
+    }
+
+    /// <summary>The source references of the member's completed reports, without the report of <paramref name="exceptKey"/>.</summary>
+    private IReadOnlySet<string> ReportedSources(string workspaceId, TeamMemberActivationV1 activation, string? exceptKey = null)
+        => _reports.List(workspaceId).Where(report => report.IsCompleted && report.OccurrenceKey != exceptKey
+                && activation.OwnsRecord(report.TeamMemberId, report.InstanceId))
+            .SelectMany(report => report.SourcesRead).ToHashSet(StringComparer.Ordinal);
+
+    /// <summary>The stored lists and improvement cards of the scout's projects. A project that cannot be read counts as one without a list.</summary>
+    private IReadOnlyList<ImprovementScoutProject> ImprovementProjects(IReadOnlyList<ProjectRecord> projects)
+    {
+        var rows = new List<ImprovementScoutProject>();
+        foreach (var project in _improvements is null ? [] : projects)
+        {
+            try { rows.Add(new(project.Id, project.DisplayName, _improvements.NewestList(project.Id), _improvements.List(project).Cards)); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                SilentCatch.Warn(ex, "Improvement scout grounds could not read the losses of " + project.Id);
+            }
+        }
+        return rows;
     }
 
     public async Task PublishRefusalsAsync(IReadOnlyList<TeamMemberOccurrenceReceipt> receipts,
@@ -1325,8 +1401,8 @@ public sealed partial class TeamMemberOccurrenceService
         try
         {
             await ReconcileFleetReportsAsync(now, ct);
-            foreach (var receipt in receipts.Where(r => r.RoleId != FleetOperatorPolicy.RoleId && !GoalOccurrence.IsGoal(r.WakeCause) &&
-                         (r.State == TeamMemberOccurrenceStates.Waiting || r.NoCalls.Count > 0)))
+            foreach (var receipt in receipts.Where(r => r.RoleId != FleetOperatorPolicy.RoleId && !GoalOccurrence.IsGoal(r.WakeCause)
+                         && !RoundOccurrence.IsRound(r.WakeCause) && (r.State == TeamMemberOccurrenceStates.Waiting || r.NoCalls.Count > 0)))
             {
                 var activation = _activations.FindByRecordKey(receipt.WorkspaceId, receipt.TeamMemberId);
                 if (activation is null) continue;
@@ -1495,6 +1571,13 @@ public sealed partial class TeamMemberOccurrenceService
             {
                 ActivationRevision = activation.ActivationRevision,
                 GoalOccurrence = _goals?.OccurrenceGround(receipt, activation),
+            };
+        if (RoundOccurrence.IsRound(receipt.WakeCause))
+            return new TeamMemberGroundsV1(1, receipt.Key, receipt.TeamMemberId, receipt.RoleId, receipt.WorkspaceId,
+                receipt.DescriptorRevision, activation.DescriptorDigest, [], receipt.TriggerRefs)
+            {
+                ActivationRevision = activation.ActivationRevision,
+                Round = _rounds?.Ground(receipt, activation),
             };
         var grounds = BuildBaseGrounds(receipt, activation, now, historySupported);
         return TeamMemberActivationStore.IsHiringShadow(activation) ? grounds : grounds with
@@ -1719,6 +1802,12 @@ public sealed partial class TeamMemberOccurrenceService
                     Truncate(card.Title + " (" + card.State + ")", 320), false) { Area = area });
             }
         }
+        if ((activation.RoleId ?? activation.Descriptor.Id) == "improvement-scout" && _missedFaults is not null
+            && TeamMemberGroundsPolicy.AllowsArea(activation, "improvement.review-quality"))
+            foreach (var project in allowed)
+                if (_missedFaults.Read(project.Id) is { Total: > 0 } faults)
+                    sources.Add(new("missed-faults:" + project.Id, "missed-fault-reasons", project.DisplayName, 100,
+                        ImprovementMissedFaultService.Summary(faults), true) { Area = "improvement.review-quality" });
         if (_steward is not null) sources.AddRange(_steward.Sources(activation));
         if ((activation.RoleId ?? activation.Descriptor.Id) == "cost-controller")
         {
@@ -1766,12 +1855,17 @@ public sealed partial class TeamMemberOccurrenceService
                 false, ObservedAtUtc: prior.UpdatedAtUtc));
         var sourceByteLimit = SourceByteLimit(activation);
         var omissions = new List<string>();
+        var omittedImprovements = new List<string>();
+        if (ImprovementScoutRole.Is(activation))
+            sources.InsertRange(0, ImprovementScoutRole.Sources(activation, ImprovementProjects(allowed),
+                ReportedSources(receipt.WorkspaceId, activation), DateOnly.FromDateTime(now), StrictJson, omittedImprovements));
         var (decisionHistory, decisionBytes) = TeamMemberGroundsPolicy.DecisionGrounds(decisions, sourceByteLimit, StrictJson, omissions);
         var (pickedNotes, noteBytes) = TeamMemberGroundsPolicy.NoteGrounds(availableNotes, activation.Scope.Areas,
             DateOnly.FromDateTime(now), sourceByteLimit, StrictJson, omissions, noteProject);
         var goalGrounds = _goals?.Grounds(allowed, activation, receipt.RoleId, sourceByteLimit / 3, StrictJson, omissions);
         var goalBytes = goalGrounds is null ? 0 : JsonSerializer.SerializeToUtf8Bytes(goalGrounds, StrictJson).Length;
         var selected = SelectSources(activation, sources, decisionBytes + noteBytes + goalBytes, omissions);
+        omissions.AddRange(omittedImprovements);
         return new(1, receipt.Key, receipt.TeamMemberId, receipt.RoleId, receipt.WorkspaceId,
             receipt.DescriptorRevision, activation.DescriptorDigest, selected,
             receipt.TriggerRefs.Take(50).ToArray())

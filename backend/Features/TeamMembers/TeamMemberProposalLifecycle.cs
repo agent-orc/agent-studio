@@ -1,6 +1,8 @@
 using AgentStudio.DecisionRecords;
 using AgentStudio.TaskServer.Contracts;
+using AgentStudio.Improvements;
 using AgentStudio.Pipeline;
+using AgentStudio.Registry;
 using AgentStudio.Shared;
 using AgentStudio.Tasks;
 using AgentStudio.Watcher;
@@ -41,10 +43,12 @@ public sealed class TeamMemberProposalLifecycle
     private readonly ConceptPromotionService _promotion;
     private readonly IConfiguration _configuration;
     private readonly TeamMemberActivationStore? _activations;
+    private readonly ImprovementEffectService? _improvements;
+    private readonly ProjectRegistry? _projects;
 
     public TeamMemberProposalLifecycle(TeamMemberItemStore items, WatcherSuppressionStore suppressions,
         TaskScannerService scanner, ConceptPromotionService promotion, IConfiguration configuration,
-        TeamMemberActivationStore? activations = null)
+        TeamMemberActivationStore? activations = null, ImprovementEffectService? improvements = null, ProjectRegistry? projects = null)
     {
         _items = items;
         _suppressions = suppressions;
@@ -52,6 +56,8 @@ public sealed class TeamMemberProposalLifecycle
         _promotion = promotion;
         _configuration = configuration;
         _activations = activations;
+        _improvements = improvements;
+        _projects = projects;
     }
 
     public TeamMemberItemV1 Decide(string workspaceId, string itemId, TeamMemberItemDecision request, DateTime now, string? actor = null, string? managerId = null, IReadOnlyList<StudioDecisionSource>? managerSources = null,
@@ -140,8 +146,17 @@ public sealed class TeamMemberProposalLifecycle
 
                 {(item.DraftPrompt ?? item.Body).Trim()}
                 """,
-        }, item.DesignWalk?.TriggeredBy,
+        }, item.DesignWalk?.TriggeredBy, improvement: ImprovementOf(item, source), reason:
             "persona-proposal:" + item.Id);
         return created.TaskKey ?? created.JobId;
+    }
+
+    // The target was checked when the draft was stored. A release never fails because the value fell below it since.
+    private TaskImprovement? ImprovementOf(TeamMemberItemV1 item, TaskInfo source)
+    {
+        if (item.Improvement is not { LossKey: { } lossKey, TargetMinutesPerCard: { } target }) return null;
+        var project = _projects?.FindByStorageLocation(source.WatchPath);
+        return ImprovementTargetPolicy.WithStart(lossKey, target,
+            project is null ? null : _improvements?.NewestList(project.Id));
     }
 }

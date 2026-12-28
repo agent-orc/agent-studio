@@ -124,12 +124,7 @@ public sealed class TeamMemberSweepCoordinator
         var result = new List<TeamMemberOccurrenceReceipt>();
         var events = _decisions.Read(0, int.MaxValue, e => e.Time >= now - _decisions.Retention).Events;
         IReadOnlyList<TeamMemberTrigger>? wardenFacts = null;
-        var clients = _clients.ListPublished().Where(EligibleClient).ToDictionary(client => client.Id, StringComparer.Ordinal);
-        var executionHosts = clients.Count == 0 ? [] : await CodexExecutionModelCatalogue.ReadHostsAsync(
-            _configuration, _httpClients, _executionHosts, ct) ?? [];
-        var hosts = executionHosts.Where(host =>
-            clients.ContainsKey(host.RunnerId) && host.Status == "active" && host.LastSeenAt > now.AddMinutes(-3) &&
-            host.HostAdmission.AdmissionState == "open").ToArray();
+        var (hosts, clients) = await OpenHostsAsync(now, ct);
         foreach (var workspace in _workspaces.List().Where(entry => onlyWorkspace is null || entry.Id == onlyWorkspace))
         {
             // Before admission, so a run recorded since the last sweep keeps its member's grant live.
@@ -202,12 +197,40 @@ public sealed class TeamMemberSweepCoordinator
                 return (IReadOnlyList<TeamMemberTrigger>)rows;
             }, StringComparer.Ordinal);
             result.AddRange(Schedule(workspace.Id, now, activations, projects, triggers, hosts, clients,
-                client => client.RunnerAvailableSlots is > 0 && client.LastSeenAt > now.AddMinutes(-2),
+                client => HasFreeSlot(client, now),
                 TeamMemberSchedulingService.WorkspaceZone(_workspaceSettings, workspace.Id),
                 formerLeadSessions: _goals?.FormerLeadSessions(workspace.Id, _scheduling.Receipts(workspace.Id),
                     id => _activations.FindByRecordKey(workspace.Id, id))));
         }
         return result;
+    }
+
+    /// <summary>
+    /// AGT-5544: plans the sessions of the morning round in one workspace and ends the ones whose start time
+    /// has passed. It touches no other session, so the round keeps its time while the Watcher is off or busy.
+    /// </summary>
+    internal async Task SweepRoundsAsync(string workspaceId, DateTime now,
+        IReadOnlyDictionary<string, IReadOnlyList<TeamMemberTrigger>> triggers, CancellationToken ct)
+    {
+        var (hosts, clients) = await OpenHostsAsync(now, ct);
+        var projects = _projects.List().Where(project => project.WorkspaceId == workspaceId && !project.Archived).ToArray();
+        var activations = _activations.Instances(workspaceId)
+            .Where(activation => triggers.ContainsKey(activation.InstanceId ?? activation.TeamMemberId)).ToArray();
+        Schedule(workspaceId, now, activations, projects, triggers, hosts, clients, client => HasFreeSlot(client, now), roundsOnly: true);
+    }
+
+    private static bool HasFreeSlot(ClientIdentity client, DateTime now)
+        => client.RunnerAvailableSlots is > 0 && client.LastSeenAt > now.AddMinutes(-2);
+
+    private async Task<(IReadOnlyList<RunnerCapabilitySnapshotDto> Hosts, IReadOnlyDictionary<string, ClientIdentity> Clients)>
+        OpenHostsAsync(DateTime now, CancellationToken ct)
+    {
+        var clients = _clients.ListPublished().Where(EligibleClient).ToDictionary(client => client.Id, StringComparer.Ordinal);
+        var hosts = clients.Count == 0 ? [] : await CodexExecutionModelCatalogue.ReadHostsAsync(
+            _configuration, _httpClients, _executionHosts, ct) ?? [];
+        return (hosts.Where(host =>
+            clients.ContainsKey(host.RunnerId) && host.Status == "active" && host.LastSeenAt > now.AddMinutes(-3) &&
+            host.HostAdmission.AdmissionState == "open").ToArray(), clients);
     }
 
     internal bool AdmitWaiting(string workspaceId, RunnerCapabilitySnapshotDto host, DateTime now,
@@ -240,7 +263,7 @@ public sealed class TeamMemberSweepCoordinator
         IReadOnlyList<RunnerCapabilitySnapshotDto> hosts, IReadOnlyDictionary<string, ClientIdentity> clients,
         Func<ClientIdentity, bool> slotAvailable, TimeZoneInfo? zone = null,
         bool retryWaitingOnly = false, bool routedProviderSupported = true, bool cardPlanningSupported = true,
-        IReadOnlySet<string>? formerLeadSessions = null)
+        IReadOnlySet<string>? formerLeadSessions = null, bool roundsOnly = false)
     {
         var quota = _quotas.Snapshot(workspaceId);
         var status = WorkspaceQuotaPolicy.Status(
@@ -277,7 +300,7 @@ public sealed class TeamMemberSweepCoordinator
                 return new TeamMemberAdmissionFacts(status, quota.MeterComplete, idle,
                     GrantLive(workspaceId, activation),
                     modelReady, !fleet || now.DayOfWeek == DayOfWeek.Sunday && modelReady);
-            }, zone, retryWaitingOnly, formerLeadSessions);
+            }, zone, retryWaitingOnly, formerLeadSessions, roundsOnly);
     }
 
     internal static ModelSelectionDecision SelectOccurrenceRoute(

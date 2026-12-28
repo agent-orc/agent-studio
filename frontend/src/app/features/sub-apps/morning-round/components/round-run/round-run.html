@@ -1,0 +1,28 @@
+<button #trigger type="button" class="btn" data-testid="round-run" aria-haspopup="dialog" [attr.aria-expanded]="open()"
+        [attr.aria-disabled]="board.run() ? true : null" (click)="toggle()">{{ board.run() ? 'Running' : 'Run again' }}</button>
+@if (message(); as text) { <p class="message" role="alert" data-testid="round-run-message">{{ text }}</p> }
+@if (open()) {
+  <div #menu class="menu" role="dialog" tabindex="-1" aria-label="Run the morning round again" data-testid="round-run-menu">
+    <b class="menu__title">Run the round again</b>
+    @for (choice of choices(); track choice.scope) {
+      @if (choice.entry === 'nothing') {
+        <p class="menu__none" [attr.data-testid]="'round-run-none-' + choice.scope">{{ choice.scope === 'changed' ? 'No figures changed since the last reports.' : 'No member can write a report now.' }}</p>
+      } @else {
+        <button type="button" class="choice" [attr.data-testid]="'round-run-' + choice.scope" [disabled]="!isChoice(choice.entry) || !!starting()"
+                [attr.aria-busy]="starting() === choice.scope || null" (click)="isChoice(choice.entry) && start(choice.entry)">
+          <b class="choice__name">{{ choice.scope === 'changed' ? 'Only new figures' : 'All six' }}</b>
+          @if (choice.scope === 'all') {
+            <span>Every member reads the figures again and writes a new report.</span>
+          } @else {
+            <span>Their figures changed since the last report@if (isChoice(choice.entry) && names(choice.entry); as names) {: {{ names }}}.</span>
+          }
+          @if (isChoice(choice.entry)) {
+            <small class="choice__cost" [class.choice__cost--over]="choice.entry.overLimit">{{ choice.entry.cost }}</small>
+          } @else {
+            <small class="choice__cost">Counting the tokens</small>
+          }
+        </button>
+      }
+    }
+  </div>
+}

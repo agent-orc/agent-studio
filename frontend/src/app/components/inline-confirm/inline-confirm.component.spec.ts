@@ -48,21 +48,21 @@ describe('InlineConfirmComponent', () => {
     fixture.destroy();
   });
 
-  it('cancels on Cancel and on Escape without emitting', async () => {
+  it('cancels on Cancel and on Escape without emitting, and focuses the resting button', async () => {
     const { fixture, root, confirmed } = mount();
     click(root, 'revoke');
     fixture.detectChanges();
     click(root, 'revoke-cancel');
-    fixture.detectChanges();
-    await settle();
+    await fixture.whenStable();
+    expect(document.activeElement).toBe(root.querySelector('[data-testid="revoke"]'));
     expect(root.querySelector('[data-testid="revoke-panel"]')).toBeNull();
 
     click(root, 'revoke');
     fixture.detectChanges();
     await settle();
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-    fixture.detectChanges();
-    await settle();
+    await fixture.whenStable();
+    expect(document.activeElement).toBe(root.querySelector('[data-testid="revoke"]'));
 
     expect(root.querySelector('[data-testid="revoke-panel"]')).toBeNull();
     expect(confirmed).toEqual([]);

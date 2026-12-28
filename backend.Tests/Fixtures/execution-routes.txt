@@ -84,6 +84,7 @@ POST /api/projects/{projectName}/environments/{environmentId}/run-target-removal
 POST /api/projects/{projectName}/environments/{environmentId}/stop | Continue
 POST /api/projects/{projectName}/environments/{environmentId}/volumes/{volume}/backups | Start
 POST /api/projects/{projectName}/environments/{environmentId}/volumes/{volume}/backups/{backupId}/restore | Start
+POST /api/projects/{projectName}/morning-round/runs | Start
 POST /api/projects/{projectName}/pipeline-definition/deploy-steps | PostStep
 POST /api/projects/{projectName}/pipeline-definition/migration | PostStep
 POST /api/projects/{projectName}/pipeline-steps/{stepId}/probe | Preview
@@ -118,6 +119,8 @@ POST /api/runner/project:{projectId}/orchestrator-chat | Chat
 POST /api/runner/project:{projectId}/orchestrator-chat/follow-ups | Chat
 POST /api/runner/project:{projectId}/orchestrator-chat/follow-ups/steer | Chat
 POST /api/runner/project:{projectId}/orchestrator-chat/follow-ups/{followUpId}/send-now | Chat
+POST /api/runner/project:{projectId}/orchestrator-chat/lookups | Chat
+POST /api/runner/project:{projectId}/orchestrator-chat/lookups/{id}/stop | Chat
 POST /api/runner/project:{projectId}/orchestrator-chat/opinions | Chat
 POST /api/runner/project:{projectId}/orchestrator-chat/opinions/ask | Chat
 POST /api/runner/project:{projectId}/orchestrator-chat/opinions/preview | Chat

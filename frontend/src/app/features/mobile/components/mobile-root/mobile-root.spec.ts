@@ -58,10 +58,10 @@ describe('MobileRootComponent', () => {
   it('shows the open page and the four tabs with Decide marked', () => {
     expect(root.querySelector('[data-testid="mobile-page-title"]')?.textContent).toBe('Decide');
     const tabs = [...root.querySelectorAll<HTMLAnchorElement>('[data-testid^="mobile-tab-"]')];
-    expect(tabs.map(tab => tab.textContent?.trim())).toEqual(['Decide', 'Read', 'Team', 'Now']);
-    expect(tabs.map(tab => tab.getAttribute('href'))).toEqual(['#/m/decide', '#/m/read', '#/m/team', '#/m/now']);
-    expect(tabs[0].getAttribute('aria-current')).toBe('page');
-    expect(tabs[1].getAttribute('aria-current')).toBeNull();
+    expect(tabs.map(tab => tab.textContent?.trim())).toEqual(['Today', 'Decide', 'Read', 'Team']);
+    expect(tabs.map(tab => tab.getAttribute('href'))).toEqual(['#/m/today', '#/m/decide', '#/m/read', '#/m/team']);
+    expect(tabs[1].getAttribute('aria-current')).toBe('page');
+    expect(tabs[0].getAttribute('aria-current')).toBeNull();
   });
 
   it('opens another page from its tab', async () => {
@@ -138,10 +138,13 @@ describe('MobileRootComponent', () => {
       at: '2026-12-27T10:00:00Z', timeZone: 'UTC', health: { state: 'good', problems }, counts: null, days: null, running: [], version: null,
       subscriptions: [], unavailable: [],
     });
+    // The usage in the header of the page before.
+    answer([]);
     TestBed.inject(MobileRouteService).open('now');
     await waitForPage(fixture, () => expect(root.querySelector('[data-testid="mobile-page-now"]')).not.toBeNull());
+    expect(root.querySelector('[data-testid="mobile-tabs"]')).toBeNull();
     answer([]);
-    await waitForPage(fixture, () => expect(root.querySelector('[data-testid="mobile-now-version"]')).not.toBeNull());
+    await waitForPage(fixture, () => expect(root.querySelector('[data-testid="mobile-now-days"]')).not.toBeNull());
     const scroller = root.querySelector<HTMLElement>('[data-testid="mobile-scroll"]')!;
     layOut(scroller);
     scroller.scrollTop = 120;

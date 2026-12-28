@@ -58,6 +58,29 @@ time on a held delivery. The operator can submit a new delivery after resolving
 the cause, and its review receives a fresh budget. The existing stranding
 watchdog can surface the same hold on the escalation.
 
+## Build commands of a fast review
+
+A coding review in strategy `fast` runs only the build commands that its
+changed paths and selected tests need. `BuildCommandScope` applies the path
+scopes of the [integration compile check](pipeline.md): the `integrationBuild`
+map, or the built-in Studio map when the definition omits it.
+
+- A build that no changed path selects is left out.
+- A build command that calls `dotnet build` stays whenever the review runs a
+  `dotnet test` command with `--no-build`.
+- `bash scripts/check-release-build.sh` is left out when the scope of the
+  changed paths contains it and the integration step runs it for them. It stays
+  for a review deferred to the batch gate, for a repeated delivery, and before
+  the merge in a project with a `testSelection` map.
+- Every declared build stays when a path belongs to no scope, a document was
+  deleted, the project has no valid scope, or the delivery diff is unknown.
+  Strategies `balanced` and `strict` always keep every build.
+
+The plan lists each command it left out in `suiteSelection.omittedBuilds` with
+the reason, and the review report repeats the list in `suiteCoverage`. The
+integration gate does not reuse the verdict of a review that left a build to
+it, even for an identical tree, so a failing Release build still stops the merge.
+
 ## Required fast-review tests (AGT-4483)
 
 Studio opts in through `requiredClasses` in `.agent-studio/review-base.json`.
@@ -774,7 +797,8 @@ idle, the same host claims immediately.
 
 **Idle means it can start soon (AGT-4803).** In the monolith a host counts as
 an idle alternative only when its heartbeat is fresh, its admission is open,
-its active review leases are below its parallelism, the
+its review executor is neither draining nor in a deploy switch (AGT-5630), its
+active review leases are below its parallelism, the
 [start memory rule](pipeline.md#host-capacity-memory-for-run-starts-agt-5431)
 admits another run on it, *and* no fresh telemetry
 reading (at most three minutes old) of any identity on that host says it is
@@ -808,7 +832,7 @@ CPU fact), `review-host-preference-expired` and `review-host-no-other-host`.
 or running attempt as `reviewPlacements`, and `studio-op why KEY` prints it
 for a card in Auto Review. The server logs `review-host-placement` when an
 attempt's verdict changes. The standalone Task Server still uses the
-slot-only check without the load rule or the bounded wait.
+slot-only check without the load rule, the drain rule or the bounded wait.
 
 Set
 `PUT /api/projects/{projectName}/review-host-requirement` with
@@ -1387,8 +1411,11 @@ views. A `before` path segment or filename marker (`before-`, `-before`, or
 equivalent underscore or dot separators) marks baseline evidence. An unmarked
 image counts as an after view. At least one readable after image is required;
 include both light and dark themes and a narrow viewport when those surfaces
-change.
-It opens each screenshot, compares matching before and after views, and checks
+change. The Result of the card compares matching views and takes numbered marks
+from `results/picture-pairs.json`; see
+[Before and after pictures](../contracts/protocol-style.md#417-before-and-after-pictures).
+
+The visual review opens each screenshot, compares matching before and after views, and checks
 layout, spacing, separation, alignment, clipping, and contrast across available
 themes and widths. A visual concern or block cites both the screenshot and the
 affected region. If a frontend template or style changed without a readable
@@ -1541,7 +1568,11 @@ either. Two paths are deliberately outside the attempt directory (AGT-3429):
 A baseline checkout (`baseline-<12 hex>`, `baseline-clean-*`), a clean-repeat
 or target-merge clone, its `baseline-runtime-*` folder and its `TMPDIR`
 segment are removed as soon as the checkout's last command has ended,
-including after a failed or cancelled run (AGT-5326). Their evidence is in
+including after a failed or cancelled run (AGT-5326). A clean baseline, clean
+repeat or target merge also has its own project preparation cache,
+`cache/project-preparation/<role>-project-prepare-<id>.json`, which goes with
+the checkout (AGT-5512); `cache/project-preparation/shared` stays until the
+attempt cleanup. Their evidence is in
 `artifacts` and the merge-base result is in the baseline result cache by then,
 so a later step that needs the same commit reads those. Baselines run one at a
 time while the step holds the turn, so an attempt holds at most one baseline
@@ -2097,9 +2128,19 @@ the reviewer used. `missing` names the exact absent file, acceptance item,
 branch, or contract for a block; pass and concern verdicts use `none` when there
 is no missing gap.
 
+`documentation-impact` and `requirement-fit` (also in its documentation-only
+form) supply three more fields, which the
+[content claim check](#content-claim-check) below reads:
+
+```text
+classification=<missing-content|wrong-behavior|security|failed-command|other, or none>; expected=["<exact text of the brief>"]; expected_in=<path>
+```
+
 `contracts/TaskServer.Contracts/AspectVerdictMarker.cs` is the parser contract
 shared by the runner and backend. It accepts wrapped markers and reads status,
-summary, evidence checked, missing, and classification. The last complete
+summary, evidence checked, missing, classification, `expected`, and
+`expected_in`. `expected` is a JSON string array, so an item can contain `;` or
+`]]`. The last complete
 marker wins. Within that marker the first value for a key is canonical;
 duplicates are preserved as detail and classified `malformed: duplicate-key`,
 so a repeated `summary` cannot silently replace the original conclusion.
@@ -2124,6 +2165,60 @@ grades as Pass with concerns and the acceptance rail does not reissue or
 escalate on the uncited refusal. `orchestrator-engine/CouncilLoop` still records
 that verdict in its finding count but explicitly excludes the
 `block-without-citation` classification from its blocker count.
+
+### Content claim check
+
+A block of `documentation-impact` or `requirement-fit` that claims missing or
+different content names the exact text in `expected` (the prompt allows up to 10
+items) and the file that should contain it in `expected_in`. The prompts tell the
+reviewer to open that file and search for each item first.
+`contracts/TaskServer.Contracts/ReviewContentClaimPolicy.cs` owns the check. Both
+servers run it at report admission, after the replay check and before the report
+is graded. The local aspect review runs it before it stores the verdict.
+
+| Result for the items | Verdict |
+|---|---|
+| The brief does not contain an item | The item is ignored and named in the summary |
+| Every other item is in the file, or none is left | `concerns` with `block-refuted`; the summary keeps the claim and says at which line each item is |
+| At least one item is not in the file | `block`; `missing`, `expected` and the summary name only the missing items |
+| The file could not be read | `block`; the summary says that Studio could not check it |
+
+The comparison ignores white space, quotation marks and Markdown emphasis. It
+respects case, and an item that is only a part of a longer word does not count as
+found. The brief is `prompt.md` without the reviewer findings that earlier rounds
+appended, so a finding cannot confirm itself.
+
+The file is read at the reviewed commit. The monolith reads it from the project
+repository, and it fetches the delivery when the commit is not local. The
+standalone Task Server has no repository. It reads the artifact
+`review-expected-in-<aspect>.txt`, which the runner attaches for a file of up to
+1 MB. The monolith uses the same artifact when its own read fails. The Task Server
+rejects a report whose artifact does not match its digest as
+`ArtifactEvidenceInvalid` before it grades any verdict.
+
+`wrong-behavior`, `security`, `failed-command` and `other` exclude a block from
+this check. `other` is for a gap that the brief does not spell out, such as a
+changed public contract without its document update. When the reviewer declares no
+reason, the runner infers a content claim from the words of `summary` and
+`missing`. A block that says an implementation is missing is not a content claim,
+because a text search cannot check it. The report review of planning and research
+cards skips the check and the repetition: its report is under `results/`, not in a
+commit.
+
+A cited content block without items or without a file repeats only its aspect, one
+time, with a request to name them. The runner keeps the first reply as
+`review-first-reply-<step>.txt`. A second reply without items or without a verdict
+becomes `concerns` with `block-without-citation`. When the reviewer cannot run the
+second time, its first verdict stands.
+
+`block-refuted` is not a finding. It charges no review round, opens no fix round,
+and creates no follow-up card. The review passes when nothing else blocks. The
+review evidence of the card still shows the claim and the refutation.
+
+A runner without these fields sends no item. Its verdicts are judged by the
+citation policy alone, and the server asks for no repetition.
+
+### Code quality citations
 
 The current code-quality prompt requires `quality-confirmed` for a blocker.
 The summary describes the condition and observable shipping consequence,
@@ -2211,6 +2306,51 @@ that verdict.
 | Clean repeat green without history, or required evidence unavailable | `unclassified-first-occurrence` | no |
 | Clean repeat green, baseline red on cached state, clean baseline repeat green | `DependencyCacheDefect` or `BaselineResultCacheDefect` | no |
 | Reviewer block without evidence against a changed path | `concern` | no |
+
+**Repair of a red integration branch (AGT-5621).** A review that ends as
+`IntegrationBranchDefect` and names failing tests opens their repair without
+waiting for a post-merge run. The evidence worker hands each such finding of
+the accepted report to `PostMergeIncidentService.ReportReviewFindings`, in both
+orchestration modes. The names come from the `preExistingFailures` of the
+command evidence, or from the verdict text when a report lacks them. Reviews
+with another outcome and findings without a named test open nothing.
+`ReviewRedTestPolicy` decides for each test, first match first:
+
+| Fact | Result |
+|---|---|
+| An incident already carries this review for the test | nothing |
+| The compared commit is not on the project's integration branch | nothing |
+| An open incident or an open repair card names the test | the review is added there as evidence |
+| The test is quarantined | nothing |
+| A post-merge run passed the test on a tip that contains the compared commit | nothing |
+| A completed repair of the test is published, and the compared commit does not contain it | nothing |
+| Otherwise | repair |
+
+The remaining tests of one finding share one repair card. It has the route,
+the first place in Ready and the creation source `post-merge-attribution` of a
+post-merge repair. Its brief names the review, the command, the compared commit
+and the tests, and starts with a repeat of these tests on the current tip; when
+they pass, the card ends without a change. A .NET theory case counts as its
+test method, as in post-merge receipts.
+
+The incident is stored with the post-merge incidents of the project.
+`sourceReviewAttemptId` names the review that opened it, and `reviewEvidence`
+lists every review that reported its tests. It closes when its repair card is
+Completed or archived, or when a green post-merge run passed the tests on a tip
+that contains the compared commits. Studio checks the card once a minute, on
+each post-merge receipt and on each new review finding. A review never
+quarantines a test, stops develop or takes the owner question of a stop. When a
+post-merge run finds the same tests red, it uses the same repair card and its
+own rules apply.
+
+A failed handoff, for example because the integration branch cannot be fetched,
+does not hold back the review evidence. The journaled retry of the evidence
+projection repeats it up to five times, and a repeat creates no second card.
+This also holds for a review that a newer one has replaced. When every repeat
+fails, the journal records `review-red-branch-report-exhausted`. The waiting
+repeat is held in memory: after a restart, only the current review of a card is
+replayed, and only while the monolith owns `ReviewReport`. In the other cases
+the next review or post-merge run reports the red tests again.
 
 **Missing test reports.** A successful custom command with no recognized test
 runner can supply exit-status evidence. `dotnet test`, `node --test`, Jest, and
@@ -2888,6 +3028,10 @@ park deadlines. The fact clears when the retries start or their schedules end.
   aspect templates, CLI, model, thinking level, and integration ref.
 - `contracts/TaskServer.Contracts/ReviewContracts.cs`: verdict wire shape and
   shared citation policy.
+- `contracts/TaskServer.Contracts/ReviewContentClaimPolicy.cs` and
+  `backend/Features/Review/ReviewContentClaimCheck.cs`: the content claim check
+  and the file reads of the monolith, covered by
+  `backend.Tests/ReviewContentClaimPolicyTests.cs`.
 - `task-server/TaskServerReviewStore.cs` and
   `backend/Features/Runner/V1ReviewPlaneEndpoints.cs`: authoritative report
   admission and acceptance-rail protection.

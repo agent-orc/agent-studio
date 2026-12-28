@@ -87,6 +87,7 @@ import { taskDetailPrimaryShortcutAllowed, taskDetailShortcutTargetAllowed, task
 import { ArchivedTaskNoticeComponent } from '../retention/components/archived-task-notice/archived-task-notice.component';
 import { OlderBriefOfferComponent } from './components/older-brief-offer/older-brief-offer.component';
 import { BriefCheckPanelComponent } from './components/brief-check-panel/brief-check-panel.component';
+import { QuickChangePanelComponent } from './components/quick-change-panel/quick-change-panel.component';
 import { BatchDetailComponent } from '../batch-gate/batch-detail/batch-detail';
 import { CardEnvironmentBadgesComponent } from '../deployments/components/card-environment-badges/card-environment-badges';
 import { TASK_REFERENCE_CHAT_PROVIDER } from '../../services/task-reference-chat.provider';
@@ -113,7 +114,7 @@ import { HealthIncidentCardComponent } from './components/health-incident-card/h
     TaskPreviewComponent,
     ArchivedTaskNoticeComponent,
     OlderBriefOfferComponent,
-    BriefCheckPanelComponent,
+    BriefCheckPanelComponent, QuickChangePanelComponent,
     TaskResourceStatusComponent, BatchDetailComponent, CardEnvironmentBadgesComponent,
     MobileLanePrimaryComponent, HealthIncidentCardComponent,
   ],

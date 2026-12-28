@@ -29,6 +29,11 @@ public sealed record AcceptanceCandidate(
 {
     public string? HandoffStatus { get; init; }
     public string? ResultDigest { get; init; }
+    /// <summary>
+    /// The readiness class of the completion checks alone. <see cref="Disposition"/> also
+    /// counts the park of the card, which every Human Review card has.
+    /// </summary>
+    public string? CompletionReadiness { get; init; }
 
     internal string? EvidenceFingerprint { get; init; }
 

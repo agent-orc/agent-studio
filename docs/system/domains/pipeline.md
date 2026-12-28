@@ -512,7 +512,11 @@ nightly from its journal. Placement on a connected gate lets the nightly
 continue.
 A failed envelope canary or a host report of an unavailable worker envelope
 makes the entire receipt inconclusive. Triage records the reason without
-starting a repair or stopping integration. Planning rechecks historical
+starting a repair or stopping integration. The decision entry names the canary
+or `host envelope`, never another test. Its reason carries the signal
+(`host-envelope-unavailable` before `canary-failed`), up to five other failed
+tests, and the earliest time at which the first command with the signal can
+have ended, or `time of the signal not recorded`. Planning rechecks historical
 line stops against their retained receipt evidence and withdraws stops based
 only on runs without the reference envelope.
 
@@ -1318,7 +1322,7 @@ without treating it as proof of a code regression. Raw run evidence is retained.
 
 RT-7 (AGT-4008), working choice RT-D11 B, projects this state through the shared
 header status indicator: green, green with a quarantine count, running, or
-stopped with the line-stop reason. Only the line stop uses error tone. Its
+"Last full run failed" for a line stop, with its reason in the tooltip. Only the line stop uses error tone. Its
 accessible tooltip lists quarantined tests, kinds and end times. Project
 Operations lists active isolated tests, held areas, fix cards and time remaining
 from `/api/projects/{name}/test-quarantines`, with local loading, empty and error
@@ -1448,6 +1452,10 @@ library returns `Revert` for one clean independent suspect or `FixForward`
 otherwise. `Hold` preserves a repair in Auto Review, Human Review, Completed
 or Archive. The repair card starts at the front of Ready and uses the normal
 integration path and publication lease.
+
+A review that finds develop red can open an incident and its repair card before
+any post-merge run (AGT-5621); see "Repair of a red integration branch" in
+[review.md](review.md).
 
 The project post-merge store keeps one open incident per fingerprint, and
 each incident keeps its own clock from its first red receipt; a second
@@ -2631,6 +2639,16 @@ The server's `RemoteGate:HostCapacity:{runnerId}:Slots` and
 worker is selected by convention; SSH remains as the transition fallback
 until the pull path passes a soak, then a follow-up removes SSH.
 No transport-selection setting is required.
+
+**Run kinds (AGT-5566).** A run without a kind is a whole build and test gate.
+The kind `quick-check` runs only the short check script of a
+[quick change](../../operations/quick-changes.md#the-short-check). It is claimed
+before queued runs of other kinds and takes the next free slot on the host, also
+before gates that waited longer; running gates go on. A pull worker names the
+kinds it knows in `runKinds` when it registers and when it claims, and a run of
+this kind goes only to a worker that names it. Over SSH Studio asks the worker
+first. The invocation carries version 2, which an older worker refuses. When the
+lease of such a run ends, the run is lost and is not offered again.
 
 Installation gate capacity can be changed in Workspace Settings, Environment,
 without restarting the API. The stored override supplies slots and processors
@@ -6143,13 +6161,15 @@ their existing ownership. No warm workspace can authorize publication.
 The root project definition deliberately omits `integrationBuild` until the
 reader support has been deployed to every run host (AGT-4173). For this
 repository's exact three build commands and owned preparation entry points,
-`IntegrationCompilePlan` supplies the same frontend/backend map by default.
+`BuildCommandScope` supplies the same frontend/backend map by default.
 Other layouts and unknown/shared paths keep the full build. The explicit map
 is exercised through `testdata/project-integration-build.project.yml`.
 
 An optional repository `integrationBuild` map selects build-command indices
-and preparation shell commands for compile-only integration checks. This does
-not change review plans or post-merge checks. Each row has inline `paths`,
+and preparation shell commands for compile-only integration checks. Reviews in
+strategy `fast` use the same scopes to select their build commands; see
+[Build commands of a fast review](review.md#build-commands-of-a-fast-review).
+Reviews in other strategies and post-merge checks do not use the map. Each row has inline `paths`,
 `build` (zero-based indices of `commands.build`) and `prepare` lists. Every
 changed path must match a row or be an added or modified document
 (`DocsOnlyDeliveryPolicy.IsDocsPath`), which selects no build. A row that
@@ -6211,6 +6231,8 @@ A green Remote Review for the exact integration tree can supply the build
 verdict without another command. Under a compile-only strategy, changed commit
 ancestry or mechanical replay alone does not invalidate identical tree proof.
 A changed or missing tree still requires one check on the final candidate.
+A review that left a build to the integration step (`deferredBuildCommands` in
+`review-verification.json`) is not reused, so that build runs before the merge.
 A push rejected by a moved origin may require another cycle; its old green
 build is reused only if the replay also reproduces the exact tested tree.
 

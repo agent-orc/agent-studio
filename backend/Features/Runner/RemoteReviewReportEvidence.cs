@@ -68,6 +68,8 @@ internal static class RemoteReviewReportEvidence
             ? $"Suites ran: {string.Join(", ", suites.AttemptedSuites)}. "
                 + $"Suites selected but not started: {string.Join(", ", suites.SelectedSuites.Except(suites.AttemptedSuites))}. "
                 + $"Suites omitted: {string.Join(", ", suites.OmittedSuites)}. {string.Join(" ", suites.Reasons)}"
+                + (suites.OmittedBuilds is { Count: > 0 } builds
+                    ? $" Build commands omitted: {string.Join(" ", builds.Select(build => $"{build.Command}: {build.Reason}"))}" : "")
             : null;
         if (coverage is not null) text.AppendLine($"suiteCoverage: {Yaml(coverage)}");
         if (!string.IsNullOrWhiteSpace(request.FailureClassification))
@@ -249,6 +251,17 @@ internal static class RemoteReviewReportEvidence
                     $"{ArtifactLink("stderr", command.StderrSha256, artifactFiles)} | " +
                     $"{Cell(BaselineProvenance(command))} | {Cell(ResultProvenance(command))} |");
             }
+        }
+
+        if (request.Artifacts.FirstOrDefault(artifact => artifact.Name == Contract.ReviewArtifactNames.WorkerMemory
+                && artifact.ContentBase64 is not null) is { } workerMemory)
+        {
+            text.AppendLine();
+            text.AppendLine("## Worker memory limit");
+            text.AppendLine();
+            foreach (var line in Encoding.UTF8.GetString(Convert.FromBase64String(workerMemory.ContentBase64!))
+                         .Split('\n', StringSplitOptions.RemoveEmptyEntries))
+                text.AppendLine($"- {Cell(line)}");
         }
 
         text.AppendLine();

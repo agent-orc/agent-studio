@@ -815,6 +815,71 @@ internal sealed class WorkerCgroup
         }
     }
 
+    /// <summary>The cgroup of the worker in this directory, or null when it runs without an envelope.</summary>
+    internal static string? DirectoryFor(string workerDirectory)
+        => ReadMarker(workerDirectory) is { } directory
+           && ProcessSignalPolicy.ForCgroup(directory, _delegationRoot).IsAllowed ? directory : null;
+
+    /// <summary>The delegated unit cgroup this daemon resolved at start, or null without delegation.</summary>
+    internal static string? DelegationRoot
+    {
+        get { lock (ResolveGate) return _delegationRoot; }
+    }
+
+    /// <summary>
+    /// The memory limits, the <c>high</c> counter and the pressure of one cgroup
+    /// (AGT-5623). Null when the cgroup is gone or the kernel publishes no
+    /// pressure for it; a limit of <c>max</c> reads as unknown.
+    /// </summary>
+    internal static WorkerMemoryReading? ReadMemory(string cgroupDirectory)
+    {
+        try
+        {
+            var path = Path.Combine(cgroupDirectory, "memory.pressure");
+            if (!File.Exists(path)) return null;
+            var pressure = File.ReadAllLines(path);
+            if (HostTelemetrySampler.ParsePressureSome(pressure, "avg10=") is not { } avg10
+                || HostTelemetrySampler.ParsePressureSome(pressure, "avg60=") is not { } avg60)
+                return null;
+            return new WorkerMemoryReading(
+                ReadCounter(Path.Combine(cgroupDirectory, "memory.max")),
+                ReadCounter(Path.Combine(cgroupDirectory, "memory.high")),
+                ReadEventCounters(Path.Combine(cgroupDirectory, "memory.events"), ["high"])[0],
+                avg10,
+                avg60);
+        }
+        catch (Exception exception) when (
+            exception is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Raises <c>memory.max</c> and then <c>memory.high</c> of one running worker
+    /// (AGT-5623) and returns null, or the reason the kernel refused. The hard
+    /// limit goes first, because a soft limit above it would let the worker run
+    /// into a kill. A refused soft limit puts the hard limit back.
+    /// </summary>
+    internal static string? RaiseMemoryLimit(string cgroupDirectory, long previousMaxBytes, long maxBytes, long highBytes)
+    {
+        var memoryMax = Path.Combine(cgroupDirectory, "memory.max");
+        var memoryHigh = Path.Combine(cgroupDirectory, "memory.high");
+        try
+        {
+            File.WriteAllText(memoryMax, maxBytes.ToString(CultureInfo.InvariantCulture));
+            File.WriteAllText(memoryHigh, highBytes.ToString(CultureInfo.InvariantCulture));
+            if (ReadCounter(memoryMax) == maxBytes && ReadCounter(memoryHigh) == highBytes) return null;
+            TryWrite(memoryMax, previousMaxBytes.ToString(CultureInfo.InvariantCulture));
+            return "the kernel did not apply the raised limits";
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            TryWrite(memoryMax, previousMaxBytes.ToString(CultureInfo.InvariantCulture));
+            return exception.Message;
+        }
+    }
+
     internal static PhysicalCgroupObservation? ObservePhysicalFor(string workerDirectory)
         => ReadMarker(workerDirectory) is { } directory ? ObservePhysical(directory) : null;
 

@@ -4,7 +4,7 @@
     @if (rightsLine(); as line) {
       <p class="rights" data-testid="team-rights">
         <span>{{ line }}</span>
-        @if (owner() && page() === 'people' && rights().paused.length) {
+        @if (owner() && page() === 'people' && rights().paused.length && !renewsBelow()) {
           <button type="button" class="btn" [disabled]="busy()" (click)="continueRights.emit()" data-testid="team-rights-continue">Continue</button>
         }
       </p>
@@ -19,7 +19,7 @@
     }
   </div>
 </header>
-@if (page() === 'manage') {
+@if (page() !== 'people') {
   <ng-content />
 } @else {
   <div class="people-bar">
@@ -44,6 +44,9 @@
       (hired)="hiringFinished($event.member.name, $event.goal)" (reviewed)="hiring.set(false); reload(); saved.emit()" (closed)="hiring.set(false)" />
   }
   @if (hiringNotice()) { <p class="notice" role="status">{{ hiringNotice() }}</p> }
+  @if (ready() && standstill(); as still) {
+    <app-team-standstill class="standstill" [standstill]="still" [onTeamPage]="true" [disabled]="busy()" (renewed)="saved.emit()" />
+  }
   @if (showingHistory()) {
     <section class="history" aria-label="Team version history">
       <h2>{{ changesLabel() }}</h2>
@@ -76,7 +79,7 @@
       @if (tab() === 'departments') {
         <app-departments-view [workspaces]="[selected]" [workspaceRows]="departmentMap()" (reloadRequested)="reload()" />
       } @else if (ready()) {
-        <app-team-roster [workspace]="selected" [cards]="cards()" [team]="rosterTeam()" [departmentIds]="departmentIds()"
+        <app-team-roster [workspace]="selected" [cards]="cards()" [standstill]="standstill()" [team]="rosterTeam()" [departmentIds]="departmentIds()"
           [view]="tab() === 'members' ? 'members' : 'chart'" [owner]="owner()" [modelCategories]="modelCategories()"
           [verification]="verification()" [disabled]="busy()" (openMember)="openView.emit($event)"
           (saved)="saved.emit()" (failed)="failed.emit($event)" />

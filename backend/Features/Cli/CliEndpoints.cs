@@ -678,7 +678,7 @@ public static class CliEndpoints
             return Results.StatusCode(StatusCodes.Status403Forbidden);
 
         if (ModelSelectionLedger.IsExecutionEventId(entry.Id) || entry.ExecutionId is not null
-            || entry.ExecutionProvider is not null || entry.ProviderFailure || entry.ExecutorId is not null)
+            || entry.ExecutionProvider is not null || entry.ProviderFailure || entry.Cause is not null || entry.ExecutorId is not null)
             return Results.BadRequest(new { error = "Execution fields are reserved for the Task Server completion route." });
 
         if (!taskServer)

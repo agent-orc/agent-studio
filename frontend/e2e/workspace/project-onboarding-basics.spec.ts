@@ -182,13 +182,14 @@ async function mockBootApis(page: Page, currentProject: () => ProjectFixture): P
     enabled: false, cliType: 'claude', model: '', thinkingLevel: '', configured: null,
   }));
   await page.route('**/api/projects/*/deploy/settings', route => fulfillJson(route, {
-    deployClass: 'K1', holdAutomatic: false, canEdit: true,
+    deployClass: 'K1', holdAutomatic: false, quickChanges: 'off', quickChangesNote: null, canEdit: true,
   }));
   await page.route('**/api/projects/*/acceptance-rail', route => {
     if (route.request().method() !== 'GET') return route.continue();
     return fulfillJson(route, { enabled: false, dailyCap: 10, canEdit: true });
   });
   await page.route('**/api/projects/*/green-deploy-release', route => fulfillJson(route, { enabled: false, canEdit: true }));
+  await page.route('**/api/projects/*/morning-round/speech/setting', route => fulfillJson(route, { enabled: false, canEdit: false }));
   await page.route('**/api/projects/*/workload-identity/targets', route => fulfillJson(route, []));
   await page.route('**/api/projects/*/cli-modes', (route) => fulfillJson(route, {
     resolved: {}, overrides: {}, available: ['yolo', 'workspace-write'],
@@ -481,7 +482,7 @@ test.describe('project onboarding and editable project basics', () => {
     await expect(setup).toBeVisible();
     for (const width of [1280, 390]) {
       await page.setViewportSize({ width, height: 900 });
-      if (width === 390) await expect(page.getByTestId('project-shell-rail')).toHaveAttribute('data-collapsed', 'true');
+      if (width === 390) await expect(page.getByTestId('project-phone-nav-button')).toHaveText('Settings');
       for (const theme of ['light', 'dark'] satisfies Theme[]) {
         await setTheme(page, theme);
         await setup.getByTestId('project-settings-title').scrollIntoViewIfNeeded();

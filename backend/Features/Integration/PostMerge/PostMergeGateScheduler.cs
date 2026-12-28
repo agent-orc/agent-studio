@@ -25,7 +25,10 @@ public sealed class PostMergeGateScheduler(IBatchGateSubjectAuthority gates, Pos
         {
             var state = requested is { } demand
                 ? store.RequireVerification(project.Id, demand) : store.Read(project.Id);
-            var hosts = await gates.PostMergeHostsAsync(ct);
+            // AGT-5583: a window that is left to a dedicated host is not queued on a gate.
+            var asked = store.ReadDedicatedRequest(project.Id);
+            var leftToDedicated = MonolithTransitionAdapter.PostMergeLeftToDedicatedHost(asked?.AskedAtUtc, clock.GetUtcNow());
+            var gateTakesWindow = !leftToDedicated && (await gates.PostMergeHostsAsync(ct)).Gate;
             if (state.NightlyRequiredTipSha is not null && store.ReadGateCreation(project.Id) is { } creation)
             {
                 await CreateAndTrackAsync(project.Id, creation, ct);
@@ -43,7 +46,7 @@ public sealed class PostMergeGateScheduler(IBatchGateSubjectAuthority gates, Pos
                 {
                     var covered = status.Subject.Plan.PostMerge is { } descriptor
                         && required.IsCoveredBy(new(status.Subject.ExpectedSha, descriptor.Kind));
-                    if (hosts.Gate && covered)
+                    if (gateTakesWindow && covered)
                         return new("gate", status.Phase == GateStates.Queued ? "waiting for gate capacity"
                             : $"gate {status.Phase} on {status.ActiveHost ?? "an assigned host"}", existing);
                     if (!MonolithTransitionAdapter.PostMergeMaySupersede(status.Phase)
@@ -55,7 +58,8 @@ public sealed class PostMergeGateScheduler(IBatchGateSubjectAuthority gates, Pos
                 store.EndGateRun(project.Id, existing, clock.GetUtcNow(), "gate attempt ended before a completed measurement");
                 store.SetGateSubject(project.Id, null);
             }
-            if (!hosts.Gate) return new("run", "no connected gate host");
+            if (!gateTakesWindow) return new("run", leftToDedicated
+                ? PostMergeClaimProtocol.DedicatedHostWait(asked!.HostId) : "no connected gate host");
             var repository = RemoteProjectRepositoryResolver.Resolve(project, work.Branch);
             if (repository is null)
             {
@@ -98,6 +102,8 @@ public sealed class PostMergeGateScheduler(IBatchGateSubjectAuthority gates, Pos
             try
             {
                 incidents?.ReconcileEnvelopeLineStop(project);
+                incidents?.CloseCompletedReviewIncidents(project);
+                incidents?.RecordMissedFaults(project);
                 if (store.ReadGrant(project.Id)?.Lease.ExpiresAtUtc > clock.GetUtcNow()) continue;
                 var state = store.Read(project.Id);
                 if (state.GateSubjectId is { } subjectId)
@@ -122,7 +128,9 @@ public sealed class PostMergeGateScheduler(IBatchGateSubjectAuthority gates, Pos
                     if (state.GateSubjectId is { } id && !await gates.CancelBeforeTestsAsync(id, ct)) continue;
                     store.CloseWindow(project.Id, reason, clock.GetUtcNow());
                 }
-                else if (hosts.Gate && PostMergeVerification.ForPlacement(state, requested: null, clock.GetUtcNow()) is not null)
+                else if (hosts.Gate
+                    && !MonolithTransitionAdapter.PostMergeLeftToDedicatedHost(store.ReadDedicatedRequest(project.Id)?.AskedAtUtc, clock.GetUtcNow())
+                    && PostMergeVerification.ForPlacement(state, requested: null, clock.GetUtcNow()) is not null)
                 {
                     var branch = settings.Get(project.DisplayName).IntegrationBranch;
                     await PlaceAsync(project,

@@ -36,6 +36,7 @@ public sealed class TaskOperationPerfBenchmarks : IDisposable
     }
 
     [SkippableFact]
+    [Trait("Measurement", "true")]
     public void FlatStorage_TaskOperations_P95Under30ms_At20kTasks()
     {
         Skip.IfNot(

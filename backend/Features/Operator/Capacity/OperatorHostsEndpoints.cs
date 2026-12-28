@@ -13,9 +13,12 @@ public sealed record OperatorHostAcceptance(string Cli, string Model, string Sta
 /// is null when the role does not report one (an older runner).
 /// <see cref="Reason"/> (AGT-4234) names what closed a closed gate, one of
 /// <see cref="ClaimGateReasons"/>; null while open or from an older runner.
+/// An open gate reads <c>worker-throttled</c> while <see cref="ThrottledWorker"/>
+/// (AGT-5623) alone explains the host's memory pressure.
 /// </summary>
 public sealed record OperatorHostLoadGate(string? State, double? LoadPerCore, double? Threshold,
-    string? ThresholdSource, DateTime? Since, long? SustainedSeconds, DateTime? ObservedAt, string? Reason = null);
+    string? ThresholdSource, DateTime? Since, long? SustainedSeconds, DateTime? ObservedAt, string? Reason = null,
+    string? ThrottledWorker = null);
 
 /// <summary>
 /// AGT-4781: the facts of one runner role that <c>/api/clients</c> and the
@@ -58,7 +61,7 @@ public static class OperatorHostsEndpoints
                 new OperatorHostLoadGate(gate?.State,
                     gate?.LoadPerCore ?? (telemetry is { Load1: { } load, CpuCores: > 0 } ? Math.Round(load / telemetry.CpuCores, 2) : null),
                     gate?.Threshold, gate?.ThresholdSource, gate?.Since, gate?.SustainedSeconds, telemetry?.ObservedAt,
-                    gate?.Reason),
+                    gate?.Reason, gate?.ThrottledWorker),
                 snapshot.Capabilities.Where(capability => capability.Key.StartsWith(AcceptancePrefix, StringComparison.Ordinal))
                     .Select(capability => Acceptance(capability, now)).OfType<OperatorHostAcceptance>()
                     .OrderBy(item => item.Cli, StringComparer.Ordinal).ThenBy(item => item.Model, StringComparer.Ordinal)

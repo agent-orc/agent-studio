@@ -1,0 +1,60 @@
+@use '../../../../../../styles/mixins' as m;
+
+:host { display: block; }
+
+.figures {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--studio-spacing-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.figure {
+  @include m.deck-panel;
+
+  background: var(--studio-bg-surface);
+  min-width: 0;
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: var(--studio-spacing-1);
+  overflow-wrap: anywhere;
+}
+
+.figure__value {
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-mobile-title);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+}
+
+.figure__words {
+  font-size: var(--studio-font-size-lg);
+  line-height: 1.35;
+}
+
+// The phone: the value stands beside its words, one figure per row.
+@media (width < 768px) {
+  .figures {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--studio-spacing-2);
+  }
+
+  .figure {
+    grid-template-columns: 6.5em minmax(0, 1fr);
+    gap: 0 var(--studio-spacing-3);
+    padding-block: var(--studio-spacing-3);
+  }
+
+  .figure__value {
+    grid-row: 1 / 3;
+    align-self: center;
+    font-size: var(--studio-mobile-question);
+  }
+
+  app-status-indicator { grid-column: 2; }
+}

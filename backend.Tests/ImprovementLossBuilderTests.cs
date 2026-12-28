@@ -12,6 +12,7 @@ public sealed class ImprovementLossBuilderTests
     private static readonly DateTime Since = Until.AddDays(-7);
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void The_documented_table_of_losses_is_the_fixed_table()
     {
         var page = File.ReadAllText(Path.Combine(AgentStudio.TestSupport.RepositoryRoot.Find(), "docs/operations/improvements.md"));
@@ -41,6 +42,7 @@ public sealed class ImprovementLossBuilderTests
         Assert.All(list.Losses, l => Assert.Null(l.MinutesPerCardBefore));
         Assert.All(list.Losses, l => Assert.Null(l.ChangePercent));
         Assert.Equal(Day, list.Day);
+        Assert.Equal(10, list.FinishedCards);
         Assert.Equal("Extra rounds are part of the coding hours above.", list.OverlapNote);
     }
 
@@ -67,12 +69,14 @@ public sealed class ImprovementLossBuilderTests
     {
         var list = Build(Week(cards: 0), Week());
 
+        Assert.Equal(0, list.FinishedCards);
         Assert.Equal(["wait.coding-slot", "coding.build", "coding.model"], list.Losses.Select(l => l.Key));
         Assert.All(list.Losses, l => Assert.Null(l.MinutesPerCard));
         Assert.All(list.Losses, l => Assert.Null(l.ChangePercent));
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Every_source_reaches_its_row_and_human_and_dependency_waits_stay_out()
     {
         var input = Input(1,

@@ -1,0 +1,123 @@
+<article class="page" [attr.data-testid]="'morning-round-member-' + seat().role.id">
+  <header class="head">
+    <h2 class="head__title" data-testid="morning-round-title">{{ head().title }}</h2>
+    @if (head().time; as time) { <p class="head__time" data-testid="morning-round-time">{{ time }}</p> }
+    <p class="head__links">
+      <a class="btn btn--ghost" data-testid="morning-round-overview" [href]="overviewHref()">Overview</a>
+      <a class="btn" data-testid="morning-round-setup" [href]="setupHref()">Schedule and skills</a>
+    </p>
+  </header>
+
+  <app-round-people [stops]="stops()" />
+
+  <section class="headline" aria-label="Headline" data-testid="morning-round-report">
+    <img class="headline__face" [class.headline__face--grey]="absent() || state().kind === 'failed'" data-testid="morning-round-face" [src]="portrait()"
+         width="92" height="92" [alt]="member() ? 'Drawn portrait of ' + member()!.name : ''" />
+    <div class="headline__words">
+      <p class="headline__who">
+        <b data-testid="morning-round-name">{{ member()?.name ?? (absent() ? 'Not staffed' : seat().role.title) }}</b>
+        @if (member() || absent()) { · {{ seat().role.title }} }
+        @if (text(); as shown) { · <span data-testid="morning-round-written">written {{ stamp(shown.writtenAtUtc) }}</span> }
+        @else if (textState() !== 'loading' && report(); as latest) {
+          · <span data-testid="morning-round-report-date">{{ latest.age ? 'last report ' + inSentence(latest.date) + ', ' + latest.age : 'reported ' + inSentence(latest.date) }}</span>
+        }
+      </p>
+      @if (text(); as shown) {
+        <p class="headline__text" data-testid="morning-round-headline">{{ shown.headline }}</p>
+      } @else if (absent()) {
+        <p class="headline__quiet">Nobody holds the role {{ seat().role.title }} in {{ project().name }} or its workspace.</p>
+      } @else if (member(); as person) {
+        @if (textState() === 'loading') {
+          <p class="headline__quiet" aria-busy="true">Loading the report</p>
+        } @else if (report(); as latest) {
+          <p class="headline__text" [class.headline__text--long]="latest.sentence.length > 140" [class.headline__text--old]="latest.age" data-testid="morning-round-headline">{{ latest.sentence }}</p>
+        } @else {
+          <p class="headline__quiet">{{ person.report.state === 'ready' ? 'No report yet' : person.report.state === 'failed' ? 'The report could not be read' : 'Loading the report' }}</p>
+        }
+      } @else {
+        <p class="headline__quiet">{{ seat().member.state === 'failed' ? 'The team could not be read' : 'Loading the team' }}</p>
+      }
+      <p class="headline__actions">
+        @if (open()) { <app-status-indicator tone="warning" [label]="counted(open(), 'decision waits for you', 'decisions wait for you')" /> }
+        <a class="btn" data-testid="morning-round-studio-page" [href]="page().href">{{ page().label }}</a>
+        @if (listenTime(); as time) {
+          <button type="button" class="btn" data-testid="morning-round-listen" (click)="listen()">Listen <span class="headline__length">{{ time }}</span></button>
+        }
+        @if (absent()) {
+          <a class="link" [href]="memberHref()">Open the Team page</a>
+        } @else if (!text() && report(); as latest) {
+          <a class="link" data-testid="morning-round-report-link" [href]="reportHref()">Open the report</a>
+        }
+      </p>
+    </div>
+  </section>
+
+  @if (member(); as person) {
+    @if (state().kind === 'running') {
+      <p class="notice" role="status" data-testid="morning-round-running">{{ person.name }} writes a new report.@if (text() || report()) { You see the last one until then.}</p>
+    }
+    @if (failure(); as failed) {
+      <p class="notice" data-testid="morning-round-failed"><app-status-indicator tone="danger" label="No new report" /> {{ failed.reason }} Stopped {{ failed.time }}.</p>
+    }
+  }
+  @if (textState() === 'failed' && !absent()) {
+    <p class="notice" data-testid="morning-round-texts-failed">The texts of the round could not be read. <button type="button" class="btn" (click)="retry()">Try again</button></p>
+  }
+
+  @if (board(); as figures) {
+    <app-round-key-figures [figures]="figures.key" />
+    @if (widgets().length) {
+      <div class="widgets" [class.widgets--odd]="widgets().length % 2 === 1" data-testid="morning-round-widgets">
+        @for (widget of widgets(); track widget.id) { <app-report-widget-card [widget]="widget" /> }
+      </div>
+    }
+  } @else if (round.board().state === 'loading') {
+    <p class="notice" aria-busy="true">Loading the figures</p>
+  } @else {
+    <p class="notice" data-testid="morning-round-board-failed">The key figures, charts and the comparison could not be read. <button type="button" class="btn" (click)="retry()">Try again</button></p>
+    <app-round-live-figure [seat]="seat()" />
+  }
+
+  <div class="columns" [class.columns--one]="!board() && !made() && !runsFailed()">
+    <div class="column">
+      @if (text(); as shown) {
+        <app-round-report-text [text]="shown" [old]="oldFigures()" [figureReadAt]="figure()?.readAt ?? null" [context]="sources()" [now]="now()" />
+        @if (spoken()) {
+          <section #listenCard class="listen" tabindex="-1" aria-labelledby="round-listen-title" data-testid="morning-round-listen-card">
+            <h2 id="round-listen-title">Listen to {{ member()!.name }}</h2>
+            <app-member-player [project]="project().name" [instanceId]="member()!.id" [name]="member()!.name" />
+          </section>
+        }
+        @if (shown.questions.length) { <app-round-prepared [name]="member()!.name" [text]="shown" [context]="sources()" /> }
+      }
+      <section class="decisions" aria-labelledby="round-decisions-title" data-testid="morning-round-decisions">
+        <h2 id="round-decisions-title">{{ questions().length > 1 ? 'Your decisions' : 'Your decision' }}</h2>
+        @if (questions().length) {
+          @if (answerable()) { <p class="decisions__hint">Nothing is sent from here. Your answers go out together from the minutes.</p> }
+          @for (row of questions(); track row.id) { <app-round-question [row]="row" [notes]="notes(row)" /> }
+        } @else {
+          <p class="decisions__hint">{{ answers.state() === 'ready' ? 'No decision waits for you here.' : answers.state() === 'loading' ? 'Loading the questions' : 'The questions could not be read' }}</p>
+        }
+        @if (member(); as person) {
+          <a class="link" data-testid="morning-round-team-questions" [href]="memberHref()">Questions {{ person.name }} asks in own reports are on the Team page</a>
+        }
+      </section>
+    </div>
+    <div class="column">
+      @if (board(); as figures) { <app-round-comparison [comparison]="figures.comparison" /> }
+      @if (made(); as how) { <app-round-made [made]="how" [role]="seat().role" [setupHref]="setupHref()" [roleSetupHref]="roleSetupHref()" /> }
+      @if (runsFailed()) {
+        <p class="notice" data-testid="morning-round-runs-failed">How this report was made could not be read. <button type="button" class="btn" (click)="retry()">Try again</button></p>
+      }
+    </div>
+  </div>
+
+  <nav class="turn" aria-label="Other reports">
+    @if (previous(); as stop) { <a class="btn" data-testid="morning-round-previous" [href]="stop.href">Previous: {{ seatLabel(stop.seat) }}</a> }
+    @if (next(); as stop) {
+      <a class="btn btn--primary turn__next" data-testid="morning-round-next" [href]="stop.href">Next: {{ seatLabel(stop.seat) }}</a>
+    } @else {
+      <a class="btn btn--primary turn__next" data-testid="morning-round-next" [href]="minutesHref()">To the minutes</a>
+    }
+  </nav>
+</article>

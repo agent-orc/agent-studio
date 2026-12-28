@@ -2,7 +2,8 @@ import { expect, test, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  exampleBoard, exampleCostAccount, exampleDecisions, exampleGoal, exampleJournal, exampleStatus,
+  exampleBoard, exampleCostAccount, exampleDecisions, exampleGoal, exampleJournal, examplePage,
+  examplePageDocument, exampleStatus,
 } from '../../src/app/features/goals/testing/goal-page.fixture';
 import { fixtureMilestoneList } from '../../src/app/features/progress-story/testing/milestone-fixtures';
 import { setTheme } from '../helpers/theme';
@@ -31,10 +32,10 @@ const journalFirst = exampleJournal(50);
 const journalOlder = exampleJournal(4, undefined, 50);
 const journalCursor = `${journalFirst[49].at}|${journalFirst[49].id}`;
 
-interface MockOptions { moves?: unknown[]; costAccount?: boolean; journalBefore?: (string | null)[] }
+interface MockOptions { pageDocument?: boolean; moves?: unknown[]; costAccount?: boolean; achieved?: boolean; journalBefore?: (string | null)[] }
 
 async function mockStudio(page: Page, role: 'owner' | 'operator', options: MockOptions = {}) {
-  const { moves = [], costAccount = true, journalBefore = [] } = options;
+  const { moves = [], costAccount = true, journalBefore = [], pageDocument = false, achieved = false } = options;
   await page.route('**/hubs/v1/studio/negotiate**', route => route.fulfill({ json: {
     negotiateVersion: 1, connectionId: 'goal-mock', connectionToken: 'goal-mock',
     availableTransports: [{ transport: 'WebSockets', transferFormats: ['Text', 'Binary'] }] } }));
@@ -43,7 +44,11 @@ async function mockStudio(page: Page, role: 'owner' | 'operator', options: MockO
       if (typeof message === 'string' && message.includes('"protocol":"json"')) socket.send('{}\u001e');
     });
   });
-  let current = goal;
+  let current = pageDocument ? { ...goal, page: examplePage } : goal;
+  if (achieved) current = { ...current, state: 'achieved', archivedAt: '2027-01-19T09:00:00Z',
+    milestones: current.milestones?.map(milestone => ({ ...milestone, state: 'reached', displayState: 'reached', reachedAt: '2027-01-19T09:00:00Z',
+      criteria: milestone.criteria.map(criterion => ({ ...criterion, done: true })) })),
+    lastStateChange: { at: '2027-01-19T09:00:00Z', actor: 'Studio', reason: 'All milestones reached', from: 'active', to: 'achieved' } };
   await page.route('**/api/**', route => {
     const url = new URL(route.request().url());
     const path = decodeURIComponent(url.pathname);
@@ -63,8 +68,10 @@ async function mockStudio(page: Page, role: 'owner' | 'operator', options: MockO
     if (path === '/api/v1/projects') return json([project]);
     if (path === `/api/projects/${project.id}/goals`) return json({ projectName: project.id, folder: 'goals', count: 1, items: [current], invalid: [] });
     if (path === goalUrl) return json(current);
-    if (path === `${goalUrl}/status`) return json(current.state === 'paused'
+    if (path === `${goalUrl}/status`) return json(current.state === 'achieved' ? exampleStatus({ state: null, rule: null, forecast: null, continuesWhen: null })
+      : current.state === 'paused'
       ? exampleStatus({ state: 'paused', continuesWhen: 'The Owner resumes the goal.', problems }) : exampleStatus({ problems }));
+    if (path === `/api/projects/${project.id}/workbenches/${examplePage.id}`) return json(examplePageDocument());
     if (path === `${goalUrl}/decisions`) return json(exampleDecisions());
     if (path === `${goalUrl}/journal`) {
       const before = url.searchParams.get('before');
@@ -76,7 +83,7 @@ async function mockStudio(page: Page, role: 'owner' | 'operator', options: MockO
     if (path === `${goalUrl}/move`) {
       const body = route.request().postDataJSON();
       moves.push(body);
-      current = { ...current, state: body.to, pausedUntil: body.pausedUntil ?? null, revision: 'r8' };
+      current = { ...current, state: body.to, archivedAt: null, pausedUntil: body.pausedUntil ?? null, revision: 'r8' };
       return json({ success: true, errorCode: null, error: null, goal: current });
     }
     if (path === `/api/projects/${project.id}/focus-graph`) return json({ project: project.displayName, focus: `goal:${goal.key}`,
@@ -105,7 +112,8 @@ for (const [device, viewport] of [
     await expect(view.getByTestId('goal-page-lifecycle')).toContainText('Active');
     await expect(view.getByTestId('goal-page-state')).toContainText('At risk');
     await expect(view.getByTestId('goal-page-continues')).toHaveText('M2 is moved, or MEMO-42 and MEMO-44 are accepted.');
-    await expect(view.getByTestId('goal-page-owner')).toHaveText('Ada Owner');
+    await expect(view.getByTestId('goal-page-responsible').getByTestId('goal-responsible-name')).toHaveText('Harper');
+    await expect(view.getByTestId('goal-page-decides')).toHaveText('Ada Owner');
     await expect(view.getByTestId('goal-page-pause-toggle')).toBeVisible();
     await expect(view.locator('[data-testid^="goal-milestone-toggle-"]')).toHaveCount(3);
 
@@ -199,6 +207,89 @@ for (const [device, viewport] of [
         await page.screenshot({ animations: 'disabled', path: join(resultDir, `goal-page-u5-journal-${device}-${theme}.png`) });
       }
     }
+    expect(pageErrors).toEqual([]);
+  });
+}
+
+for (const [device, viewport] of [
+  ['1440', { width: 1440, height: 900 }], ['390', { width: 390, height: 844 }],
+] as const) {
+  test(`goal page shows its document below the header at ${device} px`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    const pageErrors: string[] = [];
+    page.on('pageerror', error => {
+      // Playwright's own `serviceWorkers: 'block'` script throws inside every sandboxed frame.
+      if (!error.message.includes("Failed to read the 'serviceWorker' property")) pageErrors.push(error.message);
+    });
+    await page.clock.setFixedTime(new Date(stamp));
+    await mockStudio(page, 'owner', { pageDocument: true });
+
+    await page.goto(`/#/goals/${project.id}/${goal.key}`, { waitUntil: 'domcontentloaded' });
+    const view = page.getByTestId('goal-page');
+    const document = view.getByTestId('goal-document');
+    await expect(document.getByTestId('goal-document-title')).toHaveText(examplePage.title);
+    await expect(document.getByRole('link', { name: 'Open document' }))
+      .toHaveAttribute('href', `#/projects/${project.id}/workbenches/${examplePage.id}`);
+    const report = document.frameLocator('[data-testid="dossier-report-frame"]');
+    await expect(report.getByRole('heading', { name: examplePage.title })).toBeVisible();
+    const header = (await view.getByTestId('goal-page-header').boundingBox())!;
+    const box = (await document.boundingBox())!;
+    expect(box.y).toBeGreaterThanOrEqual(header.y + header.height);
+    expect(box.y).toBeLessThan((await view.getByTestId('goal-problems').boundingBox())!.y);
+
+    expect(await view.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(false);
+    expect(await page.evaluate(() => window.document.documentElement.scrollWidth > window.document.documentElement.clientWidth)).toBe(false);
+    expect(await report.locator('html').evaluate(element => element.scrollWidth > element.clientWidth)).toBe(false);
+    mkdirSync(resultDir, { recursive: true });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await expect(report.getByRole('heading', { name: examplePage.title })).toBeVisible();
+      await view.getByTestId('goal-page-header').scrollIntoViewIfNeeded();
+      await page.screenshot({ animations: 'disabled', path: join(resultDir, `goal-document-${device}-${theme}.png`) });
+      await document.scrollIntoViewIfNeeded();
+      await document.screenshot({ animations: 'disabled', path: join(resultDir, `goal-document-panel-${device}-${theme}.png`) });
+    }
+    await document.getByTestId('goal-document-open').click();
+    // The shell writes the project's slug into the address once the document is open.
+    await expect(page).toHaveURL(new RegExp(`#/projects/[^/]+/workbenches/${examplePage.id}$`));
+    expect(pageErrors).toEqual([]);
+  });
+}
+
+for (const [device, viewport] of [
+  ['1440', { width: 1440, height: 900 }], ['390', { width: 390, height: 844 }],
+] as const) {
+  test(`an achieved goal says so and the Owner brings it back at ${device} px`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    const pageErrors: string[] = [];
+    const moves: unknown[] = [];
+    page.on('pageerror', error => pageErrors.push(error.message));
+    await page.clock.setFixedTime(new Date(stamp));
+    await mockStudio(page, 'owner', { achieved: true, moves });
+    await page.goto(`/#/goals/${project.id}/${goal.key}`, { waitUntil: 'domcontentloaded' });
+    const view = page.getByTestId('goal-page');
+    await expect(view.getByTestId('goal-page-archived')).toHaveText('Achieved on 19 Jan 2027. All milestones are reached.');
+    const shoot = async (name: string) => {
+      expect(await view.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(false);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)).toBe(false);
+      mkdirSync(resultDir, { recursive: true });
+      for (const theme of ['light', 'dark'] as const) {
+        await setTheme(page, theme);
+        await page.screenshot({ animations: 'disabled', path: join(resultDir, `${name}-${device}-${theme}.png`) });
+      }
+    };
+    await shoot('goal-achieved');
+    const sentence = await view.getByTestId('goal-page-archived').boundingBox();
+    await view.getByRole('button', { name: 'Bring back' }).click();
+    // Opening the form leaves the sentence in its place.
+    expect(await view.getByTestId('goal-page-archived').boundingBox()).toMatchObject({ x: sentence!.x, y: sentence!.y });
+    await shoot('goal-bring-back');
+    await view.getByTestId('goal-page-move-reason').fill('One site still runs on the old server.');
+    await view.getByTestId('goal-page-move-submit').click();
+    await expect(view.getByTestId('goal-page-lifecycle')).toContainText('Active');
+    await expect(view.getByTestId('goal-page-archived')).toHaveCount(0);
+    await expect(view.getByTestId('goal-page-pause-toggle')).toBeVisible();
+    expect(moves).toEqual([{ to: 'active', reason: 'One site still runs on the old server.', expectedRevision: goal.revision }]);
     expect(pageErrors).toEqual([]);
   });
 }

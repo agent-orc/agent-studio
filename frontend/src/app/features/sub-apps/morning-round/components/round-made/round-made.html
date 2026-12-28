@@ -1,0 +1,9 @@
+<section class="made" aria-labelledby="round-made-title" data-testid="morning-round-made">
+  <h2 id="round-made-title">How this report was made</h2>
+  <ul>
+    @for (skill of skills(); track skill.name) {
+      <li><a class="link" [href]="skill.href">{{ skill.name }}</a><span>{{ skill.words }}</span></li>
+    }
+  </ul>
+  <p>Started by {{ made().by }} · {{ made().tokens }}</p>
+</section>

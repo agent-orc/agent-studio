@@ -171,8 +171,8 @@ export interface WikiTreeNode {
   stewardship?: WikiPageStewardship | null;
 }
 
-/** The five document kinds the document board and the Wiki share (Owner decision E16). */
-export type WikiDocumentKind = 'plan' | 'decision' | 'research' | 'guide' | 'story';
+/** The document kinds the document board and the Wiki share (Owner decision E16); only a Dossier can be a `goal` (AGT-5554). */
+export type WikiDocumentKind = 'plan' | 'decision' | 'research' | 'guide' | 'story' | 'goal';
 
 /** Where a page's kind or owner comes from. */
 export type WikiStewardshipSource = 'sidecar' | 'dossier' | 'folder-rule' | 'default';
@@ -386,6 +386,26 @@ export interface WorkbenchRevisionRound {
   queuePosition?: number | null;
 }
 
+/** A card an option starts; title and lane are absent when the project has no such card. */
+export interface DocumentOptionCard {
+  key: string;
+  title?: string | null;
+  lane?: string | null;
+}
+
+/** What one confirmed answer did to one card (AGT-5556). */
+export interface DecisionCardStart extends DocumentOptionCard {
+  status: 'started' | 'already-ready' | 'already-running' | 'already-finished' | 'refused' | 'returned';
+  reason?: string | null;
+}
+
+export interface DecisionCardStarts {
+  /** False when the person may not move cards in the project; the answers are saved in every case. */
+  movesAllowed: boolean;
+  message: string | null;
+  answers: { decisionId: string; title: string; optionIds: string[]; cards: DecisionCardStart[] }[];
+}
+
 export interface WorkbenchDecisionResult {
   success: boolean;
   errorCode: string | null;
@@ -411,6 +431,8 @@ export interface WorkbenchDecisionResult {
   taskDraft?: WorkbenchTaskDraft | null;
   revisionCard?: WorkbenchRevisionCard | null;
   revisionRound?: WorkbenchRevisionRound | null;
+  /** The cards of saved answers; null for every other outcome. */
+  cardStarts?: DecisionCardStarts | null;
 }
 
 export interface PrepareWorkbenchDecisionRequest {
@@ -458,6 +480,8 @@ export interface DocumentDecisionEntry {
   title: string;
   question?: string | null;
   options: Record<string, string>;
+  /** Option id to the cards this option starts; absent when no option names a card. */
+  optionCards?: Record<string, DocumentOptionCard[]> | null;
   optionNotes?: string | null;
   recommended?: string | null;
   recommendation?: string | null;

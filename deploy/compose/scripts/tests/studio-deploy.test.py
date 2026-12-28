@@ -8,6 +8,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import shutil
 import signal
@@ -341,6 +342,7 @@ class StackComparisonTests(unittest.TestCase):
         self.effective = {"services": {"api": {"environment": {"OLD": "old", "PRIVATE": self.secret}}}}
         self.driver = self.namespace["Installation"].__new__(self.namespace["Installation"])
         self.driver.stack, self.driver.engine, self.driver.env = self.stack, None, self.stack / ".env"
+        self.driver.journal = self.stack
         self.driver.previous, self.driver.commit = self.live, self.target
         self.driver.outage, self.driver.outcome = None, "stopped-before-switch"
         self.driver.save, self.driver.report = Mock(), Mock()
@@ -435,6 +437,171 @@ class StackComparisonTests(unittest.TestCase):
         self.assertNotIn(self.secret, stdout.getvalue())
 
 
+def version_facts(stores=None, roles="1" * 64, sign_in="2" * 64):
+    """The answer of `OrchestratorApi.dll --version-facts`, checked by VersionFactsTests.cs."""
+    return json.dumps({"stores": stores or {"AttemptAuthorityService": 7, "TaskServerStore": 48},
+                       "roleCatalogue": roles, "signInSources": sign_in}).encode()
+
+
+class OwnerFactTests(unittest.TestCase):
+    """Compare two versions in a real Git repository. Only `docker compose config` is replaced."""
+    STACK = "deploy/compose/monolith-networked"
+    COMPOSE = "services:\n  api:\n    environment:\n      OLD: old\n"
+
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+        self.source, self.stack = self.root / "source", self.root / "stack"
+        self.stack.mkdir()
+        subprocess.run(["git", "init", "-q", self.source], check=True)
+        self.namespace = runpy.run_path(str(SCRIPTS / "studio-deploy"))["execute"].__globals__
+        self.live = self.version({"compose.yaml": self.COMPOSE, "Caddyfile.frontend": "@api path /api/*\n"})
+
+    def git(self, *args):
+        return subprocess.run(["git", "-C", self.source, "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+                              check=True, text=True, capture_output=True).stdout.strip()
+
+    def version(self, stack=(), files=()):
+        for name, content in {**{f"{self.STACK}/{name}": text for name, text in dict(stack).items()}, **dict(files)}.items():
+            path = self.source / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content)
+        self.git("add", "-A")
+        self.git("commit", "-q", "--allow-empty", "-m", "version")
+        return self.git("rev-parse", "HEAD")
+
+    def compare(self, candidate, before=None, after=None, *, live=None, installed=None, effective=None):
+        """Run the check of a preparation. The installed stack and service are those of the live version."""
+        import yaml
+
+        live = live or self.live
+        driver = self.namespace["Preparation"].__new__(self.namespace["Preparation"])
+        driver.stack, driver.previous, driver.commit = self.stack, live, candidate
+        driver.base_images, driver.ids = {"api": "live-image"}, {"api": "new-image"}
+        driver.version_facts = {"live-image": version_facts() if before is None else before,
+                                "new-image": version_facts() if after is None else after}
+        with patch.dict(self.namespace, SOURCE=self.source, ROOT=self.root / (installed or live)):
+            for name, content in self.namespace["release_stack"](live).items():
+                (self.stack / name).write_text(content + "\n")
+            if effective is None:
+                services = {}
+                for service, kind, name in self.namespace["release_compose_fields"](
+                        live, yaml.safe_load((self.stack / "compose.yaml").read_text())):
+                    entry = services.setdefault(service, {"environment": {}, "volumes": []})
+                    if kind == "setting":
+                        entry["environment"][name] = "value"
+                    elif kind == "volume":
+                        entry["volumes"].append({"target": name})
+                effective = {"services": services}
+            config = self.root / "effective.json"
+            config.write_text(json.dumps(effective))
+            driver.compose_call = lambda _stack, *_args: (["cat", config], {})
+            self.report = driver.stack_check()
+        return driver
+
+    def facts(self, *args, **kwargs):
+        return self.compare(*args, **kwargs).owner_facts
+
+    def test_no_change(self):
+        driver = self.compare(self.version())
+        self.assertEqual((driver.owner_facts, driver.service_update), ([], False))
+        self.assertIn("Owner facts: none\nDeploy service: no change", self.report)
+
+    def test_stored_data(self):
+        for store in ("TaskServerStore", "AttemptAuthorityService"):
+            with self.subTest(store=store):
+                stores = {"AttemptAuthorityService": 7, "TaskServerStore": 48}
+                facts = self.facts(self.live, after=version_facts({**stores, store: stores[store] + 1}))
+                self.assertEqual(facts, [{"rule": "stored-data", "subject": store,
+                                          "old": stores[store], "new": stores[store] + 1}])
+        self.assertIn("Owner facts: stored-data (AttemptAuthorityService): 7 -> 8", self.report)
+        self.assertEqual(self.facts(self.live, after=version_facts(stores)), [])
+
+    def test_new_and_removed_store(self):
+        stores = {"AttemptAuthorityService": 7, "TaskServerStore": 48, "NextStore": 1}
+        new = {"rule": "stored-data", "subject": "NextStore"}
+        self.assertEqual(self.facts(self.live, after=version_facts(stores)), [{**new, "old": None, "new": 1}])
+        self.assertEqual(self.facts(self.live, before=version_facts(stores)), [{**new, "old": 1, "new": None}])
+
+    def test_roles(self):
+        facts = self.facts(self.live, after=version_facts(roles="3" * 64))
+        self.assertEqual(facts, [{"rule": "roles", "subject": "role catalogue", "old": "1" * 64, "new": "3" * 64}])
+        self.assertEqual(self.facts(self.live, after=version_facts(roles="1" * 64)), [])
+
+    def test_sign_in(self):
+        facts = self.facts(self.live, after=version_facts(sign_in="3" * 64))
+        self.assertEqual(facts, [{"rule": "sign-in", "subject": "sign-in sources", "old": "2" * 64, "new": "3" * 64}])
+        self.assertEqual(self.facts(self.live, after=version_facts(sign_in="2" * 64)), [])
+
+    def test_server_setup_without_values(self):
+        secret = os.urandom(20).hex()
+        effective = {"services": {"api": {"environment": {"OLD": secret, "PRIVATE": secret}}}}
+        changed = self.version({"compose.yaml": self.COMPOSE + "      ADDED: release-value\n"})
+        driver = self.compare(changed, effective=effective)
+        self.assertEqual(driver.owner_facts, [{"rule": "server-setup", "subject": "installed stack", "old": [],
+                                               "new": ["compose.yaml api setting ADDED", "compose.yaml"]}])
+        for value in (secret, "release-value"):
+            self.assertNotIn(value, self.report + json.dumps(driver.owner_facts))
+        # A stack that differs from both versions in the same way is not a change of this version.
+        same = self.version({"compose.yaml": self.COMPOSE})
+        self.assertEqual(self.facts(same, effective={"services": {"api": {}}}), [])
+        self.assertIn("Older differences: compose.yaml api setting OLD", self.report)
+
+    def test_unreadable_values_count_as_changed(self):
+        unreadable = {("stored-data", "AttemptAuthorityService"), ("stored-data", "TaskServerStore"),
+                      ("roles", "role catalogue"), ("sign-in", "sign-in sources")}
+        wrong = json.dumps({"stores": {"TaskServerStore": "48", "AttemptAuthorityService": True},
+                            "roleCatalogue": "", "signInSources": None}).encode()
+        for content in (b"", b"{", b"\xff", b"[]", b'{"stores": 1}', wrong):
+            for side in ({"before": content}, {"after": content}, {"before": content, "after": content}):
+                with self.subTest(**side):
+                    facts = self.namespace["owner_facts"](side.get("before", version_facts()),
+                                                          side.get("after", version_facts()), [])
+                    self.assertEqual({(fact["rule"], fact["subject"]) for fact in facts}, unreadable)
+                    self.assertTrue(all(fact["old" if "before" in side else "new"] is None for fact in facts))
+        self.compare(self.live, b"", b"")
+        self.assertIn("sign-in (sign-in sources): not readable -> not readable", self.report)
+
+    def test_unchecked_stack_counts_as_changed(self):
+        facts = self.facts(self.live, effective={})
+        self.assertEqual(facts, [{"rule": "server-setup", "subject": "installed stack", "old": [], "new": None}])
+        self.assertIn("Stack comparison: not checked", self.report)
+        self.assertIn("server-setup (installed stack): none -> not readable", self.report)
+
+    def test_service_update(self):
+        script = "deploy/compose/scripts/studio-deploy"
+        tests = self.version(files={"deploy/compose/scripts/tests/studio-deploy.test.py": "new"})
+        self.assertFalse(self.compare(tests).service_update)
+        changed = self.version(files={script: "new"})
+        driver = self.compare(changed)
+        self.assertEqual((driver.owner_facts, driver.service_update), ([], True))
+        self.assertIn("Deploy service: this version brings a new one", self.report)
+        # The installed service is already newer than an older candidate.
+        self.assertFalse(self.compare(tests, installed=changed).service_update)
+        self.assertTrue(self.compare(changed, installed="unknown").service_update)
+
+    def test_live_versions_of_deploys_78_to_82(self):
+        extracts = json.loads(Path(__file__).with_name("owner-facts.deploys-78-82.json").read_text())
+        roles = hashlib.sha256("\n".join(extracts["roleCatalogue"]).encode()).hexdigest()
+        found, previous = {}, None
+        for version in extracts["versions"]:
+            commit = self.version({name: "\n".join(extracts["files"][blob]) + "\n"
+                                   for name, blob in version["stack"].items()})
+            answer = version_facts(version["stores"], roles)
+            if previous:
+                found[version["deploy"]] = self.facts(commit, previous[1], answer, live=previous[0])
+            previous = commit, answer
+        setup = {deploy: {entry.split()[0] for entry in fact["new"]} for deploy, facts in found.items()
+                 for fact in facts if fact["rule"] == "server-setup"}
+        self.assertEqual(setup, {79: {"compose.yaml", "Caddyfile.cloudflare", "Caddyfile.private", "Caddyfile.public"},
+                                 82: {"compose.yaml"}})
+        self.assertEqual({deploy: [fact for fact in facts if fact["rule"] != "server-setup"]
+                          for deploy, facts in found.items()},
+                         {79: [{"rule": "stored-data", "subject": "TaskServerStore", "old": 48, "new": 49}],
+                          80: [], 81: [], 82: []})
+
+
 class ServerTransactionFixture(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -464,7 +631,7 @@ class ServerTransactionFixture(unittest.TestCase):
                          for path in (driver.env, driver.engine_env, driver.override_path)}
         driver.gate = {"studioSshHost": "gate"}
         driver.worker = root / "worker"
-        driver.commit = "a" * 40
+        driver.commit, driver.previous = "a" * 40, "b" * 40
         driver.tag = "v0.9.5-aaaaaaaaa"
         driver.refs = {"api": "api:new", "web": "web:new", "engine": "engine:new"}
         driver.ids = {"api": "api-new", "web": "web-new", "engine": "engine-new"}
@@ -480,6 +647,12 @@ class ServerTransactionFixture(unittest.TestCase):
         driver.up = Mock()
         driver.capture_start_log = Mock()
         driver.check_rollback_owner = Mock()
+        driver.open_admission = Mock()
+        driver.measure_before = Mock(return_value={"reason": "not in this test"})
+        driver.watch = Mock(side_effect=lambda: driver.enter("live"))
+        with redirect_stdout(io.StringIO()):
+            driver.open_transaction()
+            driver.enter("closing")
 
 
 class ServerTransactionTests(ServerTransactionFixture):
@@ -492,7 +665,10 @@ class ServerTransactionTests(ServerTransactionFixture):
         self.driver.compose.side_effect = self.refusal("invalid Compose configuration")
         with self.assertRaisesRegex(self.refusal, "invalid Compose configuration"):
             self.driver.override()
+        self.driver.settle()
         self.assert_restored()
+        self.assertEqual(self.driver.phase, "prepared")
+        self.driver.open_admission.assert_called_once()
         self.driver.up.assert_not_called()
 
     def test_server_health_failure_restores_and_restarts_prior_release(self):
@@ -505,13 +681,27 @@ class ServerTransactionTests(ServerTransactionFixture):
         self.assert_restored()
         self.driver.check_rollback_owner.assert_called_once()
         self.driver.up.assert_called_once_with(self.driver.stack, "api", "frontend")
-        self.assertEqual(self.driver.outcome, "rolled-back")
+        self.assertEqual((self.driver.outcome, self.driver.phase), ("rolled-back", "went-back"))
+
+    def test_run_report_shows_the_switch_as_running_until_the_watch_has_passed(self):
+        self.driver.actions, self.driver.previous = ("switch",), "b" * 40
+        self.driver.report = Mock()
+        self.driver.perform = lambda action, reason: self.driver.progress("Round 5 of the watch passed")
+        states = []
+        reporter = Mock(hook_step=lambda record, step, action, kind: states.append((action, step["outcome"], step["note"]
+                                                                                   if "note" in step else None)))
+        with redirect_stdout(io.StringIO()):
+            code = self.namespace["execute"](self.driver, {"steps": []}, SimpleNamespace(
+                skip_kori=True, accept_red_verification=None), reporter)
+        self.assertEqual(code, 0)
+        self.assertEqual(states, [("switch", "running", "Round 5 of the watch passed"), ("switch", "succeeded", None)])
 
     def test_replaced_api_preserves_recovery_marker(self):
         self.driver.override()
         self.driver.observe_switch = Mock(side_effect=self.refusal("replaced: API is running another image"))
         with self.assertRaisesRegex(self.refusal, "replaced"):
-            self.driver.switch()
+            self.driver.perform("switch", None)
+        self.assertEqual((self.driver.phase, self.driver.cause), ("needs-operator", "replaced"))
         self.driver.up.assert_not_called()
         self.assertTrue(self.driver.pending.exists())
         self.assertEqual(self.driver.outcome, "partial")
@@ -550,7 +740,7 @@ class RetainedWebAssetTests(ServerTransactionFixture):
 
         shared = self.namespace["stage_web_assets"].__globals__
         for patcher in (patch.dict(shared, run=docker), patch.object(shared["subprocess"], "run"),
-                        patch.dict(self.namespace, run=Mock(return_value="healthy"))):
+                        patch.dict(self.namespace, run=Mock(return_value="reverse-start=healthy seconds=1"))):
             patcher.start()
             self.addCleanup(patcher.stop)
 
@@ -676,6 +866,128 @@ class RetainedWebAssetTests(ServerTransactionFixture):
             self.assertFalse(hashed(name), name)
 
 
+class LiveInterfaceTests(ServerTransactionFixture):
+    """The folder of the quick interface changes across a switch, a way back and the cleanup."""
+    CURRENT, UNUSED = "1" * 64, "2" * 64
+
+    def setUp(self):
+        super().setUp()
+        self.root = self.driver.stack.parent / "web-live"
+        for name in (self.CURRENT, self.UNUSED, "notes"):
+            (self.root / name).mkdir(parents=True)
+            (self.root / name / "index.html").write_text(name)
+        (self.root / "current").symlink_to(self.CURRENT)
+        self.driver.live_root = self.root
+        self.driver.observe_switch = Mock()
+
+    def link(self):
+        return os.readlink(self.root / "current") if (self.root / "current").is_symlink() else None
+
+    def noted(self):
+        return json.loads((self.driver.journal / "phase.json").read_text())["webLive"]
+
+    def folders(self):
+        return {path.name for path in self.root.iterdir() if not path.is_symlink()}
+
+    def switch(self, days=0):
+        self.driver.override()
+        now = time.time()
+        with patch("time.time", return_value=now + days * 24 * 3600):
+            return self.driver.switch()
+
+    def test_link_goes_directly_after_the_new_frontend_is_healthy(self):
+        events = []
+
+        def healthy(_stack, service, image):
+            events.append((service, image, self.link()))
+            return True
+
+        self.driver.healthy = healthy
+        self.assertIn(self.CURRENT, self.switch())
+        self.assertEqual(events[-2:], [("frontend", "web-new", self.CURRENT), ("orchestrator-engine", "engine-new", None)])
+        self.assertIsNone(self.link())
+        self.assertEqual(self.noted(), {"root": str(self.root), "target": self.CURRENT})
+
+    def test_target_is_on_the_disk_before_the_link_goes(self):
+        def remove(root, target):
+            self.assertEqual((root, target, self.link()), (self.root, None, self.CURRENT))
+            self.assertEqual(self.noted()["target"], self.CURRENT)
+
+        with patch.dict(self.namespace, set_live_link=Mock(side_effect=remove)) as namespace:
+            self.switch()
+            namespace["set_live_link"].assert_called_once()
+
+    def test_way_back_restores_the_link_after_the_old_container_runs(self):
+        links = {}
+
+        def healthy(_stack, service, image):
+            if image == "engine-new":
+                raise self.refusal("engine health timed out")
+            links[image] = self.link()
+            return True
+
+        self.driver.healthy = healthy
+        with self.assertRaisesRegex(self.refusal, "engine health"):
+            self.switch(days=8)
+        self.assertEqual((links["web-old"], self.link()), (None, self.CURRENT))
+        self.assertEqual((self.driver.outcome, self.driver.phase), ("rolled-back", "went-back"))
+        # Only a successful switch cleans up.
+        self.assertEqual(self.folders(), {self.CURRENT, self.UNUSED, "notes"})
+
+    def test_unhealthy_frontend_leaves_the_link_alone(self):
+        self.driver.healthy_frontend = Mock(side_effect=self.refusal("frontend health timed out"))
+        with self.assertRaisesRegex(self.refusal, "frontend health"):
+            self.switch()
+        self.assertEqual((self.link(), self.noted()), (self.CURRENT, None))
+
+    def test_link_that_cannot_be_removed_takes_the_switch_back(self):
+        with (patch.dict(self.namespace, set_live_link=Mock(side_effect=PermissionError("read-only"))),
+              self.assertRaisesRegex(OSError, "read-only")):
+            self.switch()
+        self.assertEqual((self.driver.outcome, self.driver.phase, self.link()),
+                         ("rolled-back", "went-back", self.CURRENT))
+
+    def test_cleanup_after_seven_days_keeps_both_protected_folders(self):
+        self.assertIn(self.CURRENT, self.switch(days=6.9))
+        self.assertEqual(self.folders(), {self.CURRENT, self.UNUSED, "notes"})
+        set_link, prune = (self.namespace[name] for name in ("set_live_link", "prune_live"))
+        # A quick change after the switch: the noted folder and the new target both stay.
+        newer = "3" * 64
+        (self.root / newer).mkdir()
+        (self.root / f".removed-{'4' * 64}").mkdir()
+        set_link(self.root, newer)
+        with patch("time.time", return_value=time.time() + 8 * 24 * 3600):
+            prune(self.root, self.CURRENT)
+        self.assertEqual(self.folders(), {self.CURRENT, newer, "notes"})
+        self.assertEqual(self.link(), newer)
+
+    def test_successful_switch_removes_old_folders(self):
+        self.switch(days=8)
+        self.assertEqual(self.folders(), {self.CURRENT, "notes"})
+
+    def test_failed_cleanup_is_a_note_on_a_successful_switch(self):
+        with (patch.dict(self.namespace, prune_live=Mock(side_effect=OSError("read-only"))),
+              redirect_stderr(io.StringIO())):
+            self.assertIn("Old quick interface changes not removed: read-only", self.switch())
+        self.assertEqual(self.driver.phase, "live")
+
+    def test_report_of_the_mount(self):
+        caddyfile = self.driver.stack / "Caddyfile.frontend"
+        shutil.copy2(SCRIPTS.parent / "monolith-networked/Caddyfile.frontend", caddyfile)
+        volumes = [{"type": "bind", "source": str(caddyfile), "target": "/etc/caddy/Caddyfile"},
+                   {"type": "bind", "source": str(self.root), "target": "/srv/live", "read_only": True}]
+        report = self.namespace["live_mount"]
+        self.assertEqual(report({"frontend": {"volumes": volumes[:1]}}), (
+            None, "Quick interface changes are not possible: the folder web-live is not mounted"))
+        root, text = report({"frontend": {"volumes": volumes}})
+        self.assertEqual(root, self.root)
+        self.assertIn("are possible", text)
+        caddyfile.write_text("root /srv/studio\n")
+        root, text = report({"frontend": {"volumes": volumes}})
+        self.assertEqual(root, self.root)
+        self.assertIn("Caddyfile.frontend does not serve /srv/live", text)
+
+
 class PreparedFixtureTests(DryRunFixture):
     def test_fixture_run_writes_complete_result(self):
         self.config["journalDirectory"] = str(self.root / "journal")
@@ -687,6 +999,8 @@ class PreparedFixtureTests(DryRunFixture):
         self.assertEqual(sorted(entry.name for entry in (self.root / "journal").iterdir() if entry.is_file()), ["lock"])
         prepared = json.loads(next((self.root / "journal").glob("prepare-*/prepared.json")).read_text())
         assert_complete(self, prepared, self.facts["commit"], self.facts["fromCommit"])
+        self.assertEqual(prepared["ownerFacts"], self.facts["artifacts"]["ownerFacts"])
+        self.assertIs(prepared["serviceUpdate"], False)
 
     def test_dry_run_plans_five_steps(self):
         result = self.invoke("--dry-run", "--prepare-only")
@@ -706,6 +1020,8 @@ def assert_complete(case, prepared, commit, live):
         case.assertTrue(image["ref"] and image["id"])
     case.assertRegex(prepared["agentHostReleaseId"], r"^\d{8}T\d{6}Z-v0\.9\.5-" + commit[:9] + "$")
     case.assertEqual(prepared["verification"], {"result": "green", "repeatedTests": []})
+    case.assertEqual(prepared["reverseStart"], {"result": "healthy", "seconds": 41})
+    case.assertNotIn("no-way-back", [fact["rule"] for fact in prepared["ownerFacts"]])
     case.assertEqual([step["name"] for step in prepared["steps"]], PREPARED_STEPS)
     for step in prepared["steps"]:
         case.assertEqual(step["outcome"], "succeeded")
@@ -756,8 +1072,12 @@ case "$*" in
         while [ "$1" != --tag ]; do shift; done
         [ "$last" != - ] || cat > /dev/null
         echo "id-$2 $TARGET" > "$(image "$2")" ;;
-    create*) echo created ;;
-    "cp created:/app -") release app OrchestratorApi.dll ;;
+    create*) echo "$last" > "$STUB/created"; echo created ;;
+    "cp created:/app -")
+        rm -rf "$STUB/tar/app"; mkdir -p "$STUB/tar/app"
+        facts="$STUB/facts/$(cut -d: -f1 "$STUB/created")"
+        [ ! -e "$facts" ] || cp "$facts" "$STUB/tar/app/version-facts.json"
+        release app OrchestratorApi.dll ;;
     "cp c-review:/opt/agent-host -") release agent-host agent-host.dll ;;
     "rm created") ;;
     *) echo "unexpected docker $*" >&2; exit 64 ;;
@@ -774,6 +1094,7 @@ printf '#!/bin/sh\\necho 0.9.5+sha.%s\\n' "$TARGET" > "$last/agent-host"; chmod 
 SUDO_STUB = """#!/bin/sh
 echo "sudo $*" >> "$STUB/calls"
 [ "$2" != /usr/local/sbin/studio-deploy-approve ] || touch "$STUB/approvals/$(cat "$STUB/publish/$3/release-id").sha256"
+[ "$2" != /stack/preflight-start.sh ] || cat "$STUB/preflight"
 """
 OLD, PREVIOUS, LIVE = "c" * 40, "b" * 40, "a" * 40
 
@@ -831,6 +1152,8 @@ class HostFixture(unittest.TestCase):
                        "imageRepository": "review", "baseImage": "base@sha256:" + "0" * 64,
                        "services": {"review": {"clientId": "client", "workRoot": "/work"}}},
         }))
+        (root / "preflight").write_text("Preflight healthy after 37s\nreverse-start=healthy seconds=41\n"
+                                         "result=healthy seconds=37\n")
         self.now = 1000.0
         self.disk = SimpleNamespace(total=1000 * 10**9, free=500 * 10**9)
         environment = {"PATH": f"{root / 'bin'}:{os.environ['PATH']}", "STUB": str(root), "TARGET": self.commit,
@@ -854,7 +1177,7 @@ class HostFixture(unittest.TestCase):
             replaced.start()
             self.addCleanup(replaced.stop)
         self.addCleanup(os.umask, os.umask(0o077))
-        for signum in (signal.SIGTERM, signal.SIGINT):
+        for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             self.addCleanup(signal.signal, signum, signal.getsignal(signum))
 
     def while_waiting(self):
@@ -900,6 +1223,53 @@ class PreparationTests(HostFixture):
         self.assertEqual({row["role"] for row in rows if row["revision"] == self.commit}, {"studio", "gate"})
         # Images and releases must stay readable for the users of the containers.
         self.assertEqual((self.root / "publish" / self.commit / "agent-host.dll").stat().st_mode & 0o777, 0o644)
+
+    def test_failed_start_of_the_live_version_waits_for_the_owner(self):
+        for lines, reverse in ((["reverse-start=exited seconds=12", "result=healthy seconds=37"],
+                                {"result": "exited", "seconds": 12}),
+                               # An older installed preflight does not know the second start.
+                               (["result=healthy seconds=37"], {"result": "not-reported", "seconds": 0})):
+            with self.subTest(reverse=reverse):
+                (self.root / "preflight").write_text("\n".join(lines) + "\n")
+                code, prepared, stderr = self.prepare()
+                self.assertEqual((code, prepared["outcome"]), (0, "prepared"), stderr)
+                self.assertEqual(prepared["reverseStart"], reverse)
+                # The comparison of the two versions stays in the list.
+                self.assertEqual([fact["rule"] for fact in prepared["ownerFacts"]],
+                                 ["stored-data", "stored-data", "roles", "sign-in", "server-setup", "no-way-back"])
+                self.assertEqual(prepared["ownerFacts"][-1], {"rule": "no-way-back", "subject": "live version",
+                                                              "old": LIVE, "new": self.commit})
+                self.assertIn(f"Way back not proven: {reverse['result']}. Owner fact no-way-back",
+                              prepared["steps"][-1]["note"])
+
+    def test_failed_start_of_the_candidate_ends_the_preparation(self):
+        sudo = self.root / "bin/sudo"
+        sudo.write_text(SUDO_STUB + '[ "$2" != /stack/preflight-start.sh ] || exit 1\n')
+        code, prepared, _ = self.prepare()
+        self.assertEqual((code, prepared["outcome"], prepared["reverseStart"]), (1, "failed", None))
+        self.assertEqual([fact["rule"] for fact in prepared["ownerFacts"]],
+                         ["stored-data", "stored-data", "roles", "sign-in", "server-setup"])
+        self.assertIn("preflight failed, not switched", prepared["steps"][-1]["note"])
+
+    def test_owner_facts_come_from_the_two_images_and_stop_nothing(self):
+        # Images from before the answer existed, and a stack that cannot be read.
+        code, prepared, stderr = self.prepare()
+        self.assertEqual((code, prepared["outcome"]), (0, "prepared"), stderr)
+        self.assertEqual([(fact["rule"], fact["old"], fact["new"]) for fact in prepared["ownerFacts"]],
+                         [("stored-data", None, None)] * 2 + [("roles", None, None), ("sign-in", None, None),
+                                                              ("server-setup", [], None)])
+        self.assertIs(prepared["serviceUpdate"], True)
+        (self.root / "facts").mkdir()
+        (self.root / "facts/live-image").write_bytes(version_facts())
+        (self.root / "facts/id-api").write_bytes(version_facts({"AttemptAuthorityService": 7, "TaskServerStore": 49}))
+        code, prepared, stderr = self.prepare()
+        self.assertEqual((code, prepared["outcome"]), (0, "prepared"), stderr)
+        self.assertEqual(prepared["ownerFacts"], [
+            {"rule": "stored-data", "subject": "TaskServerStore", "old": 48, "new": 49},
+            {"rule": "server-setup", "subject": "installed stack", "old": [], "new": None}])
+        line = "Owner facts: stored-data (TaskServerStore): 48 -> 49; server-setup (installed stack): none -> not readable"
+        self.assertIn(line, prepared["note"])
+        self.assertIn(line, prepared["steps"][-1]["note"])
 
     def test_second_preparation_reuses_the_builds(self):
         self.assertEqual(self.prepare()[0], 0)
@@ -1004,7 +1374,7 @@ class PreparationTests(HostFixture):
         (self.root / "images" / f"web_v0.9.5-{self.commit[:9]}").write_text(f"other {self.commit}\n")
         with self.assertRaisesRegex(namespace["Refusal"], "the builds changed after"):
             driver.builds()
-        with self.assertRaisesRegex(namespace["Refusal"], "needs the name"):
+        with self.assertRaisesRegex(namespace["Refusal"], "expected the name"):
             driver.use_prepared("../" + prepared["id"])
 
     def test_missing_commit_is_fetched_after_a_lost_connection(self):
@@ -1028,6 +1398,1069 @@ class PreparationTests(HostFixture):
         driver.gate_repeat = Mock(side_effect=namespace["Abort"]("deploy interrupted by signal 15"))
         with self.assertRaisesRegex(namespace["Abort"], "signal 15"):
             driver.check_builds()
+
+
+# Containers, images and Compose settings with a state, so that a stopped switch leaves a real mixture.
+CONTAINER_STUB = """#!/usr/bin/env -S python3 -I -S
+import json, os, signal, sys
+from pathlib import Path
+stub, args = Path(os.environ["STUB"]), sys.argv[1:]
+with (stub / "calls").open("a") as calls: calls.write("docker " + " ".join(args) + "\\n")
+state = json.loads((stub / "containers.json").read_text())
+def image(ref): return (stub / "images" / ref.removeprefix("id-").replace("/", "_").replace(":", "_")).read_text().split()
+def settings():
+    env = dict(line.split("=", 1) for line in Path(".env").read_text().splitlines())
+    if "ENGINE_VERSION" in env:
+        return {"orchestrator-engine": env.get("ORCHESTRATOR_ENGINE_IMAGE_REF", "engine:" + env["ENGINE_VERSION"])}
+    images = {"api": "api:" + env["STUDIO_VERSION"], "frontend": "web:" + env["STUDIO_VERSION"]}
+    override = Path("compose.override.yaml")
+    services = json.loads(override.read_text())["services"] if override.exists() else {}
+    return images | {name: service["image"] for name, service in services.items() if "image" in service}
+if args[0] == "compose":
+    if "config" in args:
+        services = {name: {"image": ref} for name, ref in settings().items()}
+        if "frontend" in services and (stub / "web-live").exists():
+            services["frontend"]["volumes"] = [
+                {"type": "bind", "source": str(stub / "web-live"), "target": "/srv/live", "read_only": True}]
+        print(json.dumps({"services": services}))
+    elif "ps" in args: print(state[args[-1]]["id"])
+    elif "up" in args:
+        for service in args[args.index("never") + 1:]:
+            wanted = image(settings()[service])[0]
+            if state[service]["image"] != wanted:
+                state[service] = {"id": state[service]["id"] + "+", "image": wanted}
+                # Another docker process reads this file at the same time.
+                (stub / "containers.tmp").write_text(json.dumps(state))
+                (stub / "containers.tmp").replace(stub / "containers.json")
+            kill = stub / "kill-up"
+            if kill.exists() and kill.read_text() == service:
+                kill.unlink()
+                os.kill(int((stub / "pid").read_text()), signal.SIGKILL)
+                sys.exit(1)
+    else: sys.exit("unexpected " + " ".join(args))
+elif args[0] == "inspect":
+    found = next((entry["image"] for entry in state.values() if entry["id"] == args[-1]), None)
+    if found is None: sys.exit("Error: No such object: " + args[-1])
+    sick = (stub / "unhealthy").read_text().split() if (stub / "unhealthy").exists() else []
+    print(found if "Running" not in args[2] else found + (" true unhealthy" if {found, args[-1]} & set(sick) else " true healthy"))
+elif args[:2] == ["image", "inspect"]:
+    found = image(args[-1])
+    print(" ".join(part for part, name in zip(found, (".Id", "revision")) if name in args[3]))
+elif args[0] == "info": print(stub)
+elif args[0] == "images": print("id-" + args[-1].removeprefix("reference="))
+elif args[0] == "exec":
+    # CPU time of the API: the cores of its version for each second of the fast clock.
+    new = args[1] == state["api"]["id"] and not state["api"]["image"].endswith(":old")
+    clock = float((stub / "clock").read_text()) if (stub / "clock").exists() else 0
+    cores = (float((stub / "cores").read_text()) if new and (stub / "cores").exists() else 0.5) if args[1] == state["api"]["id"] else 0
+    print(f"usage_usec {int(clock * cores * 1e6)}\\nuser_usec 0")
+elif args[0] == "logs":
+    if (stub / "log").exists() and not state["api"]["image"].endswith(":old"): print((stub / "log").read_text())
+else: sys.exit("unexpected " + " ".join(args))
+"""
+# Runs the real command line in its own process, with a fast clock and a Studio that answers from files.
+SWITCH_RUNNER = """
+import contextlib, io, json, os, runpy, shutil, subprocess, sys, time
+from datetime import datetime, timedelta, timezone
+from email.message import Message
+from pathlib import Path
+from types import SimpleNamespace
+from urllib.error import HTTPError, URLError
+stub, options = Path(os.environ["STUB"]), json.loads(os.environ["OPTIONS"])
+(stub / "pid").write_text(str(os.getpid()))
+script = runpy.run_path(sys.argv[1])["main"].__globals__
+# Only the tests of the watch itself need all of its rounds.
+script["WATCH_SECONDS"] = options.get("watch", 240)
+Installation, enter = script["Installation"], script["Installation"].enter
+passed, sleep, monotonic = 0, time.sleep, time.monotonic
+def fast_sleep(seconds):
+    global passed
+    passed += seconds * options.get("speed", 1) if seconds >= 1 else 0
+    (stub / "clock").write_text(str(passed))
+    sleep(min(seconds, 0.01))
+    while seconds >= 1 and (stub / "hold").exists(): sleep(0.01)
+time.sleep, time.monotonic = fast_sleep, lambda: monotonic() + passed
+shutil.disk_usage = lambda path: SimpleNamespace(total=10**12, free=options.get("free", 10**11))
+def entered(driver, phase, *args):
+    enter(driver, phase, *args)
+    with (stub / "phases").open("a") as log: log.write(json.dumps([phase, monotonic() + passed]) + "\\n")
+    if options.get("swap") == phase:
+        state = json.loads((stub / "containers.json").read_text())
+        state["api"] = {"id": "c-foreign", "image": "foreign"}
+        (stub / "containers.json").write_text(json.dumps(state))
+    if options.get("stop") in (phase, *args): os.kill(os.getpid(), options.get("signal", 9))
+Installation.enter = entered
+note_check = Installation.note_check
+def checked(driver, entry):
+    note_check(driver, entry)
+    if options.get("stop_check"):
+        options["stop_check"] -= entry["stage"] == "Watch"
+        if not options["stop_check"]: os.kill(os.getpid(), options.get("signal", 9))
+Installation.note_check = checked
+def version(): return "old" if json.loads((stub / "containers.json").read_text())["api"]["image"].endswith(":old") else "new"
+def fails(path):
+    for rule in options.get("fail", ()):
+        part, on, skip, count = rule
+        if part in path and version() in on:
+            rule[2] -= skip > 0
+            if not skip and count:
+                rule[3] -= 1
+                return True
+class Answer(io.BytesIO):
+    def __init__(self, body, kind="application/json"):
+        super().__init__(body if isinstance(body, bytes) else json.dumps(body).encode())
+        self.headers = Message()
+        self.headers["Content-Type"] = kind
+cards = {}
+def studio(path, body):
+    if path == "/": return Answer(b'<link href="styles-ABCDEFGH.css"><script src="main-ABCDEFGH.js"></script><a href="/help">', "text/html")
+    if path.endswith((".js", ".css")): return Answer(b"content", "text/html" if fails("asset") else "text/javascript")
+    if path == "/api/system/version":
+        found = json.loads((stub / "containers.json").read_text())["api"]["image"]
+        return Answer({"commit": (stub / "images" / found.removeprefix("id-").replace(":", "_")).read_text().split()[1]})
+    if path == "/api/tasks/grouped": return Answer({"ready": [], "progress": [{"id": "card", "projectName": "Studio"}], "gitStateStale": False})
+    if path.startswith("/hubs/jobs/negotiate"): return Answer({"connectionToken": "a b"})
+    if path.startswith("/hubs/jobs?id=a%20b"): return Answer(b"" if body else b":\\r\\n\\r\\ndata: {}\\x1e\\r\\n\\r\\n", "text/event-stream")
+    if path == "/api/clients/":
+        now = (datetime.now(timezone.utc) + timedelta(seconds=2)).strftime("%Y-%m-%dT%H:%M:%S.1234567Z")
+        def proof(name, failed, detail): return {"projectName": name, "status": "failed" if failed else "ready", "checkedAt": now, "detail": detail}
+        return Answer([{"id": "no-host"}, {"runnerProjectPreflights": [
+            proof("Customer", version() in options.get("undelivered", ""), "fatal: could not read from remote"),
+            proof("Remote", True, "Remote execution is not claimable: repositoryUrl is missing")]}])
+    if path == "/api/tasks/":
+        cards[body["id"]] = monotonic() + passed
+        return Answer({"id": body["id"], "taskKey": "DT-" + str(len(cards))})
+    if path.startswith("/api/tasks/deploy-check-") and "/move?" in path: return Answer({})
+    if path.startswith("/api/tasks/"):
+        name = path.split("/")[-1].split("?")[0]
+        state = {"id": name, "state": "3-progress", "integration": None}
+        if version() in options.get("unclaimed", ""): state["state"] = "2-ready"
+        elif name in cards and monotonic() + passed - cards[name] > 60: state["integration"] = {"status": "integrated", "sha": "f" * 40}
+        return Answer({"info": state})
+    if "claim-decisions" in path: return Answer({"decisions": [{"kind": "rejected", "code": "schema", "reason": "refused by the fixture"}]})
+    if "runtime-compatibility/readers" in path:
+        return Answer({"catalogReadable": True, "readers": [{"role": "studio", "instance": "api", "resolved": not fails("reader")}]})
+    return Answer({})
+class Studio:
+    def open(self, request, timeout):
+        body = json.loads(request.data.rstrip(b"\\x1e")) if request.data else None
+        with (stub / "api").open("a") as log: log.write(json.dumps([request.selector, body, monotonic() + passed]) + "\\n")
+        down, gate = options.get("down"), "switch-window" in request.selector or "batch-gate" in request.selector
+        if down is True or gate and (down == "gate" or options.get("lost") and options["lost"].pop(0)): raise URLError("reset")
+        if fails(request.selector): raise HTTPError(request.full_url, 503, "broken", {}, io.BytesIO())
+        if request.selector.endswith("integration-switch-window"):
+            if "open" in body and options.get("old"): raise HTTPError(request.full_url, 400, "invalid", {}, io.BytesIO())
+            (stub / "held").unlink(missing_ok=True) if "open" in body else (stub / "held").touch()
+            return Answer({"gateBusy": bool(options.get("busy"))})
+        if "batch-gate/state" in request.selector: return Answer({"pushWait": None, "batches": []})
+        return studio(request.selector, body)
+# A watch reads the containers hundreds of times. Run the stub in this process for all but a change.
+stub_code, start = compile((stub / "bin/docker").read_text(), "docker", "exec"), subprocess.run
+def run(argv, **options):
+    if argv[0] != "docker" or "up" in argv: return start(argv, **options)
+    output, caller, code, error = io.StringIO(), (sys.argv, os.getcwd()), 0, ""
+    try:
+        sys.argv = list(map(str, argv))
+        os.chdir(options.get("cwd") or ".")
+        with contextlib.redirect_stdout(output): exec(stub_code, {"__name__": "docker"})
+    except SystemExit as stopped: code, error = 1, str(stopped)
+    finally:
+        sys.argv = caller[0]
+        os.chdir(caller[1])
+    if code and options.get("check"): raise subprocess.CalledProcessError(code, argv)
+    return subprocess.CompletedProcess(argv, code, output.getvalue(), error)
+subprocess.run = run
+script["build_opener"] = lambda *_: Studio()
+for name in ("install", "runtime_catalog", "review_rollout"): setattr(Installation, name, lambda *_: None)
+sys.argv = sys.argv[1:]
+sys.exit(script["main"]())
+"""
+
+
+class SwitchFixture(HostFixture):
+    """A real preparation, then the switch as its own process."""
+
+    def setUp(self):
+        super().setUp()
+        code, self.prepared, stderr = self.prepare()
+        self.assertEqual(code, 0, stderr)
+        (self.root / "bin/docker").write_text(CONTAINER_STUB)
+        (self.root / "run.py").write_text(SWITCH_RUNNER)
+        for name in ("api", "web", "engine"):
+            (self.root / f"images/{name}_old").write_text(f"id-{name}:old {LIVE}\n")
+        (self.root / ".env").write_text("STUDIO_VERSION=old\n")
+        (self.root / "home/.env").write_text("ENGINE_VERSION=old\n")
+        self.containers = self.root / "containers.json"
+        self.containers.write_text(json.dumps({
+            "api": {"id": "c-api", "image": "id-api:old"}, "frontend": {"id": "c-web", "image": "id-web:old"},
+            "orchestrator-engine": {"id": "c-engine", "image": "id-engine:old"}}))
+        self.configure(watch={"testProject": "Deploy test"})
+        self.environment = {**os.environ, "STUDIO_DEPLOY_TOKEN": "fixture"}
+        (self.root / "calls").unlink()
+
+    def configure(self, **values):
+        self.config.write_text(json.dumps({**json.loads(self.config.read_text()), **values}))
+
+    def start(self, *args, **options):
+        return subprocess.Popen(
+            [sys.executable, "-B", self.root / "run.py", self.script, *args, "--config", self.config],
+            env={**self.environment, "OPTIONS": json.dumps(options)}, text=True,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True,
+            # A test host started with nohup would pass its ignored hangup on.
+            preexec_fn=lambda: signal.signal(signal.SIGHUP, signal.SIG_DFL))
+
+    def finish(self, process):
+        output, _ = process.communicate(timeout=60)
+        self.output = output
+        return process.returncode
+
+    def switch(self, **options):
+        return self.finish(self.start("--switch", self.prepared["id"], **options))
+
+    def resume(self, **options):
+        return self.finish(self.start("--resume", **options))
+
+    def attempt(self):
+        return max(self.journal.glob("deploy-*/phase.json"), key=lambda path: path.stat().st_mtime_ns).parent
+
+    def phase(self):
+        state = json.loads((self.attempt() / "phase.json").read_text())
+        return state["phase"], state["cause"]
+
+    def record(self):
+        return json.loads((self.attempt() / "deploy-record.json").read_text())
+
+    def images(self):
+        return [entry["image"] for entry in json.loads(self.containers.read_text()).values()]
+
+    def assert_version(self, expected):
+        """All three containers and all settings belong to one version, and nothing blocks the next switch."""
+        tag = f"v0.9.5-{self.commit[:9]}"
+        self.assertEqual(self.images(), ["id-api:old", "id-web:old", "id-engine:old"] if expected == "old" else [
+            f"id-api:{tag}", f"id-web:{tag}", f"id-engine:{self.commit[:9]}"], self.output)
+        self.assertEqual((self.root / ".env").read_text(), f"STUDIO_VERSION={'old' if expected == 'old' else tag}\n")
+        self.assertEqual("ENGINE_VERSION=old\n" == (self.root / "home/.env").read_text(), expected == "old")
+        self.assertEqual((self.root / "compose.override.yaml").exists(), expected == "new")
+        self.assertFalse((self.journal / "switch-pending").exists())
+        self.assertFalse((self.root / "held").exists(), "admission is still closed")
+
+    def requests(self):
+        log = self.root / "api"
+        return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
+    def ups(self):
+        return [call for call in self.calls() if " up " in call]
+
+
+class SwitchTests(SwitchFixture):
+    def test_switches_a_prepared_attempt(self):
+        self.assertEqual(self.switch(), 0, self.output)
+        self.assert_version("new")
+        self.assertEqual(self.phase(), ("live", None))
+        # Step 1 reports the missing mount, and the switch continues.
+        self.assertEqual(self.output.splitlines()[1:3], [
+            "01. Builds", "Quick interface changes are not possible: the folder web-live is not mounted"])
+        record = self.record()
+        self.assertEqual([step["name"] for step in record["steps"][:5]], [STEPS[index] for index in (0, 4, 5, 7, 8)])
+        self.assertEqual({step["name"].split(":")[0] for step in record["steps"][5:]},
+                         {"Before the switch", "After the switch", "Watch"})
+        self.assertEqual((record["outcome"], record["fromCommit"], record["toCommit"]), ("succeeded", LIVE, self.commit))
+        # A second switch needs a preparation against the version that is live now.
+        self.assertEqual(self.switch(), 1)
+        self.assertIn("prepare the commit again", self.output)
+        self.assertEqual(self.finish(self.start("--hosts", "--commit", self.commit, "--prepared", self.prepared["id"])),
+                         0, self.output)
+        self.assertEqual([step["name"] for step in self.record_of_last_deploy()["steps"]],
+                         [STEPS[index] for index in (0, 9, 10, 11, 12)])
+
+    def record_of_last_deploy(self):
+        paths = self.journal.glob("deploy-*/deploy-record.json")
+        return json.loads(max(paths, key=lambda path: path.stat().st_mtime_ns).read_text())
+
+    def test_hosts_wait_for_the_server(self):
+        self.assertEqual(self.finish(self.start("--hosts", "--commit", self.commit, "--prepared", self.prepared["id"])), 1)
+        self.assertIn("is not live", self.output)
+
+    def test_unhealthy_version_goes_back(self):
+        (self.root / "unhealthy").write_text(f"id-engine:{self.commit[:9]}")
+        self.assertEqual(self.switch(speed=10), 1)
+        self.assertEqual(self.phase(), ("went-back", None))
+        self.assert_version("old")
+        self.assertEqual(self.record()["outcome"], "rolled-back")
+
+    def test_changed_image_stops_before_admission_closes(self):
+        (self.root / "images" / f"web_v0.9.5-{self.commit[:9]}").write_text(f"other {self.commit}\n")
+        self.assertEqual(self.switch(), 1)
+        self.assertIn("the builds changed after", self.output)
+        self.assert_untouched()
+
+    def assert_untouched(self):
+        self.assertEqual(self.ups(), [])
+        self.assertFalse(any("switch-window" in path for path, *_ in self.requests()))
+        self.assert_version("old")
+
+    def test_way_back_is_reserved_before_admission_closes(self):
+        self.assertEqual(self.switch(free=4 * 10**9), 1)
+        self.assertIn("no way back", self.output)
+        (self.root / "images/engine_old").write_text(f"other {LIVE}\n")
+        self.assertEqual(self.switch(), 1)
+        self.assertIn("not the running image of orchestrator-engine", self.output)
+        self.assert_untouched()
+
+    def test_one_failed_read_does_not_end_the_wait(self):
+        for lost in ([True], [False, True]):
+            with self.subTest(lost=lost):
+                self.assertEqual(self.switch(lost=lost, stop="switching"), -signal.SIGKILL, self.output)
+                self.assertIn("did not answer, trying again", self.output)
+                self.assertEqual(self.resume(), 0, self.output)
+                self.assert_version("old")
+
+    def test_three_minutes_without_an_answer_end_before_the_switch(self):
+        self.assertEqual(self.switch(down="gate"), 1)
+        self.assertIn("did not answer for 3 minutes", self.output)
+        self.assertEqual((self.phase(), self.ups()), (("prepared", None), []))
+        self.assert_version("old")
+        times = [at for path, body, at in self.requests() if body and "untilUtc" in body]
+        self.assertAlmostEqual(times[-1] - times[0], 180, delta=5)
+        self.assertEqual(self.record()["outcome"], "stopped-before-switch")
+
+    def test_no_quiet_moment_opens_admission_after_45_minutes(self):
+        self.assertEqual(self.switch(busy=True), 1)
+        self.assertIn("no switch window", self.output)
+        requests = [(body, at) for path, body, at in self.requests() if "switch-window" in path]
+        self.assertEqual(requests[-1][0], {"open": True})
+        self.assertAlmostEqual(requests[-2][1] - requests[0][1], 2700, delta=25)
+        self.assertEqual((self.phase(), self.ups()), (("prepared", None), []))
+        self.assert_version("old")
+
+    def test_live_version_without_the_open_request_does_not_stop_the_attempt(self):
+        self.assertEqual(self.switch(old=True), 0, self.output)
+        self.assertIn("opens by itself within 15 minutes", self.output)
+        (self.root / "held").unlink()
+        self.assert_version("new")
+
+    def test_signals_end_the_attempt_with_a_way_back(self):
+        # SIGHUP is a lost terminal.
+        for signum in (signal.SIGHUP, signal.SIGTERM):
+            for phase in ("closing", "switching"):
+                with self.subTest(signum=signum, phase=phase):
+                    self.assertEqual(self.switch(stop=phase, signal=signum), 1, self.output)
+                    self.assertIn(f"signal {signum}", self.record()["note"])
+                    self.assertEqual(self.phase(), ("prepared", None))
+                    self.assert_version("old")
+
+    def test_second_start_is_refused_by_the_lock(self):
+        (self.root / "hold").touch()
+        first = self.start("--switch", self.prepared["id"], lost=[True])
+        self.addCleanup(first.kill)
+        deadline = time.time() + 30
+        while not (self.journal / "switch-pending").exists() and time.time() < deadline:
+            threading.Event().wait(0.02)
+        for args in (("--switch", self.prepared["id"]), ("--resume",)):
+            self.assertEqual(self.finish(self.start(*args)), 1)
+            self.assertIn("another deploy or preparation is running", self.output)
+        self.assertEqual(len(list(self.journal.glob("deploy-*"))), 1)
+        (self.root / "hold").unlink()
+        self.assertEqual(self.finish(first), 0, self.output)
+        self.assert_version("new")
+
+
+class ResumeTests(SwitchFixture):
+    """The process dies without a chance to clean up, then --resume runs as after a start of the server."""
+
+    def killed(self, **options):
+        self.assertEqual(self.switch(**options), -signal.SIGKILL, self.output)
+        self.assertTrue((self.journal / "switch-pending").exists())
+
+    def test_stop_after_each_phase_before_the_health_check(self):
+        for phase, after, outcome in (("prepared", "prepared", "stopped-before-switch"),
+                                      ("closing", "prepared", "stopped-before-switch"),
+                                      ("switching", "went-back", "rolled-back")):
+            with self.subTest(phase=phase):
+                if phase == "prepared":
+                    # The marker follows this first write. Add it, for a stop between it and the next phase.
+                    self.assertEqual(self.switch(stop=phase), -signal.SIGKILL, self.output)
+                    self.assertFalse((self.journal / "switch-pending").exists())
+                    (self.journal / "switch-pending").write_text(f"{self.attempt()}\n")
+                else:
+                    self.killed(stop=phase)
+                self.assertEqual(self.switch(), 1)
+                self.assertIn("unfinished server transaction", self.output)
+                self.assertEqual(self.resume(), 0, self.output)
+                self.assertEqual(self.record()["outcome"], outcome)
+                self.assertEqual(self.phase(), (after, None))
+                self.assert_version("old")
+                self.assertEqual(self.resume(), 0)
+                self.assertIn("No interrupted switch", self.output)
+        self.assertEqual(self.switch(), 0, self.output)
+        self.assert_version("new")
+
+    def test_stop_with_a_mixture_of_containers(self):
+        for service, mixed in (("api", 1), ("frontend", 2), ("orchestrator-engine", 3)):
+            with self.subTest(service=service):
+                (self.root / "kill-up").write_text(service)
+                self.killed()
+                self.assertEqual(sum(not image.endswith(":old") for image in self.images()), mixed)
+                self.assertEqual(self.resume(), 0, self.output)
+                self.assertEqual(self.phase(), ("went-back", None))
+                self.assert_version("old")
+
+    def test_stop_after_the_link_was_removed_restores_it(self):
+        target = "1" * 64
+        (self.root / "web-live" / target).mkdir(parents=True)
+        link = self.root / "web-live/current"
+        link.symlink_to(target)
+        (self.root / "kill-up").write_text("orchestrator-engine")
+        self.killed()
+        self.assertFalse(link.is_symlink())
+        self.assertEqual(self.resume(), 0, self.output)
+        self.assertEqual(os.readlink(link), target)
+        self.assert_version("old")
+        self.assertEqual(self.switch(), 0, self.output)
+        self.assertFalse(link.is_symlink())
+        self.assertIn(f"pointed to {target}", self.record()["note"])
+        self.assert_version("new")
+
+    def test_stop_after_live_keeps_the_new_version(self):
+        self.killed(stop="live")
+        ups = len(self.ups())
+        self.assertEqual(self.resume(), 0, self.output)
+        self.assertEqual((self.phase(), len(self.ups())), (("live", None), ups))
+        self.assertEqual(self.record()["outcome"], "succeeded")
+        self.assertIn(("Server switch", "succeeded"), [(step["name"], step["outcome"]) for step in self.record()["steps"]])
+        self.assert_version("new")
+
+    def test_stop_after_the_way_back(self):
+        (self.root / "unhealthy").write_text(f"id-api:v0.9.5-{self.commit[:9]}")
+        self.killed(stop="went-back", speed=10)
+        ups = len(self.ups())
+        self.assertEqual(self.resume(), 0, self.output)
+        self.assertEqual((self.phase(), len(self.ups())), (("went-back", None), ups))
+        self.assert_version("old")
+
+    def test_way_back_needs_no_studio_and_no_token(self):
+        self.killed(stop="switching")
+        del self.environment["STUDIO_DEPLOY_TOKEN"]
+        (self.root / "held").unlink()
+        self.assertEqual(self.resume(down=True), 0, self.output)
+        self.assert_version("old")
+        self.assertIn("Replay", self.output)
+
+    def test_failed_way_back_is_tried_again(self):
+        # The old image is healthy until the way back starts it again.
+        (self.root / "unhealthy").write_text(f"id-api:v0.9.5-{self.commit[:9]} c-api++")
+        self.killed(stop="needs-operator", speed=10)
+        self.assertEqual(self.phase(), ("needs-operator", "way-back-failed"))
+        self.assertEqual(self.resume(speed=10), 1)
+        self.assertEqual(self.phase(), ("needs-operator", "way-back-failed"))
+        (self.root / "unhealthy").unlink()
+        self.assertEqual(self.resume(), 0, self.output)
+        self.assertEqual(self.phase(), ("went-back", None))
+        self.assertEqual(self.record()["outcome"], "rolled-back")
+        self.assert_version("old")
+
+    def assert_operator(self):
+        self.assertEqual(self.phase(), ("needs-operator", "replaced"))
+        self.assertFalse((self.root / "held").exists())
+        state, ups = self.containers.read_text(), self.ups()
+        self.assertIn("foreign", state)
+        for _ in range(2):
+            self.assertEqual(self.resume(), 3, self.output)
+        self.assertEqual((self.containers.read_text(), self.ups()), (state, ups))
+        self.assertTrue((self.journal / "switch-pending").exists())
+
+    def test_replaced_container_waits_for_the_operator(self):
+        for phase in ("closing", "switching"):
+            with self.subTest(phase=phase):
+                self.setUp()
+                self.assertEqual(self.switch(swap=phase), 1)
+                self.assertEqual(self.ups(), [])
+                self.assert_operator()
+
+    def test_container_replaced_after_the_stop_waits_for_the_operator(self):
+        self.killed(stop="switching", swap="switching")
+        self.assertEqual(self.resume(), 3, self.output)
+        self.assertEqual(self.ups(), [])
+        self.assert_operator()
+
+    def test_marker_without_a_phase_is_left_alone(self):
+        self.killed(stop="switching")
+        (self.attempt() / "phase.json").unlink()
+        self.assertEqual(self.resume(), 3)
+        self.assertIn("no readable phase", self.output)
+        self.assertTrue((self.journal / "switch-pending").exists())
+        self.assertEqual(self.ups(), [])
+
+    def test_units_stay_out_of_what_the_chain_restarts(self):
+        script = runpy.run_path(str(self.script))["main"].__globals__
+        units = {name: (SCRIPTS.parents[1] / "systemd" / name).read_text()
+                 for name in ("studio-deploy-switch@.service", "studio-deploy-resume.service")}
+        # The unit must outlast the checks, the quiet moment, the watch, the way back and its last check.
+        self.assertIn("TimeoutStartSec=3h\n", units["studio-deploy-switch@.service"])
+        self.assertLess(script["QUIET_SECONDS"] + 3 * script["SETTLE_SECONDS"] + script["WATCH_SECONDS"]
+                        + script["PUSH_WAIT_SECONDS"] + script["RECHECK_SECONDS"], 2.5 * 3600)
+        self.assertLess(script["PUSH_SECONDS"], script["SETTLE_SECONDS"])
+        for name, unit in units.items():
+            for line in unit.splitlines():
+                self.assertNotRegex(line, r"^(Requires|BindsTo|PartOf|Requisite)=", name)
+            self.assertIn("After=" if "resume" in name else "OnFailure=studio-deploy-resume.service", unit)
+            self.assertRegex(unit, r"(?m)^After=.*docker\.service$")
+        self.assertIn(f"RestartPreventExitStatus={script['OPERATOR_EXIT']}\n", units["studio-deploy-resume.service"])
+        self.assertIn("RestartSec=5min\n", units["studio-deploy-resume.service"])
+        config = json.loads(self.config.read_text())
+        config["studio"]["runnerServices"] = ["agent-runner.service", "studio-deploy-switch@x.service"]
+        self.config.write_text(json.dumps(config))
+        self.assertEqual(self.switch(), 1)
+        self.assertIn("must not restart itself", self.output)
+
+
+class WatchTests(SwitchFixture):
+    """The checks before the switch, the watch after it, and the way back that a failed check starts."""
+
+    BOARD, CLAIM = "Board and one card", "One claim and one push in the test project"
+
+    def checks(self, stage, title):
+        lines = (self.attempt_directory() / "checks.jsonl").read_text().splitlines()
+        return [entry for entry in map(json.loads, lines) if (entry["stage"], entry["check"]) == (stage, title)]
+
+    def attempt_directory(self):
+        # A stop before admission closes leaves no phase file.
+        return max(self.journal.glob("deploy-*"), key=lambda path: path.stat().st_mtime_ns)
+
+    def step(self, name):
+        return next(step for step in self.record()["steps"] if step["name"] == name)
+
+    def seconds_between(self, first, last):
+        phases = [json.loads(line) for line in (self.root / "phases").read_text().splitlines()]
+        return next(at for name, at in reversed(phases) if name == last) - next(at for name, at in phases if name == first)
+
+    def assert_excluded(self):
+        self.assert_version("old")
+        self.assertEqual((self.phase()[0], self.record()["outcome"]), ("went-back", "rolled-back"))
+        self.assertFalse((self.journal / "hold").exists())
+        self.assertTrue((self.journal / "excluded" / self.commit).exists())
+        self.assertIn("passes on the old version", self.record()["note"])
+
+    def test_one_failure_stays_and_the_record_lists_each_check(self):
+        # The first board request of the new version is the first pass, the second is the first round.
+        self.assertEqual(self.switch(fail=[["tasks/grouped", "new", 2, 1]], watch=1800), 0, self.output)
+        self.assert_version("new")
+        self.assertEqual((self.phase(), self.record()["outcome"]), (("live", None), "succeeded"))
+        self.assertGreaterEqual(self.seconds_between("watching", "live"), 1800)
+        self.assertEqual([run["outcome"] for run in self.checks("Watch", self.BOARD)][:3], ["passed", "failed", "passed"])
+        step = self.step(f"Watch: {self.BOARD}")
+        self.assertEqual(step["outcome"], "succeeded")
+        self.assertRegex(step["note"], r"^1[5-7] runs, 1 failed\. Last failure .*503")
+        record = self.record()
+        for stage, titles in (("Before the switch", 7), ("After the switch", 7), ("Watch", 8)):
+            steps = [step for step in record["steps"] if step["name"].startswith(stage + ":")]
+            self.assertEqual(len(steps), titles)
+            for step in steps:
+                self.assertTrue(record["startedAtUtc"] <= step["startedAtUtc"] <= step["endedAtUtc"] <= record["endedAtUtc"])
+        self.assertIn("claimed and pushed", self.step(f"After the switch: {self.CLAIM}")["note"])
+        moves = [body for path, body, _ in self.requests() if "/move?" in path]
+        self.assertEqual(len(moves), sum(path == "/api/tasks/" for path, *_ in self.requests()))
+        self.assertEqual({body["targetState"] for body in moves}, {"7-archive"})
+
+    def runbook(self, last_line):
+        """Run the runbook's command block that ends in this line, against the fixture's configuration."""
+        text = (SCRIPTS.parents[2] / "docs/operations/setup/studio-deploy.md").read_text()
+        block, = [block for block in re.findall(r"(?ms)^```sh\n(.*?)^```$", text) if block.endswith(last_line + "\n")]
+        self.assertIn("/etc/agent-studio/studio-deploy.json", block)
+        block = block.replace("/etc/agent-studio/studio-deploy.json", str(self.config)).replace("sudo ", "")
+        return subprocess.run(["sh", "-euc", block], check=True, capture_output=True, text=True,
+                              env={**os.environ, "commit": self.commit}).stdout
+
+    def test_two_failures_go_back_and_exclude_the_version(self):
+        self.assertEqual(self.switch(fail=[["tasks/grouped", "new", 2, 9]]), 1, self.output)
+        self.assert_excluded()
+        self.assertEqual([run["outcome"] for run in self.checks("Watch", self.BOARD)], ["passed", "failed", "failed"])
+        self.assertEqual(self.checks("After the way back", self.BOARD)[-1]["outcome"], "passed")
+        self.assertEqual(self.step("Server switch")["outcome"], "failed")
+        self.assertEqual(self.switch(), 1)
+        self.assertIn("is not tried again", self.output)
+        excluded = json.loads(self.runbook('sudo rm "$journal/excluded/$commit"'))
+        self.assertEqual((excluded["commit"], excluded["check"]), (self.commit, "board"))
+        self.assertEqual(self.switch(), 0, self.output)
+        self.assert_version("new")
+
+    def test_failure_before_the_switch_does_not_switch(self):
+        for part, title in (("system/version", "Health and commit"), ("asset", "Public sign-in page"),
+                            ("tasks/grouped", self.BOARD), ("hubs/jobs?", "Live updates"),
+                            ("/api/clients/", "Delivery check"), ("/api/tasks/deploy-check", self.CLAIM),
+                            ("reader", "Catalog for every reader")):
+            with self.subTest(part=part):
+                self.assertEqual(self.switch(fail=[[part, "old", 0, 9]]), 1)
+                self.assertIn("not switched, a check fails before the switch: " + title, self.output)
+                self.assertEqual(self.ups(), [])
+                self.assertFalse(any("switch-window" in path for path, *_ in self.requests()))
+                self.assert_version("old")
+                record = json.loads((self.attempt_directory() / "deploy-record.json").read_text())
+                self.assertEqual(record["outcome"], "stopped-before-switch")
+
+    def test_failure_on_the_old_version_too_sets_the_hold(self):
+        self.assertEqual(self.switch(fail=[["tasks/grouped", "new", 2, 9], ["tasks/grouped", "old", 1, 99]]), 1)
+        self.assert_version("old")
+        self.assertEqual((self.phase()[0], self.record()["outcome"]), ("went-back", "rolled-back"))
+        self.assertIn("Cause outside of the version", self.record()["note"])
+        self.assertEqual((self.journal / "hold").read_bytes(), b"")
+        self.assertFalse((self.journal / "excluded").exists())
+        for args in (("--switch", self.prepared["id"]), ("--commit", self.commit, "--prepared", self.prepared["id"]),
+                     ("--hosts", "--commit", self.commit, "--prepared", self.prepared["id"])):
+            self.assertEqual(self.finish(self.start(*args)), 1)
+            self.assertIn("the hold is set", self.output)
+        self.runbook('sudo rm "$journal/hold"')
+        self.assertFalse((self.journal / "hold").exists())
+        self.runbook('sudo touch "$journal/hold"')
+        self.assertEqual(self.switch(), 1)
+        self.assertIn("the hold is set", self.output)
+        self.runbook('sudo rm "$journal/hold"')
+        self.assertEqual(self.switch(), 0, self.output)
+
+    def test_hold_that_the_operator_set_during_the_watch_stays_untouched(self):
+        self.assertEqual(self.switch(stop="watching"), -9)
+        hold = self.journal / "hold"
+        self.runbook('sudo touch "$journal/hold"')
+        # A new time would fail on a file that belongs to root.
+        os.utime(hold, (1, 1))
+        self.assertEqual(self.resume(fail=[["tasks/grouped", "oldnew", 0, 999]]), 0, self.output)
+        self.assertEqual(self.phase()[0], "went-back")
+        self.assertIn("Cause outside of the version", self.record()["note"])
+        self.assertEqual(hold.stat().st_mtime, 1)
+
+    def test_healthy_version_that_refuses_every_claim_goes_back_within_15_minutes(self):
+        self.assertEqual(self.switch(unclaimed="new"), 1, self.output)
+        self.assert_excluded()
+        times = [json.loads(line) for line in (self.root / "phases").read_text().splitlines()]
+        back = [at for name, at in times if name == "went-back"][0]
+        self.assertLessEqual(back - next(at for name, at in times if name == "watching"), 900)
+        self.assertIn("refused by the fixture", self.record()["note"])
+
+    def test_without_a_test_project_the_claim_is_not_configured(self):
+        self.configure(watch=None)
+        self.assertEqual(self.switch(unclaimed="new"), 0, self.output)
+        step = self.step(f"Watch: {self.CLAIM}")
+        self.assertEqual((step["outcome"], step["note"].split(". ")[-1]), ("skipped", "not configured"))
+        self.assertFalse(any(path == "/api/tasks/" for path, *_ in self.requests()))
+
+    def test_project_without_a_delivering_host_goes_back(self):
+        self.assertEqual(self.switch(undelivered="new"), 1, self.output)
+        self.assert_excluded()
+        self.assertIn("Customer: fatal: could not read from remote", self.record()["note"])
+        self.assertNotIn("Remote:", self.record()["note"])
+
+    def sample(self, cores=0.5):
+        (self.journal / "load.jsonl").write_text(json.dumps({
+            "at": time.time() - 3600, "cpuSeconds": -3600 * cores,
+            "containers": {name: entry["id"] for name, entry in json.loads(self.containers.read_text()).items()}}) + "\n")
+
+    def test_double_load_for_ten_minutes_goes_back(self):
+        for name, content, text in (("cores", "2.5", "CPU cores 2."), ("log", "[22:45:00 ERR] refused\n" * 40, "errors")):
+            with self.subTest(name=name):
+                self.setUp()
+                self.sample()
+                (self.root / name).write_text(content)
+                self.assertEqual(self.switch(watch=1800), 1, self.output)
+                self.assert_excluded()
+                self.assertIn(text, self.record()["note"])
+                self.assertAlmostEqual(self.seconds_between("watching", "went-back"), 840, delta=150)
+
+    def test_normal_load_stays(self):
+        self.sample()
+        (self.root / "cores").write_text("0.7")
+        self.assertEqual(self.switch(), 0, self.output)
+        self.assertRegex(self.step("Watch: CPU and error rate")["note"], r"CPU cores 0\.[67]\d \(before 0\.5")
+
+    def test_load_sampler_keeps_two_hours(self):
+        old = {"at": time.time() - 7300, "cpuSeconds": 1, "containers": {}}
+        (self.journal / "load.jsonl").write_text("".join(json.dumps({**old, "at": old["at"] + add}) + "\n" for add in (0, 200)))
+        del self.environment["STUDIO_DEPLOY_TOKEN"]
+        self.assertEqual(self.finish(self.start("--sample-load")), 0, self.output)
+        samples = [json.loads(line) for line in (self.journal / "load.jsonl").read_text().splitlines()]
+        self.assertEqual(len(samples), 2)
+        self.assertEqual(samples[-1]["containers"]["api"], "c-api")
+
+    def test_restart_starts_the_30_minutes_again(self):
+        for signum, code in ((signal.SIGKILL, -signal.SIGKILL), (signal.SIGTERM, 1)):
+            with self.subTest(signum=signum):
+                self.setUp()
+                self.assertEqual(self.switch(stop_check=20, signal=signum, watch=1800), code, self.output)
+                self.assertEqual(self.phase(), ("watching", None))
+                self.assertTrue((self.journal / "switch-pending").exists())
+                self.assertNotIn("endedAtUtc", self.record())
+                ups, before = len(self.ups()), len(self.checks("Watch", self.BOARD))
+                self.assertEqual(self.finish(self.start(
+                    "--hosts", "--commit", self.commit, "--prepared", self.prepared["id"])), 1)
+                self.assertIn("unfinished server transaction", self.output)
+                (self.root / "phases").unlink()
+                self.assertEqual(self.resume(watch=1800), 0, self.output)
+                self.assertEqual((self.phase(), len(self.ups())), (("live", None), ups))
+                self.assertGreaterEqual(len(self.checks("Watch", self.BOARD)) - before, 15)
+                self.assertEqual((self.record()["outcome"], self.step("Server switch")["outcome"]), ("succeeded",) * 2)
+                self.assert_version("new")
+
+    def test_resumed_watch_goes_back(self):
+        self.assertEqual(self.switch(stop_check=20, signal=9), -9)
+        self.assertEqual(self.resume(fail=[["tasks/grouped", "new", 1, 9]]), 0, self.output)
+        self.assert_excluded()
+
+    def test_stop_during_the_way_back_of_the_watch(self):
+        for stop in ("check-failed", "went-back"):
+            with self.subTest(stop=stop):
+                self.setUp()
+                self.assertEqual(self.switch(fail=[["tasks/grouped", "new", 1, 9]], stop=stop), -9)
+                self.assertEqual(self.phase()[0], "switching" if stop == "check-failed" else "went-back")
+                self.assertEqual(self.resume(), 0, self.output)
+                self.assert_excluded()
+
+    def test_watch_needs_the_token(self):
+        self.assertEqual(self.switch(stop="watching"), -9)
+        ups = self.ups()
+        token = self.environment.pop("STUDIO_DEPLOY_TOKEN")
+        self.assertEqual(self.resume(), 1)
+        self.assertIn("needs STUDIO_DEPLOY_TOKEN", self.output)
+        self.assertEqual((self.phase(), self.ups()), (("watching", None), ups))
+        self.environment["STUDIO_DEPLOY_TOKEN"] = token
+        self.assertEqual(self.resume(), 0, self.output)
+        self.assert_version("new")
+
+    def test_container_replaced_in_the_watch_waits_for_the_operator(self):
+        self.assertEqual(self.switch(swap="watching"), 1)
+        self.assertEqual(self.phase(), ("needs-operator", "replaced"))
+        self.assertEqual(self.resume(), 3, self.output)
+        self.assertIn("foreign", self.containers.read_text())
+
+
+# Adds what a server-only build and the version report need to CONTAINER_STUB.
+SERVER_ONLY_STUB = """#!/usr/bin/env -S python3 -I -S
+import json, os, sys
+from pathlib import Path
+stub, args = Path(os.environ["STUB"]), sys.argv[1:]
+def log():
+    with (stub / "calls").open("a") as calls: calls.write("docker " + " ".join(args) + "\\n")
+def image(ref): return stub / "images" / ref.replace("/", "_").replace(":", "_")
+if args[0] == "build":
+    log()
+    ref, sha = args[args.index("--tag") + 1], next(arg[4:] for arg in args if arg.startswith("SHA="))
+    image(ref).write_text(f"id-{ref} {sha}\\n")
+elif args[0] == "images":
+    log()
+    ref = args[-1].removeprefix("reference=")
+    if image(ref).exists(): print("id-" + ref)
+elif args[:2] == ["image", "rm"]:
+    log()
+    image(args[-1]).unlink()
+elif args[0] == "inspect" and "Config.Env" in args[2]:
+    print(json.dumps(["RemoteGate__WorkerPath=" + str(stub / "gate/releases" / os.environ["WORKER"] / "backend")]))
+# SWITCH_RUNNER runs this stub in its own process, so an exec of another program would replace the switch.
+else: exec(compile((stub / "bin/docker-state").read_text(), "docker-state", "exec"))
+"""
+
+
+class ServerOnlyFixture(SwitchFixture):
+    """A live version from the source repository, with a newer server commit on top."""
+
+    def setUp(self):
+        super().setUp()
+        (self.root / "bin/docker").rename(self.root / "bin/docker-state")
+        (self.root / "bin/docker").write_text(SERVER_ONLY_STUB)
+        (self.root / "bin/docker").chmod(0o755)
+        self.live = self.commit
+        for name in ("api", "web", "engine", "review"):
+            (self.root / f"images/{name}_old").write_text(f"id-{name}:old {self.live}\n")
+        state = json.loads(self.containers.read_text())
+        self.containers.write_text(json.dumps(state | {"review": {"id": "c-review", "image": "id-review:old"}}))
+        self.environment["WORKER"] = self.live
+        self.commit = self.add("backend/Program.cs")
+
+    def add(self, *names, parent=None):
+        """Commit changed files on top of the live version, or of another parent."""
+        self.git("checkout", "-q", "--detach", parent or self.live)
+        for name in names:
+            path = self.root / "source" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("changed\n")
+        self.git("add", "-A")
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "change")
+        return self.git("rev-parse", "HEAD")
+
+    def full_check(self, result="green", commit=None, **fields):
+        path = self.root / "gate/releases/verification" / self.commit / "result.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"commit": commit or self.commit, "run": "r", "result": result, "reason": None,
+                                    "failedStages": [], "failedTests": []} | fields))
+
+    def short_check(self, result="green", commit=None):
+        path = self.root / "short.json"
+        path.write_text(json.dumps({"commit": commit or self.commit, "result": result}))
+        return "--short-check", str(path)
+
+    def server_only(self, *args, **options):
+        return self.finish(self.start("--server-only", "--commit", self.commit, *args, **{"free": 5 * 10**11, **options}))
+
+    def last(self, name="deploy-record.json"):
+        return json.loads(max(self.journal.glob(f"deploy-*/{name}"), key=lambda path: path.stat().st_mtime_ns).read_text())
+
+    def assert_refused(self, *messages, args=()):
+        """The attempt ends before any build and before admission closes."""
+        self.assertEqual(self.server_only(*args), 1, self.output)
+        for message in messages:
+            self.assertIn(message, self.output)
+        self.assertFalse(any(call.startswith("docker build") for call in self.calls()), self.output)
+        self.assertEqual(self.last()["outcome"], "stopped-before-switch")
+        self.assert_unswitched()
+
+    def assert_unswitched(self):
+        self.assertEqual(self.ups(), [])
+        self.assertEqual(self.requests_for("switch-window"), [])
+        self.assert_server("old")
+
+    def requests_for(self, part):
+        log = self.root / "api"
+        rows = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+        return [body for path, body, _ in rows if part in path]
+
+    def assert_server(self, expected):
+        api = "id-api:old" if expected == "old" else f"id-api:v0.9.5-{self.commit[:9]}"
+        self.assertEqual(self.images(), [api, "id-web:old", "id-engine:old", "id-review:old"], self.output)
+        self.assertEqual((self.root / ".env").read_text(), "STUDIO_VERSION=old\n")
+        self.assertEqual((self.root / "home/.env").read_text(), "ENGINE_VERSION=old\n")
+        self.assertEqual((self.root / "compose.override.yaml").exists(), expected == "new")
+        self.assertFalse((self.journal / "switch-pending").exists())
+        self.assertFalse((self.root / "held").exists(), "admission is still closed")
+
+
+class ServerOnlyRefusalTests(ServerOnlyFixture):
+    def test_commit_without_the_live_server_commit(self):
+        # The live commit is only a second parent here, so the first-parent chain does not contain it.
+        self.git("checkout", "-q", "--orphan", "other")
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "other")
+        other = self.git("rev-parse", "HEAD")
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "merge", "-q", "--no-ff",
+                 "--allow-unrelated-histories", "-m", "merge", self.live)
+        merged = self.git("rev-parse", "HEAD")
+        for commit in (other, merged):
+            with self.subTest(commit=commit):
+                self.commit = commit
+                self.full_check()
+                self.assert_refused(f"does not contain the live server commit {self.live}")
+
+    def test_file_outside_the_server_folders(self):
+        self.commit = self.add("backend/Program.cs", "runner/Program.cs", "scripts/seed.sh")
+        self.full_check()
+        self.assert_refused("outside the server folders: runner/Program.cs, scripts/seed.sh")
+        self.assertNotIn("backend/Program.cs", self.output)
+
+    def test_moved_file_counts_at_its_old_place(self):
+        before = self.add("runner/Moved.cs")
+        for name in ("api", "web", "engine", "review"):
+            (self.root / f"images/{name}_old").write_text(f"id-{name}:old {before}\n")
+        (self.root / "source/backend").mkdir()
+        self.git("mv", "runner/Moved.cs", "backend/Moved.cs")
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "move")
+        self.commit = self.git("rev-parse", "HEAD")
+        self.full_check()
+        self.assert_refused("outside the server folders: runner/Moved.cs")
+
+    def test_project_or_package_file(self):
+        for name in ("backend/Api.csproj", "backend/Directory.Build.props", "contracts/Build.targets",
+                     "backend.Tests/packages.lock.json", "backend/global.json"):
+            with self.subTest(name=name):
+                self.commit = self.add(name)
+                self.full_check()
+                self.assert_refused(f"project or package files: {name}")
+
+    def test_migration_in_the_path(self):
+        for name in ("backend/Features/DataMigrations/Step.cs", "backend/store-migration.sql"):
+            with self.subTest(name=name):
+                self.commit = self.add(name)
+                self.full_check()
+                self.assert_refused(f"migrations: {name}")
+
+    def test_no_green_full_check(self):
+        self.assert_refused("no full check of " + self.commit)
+        for result in ("red", "no-result"):
+            with self.subTest(result=result):
+                self.full_check(result)
+                self.assert_refused("verification")
+        self.full_check(commit=self.live)
+        self.assert_refused("belongs to another commit")
+        self.assertFalse(any("studio-deploy-check.py" in call for call in self.calls()), "a check was started")
+
+    def test_short_check_that_is_red_or_for_another_commit(self):
+        self.assert_refused("the short check is not green: red", args=self.short_check("red"))
+        self.assert_refused("the short check belongs to another commit", args=self.short_check(commit=self.live))
+
+    def test_other_options(self):
+        for args in (["--dry-run"], ["--skip-kori"], ["--prepare-only"], ["--accept-red-verification", "reason"]):
+            with self.subTest(args=args):
+                self.assertEqual(self.server_only(*args), 2)
+        self.assertEqual(self.finish(self.start("--commit", self.commit, *self.short_check())), 2)
+        self.assertIn("--short-check requires --server-only", self.output)
+
+
+class ServerOnlySwitchTests(ServerOnlyFixture):
+    def test_order_and_only_the_api_container(self):
+        self.full_check()
+        self.assertEqual(self.server_only(), 0, self.output)
+        self.assert_server("new")
+        calls = self.calls()
+
+        def first(text):
+            return next(index for index, call in enumerate(calls) if text in call)
+
+        tag = f"v0.9.5-{self.commit[:9]}"
+        order = [first("docker build"), first(f"sudo -n /stack/preflight-start.sh {tag} 240 --then-live"),
+                 first("docker logs --since 30m"), first(" up ")]
+        self.assertEqual(order, sorted(order), calls)
+        self.assertEqual([call.split("--tag ")[1].split()[0] for call in calls if call.startswith("docker build")],
+                         [f"api:{tag}"])
+        self.assertFalse(any(call.startswith("dotnet") for call in calls))
+        # Every command that changes a container, on every host, names only the API.
+        changing = [call for call in calls if {"up", "restart", "stop", "start", "kill", "rm", "run", "create"}
+                    & set(call.split())]
+        self.assertEqual([call.split("--pull never ")[1] for call in changing], ["api"], changing)
+
+    def test_journal_history_and_report_name_the_kind_and_the_versions(self):
+        self.full_check()
+        self.assertEqual(self.server_only(), 0, self.output)
+        record = self.last()
+        self.assertEqual((record["kind"], record["fromCommit"], record["toCommit"], record["outcome"]),
+                         ("server-only", self.live, self.commit, "succeeded"))
+        self.assertEqual(record["unchangedVersions"], {
+            "frontend": self.live, "orchestrator-engine": self.live, "agent-host": "live-release",
+            "gate-worker": self.live, "review-host": self.live})
+        self.assertEqual(self.last("phase.json")["kind"], "server-only")
+        self.assertEqual(self.requests_for("deploy-records"), [record])
+        self.assertIn(f"Server only: {self.live[:9]} to {self.commit[:9]}. Unchanged: frontend {self.live[:9]}",
+                      record["note"])
+        # A green full check has no note. The release of finished cards reads this.
+        self.assertNotIn("note", next(step for step in record["steps"] if step["name"] == "Full verification"))
+        reporter = self.namespace["RunReporter"].__new__(self.namespace["RunReporter"])
+        reporter.token, reporter.send = "fixture", Mock()
+        reporter.hook_start(record, None, False)
+        body = reporter.send.call_args.args[2]
+        self.assertEqual((body["kind"], body["targetCommit"]), ("server-only", self.commit))
+        self.assertEqual(body["components"], {"server": f"v0.9.5-{self.commit[:9]}", **record["unchangedVersions"]})
+
+    @property
+    def namespace(self):
+        return runpy.run_path(str(self.script))["execute"].__globals__
+
+    def test_frontend_change_is_reported_and_not_switched(self):
+        self.commit = self.add("backend/Program.cs", "frontend/src/a.ts", "frontend/src/b.ts")
+        self.full_check()
+        self.assertEqual(self.server_only(), 0, self.output)
+        self.assertIn("Not switched: 2 changed file(s) below frontend/", self.output)
+        self.assertIn("Not switched: 2 changed file(s)", self.last()["note"])
+        self.assert_server("new")
+
+    def test_short_check_is_recorded(self):
+        self.assertEqual(self.server_only(*self.short_check()), 0, self.output)
+        self.assert_server("new")
+        step = next(step for step in self.last()["steps"] if step["name"] == "Full verification")
+        self.assertIn("Only a short check was used", step["note"])
+        self.assertIn("Only a short check was used", self.last()["note"])
+        self.assertTrue(self.last("verification.json")["shortCheck"])
+
+    def test_unreachable_review_host_does_not_stop_the_switch(self):
+        self.full_check()
+        state = json.loads(self.containers.read_text())
+        del state["review"]
+        self.containers.write_text(json.dumps(state))
+        self.assertEqual(self.server_only(), 0, self.output)
+        self.assertEqual(self.last()["unchangedVersions"]["review-host"], "unknown")
+
+    def test_old_version_that_fails_on_the_copy_stops_before_the_switch(self):
+        self.full_check()
+        (self.root / "bin/sudo").write_text(
+            SUDO_STUB + 'case "$*" in *--then-live) echo "No way back: the live version is exited" >&2; exit 1 ;; esac\n')
+        self.assertEqual(self.server_only(), 1, self.output)
+        self.assertIn("No way back: the live version is exited", self.output)
+        self.assertEqual(self.last()["steps"][-1]["name"], "Preflight on production data")
+        self.assert_unswitched()
+
+    def test_unhealthy_server_goes_back(self):
+        self.full_check()
+        (self.root / "unhealthy").write_text(f"id-api:v0.9.5-{self.commit[:9]}")
+        self.assertEqual(self.server_only(speed=10), 1, self.output)
+        self.assertIn("API health timed out", self.output)
+        self.assertEqual(self.phase(), ("went-back", None))
+        self.assertEqual(self.last()["outcome"], "rolled-back")
+        self.assert_server("old")
+        self.assertTrue((self.root / "images/api_old").exists())
+        self.assertEqual([call.split("--pull never ")[1] for call in self.ups()], ["api", "api"])
+
+    def test_resume_after_a_kill_restores_only_the_api(self):
+        self.full_check()
+        (self.root / "kill-up").write_text("api")
+        self.assertEqual(self.server_only(), -signal.SIGKILL, self.output)
+        self.assertNotEqual(self.images()[0], "id-api:old")
+        self.assertEqual(self.resume(), 0, self.output)
+        self.assertEqual(self.phase(), ("went-back", None))
+        self.assert_server("old")
+        self.assertEqual((self.last()["kind"], self.last()["outcome"]), ("server-only", "rolled-back"))
+        self.assertEqual([call.split("--pull never ")[1] for call in self.ups()], ["api", "api"])
+
+    def test_failed_watch_takes_back_only_the_api(self):
+        self.full_check()
+        self.assertEqual(self.server_only(fail=[["tasks/grouped", "new", 2, 9]]), 1, self.output)
+        self.assert_server("old")
+        self.assertEqual((self.phase()[0], self.last()["outcome"]), ("went-back", "rolled-back"))
+        self.assertEqual([call.split("--pull never ")[1] for call in self.ups()], ["api", "api"])
+        self.assertTrue((self.journal / "excluded" / self.commit).exists())
+        self.assertEqual(self.server_only(), 1)
+        self.assertIn("is not tried again", self.output)
+
+    def test_watch_compares_the_load_with_the_samples_of_all_three_containers(self):
+        self.full_check()
+        state = json.loads(self.containers.read_text())
+        (self.journal / "load.jsonl").write_text(json.dumps({
+            "at": time.time() - 3600, "cpuSeconds": -1800,
+            "containers": {name: state[name]["id"] for name in ("api", "frontend", "orchestrator-engine")}}) + "\n")
+        self.assertEqual(self.server_only(), 0, self.output)
+        step = next(step for step in self.last()["steps"] if step["name"] == "Watch: CPU and error rate")
+        self.assertEqual(step["outcome"], "succeeded", step)
+
+    def test_watch_checks_the_health_of_the_parts_that_stay(self):
+        self.full_check()
+        (self.root / "unhealthy").write_text("id-engine:old")
+        self.assertEqual(self.server_only(), 1, self.output)
+        self.assertIn("orchestrator-engine is not healthy", self.output)
+        self.assert_unswitched()
+
+    def test_cleanup_keeps_the_versions_of_the_other_parts(self):
+        """After several server-only switches the other parts are older than the version before the live one."""
+        self.full_check()
+        before, worker = "1" * 40, "2" * 40
+        self.environment["WORKER"] = worker
+        for name, commit in (("web", "3" * 40), ("engine", "4" * 40)):
+            (self.root / f"images/{name}_old").write_text(f"id-{name}:old {commit}\n")
+        for commit in (OLD, before, worker, "3" * 40, "4" * 40):
+            (self.root / f"images/api_{commit}").write_text(f"id {commit}\n")
+            (self.journal / "artifacts" / f"{commit}.json").write_text(json.dumps([["image", f"api:{commit}"]]))
+        record = self.journal / "deploy-1/deploy-record.json"
+        record.parent.mkdir()
+        record.write_text(json.dumps({"toCommit": self.live, "fromCommit": before, "startedAtUtc": "2026-12-20T00:00:00Z",
+                                      "steps": [{"name": "Server switch", "outcome": "succeeded"}]}))
+        self.assertEqual(self.server_only(), 0, self.output)
+        self.assertEqual({path.name[4:] for path in (self.root / "images").glob("api_?????????" + "?" * 31)},
+                         {before, worker, "3" * 40, "4" * 40})
+
+    def test_catalog_gets_only_the_two_server_versions(self):
+        (self.root / "bin/docker").write_text(DOCKER_STUB)
+        self.journal.joinpath("a").mkdir()
+        (self.root / "catalog/catalog.json").unlink()
+        namespace = self.namespace
+        namespace["SOURCE"] = self.root / "source"
+        with patch.dict(os.environ, {"STUDIO_DEPLOY_TOKEN": "fixture"}):
+            driver = namespace["ServerOnly"](json.loads(self.config.read_text()), self.commit, None)
+        driver.journal = self.journal / "a"
+        (self.root / "images/new").write_text(f"id-new {self.commit}\n")
+        driver.base_images, driver.ids = {"api": "live-image"}, {"api": "new"}
+        driver.catalog_before()
+        rows = json.loads((self.root / "catalog/catalog.json").read_text())
+        self.assertEqual({(row["role"], row["revision"]) for row in rows}, {("studio", LIVE), ("studio", self.commit)})
 
 
 # Stands in for .NET and for the frontend scripts of the commit. STUB/plan.json maps a test to
@@ -1386,10 +2819,13 @@ class HttpRepeatTests(unittest.TestCase):
     def test_one_failed_read_is_repeated(self):
         for failure in (URLError("reset"), TimeoutError("timed out"), self.http_error(502)):
             with self.subTest(failure=failure):
-                self.driver.http.open = Mock(side_effect=[failure, io.StringIO('{"pushWait": null, "batches": []}')])
+                held, state = '{"gateBusy": false}', '{"pushWait": null, "batches": []}'
                 self.driver.config = {"project": "Studio"}
-                self.assertTrue(self.driver.gate_is_quiet())
-                self.assertEqual(self.driver.http.open.call_count, 2)
+                for answers in ([failure, held, state], [held, failure, state]):
+                    answers = [io.StringIO(answer) if isinstance(answer, str) else answer for answer in answers]
+                    self.driver.http.open = Mock(side_effect=answers)
+                    self.assertTrue(self.driver.gate_is_quiet())
+                    self.assertEqual(self.driver.http.open.call_count, 3)
 
     def test_refusal_and_change_are_not_repeated(self):
         for failure, post in ((self.http_error(403), False), (URLError("reset"), True)):

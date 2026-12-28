@@ -152,8 +152,9 @@ that is already allowed to edit that project's checkout.
 - Browser storage never holds a password, a session cookie, or a CSRF value.
   The phone view keeps a copy of what the person last saw in IndexedDB
   (`atp.studio.mobile.copy`): the open questions, the document list, the Now
-  page, the last ten opened documents, and answers that were not sent. It
-  exists so the phone app opens at once and can be read without a connection.
+  page, the team of the chosen workspace, the last ten opened documents, and
+  answers that were not sent. It exists so the phone app opens at once and can
+  be read without a connection.
   The copy belongs to one person:
   - It carries the person's ID, the last access status, and a SHA-256 digest of
     the CSRF cookie, which recognizes the session without storing its proof.
@@ -174,8 +175,10 @@ that is already allowed to edit that project's checkout.
     does not empty it.
   - In local storage, `atp.studio.person` names the owner of the reading marks
     (`atp.studio.mobile.reading.v1`) and of unsent Dossier answers
-    (`atp.workbench-decision-drafts.v1`). Signing out and another person's
-    sign-in delete all three; an expired session keeps them for the same person.
+    (`atp.workbench-decision-drafts.v1`), and `atp.studio.mobile.messages` holds
+    the person, endpoint, mode and quiet time of this browser's push
+    registration, without its keys. Signing out and another person's sign-in
+    delete all four; an expired session keeps them for the same person.
     Theme, view choice, and visit count describe the device and stay.
 - Owner, Admin, Developer, Approver, and Viewer must enroll an authenticator or a
   WebAuthn passkey. Their permissions include run operation, deployment or
@@ -209,6 +212,13 @@ that is already allowed to edit that project's checkout.
   `project.green-deploy-release.set`. The
   [task contract](../../system/domains/tasks.md#release-after-a-green-deploy-agt-5469)
   describes what the setting releases.
+- The project setting **Read the morning round aloud** (AGT-5606) sends the
+  texts of the morning round to Google, which may use them in the free tier. It
+  is off by default, and only the Owner changes it, signed in as a person. With
+  the setting off, a round sends nothing. The key is sent in a header and
+  appears in no answer, log or file outside the secret store. The
+  [speech contract](../../system/contracts/filesystem.md#speech-agt-5606)
+  lists the routes.
 - On the networked monolith, `GET /api/auth/status` returns the signed-in
   user's factor capabilities in `user.hasFactor` and `user.hasPasskey`.
   Both are booleans. An enrolled authenticator or at least one registered
@@ -1076,7 +1086,7 @@ principals, for the optional terminal session, and for every operation at
 
   | Level | Operations |
   |---|---|
-  | `free` | `observe`, `host.inspect`, `host.logs.collect`, `card.requeue`, `card.steer`, `card.attention`, `card.archive` (no unintegrated delivery), `card.accept` (a plain move into Completed or the Decision Desk accept, which the completion check admits only with green evidence), `attention.dismiss`, `operator-artifact.retry`, `operator-log.append`, `project.route-request.preview`, `project.route-request.apply` (a confirmed scoped route request), `card.route` (route or model of a card that is not running, AGT-4746), `card.prompt-append` (prompt append, AGT-4746), `card.exclusive` (mark a card to run alone in its project with a reason, or clear the mark, AGT-5029), `project.step-route.set` (review step models and their undo, AGT-4746), `routing.provider-preference` (provider preference for new and waiting cards, AGT-4746), `gate.rerun`, `host.drain`, `host.resume`, `service.restart`, `stage.deploy` (only with full gate evidence, SM-D2), `deploy.record` |
+  | `free` | `observe`, `host.inspect`, `host.logs.collect`, `card.requeue`, `card.steer`, `card.attention`, `card.archive` (no unintegrated delivery), `card.accept` (a plain move into Completed or the Decision Desk accept, which the completion check admits only with green evidence), `attention.dismiss`, `operator-artifact.retry`, `operator-log.append`, `project.route-request.preview`, `project.route-request.apply` (a confirmed scoped route request), `card.route` (route or model of a card that is not running, AGT-4746), `card.prompt-append` (prompt append, AGT-4746), `card.exclusive` (mark a card to run alone in its project with a reason, or clear the mark, AGT-5029), `card.improvement` (name the loss a card should reduce and its target, or remove both, AGT-5509), `project.step-route.set` (review step models and their undo, AGT-4746), `routing.provider-preference` (provider preference for new and waiting cards, AGT-4746), `gate.rerun`, `host.drain`, `host.resume`, `service.restart`, `stage.deploy` (only with full gate evidence, SM-D2), `deploy.record` |
   | `click` | `card.accept-override`, `card.archive-override` (archive of a card with unintegrated delivery), `production.promote`, `host.configuration.apply`, `host.certificate.issue`, `host.certificate.revoke`, `project.testing.set`, `runner-capacity-trial`, `post-merge.stop-lift` |
   | `second-factor` | `secrets.change`, `keys.rotate`, `access.change`, `exposure.change`, `data.delete`, `history.rewrite`, `gate.bypass`, `host.enrollment`, `grant.change`, `catalogue.change` (changing a level), `deploy.blocker-override` |
 
@@ -1289,8 +1299,19 @@ team-member-principal-not-found` and the step-up stays unused. An account from
 before the member ids gets its `TeamMemberInstanceId` when the Studio loads the
 team member records; an account that already has an id keeps it.
 
+When members stand still because their permission ended or ends within 24
+hours, or because their last three started sessions failed, Needs you shows one
+`team-standstill` item for the workspace, and the Team page shows the same
+sentences (AGT-5391). The item renews nothing by itself: its button calls
+`POST .../renew-grants` with the Owner step-up described above. A person
+without the right sees "Only the owner can renew the permission." and the route
+refuses the call; operator and runner tokens cannot renew. Installation-wide
+readers and people with `workspace.read` in a project of the workspace see the
+item. See [Team stands still](../../system/domains/tasks.md#team-stands-still-agt-5391).
+
 `GET .../team-members/brief` and its details
-`/brief/goals/{projectId}/{key}` and `/brief/members/{instanceId}` declare
+`/brief/goals/{projectId}/{key}`, `/brief/archive` and
+`/brief/members/{instanceId}` declare
 `workspace.read` as the other team member reads do; they return only goals,
 card titles and documents of projects the person may read, no grant ids, and
 whether the person is the Owner who may renew.
@@ -1957,6 +1978,11 @@ stream that API tokens may read. SignalR stays closed to tokens.
   decisions, open Dossier questions and team decisions as short plain text. It
   declares `project.read` and applies the same project scope; team decisions
   appear only for the Owner. It starts no Git process and publishes nothing.
+- `GET /api/operator/projects/brief` returns the stages and numbers of the
+  projects the person can read. It declares `project.read`, applies the same
+  project scope to the totals, and starts no Git process.
+  `PUT` and `DELETE /api/projects/{projectName}/success-measure` declare
+  `project.settings.write`.
 - `GET /api/operator/watcher/lease` reads the lease. `POST` takes it, `POST
   .../lease/{leaseId}/heartbeat` renews it, and `DELETE .../lease/{leaseId}`
   releases it. The writes declare `project.runs.operate` with project
@@ -1976,6 +2002,59 @@ stream that API tokens may read. SignalR stays closed to tokens.
   (`decision-events.jsonl`, `decision-facts.json`, `watcher-lease.json`) and
   hold no secret. Event reasons repeat the reason text of the underlying
   record.
+
+### Push messages to registered phones (AGT-5446)
+
+A person can register a phone for push messages about new questions and stuck
+cards ([routes and rules](../operator-push-messages.md)). No
+phone is registered at the start, and then the server contacts none of the
+hosts below.
+
+**What is stored.**
+
+- `<TaskRepository>/.security/push-devices.json` has one entry per phone: the
+  person and session, the endpoint, the two keys of the push subscription
+  (`p256dh`, `auth`), name, mode, quiet time, time zone, the ids of the items
+  that need no message, and the last success and error. Endpoint and keys allow
+  a message to this phone. No route returns them and no log line has them; the
+  log names the phone by its id and the status code.
+- The private signing key (VAPID, ECDSA P-256) is the secret
+  `AGENT_STUDIO_PUSH_SIGNING_KEY` in the workspace scope of the secret store.
+  Only the platform can read it. After it is deleted or replaced, every phone
+  has to register again.
+- The file and the sealed key are part of the workspace backup.
+
+**Which hosts the server contacts.** A registration comes from a browser, so
+the server accepts only HTTPS endpoints on port 443 of these hosts and follows
+no redirect:
+
+| Host | Push service |
+| --- | --- |
+| `fcm.googleapis.com` | Google |
+| `updates.push.services.mozilla.com` | Mozilla |
+| `web.push.apple.com` and subdomains of `push.apple.com` | Apple |
+| subdomains of `notify.windows.com` | Microsoft |
+
+**What the push service learns.** The text is encrypted for the phone
+(RFC 8291). The push service sees the server's address, the time and size of a
+message, the public signing key and the product's repository URL as contact.
+On the phone, mode `question` can show the title of one item on the lock
+screen; mode `number` shows only numbers.
+
+**When the browser subscription ends.** Signing out ends it before the session.
+After an expired session the phone view registers it again only for the same
+person, with the settings that person chose. When another person opens the phone
+view in this browser, it ends the subscription, so messages stay off until that
+person switches them on.
+
+**Who gets a message.** The service builds each list with the current role
+bindings of the person, by the same code as the attention list. A registration
+belongs to one browser session, and an endpoint has one registration: when
+another account registers the same endpoint, the
+[earlier registration is deleted](../operator-push-messages.md#one-registration-per-endpoint).
+Before each comparison the service deletes the registrations whose session or
+permission ended. `Push:Enabled=false` stops the service and answers the
+routes with 404, and the public demo never has them.
 
 ### Operator CLI studio-op (operator agent level OP-8)
 

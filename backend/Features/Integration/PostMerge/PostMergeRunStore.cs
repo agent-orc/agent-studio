@@ -89,8 +89,7 @@ public sealed class PostMergeRunStore
                 return cached.Evidence;
             var json = File.ReadAllText(file.FullName);
             var state = ParseState(json, projectId);
-            var receipts = state.Runs.Where(run => run.Status == "green" && run.FinishedAtUtc.HasValue && !run.HasMissingEnvelopeEvidence())
-                .Reverse().Select(run => new PostMergeLastReport(run.TipSha, run.FinishedAtUtc!.Value)).ToArray();
+            var receipts = PostMergeGreenRunPolicy.GreenRuns(state.Runs).Select(run => new PostMergeLastReport(run.TipSha, run.FinishedAtUtc!.Value)).ToArray();
             var window = state.PendingWindow;
             var waitingSince = window?.AdmissionReason is { Length: > 0 }
                 ? JsonSerializer.Deserialize<StoredMetadata>(json, Json)?.AdmissionWaitingSinceUtc ?? window.ObservedAtUtc
@@ -101,7 +100,8 @@ public sealed class PostMergeRunStore
             var active = state.ActiveRun is { Status: "running" } run
                 ? new PostMergeRunSummary(run.Id, run.Kind, run.Status, run.TipSha, run.StartedAtUtc, run.ExecutionHost)
                 : null;
-            var evidence = new PostMergeAcceptanceEvidence(receipts, state.LastGreenSha, window, waitingSince, version, active);
+            var evidence = new PostMergeAcceptanceEvidence(receipts, state.LastGreenSha, window, waitingSince, version, active)
+                { FullChecks = PostMergeGreenRunPolicy.FullChecks(state.Runs) };
             _acceptance[projectId] = (file.LastWriteTimeUtc, file.Length, evidence);
             return evidence;
         }
@@ -529,8 +529,36 @@ public sealed class PostMergeRunStore
         lock (_gate) WriteLocked(projectId, ReadLocked(projectId), grant: grant, replaceGrant: true);
     }
 
+    /// <summary>AGT-5583: the last claim of a dedicated host, kept across restarts.</summary>
+    internal PostMergeDedicatedRequest? ReadDedicatedRequest(string projectId)
+    {
+        lock (_gate) return ReadMetadata(PathFor(projectId))?.DedicatedRequest;
+    }
+
+    internal void WriteDedicatedRequest(string projectId, PostMergeDedicatedRequest? request)
+    {
+        lock (_gate) WriteLocked(projectId, ReadLocked(projectId), dedicated: request, replaceDedicated: true);
+    }
+
+    /// <summary>
+    /// AGT-5583: names the dedicated host a pending window is left to. The dedicated host's own
+    /// observation says more (its load, memory or slots) and stays, as does the progress of a live run.
+    /// </summary>
+    internal void ObserveDedicatedWait(string projectId, string hostId)
+    {
+        lock (_gate)
+        {
+            var state = ReadLocked(projectId);
+            var reason = PostMergeClaimProtocol.DedicatedHostWait(hostId);
+            if (state.PendingWindow is not { OwnerRunId: null } pending
+                || pending.HostId == hostId || pending.AdmissionReason == reason) return;
+            WriteLocked(projectId, state with { PendingWindow = pending with { AdmissionReason = reason } });
+        }
+    }
+
     private sealed record StoredMetadata(PostMergeCustody? Custody, PostMergeWindowObservation? PendingWindow,
-        DateTimeOffset? AdmissionWaitingSinceUtc, PostMergeWindowGrant? Grant, CreateGateSubjectRequest? GateCreation);
+        DateTimeOffset? AdmissionWaitingSinceUtc, PostMergeWindowGrant? Grant, CreateGateSubjectRequest? GateCreation,
+        PostMergeDedicatedRequest? DedicatedRequest);
 
     private static StoredMetadata? ReadMetadata(string path) => File.Exists(path)
         ? JsonSerializer.Deserialize<StoredMetadata>(File.ReadAllText(path), Json) : null;
@@ -563,7 +591,8 @@ public sealed class PostMergeRunStore
     private void WriteLocked(string projectId, PostMergeProjectState state,
         PostMergeCustody? custody = null, bool replaceCustody = false,
         PostMergeWindowGrant? grant = null, bool replaceGrant = false,
-        CreateGateSubjectRequest? gateCreation = null, bool replaceGateCreation = false)
+        CreateGateSubjectRequest? gateCreation = null, bool replaceGateCreation = false,
+        PostMergeDedicatedRequest? dedicated = null, bool replaceDedicated = false)
     {
         var path = PathFor(projectId);
         Directory.CreateDirectory(_root);
@@ -574,6 +603,8 @@ public sealed class PostMergeRunStore
         document["custody"] = JsonSerializer.SerializeToNode(replaceCustody ? custody : previous?.Custody, Json);
         if ((replaceGateCreation ? gateCreation : previous?.GateCreation) is { } creation)
             document["gateCreation"] = JsonSerializer.SerializeToNode(creation, Json);
+        if ((replaceDedicated ? dedicated : previous?.DedicatedRequest) is { } asked)
+            document["dedicatedRequest"] = JsonSerializer.SerializeToNode(asked, Json);
         if (state.PendingWindow is { AdmissionReason.Length: > 0 } pending)
         {
             var since = previous?.PendingWindow is { AdmissionReason.Length: > 0 } prior && prior.TipSha == pending.TipSha
@@ -598,8 +629,16 @@ public sealed class PostMergeRunStore
 }
 
 internal sealed record PostMergeAcceptanceEvidence(IReadOnlyList<PostMergeLastReport> GreenReceipts,
-    string? LastGreenSha, PostMergeWindowObservation? PendingWindow, DateTimeOffset? AdmissionWaitingSinceUtc, string Version, PostMergeRunSummary? ActiveRun);
+    string? LastGreenSha, PostMergeWindowObservation? PendingWindow, DateTimeOffset? AdmissionWaitingSinceUtc, string Version, PostMergeRunSummary? ActiveRun)
+{
+    /// <summary>The green runs that left out no suite, newest first. Not part of <see cref="Version"/>.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<TaskFullCheck> FullChecks { get; init; } = [];
+}
 
 public sealed record PostMergeCustody(string RunId, string Owner, long Fence, DateTimeOffset ExpiresAtUtc, string? RecoveryId = null);
 
 internal sealed record PostMergeWindowGrant(string RunnerId, string InstanceId, string HostId, PostMergeGrant Lease);
+
+/// <summary>AGT-5583: when a dedicated host last asked for a project's window.</summary>
+internal sealed record PostMergeDedicatedRequest(string RunnerId, string HostId, DateTimeOffset AskedAtUtc);

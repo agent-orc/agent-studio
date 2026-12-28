@@ -16,6 +16,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using StandaloneTaskServer = TaskServerAssembly::AgentStudio.TaskServer;
@@ -27,6 +28,7 @@ namespace AgentStudio.Tests;
 // clock-independent: circuit time is injected and advanced explicitly.
 public sealed class ProviderRoutingHealthTests : IDisposable
 {
+    private const string RejectedSignIn = "Invalid API key. Please run /login";
     private readonly string _root = Path.Combine(Path.GetTempPath(), "provider-health-" + Guid.NewGuid().ToString("N"));
 
     [Fact]
@@ -34,14 +36,14 @@ public sealed class ProviderRoutingHealthTests : IDisposable
     {
         var clock = new Clock();
         var health = new ProviderRoutingHealth(clock);
-        for (var i = 0; i < 4; i++) health.Observe("claude", true);
+        for (var i = 0; i < 4; i++) health.Observe("claude", ProviderCallCauses.ProviderUnavailable);
         Assert.Null(health.UnavailableReason("claude"));
-        health.Observe("claude", true);
+        health.Observe("claude", ProviderCallCauses.ProviderUnavailable);
         Assert.Contains("error rate", health.UnavailableReason("claude"));
         Assert.Null(health.UnavailableReason("codex"));
         clock.Advance(TimeSpan.FromMinutes(2));
         Assert.Null(health.UnavailableReason("claude"));
-        health.Observe("claude", false);
+        health.Observe("claude", ProviderCallCauses.Completed);
         Assert.Null(health.UnavailableReason("claude"));
     }
 
@@ -56,11 +58,12 @@ public sealed class ProviderRoutingHealthTests : IDisposable
         Assert.Null(health.UnavailableReason("claude"));
         var executions = ledger.Query().Events.Where(entry => entry.Kind == "executed").ToList();
         Assert.Equal(10, executions.Count);
-        Assert.All(executions, entry => Assert.True(entry.ProviderFailure));
+        Assert.All(executions, entry => Assert.Equal((true, ProviderCallCauses.SignInRejected),
+            (entry.ProviderFailure, entry.Cause)));
     }
 
     [Fact]
-    public async Task Five_failed_calls_with_another_template_still_block_the_provider()
+    public async Task Five_calls_with_a_rejected_sign_in_block_the_provider()
     {
         var health = new ProviderRoutingHealth(new Clock());
         var (registry, _) = Dispatch(health, _ => false);
@@ -81,7 +84,7 @@ public sealed class ProviderRoutingHealthTests : IDisposable
         var health = new ProviderRoutingHealth(new Clock());
         var (registry, _) = Dispatch(health, _ =>
         {
-            for (var failure = 0; failure < 5; failure++) health.Observe("claude", true);
+            for (var failure = 0; failure < 5; failure++) health.Observe("claude", ProviderCallCauses.NoConnection);
             return true;
         });
 
@@ -90,12 +93,74 @@ public sealed class ProviderRoutingHealthTests : IDisposable
         Assert.Equal(staysBlocked, health.UnavailableReason("claude") is not null);
     }
 
+    [Theory]
+    [InlineData(OneShotJobErrors.OutputTokenLimit, ProviderCallCauses.OutputLimitReached)]
+    [InlineData("Injected failure.", ProviderCallCauses.Unknown)]
+    public async Task Ten_tag_calls_without_a_usable_answer_leave_the_provider_open(string error, string cause)
+    {
+        var health = new ProviderRoutingHealth(new Clock());
+        var (registry, ledger) = Dispatch(health, _ => false, error);
+        for (var call = 0; call < 10; call++)
+            Assert.False((await RunAsync(registry, "auto-tag.md")).Ok);
+
+        Assert.Null(health.UnavailableReason("claude"));
+        var executions = ledger.Query().Events.Where(entry => entry.Kind == "executed").ToList();
+        Assert.Equal(10, executions.Count);
+        Assert.All(executions, entry => Assert.Equal((false, cause), (entry.ProviderFailure, entry.Cause)));
+    }
+
+    [Fact]
+    public void A_call_that_is_no_outage_is_not_a_success_either()
+    {
+        var health = new ProviderRoutingHealth(new Clock());
+        for (var call = 0; call < 4; call++) health.Observe("claude", ProviderCallCauses.LimitReached);
+        for (var call = 0; call < 10; call++) health.Observe("claude", ProviderCallCauses.OutputLimitReached);
+        Assert.Null(health.UnavailableReason("claude"));
+        health.Observe("claude", ProviderCallCauses.LimitReached);
+        Assert.NotNull(health.UnavailableReason("claude"));
+
+        // Neither does it lift the open block.
+        health.Observe("claude", ProviderCallCauses.Stopped);
+        Assert.NotNull(health.UnavailableReason("claude"));
+    }
+
+    [Fact]
+    public void Opening_a_block_writes_one_log_line_with_the_provider_and_the_causes()
+    {
+        var log = new LineLog();
+        var health = new ProviderRoutingHealth(new Clock(), log);
+        for (var call = 0; call < 3; call++) health.Observe("claude", ProviderCallCauses.SignInRejected);
+        health.Observe("claude", ProviderCallCauses.Completed);
+        Assert.Empty(log.Lines);
+        health.Observe("claude", ProviderCallCauses.TimedOut);
+
+        var line = Assert.Single(log.Lines);
+        Assert.Contains("provider=claude", line);
+        Assert.Contains("causes=sign-in-rejected=3, timed-out=1", line);
+    }
+
+    [Theory]
+    [InlineData(RunStatuses.Completed, 0, null, ProviderCallCauses.Completed)]
+    [InlineData(RunStatuses.Stopped, 143, null, ProviderCallCauses.Stopped)]
+    [InlineData(RunStatuses.Failed, 1, "API Error: Claude's response exceeded the 32000 output token maximum.", ProviderCallCauses.OutputLimitReached)]
+    [InlineData(RunStatuses.Failed, 1, "  curl: (7) connection refused", ProviderCallCauses.Unknown)]
+    [InlineData(RunStatuses.Failed, 1, null, ProviderCallCauses.Unknown)]
+    [InlineData(RunStatuses.Failed, 1, RejectedSignIn, ProviderCallCauses.SignInRejected)]
+    public void A_local_coding_run_reports_the_cause_its_output_shows(
+        string status, int exitCode, string? stderr, string expected)
+    {
+        CliOutputLine[] output = stderr is null ? [] : [new() { Stream = "stderr", Text = stderr }];
+
+        Assert.Equal(expected, AgentStudio.Runner.ProjectRunner.ExecutionCause("claude",
+            new() { Status = status, ExitCode = exitCode }, output));
+    }
+
     private static Task<CliOneShotResult> RunAsync(CliOneShotRegistry registry, string template)
         => registry.Require("claude").RunAsync(new("claude", ModelIds.ClaudeSonnet5, "bounded prompt")
             { Source = "result-summary", TemplateRef = template });
 
     private (CliOneShotRegistry Registry, ModelSelectionLedger Ledger) Dispatch(
-        ProviderRoutingHealth health, Func<CliOneShotRequest, bool> succeeds)
+        ProviderRoutingHealth health, Func<CliOneShotRequest, bool> succeeds, string error = RejectedSignIn)
     {
         var config = new ConfigurationBuilder().AddInMemoryCollection(
             new Dictionary<string, string?> { ["TaskRepository"] = _root }).Build();
@@ -111,7 +176,7 @@ public sealed class ProviderRoutingHealthTests : IDisposable
             ledger: new LoggingModelSelectionLedger(
                 NullLogger<LoggingModelSelectionLedger>.Instance, config, ledger: ledger),
             health: health);
-        return (new CliOneShotRegistry([new ScriptedOneShot(request => ScriptedOneShot.Answer(succeeds(request)))],
+        return (new CliOneShotRegistry([new ScriptedOneShot(request => ScriptedOneShot.Answer(succeeds(request), error: error))],
             modelSelection: selection), ledger);
     }
 
@@ -275,7 +340,8 @@ public sealed class ProviderRoutingHealthTests : IDisposable
             new HostQuotaClaimRequest(executor, "claude", account, new(account, generation)));
         quotaClaim.EnsureSuccessStatusCode();
 
-        for (var index = 0; index < 5; index++)
+        // The first run reaches the output limit and is no outage. The next five are.
+        for (var index = 0; index < 6; index++)
         {
             Assert.Null(health.UnavailableReason("claude"));
             await store.CreateTaskAsync(cardProject.ProjectId, new AgentStudio.TaskServer.Contracts.CreateTaskRequest($"Card {index}", "Fixture", "2-ready"),
@@ -289,8 +355,9 @@ public sealed class ProviderRoutingHealthTests : IDisposable
             var runId = claim.Run!.RunId;
             var lease = claim.Lease!;
             var facts = ExecutionOutcomeAdapter.Classify(new ExecutionRawFacts(runId, ExecutionAttemptKind.Coding,
+                ProviderTerminalEvent: index == 0 ? """{"type":"result","is_error":true,"stop_reason":"max_tokens"}""" : null,
+                StdErr: index == 0 ? null : "API Error: Unable to connect to API (ECONNREFUSED)",
                 ExitCode: 1, EffectiveCliType: "claude"));
-            Assert.Equal(ExecutionOutcomeKind.CliCrash, facts.Outcome);
             var completion = new CompleteRunRequest(executor, executor, lease.LeaseId, lease.Fence, facts.Outcome.ToString(),
                 "Fixture failure", IdempotencyKey: runId, Sequence: 1, OutcomeDecision: facts);
             await store.CompleteRunAsync(runId, completion, executor, default);
@@ -298,6 +365,8 @@ public sealed class ProviderRoutingHealthTests : IDisposable
 
             var receipt = Assert.Single(ledger.Query(eventId: "executed:" + claim.ModelSelection.LedgerId).Events);
             Assert.Equal(runId, receipt.AttemptId);
+            Assert.Equal(index == 0 ? (false, ProviderCallCauses.OutputLimitReached) : (true, ProviderCallCauses.NoConnection),
+                (receipt.ProviderFailure, receipt.Cause));
             Assert.Equal(host, receipt.Host);
             Assert.Equal(executor, receipt.ExecutorId);
             Assert.Equal(claim.Task!.TaskKey, receipt.TaskKey);
@@ -308,7 +377,7 @@ public sealed class ProviderRoutingHealthTests : IDisposable
         Assert.False((await PlanAsync("next-decision")).ShouldLaunch);
         var usage = Assert.Single(ledger.ExecutionUsage(clock.GetUtcNow(), new HashSet<string> { project }));
         Assert.Equal("claude", usage.Provider);
-        Assert.Equal(5, usage.Executions);
+        Assert.Equal(6, usage.Executions);
     }
 
     private sealed class StudioClients(WebApplicationFactory<Program> factory, WebApplicationFactoryClientOptions options)
@@ -363,6 +432,15 @@ public sealed class ProviderRoutingHealthTests : IDisposable
     public void Dispose()
     {
         if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);
+    }
+
+    private sealed class LineLog : ILogger<ProviderRoutingHealth>
+    {
+        public List<string> Lines { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) => Lines.Add(formatter(state, exception));
     }
 
     private sealed class Clock(DateTimeOffset? start = null) : TimeProvider

@@ -1060,10 +1060,16 @@ public sealed class ProjectBasicsEndpointsTests
                 displayName = "Create Must Roll Back",
                 shortCode = "CMR",
                 workspaceId = DefaultWorkspace.Id,
+                integrationBranch = "develop",
             });
 
             Assert.Equal(HttpStatusCode.InternalServerError, response.StatusCode);
             Assert.False(Directory.Exists(Path.Combine(taskRepository, "projects", "PROJ-001")));
+            // Both settings are stored by name: a later project of this name must not inherit them.
+            Assert.True(string.IsNullOrEmpty(factory.Services.GetRequiredService<ProjectSettingsService>()
+                .Get("Create Must Roll Back").IntegrationBranch));
+            Assert.Equal("off", factory.Services.GetRequiredService<AgentStudio.Deploy.DeployStore>()
+                .ReadSettings("Create Must Roll Back").QuickChanges);
             Assert.Empty(await client.GetFromJsonAsync<List<ProjectSummary>>("/api/projects") ?? []);
             Assert.Empty(new ProjectRegistry(
                 BuildConfiguration(taskRepository), NullLogger<ProjectRegistry>.Instance).List());

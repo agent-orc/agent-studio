@@ -25,6 +25,8 @@ export class MobileInstallService {
   private readonly inBrowser = signal(!installed());
   private readonly event = signal<InstallPromptEvent | null>(null);
   readonly offered = computed(() => this.inBrowser() && this.visits() > 0 && this.visits() <= FIRST_VISITS);
+  /** The app runs from the home screen. */
+  readonly installed = computed(() => !this.inBrowser());
   /** The browser can install the app itself. */
   readonly canPrompt = computed(() => this.event() !== null);
   /** The device whose steps the menu shows; null shows both. */

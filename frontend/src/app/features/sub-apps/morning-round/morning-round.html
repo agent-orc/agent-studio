@@ -1,2 +1,47 @@
-<app-empty-state testid="morning-round-empty" title="Nothing here yet"
-                 body="The figures and latest reports of the team will appear here." />
+<ng-template #subject>
+  @if (projects().length > 1) {
+    <span class="project">
+      <select class="project__select" data-testid="morning-round-project" aria-label="Project" (change)="choose($event)">
+        @if (!project()) { <option value="" selected disabled>Choose a project</option> }
+        @for (option of projects(); track option.id) {
+          <option [value]="option.segment" [selected]="option.id === project()?.id">{{ option.name }}</option>
+        }
+      </select>
+      <app-studio-icon class="project__arrow" name="chevronDown" [size]="14" aria-hidden="true" />
+    </span>
+  } @else if (project(); as only) {
+    <p class="project project--only" data-testid="morning-round-project">{{ only.name }}</p>
+  }
+</ng-template>
+
+<ng-template #navigation>
+  @if (project()) { <app-round-rail [start]="start()" [stops]="stops()" [minutes]="minutes()" /> }
+</ng-template>
+
+@if (closed()) {
+  <app-empty-state title="Only the Owner can open this page" testid="morning-round-owner-only" />
+} @else if (round.projects.status() === 'error') {
+  <app-empty-state title="The projects could not be read" testid="morning-round-error" role="alert">
+    <button type="button" class="btn" data-testid="morning-round-reload" (click)="round.projects.reload()">Try again</button>
+  </app-empty-state>
+} @else if (unknownProject(); as name) {
+  <app-empty-state title="This project does not exist" testid="morning-round-unknown" [body]="'No active project is called ' + name + '.'">
+    @if (fallback(); as other) { <a class="btn" [href]="other.href">Open {{ other.name }}</a> }
+  </app-empty-state>
+} @else if (project(); as shown) {
+  <div class="round" data-testid="morning-round">
+    @if (setup(); as open) {
+      <app-round-setup [project]="shown" [member]="open.member" />
+    } @else if (stop(); as current) {
+      <app-round-member [seat]="current.seat" [stops]="stops()" [project]="shown" [overviewHref]="start().href" [minutesHref]="minutes().href" />
+    } @else if (minutes().current) {
+      <app-round-minutes [project]="shown" [stops]="stops()" />
+    } @else {
+      <app-round-start [stops]="stops()" [project]="shown" />
+    }
+  </div>
+} @else if (round.projects.hasValue()) {
+  <app-empty-state title="There is no project yet" testid="morning-round-empty" body="The round shows the team of one project." />
+} @else {
+  <app-loading-surface kind="list" label="Loading the projects" />
+}
