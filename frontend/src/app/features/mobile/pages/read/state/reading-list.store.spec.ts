@@ -35,6 +35,7 @@ describe('ReadingListStore', () => {
     expect(store.items().map(item => item.title)).toEqual(['Doc', 'What changed in version 1.0', 'Report from Quality']);
     expect(store.extrasFailed()).toBe(false);
     expect(store.find('Demo App', 'DEMO-W1')).toBe(store.find('PROJ-1', 'doc'));
+    expect(store.find('demo-app', 'doc')).toBe(store.find('PROJ-1', 'doc'));
     expect(store.find('PROJ-1', 'other')).toBeNull();
   });
 

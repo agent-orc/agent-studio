@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { exampleBoard, exampleDecisions, exampleGoal, exampleStatus, exampleTeam } from '../../src/app/features/goals/testing/goal-page.fixture';
 import { fixtureMilestoneList } from '../../src/app/features/progress-story/testing/milestone-fixtures';
 import type { GoalView } from '../../src/app/models/project-goals.model';
+import { chooseFullStudio } from '../helpers/mobile-phone';
 import { setTheme } from '../helpers/theme';
 
 // AGT-5559: every goal names one responsible member, a goal without one warns, stands first in
@@ -147,6 +148,7 @@ for (const [width, viewport] of Object.entries(VIEWPORTS)) {
 
     test('the list names the responsible member and puts goals without one first', async ({ page }) => {
       const backend = await mockStudio(page);
+      await chooseFullStudio(page);
       await page.goto('/#/workspace/team/goals:PROJ-002', { waitUntil: 'domcontentloaded' });
       const list = page.getByTestId('goals-page');
       const rows = list.locator('tbody tr');
@@ -174,6 +176,7 @@ for (const [width, viewport] of Object.entries(VIEWPORTS)) {
 
     test('the goal page refuses a start without a member and starts after the choice', async ({ page }) => {
       const backend = await mockStudio(page);
+      await chooseFullStudio(page);
       await page.goto('/#/goals/PROJ-002/MEMO-G10', { waitUntil: 'domcontentloaded' });
       const view = page.getByTestId('goal-page');
       await expect(view.getByTestId('goal-page-responsible')).toContainText('Harper');
@@ -206,6 +209,7 @@ for (const [width, viewport] of Object.entries(VIEWPORTS)) {
 
     test('the workspace Goals page names the member and offers Choose in the inspector', async ({ page }) => {
       const backend = await mockStudio(page);
+      await chooseFullStudio(page);
       await page.goto('/#/workspace/team/goals', { waitUntil: 'domcontentloaded' });
       const view = page.getByTestId('workspace-goals');
       const rows = view.getByTestId('workspace-goal-row');

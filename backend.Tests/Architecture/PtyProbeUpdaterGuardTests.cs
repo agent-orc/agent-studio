@@ -37,6 +37,7 @@ public sealed class PtyProbeUpdaterGuardTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Every_pty_spawn_site_carries_the_updater_guard()
     {
         var sites = ScanRepository();

@@ -72,7 +72,6 @@
         "features/structure",
         "features/studio-releases",
         "features/studio-shell",
-        "features/sub-apps",
         "features/summary",
         "features/task-detail",
         "features/task-pipeline",

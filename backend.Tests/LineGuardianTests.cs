@@ -197,6 +197,7 @@ public sealed class LineGuardianTests : IDisposable
         => Assert.Throws<JsonException>(() => LineGuardianClassifier.Parse(json));
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Role_and_rights_are_revision_locked()
     {
         Assert.Equal("guardian", LineGuardianRole.Descriptor.GetProperty("kind").GetString());

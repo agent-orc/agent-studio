@@ -129,6 +129,7 @@ public sealed class InstallationConnectivityTests
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData("one-box.json")]
     [InlineData("reverse-ssh-transition.json")]
     [InlineData("wireguard-direct.json")]

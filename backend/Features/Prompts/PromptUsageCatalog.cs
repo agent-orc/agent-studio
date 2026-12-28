@@ -97,6 +97,10 @@ internal static class PromptUsageCatalog
         {
             new PromptUsageRef("RuntimePromptService", "RenderModeFraming", "Coding-mode verification scope and public contract checklist injected via {{mode_framing}}."),
         },
+        ["mode-framing-picture-pairs.md"] = new[]
+        {
+            new PromptUsageRef("RuntimePromptService", "RenderModeFraming", "Before and after pictures and results/picture-pairs.json of a coding run that changes the interface."),
+        },
         ["documentation-impact-severity.md"] = new[]
         {
             new PromptUsageRef("RuntimePromptService", "RenderModeFraming", "Shared severity rules injected into the author checklist via {{documentation_impact_severity}}."),

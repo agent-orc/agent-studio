@@ -1,8 +1,9 @@
-# Root rights of studio-deploy-prepare@.service. Needs sudo 1.9.10 or newer.
+# Root rights of studio-deploy-prepare@.service and of studio-deploy --server-only. Needs sudo 1.9.10 or newer.
 # Install as /etc/sudoers.d/studio-deploy-prepare with owner root:root and mode 0440.
 # Set the preflight path to studio.preflight of /etc/agent-studio/studio-deploy.json.
 Cmnd_Alias STUDIO_DEPLOY_PREPARE = \
     /usr/local/sbin/studio-deploy-approve ^[0-9a-f]{40}$, \
-    /srv/agent-studio/website/preflight-start.sh ^v[0-9A-Za-z.-]+ 240$
+    /srv/agent-studio/website/preflight-start.sh ^v[0-9A-Za-z.-]+ 240$, \
+    /srv/agent-studio/website/preflight-start.sh ^v[0-9A-Za-z.-]+ 240 --then-live$
 
 studio-deploy ALL=(root) NOPASSWD: STUDIO_DEPLOY_PREPARE

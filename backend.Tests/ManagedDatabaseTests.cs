@@ -160,6 +160,7 @@ public sealed class ManagedDatabaseTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void JsonSchema_DeclaresTheDatabaseVocabulary()
     {
         using var schema = JsonDocument.Parse(File.ReadAllText(

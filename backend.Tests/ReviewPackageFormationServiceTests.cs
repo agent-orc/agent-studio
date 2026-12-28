@@ -20,6 +20,7 @@ namespace AgentStudio.Tests;
 /// freezes a per-member plan, and never changes a member's lane, card files or
 /// per-card review observations.
 /// </summary>
+[Trait("Category", "Guard")]
 public sealed class ReviewPackageFormationServiceTests : IDisposable
 {
     private const string Dossier = "docs/review-gate-packages/index.html";
