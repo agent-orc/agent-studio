@@ -26,7 +26,7 @@ public sealed partial class QuickChangeServiceTests
     public void The_sixth_open_change_waits_and_other_targets_and_projects_are_not_affected()
     {
         Start();
-        Store.InitializeQuickChanges(Project, QuickChangeModes.BetaAndMaster);
+        Store.InitializeChoices(Project, new(QuickChangeModes.BetaAndMaster, BetaReleaseModes.Owner));
         // Five open changes of another project take no place here.
         for (var i = 1; i <= QuickChangePlaces.MaxOpen; i++)
             Store.SaveQuickChange(new("other", "OT-" + i, QuickMarkTargets.Beta, null, null, null, QuickChangeStates.Prepared, null,
