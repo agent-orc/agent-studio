@@ -917,7 +917,9 @@ fields together return the same 400. A coordinator from before this field
 answers it with that 400, and its hold ends at the expiry. The networked deploy
 polls while `gateBusy` is true and rechecks the read-only preflight before
 switching. The [Docker deploy](setup/studio-deploy.md#chain) holds admission
-for 15 minutes at a time while it waits, and opens it at every exit.
+for 15 minutes at a time while it waits, and opens it at every exit. It closes
+admission again for at most five minutes of waiting before a way back that a
+failed [check](setup/studio-deploy.md#checks-and-watch) of the new version starts.
 
 `POST /api/operator/preflight/{restart|deploy}/override` is a T2 operation.
 An operator session with installation scope first receives `approval-required`;
