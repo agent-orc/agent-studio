@@ -144,23 +144,34 @@ public sealed class LocalFirstRunGitSetup
         var checkout = project.RepositoryPath;
         if (string.IsNullOrWhiteSpace(checkout))
         {
-            checkout = Path.Combine(_root, "checkouts", project.Id);
+            checkout = NetworkedRepositoryCheckout.FreePath(Path.Combine(_root, "checkouts", project.Id));
             Directory.CreateDirectory(Path.GetDirectoryName(checkout)!);
-            var targetAvailable = !Directory.Exists(checkout) && !File.Exists(checkout);
-            var (cloned, _) = targetAvailable
-                ? await _git.RunAsync(Path.GetDirectoryName(checkout)!,
-                    ["clone", "--", transport, checkout], environment, ct)
-                : (false, string.Empty);
+            var (cloned, _) = await _git.RunAsync(Path.GetDirectoryName(checkout)!,
+                ["clone", "--", transport, checkout], environment, ct);
             if (!cloned)
             {
-                if (targetAvailable && Directory.Exists(checkout))
+                if (Directory.Exists(checkout))
                     Directory.Delete(checkout, recursive: true);
                 var denied = existing with { State = "denied", FetchVerified = false, PushVerified = false };
                 _setups[id] = denied;
                 await PersistStatusAsync(denied, ct);
                 return denied;
             }
-            project = _projects.SetRepositoryPath(project.Id, checkout);
+            try
+            {
+                project = _projects.RegisterServerCheckout(project, checkout);
+            }
+            catch (Exception ex)
+            {
+                // The refused copy is not registered anywhere; the next attempt clones again.
+                NetworkedRepositoryCheckout.Discard(checkout);
+                // A new project starts its own copy. When that one is registered first, it is the one to verify.
+                if (ex is not InvalidOperationException
+                    || _projects.FindById(project.Id) is not { RepositoryPath: { Length: > 0 } registered } current
+                    || current.Urls.FirstOrDefault(url => url.Id == "repo")?.Url != origin) throw;
+                project = current;
+                checkout = registered;
+            }
         }
         if (string.IsNullOrWhiteSpace(project.RootPath))
             project = _projects.SetRootPath(project.Id, checkout);
@@ -320,7 +331,16 @@ public static class LocalFirstRunGitSetupEndpoints
         setups.MapGet("/{id}", (string id, LocalFirstRunGitSetup setup)
             => setup.Get(id) is { } status ? Results.Ok(status) : Results.NotFound());
         setups.MapPost("/{id}/verify", async (
-            string id, LocalFirstRunGitSetup setup, CancellationToken ct)
-            => await setup.VerifyAsync(id, ct) is { } status ? Results.Ok(status) : Results.NotFound());
+            string id, LocalFirstRunGitSetup setup, CancellationToken ct) =>
+        {
+            try
+            {
+                return await setup.VerifyAsync(id, ct) is { } status ? Results.Ok(status) : Results.NotFound();
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+        });
     }
 }

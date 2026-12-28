@@ -45,10 +45,16 @@ async function stubRunnerHost(page: Page): Promise<void> {
     if (route.request().method() !== 'GET') return route.continue();
     const now = new Date().toISOString();
     return route.fulfill({ json: [{
-      id: RUNNER, displayName: RUNNER, kind: 'service', registeredAt: now, lastSeenAt: now,
+      id: RUNNER, displayName: RUNNER, kind: 'agent-instance', registeredAt: now, lastSeenAt: now,
       runnerGitStatus: 'ready', runnerDaemonState: 'running', runnerActiveSlots: 0, runnerAvailableSlots: 2,
     }] });
   });
+  // The host registry lists a runner as a coding host by its reported capability.
+  await page.route('**/api/v1/management/remote-hosts', route => route.fulfill({ json: [{
+    runnerId: RUNNER, name: RUNNER, lastSeenAt: new Date().toISOString(),
+    capabilities: [{ key: 'executor:coding', isFresh: true, healthState: 'healthy', advertisedStatus: 'ready' }],
+    hostAdmission: { admissionState: 'open' },
+  }] }));
   await page.route(`**/api/clients/${RUNNER}/telemetry**`, route => route.fulfill({
     json: { clientId: RUNNER, window: '14d', points: [], findings: [] },
   }));
@@ -114,17 +120,16 @@ test.describe('your first task guide', () => {
     await page.getByTestId('onboard-project-display-name').fill(PROJECT);
     const shortCode = page.getByTestId('onboard-project-short-code');
     await shortCode.fill('FTD');
-    await page.getByTestId('onboard-project-repository-path').fill(repository);
-    await expect(dialog).toContainText('Execution location');
+    await page.getByTestId('onboard-project-repository-choice-folder').click();
+    await page.getByTestId('onboard-project-repository-folder').fill(repository);
+    await page.getByTestId('onboard-project-repository-folder-url').fill('https://github.com/acme/first-task-demo.git');
+    await page.getByTestId('onboard-project-more').click();
     const runner = page.getByTestId('onboard-project-runner');
     // Local coding is disabled on this stack: a checkout needs a runner host.
-    await expect(runner.locator('option[value="local"]')).toHaveText('Local (board and orchestration only)');
-    await runner.selectOption('local');
-    await expect(dialog.getByTestId('onboard-project-runner-required')).toContainText('Local coding is disabled');
-    await expect(page.getByTestId('onboard-project-submit')).toBeDisabled();
+    await expect(runner.locator('option[value="local"]')).toHaveText('Local host (Local coding is disabled)');
+    await expect(runner.locator('option[value="local"]')).toHaveJSProperty('disabled', true);
     await runner.selectOption(RUNNER);
-    await expect(dialog.getByTestId('onboard-project-runner-required')).toHaveCount(0);
-    await dialog.getByRole('heading', { name: 'Execution location' }).scrollIntoViewIfNeeded();
+    await runner.scrollIntoViewIfNeeded();
     await capture(page, 'create-project-dialog');
     // The isolated backend knows no runner principal, so the request drops the
     // stubbed runner and the project lands on the local host; the guide's
@@ -140,6 +145,7 @@ test.describe('your first task guide', () => {
     await page.getByTestId('onboard-project-submit').click();
     const response = await createdProject;
     expect(response.ok(), `${response.status()}: ${await response.text()}`).toBeTruthy();
+    await dialog.getByTestId('onboard-project-open-settings').click();
     await expect(dialog).toBeHidden({ timeout: 30_000 });
     await expect.poll(async () => (await api<WatchPath[]>('/api/watch-paths')).some(entry => entry.name === PROJECT),
       { timeout: 30_000 }).toBe(true);
@@ -158,7 +164,7 @@ test.describe('your first task guide', () => {
     await expect(card).toContainText('Ready tasks are offered automatically.');
     // The orchestrator's own host does not run coding in production builds.
     await expect(card.getByTestId('local-coding-disabled-warning')).toContainText(
-      'Coding tasks need a runner host with a source checkout');
+      'Ready coding tasks will wait until this project is routed to a remote runner.');
     await card.scrollIntoViewIfNeeded();
     await capture(page, 'execution-location-auto', card);
 
@@ -175,7 +181,8 @@ test.describe('your first task guide', () => {
     await expect(checklist).toBeVisible();
     await expect(checklist).toContainText('First-run checklist');
     for (const step of ['Owner account', 'Provider login on an execution host', 'GitHub read and write access',
-      'First project', 'Execution host', 'Proof run']) {
+      // The stack brings a project of its own, so the step names the chosen project's repository.
+      'Project repository', 'Execution host', 'Proof run']) {
       await expect(checklist).toContainText(step);
     }
     await expect(page.getByTestId('first-run-create-proof')).toHaveText(/Create sample card/);
@@ -196,7 +203,7 @@ test.describe('your first task guide', () => {
     });
     await moveJob(created.id, watchPath!.path, '5-human-review');
     await page.goto(`/?job=${encodeURIComponent(created.id)}&watchPath=${encodeURIComponent(watchPath!.path)}`);
-    const title = page.getByTestId('overview-title');
+    const title = page.getByTestId('task-header-title');
     await expect(title).toContainText('docs: add a project overview', { timeout: 30_000 });
     const accept = page.getByTestId('studio-triage-action-mark-done');
     await expect(accept).toContainText('Accept');

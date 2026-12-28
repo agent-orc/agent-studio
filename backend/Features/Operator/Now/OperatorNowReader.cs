@@ -46,7 +46,7 @@ internal sealed class OperatorNowReader(TaskScannerService scanner, TimelineLog 
             return allows;
         }
 
-        var zone = Part("timeZone", () => OperatorTimeZone.Read(workspaces, workspaceSettings), unavailable) ?? TimeZoneInfo.Utc;
+        var zone = Part("timeZone", () => Zone(workspaces, workspaceSettings), unavailable) ?? TimeZoneInfo.Utc;
         var board = scanner.TryGetPublishedBoard();
         var cards = Part("running", () => board is null ? null : Cards(board, Allows, now), unavailable);
         if (cards is null) unavailable.Add("counts");
@@ -148,6 +148,10 @@ internal sealed class OperatorNowReader(TaskScannerService scanner, TimelineLog 
         return OperatorNowProjection.Health(items ?? [], hosts, stalled, ready,
             name => projects.FindByIdOrDisplayName(name)?.DisplayName ?? name);
     }
+
+    /// <summary>The zone the workspace counts its days in; UTC while none is set.</summary>
+    internal static TimeZoneInfo Zone(WorkspaceRegistry workspaces, WorkspaceSettingsService workspaceSettings)
+        => OperatorTimeZone.Read(workspaces, workspaceSettings);
 
     private string ProjectName(TaskInfo task)
         => (projects.FindByStorageLocation(task.WatchPath) ?? projects.FindByIdOrDisplayName(task.ProjectName))?.DisplayName

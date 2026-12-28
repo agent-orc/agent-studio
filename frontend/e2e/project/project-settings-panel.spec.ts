@@ -22,7 +22,7 @@ const topics = [
 ] as const;
 const blocks = {
   general: ['app-project-basics-card', 'app-morning-round-speech-settings', 'app-project-detail'],
-  repository: ['app-project-basics-card', 'app-project-repository-card', 'app-server-checkout-notice'],
+  repository: ['app-project-basics-card', 'app-project-repository-card'],
   agents: ['app-project-basics-card', 'app-project-cli-environment-section', 'app-autonomy-slider', 'app-project-detail'],
   execution: ['app-project-execution-definition', 'app-execution-assignment-card', 'app-parallel-execution-card', 'app-project-detail'],
   review: ['app-quality-studio-connection-settings', 'app-acceptance-rail-settings', 'app-green-deploy-release-settings', 'app-batch-settings', 'app-brief-check-settings-card', 'app-project-detail'],
@@ -100,8 +100,9 @@ test('the tab strip scrolls inside the bar and reveals the active topic', async 
 
 for (const [key, topic, field] of [
   ['repository-url', 'repository', 'project-basics-repository-url'],
-  ['repository-path', 'repository', 'project-basics-repository-path'],
-  ['server-checkout', 'repository', 'project-basics-repository-path'],
+  ['project-name', 'general', 'project-basics-display-name'],
+  ['short-code', 'general', 'project-basics-short-code'],
+  ['project-workspace', 'general', 'project-basics-workspace'],
   ['integration-branch', 'repository', 'project-integration-branch-input'],
   ['commit-co-author', 'repository', 'project-commit-co-author-name'],
   ['execution-runner', 'execution', 'project-execution-host-select'],
@@ -114,12 +115,13 @@ for (const [key, topic, field] of [
   });
 }
 
-for (const [key, topic] of [['repository-visibility', 'repository'], ['verify-definition', 'execution']] as const) {
+for (const [key, topic] of [['repository-visibility', 'repository'], ['repository-path', 'repository'],
+  ['server-checkout', 'repository'], ['verify-definition', 'execution']] as const) {
   // These rows hold buttons only; focus on one of them would read as a choice.
   test(`a remedy link for ${key} focuses its row`, async ({ page }) => {
     await page.goto(`/#/projects/${slug}/settings/${topic}?field=${key}`);
     await expect(page.getByTestId('project-settings-title')).toHaveText(titles[topic]);
-    const row = page.locator(`[data-setting-key="${key}"]`);
+    const row = page.locator(`[data-setting-key~="${key}"]`).first();
     await expect(row).toBeFocused();
     await expect(row).toBeInViewport();
   });
@@ -220,8 +222,8 @@ test('owner can configure and test a production incident webhook', async ({ page
 });
 
 
-test('Owner changes the deploy class, automatic hold and quick changes', async ({ page }) => {
-  let settings = { deployClass: 'K2', holdAutomatic: false, quickChanges: 'off' };
+test('Owner changes the deploy class, hold, quick changes and who releases the Beta', async ({ page }) => {
+  let settings = { deployClass: 'K2', holdAutomatic: false, quickChanges: 'off', betaReleaseBy: 'owner' };
   const note = 'This application has no Beta. Declare one in the deploy settings.';
   const response = () => ({ ...settings, quickChangesNote: settings.quickChanges === 'off' ? null : note });
   await page.route(/\/api\/projects\/[^/]+\/deploy\/settings$/, async route => {
@@ -235,13 +237,14 @@ test('Owner changes the deploy class, automatic hold and quick changes', async (
   const section = page.getByTestId('deploy-class-settings');
   await expect(section.getByLabel('Deploy class')).toHaveValue('K2');
   await section.getByLabel('Deploy class').selectOption('K1');
-  await section.getByLabel('Hold automatic K1 deployment').check();
+  await section.getByLabel('Hold releases').check();
   await expect(section.getByLabel('Quick changes')).toHaveValue('off');
   await expect(section.getByTestId('quick-changes-note')).toHaveCount(0);
   await section.getByLabel('Quick changes').selectOption({ label: 'Beta only' });
+  await section.getByLabel('Beta release by').selectOption({ label: 'Release manager' });
   await section.getByRole('button', { name: 'Save deploy settings' }).click();
   await expect(section.getByRole('status')).toHaveText('Deploy settings saved.');
-  expect(settings).toEqual({ deployClass: 'K1', holdAutomatic: true, quickChanges: 'beta' });
+  expect(settings).toEqual({ deployClass: 'K1', holdAutomatic: true, quickChanges: 'beta', betaReleaseBy: 'release-manager' });
   await expect(section.getByTestId('quick-changes-note')).toHaveText(note);
   const dir = process.env.JOB_RESULTS_DIR ?? results;
   fs.mkdirSync(dir, { recursive: true });

@@ -37,6 +37,7 @@ public sealed record OperatorAttentionItem(
         or OperatorDecisionTypes.PushBlocked or OperatorDecisionTypes.ServerCheckoutDamaged or OperatorDecisionTypes.BatchRecordUnreadable or OperatorDecisionTypes.ReleasePending
         or OperatorDecisionTypes.ProviderSignInRequired or OperatorDecisionTypes.TeamRightsEnding or OperatorDecisionTypes.TeamStandstill or DecisionDeskPersonSteps.HostHandoffType || options is { Count: > 0 } || requiresApproval;
     internal bool RequiresPersonalApproval { get; init; }
+    internal DecisionDue? Due { get; init; }
     public bool CanDismiss { get; init; }
     /// <summary>AGT-5018: a Human review occurrence of a concept card waiting for its concept review.</summary>
     public bool ConceptReview { get; init; }
@@ -101,6 +102,7 @@ public static class OperatorAttention
             {
                 PlainReason = fact.PlainReason ?? Operator.PlainReason.Of(fact.Reason),
                 RequiresPersonalApproval = fact.RequiresPersonalApproval,
+                Due = fact.Due,
                 ConceptReview = board?.IsConceptReview(fact) == true,
                 StepCategory = fact.StepCategory,
                 TeamStandstill = fact.TeamStandstill,

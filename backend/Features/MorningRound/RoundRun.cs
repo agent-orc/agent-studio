@@ -29,6 +29,10 @@ public static class RoundRunMemberStates
     public const string Running = "running";
     public const string Written = "written";
     public const string Failed = "failed";
+    /// <summary>The member was asked for an objection and has one.</summary>
+    public const string Objected = "objected";
+    /// <summary>The member was asked for an objection and has none.</summary>
+    public const string None = "none";
 }
 
 public sealed record RoundRunRequest(string? Scope, IReadOnlyList<string>? InstanceIds = null, bool? AllowOverLimit = null);
@@ -43,13 +47,24 @@ public sealed record RoundStartedBy(string Kind, string Name)
 }
 
 public sealed record RoundRun(string Id, DateTime StartedAtUtc, DateTime? FinishedAtUtc, RoundStartedBy StartedBy, long Tokens,
-    IReadOnlyList<RoundRunMember> Members);
+    IReadOnlyList<RoundRunMember> Members)
+{
+    /// <summary>The sessions that asked for an objection; null in a run that asked nobody.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<RoundRunMember>? ObjectionSessions { get; init; }
+    /// <summary>What they led to; null while they run and in a run that asked nobody.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public RoundObjections? Objections { get; init; }
+}
 
 public sealed record RoundRunMember(string InstanceId, string RoleId, string State, DateTime? StartedAtUtc, DateTime? FinishedAtUtc,
     long Tokens, IReadOnlyList<string> Skills)
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Reason { get; init; }
+    /// <summary><c>objection</c> or <c>proof</c> for a session after the texts.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Step { get; init; }
 }
 
 /// <summary>The stored settings. <see cref="ChangedAtUtc"/> keeps a round that is switched on after its start from running late the same day.</summary>
@@ -64,9 +79,20 @@ internal sealed record StoredRoundRun(string Id, DateOnly Date, DateTime Started
 {
     internal bool IsOpen => FinishedAtUtc is null;
 
-    internal RoundRun View() => new(Id, StartedAtUtc, FinishedAtUtc, StartedBy, Members.Sum(member => member.Tokens),
-        Members.Select(member => new RoundRunMember(member.InstanceId, member.RoleId, member.State, member.StartedAtUtc, member.FinishedAtUtc,
-            member.Tokens, member.Skills) { Reason = member.Reason }).ToArray());
+    /// <summary>The sessions after the texts (AGT-5547); null until they are planned and in a run without them.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<StoredRoundMember>? ObjectionSessions { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public RoundObjections? Objections { get; init; }
+
+    /// <summary>The sessions of all steps.</summary>
+    internal IEnumerable<StoredRoundMember> Sessions => Members.Concat(ObjectionSessions ?? []);
+
+    internal RoundRun View() => new(Id, StartedAtUtc, FinishedAtUtc, StartedBy, Sessions.Sum(session => session.Tokens),
+        Members.Select(member => member.View()).ToArray())
+    {
+        ObjectionSessions = ObjectionSessions?.Select(session => session.View()).ToArray(), Objections = Objections,
+    };
 }
 
 /// <summary>
@@ -79,6 +105,11 @@ internal sealed record StoredRoundMember(string InstanceId, string RoleId, DateT
     public IReadOnlyList<string> Skills { get; init; } = [];
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyDictionary<string, string>? Values { get; init; }
+    /// <summary>Null for the session of a text, else one of <see cref="AgentStudio.TeamMembers.RoundSteps"/>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Step { get; init; }
+
+    internal RoundRunMember View() => new(InstanceId, RoleId, State, StartedAtUtc, FinishedAtUtc, Tokens, Skills) { Reason = Reason, Step = Step };
 
     internal bool IsOpen => State is RoundRunMemberStates.Waiting or RoundRunMemberStates.Running;
 

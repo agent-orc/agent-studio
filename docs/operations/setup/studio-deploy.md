@@ -9,11 +9,11 @@ Run the chain on the Studio host after the owner's approval for this K3 deployme
 
 ## Configure the installation
 
-Copy [studio-deploy.example.json](../../../deploy/compose/scripts/studio-deploy.example.json) to `/etc/agent-studio/studio-deploy.json` and set the installed values. `STUDIO_DEPLOY_CONFIG` or `--config` selects another file. Use the Studio host's local hostname and paths and SSH targets in OpenSSH form, such as a configured alias or `user@host`. `gate.studioSshHost` is the gate name the API itself uses. It may differ from the operator's SSH destination. The Studio and engine Compose projects each use their own `.env`. Set `studio.engineEnvFile` when the engine uses another environment file. Run as the stack operator with Docker access, Python 3 and PyYAML. Give that account a private journal directory, write access to the stack configuration, catalog and runner incoming directory, and the installed sudo rules for the preflight wrapper and runner promotion. The preflight wrapper must be installed beside the Studio Compose files so it resolves the live data mounts.
+Copy [studio-deploy.example.json](../../../deploy/compose/scripts/studio-deploy.example.json) to `/etc/agent-studio/studio-deploy.json` and set the installed values. `STUDIO_DEPLOY_CONFIG` or `--config` selects another file. Use the Studio host's local hostname and paths and SSH targets in OpenSSH form, such as a configured alias or `user@host`. `gate.studioSshHost` is the gate name the API itself uses. It may differ from the operator's SSH destination. The Studio and engine Compose projects each use their own `.env`. Set `studio.engineEnvFile` when the engine uses another environment file. Run as the stack operator with Docker access, Python 3 and PyYAML. Give that account a private journal directory, write access to the stack configuration and the catalog, and the installed sudo rules for the preflight wrapper and runner promotion. The preflight wrapper must be installed beside the Studio Compose files so it resolves the live data mounts.
 
-Supply `STUDIO_DEPLOY_TOKEN` through the operator's environment from the installation's credential store. It needs project access to read batch state, `workspace.operate` with installation scope to close and open integration admission, the workspace grant to upsert deployment history and, when rolling KORI, the client drain and resume permissions. The [checks](#checks-and-watch) need more rights, listed there. Keep the token out of configuration, command arguments and logs. SSH host keys and access must already be configured for both destinations.
+Supply `STUDIO_DEPLOY_TOKEN` through the operator's environment from the installation's credential store. It needs project access to read batch state, `workspace.operate` with installation scope to close and open integration admission, the workspace grant to upsert deployment history and, for the [hosts](#runner-hosts), the client drain and resume permissions. The [checks](#checks-and-watch) need more rights, listed there. Keep the token out of configuration, command arguments and logs. SSH host keys and access must already be configured for both destinations.
 
-Keep the review stack's `REVIEW_IMAGE_REF` parameter wired to every configured service. Supply the immutable review base image from the existing review build, register a distinct client for each configured service, and set each work root to that client's disposable work directories. The review SSH account needs Docker and a non-interactive `sudo -n lsof` rule for those roots. Quarantine moves old directories to a sibling named `<root>-deploy-stale`. The catalog reads the review runner directory from the running container. The configured Studio runner services are the coding and review units managed by `agent-runner-deploy`.
+Keep the review stack's `REVIEW_IMAGE_REF` parameter wired to every configured service. Supply the immutable review base image from the existing review build, register a distinct client for each configured service, and set each work root to that client's disposable work directories. The review SSH account needs Docker and a non-interactive `sudo -n lsof` rule for those roots. Quarantine moves old directories to a sibling named `<root>-deploy-stale`. The catalog reads the review runner directory from the running container. The configured Studio runner services are the coding and review units managed by `agent-runner-deploy`. `studio.runnerClients` lists the client IDs of these services in Studio, and each service below `review.services` has a `role` of `review` or `coding`. See [Runner hosts](#runner-hosts).
 
 ## Files for open tabs
 
@@ -151,7 +151,7 @@ Step 7 starts two versions one after the other on the same copy of the live data
 | `not-started` | There is no running live container or no access state, the new version did not stop, or Docker did not start the live image. |
 | `not-reported` | The installed preflight is older than this check. Do the Owner step below. |
 
-`seconds` is the time until the live version was healthy, had stopped or reached its limit. It is 0 when the live version was not started. Every result except `healthy` adds the Owner fact `no-way-back`. The preparation still ends as `prepared`, because the new version itself is fine. The reason is in `preflight.log`. This service only records the fact. A person who starts the switch by hand must read `ownerFacts` first. The check covers one card and the start with all existing data. It does not try every kind of record.
+`seconds` is the time until the live version was healthy, had stopped or reached its limit. It is 0 when the live version was not started. Every result except `healthy` adds the Owner fact `no-way-back`. The preparation still ends as `prepared`, because the new version itself is fine. The reason is in `preflight.log`. The preparation only records the fact. Studio lets this version start only [after the Owner has started it](../studio-versions.md#what-needs-the-owner). The check covers one card and the start with all existing data. It does not try every kind of record.
 
 **Owner step.** Install both files of the preflight beside the Compose files, in the directory of `studio.preflight`. First [update the scripts of the unit](#install-or-update-the-unit). Older scripts end the preflight step after 300 seconds, which is too short for two starts. Run this from the same trusted checkout:
 
@@ -174,7 +174,7 @@ The two lines are `reverse-start=healthy seconds=<n>` and `result=healthy second
 
 ### Owner facts
 
-Starting the old version does not undo a change of stored data, rights, sign-in or server setup. Step 7 of a preparation therefore compares the live version with the new one and lists such changes in `ownerFacts`. After the comparison it starts the live version on the copy and adds `no-way-back` to the same list if that [way back](#way-back-on-the-copy) is not proven. The result is information for the operator. It stops nothing. The list applies to the `liveCommit` of the same file. The switch does not compare again. If another version became live after the preparation, [`--switch`](#switch-a-prepared-version) refuses the attempt. The whole chain by hand with `--prepared` accepts it, but the list is then out of date. Prepare the version again to get a current list.
+Starting the old version does not undo a change of stored data, rights, sign-in or server setup. Step 7 of a preparation therefore compares the live version with the new one and lists such changes in `ownerFacts`. After the comparison it starts the live version on the copy and adds `no-way-back` to the same list if that [way back](#way-back-on-the-copy) is not proven. Studio starts a version with such changes or without a proven way back only [after the Owner has started it](../studio-versions.md#what-needs-the-owner). The list applies to the `liveCommit` of the same file. The switch does not compare again. If another version became live after the preparation, [`--switch`](#switch-a-prepared-version) refuses the attempt. The whole chain by hand with `--prepared` accepts it, but the list is then out of date. Prepare the version again to get a current list.
 
 The log, the note of step 7 and the note of the attempt carry the result of the comparison as one line, or `Owner facts: none`. The line is written before the second start. A way back that is not proven therefore has its own line, `Way back not proven: <result>. Owner fact no-way-back`:
 
@@ -214,14 +214,14 @@ A missing file, a missing field or a value of another type counts as not readabl
 
 ### Switch a prepared version
 
-After the owner's approval, a person starts the switch. Set `attempt` to the `id` in `prepared.json`.
+A person starts the switch. Studio decides [whether the version may be switched now](../studio-versions.md#when-a-version-may-start). If the version needs the Owner, start the unit once, so that Studio knows the version. After the Owner has started its commit with `POST /api/operations/studio-version/start`, start the unit again. Set `attempt` to the `id` in `prepared.json`.
 
 ```sh
 sudo systemctl start --no-block "studio-deploy-switch@$attempt.service"
 sudo journalctl -fu "studio-deploy-switch@$attempt.service"
 ```
 
-The unit runs `studio-deploy --switch <attempt>`. It has no timer and needs no laptop. It accepts only an attempt with the outcome `prepared`, and does this:
+The unit runs `studio-deploy --switch <attempt>`. It has no timer and needs no laptop. It accepts only an attempt with the outcome `prepared`. It asks Studio before step 1 and again after step 3, and ends without closing admission unless the answer is `may-start`. Two minutes without an answer end it as well. Then it does this:
 
 1. It compares the commit, the image IDs, the agent-host release and the gate worker again (step 1 of the [chain](#chain), without a build). It stops if one of them changed, or if another version became live after the preparation. Then prepare the commit again. It also adds the [files for open tabs](#files-for-open-tabs) again.
 2. It reserves the way back: the images that the current settings name are the running ones and are on the disk, and the Docker disk and the journal disk have 5 GB free each.
@@ -232,16 +232,16 @@ The unit runs `studio-deploy --switch <attempt>`. It has no timer and needs no l
 
 Stopping the unit with `sudo systemctl stop` before the watch ends the attempt and takes a started switch back, which can take up to 20 minutes. During the watch the new version keeps running, and `studio-deploy-resume.service` starts the watch again. To end that watch too, stop the resume unit as well. The marker `switch-pending` then stays, and the watch starts again at the next start of the resume unit or the server.
 
-The hosts follow by hand after the watch. Until then `switch-pending` blocks them, so they stay on the old version. Load `STUDIO_DEPLOY_TOKEN` from the credential store and run steps 10 to 13 under the same account:
+After the watch the [runner hosts](#runner-hosts) follow by themselves. The server switch does not wait for them. The switch and the hosts each write their own deploy record.
+
+To run the whole chain by hand instead, load `STUDIO_DEPLOY_TOKEN` from the credential store and run this under the same account:
 
 ```sh
 sudo -H --preserve-env=STUDIO_DEPLOY_TOKEN -u studio-deploy \
-  /opt/agent-studio-deploy/current/deploy/compose/scripts/studio-deploy --commit "$commit" --prepared "$attempt" --hosts
+  /opt/agent-studio-deploy/current/deploy/compose/scripts/studio-deploy --commit "$commit" --prepared "$attempt"
 ```
 
-`--hosts` refuses a commit that is not live on the server. Add `--skip-kori` if the attempt has no review image. The switch and the hosts each write their own deploy record.
-
-To run the whole chain by hand instead, use the same command without `--hosts`. `--prepared` then reuses the passed verification and the review image (steps 2 and 3) and runs all other steps, including the catalog and the preflight. If another version became live after the preparation, it compares the repeated tests with that version again. `--prepared` cannot be combined with `--accept-red-verification` or `--dry-run`.
+`--prepared` then reuses the passed verification and the review image (steps 2 and 3) and runs all other steps, including the catalog and the preflight. It asks Studio in the same way as the switch unit. After a successful switch the same process updates the hosts. If another version became live after the preparation, it compares the repeated tests with that version again. `--prepared` cannot be combined with `--accept-red-verification` or `--dry-run`.
 
 Use the same account for the preparation, the switch and the hosts. Files that root creates in the journal or the catalog directory can block the next preparation. Run reporting needs root to read its token file. A switch under this account therefore prints a warning and continues without run reports.
 
@@ -282,14 +282,16 @@ The switch unit and the resume unit use the same account and need more:
 
 They use no sudo rule. They run beside the containers and the runner services that the chain restarts, and only have an order after Docker, no dependency on it. The configuration is refused if `studio.runnerServices` names a `studio-deploy` unit.
 
-The hosts by hand also need write access to the runner incoming directory and the sudo rule for `agent-runner-deploy --restart-review-drain`.
+`studio-deploy-hosts.service` uses the same account and token. It also needs two sudo rules without a password: `agent-runner-deploy --closed-host` with a directory of `runnerBuildRoot`, and `agent-runner-deploy activate` with a release ID. Both install or start only a release whose digest root has approved.
 
-[studio-deploy-prepare.sudoers](../../../deploy/systemd/studio-deploy-prepare.sudoers) holds the rules. The last one is only for `--server-only`:
+[studio-deploy-prepare.sudoers](../../../deploy/systemd/studio-deploy-prepare.sudoers) holds the rules. The third one is only for `--server-only`, and the last two are for the hosts:
 
 ```text
 studio-deploy ALL=(root) NOPASSWD: /usr/local/sbin/studio-deploy-approve ^[0-9a-f]{40}$, \
     /srv/agent-studio/website/preflight-start.sh ^v[0-9A-Za-z.-]+ 240$, \
-    /srv/agent-studio/website/preflight-start.sh ^v[0-9A-Za-z.-]+ 240 --then-live$
+    /srv/agent-studio/website/preflight-start.sh ^v[0-9A-Za-z.-]+ 240 --then-live$, \
+    /usr/local/sbin/agent-runner-deploy ^--closed-host /srv/agent-studio/runner-builds/[0-9a-f]{40}$, \
+    /usr/local/sbin/agent-runner-deploy ^activate [A-Za-z0-9][A-Za-z0-9._-]{0\,63}$
 ```
 
 `studio-deploy-approve <commit>` writes `<runnerApprovals>/<release-id>.sha256`. It takes the paths from the root-owned configuration and refuses in these cases:
@@ -303,7 +305,7 @@ It gets the digest from `agent-runner-deploy --release-digest` and never execute
 
 ### Install or update the unit
 
-The unit runs an installed copy of the scripts, never the scripts of the target commit. Run these commands on the Studio host from a trusted checkout of the approved script version. The script paths are fixed in the units. Repeat the first block to update the scripts. An installation from before the [checks](#checks-and-watch) also needs the steps in [Add the checks to an existing installation](#add-the-checks-to-an-existing-installation) before its next switch.
+The unit runs an installed copy of the scripts, never the scripts of the target commit. Run these commands on the Studio host from a trusted checkout of the approved script version. The script paths are fixed in the units. Repeat the first block to update the scripts. An installation from before the [checks](#checks-and-watch) also needs the steps in [Add the checks to an existing installation](#add-the-checks-to-an-existing-installation) before its next switch. One from before the [runner hosts](#runner-hosts) step needs [Add the hosts to an existing installation](#add-the-hosts-to-an-existing-installation).
 
 ```sh
 (
@@ -317,16 +319,17 @@ The unit runs an installed copy of the scripts, never the scripts of the target 
     sudo tar -xf - --no-same-owner -C "/opt/agent-studio-deploy/$sha"
   sudo ln -sfnT "$sha" /opt/agent-studio-deploy/current
   sudo install -m 0755 deploy/compose/scripts/studio-deploy-approve /usr/local/sbin/studio-deploy-approve
-  # Set the preflight path in the file first if studio.preflight differs from the example.
+  # Set the paths in the file first if studio.preflight or studio.runnerBuildRoot differs from the example.
   sudo visudo -cf deploy/systemd/studio-deploy-prepare.sudoers
   sudo install -m 0440 deploy/systemd/studio-deploy-prepare.sudoers /etc/sudoers.d/studio-deploy-prepare
   sudo install -m 0644 deploy/systemd/studio-deploy-prepare@.service deploy/systemd/studio-deploy-switch@.service \
     deploy/systemd/studio-deploy-resume.service deploy/systemd/studio-deploy-load.service \
-    deploy/systemd/studio-deploy-load.timer /etc/systemd/system/
+    deploy/systemd/studio-deploy-load.timer deploy/systemd/studio-deploy-hosts.service \
+    deploy/systemd/studio-deploy-hosts.timer /etc/systemd/system/
   sudo systemctl daemon-reload
   systemd-analyze verify "/etc/systemd/system/studio-deploy-prepare@$sha.service" \
     /etc/systemd/system/studio-deploy-switch@prepare.service /etc/systemd/system/studio-deploy-resume.service \
-    /etc/systemd/system/studio-deploy-load.timer
+    /etc/systemd/system/studio-deploy-load.timer /etc/systemd/system/studio-deploy-hosts.timer
   sudo systemctl enable studio-deploy-resume.service
 )
 ```
@@ -374,7 +377,17 @@ After the configuration and the journal directory exist, start the load samples 
 sudo systemctl enable --now studio-deploy-load.timer
 ```
 
-If an existing stack operator account already has these rights, use its name in the sudo rule and in a drop-in with `User=` for all four services (`sudo systemctl edit studio-deploy-prepare@.service`, and the same for `studio-deploy-switch@.service`, `studio-deploy-resume.service` and `studio-deploy-load.service`).
+After `agent-runner-deploy` with the option `--closed-host` is installed on this host, let the [runner hosts](#runner-hosts) follow each switch:
+
+```sh
+sudo systemctl enable --now studio-deploy-hosts.timer
+```
+
+If an existing stack operator account already has these rights, use its name in the sudo rule and in a drop-in with `User=` for all five services (`sudo systemctl edit studio-deploy-prepare@.service`, and the same for `studio-deploy-switch@.service`, `studio-deploy-resume.service`, `studio-deploy-load.service` and `studio-deploy-hosts.service`).
+
+#### Install the scripts that ask Studio
+
+Install scripts that ask Studio only when the live version already has the route `/api/operations/studio-version`. An older version cannot answer, so no prepared version would start. If newer scripts are already installed, switch once by hand with `--commit` and without `--prepared`. A version that was prepared with older scripts and has no `ownerFacts` must be prepared again.
 
 #### Add the checks to an existing installation
 
@@ -384,6 +397,17 @@ Do this once, after the first block has installed the scripts and units with the
 2. If the other units have a drop-in with `User=`, add the same drop-in to `studio-deploy-load.service`.
 3. Start `studio-deploy-load.timer` as above, at least 35 minutes before the next switch. Without an older sample the load check reports `not measured`.
 4. Decide on the [test project](#load-records-and-rights). Without `watch.testProject` in the configuration the check reports `not configured`, and no other change of the configuration is needed.
+
+#### Add the hosts to an existing installation
+
+Do this once. Without steps 1 and 2 the next switch is refused, and nothing changes on the server.
+
+1. Add `studio.runnerClients` to `/etc/agent-studio/studio-deploy.json`: the client IDs of the services in `studio.runnerServices`, which are the values of `RUNNER_ID` in their environment files. `studio.runnerIncoming` is no longer read.
+2. Add `"role": "review"` or `"role": "coding"` to each service below `review.services`.
+3. Update `agent-runner-deploy` on this host with the [host provisioning step](linux-runner-host.md#sanctioned-role-configuration-changes) `sudo ./scripts/harden-agent-runner-host.sh --apply`. An older one does not know `--closed-host` and `activate`, and the update of the agent host then fails before it changes anything.
+4. Repeat the first block of [Install or update the unit](#install-or-update-the-unit) for the scripts, the sudo rules and the units. If the other units have a drop-in with `User=`, add the same drop-in to `studio-deploy-hosts.service`.
+5. Bring every host that takes work to the live version, because a switch is refused for a host that would be [two versions behind](#what-the-next-switch-requires). The live version was switched by an older script, so start the hosts [by hand](#start-the-hosts-by-hand) with its prepared attempt.
+6. Start `studio-deploy-hosts.timer` as above.
 
 ## Switch only the server
 
@@ -407,6 +431,8 @@ It runs these steps in this order. The numbers are those of the [chain](#chain).
 | 8. Compose override | Saves the settings. The gate worker path stays. |
 | 9. Server switch | Changes only the API image in `compose.override.yaml` and recreates only `api`. `STUDIO_VERSION` stays, because it also names the web image. The API must be healthy 240 seconds after the start of the switch. Then the [watch](#checks-and-watch) runs as in the chain. Otherwise, or when a check of the watch fails, the [way back](#recover-an-interrupted-attempt) starts the old image again. |
 
+The runner hosts do not follow such a switch, because it built no agent host. They are then one version behind, and the [next switch is refused](#what-the-next-switch-requires) until they follow. To let them follow, prepare the same commit and start the hosts [by hand](#start-the-hosts-by-hand).
+
 The old image stays on the disk until a later attempt starts after the next successful deploy. The cleanup also keeps the versions that the web container, the engine and the gate worker still run.
 
 ### Refusals
@@ -415,6 +441,7 @@ Every refusal comes before a build and changes nothing on the server.
 
 | Refusal | What to do |
 | --- | --- |
+| `Studio does not allow a switch now`, `waits for the Owner`, `Studio gave no answer`, `has no Owner facts` | Only for a prepared version. See [When a version may start](../studio-versions.md#when-a-version-may-start). For the last one, prepare the commit again. |
 | `the hold is set`, `went back before and is not tried again` | See [Clear a hold or an exclusion](#clear-a-hold-or-an-exclusion). |
 | `does not contain the live server commit`: the live commit is not in the first-parent history of the commit. | Choose a commit that was integrated after the live one. |
 | `is already the live server commit` | Nothing to switch. |
@@ -463,7 +490,7 @@ deploy/compose/scripts/studio-deploy --commit "$commit" --dry-run
 deploy/compose/scripts/studio-deploy --commit "$commit"
 ```
 
-A dry run prints the plan and an example deploy record on standard output. It does not contact the hosts or write files. Fixture configurations may explicitly enable run reporting to a test server. With fixture configuration it also evaluates supplied build, verification, batch and log observations with the same refusal predicates. `--skip-kori` marks steps 3 and 12 skipped, leaves those containers on their current image, and omits review-host readers from catalog collection. Gate build and verification still run. The same option works in dry and live runs.
+A dry run prints the plan and an example deploy record on standard output. It does not contact the hosts or write files. Fixture configurations may explicitly enable run reporting to a test server. With fixture configuration it also evaluates supplied build, verification, batch and log observations with the same refusal predicates. `--skip-kori` marks steps 3 and 12 skipped, leaves those containers on their current image, and omits review-host readers from catalog collection. The containers then stay one version behind, and the [next switch is refused](#what-the-next-switch-requires) until they follow. Gate build and verification still run. The same option works in dry and live runs.
 
 To rehearse from the repository root:
 
@@ -490,10 +517,12 @@ The second command writes a complete `prepared.json` below `/tmp/studio-deploy-r
 | 7. Preflight on production data | Studio | Report installed stack differences against the live and target release. A preparation also reports the [Owner facts](#owner-facts) and a [new deploy service](#a-new-deploy-service). Start the target API without network on copy-on-write overlays of the live workspace, projects and home. The installed preflight runs with 12 GB memory and six CPUs and checks health within 240 seconds. Then start the live version on the same copy and [read back what the target wrote](#way-back-on-the-copy). A failure of this second start is a note in the step and does not stop the chain. Then add the [files for open tabs](#files-for-open-tabs) or report that the installed stack cannot serve them. | Stop with `preflight failed, not switched`, also when a kept file name has different content. The preflight wrapper cleans up its isolated container and overlays and keeps diagnostics. |
 | 8. Compose override | Studio | Save the override and both environment files in the private attempt directory. Update the SSH gate worker path, gate identity and read-only catalog mount and settings. Validate via `docker compose config -q`. | Restore the previous settings if validation or writing fails. The attempt is `prepared` again, or `needs-operator` if the restoration fails. |
 | 9. Server switch | Studio | Confirm the three image IDs, batch window, integration log and previous containers again. Update `STUDIO_VERSION` and `ENGINE_VERSION` and select the checked API and frontend tags in the override, including on an installation whose base Compose file uses digest references. Run `docker compose up -d --no-deps api frontend` with build and pull disabled, sample API health for up to three minutes, remove the link of a [quick interface change](#quick-interface-changes) once the frontend is healthy, then switch the engine. Open integration admission and [watch the new version](#checks-and-watch) for 30 minutes. Remove the web files and quick interface changes of older versions. | Keep the API start log and restore the override and both environment files on failure. Recreate the prior services, verify health and restore the link. A check that fails twice in a row in the watch does the same, and then decides between an excluded version and the hold. If a third image or another deployment replaced a container, stop with `replaced` in the phase [`needs-operator`](#phase-needs-operator). |
-| 10. Agent host install | Studio | Copy the approved publish output into the existing agent-owned deploy incoming directory using the approved release ID. Promote with `agent-runner-deploy --restart-review-drain`. The installer verifies root-managed provenance, restarts the coding and review services, and checks restart completion. Check the release and both active units. | Stop as `partial` on a staging, promotion or service failure. Retain the successful server switch. |
-| 11. Catalog after the host install | Studio, gate and review | Read the newly installed Studio runner and current remote readers and refresh the additive catalog. | Stop as `partial` if an identity or artifact cannot be verified. |
-| 12. Review host rollout | Review and Studio API | Drain the registered old-image services. Every 60 seconds, inspect remaining old-image containers for active leases, reported slots and detached workers. Move unused work folders older than six hours aside. Recreate each idle service separately, verify its image and health, register its reader in the catalog and resume it. Finish within the 120-minute rollout window. | Stop as `partial` on failure or timeout. Resume untouched services that this attempt drained. A service whose switch is uncertain stays drained for repair. |
-| 13. Catalog after the rollout | Studio, gate and review | Refresh the catalog with the observed final reader identities. Save the closed attempt record before posting it to Studio. | Close as `partial` if the catalog fails. If the record upload fails, keep the exact saved snapshot for replay. |
+| 10. Agent host install | Studio | Close the coding and the review service of this host, wait until they are idle and install the approved publish output with `agent-runner-deploy --closed-host`. The installer verifies root-managed provenance, restarts both services and checks the restart. Then follow [each host](#what-happens-on-each-host) to its end. | Put back the last release and stop as `partial`. Retain the successful server switch. |
+| 11. Catalog after the host install | Studio | Studio must resolve every reader of the catalog within 5 minutes. Each host adds its own release to the catalog in its turn. | Stop as `partial`. |
+| 12. Review host rollout | Review and Studio API | The same for one review container, then the other ones, then coding. Move unused work folders older than six hours aside before each change. Then return to the hosts that were still busy, until 7 hours after the start of step 10. | Put back the last image of the failed container and stop as `partial`. A late or sleeping host is no failure. It stays closed. |
+| 13. Catalog after the rollout | Studio | Check the catalog as in step 11. Save the closed attempt record before posting it to Studio. | Close as `partial` if the catalog fails. If the record upload fails, keep the exact saved snapshot for replay. |
+
+Steps 1 to 9 are one attempt. Steps 10 to 13 are a second one with its own lock and record, so a late host never holds the server. See [Runner hosts](#runner-hosts).
 
 ## Checks and watch
 
@@ -524,7 +553,11 @@ For the way back the script closes integration admission, waits at most 5 minute
 | Passes | The new version caused the failure. The file `<journalDirectory>/excluded/<sha40>` excludes it. `--switch` and a deploy with `--commit`, also with `--server-only`, refuse this commit until an operator [removes the file](#clear-a-hold-or-an-exclusion). `--prepare-only` and `--hosts` do not read it. |
 | Does not pass within 15 minutes | The record says `Cause outside of the version`. The version is not excluded. The script creates the hold. |
 
-**The hold** is the empty file `<journalDirectory>/hold`. While it exists, no further switch and no host update starts. A running switch or way back is finished, and a preparation is still possible. An operator can also create the file by hand.
+**The hold** is the file `<journalDirectory>/hold`. While it exists, no further switch and no host update starts. A running switch or way back is finished, and a preparation is still possible. An operator can also create the file by hand. It works while Studio is down.
+
+The Owner can also turn on a [hold in Studio](../studio-versions.md#routes). It stops only prepared versions. A deploy with `--commit` but without `--prepared`, `--server-only` and `--hosts` do not ask Studio and read only the file.
+
+After two ways back within 24 hours, the next start of a prepared version sets both: the file and the hold in Studio, with the reason `two ways back within 24 h`. If Studio does not store its hold, the file stays and the next start tries again.
 
 ### Clear a hold or an exclusion
 
@@ -537,7 +570,9 @@ journal=$(python3 -c 'import json; print(json.load(open("/etc/agent-studio/studi
 sudo touch "$journal/hold"
 ```
 
-Remove the hold after you have found and repaired the cause:
+After two ways back, the file contains `"reason": "two-ways-back"`. Do not remove it by hand. The Owner turns the hold off in Studio with `PUT /api/operations/studio-version/hold` and `{"on": false}`. The next start of a prepared version then removes the file. If the hold in Studio is already off, because Studio never stored it, the Owner turns it off all the same.
+
+Remove any other hold after you have found and repaired the cause:
 
 ```sh
 journal=$(python3 -c 'import json; print(json.load(open("/etc/agent-studio/studio-deploy.json"))["journalDirectory"])')
@@ -558,7 +593,7 @@ sudo rm "$journal/excluded/$commit"
 
 **Records.** The deploy record gets one step per check and stage, for example `Watch: Board and one card`, with first start, last end, last result, the number of runs and failures, and the last failure. `checks.jsonl` in the attempt directory holds every run with its times.
 
-**Rights of the token.** `workspace.read` for the version and live updates, `workspace.operate` for hosts and catalog, `project.read` for the board, the cards and the claim decisions of all projects, and `project.cards.write` in the test project. The script creates and archives the test cards as the registered client `local-default`.
+**Rights of the token.** `workspace.read` for the version and live updates, `workspace.operate` for hosts, catalog, the question before a switch and the hold, `project.read` for the board, the cards and the claim decisions of all projects, and `project.cards.write` in the test project. The script creates and archives the test cards as the registered client `local-default`.
 
 **Owner step: test project.** Without a test project the check reports `not configured` and never leads to a way back. The script never creates a project. To turn the check on:
 
@@ -569,6 +604,64 @@ sudo rm "$journal/excluded/$commit"
 5. Set `"watch": {"testProject": "Deploy test"}` in `/etc/agent-studio/studio-deploy.json`.
 
 Each switch then runs about four to six small cards in this project.
+
+## Runner hosts
+
+After the watch each host gets the live version, one after the other: the agent host on the Studio server, one review container, the other review containers, coding. `studio-deploy-hosts.timer` starts `studio-deploy --hosts` every 5 minutes. Without a host to update it ends at once. An update that was interrupted goes on the same way.
+
+```sh
+systemctl status studio-deploy-hosts.timer
+sudo journalctl -u studio-deploy-hosts.service --since today
+```
+
+### What happens on each host
+
+1. **Close.** Studio gives the host no new work ([drain](../remote-hosts.md#drain)). Running work goes on.
+2. **Wait until idle.** Every minute the script looks for running attempts, reported slots and worker processes. A busy host gives its turn to the next one after an equal share of the remaining time. The script comes back to it after the others.
+3. **Install.** The old process gets 90 seconds to stop. A process that has to be killed counts as a failed update.
+4. **Prove.** The host runs 15 minutes without a restart. Then Studio must have a report with the exact commit that is newer than the last start. A restart starts the 15 minutes again. The second restart is a failed update.
+5. **Open.** The host takes work again, but only when it runs the live version or the last one.
+6. **Check the catalog.** Studio must resolve every reader.
+
+### When a host does not follow
+
+`hosts.json` in the `journalDirectory` holds the state of each host. The deploy record of the attempt has a step `Host <name>` with the reason.
+
+| State | Meaning | What follows |
+| --- | --- | --- |
+| `late` | Not idle within 7 hours. The step names the host, the attempts and up to three worker processes with their process ID and age. | The host stays closed. End the named process if it is forgotten. The timer updates the host when it is idle. |
+| `asleep` | The host did not answer for 10 minutes. | The host stays closed. When it answers, the timer updates it before it takes work. |
+| `failed` | The installation failed, the old process did not stop in 90 seconds, or the new version restarted twice or sent no report. | The last release runs again and the host is open. The hosts after it keep the last version, and the timer does not try this version again. Find the cause, then start the hosts [by hand](#start-the-hosts-by-hand) or prepare a new commit. |
+| `foreign` | Somebody else had closed the host. | The script leaves it alone. Resume the host in Studio, and the timer updates it. |
+| `waiting`, `updating` | The update runs or was interrupted. | The timer goes on. |
+| `open`, `done` | The host takes work. `done` means that it follows the version in `commit`. | Nothing. |
+
+A failed host stays closed if its last release does not run again, or if that release is neither the live version nor the last one. The step says so. Repair the host, then start the hosts by hand.
+
+The record of the hosts has the outcome `succeeded` also when a host is late or asleep, because the version is live. Only a failed update gives `partial`. An update that a stop signal, the hold, a newer version or ten minutes without an answer from Studio ended has `stopped-before-switch`, so the history leaves it out, and the timer starts a new one. The record of the server switch never changes afterwards.
+
+When all hosts follow, the script saves the new image as `REVIEW_IMAGE_REF` in the environment file of the review stack and notes it as `savedReviewImage` in `hosts.json`. If that was interrupted, the next start of the timer repeats it.
+
+### Start the hosts by hand
+
+Set `commit` to the live commit and `attempt` to the `id` of its preparation. Load `STUDIO_DEPLOY_TOKEN` from the credential store and run this under the account of the units:
+
+```sh
+sudo -H --preserve-env=STUDIO_DEPLOY_TOKEN -u studio-deploy \
+  /opt/agent-studio-deploy/current/deploy/compose/scripts/studio-deploy --commit "$commit" --prepared "$attempt" --hosts
+```
+
+This also starts again after a failed update. It refuses a commit that is not live on the server, and it does nothing while a server switch is open or the hold is set. Add `--skip-kori` if the attempt has no review image. The review host then stays on its version.
+
+### What the next switch requires
+
+Before a switch the script reads which version each open host reports. It refuses the switch while a working host runs neither the live version nor the target, because that host would be two versions behind:
+
+```text
+<host> (<client>) works with <commit> and would be two versions behind. The hosts must follow <live commit> first
+```
+
+Let the hosts follow the live version first. A closed host does not block a switch. A host that sends no report and is not on the live version is closed by the switch and updated when it answers. When another version becomes live during an update, the update ends and the hosts follow that version instead.
 
 ## Results of the full check
 
@@ -626,19 +719,20 @@ Each attempt has a private directory under `journalDirectory`. It holds the repo
 
 ### Phases
 
-The script writes the phase to the disk before the action that it names. From step 5 until the attempt has ended, `switch-pending` in `journalDirectory` names the attempt and blocks every other deploy and preparation.
+The script writes the phase to the disk before the action that it names. From step 5 until the server switch has ended, `switch-pending` in `journalDirectory` names the attempt and blocks every other deploy and preparation.
 
 | Phase | Meaning | What `--resume` does |
 | --- | --- | --- |
 | `prepared` | Nothing changed on the server. | Nothing. The attempt stays prepared. |
 | `closing` | Integration admission is closed and the attempt waits for the quiet moment. | Opens admission. The attempt is `prepared` again. |
 | `switching` | Settings or containers are changing. | If the watch decided to go back, first waits at most 5 minutes for a running push. Puts back the saved settings, starts the old images, checks their health, opens admission and writes `went-back`. |
-| `watching` | The new version runs and is [watched](#checks-and-watch). Admission is open, the hosts are still on the old version. | Runs the checks within 10 minutes and starts the 30 minutes again. Goes back if a check fails. Needs the token. |
+| `watching` | The new version runs and is [watched](#checks-and-watch). Admission is open. The hosts are still on the old version. | Runs the checks within 10 minutes and starts the 30 minutes again. Goes back if a check fails. Needs the token. |
 | `live` | The new version passed its watch. | Nothing. The new version stays. |
 | `went-back` | The old version runs with its old settings. | Nothing. If the watch started the way back, runs the failed check on the old version if that is still open. |
+| `hosts` | Steps 10 to 13 of a second attempt: the [hosts](#runner-hosts) follow. `switch-pending` does not name it. | Nothing. `studio-deploy-hosts.timer` goes on with it. |
 | `needs-operator` | The way back stopped. `cause` says why. | `way-back-failed`: tries the way back again. `replaced`: nothing until the operator acts. |
 
-`phase.json` also holds `detail` with the error, `atUtc`, the two commits, the new and old image IDs, `webLive` with the folder `root` and the `target` of the link that the attempt removed, or null, and `kind`, which is `server-only` or null. For `server-only`, the API is the only container and `engine.env` is not saved. `failedCheck` names the check that started the way back, and `baseline` holds the load of the hour before the switch.
+`phase.json` also holds `detail` with the error, `atUtc`, the two commits, the new and old image IDs, `webLive` with the folder `root` and the `target` of the link that the attempt removed, or null, and `kind`, which is `server-only` or null. For `server-only`, the API is the only container and `engine.env` is not saved. `failedCheck` names the check that started the way back, and `baseline` holds the load of the hour before the switch. `hostRelease` holds the agent-host release and the review image that the hosts install after this switch, or null for `server-only`.
 
 ### After an interrupted switch
 
@@ -682,7 +776,7 @@ Integration admission needs no repair. It opens by itself at most 15 minutes aft
 
 ### Hosts and records
 
-A partially copied runner incoming directory without a matching release ID needs inspection by Deployment and hosting before retrying. A drained review service left after a partial rollout should resume only after the installed image and catalog are verified.
+A closed host that does not follow is described in [When a host does not follow](#when-a-host-does-not-follow). Resume it by hand only after its installed version and the catalog are verified.
 
 The saved `deploy-record.json` is the upsert payload. Replay that exact closed snapshot with the same ID using the [history API procedure](../deploy-records.md#open-add-steps-and-close) if the POST could not complete. `--resume` closes the record of an interrupted switch and uploads it once. After a manual repair, or if the process was killed outside steps 5 to 9, close a running snapshot with the observed outcome and timestamps before replaying. Studio computes the commit range and cards from the two full SHAs.
 
@@ -692,7 +786,7 @@ In Studio settings, the installation owner opens Access, selects **Deploy report
 
 Remove `reporter_token_file` or set it to null to disable reporting. The script prints `run reporting off` once. Ordinary dry runs stay offline even when reporting is configured. A dry run with fixture configuration can explicitly enable reporting for testing against a local HTTP server.
 
-Before step 1, the script POSTs to `/api/instance/deploy/runs` with the stable attempt ID, target commit, version, start timestamp and component versions. The components identify the target server, frontend and engine image tags, agent-host release (the published release ID when available, otherwise the target tag), gate worker commit and review image tag when KORI is included.
+Before step 1, the script POSTs to `/api/instance/deploy/runs` with the stable attempt ID, target commit, version, start timestamp and component versions. The components identify the target server, frontend and engine image tags, agent-host release (the published release ID when available, otherwise the target tag), gate worker commit and, for an attempt that updates the hosts, the review image tag when KORI is included. The hosts are a run of their own with steps 10 to 13.
 
 Step 9 is reported as `running` during its watch, several times, and as `succeeded` only after the watch. Studio therefore names a release live when its watch has passed.
 

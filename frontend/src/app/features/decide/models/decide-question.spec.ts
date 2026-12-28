@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { DecisionDetail } from '../../operator-attention';
 import type { OperatorApproval } from '../../access';
 import { heldText, readDecideAnswer, waitingText, type DecideItem } from './decide-item';
-import { OWN_INSTRUCTION, approvalQuestion, deliveryAcceptance, detailQuestion, proofText, recordQuestion } from './decide-question';
+import { OWN_INSTRUCTION, approvalQuestion, commentLimit, deliveryAcceptance, detailQuestion, proofText, recordQuestion } from './decide-question';
 
 const NOW = Date.parse('2026-12-27T12:00:00Z');
 const item: DecideItem = {
@@ -50,6 +50,9 @@ describe('Decide questions', () => {
   it('puts the recommended choice first', () => {
     const question = detailQuestion(item, detail());
     expect(question.kind).toBe('card');
+    expect(question.ownAnswer).toBe(false);
+    expect(detailQuestion(item, detail({ acceptsOwnAnswer: true }))).toMatchObject({ kind: 'card', ownAnswer: true });
+    expect(detailQuestion(item, detail({ acceptsOwnAnswer: true })).options, 'the morning round shows only the options').toHaveLength(2);
     expect(question.options.map(option => [option.id, option.recommended, option.text])).toEqual([['b', true, 'Costs more.'], ['a', false, null]]);
     expect(question.facts).toContainEqual({ label: 'Cards that wait', value: 'ALPHA-2' });
   });
@@ -118,6 +121,11 @@ describe('Decide questions', () => {
     expect(question.agentWords?.warning).toContain('check it with care');
     expect(approvalQuestion(base, { ...approval, instructionSource: 'owner-chat' }).agentWords?.warning).toBeNull();
     expect(approvalQuestion(base, null)).toMatchObject({ kind: 'elsewhere', options: [] });
+  });
+
+  it('limits a comment to what the server takes', () => {
+    const question = detailQuestion(item, detail());
+    expect((['dossier', 'card', 'approval', 'revert'] as const).map(kind => commentLimit({ ...question, kind }))).toEqual([20_000, 4000, 500, 1600]);
   });
 
   it('reads team questions from their record', () => {

@@ -1,0 +1,94 @@
+<div class="ori" data-testid="onboard-project-repository">
+  <div class="ori__head">
+    @if (choice() === 'url') {
+      <label class="ori__label" for="onboard-project-repository-url">Repository</label>
+    } @else {
+      <span class="ori__label">Repository</span>
+    }
+    @if (choices().length > 1) {
+      <app-segmented-control class="ori__choices" [options]="choices()" [value]="choice()" [disabled]="disabled()"
+                             ariaLabel="Where the code comes from" (valueChange)="choice.set($event)" />
+    }
+  </div>
+  @switch (choice()) {
+    @case ('url') {
+      @if (repositories()) {
+        <input class="ori__input" id="onboard-project-repository-url" data-testid="onboard-project-repository-url" type="text"
+               role="combobox" autocomplete="off" spellcheck="false" placeholder="Search your repositories or paste a URL"
+               aria-autocomplete="list" aria-controls="onboard-project-repository-list" [attr.aria-expanded]="listVisible()"
+               [attr.aria-activedescendant]="listVisible() && active() >= 0 ? 'onboard-project-repository-option-' + active() : null"
+               [attr.aria-invalid]="error() ? 'true' : null" [disabled]="disabled()"
+               [ngModel]="url()" (ngModelChange)="type($event)" (focus)="listOpen.set(true)" (click)="listOpen.set(true)"
+               (blur)="leave()" (keydown)="onKey($event)" />
+        @if (listVisible()) {
+          <ul #list class="ori__list" role="listbox" id="onboard-project-repository-list" aria-label="Repositories"
+              data-testid="onboard-project-repository-list">
+            @for (option of matches(); track option.cloneUrl; let index = $index) {
+              <!-- The field keeps the focus, so a press on an option must not blur it first. -->
+              <li class="ori__option" role="option" tabindex="-1" [id]="'onboard-project-repository-option-' + index"
+                  [class.ori__option--active]="index === active()" [attr.aria-selected]="option === selected()"
+                  data-testid="onboard-project-repository-option" (mousedown)="$event.preventDefault()"
+                  (click)="pick(option)" (keydown.enter)="pick(option)">
+                <span class="ori__name">{{ option.name }}</span>
+                <span class="ori__meta">{{ option.private ? 'Private' : 'Public' }}</span>
+                @if (option.projectName; as project) {
+                  <app-status-indicator tone="neutral" [compact]="true" [label]="'In project ' + project"
+                                        testId="onboard-project-repository-used" />
+                }
+              </li>
+            }
+          </ul>
+        } @else if (listOpen() && url().trim() && !matches().length) {
+          <span class="ori__hint" data-testid="onboard-project-repository-no-match">No repository in the list matches. A full URL works too.</span>
+        }
+        @if (problem(); as text) { <span class="ori__hint" data-testid="onboard-project-repository-problem">{{ text }}</span> }
+        @if (!listVisible() && selected()?.projectName; as project) {
+          <span class="ori__hint" data-testid="onboard-project-repository-shared">Project {{ project }} already uses this repository.</span>
+        }
+      } @else {
+        <input class="ori__input" id="onboard-project-repository-url" data-testid="onboard-project-repository-url" type="url"
+               autocomplete="url" placeholder="https://github.com/acme/my-repo" [disabled]="disabled()"
+               [attr.aria-invalid]="error() ? 'true' : null" [ngModel]="url()" (ngModelChange)="url.set($event)" (blur)="leave()" />
+      }
+    }
+    @case ('create') {
+      <div class="ori__grid">
+        <label class="ori__field"><span class="ori__sublabel">GitHub owner</span>
+          <input class="ori__input" id="onboard-project-repository-owner" data-testid="onboard-project-repository-owner" autocomplete="off"
+                 [disabled]="disabled()" [ngModel]="owner()" (ngModelChange)="owner.set($event)" /></label>
+        <label class="ori__field"><span class="ori__sublabel">Repository name</span>
+          <input class="ori__input" id="onboard-project-repository-name" data-testid="onboard-project-repository-name" autocomplete="off"
+                 [disabled]="disabled()" [ngModel]="name()" (ngModelChange)="name.set($event)" /></label>
+        <label class="ori__field"><span class="ori__sublabel">Visibility</span>
+          <select class="ori__input" data-testid="onboard-project-repository-visibility" [disabled]="disabled()"
+                  [ngModel]="visibility()" (ngModelChange)="visibility.set($event)">
+            <option value="private">Private</option><option value="public">Public</option>
+          </select></label>
+        <label class="ori__field"><span class="ori__sublabel">Template</span>
+          <select class="ori__input" data-testid="onboard-project-repository-template" [disabled]="disabled()"
+                  [ngModel]="template()" (ngModelChange)="template.set($event)">
+            <option value="static-web">Static web app</option>
+            <option value="container-service">Container web service</option>
+            <option value="web-app">Web app with login and database</option>
+          </select></label>
+      </div>
+    }
+    @case ('folder') {
+      <div class="ori__grid ori__grid--single">
+        <label class="ori__field"><span class="ori__sublabel">Folder with your checkout</span>
+          <input class="ori__input" id="onboard-project-repository-folder" data-testid="onboard-project-repository-folder" type="text"
+                 autocomplete="off" spellcheck="false" placeholder="/home/me/projects/my-repo or C:\Projects\my-repo"
+                 [disabled]="disabled()" [ngModel]="folder()" (ngModelChange)="folder.set($event)" (blur)="left.emit()" /></label>
+        <label class="ori__field"><span class="ori__sublabel">Repository URL</span>
+          <input class="ori__input" id="onboard-project-repository-folder-url" data-testid="onboard-project-repository-folder-url" type="url"
+                 autocomplete="url" placeholder="Only needed for a runner on another computer"
+                 [disabled]="disabled()" [ngModel]="url()" (ngModelChange)="url.set($event)" (blur)="left.emit()" /></label>
+      </div>
+    }
+  }
+  @if (error(); as message) {
+    <span class="ori__error" role="alert" data-testid="onboard-project-repository-error">{{ message }}</span>
+  } @else if (hint() && !listVisible()) {
+    <span class="ori__hint">{{ hint() }}</span>
+  }
+</div>

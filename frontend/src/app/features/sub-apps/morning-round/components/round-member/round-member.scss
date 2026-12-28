@@ -90,6 +90,11 @@ p { margin: 0; }
   b { color: var(--studio-fg-strong); }
 }
 
+.headline__line {
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-md);
+}
+
 .headline__text {
   margin-block: var(--studio-spacing-1) var(--studio-spacing-2);
   color: var(--studio-fg-strong);

@@ -698,15 +698,25 @@ public sealed class RunnerServiceUnitTests
         Assert.Contains("readonly completion_watch_seconds=600", helper, StringComparison.Ordinal);
         Assert.Contains("1:verify-completions)", helper, StringComparison.Ordinal);
         // Promotion runs the check itself, after it has recorded what to roll back to.
-        var restart = helper.LastIndexOf("  restart_release_services ", StringComparison.Ordinal);
-        var invocation = helper.LastIndexOf("systemctl show --property=InvocationID", StringComparison.Ordinal);
-        var record = helper.LastIndexOf("record_last_promotion \"$release_id\"", StringComparison.Ordinal);
-        var verify = helper.LastIndexOf("  verify_completions\n}", StringComparison.Ordinal);
-        Assert.True(restart > 0 && invocation > restart && record > invocation && verify > record,
+        var promotion = ShellFunction(helper, "promote_release");
+        var restart = promotion.IndexOf("  restart_release_services ", StringComparison.Ordinal);
+        var activation = promotion.IndexOf("  record_activation ", StringComparison.Ordinal);
+        var verify = promotion.IndexOf("  verify_completions\n}", StringComparison.Ordinal);
+        var recording = ShellFunction(helper, "record_activation");
+        var invocation = recording.IndexOf("systemctl show --property=InvocationID", StringComparison.Ordinal);
+        var record = recording.IndexOf("record_last_promotion \"$release_id\"", StringComparison.Ordinal);
+        Assert.True(restart > 0 && activation > restart && verify > activation && invocation > 0 && record > invocation,
             "promotion must restart, capture the new Coding invocation, record it, then verify");
         var sudoers = File.ReadAllText(
             Path.Combine(RepoRoot(), "deploy", "agent-host", "sudoers.d", "agent-runner"));
         Assert.Contains("/usr/local/sbin/agent-runner-deploy verify-completions,", sudoers, StringComparison.Ordinal);
+    }
+
+    private static string ShellFunction(string script, string name)
+    {
+        var start = script.IndexOf($"\n{name}() {{\n", StringComparison.Ordinal);
+        Assert.True(start >= 0, $"{name} is missing");
+        return script[start..(script.IndexOf("\n}\n", start, StringComparison.Ordinal) + 3)];
     }
 
     [Fact]

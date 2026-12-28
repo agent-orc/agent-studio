@@ -153,7 +153,7 @@ public static class WorkbenchRevisionCardPolicy
             lines.AddRange(["", "Owner request:", request.Trim()]);
         var recorded = responses
             .Where(response => response.SelectedOptionIds.Count > 0 || !string.IsNullOrWhiteSpace(response.Comment))
-            .Select(response => $"- {response.DecisionId}: {string.Join(", ", response.SelectedOptionIds)}"
+            .Select(response => $"- {response.DecisionId}: {(response.OwnAnswer ? "own answer" : string.Join(", ", response.SelectedOptionIds))}"
                 + (string.IsNullOrWhiteSpace(response.Comment) ? "" : $". Note: {response.Comment.Trim()}"))
             .ToArray();
         if (recorded.Length > 0)

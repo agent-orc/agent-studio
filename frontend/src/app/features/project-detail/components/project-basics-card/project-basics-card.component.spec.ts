@@ -13,6 +13,7 @@ import { TaskService } from '../../../../services/task.service';
 import { WorkspaceManagerService } from '../../../../core/workspace/workspace-manager.service';
 import { ProjectOverlaysService } from '../../state/project-overlays.service';
 import { ProjectBasicsCardComponent } from './project-basics-card.component';
+import { AuthSessionState } from '../../../../services/auth.service';
 import { urlProject } from '../../../server-checkout/testing/server-checkout.fixtures';
 import { WORKSPACE_DIRECTORY_PROVIDER } from '../../../../services/workspace-directory.provider';
 
@@ -62,7 +63,7 @@ describe('ProjectBasicsCardComponent (smoke)', () => {
     { jobs: [], message: 'Saved. Changes are active for the next pickup.' },
     { jobs: ['card-in-progress'], message: 'Saved. Changes apply after card-in-progress finishes running.' },
     { jobs: ['first-card', 'second-card'], message: 'Saved. Changes apply after first-card, second-card finish running.' },
-  ])('falls a blank working directory back to the repository path and shows save status ($message)', async ({ jobs, message }) => {
+  ])('sends a changed subfolder and never the checkout path, and shows save status ($message)', async ({ jobs, message }) => {
     const project: RegistryProjectSummary = {
       sourceType: 'local-folder',
       id: 'PROJ-001',
@@ -74,17 +75,17 @@ describe('ProjectBasicsCardComponent (smoke)', () => {
       modelDefault: null,
       sortOrder: 0,
       storageLocation: 'C:/task-store/PROJ-001/tasks',
-      repositoryPath: null,
-      rootPath: null,
-      repositoryUrl: null,
+      repositoryPath: 'C:/Projects/demo',
+      rootPath: 'C:/Projects/demo',
+      repositoryUrl: 'https://github.com/acme/demo',
       urls: [],
       archived: false,
       createdAt: '2026-01-01T00:00:00Z',
     };
     const updated = {
       ...project,
-      repositoryPath: 'C:/Projects/demo',
-      rootPath: 'C:/Projects/demo',
+      rootPath: 'C:/Projects/demo/apps/web',
+      repositorySubfolder: 'apps/web',
       configurationAppliesAfterJobIds: jobs,
     };
     const workspaces = [{
@@ -129,16 +130,14 @@ describe('ProjectBasicsCardComponent (smoke)', () => {
     component.displayName.set(project.displayName);
     component.shortCode.set(project.shortCode);
     component.color.set(project.color!);
-    component.repositoryPath.set('C:/Projects/demo');
-    component.rootPath.set('');
+    component.repositoryUrl.set(project.repositoryUrl!);
+    component.subfolder.set('apps/web');
 
     component.save();
 
-    expect(taskStub.updateRegistryProject).toHaveBeenCalledWith(project.id, expect.objectContaining({
-      repositoryPath: 'C:/Projects/demo',
-      rootPath: 'C:/Projects/demo',
-      clearRootPath: false,
-    }));
+    const sent = (taskStub.updateRegistryProject.mock.calls as unknown[][])[0][1] as object;
+    expect(sent).toMatchObject({ repositorySubfolder: 'apps/web' });
+    expect(Object.keys(sent).filter(key => /(repository|root)Path$/i.test(key))).toEqual([]);
     expect(component.savedMessage()).toBe(message);
   });
 
@@ -184,7 +183,7 @@ describe('ProjectBasicsCardComponent (smoke)', () => {
     expect(warning.textContent).toContain('Remote execution is not claimable');
     expect(warning.textContent).toContain('repositoryUrl is missing');
 
-    fixture.componentInstance.repositoryPath.set('/new-checkout');
+    fixture.componentInstance.subfolder.set('apps/web');
     fixture.componentInstance.saving.set(true);
     fixture.detectChanges();
     expect((fixture.nativeElement as HTMLElement).textContent).not.toContain('Resolve the highlighted fields');
@@ -194,8 +193,8 @@ describe('ProjectBasicsCardComponent (smoke)', () => {
   });
 
   describe('saving the repository topic', () => {
-    async function repositoryTopic() {
-      const project = urlProject({ id: 'PROJ-001', displayName: 'Demo' });
+    async function repositoryTopic(overrides: Partial<RegistryProjectSummary> = {}) {
+      const project = urlProject({ id: 'PROJ-001', displayName: 'Demo', ...overrides });
       const success = vi.fn();
       const error = vi.fn();
       const registry = new Subject<RegistryProjectSummary>();
@@ -250,8 +249,9 @@ describe('ProjectBasicsCardComponent (smoke)', () => {
       expect(leave.defaultPrevented).toBe(true);
 
       branch.flush({ integrationBranch: 'develop' });
-      expect(message('success')).toBe('Project basics saved.');
-      expect(success).toHaveBeenCalledExactlyOnceWith('Project basics saved.');
+      // The copy is still missing, so neither message stands alone.
+      expect(message('success')).toBe('Project basics saved. Next step: Server checkout.');
+      expect(success).toHaveBeenCalledExactlyOnceWith('Project basics saved. Next step: Server checkout.');
       expect(card.saving()).toBe(false);
     });
 
@@ -276,7 +276,7 @@ describe('ProjectBasicsCardComponent (smoke)', () => {
       http.expectOne('/api/projects/Demo/integration-branch').flush({ integrationBranch: 'develop' });
       http.expectOne('/api/projects/Demo/commit-co-author').flush({
         commitCoAuthor: { name: 'Robin', email: '1+robin@users.noreply.github.com' } });
-      expect(message('success')).toBe('Repository settings saved. Recheck readiness to confirm.');
+      expect(message('success')).toBe('Repository settings saved. Next step: Server checkout.');
     });
 
     it('writes the repository values and reports a failure after the person left the topic', async () => {
@@ -289,6 +289,49 @@ describe('ProjectBasicsCardComponent (smoke)', () => {
       http.expectOne('/api/projects/Demo/integration-branch').flush(
         { error: 'Branch refused.' }, { status: 400, statusText: 'Bad Request' });
       expect(error).toHaveBeenCalledExactlyOnceWith('Integration branch was not saved: Branch refused.');
+    });
+
+    const at = (fixture: { nativeElement: HTMLElement }, id: string) =>
+      fixture.nativeElement.querySelector<HTMLElement>(`[data-testid="project-basics-${id}"]`);
+
+    it.each(['local', 'networked'] as const)('shows the checkout path read-only with a copy button in the %s profile', async profile => {
+      const { fixture } = await repositoryTopic({ repositoryPath: '/srv/library', rootPath: '/srv/library/apps/web', repositorySubfolder: 'apps/web' });
+      TestBed.inject(AuthSessionState).status.set({ profile, user: { role: 'owner' } } as never);
+      fixture.detectChanges();
+      expect(at(fixture, 'checkout-path')?.textContent).toBe('/srv/library');
+      expect(at(fixture, 'checkout-state')?.textContent).toContain('On the server');
+      const original = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+      try {
+        at(fixture, 'checkout-copy')!.click();
+        expect(writeText).toHaveBeenCalledExactlyOnceWith('/srv/library');
+      } finally {
+        if (original) Object.defineProperty(navigator, 'clipboard', original);
+        else Reflect.deleteProperty(navigator, 'clipboard');
+      }
+
+      expect(at(fixture, 'more-options-summary')?.textContent).toBe('Subfolder apps/web');
+      at(fixture, 'more-options')!.click();
+      fixture.detectChanges();
+      expect((at(fixture, 'subfolder') as HTMLInputElement).id).toBe('project-basics-subfolder');
+      const fields = Array.from(fixture.nativeElement.querySelectorAll('input')) as HTMLInputElement[];
+      expect(fields.map(field => field.value)).not.toContain('/srv/library');
+      expect(at(fixture, 'repository-path')).toBeNull();
+    });
+
+    it('names a working directory outside the repository, which the subfolder cannot show', async () => {
+      const { fixture } = await repositoryTopic({ repositoryPath: '/srv/library', rootPath: '/srv/other' });
+      at(fixture, 'more-options')!.click();
+      fixture.detectChanges();
+      expect(at(fixture, 'outside-directory')?.textContent).toContain('/srv/other');
+    });
+
+    it('says so when the registered folder is gone', async () => {
+      const { fixture } = await repositoryTopic({ repositoryPath: '/srv/library' });
+      fixture.componentRef.setInput('checkoutFolderMissing', true);
+      fixture.detectChanges();
+      expect(at(fixture, 'checkout-state')?.textContent).toContain('Folder not found');
     });
   });
 });

@@ -41,9 +41,9 @@ describe('MorningRoundComponent', () => {
   }
   const pending = () => http.match(() => true);
   /** Answer every open read for a project without members or events; `failing` marks one that fails. Returns their number. */
-  function answer(failing = 'none'): number {
+  function answer(failing = 'none', instances: object[] = []): number {
     const answers: readonly [string, object][] = [
-      ['/instances', []], ['/reports', []], ['/brief', { items: [], unread: 0 }],
+      ['/instances', instances], ['/reports', []], ['/brief', { items: [], unread: 0 }],
       ['/page', { items: [], total: 0 }], ['/operations', { environments: [] }],
       ['/bugs', { days: [{ openBugCards: { count: 0, references: [] }, bugCardsOpened: { references: [] } }] }],
       ['/cycle-time', { aggregates: [{ stage: 'reviewWait', count: 0, p50: null }], tasks: [] }],
@@ -52,6 +52,7 @@ describe('MorningRoundComponent', () => {
     ];
     const reads = pending();
     for (const read of reads) {
+      if (read.request.url.endsWith('/instances')) expect(read.request.params.get('projectId')).toBe('P-1');
       if (read.request.url.endsWith(failing)) read.flush('', { status: 500, statusText: 'Error' });
       else read.flush(answers.find(([end]) => read.request.url.endsWith(end))![1]);
     }
@@ -161,6 +162,32 @@ describe('MorningRoundComponent', () => {
     expect(pending().map(read => read.request.url)).toEqual(['/api/projects/First/bugs']);
   });
 
+  it('shows line and picture of the team file, and those of the role without values', async () => {
+    const member = (roleId: string, name: string, presentation?: object) =>
+      ({ teamMemberId: roleId, instanceId: roleId, roleId, name, state: 'active', place: { kind: 'project', id: 'P-1' }, presentation });
+    const picture = '/api/workspaces/ws/portraits/abc';
+    const images = (id: string) => [...find(id)!.querySelectorAll('img')].map(image => image.getAttribute('src'));
+    await open('#/apps/morning-round/first/all');
+    answer('none', [member('quality-lead', 'Quinn', { line: 'Asks for the proof.', portraitUrl: picture }), member('review-lead', 'Mara')]);
+    await settle();
+    expect(images('round-tile-quality-lead')).toEqual([picture]);
+    expect(images('round-tile-review-lead')).toEqual(['assets/portraits/review-lead.svg']);
+    expect(images('morning-round-nav-quality-lead')).toEqual([picture]);
+    expect(images('morning-round-nav-review-lead')).toEqual(['assets/portraits/review-lead.svg']);
+
+    TestBed.inject(SubAppRouteService).open(['first', 'quality-lead']);
+    await settle();
+    expect(find('morning-round-line')?.textContent).toBe('Asks for the proof.');
+    expect(find('morning-round-face')?.getAttribute('src')).toBe(picture);
+    expect(images('morning-round-report-of-quality-lead')).toEqual([picture]);
+    expect(images('morning-round-report-of-review-lead')).toEqual(['assets/portraits/review-lead.svg']);
+
+    TestBed.inject(SubAppRouteService).open(['first', 'review-lead']);
+    await settle();
+    expect(find('morning-round-line')?.textContent).toBe('Measures waiting time.');
+    expect(find('morning-round-face')?.getAttribute('src')).toBe('assets/portraits/review-lead.svg');
+  });
+
   it('reads the texts, the board and the runs once a report is open, and hides how it was made without that route', async () => {
     await open('#/apps/morning-round/first/all');
     answer();
@@ -189,7 +216,7 @@ describe('MorningRoundComponent', () => {
     const today = localDay(new Date());
     const stored = { writtenAtUtc: new Date().toISOString(), say: 'Two new bugs.', mark: 'proven', details: [], sources: [], questions: [], decisionNotes: [], facts: [] };
     const rounds = (date: string) => ({ date, members: [{ roleId: 'quality-lead', instanceId: 'TMI-4', state: 'written', changedAtUtc: stored.writtenAtUtc, text: stored }] });
-    http.expectOne('/api/workspaces/ws/team-members/instances').flush([{ teamMemberId: 'q', instanceId: 'TMI-4', roleId: 'quality-lead', name: 'Jordan', displayName: 'Jordan',
+    http.expectOne('/api/workspaces/ws/team-members/instances?projectId=P-1').flush([{ teamMemberId: 'q', instanceId: 'TMI-4', roleId: 'quality-lead', name: 'Jordan', displayName: 'Jordan',
       handle: 'jordan', previousHandles: [], state: 'active', place: { kind: 'project', id: 'P-1' } }]);
     http.expectOne('/api/projects/First/morning-round').flush(rounds(dayBefore(today, 1)));
     await settle();

@@ -93,7 +93,7 @@ export async function mockRound(page: Page, absent: readonly string[] = []): Pro
     const path = new URL(request.url()).pathname;
     if (path.startsWith('/api/')) sent.push({ method: request.method(), path });
   });
-  await page.route('**/api/workspaces/*/team-members/instances', route => json(route, instances(absent)));
+  await page.route('**/api/workspaces/*/team-members/instances?**', route => json(route, instances(absent)));
   await page.route('**/api/workspaces/*/team-members/reports', route => json(route, reports));
   await page.route('**/api/operator/attention/brief', route => json(route, {
     counts: { questions: 3, accept: 0, stuck: 0 }, unread: 0, items: [

@@ -52,15 +52,15 @@ public sealed partial class TeamMemberSchedulingService
         return EndUnstarted(receipt, reason, TeamMemberClaimSkip.IsCode(last) ? last! : reason, now);
     }
 
-    /// <summary>Ends the round sessions of a project that have not started, because the round was switched off.</summary>
-    internal void EndUnstartedRounds(string workspaceId, string projectId, DateTime now)
+    /// <summary>Ends the round sessions of a project that have not started: the round was switched off or has to be ready.</summary>
+    internal void EndUnstartedRounds(string workspaceId, string projectId, string reason, DateTime now)
     {
         lock (_gate)
         {
             var state = Load(workspaceId);
             var receipts = state.Receipts.Select(row => row.State is TeamMemberOccurrenceStates.Waiting or TeamMemberOccurrenceStates.Admitted
                 && RoundOccurrence.Target(row)?.ProjectId == projectId
-                    ? EndUnstarted(row, RoundOccurrence.SwitchedOff, RoundOccurrence.SwitchedOff, now) : row).ToArray();
+                    ? EndUnstarted(row, reason, reason, now) : row).ToArray();
             if (!receipts.SequenceEqual(state.Receipts)) Save(workspaceId, state with { Receipts = receipts });
         }
     }
