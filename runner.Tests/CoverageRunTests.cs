@@ -175,6 +175,20 @@ public sealed class CoverageRunTests : IDisposable
         Assert.False(options.QualityStudioConfigured);
     }
 
+    [Fact]
+    public void Coverage_run_keeps_its_own_load_limit_beside_the_post_merge_limit()
+    {
+        var options = CoverageRunOptions.Parse([], new Dictionary<string, string?>
+        {
+            ["COVERAGE_RUN_CHECKOUT"] = _root,
+            ["RUNNER_POST_MERGE_MAX_LOAD_PER_CORE"] = "1.5",
+        });
+
+        Assert.Equal(0.5, options.MaxLoadPerCore);
+        Assert.Equal(CoverageRunVerdict.SkipBusy,
+            CoverageRunAdmission.ForHost(new(1.2, 0), options.MaxLoadPerCore, options.MaxActiveSlots).Verdict);
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("--checkout")]

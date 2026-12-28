@@ -7,7 +7,7 @@ import { StudioTabStateService } from '../../../core/navigation/studio-tab-state
 import type { GoalDecision } from '../../../models/project-goals.model';
 import { AuthService } from '../../../services/auth.service';
 import { TaskService } from '../../../services/task.service';
-import { exampleBoard, exampleDecisions, exampleGoal, exampleStatus } from '../testing/goal-page.fixture';
+import { exampleBoard, exampleDecisions, exampleGoal, examplePage, examplePageDocument, exampleStatus } from '../testing/goal-page.fixture';
 import { GoalPageComponent } from './goal-page';
 
 const GOAL_URL = '/api/projects/PROJ-002/goals/MEMO-G10';
@@ -69,6 +69,40 @@ describe('GoalPageComponent', () => {
     expect(text(host, 'goal-page-owner')).toBe('Deployment and hosting');
     expect(text(host, 'goal-page-team-lead')).toContain('Deployment and hosting');
     expect(host.querySelector('[data-testid="goal-page-pause"]')).toBeNull();
+  });
+
+  it('shows the document of the goal below the header with its title and a link to it (AGT-5554)', async () => {
+    const { fixture, http, host } = await loaded('owner', exampleGoal({ page: examplePage }));
+    const document = host.querySelector('[data-testid="goal-document"]')!;
+    expect(document.previousElementSibling).toBeNull();
+    expect(host.querySelector('[data-testid="goal-page-header"]')!.nextElementSibling?.contains(document)).toBe(true);
+    expect(text(host, 'goal-document-title')).toBe('MemoWikis moves to the new cluster');
+    const link = host.querySelector<HTMLAnchorElement>('[data-testid="goal-document-open"]')!;
+    expect(link.textContent).toBe('Open document');
+    expect(link.getAttribute('href')).toBe('#/projects/PROJ-002/workbenches/memowikis-page');
+
+    http.expectOne('/api/projects/PROJ-002/workbenches/memowikis-page').flush(examplePageDocument());
+    await fixture.whenStable();
+    const frame = host.querySelector<HTMLIFrameElement>('[data-testid="dossier-report-frame"]')!;
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
+    expect(frame.srcdoc).toContain('MemoWikis runs on one old server today.');
+  });
+
+  it('shows nothing in this place for a goal without a document', async () => {
+    const { host } = await loaded('owner', exampleGoal({ page: null }));
+    expect(host.querySelector('[data-testid="goal-document"]')).toBeNull();
+    expect(host.querySelector('[data-testid="goal-page-header"]')!.nextElementSibling).toBeNull();
+  });
+
+  it('keeps the title and the link when the document cannot be read, and reads it again on request', async () => {
+    const { fixture, http, host } = await loaded('owner', exampleGoal({ page: examplePage }));
+    http.expectOne('/api/projects/PROJ-002/workbenches/memowikis-page').flush({}, { status: 500, statusText: 'Error' });
+    await fixture.whenStable();
+    expect(host.querySelector('[data-testid="goal-document-open"]')).not.toBeNull();
+    host.querySelector<HTMLButtonElement>('[data-testid="goal-document-error"] button')!.click();
+    http.expectOne('/api/projects/PROJ-002/workbenches/memowikis-page').flush(examplePageDocument());
+    await fixture.whenStable();
+    expect(host.querySelector('[data-testid="dossier-report-frame"]')).not.toBeNull();
   });
 
   it('renders U5, U6 and U7 below the milestones of an Outcome', async () => {

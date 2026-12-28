@@ -54,13 +54,13 @@ export class TeamMemberComponent {
 
   /**
    * Opens the Studio chat of the member's project with the member addressed. The
-   * browser Back button returns here, and the phone stays the start page.
+   * browser Back button returns here, and a new tab still starts in the phone view.
    */
   protected write(): void {
     const chat = this.view()?.chat;
     if (!chat) return;
     this.chat.address(chat.handle);
-    window.location.hash = `#/projects/${studioProjectSlug(chat.projectName)}`;
+    this.route.openStudio(`#/projects/${studioProjectSlug(chat.projectName)}`);
   }
 
   protected async load(): Promise<void> {

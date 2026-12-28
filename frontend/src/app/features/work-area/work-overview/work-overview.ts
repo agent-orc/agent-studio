@@ -7,6 +7,7 @@ import { ReadStatus, firstLoad, type FirstLoadRead } from '../../../utils/first-
 import { FirstLoadComponent } from '../../../components/first-load/first-load';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { ModelLevelIndicatorComponent } from '../../../components/model-level-indicator/model-level-indicator.component';
+import { TechnicalDetailsComponent } from '../../../components/technical-details/technical-details';
 import { TaskState, type RegistryWorkspaceListItem, type TaskInfo } from '../../../models/task.model';
 import { laneName, laneTone } from '../../../models/lane-presentation';
 import { ProjectLookupService } from '../../../services/project-lookup.service';
@@ -29,6 +30,15 @@ const CHANGE_LOOKBACK_DAYS = 3650;
 const CHANGE_LIST_LIMIT = 500;
 const DAY_MS = 86_400_000;
 
+/** The fields of an attention item (`GET /api/operator/attention`) the Overview reads. */
+interface WaitingReason {
+  readonly type: string;
+  readonly project: string | null;
+  readonly cardKey: string | null;
+  readonly reason: string;
+  readonly plainReason?: string;
+}
+
 /** Installation fields from the deploy matrix used by the Overview. */
 interface OverviewDeployMatrix {
   readonly projects: readonly { readonly installation?: {
@@ -49,7 +59,7 @@ interface OverviewDeployMatrix {
  */
 @Component({
   selector: 'app-work-overview',
-  imports: [DatePipe, FirstLoadComponent, ModelLevelIndicatorComponent, StatusIndicatorComponent, WorkCapacityComponent,
+  imports: [DatePipe, FirstLoadComponent, ModelLevelIndicatorComponent, StatusIndicatorComponent, TechnicalDetailsComponent, WorkCapacityComponent,
     WorkDepartmentReportsComponent, WorkProjectTableComponent, WorkSumBarComponent],
   templateUrl: './work-overview.html',
   styleUrl: './work-overview.scss',
@@ -58,6 +68,8 @@ interface OverviewDeployMatrix {
 export class WorkOverviewComponent {
   /** Registry workspaces, for the department reports of every workspace. */
   readonly workspaces = input<readonly RegistryWorkspaceListItem[]>([]);
+  /** AGT-5405: the open items of the attention list, for the reason of the oldest cards. */
+  readonly attention = input<readonly WaitingReason[]>([]);
   readonly openProject = output<string>();
   readonly openBoard = output<void>();
 
@@ -88,6 +100,9 @@ export class WorkOverviewComponent {
   protected readonly humanReview = computed(() => this.scope.grouped().humanReview ?? []);
   protected readonly oldestEscalated = computed(() => oldestInLane(this.escalated()));
   protected readonly oldestHumanReview = computed(() => oldestInLane(this.humanReview()));
+  /** AGT-5405: why the oldest card of each tile waits, in the words of the attention list. */
+  protected readonly escalatedReason = computed(() => this.reasonOf(this.oldestEscalated(), 'escalation.opened'));
+  protected readonly reviewReason = computed(() => this.reasonOf(this.oldestHumanReview(), 'human-review.ready'));
   protected readonly running = computed(() => openTasksIn(this.scope.grouped(), [TaskState.Progress, TaskState.AutoReview])
     .slice().sort((a, b) => Date.parse(a.enteredLaneAt ?? '') - Date.parse(b.enteredLaneAt ?? '')));
   protected readonly runningLanes = computed(() => this.summary().lanes
@@ -171,6 +186,17 @@ export class WorkOverviewComponent {
       });
       onCleanup(() => request.unsubscribe());
     });
+  }
+
+  private reasonOf(task: TaskInfo | null | undefined, type: string): { text: string; stored: string; card: TaskInfo | null } | null {
+    if (!task || !this.boardKnown()) return null;
+    const item = this.attention().find(entry => entry.type === type
+      && entry.cardKey === (task.key ?? task.id) && entry.project === task.projectName);
+    if (item) return { text: item.plainReason ?? item.reason, stored: item.reason, card: null };
+    // Without access to the attention list the board card still has its own text.
+    const stored = type === 'escalation.opened' ? task.parkedBlocker?.reason ?? '' : '';
+    const text = (type === 'escalation.opened' ? task.plainReason : task.shortVersion) ?? stored;
+    return text ? { text, stored, card: stored ? task : null } : null;
   }
 
   /** A failed tile holds its "Try again" button, so it is not a link then. */

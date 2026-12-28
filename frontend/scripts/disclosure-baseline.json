@@ -10,6 +10,7 @@
   ],
   "enforced": [
     "src/app/features/sub-apps/morning-round/components/round-question/round-question.html",
+    "src/app/components/technical-details/technical-details.html",
     "src/app/features/board/components/server-checkout-board-notice/server-checkout-board-notice.component.html",
     "src/app/features/access/components/approval-explanation/approval-explanation.html",
     "src/app/features/task-detail/task-detail.html",

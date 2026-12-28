@@ -66,6 +66,16 @@
         { "state": "in-delivery", "column": "in-delivery", "status": "decided" },
         { "state": "done", "column": "archived", "status": "documented" }
       ]
+    },
+    {
+      "id": "goal",
+      "label": "Goal",
+      "states": [
+        { "state": "draft", "column": "draft", "status": "draft" },
+        { "state": "proposed", "column": "proposed", "status": "decision-pending" },
+        { "state": "active", "column": "in-delivery", "status": "decided" },
+        { "state": "done", "column": "archived", "status": "archived" }
+      ]
     }
   ],
   "kindChanges": [

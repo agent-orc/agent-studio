@@ -231,7 +231,8 @@ public sealed class ConceptPromotionService
     /// The reason keys the ledger, so a repeated accept returns the same card.
     /// </summary>
     public PromotedConceptTask PromoteProposal(
-        TaskInfo source, PromoteConceptResponse plan, ConceptImplementationTask item, string? triggeredBy, string reason)
+        TaskInfo source, PromoteConceptResponse plan, ConceptImplementationTask item, string? triggeredBy, string reason,
+        TaskImprovement? improvement = null)
     {
         var request = CodingRequest(plan.Source, item) with
         {
@@ -239,7 +240,7 @@ public sealed class ConceptPromotionService
             Dossier = TaskDossierProvenance.FromImplementation(plan.Source.RepoRelativePath, item, 0)
                 with { ImplementationIndex = null },
         };
-        return CreateCards(source, [new ConceptCardSpawn(reason, request, ExternalCardKeys: item.ExternalDependsOn)]).Single();
+        return CreateCards(source, [new ConceptCardSpawn(reason, request, ExternalCardKeys: item.ExternalDependsOn, Improvement: improvement)]).Single();
     }
 
     // The Dossier lifecycle follows concept acceptance, never card creation.
@@ -381,14 +382,14 @@ public sealed class ConceptPromotionService
                 var recovered = _scanner.FindJob(childId, source.WatchPath);
                 if (recovered is not null && recovered.CreationSource != spawn.Reason)
                     throw new InvalidOperationException("The promotion child identity belongs to another card.");
-                var jobId = recovered?.Id ?? _mutations.CreateJob(ApplyRoute(source, spawn.Request) with
+                var jobId = recovered?.Id ?? _mutations.CreatePromotedCard(ApplyRoute(source, spawn.Request) with
                 {
                     Id = childId,
                     CreationSource = spawn.Reason,
                     Title = title,
                     WatchPath = source.WatchPath,
                     Dossier = spawn.Request.Dossier ?? source.Dossier,
-                });
+                }, spawn.Improvement);
                 // Another promotion request may have created the stable child
                 // while this call waited for the task create lock.
                 if (jobId is null)
@@ -678,4 +679,4 @@ public sealed class ConceptPromotionService
 /// </summary>
 public sealed record ConceptCardSpawn(
     string Reason, CreateTaskRequest Request, IReadOnlyList<string>? DependsOnReasons = null,
-    IReadOnlyList<string>? ExternalCardKeys = null);
+    IReadOnlyList<string>? ExternalCardKeys = null, TaskImprovement? Improvement = null);
