@@ -1,0 +1,48 @@
+@if (number(); as number) {
+  <app-project-number data-testid="project-success" [number]="number" [verdict]="verdict()">
+    @if (mayChoose() && options().length > 0) {
+      <button type="button" class="m-link" data-testid="project-measure-change" [attr.aria-expanded]="changing()"
+              (click)="changing.set(!changing())">
+        <app-disclosure-marker [open]="changing()" />
+        Choose another number
+      </button>
+    }
+  </app-project-number>
+}
+@if (!number() || changing()) {
+  <article class="m-card m-card--accent" data-testid="project-measure">
+    @if (!number()) { <h2>Nobody has said yet what success means here</h2> }
+    @if (!mayChoose()) {
+      <p>A person who may change the project settings can choose a number.</p>
+    } @else if (options().length === 0) {
+      <p>You can choose a number as soon as the project has one.</p>
+    } @else {
+      <p>Choose one number. The team checks its work against it.</p>
+      <div class="m-options">
+        @for (option of options(); track option.id) {
+          <button type="button" class="m-option m-option--plain" aria-haspopup="dialog" data-testid="project-measure-option" (click)="ask(option)">
+            <b>{{ option.name }}</b>
+            @if (option.means; as means) { <p>{{ means }}</p> }
+          </button>
+        }
+      </div>
+    }
+  </article>
+}
+<app-mobile-sheet label="Choose the target" [(open)]="sheetOpen">
+  @if (question(); as question) {
+    <form class="m-signs" data-testid="project-measure-sheet" (submit)="save($event)">
+      <h2>{{ question.name }}</h2>
+      <p>Now: {{ question.now }}. When is the project successful?</p>
+      <label class="measure-target">
+        <span>Target in {{ question.unit }}, {{ question.direction }}</span>
+        <input type="text" inputmode="decimal" autocomplete="off" data-testid="project-measure-target" [value]="target()" [disabled]="busy()"
+               [attr.aria-invalid]="message() ? true : null" [attr.aria-describedby]="message() ? 'measure-message' : null" (input)="typed($event)" />
+      </label>
+      @if (message(); as message) { <p id="measure-message" role="alert" data-testid="project-measure-message">{{ message }}</p> }
+      <button type="submit" class="btn btn--primary" data-testid="project-measure-save" pendingLabel="Saving…" [appPendingButton]="busy()"
+              [disabled]="offline()" [attr.aria-describedby]="offline() ? 'measure-offline' : null">Use this number</button>
+      @if (offline()) { <p class="m-meta" id="measure-offline">{{ offlineReason }}</p> }
+    </form>
+  }
+</app-mobile-sheet>

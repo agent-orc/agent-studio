@@ -389,18 +389,33 @@ environment of kind Production. Only the Owner changes the value.
 Studio stores `beta` for every project it creates. A project without a settings
 file, or with a file written before this value existed, reads as `off` until the
 Owner changes it. This includes a project that Studio registers from an existing
-task folder at startup. The setting alone puts nothing live: quick changes are not
-available yet, and `quickChangesNote` says so for `beta` and `beta-and-master`.
-How a card is marked and its quick commit is prepared is described in
-[Quick changes](../operations/quick-changes.md).
+task folder at startup. How a card is marked, checked, put live in Beta and taken
+back is described in [Quick changes](../operations/quick-changes.md). A quick
+change does not go live in Master yet.
+
+For `beta` and `beta-and-master`, `quickChangesNote` says why no quick change can
+go live in Beta:
+
+| Declared Beta | `quickChangesNote` |
+|---|---|
+| Static files | null |
+| None | This application has no Beta. Declare one in the deploy settings. |
+| A container | Quick changes work only for applications with static files. |
+
+A quick change creates a release with `kind` `quick`; its field `quick` holds `cardKey`,
+`baseCommit`, `previousReleaseId` and `orderAtUtc`. Both fields are null for every
+other release. Production refuses a quick release (409), and the
+release goes to Beta only through the quick change of its card. In the order of
+releases it stands directly after the normal release below it, so the next normal
+release is accepted.
 
 #### Settings and admission API
 
 The following operations use `/api/projects/{projectName}/deploy` as their base.
 
 - `GET /settings` returns `{deployClass, holdAutomatic, quickChanges,
-  quickChangesNote, canEdit}`. `quickChangesNote` is null for `off`. Unknown
-  projects return 404. `canEdit` reflects the authenticated Owner role.
+  quickChangesNote, canEdit}`. `quickChangesNote` is null for `off` and for a
+  declared Beta with static files. Unknown projects return 404. `canEdit` reflects the authenticated Owner role.
 - `PUT /settings` accepts `{deployClass, holdAutomatic?, quickChanges?}` and returns
   `{deployClass, holdAutomatic, quickChanges, quickChangesNote}`. Only K1, K2 and
   K3, and only `off`, `beta` and `beta-and-master`, are accepted (400 otherwise).

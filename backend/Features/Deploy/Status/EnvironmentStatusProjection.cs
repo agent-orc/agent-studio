@@ -21,7 +21,8 @@ public static class EnvironmentStatusProjection
     {
         var ordered = environments.OrderBy(item => item.Order).ToArray();
         var releaseById = releases.ToDictionary(item => item.Id, StringComparer.Ordinal);
-        var newestFirst = releases.OrderByDescending(item => item.CreatedAtUtc)
+        // A quick release goes live only through its card, so it is no next release to deploy.
+        var newestFirst = releases.Where(item => item.Quick is null).OrderByDescending(item => item.CreatedAtUtc)
             .ThenByDescending(item => item.Id, StringComparer.Ordinal).ToArray();
         return ordered.Select((environment, index) =>
         {
@@ -32,7 +33,7 @@ public static class EnvironmentStatusProjection
             var newer = newestFirst.FirstOrDefault(release =>
                 (current is null || IsNewer(release, current))
                 && (previous is null || SucceededIn(deployments, release.Id, previous.Id)));
-            var cards = newer is null ? [] : releases
+            var cards = newer is null ? [] : newestFirst
                 .Where(release => (current is null || IsNewer(release, current)) && !IsNewer(release, newer))
                 .OrderBy(release => release.CreatedAtUtc)
                 .SelectMany(release => release.CardKeys)
@@ -112,9 +113,16 @@ public static class EnvironmentStatusProjection
     /// <summary>
     /// Releases order by creation, then id. <see cref="DeployService.CreateRelease"/>
     /// refuses a commit that is an ancestor of the newest release's commit, so
-    /// creation order never contradicts commit history.
+    /// creation order never contradicts commit history. A quick release
+    /// (AGT-5567) counts as its base commit: it stands after the normal release
+    /// below it and before every later one.
     /// </summary>
     public static bool IsNewer(Release candidate, Release than)
-        => candidate.CreatedAtUtc > than.CreatedAtUtc
-           || candidate.CreatedAtUtc == than.CreatedAtUtc && string.CompareOrdinal(candidate.Id, than.Id) > 0;
+    {
+        var order = (candidate.Quick?.OrderAtUtc ?? candidate.CreatedAtUtc)
+            .CompareTo(than.Quick?.OrderAtUtc ?? than.CreatedAtUtc);
+        if (order == 0) order = (candidate.Quick is not null).CompareTo(than.Quick is not null);
+        if (order == 0) order = candidate.CreatedAtUtc.CompareTo(than.CreatedAtUtc);
+        return order > 0 || order == 0 && string.CompareOrdinal(candidate.Id, than.Id) > 0;
+    }
 }

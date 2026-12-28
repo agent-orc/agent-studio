@@ -1,15 +1,17 @@
 import { expect, test, type Page } from '@playwright/test';
+import type { RoundSpeech } from '../../src/app/features/round-player/models/round-speech';
 import type { Chart, RoundWidget } from '../../src/app/features/report-widgets/models/round-widget';
 import { CHARTS, notMeasured, widgetOf } from '../../src/app/features/report-widgets/testing/round-widgets.fixture';
 import { FULL_STUDIO_KEY, PHONES, expectNoHorizontalOverflow, json, load, phoneCapture, setTheme } from '../helpers/mobile-phone';
 import { MANIFEST, TEAM, expectTouchTargets, mockRound, openRound, unlisted, type Traffic } from '../helpers/morning-round';
+import { silence, sounding, trackSound } from '../helpers/round-sound';
 
 /**
- * AGT-5609: the round of the day as six tiles with "Run again", at the top of
+ * AGT-5609, AGT-5629: the round of the day as six tiles with "Run again" and the player, at the top of
  * a project's overview and on the start page of the sub-app. The backend is
  * mocked and the clock stands on Monday, 28 December 2026, 09:10. Screenshots
  * at 1440 and 390 px in light and dark go to `JOB_RESULTS_DIR/morning-round-board/`.
- * Playing the round is tested with the player (AGT-5607).
+ * Every sound is a silent file; the player itself has its own spec (AGT-5607).
  */
 
 const OVERVIEW = '/#/projects/fixture-project/overview';
@@ -42,6 +44,13 @@ const board = { date: TODAY, members: TEAM.map((member, index) => ({
   roleId: member.role, instanceId: `TMI-${index + 1}`, key: [], comparison: { columns: ['Today', 'Yesterday', 'Last week'], rows: [] },
   widgets: [notMeasured(CHARTS.parts, 'other'), widgets[index]], overview: FORMS[index], report: [],
 })) };
+/** Two parts per member, each planned with 5 s. The members in `silent` have no text. */
+function speech(state: RoundSpeech['state'] = 'ready', silent: readonly number[] = []): RoundSpeech {
+  return { state, members: TEAM.flatMap((member, index) => silent.includes(index) ? [] : [{
+    instanceId: `TMI-${index + 1}`, roleId: member.role, voice: 'calm', rate: 1, fixedParts: null,
+    parts: [member.says, 'Nothing else needs you today.'].map((text, part) => ({ text, seconds: 5, levels: [40, 100, 60], url: `/api/speech/sounds/TMI-${index + 1}-${part + 1}` })),
+  }]) };
+}
 const settings = { enabled: true, days: 'working', start: '07:00', tokenLimit: 300_000, tokensUsedToday: 180_000, nextRunUtc: '2026-12-29T06:00:00Z' };
 
 function run(states: readonly RunState[], finishedAtUtc: string | null = null) {
@@ -57,6 +66,9 @@ interface Server {
   plans: Record<string, { status: number; body: object }>;
   start: { status: number; body: object };
   started: object[];
+  speech: RoundSpeech;
+  /** Length of every sound file in seconds. */
+  sound: number;
 }
 
 async function mockBoard(page: Page, change: Partial<Server> = {}): Promise<Server> {
@@ -66,12 +78,15 @@ async function mockBoard(page: Page, change: Partial<Server> = {}): Promise<Serv
       changed: { status: 200, body: { instanceIds: ['TMI-5', 'TMI-6'], estimatedTokens: 28_000, tokensLeft: 120_000 } },
       all: { status: 200, body: { instanceIds: TEAM.map((_, index) => `TMI-${index + 1}`), estimatedTokens: 144_000, tokensLeft: 120_000 } },
     },
-    start: { status: 202, body: { runId: 'RUN-2' } }, started: [], ...change,
+    start: { status: 202, body: { runId: 'RUN-2' } }, started: [], speech: speech(), sound: 20, ...change,
   };
   const root = '**/api/projects/Fixture%20Project/morning-round';
   await page.route(root, route => json(route, { projectId: 'PROJ-001', ...server.day }));
   await page.route(`${root}/board`, route => json(route, board));
   await page.route(`${root}/settings`, route => json(route, settings));
+  await trackSound(page);
+  await page.route(`${root}/speech`, route => json(route, server.speech));
+  await page.route('**/api/speech/sounds/*', route => route.fulfill({ contentType: 'audio/wav', body: silence(server.sound) }));
   await page.route(`${root}/runs?**`, route => json(route, server.runs));
   await page.route(`${root}/runs`, route => {
     server.started.push(route.request().postDataJSON());
@@ -93,11 +108,20 @@ async function mockOverview(page: Page): Promise<void> {
 }
 
 const tile = (page: Page, index: number) => page.getByTestId(`round-tile-${TEAM[index].role}`);
+const listen = (page: Page, index: number) => tile(page, index).getByTestId('member-play');
+const speaking = (page: Page) => page.locator('article[data-speaking]');
+/** Share of the tile the progress covers. */
+const covered = (page: Page, index: number) => tile(page, index).evaluate(card => new DOMMatrix(getComputedStyle(card, '::before').transform).a);
 const roundRequests = (traffic: Traffic) => traffic.sent.filter(request => request.path.includes('/morning-round'));
 
 async function openOverview(page: Page): Promise<void> {
   await page.goto(OVERVIEW);
   await expect(page.getByTestId('project-overview-dashboard')).toBeVisible({ timeout: 30_000 });
+}
+
+async function openTiles(page: Page): Promise<void> {
+  await openRound(page);
+  await expect(page.getByTestId('round-play')).toBeVisible();
 }
 
 /** All tiles in one picture: the page scrolls inside its frame. */
@@ -170,6 +194,135 @@ test.describe('the tiles of the round', () => {
     await expect(page.getByTestId('round-board-times')).toHaveText('Friday 07:12 · next Tuesday 07:00');
     await expect(tile(page, 0).getByTestId('round-tile-headline')).toHaveText(TITLES[0]);
     await expect(tile(page, 0).getByTestId('round-tile-line')).toHaveText('Report of Friday');
+  });
+});
+
+test.describe('listening', () => {
+  test.use(DESKTOP);
+
+  test('the round plays below the tiles, "Next" goes on and "Stop" removes who speaks', async ({ page }) => {
+    const traffic = await mockRound(page);
+    await mockBoard(page);
+    await openTiles(page);
+    // Two parts for all: 6 x 10.35 + 5 x 0.7 s.
+    await expect(page.getByTestId('round-play')).toHaveText(/Play the round\s+1:06/);
+    await expect(page.getByRole('slider', { name: 'Time I have' })).toBeVisible();
+    expect(await sounding(page), 'no sound without a click').toBe(0);
+    await page.getByTestId('round-play').click();
+    await expect(tile(page, 0)).toHaveAttribute('data-speaking', '');
+    await expect(speaking(page)).toHaveCount(1);
+    await expect.poll(() => covered(page, 0)).toBeGreaterThan(0.02);
+    expect(await covered(page, 0)).toBeLessThan(0.9);
+    await expect(page.getByTestId('round-speaker-name')).toHaveText('Rowan');
+    await expect(page.getByTestId('round-speaker-face')).toBeVisible();
+    await expect(page.getByTestId('round-speaker-text').locator('[data-now]')).toHaveCount(1);
+    await expect(page.getByTestId('round-shorter')).toBeVisible();
+    await expect(page.getByTestId('round-more')).toBeVisible();
+    const [title, play, run, last, words] = await Promise.all([page.getByTestId('round-board-times'), page.getByTestId('round-stop'), page.getByTestId('round-run'),
+      tile(page, 5), page.getByTestId('round-speaker-text')].map(part => part.boundingBox()));
+    expect(play!.x, 'the player is right of the title').toBeGreaterThan(title!.x + title!.width);
+    expect(play!.x + play!.width, 'and left of the actions').toBeLessThan(run!.x);
+    expect(words!.y, 'who speaks is below the tiles').toBeGreaterThan(last!.y + last!.height);
+
+    await page.getByTestId('round-next').click();
+    await expect(tile(page, 1)).toHaveAttribute('data-speaking', '');
+    await expect(speaking(page)).toHaveCount(1);
+    await expect(tile(page, 0).getByTestId('round-tile-heard')).toHaveText('Heard');
+    await expect(page.getByTestId('round-tile-heard')).toHaveCount(1);
+    await expect(page.getByTestId('round-speaker-name')).toHaveText('Casey');
+    await page.getByTestId('round-stop').click();
+    await expect(page.getByTestId('round-speaker-text')).toHaveCount(0);
+    await expect(speaking(page)).toHaveCount(0);
+    expect(await sounding(page)).toBe(0);
+    await expect(page.getByTestId('round-tile-heard'), 'what was heard stays marked').toHaveCount(1);
+    expect(unlisted(traffic, MANIFEST.reads)).toEqual([]);
+    expect(traffic.errors).toEqual([]);
+  });
+
+  test('a tile plays only its member, takes the sound over from the round and marks the member as heard', async ({ page }) => {
+    const traffic = await mockRound(page);
+    const server = await mockBoard(page, { speech: speech('ready', [4]) });
+    await openTiles(page);
+    await expect(listen(page, 3)).toHaveText(/Play Jordan\s+0:10/);
+    await expect(tile(page, 4), 'a member without a text has no button').toContainText('Riley');
+    await expect(tile(page, 4).getByRole('button')).toHaveCount(0);
+    await page.getByTestId('round-play').click();
+    await expect(tile(page, 0)).toHaveAttribute('data-speaking', '');
+    server.sound = 0.6;
+    await listen(page, 3).click();
+    await expect(tile(page, 3)).toHaveAttribute('data-speaking', '');
+    await expect(speaking(page)).toHaveCount(1);
+    await expect(page.getByTestId('round-play'), 'the round has stopped').toBeVisible();
+    await expect(page.getByTestId('round-speaker-text')).toHaveCount(1);
+    await expect(tile(page, 3).getByTestId('round-speaker-text')).toContainText(TEAM[3].says);
+    await expect(tile(page, 3).getByTestId('round-tile-heard')).toBeVisible();
+    await expect(speaking(page), 'nobody follows').toHaveCount(0);
+    const sounds = traffic.sent.map(request => request.path).filter(path => path.startsWith('/api/speech/sounds/TMI-4'));
+    expect([...new Set(sounds)]).toEqual(['/api/speech/sounds/TMI-4-1', '/api/speech/sounds/TMI-4-2']);
+    expect(await sounding(page)).toBe(0);
+
+    server.sound = 20;
+    await listen(page, 0).click();
+    await expect.poll(() => sounding(page)).toBe(1);
+    await tile(page, 0).getByTestId('member-stop').click();
+    await expect(page.getByTestId('round-speaker-text')).toHaveCount(0);
+    expect(await sounding(page)).toBe(0);
+    expect(traffic.errors).toEqual([]);
+  });
+
+  for (const [state, words] of [
+    ['off', 'The spoken round is switched off for this project.'], ['no-key', 'Studio has no key for the voice service yet.'],
+    ['limit', 'The limit for spoken text is reached.'],
+  ] as const) {
+    test(`"${state}" is said once, without buttons to listen, and the page stays usable`, async ({ page }) => {
+      const traffic = await mockRound(page);
+      await mockBoard(page, { speech: speech(state) });
+      await openRound(page);
+      const notice = page.getByTestId(`round-notice-${state}`).filter({ visible: true });
+      await expect(notice).toHaveCount(1);
+      await expect(notice).toContainText(words);
+      await expect(page.getByTestId('round-play')).toHaveCount(0);
+      await expect(page.getByTestId('member-play')).toHaveCount(0);
+      await expect(page.getByText(TEAM[0].says).filter({ visible: true }), 'the notice is short').toHaveCount(0);
+      await capture(page, `${state}-1440--light`);
+      await tile(page, 3).getByTestId('round-tile-report').click();
+      await expect(page.getByTestId('morning-round-name')).toHaveText('Jordan');
+      expect(traffic.errors).toEqual([]);
+    });
+  }
+
+  test('the sound stops with the page: overview, start page and report', async ({ page }) => {
+    await mockRound(page);
+    await mockOverview(page);
+    await mockBoard(page);
+    await openOverview(page);
+    await page.getByTestId('round-play').click();
+    await expect.poll(() => sounding(page)).toBe(1);
+    await page.evaluate(() => { location.hash = '#/apps/morning-round/fixture-project/all'; });
+    await expect(page.getByTestId('morning-round')).toBeVisible();
+    await expect.poll(() => sounding(page)).toBe(0);
+    await listen(page, 2).click();
+    await expect.poll(() => sounding(page)).toBe(1);
+    await tile(page, 3).getByTestId('round-tile-report').click();
+    await expect(page.getByTestId('morning-round-name')).toHaveText('Jordan');
+    expect(await sounding(page)).toBe(0);
+  });
+
+  test('a run that replaces the texts takes the player away, and the new sound is read after it', async ({ page }) => {
+    await mockRound(page);
+    const server = await mockBoard(page);
+    await openTiles(page);
+    await listen(page, 0).click();
+    await expect.poll(() => sounding(page)).toBe(1);
+    await page.getByTestId('round-run').click();
+    await page.getByTestId('round-run-changed').click();
+    await expect(page.getByTestId('round-player')).toHaveCount(0);
+    await expect(page.getByTestId('member-play')).toHaveCount(0);
+    expect(await sounding(page)).toBe(0);
+    server.speech = speech('ready', [0]);
+    server.runs = [run(Array<RunState>(6).fill('written'), '2026-12-28T08:12:00Z')];
+    await expect(listen(page, 1)).toBeVisible({ timeout: 10_000 });
+    await expect(listen(page, 0)).toHaveCount(0);
   });
 });
 
@@ -315,15 +468,30 @@ for (const [width, options] of [[1440, DESKTOP], [390, PHONE]] as const) {
       test(`start page, menu and overview in ${theme}`, async ({ page }) => {
         const traffic = await mockRound(page);
         await mockOverview(page);
-        await mockBoard(page);
+        await mockBoard(page, { sound: 8 });
         await setTheme(page, theme);
         await openRound(page);
         await expect(page.locator('html')).toHaveAttribute('data-studio-theme', theme);
         await expect(tile(page, 5).getByTestId('round-tile-headline')).toBeVisible();
         await expectNoHorizontalOverflow(page, `start ${width} px`);
-        if (width === 390) await expectTouchTargets(page, 'start');
+        if (width === 390) {
+          await expectTouchTargets(page, 'start');
+          const [times, play, setup] = await Promise.all(['round-board-times', 'round-play', 'round-board-setup'].map(id => page.getByTestId(id).boundingBox()));
+          expect([times!.y, play!.y, setup!.y], 'title, player, actions').toEqual([times!.y, play!.y, setup!.y].sort((a, b) => a - b));
+        }
         const height = width === 390 ? 2300 : 1000;
         await capture(page, `start-${width}--${theme}`, height);
+        await page.getByTestId('round-play').click();
+        await page.getByTestId('round-next').click();
+        await expect.poll(() => covered(page, 1)).toBeGreaterThan(0.25);
+        await expectNoHorizontalOverflow(page, `round plays ${width} px`);
+        await capture(page, `round-plays-${width}--${theme}`, width === 390 ? 2900 : 1300);
+        await listen(page, 3).click();
+        await expect.poll(() => covered(page, 3)).toBeGreaterThan(0.25);
+        await expectNoHorizontalOverflow(page, `member plays ${width} px`);
+        if (width === 390) await expectTouchTargets(page, 'member plays');
+        await capture(page, `member-plays-${width}--${theme}`, width === 390 ? 2600 : 1100);
+        await tile(page, 3).getByTestId('member-stop').click();
         await page.setViewportSize(options.viewport);
         await page.getByTestId('round-run').click();
         await expect(page.getByTestId('round-run-all')).toContainText('above');

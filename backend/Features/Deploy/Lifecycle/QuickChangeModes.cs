@@ -1,3 +1,5 @@
+using AgentStudio.Projects;
+
 namespace AgentStudio.Deploy;
 
 /// <summary>How far a quick change may go live in one project (AGT-5563). Only the Owner changes it.</summary>
@@ -13,7 +15,7 @@ public static class QuickChangeModes
     public static bool IsValid(string? value) => value is Off or Beta or BetaAndMaster;
     public static string Effective(string? value) => IsValid(value) ? value! : Off;
 
-    public static string? Note(string value) => value == Off
-        ? null
-        : "Quick changes are not available yet. Studio stores your choice.";
+    /// <summary>Why the choice puts nothing live; null when it does, and for <see cref="Off"/>.</summary>
+    public static string? Note(string value, EnvironmentDeclaration? beta)
+        => value == Off ? null : QuickReleasePolicy.BetaRefusal(beta);
 }

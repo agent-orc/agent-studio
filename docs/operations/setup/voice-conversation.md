@@ -13,9 +13,9 @@ yes starts nothing, and no card is created.
 1. Create an API key for the Gemini API in [Google AI Studio](https://aistudio.google.com/api-keys),
    in a Google project that only Studio uses. Decide there whether the
    project is on the free or the paid tier; see [What goes to Google](#what-goes-to-google).
-2. Open **Settings > Access > Secrets** (`#/workspace/settings/secrets`) and store the
-   key in the workspace scope under the name `gemini-api-key`. "Read the morning round
-   aloud" uses the same key; when it is stored already, steps 1 and 2 are done.
+2. Open **Workspace settings > Security and T2 > Google Gemini**
+   (`#/workspace/settings/gemini`), save the key and test it there. "Read the morning
+   round aloud" uses the same key; when it is stored already, steps 1 and 2 are done.
 3. Open the project's **Settings > Agents and models**, switch on **Voice conversation
    in the morning round** and save. Only the Owner can do this, and each change is in
    the control-plane audit as `project.voice-conversation.set`.
@@ -38,7 +38,7 @@ the new values over with its next deploy.
 
 | Element | Behaviour |
 |---|---|
-| Talk | Connects after the microphone was allowed. While the setting is off, or for a person who is not the Owner, the button is absent and the page connects to nothing outside Studio |
+| Talk | Connects after the microphone was allowed. A report that is read aloud stops; "Listen" or "Play" during a conversation ends the conversation. While the setting is off, or for a person who is not the Owner, the button is absent and the page connects to nothing outside Studio |
 | Mute, End | Mute sends silence until Unmute. End closes microphone and connection; transcript, notes and answers stay until another page opens |
 | Typed message | Goes to the same conversation as speech |
 | Checking | A question to the member's chat model: model, seconds, current step and Stop. Then the text, the mark (Proven, Derived, Not found out) and the sources. This box counts; the voice only sums it up |
@@ -107,7 +107,7 @@ A refusal is `{ errorCode, error }`:
 | `voice-off` | 409 | the setting is off |
 | `voice-member-<reason>` | 409 | the member cannot answer, for example `paused` |
 | `voice-project-unavailable` | 409 | the project is archived or not registered |
-| `voice-key-missing` | 409 | no key under the name, or a revoked one |
+| `voice-key-missing` | 409 | no key is stored, or it was revoked |
 | `voice-key-unreadable` | 503 | the secret store cannot be read |
 | `voice-provider-failed` | 502 | Google refused, did not answer in ten seconds or sent no token |
 

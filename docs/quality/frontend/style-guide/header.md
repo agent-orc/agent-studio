@@ -40,7 +40,7 @@ projected from `app.html` before `app-task-detail`. Navigation is the sidebar
 | Task 12 | `app-batch-detail` | Batch verification and panel action | Current task is a batch member in a relevant phase | Notice plus ghost button; `27424297a7`, restricted by AGT-3463. |
 | Task 13 | `app-older-brief-offer` | Older brief action | Older brief can be used | Action row; `1e21a6843`. |
 | Task 14 | `app-brief-check-panel` | Brief check verdict, findings, run anyway and skip | A brief check result exists | Action panel; AGT-4727. |
-| Task 15 | `app-quick-change-panel` | State of the quick change, failed step and pictures of its short check | The card has the quick mark and a quick change record | Status narrative with a picture row; AGT-5566. |
+| Task 15 | `app-quick-change-panel` | State of the quick change with a link to the Beta, failed step and pictures of its short check | The card has the quick mark and a quick change record | Status narrative with a picture row; AGT-5566, AGT-5567. |
 | Task 16 | `app-parked-blocker` | Authoritative reason work is parked | Current-lane blocker has a recorded cause or decision | Status narrative; `3e0d1f838`, AGT-2816 placement. |
 | Task 17 | `app-decision-card-panel` | Decision question and options | This is a decision card | Action panel; AGT-2795 (`f6ba50863`). |
 | Task 18 | `app-decision-blocked-notice` | Pending decision blocking this task | Pending decision exists | Notice; AGT-2795 (`f6ba50863`). |

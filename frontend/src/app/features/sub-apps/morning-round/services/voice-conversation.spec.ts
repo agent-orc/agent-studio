@@ -2,6 +2,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { RoundPlayerService } from '../../../round-player';
 import { VoiceAudio } from './voice-audio';
 import { VoiceConversation, type VoiceSubject } from './voice-conversation';
 import { VoiceLookups } from './voice-lookups';
@@ -91,6 +92,29 @@ describe('VoiceConversation', () => {
     speech('AAA=');
     expect(talk.phase()).toBe('live');
     expect(socket.sent[1]).toEqual({ realtimeInput: { audio: { data: 'AAA=', mimeType: 'audio/pcm;rate=16000' } } });
+  });
+
+  it('never sounds together with the player: the later click wins', async () => {
+    vi.stubGlobal('Audio', class extends EventTarget {
+      play = () => Promise.resolve();
+      pause = () => undefined;
+    });
+    const player = TestBed.inject(RoundPlayerService);
+    const play = () => player.playMember(talk, {
+      instanceId: 'TMI-4', roleId: 'quality-lead', voice: 'v', rate: 1, fixedParts: null, parts: [{ text: 'Four bugs.', seconds: 5, levels: [50], url: '/sound' }],
+    }, 1);
+    play();
+    TestBed.tick();
+    const socket = await live();
+    expect(player.playing(talk), 'talking stops the report').toBe(false);
+    expect(talk.phase()).toBe('live');
+    play();
+    TestBed.tick();
+    expect(player.playing(talk)).toBe(true);
+    expect(talk.phase()).toBe('idle');
+    expect(talk.ending()).toBe('The conversation ended because a report is read aloud.');
+    expect(socket.closedWith).toBe(1000);
+    expect(line.close).toHaveBeenCalledOnce();
   });
 
   it('asks nobody for a token while the microphone is denied', async () => {

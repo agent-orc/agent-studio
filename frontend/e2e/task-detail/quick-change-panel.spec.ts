@@ -11,7 +11,7 @@ const PASSED = 'Short check passed';
 const FAILED = 'Short check failed. The card continues as a normal card.';
 
 /**
- * AGT-5566: the card detail shows how far a quick change came. A quick change
+ * AGT-5566, AGT-5567: the card detail shows how far a quick change came. A quick change
  * needs a live version and a gate host, which the e2e backend has not, so the
  * mark is projected onto the real overview read and the record is answered here.
  */
@@ -52,7 +52,7 @@ async function capture(page: Page, name: string): Promise<void> {
   await page.setViewportSize({ width: 1440, height: 900 });
 }
 
-test('the card detail follows the short check of a quick change', async ({ page, devBackend }) => {
+test('the card detail follows a quick change through its short check, Beta and back', async ({ page, devBackend }) => {
   void devBackend;
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -108,6 +108,24 @@ test('the card detail follows the short check of a quick change', async ({ page,
     await expect(items.last()).toContainText('390 px');
     await expect.poll(() => items.first().locator('img').evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1440);
     await capture(page, 'passed');
+
+    const live = { atUtc: new Date(Date.now() - 40_000).toISOString(), address: 'https://beta.example/' };
+    record = { state: 'live', target: 'beta', states, check: { pictures: shown }, live };
+    await page.reload();
+    await expect(state).toHaveText(/^Live in Beta since .+, tests are still running$/, { timeout: 30_000 });
+    const beta = page.getByRole('link', { name: 'Open Beta' });
+    await expect(beta).toHaveAttribute('href', live.address);
+    await beta.focus();
+    await expect(beta).toHaveCSS('outline-style', 'solid');
+    await beta.blur();
+    await capture(page, 'live');
+    record = { ...record, state: 'tested' };
+    await expect(state).toHaveText('Live in Beta, all tests passed', { timeout: 15_000 });
+    await capture(page, 'tested');
+    record = { ...record, state: 'taken-back', reason: 'The build and test gate of this card is red.' };
+    await page.reload();
+    await expect(state).toHaveText('Taken back: The build and test gate of this card is red.', { timeout: 30_000 });
+    await capture(page, 'taken-back');
 
     record = {
       state: 'check-red', states, reason: 'The step "pages" of the short check failed.',

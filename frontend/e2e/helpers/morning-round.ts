@@ -6,7 +6,7 @@ import { PHONES, boardTraffic, json, mockBackend, phoneCapture } from './mobile-
 export const DESKTOP = { viewport: { width: 1440, height: 900 } };
 export const PHONE = { viewport: PHONES[0], hasTouch: true, isMobile: true };
 const NOW = '2026-12-28T08:10:00Z';
-const START = '/#/apps/morning-round/fixture-project/all';
+export const START = '/#/apps/morning-round/fixture-project/all';
 export const MANIFEST = SUB_APPS.find(app => app.id === 'morning-round')!;
 
 export const TEAM = [
@@ -80,6 +80,12 @@ const bugDays = [
 
 export interface Traffic { requests: string[]; errors: string[]; sent: { method: string; path: string }[] }
 
+/** `GET /api/secrets` with or without the Gemini key of the workspace. */
+export function secretsAnswer(geminiKey: boolean) {
+  return { store: 'builtin', keySource: 'key-file', canWriteWorkspace: true, unreadable: [], backends: [], backendHealth: [],
+    secrets: geminiKey ? [{ reference: 'secret://workspace/gemini-api-key', scope: 'workspace', name: 'gemini-api-key', status: 'active', versions: [] }] : [] };
+}
+
 /** Answers for one project with a full team; `absent` roles have no member. The clock stands still unless `running`. */
 export async function mockRound(page: Page, absent: readonly string[] = [], clock: 'fixed' | 'running' = 'fixed'): Promise<Traffic> {
   if (clock === 'fixed') await page.clock.setFixedTime(new Date(NOW));
@@ -124,19 +130,15 @@ export async function mockRound(page: Page, absent: readonly string[] = [], cloc
     { cliId: 'claude', subscriptionKey: 'a', primary: true, fetchedAt: '2026-12-28T08:05:00Z', ttlSeconds: 600, suspicious: false, availability: { status: 'complete' },
       windows: [{ id: 'claude/weekly', label: 'Current week (all models)', usedPct: 64, resetAtUtc: '2026-12-31T08:00:00Z', resetLabel: null, suspiciousReason: null }] },
   ] }));
+  // Every member can answer in the project chat.
+  await page.route('**/api/runner/*/orchestrator-chat/recipient', route => json(route, { recipient: null, reason: 'multiple', unavailable: [],
+    candidates: instances(absent).map(({ instanceId, name, handle, roleId }) => ({ instanceId, name, handle: `@${handle}`, role: roleId })) }));
+  await page.route('**/api/secrets', route => json(route, secretsAnswer(true)));
   // A server without a round, a board, a schedule and runs; `mockBoard` adds them.
   await page.route(/\/morning-round(?:\?.*)?$/, route => json(route, { projectId: 'PROJ-001', date: null, members: [] }));
   await page.route(/\/api\/projects\/[^/]+\/morning-round\/(board|settings|runs)/, route => route.fulfill({ status: 404, body: '' }));
   await page.route('**/api/projects/*/morning-round/speech', route => json(route, { state: 'off', members: [] }));
   return { ...boot, sent };
-}
-
-export async function severalProjects(page: Page, second: string): Promise<void> {
-  const project = (id: string, displayName: string) => ({ id, displayName, shortCode: id, workspaceId: 'ws-default', archived: false, urls: [] });
-  await page.route(/\/api\/v1\/workspaces(?:\?[^/]*)?$/, route => json(route, [{
-    id: 'ws-default', displayName: 'Workspace', isDefault: true, sortOrder: 0,
-    projects: [project('PROJ-001', 'Fixture Project'), project('PROJ-002', second)],
-  }]));
 }
 
 export async function openRound(page: Page, address = START): Promise<void> {

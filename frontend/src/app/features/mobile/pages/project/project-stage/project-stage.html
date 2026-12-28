@@ -1,0 +1,20 @@
+<nav class="m-stagebar" aria-label="Stages" data-testid="project-stagebar">
+  @for (tab of tabs(); track tab.id) {
+    <button type="button" [class]="tab.state" [attr.aria-label]="tab.label" [attr.aria-current]="tab.id === stage() ? 'page' : null"
+            [attr.data-testid]="'stage-tab-' + tab.id" (click)="show(tab.id)">{{ tab.name }}</button>
+  }
+</nav>
+<header>
+  <h1 class="m-question" data-testid="mobile-page-title">{{ question() }}</h1>
+  @if (age(); as age) { <p class="m-meta" role="status" data-testid="projects-age">{{ age }}</p> }
+</header>
+@for (number of numbers(); track number.id) { <app-project-number [number]="number" /> }
+@if (empty(); as text) {
+  <article class="m-card" data-testid="stage-empty"><p class="m-figure">{{ measured() ? 'Fine' : 'Not measured' }}</p><p>{{ text }}</p></article>
+} @else if (shortened(); as text) { <p class="m-meta">{{ text }}</p> }
+<div class="m-list">
+  <button type="button" class="m-row m-row--slim" data-testid="stage-next" (click)="show(next().id)">
+    <div><p>Next stage</p><h3>{{ next().question }}</h3></div>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+  </button>
+</div>

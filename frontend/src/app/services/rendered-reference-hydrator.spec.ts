@@ -39,6 +39,12 @@ afterEach(() => {
 });
 
 describe('RenderedReferenceHydrator', () => {
+  it('leaves the text of a page without the board alone', () => {
+    document.body.innerHTML = '<cac-markdown id="chips"></cac-markdown><cac-markdown data-reference-chips="off"></cac-markdown>'
+      + '<div data-reference-chips="off"><cac-markdown></cac-markdown></div>';
+    expect(new ProbeHydrator().roots('cac-markdown').map(root => root.id)).toEqual(['chips']);
+  });
+
   it('starts an observer and schedules scans after document mutations', async () => {
     vi.useFakeTimers();
     let notify: MutationCallback | undefined;

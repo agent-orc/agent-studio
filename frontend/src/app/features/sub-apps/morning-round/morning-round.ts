@@ -16,6 +16,7 @@ import { findRoundProject } from './models/round-project';
 import { counted } from './models/round-text';
 import { MorningRoundService } from './services/morning-round.service';
 import { RoundAnswersService } from './services/round-answers.service';
+import { RoundAskService } from './services/round-ask.service';
 import { RoundSetupComponent } from './round-setup/round-setup';
 
 /** Project shown last on this device. */
@@ -33,15 +34,16 @@ function writeLastProject(id: string): void {
  * The morning round: six figures and six people on one page
  * (`#/apps/morning-round/<project>/all`), one page per role with its report and open
  * questions (`/<role>`), and the minutes that send the answers (`/minutes`).
- * No answer is written before "Send" in the minutes; only the Owner's conversation
- * with a member starts something earlier, a lookup. "Schedule and skills"
+ * No decision is written before "Send" in the minutes; a question to a member goes to
+ * the project chat at once, and the Owner's conversation with a member starts lookups.
+ * "Schedule and skills"
  * (`#/apps/morning-round/setup[/<role>]`) is for the Owner and saves at once.
  */
 @Component({
   selector: 'app-morning-round',
   imports: [EmptyStateComponent, LoadingSurfaceComponent, RoundMemberComponent, RoundMinutesComponent, RoundRailComponent, RoundSetupComponent, RoundStartComponent, StudioIconComponent],
-  // Per visit: chosen answers live as long as the open page.
-  providers: [DecideListService, DecideQuestionService, MorningRoundService, RoundAnswersService],
+  // Per visit: chosen answers and the questions to members live as long as the open page.
+  providers: [DecideListService, DecideQuestionService, MorningRoundService, RoundAnswersService, RoundAskService],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './morning-round.html',
   styleUrl: './morning-round.scss',

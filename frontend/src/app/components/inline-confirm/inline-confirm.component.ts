@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, effect, inject, input, model, output, untracked, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, afterNextRender, effect, inject, input, model, output, untracked, viewChild } from '@angular/core';
 import { ModalStackService } from '@studio/ui/services/modal-stack.service';
 
 /**
@@ -35,6 +35,7 @@ export class InlineConfirmComponent {
 
   readonly confirmed = output<void>();
 
+  private readonly injector = inject(Injector);
   private readonly modalStack = inject(ModalStackService);
   private readonly cancelButton = viewChild<ElementRef<HTMLButtonElement>>('cancelButton');
   private readonly trigger = viewChild<ElementRef<HTMLButtonElement>>('trigger');
@@ -58,7 +59,8 @@ export class InlineConfirmComponent {
 
   cancel(): void {
     this.armed.set(false);
-    queueMicrotask(() => this.trigger()?.nativeElement.focus());
+    // The resting button exists again only after the next render.
+    afterNextRender(() => this.trigger()?.nativeElement.focus(), { injector: this.injector });
   }
 
   confirm(): void {

@@ -1,0 +1,20 @@
+<div class="m-page" data-testid="mobile-page-project">
+  <div class="m-top m-top--main">
+    <button type="button" class="m-icon-button" aria-label="Back" data-testid="mobile-page-back" (click)="back()">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7" /></svg>
+    </button>
+    <span>{{ stage() && project() ? project()!.name : 'Project' }}</span>
+    <app-mobile-header-actions [usage]="true" />
+  </div>
+  @if (project(); as project) {
+    @if (stage(); as stage) {
+      <app-project-stage [project]="project" [stage]="stage" [age]="page.age()" />
+    } @else {
+      <app-project-overview [project]="project" [age]="page.age()" />
+    }
+  } @else if (missing() === 'unknown') {
+    <app-mobile-state kind="empty" message="This project does not exist or you may not see it." />
+  } @else {
+    <app-mobile-state [kind]="$any(missing())" [message]="page.stateMessage()" (retry)="projects.load()" />
+  }
+</div>

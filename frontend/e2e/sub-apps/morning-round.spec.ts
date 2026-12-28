@@ -1,8 +1,6 @@
-import { expect, test } from '@playwright/test';
-import { expectNoHorizontalOverflow, json, setTheme } from '../helpers/mobile-phone';
-import {
-  DESKTOP, PHONE, TEAM, expectOnlyListedReads, expectTouchTargets, instances, mockRound, openRound, reports, roundCapture, severalProjects,
-} from '../helpers/morning-round';
+import { expect, test, type Page } from '@playwright/test';
+import { PHONES, expectNoHorizontalOverflow, json, phoneCapture, setTheme } from '../helpers/mobile-phone';
+import { START, TEAM, expectOnlyListedReads, expectTouchTargets, instances, mockRound, openRound, reports } from '../helpers/morning-round';
 
 /**
  * AGT-5496: the morning round (`#/apps/morning-round/<project>/all` and
@@ -11,7 +9,22 @@ import {
  * and 390 px in light and dark go to `JOB_RESULTS_DIR/morning-round/`.
  */
 
-const capture = roundCapture('morning-round');
+const DESKTOP = { viewport: { width: 1440, height: 900 } };
+const PHONE = { viewport: PHONES[0], hasTouch: true, isMobile: true };
+const store = phoneCapture('morning-round');
+
+async function severalProjects(page: Page, second: string): Promise<void> {
+  const project = (id: string, displayName: string) => ({ id, displayName, shortCode: id, workspaceId: 'ws-default', archived: false, urls: [] });
+  await page.route(/\/api\/v1\/workspaces(?:\?[^/]*)?$/, route => json(route, [{
+    id: 'ws-default', displayName: 'Workspace', isDefault: true, sortOrder: 0,
+    projects: [project('PROJ-001', 'Fixture Project'), project('PROJ-002', second)],
+  }]));
+}
+
+async function capture(page: Page, name: string): Promise<void> {
+  await page.evaluate(() => Promise.all([...document.images].map(image => image.decode())));
+  await store(page, name);
+}
 
 test.use({ timezoneId: 'Europe/Berlin', locale: 'en-GB', reducedMotion: 'reduce' });
 

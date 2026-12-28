@@ -123,6 +123,7 @@ public sealed class RemoteReviewDaemon
         var nextSlotReconciliation = DateTime.MinValue;
 
         await using var modelProbes = new ModelAcceptanceProbeRefresh(_options, _log, shutdown);
+        await using var workerPressure = WorkerPressureObserver.Start();
 
         // AGT-2820: the workspaces this daemon still owns, in the shape the
         // orphan sweep compares against. A durable worker survives a daemon
@@ -704,7 +705,8 @@ public sealed class RemoteReviewDaemon
                         return ReviewSlotAdmissionPolicy.Decide(
                             TakeTelemetry(force: true), active.Count, slotCeiling,
                             loadThreshold, WorkerResourceEnvelope.FromOptions(_options),
-                            roleQuota, diskPressure, AdmissionClock.GetUtcNow().UtcDateTime);
+                            roleQuota, diskPressure, AdmissionClock.GetUtcNow().UtcDateTime,
+                            workerPressure.Current());
                     }
                     _loadGate.Observe(admission, active.Count, DateTime.UtcNow);
                     if (!admission.Admitted)

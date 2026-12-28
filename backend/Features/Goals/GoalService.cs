@@ -37,6 +37,7 @@ public sealed partial class GoalService
     private readonly AgentStudio.DecisionRecords.StudioDecisionStore? _versions;
     private readonly ILogger<GoalService>? _logger;
     private readonly IGoalChronicle? _chronicle;
+    private readonly DocumentStateService? _pages;
 
     internal GoalService(
         TaskScannerService scanner,
@@ -50,8 +51,10 @@ public sealed partial class GoalService
         TeamMemberGoalDecisionStore? decisions = null,
         AgentStudio.DecisionRecords.StudioDecisionStore? versions = null,
         ILogger<GoalService>? logger = null,
-        IGoalChronicle? chronicle = null)
+        IGoalChronicle? chronicle = null,
+        DocumentStateService? pages = null)
     {
+        _pages = pages;
         _versions = versions;
         _scanner = scanner;
         _registry = registry;
@@ -335,13 +338,14 @@ public sealed partial class GoalService
         if (actor == null) return Validation("actor is invalid.");
         if (GoalContracts.LineError(body.Reason, "reason", 500) is { } reasonError) return Validation(reasonError);
         var to = body.To?.Trim().ToLowerInvariant() ?? "";
-        return Mutate(projectName, key, body.ExpectedRevision, $"Move goal {key} to {to}", user, (context, goal) =>
+        return FollowPage(projectName, Mutate(projectName, key, body.ExpectedRevision, $"Move goal {key} to {to}", user, (context, goal) =>
         {
             var type = goal["type"]!.GetValue<string>();
             var from = goal["state"]!.GetValue<string>();
             if (!GoalContracts.IsState(type, to))
                 return Refusal("validation", $"'{to}' is not a {type} state.");
-            if ((to == "paused" || from == "paused") && user?.Role != StudioRoles.Owner)
+            if ((to == "paused" || from == "paused" || type == GoalContracts.Outcome && GoalContracts.IsReturn(from, to))
+                && user?.Role != StudioRoles.Owner)
                 return Refusal("owner-required", "Owner role is required.");
             if (!GoalContracts.CanMove(type, from, to))
             {
@@ -369,7 +373,7 @@ public sealed partial class GoalService
             }
             AppendHistory(goal, actor, body.Reason!.Trim(), from, to, field: null);
             return null;
-        });
+        }));
     }
 
     /// <summary>
@@ -931,12 +935,14 @@ public sealed partial class GoalService
         var resolvedOwner = lead ?? ResolveTeamMember(owner, teamMembers, project);
         var contributors = Strings(goal["contributors"]).OfType<string>().ToArray();
         var resolvedContributors = contributors.Select(id => ResolveTeamMember(id, teamMembers, project)).ToArray();
+        var type = goal["type"]!.GetValue<string>();
+        var state = goal["state"]!.GetValue<string>();
         return new GoalView
         {
             Key = loaded.Key,
-            Type = goal["type"]!.GetValue<string>(),
+            Type = type,
             Title = goal["title"]!.GetValue<string>(),
-            State = goal["state"]!.GetValue<string>(),
+            State = state,
             Owner = resolvedOwner?.Handle ?? owner,
             OwnerName = resolvedOwner?.DisplayName ?? (owner == OwnerReference ? "Owner" : null),
             Responsible = Responsible(goal, teamMembers, project, snapshot),
@@ -954,6 +960,8 @@ public sealed partial class GoalService
             TargetDate = Text(goal["targetDate"]),
             Health = Text(goal["health"]),
             PausedUntil = Text(goal["pausedUntil"]),
+            ArchivedAt = GoalContracts.IsArchived(type, state)
+                ? history.LastOrDefault(entry => entry.Field == null && entry.To == state)?.At : null,
             HeldAs = Text(goal["heldAs"]),
             Check = check == null ? null : new GoalCheck(Text(check["what"]) ?? "", Text(check["frequency"]) ?? ""),
             Threshold = threshold == null ? null

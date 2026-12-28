@@ -1,6 +1,7 @@
 import { HttpClient } from '@angular/common/http';
-import { DestroyRef, Injectable, computed, effect, inject, signal } from '@angular/core';
+import { DestroyRef, Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
+import { RoundPlayerService } from '../../../round-player';
 import {
   VOICE_SERVICE, readMessage, setupMessage, speechMessage, toolAnswer, typedMessage, type ToolCall,
 } from '../models/voice-wire';
@@ -51,6 +52,7 @@ interface VoiceSession {
 export class VoiceConversation {
   private readonly http = inject(HttpClient);
   private readonly audio = inject(VoiceAudio);
+  private readonly player = inject(RoundPlayerService);
   readonly lookups = inject(VoiceLookups);
 
   readonly phase = signal<'idle' | 'connecting' | 'live'>('idle');
@@ -81,11 +83,17 @@ export class VoiceConversation {
       const timer = setInterval(() => this.tick(), 1000);
       onCleanup(() => clearInterval(timer));
     });
+    // Studio has one sound at a time, and the microphone must not hear a report.
+    const reportPlays = computed(() => this.player.speaker()?.ended === false);
+    effect(() => {
+      if (reportPlays()) untracked(() => this.end('The conversation ended because a report is read aloud.'));
+    });
     inject(DestroyRef).onDestroy(() => this.end());
   }
 
   async start(subject: VoiceSubject): Promise<void> {
     if (this.phase() !== 'idle') return;
+    this.player.stop();
     const run = ++this.run;
     this.subject = subject;
     this.ending.set('');
