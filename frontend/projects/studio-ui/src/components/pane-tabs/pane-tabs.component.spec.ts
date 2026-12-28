@@ -13,37 +13,30 @@ import { PaneTabsComponent } from './pane-tabs.component';
  */
 describe('PaneTabsComponent (smoke)', () => {
   it('renders two tabs without an overflow menu in a wide container', async () => {
-    try {
-      await TestBed.configureTestingModule({
-        imports: [PaneTabsComponent],
-        providers: [
-          provideZonelessChangeDetection(),
-          provideHttpClient(),
-          provideHttpClientTesting(),
-          provideRouter([]),
-        ],
-      }).compileComponents();
-      const fixture = TestBed.createComponent(PaneTabsComponent);
-      fixture.componentRef.setInput('tabs', [
-        { id: 'a', label: 'A', testid: 'tab-a' },
-        { id: 'b', label: 'B', testid: 'tab-b' },
-      ]);
-      fixture.componentRef.setInput('activeTabId', 'a');
-      fixture.componentRef.setInput('panelId', 'test-panel');
-      fixture.componentInstance.availableWidth.set(360);
-      fixture.componentInstance.measuredTabWidths.set({ a: 92, b: 88 });
-      fixture.componentInstance.measuredOverflowWidth.set(24);
-      try { fixture.detectChanges(); } catch (e) {
-        console.warn('[smoke] PaneTabsComponent initial render skipped:', (e as Error).message);
-      }
-      expect(fixture.componentInstance).toBeTruthy();
-      const buttons = fixture.nativeElement.querySelectorAll('button.pane-tab');
-      expect(buttons.length).toBe(2);
-      expect(fixture.nativeElement.querySelector('[data-testid="pane-tabs-overflow"]')).toBeNull();
-    } catch (e) {
-      console.warn('[smoke] PaneTabsComponent TestBed setup skipped:', (e as Error).message);
-      expect(PaneTabsComponent).toBeTruthy();
-    }
+    await TestBed.configureTestingModule({
+      imports: [PaneTabsComponent],
+      providers: [
+        provideZonelessChangeDetection(),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        provideRouter([]),
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(PaneTabsComponent);
+    fixture.componentRef.setInput('tabs', [
+      { id: 'a', label: 'A', testid: 'tab-a' },
+      { id: 'b', label: 'B', testid: 'tab-b' },
+    ]);
+    fixture.componentRef.setInput('activeTabId', 'a');
+    fixture.componentRef.setInput('panelId', 'test-panel');
+    fixture.componentInstance.availableWidth.set(360);
+    fixture.componentInstance.measuredTabWidths.set({ a: 92, b: 88 });
+    fixture.componentInstance.measuredOverflowWidth.set(24);
+    fixture.detectChanges();
+    expect(fixture.componentInstance).toBeTruthy();
+    const buttons = fixture.nativeElement.querySelectorAll('button.pane-tab');
+    expect(buttons.length).toBe(2);
+    expect(fixture.nativeElement.querySelector('[data-testid="pane-tabs-overflow"]')).toBeNull();
   });
 
   it('renders tab badges with active and inactive badge tones', async () => {

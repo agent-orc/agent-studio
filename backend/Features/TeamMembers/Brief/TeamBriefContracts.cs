@@ -142,7 +142,11 @@ internal sealed record TeamBriefJournalEntry(DateTime At, string By, string Text
 internal sealed record TeamBriefDocument(string Project, string Key, string Title);
 
 internal sealed record TeamBriefGoalResponse(TeamBriefGoal Goal, string? Who, IReadOnlyList<TeamBriefStep> Steps,
-    IReadOnlyList<TeamBriefJournalEntry> Journal, IReadOnlyList<TeamBriefDocument> Documents);
+    IReadOnlyList<TeamBriefJournalEntry> Journal, IReadOnlyList<TeamBriefDocument> Documents)
+{
+    /// <summary>The page of the goal, its document of the kind goal (AGT-5554); absent without one.</summary>
+    public TeamBriefDocument? Page { get; init; }
+}
 
 /// <summary>The member's allowance of the current week, in tokens.</summary>
 internal sealed record TeamBriefBudget(long Used, long Allowance);

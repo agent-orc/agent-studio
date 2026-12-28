@@ -707,7 +707,9 @@ public sealed class ChatActionService(
                     return Refused("document.create pages are at most 2 MiB.");
                 var kind = NonEmpty(String(args, "kind"));
                 if (kind is not null && !DossierKinds.IsKind(kind))
-                    return Refused($"document.create kinds are {string.Join(", ", DossierKinds.KindIds)}.");
+                    return Refused($"document.create kinds are {string.Join(", ", DossierKinds.KindIds.Where(id => id != GoalDocumentPolicy.Kind))}.");
+                if (kind == GoalDocumentPolicy.Kind)
+                    return Refused("document.create cannot create a Goal document; link the document to its goal first, then set the kind.");
                 return new(null,
                     $"Creates the Draft document \"{Excerpt(title, 120)}\" in {project}. It stays off the published Documents list until you publish it.",
                     RequiresApproval: false, Undoable: true);

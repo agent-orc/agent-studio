@@ -9,6 +9,7 @@ $half: calc(var(--studio-spacing-1) / 2);
 }
 
 .rail__stop {
+  position: relative;
   min-width: 0;
   min-height: var(--studio-target-coarse-min);
   display: flex;
@@ -32,7 +33,7 @@ $half: calc(var(--studio-spacing-1) / 2);
   }
 }
 
-.rail__stop--all {
+.rail__stop--page {
   padding-inline-start: var(--studio-spacing-3);
 
   app-studio-icon {
@@ -53,6 +54,15 @@ $half: calc(var(--studio-spacing-1) / 2);
   opacity: 0.55;
 }
 
+// The number of open questions, at the corner of the portrait.
+.rail__count {
+  --studio-count-badge-display: flex;
+
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 26px;
+}
+
 .rail__word {
   min-width: 0;
   max-width: 10em;
@@ -63,7 +73,7 @@ $half: calc(var(--studio-spacing-1) / 2);
 
 // Between the phone and a wide screen the faces stand alone; their links keep the name.
 @media (768px <= width <= 1240px) {
-  .rail__stop:not(.rail__stop--all) {
+  .rail__stop:not(.rail__stop--page) {
     padding: var(--studio-spacing-1);
 
     .rail__word { display: none; }
@@ -73,7 +83,7 @@ $half: calc(var(--studio-spacing-1) / 2);
 @media (768px <= width <= 1000px) {
   .rail { flex: none; }
 
-  .rail__stop--all {
+  .rail__stop--page {
     padding: var(--studio-spacing-1) var(--studio-spacing-3);
 
     .rail__word { display: none; }
@@ -91,9 +101,10 @@ $half: calc(var(--studio-spacing-1) / 2);
     background: var(--studio-bg-surface);
   }
 
+  // Every stop is as wide as its word needs; a long name gives way first.
   .rail__stop,
-  .rail__stop--all {
-    flex: 1 1 0;
+  .rail__stop--page {
+    flex: 1 1 auto;
     flex-direction: column;
     justify-content: flex-end;
     gap: $half;
@@ -102,12 +113,18 @@ $half: calc(var(--studio-spacing-1) / 2);
     line-height: 1.3;
   }
 
-  .rail__stop--all app-studio-icon { height: 32px; }
+  .rail__stop--page {
+    flex-shrink: 0;
+
+    app-studio-icon { height: 32px; }
+  }
 
   .rail__face {
     width: 32px;
     height: 32px;
   }
+
+  .rail__count { inset-inline-start: calc(50% + var(--studio-spacing-1)); }
 
   .rail__word { max-width: 100%; }
 }

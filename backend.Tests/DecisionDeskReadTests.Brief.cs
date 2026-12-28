@@ -53,8 +53,12 @@ public sealed partial class DecisionDeskReadTests
 
         var accept = Item("ALPHA-31");
         Assert.Equal("accept", Value(accept, "group"));
-        Assert.Equal("The restore works. It takes 4 minutes.", Value(accept, "shortText"));
+        Assert.Equal("The restore works.", Value(accept, "shortText"));
         Assert.Equal("stuck", Value(Item("ALPHA-32"), "group"));
+        // The phone shows the sentences of the attention list.
+        var listed = (await Body(await http.GetAsync("/api/operator/attention")))["items"]!.AsArray();
+        foreach (var key in new[] { "ALPHA-31", "ALPHA-32" })
+            Assert.Equal(Value(Assert.Single(listed, item => (string?)item!["cardKey"] == key)!, "plainReason"), Value(Item(key), "shortText"));
 
         var decision = Item("ALPHA-34");
         Assert.Equal("Which restore path should run?", Value(decision, "title"));
@@ -75,11 +79,24 @@ public sealed partial class DecisionDeskReadTests
                 DecisionId: (string?)item!["decisionId"], View: "brief"));
             var detail = await Body(read);
             Assert.Equal(Value(item!, "occurrenceId"), Value(detail, "occurrenceId"));
+            if (Value(item!, "subjectKind") == "card") Assert.Equal(Value(item!, "shortText"), Value(detail, "shortText"));
             if ((string?)item!["cardKey"] != "ALPHA-34") continue;
             Assert.Equal("Which restore path should run?", Value(detail, "question"));
             Assert.Equal("Cold host", Value(detail["options"]![0]!, "label"));
             Assert.Equal("Uses the commit on the spare host.", Value(detail["options"]![0]!, "consequences"));
         }
+
+        // The candidate observer names what the acceptance still needs; the list and the phone add it.
+        factory.Services.GetRequiredService<OperatorDecisionLog>().Append([new OperatorDecisionFact(
+            OperatorDecisionTypes.AcceptanceCandidateChanged, "acceptance-rail.candidate-changed|one|waiting", ProjectId(factory), "ALPHA-31", "", At, [])
+        {
+            AcceptanceCandidate = new("ALPHA-31", "ALPHA-31", Project, TaskStates.HumanReview, "one", "waiting",
+                AcceptanceReadinessClasses.OwnerDecision, "", "human-operator", null, null, null, null, null, null, null, null, At, null, null)
+            { CompletionReadiness = AcceptanceReadinessClasses.NotIntegrated },
+        }]);
+        foreach (var (route, field) in new[] { ("/api/operator/attention", "plainReason"), (BriefRoute, "shortText") })
+            Assert.Equal("The restore works. The work is not merged yet.", Value(Assert.Single(
+                (await Body(await http.GetAsync(route)))["items"]!.AsArray(), item => (string?)item!["cardKey"] == "ALPHA-31")!, field));
 
         JsonNode Item(string key) => Assert.Single(items, item => (string?)item!["cardKey"] == key)!;
     }
@@ -192,6 +209,9 @@ public sealed partial class DecisionDeskReadTests
             Assert.Equal(IamPermissions.ProjectRead, RoutePermissionCatalog.Resolve(endpoint, method)?.Permission);
         }
     }
+
+    private static string ProjectId(WebApplicationFactory<Program> factory)
+        => factory.Services.GetRequiredService<ProjectRegistry>().FindByIdOrDisplayName(Project)!.Id;
 
     private void WriteBriefCard(string key, string state, DateTime entered, string summary)
     {

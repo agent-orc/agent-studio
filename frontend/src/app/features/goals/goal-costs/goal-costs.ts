@@ -1,10 +1,9 @@
 import { DecimalPipe } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
-import type { RegistryProjectSummary } from '../../../models/task.model';
 import type { GoalCostAccount } from '../../../models/project-goals.model';
 import { ProjectGoalsService } from '../../../services/project-goals.service';
 import { ProjectLookupService } from '../../../services/project-lookup.service';
-import { goalCostPresentation } from '../goal-page.model';
+import { goalCostPresentation, resolveProject } from '../goal-page.model';
 
 interface ProjectRef { workspaceId: string; id: string }
 
@@ -77,12 +76,4 @@ export class GoalCostsComponent {
       },
     });
   }
-}
-
-function resolveProject(projects: readonly RegistryProjectSummary[], address: string): RegistryProjectSummary | null {
-  const wanted = address.trim().toLowerCase();
-  return projects.find(project => project.id.toLowerCase() === wanted)
-    ?? projects.find(project => project.displayName.toLowerCase() === wanted)
-    ?? projects.find(project => project.shortCode?.toLowerCase() === wanted)
-    ?? null;
 }

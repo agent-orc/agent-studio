@@ -122,6 +122,11 @@ public static class TimelineEventKinds
     /// advertised limit; this event never reopens the coding run.
     /// </summary>
     public const string ResultArtifactsPartial = "result_artifacts_partial";
+    /// <summary>
+    /// AGT-5597: the delivered <c>results/picture-pairs.json</c> does not match
+    /// its schema and is ignored. The summary names the reasons.
+    /// </summary>
+    public const string PicturePairsIgnored = "picture_pairs_ignored";
     /// <summary>A Progress requeue was replaced by forward recovery of a completed immutable result.</summary>
     public const string SettledRunRecovered = "settled_run_recovered";
     /// <summary>A pipeline pre-step started (ADR-0045).</summary>
@@ -314,6 +319,13 @@ public static class TimelineEventKinds
     /// the reason and the previous reason.
     /// </summary>
     public const string ExclusiveMarkChanged = "exclusive_mark_changed";
+
+    /// <summary>
+    /// AGT-5565: the card was marked as a quick change, or the mark was
+    /// removed. The event actor is the person; <see cref="TimelineEvent.Details"/>
+    /// carries <c>target</c>, <c>previousTarget</c> and the lane.
+    /// </summary>
+    public const string QuickMarkChanged = "quick_mark_changed";
 
     /// <summary>
     /// AGT-5422: the loss the card names was measured again after its deploy.

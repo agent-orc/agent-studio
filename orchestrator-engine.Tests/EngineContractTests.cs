@@ -482,6 +482,7 @@ public sealed class EngineContractTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Version_surface_contains_release_and_git_sha()
     {
         var repositoryVersion = File.ReadAllText(Path.Combine(RepositoryRoot(), "VERSION")).Trim();

@@ -15,6 +15,7 @@ namespace AgentStudio.Tests;
 public class TaskRunnerPromptTests
 {
     [Fact]
+    [Trait("Category", "Guard")]
     public void RunnerFreshStartTemplate_PointsAtPromptFileAndKeepsAppInControl()
     {
         var p = Prompts().Render(RuntimePromptService.RunnerFreshStart, new Dictionary<string, string?>
@@ -44,6 +45,7 @@ public class TaskRunnerPromptTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void RunnerResumeTemplate_RestoresJobContextWithoutMovingState()
     {
         var p = Prompts().Render(RuntimePromptService.RunnerResumeInterrupted, new Dictionary<string, string?>
@@ -68,6 +70,7 @@ public class TaskRunnerPromptTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void RunnerResumeRestartTemplate_TellsAgentPreviousRunIsDoneAndToActOnDelta()
     {
         var p = Prompts().Render(RuntimePromptService.RunnerResumeRestart, new Dictionary<string, string?>
@@ -100,6 +103,7 @@ public class TaskRunnerPromptTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void RunnerRecoveryTemplate_CarriesOriginalTaskAndFollowupBeforeFraming()
     {
         var p = Prompts().Render(RuntimePromptService.RunnerRecoveryContinuation, new Dictionary<string, string?>
@@ -146,6 +150,7 @@ public class TaskRunnerPromptTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void RunnerReissueChangeTemplate_ForegroundsReviewFindingsBeforeOriginalTask()
     {
         var p = Prompts().Render(RuntimePromptService.RunnerReissueChange, new Dictionary<string, string?>
@@ -176,6 +181,7 @@ public class TaskRunnerPromptTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void VersionedReissueExperimentTemplates_PreserveControlAndSeparateTreatmentEvidence()
     {
         var values = new Dictionary<string, string?>
@@ -216,6 +222,7 @@ public class TaskRunnerPromptTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void AllRunnerTemplates_SpellOutTheOutputContract()
     {
         var prompts = Prompts();
@@ -251,6 +258,7 @@ public class TaskRunnerPromptTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void AgentFacingRuntimeTemplates_KeepRepositoryRoutingPolicyProjectScoped()
     {
         var prompts = Prompts();
@@ -287,6 +295,7 @@ public class TaskRunnerPromptTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void AllRunnerTemplates_MentionBuildTimeObservabilityWithoutDominating()
     {
         var prompts = Prompts();
@@ -340,6 +349,7 @@ public class TaskRunnerPromptTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void RunnerAndOrchestratorTemplates_KeepContributionGuideProjectScoped()
     {
         var prompts = Prompts();
@@ -408,6 +418,7 @@ public class TaskRunnerPromptTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void AllRunnerTemplates_UseCalmPlatformCommitOwnership()
     {
         var prompts = Prompts();
@@ -451,6 +462,7 @@ public class TaskRunnerPromptTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void SummaryProtocolTemplate_PinsImageSectionContract()
     {
         var rendered = Prompts().Render(RuntimePromptService.SummaryProtocol, new Dictionary<string, string?>
@@ -484,6 +496,7 @@ public class TaskRunnerPromptTests
     /// cases for every new run, so keep this contract sharp.
     /// </summary>
     [Fact]
+    [Trait("Category", "Guard")]
     public void SummaryProtocolTemplate_PinsOverviewAndCaseContract()
     {
         var rendered = Prompts().Render(RuntimePromptService.SummaryProtocol, new Dictionary<string, string?>
@@ -522,6 +535,7 @@ public class TaskRunnerPromptTests
     /// billable Haiku path can't be unit-tested against).
     /// </summary>
     [Fact]
+    [Trait("Category", "Guard")]
     public void SummarySlots_CarryTaskMetadataAndOutcomeIntoRenderedPrompt()
     {
         var info = new TaskInfo
@@ -551,6 +565,7 @@ public class TaskRunnerPromptTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void RunnerTemplates_DoNotContainEmDashes()
     {
         var prompts = Prompts();
@@ -596,6 +611,7 @@ public class TaskRunnerPromptTests
     /// and fall back to a diff-only summary.
     /// </summary>
     [Fact]
+    [Trait("Category", "Guard")]
     public void CommitMessageTemplate_AnchorsOnTaskIntent()
     {
         var rendered = Prompts().Render(RuntimePromptService.CommitMessage, new Dictionary<string, string?>
@@ -635,6 +651,7 @@ public class TaskRunnerPromptTests
     /// but the bodies collapse to a blank line.
     /// </summary>
     [Fact]
+    [Trait("Category", "Guard")]
     public void CommitMessageTemplate_TolerantToMissingIntentFields()
     {
         var rendered = Prompts().Render(RuntimePromptService.CommitMessage, new Dictionary<string, string?>
@@ -725,6 +742,7 @@ public class TaskRunnerPromptTests
     // ---- Per-mode prompt framing (planning/research read-only + web hint) ----
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData("claude", "claude-opus-5")]
     [InlineData("codex", "gpt-5.4-mini")]
     public void FreshLocalAndRemoteCodingAndStockReviewCarryTheSameChecklist(string cli, string model)
@@ -795,6 +813,7 @@ public class TaskRunnerPromptTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void RenderModeFraming_CodingWithoutWeb_ExplainsApprovalModel()
     {
         var framing = Prompts().RenderModeFraming("coding", allowWebAccess: false);
@@ -805,6 +824,7 @@ public class TaskRunnerPromptTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void RenderModeFraming_Coding_CarriesVerificationScopeAfterApproval()
     {
         var framing = Prompts().RenderModeFraming("coding", allowWebAccess: false);
@@ -832,13 +852,26 @@ public class TaskRunnerPromptTests
             framing.IndexOf("## Verification scope", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void RenderModeFraming_Coding_AsksForPicturePairsOfAnInterfaceChange()
+    {
+        var framing = Prompts().RenderModeFraming("coding", allowWebAccess: false);
+
+        Assert.Contains("## Before and after pictures", framing);
+        Assert.Contains("only when your change alters what a person sees", framing);
+        Assert.Contains("`picture-pairs.json`", framing);
+    }
+
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData("concept")]
     [InlineData("planning")]
     [InlineData("research")]
     public void RenderModeFraming_NonCodingModes_OmitVerificationScope(string mode)
     {
         var framing = Prompts().RenderModeFraming(mode, allowWebAccess: true);
+
+        Assert.DoesNotContain("picture-pairs.json", framing);
 
         Assert.DoesNotContain("Verification scope", framing);
         Assert.DoesNotContain("scripts/agent-check.sh", framing);
@@ -849,6 +882,7 @@ public class TaskRunnerPromptTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void RemoteRunFraming_CodingCarriesTheVerificationScope()
     {
         var task = new TaskInfo { Id = "remote-coding", Key = "AGT-3093", Mode = TaskModes.Coding };
@@ -864,6 +898,7 @@ public class TaskRunnerPromptTests
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData("planning")]
     [InlineData("research")]
     public void RenderModeFraming_ReadOnlyModes_CarryReadOnlyBlock(string mode)
@@ -878,6 +913,7 @@ public class TaskRunnerPromptTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void RenderModeFraming_Research_AddsBothReadOnlyAndWebHint()
     {
         // Research gets the read-only block, its HTML result contract, and the
@@ -898,6 +934,7 @@ public class TaskRunnerPromptTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void RenderModeFraming_Planning_DoesNotInheritResearchHtmlContract()
     {
         var framing = Prompts().RenderModeFraming("planning", allowWebAccess: false);
@@ -908,6 +945,7 @@ public class TaskRunnerPromptTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void RenderModeFraming_Concept_CarriesBoundedWorkbenchContract()
     {
         var framing = Prompts().RenderModeFraming("concept", allowWebAccess: false);
@@ -946,6 +984,7 @@ public class TaskRunnerPromptTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void RenderModeFraming_Concept_StatesTheSmallStoryRuleWithItsThreshold()
     {
         var framing = Prompts().RenderModeFraming("concept", allowWebAccess: false);
@@ -959,6 +998,7 @@ public class TaskRunnerPromptTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void RenderDossierMaintenanceFraming_CarriesTargetsAndAppendOnlyContract()
     {
         var framing = Prompts().RenderDossierMaintenanceFraming(
@@ -978,6 +1018,7 @@ public class TaskRunnerPromptTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void RenderModeFraming_CodingWithWeb_AddsWebHint()
     {
         // Decision 2: the web toggle is independent of the mode. A coding task
@@ -989,6 +1030,7 @@ public class TaskRunnerPromptTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void FreshStartTemplate_ReadOnlyMode_InjectsFramingAndKeepsGuardrails()
     {
         var prompts = Prompts();
@@ -1016,6 +1058,7 @@ public class TaskRunnerPromptTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void FreshStartTemplate_CodingMode_OmitsFramingWithoutLeftoverPlaceholder()
     {
         var prompts = Prompts();
@@ -1036,6 +1079,7 @@ public class TaskRunnerPromptTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void ModeFramingSnippets_DoNotContainEmDashes()
     {
         var framing =

@@ -30,6 +30,9 @@
     "cli": [
       "features/cli/index.ts"
     ],
+    "decide": [
+      "features/decide/index.ts"
+    ],
     "deployments": [
       "features/deployments/index.ts"
     ],
@@ -119,6 +122,9 @@
     ],
     "studio-releases": [
       "features/studio-releases/index.ts"
+    ],
+    "member-pictures": [
+      "features/member-pictures/lazy.ts"
     ],
     "mobile": [
       "features/mobile/index.ts",

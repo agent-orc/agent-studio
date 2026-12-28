@@ -18,6 +18,12 @@ public static class WikiDocumentKinds
 
     public static readonly IReadOnlyList<string> All = [Plan, Decision, Research, Guide, Story];
 
+    /// <summary>
+    /// The kind of a Dossier descriptor: one of the five, or <c>goal</c>. A page sidecar and a
+    /// folder rule cannot set <c>goal</c>, because only a Dossier names the goal it belongs to (AGT-5554).
+    /// </summary>
+    public static string? OfDossier(string? kind) => kind == GoalDocumentPolicy.Kind ? kind : Normalize(kind);
+
     /// <summary>The kind in canonical form, or null when the value is not one of the five.</summary>
     public static string? Normalize(string? kind)
     {
@@ -177,7 +183,7 @@ public sealed class WikiPageRules
 public sealed record WikiDossierStewardship(string? Kind, string? Owner, IReadOnlyList<string> Contributors)
 {
     public static WikiDossierStewardship Read(JsonElement descriptor) => new(
-        WikiDocumentKinds.Normalize(OptionalString(descriptor, "kind")),
+        WikiDocumentKinds.OfDossier(OptionalString(descriptor, "kind")),
         OptionalString(descriptor, "owner"),
         WikiPageStewardshipResolver.TeamMemberIds(descriptor.TryGetProperty("contributors", out var value) ? value : default));
 

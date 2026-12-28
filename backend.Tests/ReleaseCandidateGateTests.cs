@@ -32,6 +32,7 @@ public sealed class ReleaseCandidateGateTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Delivery_setting_parses_and_rejects_unknown_values()
     {
         var head = File.ReadAllText(Path.Combine(RepositoryRoot.Find(), ".agent-studio", "project.yml"))

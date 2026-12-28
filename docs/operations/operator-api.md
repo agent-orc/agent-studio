@@ -492,7 +492,9 @@ key or its `id`.
 `GET /api/operator/attention` returns the current visible occurrences in
 `items`, their total in `count`, and the subtotals in `decisionCount` and
 `noticeCount`. Each item has an occurrence `id`, an `isDecision` flag and a
-`canDismiss` flag. The Studio header also reads Dossier gates, backup state
+`canDismiss` flag. `reason` is the stored reason. `plainReason` is the same
+reason for a person who does not know the code, see
+[Plain reasons](#plain-reasons). The Studio header also reads Dossier gates, backup state
 and credential inventory. A project delivery preflight outage appears as one
 project-scoped `progress.idle-with-ready` notice after 15 continuous minutes
 with a Ready card and failed cached preflights on all eligible coding hosts.
@@ -530,6 +532,29 @@ A failed Git connectivity check is reported as a project-scoped
 `server-checkout.damaged` Needs you occurrence with the checkout path and
 object diagnostics. Studio attempts object-only recovery from origin and
 clears the occurrence after connectivity is restored.
+
+### Plain reasons
+
+`plainReason` stands beside `reason` in the attention list, beside `whyNow` and
+`delivery.stop.reason` in the detail, beside `reason` in the acceptance
+readiness report, and on escalated and waiting board cards. The stored text
+never changes. The Studio pages show `plainReason` and open the stored text
+under "Technical details".
+
+- A known blocker code, stop code or fixed Studio message becomes one or two
+  sentences: what happened and what an agent or a person can do. All sentences
+  are in `backend/Features/Operator/Decisions/PlainReasonCatalog.cs`. A new code
+  needs an entry there; `PlainReasonCatalogTests` fails without it.
+- An unknown code reads "The agent could not continue and named the reason:"
+  with the code as words.
+- Any other text loses its Markdown marks, file paths, run and review IDs,
+  commit hashes and a leading `[category]`. It ends after the second sentence
+  and has at most 240 characters. It is not translated.
+- When nothing is left, the text is "No reason was given."
+- A `human-review.ready` item shows its card instead: the short version, or
+  the first sentence of the summary, or the title. The limit of 240 characters
+  does not apply. If something is missing for the acceptance, one more sentence
+  of at most 120 characters names it.
 
 Send `POST /api/operator/attention/dismiss` with a group of current IDs and
 a written reason, for example `{"ids":["<occurrence-id>"],"reason":"Tracked in the handover"}`.
@@ -570,12 +595,103 @@ for the Owner, the open team decisions. Notices are not part of it.
 | --- | --- |
 | `group` | `accept` is finished work in Human Review, `stuck` is an escalated card, and `questions` is everything else. |
 | `subjectKind`, `subjectKey`, `project`, `decisionId` | Select the detail of the item, see the next section. Kind `record` is a team decision; read it with `GET /api/decision-records/{subjectKey}`. |
-| `shortText` | At most 280 characters without Markdown, commit hashes, run IDs or lane codes: the first two sentences of the card or document summary, or the title when there is no summary. |
+| `shortText` | Text without Markdown, commit hashes or run IDs. A card has the `plainReason` of its attention item. A decision card has its short version, the first sentence of its summary or its title. A document or team decision has the first two sentences of its summary or reason. |
 | `heldCards`, `choices`, `recommended` | Other cards that wait for the answer, the number of choices and the label of the recommended one. Absent when there is none. The recommendation for finished work is in the detail only. |
 | `unread` | Projects and documents that could not be read for this answer, for example before the wiki is loaded. Their questions are missing. |
 
 The answer stays below 60 KB. With many items it shortens the titles and texts
 together; it never drops an item.
+
+### Read how every project is doing
+
+`GET /api/operator/projects/brief` answers for every project the person can
+read how it is doing in the five stages `build`, `release`, `run`, `use` and
+`learn`, and whether it is successful. It needs `project.read`. Like the other
+operator reads it refuses the product role, and it answers 404
+`route-not-on-task-server` where a separate Task Server holds the cards.
+
+```json
+{
+  "measuredAt": "2026-12-28T09:05:00+00:00",
+  "workspaces": [{ "id": "default", "name": "Default" }],
+  "totals": [
+    { "stage": "build", "name": "Finished cards", "value": 41, "unit": "cards" },
+    { "stage": "use", "value": null }
+  ],
+  "projects": [
+    {
+      "id": "PROJ-1", "name": "Alpha", "workspace": "default",
+      "success": {
+        "stage": "build", "id": "finished-cards", "name": "Finished cards", "value": 12,
+        "unit": "cards", "better": "higher", "target": 10, "verdict": "yes"
+      },
+      "stages": [
+        {
+          "id": "build", "state": "ok",
+          "numbers": [
+            {
+              "id": "finished-cards", "name": "Finished cards", "value": 12, "unit": "cards",
+              "target": 10, "better": "higher", "state": "ok",
+              "means": "Cards finished in seven days.", "how": "Counts completed cards.",
+              "series": [7, 9, 8, 11, 10, 12]
+            }
+          ]
+        },
+        { "id": "use", "state": "none", "numbers": [] }
+      ]
+    }
+  ]
+}
+```
+
+The example leaves out the other stages and numbers.
+
+| Field | Meaning |
+| --- | --- |
+| `measuredAt` | Time of the oldest measurement in the answer. Null before the first one. |
+| `success` | The number that measures the success of the project, or null when nobody chose one. `verdict` is `yes`, `no` or `not-measured`. |
+| `state` | `ok`, `warning` or `none`. A stage has the state of its worst number. `none` means that nobody measures it and is never a warning. |
+| `target` | Only on the chosen number. Without a target a number never warns, except `answers` while a production environment does not answer. |
+| `series` | At most eight weekly values, oldest first, the last one from the day of the measurement. Null is a week without a value. |
+| `totals` | Finished cards and versions add up over the projects; the share of answers is the mean of the projects. |
+| `unread` | Stages of this project whose data could not be read, or all three before the first measurement. A stage without a number has the state `none`. Absent when everything was read. |
+| `shortened` | What the answer left out to stay small, see below. Absent when it is complete. |
+
+| Stage | Number and unit | Source |
+| --- | --- | --- |
+| `build` | `finished-cards`; `start-to-finish` in hours; `first-round` in percent; `waiting-cards` | Cards finished in seven days with their median time and the share no review sent back; cards of the project that the attention brief lists |
+| `release` | `versions`; `versions-taken-back`; `version-check` in minutes | Successful deployments and rollbacks in production and the release checks of seven days. The project of this installation uses the [deploy records](deploy-records.md) instead. |
+| `run` | `answers` in percent; `answer-time` in ms; `last-incident.<environment>` in days | [Health checks](environment-health-checks.md) of the production environments: the weakest share of seven days, the slowest median of 24 hours and the days since the last incident |
+| `use`, `learn` | none | Nobody measures them yet |
+
+The server measures every five minutes and keeps one value per number and UTC
+day in `<TaskRepository>/project-brief/<project id>.json`. Requests read only
+these values: they scan no cards and start no Git process. The first
+measurement fills past days where cards, deployments or health samples give
+the exact value; waiting cards and incidents start with the first day.
+
+The answer stays below 60 KB. A larger one leaves out details in this order
+until it fits, and `shortened` names the last step: `series`, `how`, `means`,
+then `numbers`, which keeps only numbers that warn or measure success. Every
+project and the state of every stage stay. Projects with all ten numbers need
+about 2 KB each without the series, so 30 of them also lose sentences.
+
+#### Choose what success means
+
+`PUT /api/projects/{projectName}/success-measure` stores one number of the
+brief and its target; `DELETE` removes it and answers 204. Both need
+`project.settings.write`. The choice is part of the project settings on the
+Studio server, not of `project.yml`.
+
+```json
+{ "id": "finished-cards", "target": 10 }
+```
+
+The target uses the unit of the number. `PUT` answers 200 with `project`, `id`
+and `target`. It refuses with 400 `unknown-number` for an id that is not in
+the table, 400 `invalid-target` for a missing or negative target or more than
+100 percent, and 404 `project-not-found`. A number the project does not have
+yet is accepted; its verdict is `not-measured` until there is a value.
 
 ### Push messages to a phone
 
@@ -685,7 +801,8 @@ after route authorization. Installation-wide attention requires workspace
 scope. Dossiers use the Workbench fingerprint when available. A configured
 wiki branch must already have a published or cached source.
 
-The response includes the owning surface, requester, reason for attention,
+The response includes the owning surface, requester, reason for attention
+(`whyNow`, with `plainReason` as in the attention list),
 waiting work, no-answer outcome and time, available options, recommendation
 and its provenance, permitted actions, and any recorded choice. Evidence
 values use `known`, `unavailable`, or `inapplicable`. A known empty list is
@@ -917,7 +1034,9 @@ fields together return the same 400. A coordinator from before this field
 answers it with that 400, and its hold ends at the expiry. The networked deploy
 polls while `gateBusy` is true and rechecks the read-only preflight before
 switching. The [Docker deploy](setup/studio-deploy.md#chain) holds admission
-for 15 minutes at a time while it waits, and opens it at every exit.
+for 15 minutes at a time while it waits, and opens it at every exit. It closes
+admission again for at most five minutes of waiting before a way back that a
+failed [check](setup/studio-deploy.md#checks-and-watch) of the new version starts.
 
 `POST /api/operator/preflight/{restart|deploy}/override` is a T2 operation.
 An operator session with installation scope first receives `approval-required`;

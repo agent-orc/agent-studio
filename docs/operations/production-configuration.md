@@ -831,7 +831,9 @@ Task Server bootstrap reads `LISTEN_URL`, `STORE_PATH`, `BACKUP_PATH`, and `AUTH
 | <code>RUNNER_PACKAGE_REVIEW</code> | <code>true</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
 | <code>RUNNER_PARENT_MACHINE</code> | <code>""</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
 | <code>RUNNER_POLL_SECONDS</code> | <code>5</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
+| <code>RUNNER_POST_MERGE_DEDICATED</code> | <code>false</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
 | <code>RUNNER_POST_MERGE_ENABLED</code> | <code>true</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
+| <code>RUNNER_POST_MERGE_MAX_LOAD_PER_CORE</code> | <code>""</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
 | <code>RUNNER_POST_MERGE_STATE_URL</code> | <code>""</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
 | <code>RUNNER_PREPARATION_COPIES_MAX_GB</code> | <code>20</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
 | <code>RUNNER_PREVIEW_LIFETIME_SECONDS</code> | <code>"3600"</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |

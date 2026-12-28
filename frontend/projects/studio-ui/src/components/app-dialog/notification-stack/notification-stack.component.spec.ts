@@ -11,9 +11,7 @@ describe('NotificationStackComponent (smoke)', () => {
       providers: [provideZonelessChangeDetection()],
     }).compileComponents();
     const fixture = TestBed.createComponent(NotificationStackComponent);
-    try { fixture.detectChanges(); } catch (e) {
-      console.warn('[smoke] NotificationStackComponent initial render skipped:', (e as Error).message);
-    }
+    fixture.detectChanges();
     expect(fixture.componentInstance).toBeTruthy();
   });
 });

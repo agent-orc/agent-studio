@@ -66,6 +66,13 @@ public static class CapabilityProtocol
 
     public static string ModelAcceptance(string provider, string model)
         => $"model-acceptance:{provider.Trim().ToLowerInvariant()}:{model.Trim().ToLowerInvariant()}";
+
+    /// <summary>
+    /// The capability a refused launch route is missing: acceptance of its
+    /// model, or the CLI itself when the route names no model (AGT-5503).
+    /// </summary>
+    public static string RouteCapability(string cliType, string? model)
+        => string.IsNullOrWhiteSpace(model) ? CliExecution(cliType) : ModelAcceptance(cliType, model);
 }
 
 public static class CapabilityHealthStates

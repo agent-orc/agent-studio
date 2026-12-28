@@ -33,6 +33,7 @@ public sealed partial class SerialCollectionGuardTests
         ScanProject(CSharpSourceScanner.RepoRoot()));
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Serial_collections_their_members_and_environment_writes_are_listed()
     {
         var root = CSharpSourceScanner.RepoRoot();
@@ -44,6 +45,7 @@ public sealed partial class SerialCollectionGuardTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Listing_only_names_what_still_needs_it()
     {
         var root = CSharpSourceScanner.RepoRoot();

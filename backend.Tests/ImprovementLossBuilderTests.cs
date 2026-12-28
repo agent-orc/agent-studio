@@ -12,6 +12,7 @@ public sealed class ImprovementLossBuilderTests
     private static readonly DateTime Since = Until.AddDays(-7);
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void The_documented_table_of_losses_is_the_fixed_table()
     {
         var page = File.ReadAllText(Path.Combine(AgentStudio.TestSupport.RepositoryRoot.Find(), "docs/operations/improvements.md"));
@@ -75,6 +76,7 @@ public sealed class ImprovementLossBuilderTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Every_source_reaches_its_row_and_human_and_dependency_waits_stay_out()
     {
         var input = Input(1,

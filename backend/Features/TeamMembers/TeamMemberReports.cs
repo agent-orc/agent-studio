@@ -96,9 +96,9 @@ public sealed class TeamMemberReportStore
         TeamMemberActivationV1 activation, TeamMemberGroundsV1 grounds,
         IReadOnlyList<TeamMemberItemV1> items, IReadOnlyList<TeamMemberReportItemV1> completionItems,
         DateTime now, IReadOnlyList<TeamMemberPublishedGoalReport>? goalReports = null,
-        TeamMemberOccurrenceResponseV1? response = null)
+        TeamMemberOccurrenceResponseV1? response = null, string? leadItemId = null)
     {
-        var report = BuildCompleted(receipt, activation, grounds, items, now, completionItems)
+        var report = BuildCompleted(receipt, activation, grounds, items, now, completionItems, leadItemId)
             with { GoalReports = goalReports ?? [] };
         if (TeamMemberActivationStore.IsHiringShadow(activation) && response is not null)
         {
@@ -122,7 +122,7 @@ public sealed class TeamMemberReportStore
 
     internal static TeamMemberReportRecordV1 BuildCompleted(TeamMemberOccurrenceReceipt receipt,
         TeamMemberActivationV1 activation, TeamMemberGroundsV1 grounds, IReadOnlyList<TeamMemberItemV1> items,
-        DateTime now, IReadOnlyList<TeamMemberReportItemV1>? completionItems = null)
+        DateTime now, IReadOnlyList<TeamMemberReportItemV1>? completionItems = null, string? leadItemId = null)
     {
         var templateId = grounds.ReportTemplate ?? activation.Descriptor.Report.Template;
         var template = TeamMemberReportTemplates.Find(activation.Descriptor.Report.Template);
@@ -135,7 +135,8 @@ public sealed class TeamMemberReportStore
         var reportItems = items.Where(i => completionItems is null || !TeamMemberFingerprint.IsRefusal(i))
             .Select(i => (Item: i, Completion: completedById?.GetValueOrDefault(i.Id)))
             .Where(entry => entry.Completion is not null || entry.Item.State is "open" or "draft")
-            .OrderByDescending(entry => entry.Completion is not null)
+            .OrderByDescending(entry => entry.Item.Id == leadItemId)
+            .ThenByDescending(entry => entry.Completion is not null)
             .ThenByDescending(entry => entry.Completion?.Importance ?? entry.Item.Importance)
             .Take(activation.Descriptor.Report.MaxItems)
             .Select(entry => entry.Completion ??

@@ -1,5 +1,5 @@
 import { HttpClient, HttpParams } from '@angular/common/http';
-import { DestroyRef, Injectable, computed, inject, signal } from '@angular/core';
+import { DestroyRef, Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
 import { rxResource } from '@angular/core/rxjs-interop';
 import { forkJoin, map, type Observable } from 'rxjs';
 import type { GoalList } from '../../../../models/project-goals.model';
@@ -7,9 +7,10 @@ import { NowTickService } from '../../../../services/now-tick.service';
 import { ProjectGoalsService } from '../../../../services/project-goals.service';
 import { TaskService } from '../../../../services/task.service';
 import { readStoredWorkspaceScope } from '../../../../services/workspace-scope.service';
+import { DecideListService } from '../../../decide';
 import {
   MAX_ROWS, bugsFigure, deploysFigure, environmentsFigure, questionsFigure, quotaFigure, reviewFigure,
-  type AttentionAnswer, type BugsAnswer, type CycleTimeAnswer, type DeployRunPage, type FigureId, type OperationsAnswer, type QuotaAnswer,
+  type BugsAnswer, type CycleTimeAnswer, type DeployRunPage, type FigureId, type OperationsAnswer, type QuotaAnswer, type RoundFigure,
 } from '../models/round-figures';
 import { roundProjects, type RoundProject } from '../models/round-project';
 import { ROUND_ROLES, type RoundRole } from '../models/round-role';
@@ -43,6 +44,7 @@ export class MorningRoundService {
   private readonly http = inject(HttpClient);
   private readonly tasks = inject(TaskService);
   private readonly goalReads = inject(ProjectGoalsService);
+  private readonly list = inject(DecideListService);
   private readonly now = inject(NowTickService).now;
   private readAt = Date.now();
 
@@ -59,8 +61,6 @@ export class MorningRoundService {
   private readonly goals = this.read(project =>
     this.goalReads.list(project.name).pipe(map((goals: GoalList) => list(goals.items))));
   private readonly figures = {
-    questions: this.read(project => this.http.get<AttentionAnswer>('/api/operator/attention/brief')
-      .pipe(map(answer => questionsFigure(answer, project, Date.now())))),
     deploys: this.read(project => forkJoin([this.deploys(project, 'succeeded'), this.deploys(project, 'failed')])
       .pipe(map(([succeeded, failed]) => deploysFigure(succeeded, failed, project, Date.now())))),
     environments: this.read(project => this.http.get<OperationsAnswer>(`${this.root(project)}/deploy/operations`)
@@ -73,21 +73,32 @@ export class MorningRoundService {
       .pipe(map(answer => reviewFigure(answer, project)))),
     quota: this.read(project => this.http.get<QuotaAnswer>('/api/usage/cockpit', { params: { workspaceId: project.workspaceId } })
       .pipe(map(answer => quotaFigure(answer, Date.now())))),
-  } satisfies Record<FigureId, unknown>;
+  } satisfies Record<Exclude<FigureId, 'questions'>, unknown>;
+  /** Counted from the list the decisions of the round stand on, so both agree. */
+  private readonly questions = computed<Part<RoundFigure>>(() => {
+    const project = this.project();
+    const state = this.list.state();
+    if (!project || state === 'loading') return { state: 'loading' };
+    return state === 'ready' ? { state: 'ready', value: questionsFigure(this.list.items(), this.list.unread(), project, this.now()) } : { state: 'failed' };
+  });
   private readonly parts = [this.instances, this.reports, this.goals, ...Object.values(this.figures)];
 
   readonly seats = computed<readonly RoundSeat[]>(() => {
     const project = this.project();
     return project ? ROUND_ROLES.map(role => ({
-      role, figure: partOf(this.figures[role.figure], figure => figure),
+      role, figure: role.figure === 'questions' ? this.questions() : partOf(this.figures[role.figure], figure => figure),
       member: partOf(this.instances, instances => this.member(role, project, instances)),
     })) : [];
   });
   /** True when a part did not load; "Try again" reads those parts again. */
-  readonly incomplete = computed(() => this.parts.some(part => part.status() === 'error'));
+  readonly incomplete = computed(() => this.list.pageState().failed || this.parts.some(part => part.status() === 'error'));
 
   constructor() {
+    effect(() => {
+      if (this.project()) untracked(() => void this.list.load());
+    });
     const onVisible = () => {
+      // The list of questions looks after itself.
       if (document.visibilityState === 'visible' && Date.now() - this.readAt > STALE_MS) this.reload(() => true);
     };
     document.addEventListener('visibilitychange', onVisible);
@@ -95,6 +106,7 @@ export class MorningRoundService {
   }
 
   retry(): void {
+    if (this.list.pageState().failed) void this.list.load();
     this.reload(part => part.status() === 'error');
   }
 

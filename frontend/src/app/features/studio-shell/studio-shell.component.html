@@ -175,7 +175,7 @@
                     data-testid="studio-phone-view" (click)="headerMoreOpen.set(false); phoneViewRequested.emit()">
               <span>Phone view</span>
             </button>
-            @for (app of subAppList; track app.id) {
+            @for (app of subApps.apps; track app.id) {
               <button type="button" class="studio-topbar__iconbtn studio-topbar__iconbtn--bordered studio-topbar__phone"
                       [attr.data-testid]="'studio-sub-app-' + app.id" (click)="headerMoreOpen.set(false); subApps.enter(app.id)">
                 <span>{{ app.name }}</span>
@@ -373,7 +373,7 @@
       }
       @if (overviewVisible()) {
         @defer (on immediate) {
-          <app-work-overview [workspaces]="registryWorkspaces()" (openProject)="openHub($event)"
+          <app-work-overview [workspaces]="registryWorkspaces()" [attention]="attentionItems()" (openProject)="openHub($event)"
                              (openBoard)="openBoard(allProjectsBoardName)" />
         }
       }

@@ -91,11 +91,26 @@
       </section>
     }
 
+    <section data-testid="morning-round-decisions">
+      <h3 class="talk__title">{{ questions().length > 1 ? 'Your decisions' : 'Your decision' }}</h3>
+      @if (questions().length) {
+        @if (answerable()) { <p class="talk__hint">Nothing is sent from here. Your answers go out together from the minutes.</p> }
+        <div class="decisions">
+          @for (row of questions(); track row.id) { <app-round-question [row]="row" /> }
+        </div>
+      } @else {
+        <p class="talk__none">{{ answers.state() === 'ready' ? 'No decision waits for you here.' : answers.state() === 'loading' ? 'Loading the questions' : 'The questions could not be read' }}</p>
+      }
+      @if (member(); as person) {
+        <p class="marks"><a class="link" data-testid="morning-round-team-questions" [href]="memberHref()">Questions {{ person.name }} asks in own reports are on the Team page</a></p>
+      }
+    </section>
+
     <p class="forward">
       @if (next(); as stop) {
         <a class="btn btn--primary" data-testid="morning-round-next" [href]="stop.href">Next: {{ nextLabel() }}</a>
       } @else {
-        <a class="btn btn--primary" data-testid="morning-round-next" [href]="startHref()">Back to all six</a>
+        <a class="btn btn--primary" data-testid="morning-round-next" [href]="minutesHref()">To the minutes</a>
       }
     </p>
   </div>

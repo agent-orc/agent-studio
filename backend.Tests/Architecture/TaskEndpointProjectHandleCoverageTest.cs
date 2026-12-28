@@ -21,6 +21,7 @@ namespace AgentStudio.Tests.Architecture;
 /// fails loudly the moment a new handler is added with a bare <c>watchPath</c>.
 /// </para>
 /// </summary>
+[Trait("Category", "Guard")]
 public class TaskEndpointProjectHandleCoverageTest
 {
     // A minimal-API handler is registered by group.Map{Get,Post,Put,Delete,Patch}(.
