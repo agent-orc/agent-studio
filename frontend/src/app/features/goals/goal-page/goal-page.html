@@ -68,7 +68,7 @@
         </dl>
       </section>
       @if (goal.page; as page) {
-        <app-goal-document [projectId]="projectId()" [documentId]="page.id" [documentTitle]="page.title" />
+        <app-goal-document [projectId]="projectId()" [documentId]="page.id" [documentTitle]="page.title" (answered)="onAnswered()" />
       }
       </div>
 

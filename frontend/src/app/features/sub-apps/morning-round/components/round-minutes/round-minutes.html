@@ -7,7 +7,7 @@
         <ul class="rows" aria-label="Decisions">
           @for (entry of rows(); track entry.id) {
             <li class="row" data-testid="morning-round-minutes-row" [attr.data-occurrence]="entry.id" [attr.data-result]="entry.row.result?.kind">
-              <img class="row__face" [src]="portraitOf(entry.stop.seat.role)" [alt]="seatLabel(entry.stop.seat)" width="44" height="44" />
+              <img class="row__face" [src]="portraitOf(entry.stop.seat)" [alt]="seatLabel(entry.stop.seat)" width="44" height="44" />
               <p class="row__question">{{ entry.title }}</p>
               <div class="row__answer">
                 @if (entry.chosen) {

@@ -78,6 +78,14 @@ public sealed partial class AccessSecurityStore
             AppendIamAudit(actingUserId, action, TeamMemberAuditTargetKind, $"{workspaceId}/{teamMemberId}", details);
     }
 
+    /// <summary>Appends one change of a card's decision record to the IAM audit and the control plane audit chain.</summary>
+    /// <param name="actor">The timeline actor, for example <c>human:first.owner</c>.</param>
+    internal void AppendCardAudit(string actor, string action, string cardKey, object details)
+    {
+        lock (_gate)
+            AppendIamAudit(actor, action, "card", cardKey, details, timelineActor: actor);
+    }
+
     private static void RequireActiveTeamMemberOwnerLocked(SecurityState state, string? userId)
     {
         if (userId is null || !ActiveOwnerIds(state.Users, state.RoleBindings, state.Groups).Contains(userId))

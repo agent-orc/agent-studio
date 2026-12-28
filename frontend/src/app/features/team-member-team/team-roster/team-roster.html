@@ -27,7 +27,7 @@
                         [attr.data-testid]="'team-node-' + (member.card?.entry?.id ?? member.id)"
                         [attr.aria-current]="selected()?.id === member.id ? 'true' : null" (click)="select(member.id)">
                         <span class="node-identity">
-                          <span class="initials" aria-hidden="true">{{ initials(member.name) }}</span>
+                          <span class="initials" aria-hidden="true"><app-member-picture [monogram]="initials(member.name)" [url]="member.card?.entry?.activation?.presentation?.portraitUrl" /></span>
                           <strong class="node-text" [title]="member.name">{{ member.name }}</strong>
                         </span>
                         <small class="node-text" [title]="cardRole(member)">{{ cardRole(member) }}</small>
@@ -93,7 +93,7 @@
   @if (selected(); as member) {
     <aside class="inspector" aria-label="Member details" data-testid="team-member-details">
       <header class="inspector-heading">
-        <span class="initials" aria-hidden="true">{{ initials(member.name) }}</span>
+        <span class="initials" aria-hidden="true"><app-member-picture [monogram]="initials(member.name)" [url]="member.card?.entry?.activation?.presentation?.portraitUrl" /></span>
         <div>
           <h2>{{ member.name }}</h2>
           <p>{{ member.role }}@if (place(member); as location) { · {{ location }} }</p>

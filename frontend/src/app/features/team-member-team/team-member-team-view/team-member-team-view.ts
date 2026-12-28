@@ -171,6 +171,8 @@ export class TeamMemberTeamViewComponent {
   readonly loadedWorkspace = signal('');
   readonly overviewRefresh = signal(0);
   readonly cards = computed(() => teamMemberCards(this.entries(), this.budget(), this.items(), this.reports()));
+  protected readonly portraits = computed(() => new Map(this.entries().flatMap(({ activation }) =>
+    activation?.instanceId && activation.presentation?.portraitUrl ? [[activation.instanceId, activation.presentation.portraitUrl] as const] : [])));
   readonly servingCount = computed(() => this.cards().filter(card => card.entry.activation?.state !== 'retired').length);
   readonly totals = computed(() => poolTotals(this.cards(), this.budget()?.poolTokens ?? 0));
   readonly memberFigures = computed(() => [

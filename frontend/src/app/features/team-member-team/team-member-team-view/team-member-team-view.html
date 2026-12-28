@@ -77,7 +77,7 @@
       [rights]="rights()" [standstill]="standstill()" (continueRights)="continueRights()" (workspaceChanged)="changeWorkspace($event)" (pageChanged)="showPage($event)" (openView)="open($event)" (saved)="load()"
       (failed)="actionFailed($event.failure, 'Model settings could not be saved.', 'change the settings of ' + $event.member)">
       @if (pageTab() === 'work' && workspaceId()) {
-        <app-team-work [workspaceId]="workspaceId()" [refresh]="overviewRefresh()" [duration]="rights().duration" [busy]="!!busy()"
+        <app-team-work [workspaceId]="workspaceId()" [portraits]="portraits()" [refresh]="overviewRefresh()" [duration]="rights().duration" [busy]="!!busy()"
           [renewing]="manage.pending() === 'renew'" [verifying]="manage.verifying()" [renewal]="manage.renewal()" (renew)="manage.run('renew')" />
       }
       @if (pageTab() === 'manage' && selectedWorkspaces()[0]; as workspace) {

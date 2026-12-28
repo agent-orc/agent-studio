@@ -288,7 +288,7 @@ public sealed class TeamMemberGoals(GoalService goals, TaskScannerService cards,
                     Options = ["Hold the hard limit", "Owner decides how to proceed"],
                     RecommendedOption = "Hold the hard limit",
                     DraftCard = false, DossierKey = null, DossierSection = null,
-                    DraftTitle = null, DraftPrompt = null, Summary = null, Improvement = null,
+                    DraftTitle = null, DraftPrompt = null, Summary = null, Improvement = null, Lesson = null, ModelCard = null,
                 });
             }
             else drafts.Add(draft);

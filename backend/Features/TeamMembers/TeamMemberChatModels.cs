@@ -35,17 +35,7 @@ internal sealed class TeamMemberChatModels(StudioDataRepository data, ILogger<Te
     }
 
     internal static ChatModelChoice? Find(IReadOnlyDictionary<string, string> files,
-        string workspaceId, string? projectId, string instanceId)
-    {
-        TeamScope[] scopes = projectId is null ? [new(workspaceId)] : [new(workspaceId, projectId), new(workspaceId)];
-        foreach (var scope in scopes)
-        {
-            if (!files.TryGetValue(scope.Path, out var content)) continue;
-            var team = TeamDefinition.Parse(content);
-            if (team.Members.Contains(instanceId, StringComparer.Ordinal)
-                && team.MemberSettings?.GetValueOrDefault(instanceId)?.Chat is { } chat)
-                return new(chat.Cli, chat.Model, chat.Effort);
-        }
-        return null;
-    }
+        string workspaceId, string? projectId, string instanceId) =>
+        new TeamMemberSettingLookup(files, workspaceId, projectId).Find(instanceId, settings => settings.Chat) is { } chat
+            ? new(chat.Cli, chat.Model, chat.Effort) : null;
 }

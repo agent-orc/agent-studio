@@ -127,6 +127,7 @@ public sealed class WorkbenchDecisionService
     private readonly WorkbenchChangeNotifier? _notifier;
     private readonly IWorkbenchSpawnedCardCleanup? _spawnedCards;
     private readonly StudioDecisionStore? _decisions;
+    private readonly TimeProvider _time;
 
     public WorkbenchDecisionService(
         WorkbenchCatalogueService catalogue,
@@ -134,11 +135,13 @@ public sealed class WorkbenchDecisionService
         IAtomicJsonFileWriter? fileWriter = null,
         WorkbenchChangeNotifier? notifier = null,
         ManagedRepositoryMutationService? repositoryMutations = null,
-        IWorkbenchSpawnedCardCleanup? spawnedCards = null, StudioDecisionStore? decisions = null)
+        IWorkbenchSpawnedCardCleanup? spawnedCards = null, StudioDecisionStore? decisions = null,
+        TimeProvider? time = null)
     {
         _catalogue = catalogue;
         _spawnedCards = spawnedCards;
         _decisions = decisions;
+        _time = time ?? TimeProvider.System;
         _fileWriter = fileWriter ?? new AtomicJsonFileWriter();
         _notifier = notifier;
         _repositoryMutations = repositoryMutations
@@ -163,7 +166,7 @@ public sealed class WorkbenchDecisionService
             Revision = snapshot.Revision,
             Fingerprint = snapshot.Fingerprint,
             TaskDraft = gate.Draft,
-            Responses = body.Responses,
+            Responses = gate.Responses!,
         };
     }
 
@@ -188,6 +191,9 @@ public sealed class WorkbenchDecisionService
         left.SelectedOptionIds.ToHashSet(StringComparer.Ordinal).SetEquals(right.SelectedOptionIds)
         && (left.Comment ?? "").Trim() == (right.Comment ?? "").Trim();
 
+    private static string[] Words(string? text) =>
+        (text ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+
     /// <summary>The answer of a repeated save, or a refusal when the operation saved other answers; null for a new save.</summary>
     private WorkbenchDecisionResult? RepeatedSave(string projectName, string id, string operationId,
         IReadOnlyList<WorkbenchDecisionResponse> responses, WorkbenchMutationSnapshot snapshot)
@@ -196,7 +202,12 @@ public sealed class WorkbenchDecisionService
             || receipt["outcome"]?.GetValue<string>() != "record-only"
             || receipt["operationId"]?.GetValue<string>() != operationId) return null;
         var saved = snapshot.Item.RecordedResponses;
-        if (saved.Count != responses.Count || responses.Any(response =>
+        // The save kept the comments this request left out and set its own space before an added
+        // paragraph, so the repeat is compared the same way.
+        var sent = responses.Select(response => saved.FirstOrDefault(item => item.DecisionId == response.DecisionId) is { } stored
+            && Words(stored.Comment).SequenceEqual(Words(response.Comment)) ? response with { Comment = stored.Comment } : response).ToArray();
+        var repeated = WorkbenchDecisionContracts.KeepComments(saved, sent, "", "", keepOmitted: true).Responses;
+        if (saved.Count != repeated.Count || repeated.Any(response =>
                 saved.FirstOrDefault(item => item.DecisionId == response.DecisionId) is not { } stored
                 || !SameAnswer(stored, response)))
             return Failure(id, operationId, "operation-id-conflict", "This operationId already saved different answers.");
@@ -367,8 +378,8 @@ public sealed class WorkbenchDecisionService
         var recordOnly = body.Outcome == "record-only";
         var archive = body.Outcome == "archive";
         var rework = body.Outcome == "rework";
-        var at = DateTime.UtcNow;
-        var now = at.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'");
+        var at = gate.At;
+        var now = UtcText(at);
         var actor = body.Actor.Trim();
         var note = rework
             ? string.IsNullOrWhiteSpace(revisionTaskKey)
@@ -397,7 +408,7 @@ public sealed class WorkbenchDecisionService
             Actor = actor,
             DecidedAt = rework ? null : now,
             SpawnedTaskKeys = spawned,
-            Responses = body.Responses,
+            Responses = gate.Responses!,
             CliType = body.CliType?.Trim(),
             Model = body.Model?.Trim(),
             ThinkingLevel = body.ThinkingLevel?.Trim(),
@@ -409,7 +420,7 @@ public sealed class WorkbenchDecisionService
             if (!string.IsNullOrWhiteSpace(body.Request)) receipt["request"] = body.Request.Trim();
             if (!string.IsNullOrWhiteSpace(revisionTaskKey)) receipt["revisionTaskKey"] = revisionTaskKey.Trim();
         }
-        var changed = recordOnly ? ChangedDecisions(snapshot.Item, body.Responses) : [];
+        var changed = recordOnly ? ChangedDecisions(snapshot.Item, gate.Responses!) : [];
         if (recordOnly) receipt[ChangedAnswers] = new JsonArray(changed.Select(key => (JsonNode)key).ToArray());
         descriptor["decision"] = receipt;
         if (spawned.Length > 0)
@@ -526,10 +537,10 @@ public sealed class WorkbenchDecisionService
             Fingerprint = WorkbenchCatalogueService.ComputeWorkbenchFingerprint(
                 snapshot.DescriptorPath, snapshot.EntryPath),
             SpawnedTaskKeys = spawned,
-            Responses = body.Responses,
+            Responses = gate.Responses!,
             TaskDraft = gate.Draft,
             Recorded = recordOnly
-                ? new RecordedAnswers(snapshot.Item, body.Responses, changed, actor,
+                ? new RecordedAnswers(snapshot.Item, gate.Responses!, changed, actor,
                     DateTimeOffset.Parse(now, System.Globalization.CultureInfo.InvariantCulture).UtcDateTime,
                     GateSource(projectName, snapshot, body.OperationId))
                 : null,
@@ -563,7 +574,11 @@ public sealed class WorkbenchDecisionService
     private sealed record GateResult(
         WorkbenchDecisionResult? Failure,
         WorkbenchMutationSnapshot? Snapshot = null,
-        WorkbenchTaskDraft? Draft = null);
+        WorkbenchTaskDraft? Draft = null,
+        List<WorkbenchDecisionResponse>? Responses = null,
+        DateTime At = default);
+
+    private static string UtcText(DateTime at) => at.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'");
 
     /// <summary>
     /// The shared admission check of both phases: payload shape, canonical
@@ -691,7 +706,15 @@ public sealed class WorkbenchDecisionService
         if (staleness != null)
             return new(Failure(id, operationId, "stale-revision", staleness));
 
-        return new(null, snapshot, draft);
+        var at = _time.GetUtcNow().UtcDateTime;
+        var (written, commentError) = WorkbenchDecisionContracts.KeepComments(snapshot.Item.RecordedResponses,
+            responses, actor.Trim(), UtcText(at), keepOmitted: outcome == "record-only");
+        // The added paragraph may pass the length limit only together with the earlier text.
+        commentError ??= WorkbenchDecisionContracts.ValidateResponses(written, allowPartial: true);
+        if (commentError != null)
+            return new(Failure(id, operationId, "validation", commentError));
+
+        return new(null, snapshot, draft, written, at);
     }
 
     private static string? TryReadDescriptorText(string descriptorPath)

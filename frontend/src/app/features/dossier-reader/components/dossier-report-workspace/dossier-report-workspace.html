@@ -15,7 +15,7 @@
   <div class="workspace__body">
     <div class="workspace__report">
       <app-dossier-report-frame [projectName]="projectName()" [document]="document()" [responses]="reportAnswers()"
-        [readonly]="locked()" (choicesChange)="onReportChange($event)" />
+        [readonly]="locked()" (choicesChange)="session.fromReport($event)" />
     </div>
     <aside class="workspace__rail" id="dossier-workspace-rail" data-testid="dossier-workspace-rail" [hidden]="reading()"
            aria-label="Decision rail">
@@ -28,8 +28,9 @@
            [attr.aria-labelledby]="comments() !== null ? 'dossier-rail-panel-tab-' + tab() : null">
         <div class="workspace__pane" [hidden]="tab() !== 'decisions'">
           <app-dossier-decision-rail [states]="states()" [locked]="locked()" [busy]="busy()" [active]="active()"
-            [cardStarts]="cardStarts()"
-            (mark)="mark($event)" (note)="note($event)" (confirm)="confirm($event)" (reveal)="reveal($event)">
+            [cardStarts]="session.cardStarts()"
+            (mark)="session.mark($event)" (note)="session.note($event)" (confirm)="session.confirm($event)"
+            (addComment)="session.addComment($event)" (reveal)="reveal($event)">
             <ng-content select="[railFoot]" />
           </app-dossier-decision-rail>
         </div>

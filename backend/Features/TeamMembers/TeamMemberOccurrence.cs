@@ -180,7 +180,7 @@ public static class TeamMemberOutputValidator
         projects.UnionWith(grounds.AllowedProjects);
         var weekStart = now.Date.AddDays(-(((int)now.DayOfWeek + 6) % 7));
         var proposals = previous.Count(i => activation.OwnsRecord(i.TeamMemberId, i.InstanceId)
-            && i.Kind == TeamMemberItemKinds.Proposal && i.CreatedAtUtc >= weekStart);
+            && i.Kind == TeamMemberItemKinds.Proposal && i.Lesson is null && i.CreatedAtUtc >= weekStart);
         var cardsDrafted = previous.Count(i => activation.OwnsRecord(i.TeamMemberId, i.InstanceId)
             && i.DraftCard && i.CreatedAtUtc >= weekStart);
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -232,14 +232,19 @@ public static class TeamMemberOutputValidator
                 return "decision-options-invalid";
             if (PlatformRole.Validate(item, activation, grounds, previous) is { } platformError)
                 return platformError;
-            if (item.Kind == TeamMemberItemKinds.Proposal && item.EnvironmentPaths is null &&
+            if (item.Lesson is not null && (item.Kind != TeamMemberItemKinds.Proposal || !ImprovementScoutRole.Is(activation)))
+                return "proposal-lesson-invalid";
+            // Only a proposal that becomes a card needs a Dossier.
+            var needsDossier = item.Kind == TeamMemberItemKinds.Proposal && item.EnvironmentPaths is null
+                && (item.Lesson is null || item.DraftCard);
+            if (needsDossier &&
                 (string.IsNullOrWhiteSpace(item.DossierKey) || string.IsNullOrWhiteSpace(item.DossierSection)
                  || item.DossierKey.Length > 100 || item.DossierSection.Length > 100 ||
                  item.DraftCard && (string.IsNullOrWhiteSpace(item.DraftTitle)
                      || string.IsNullOrWhiteSpace(item.DraftPrompt)
                      || item.DraftTitle.Length > 120 || item.DraftPrompt.Length > 4_000)))
                 return "proposal-schema-invalid";
-            if (item.Kind == TeamMemberItemKinds.Proposal && item.EnvironmentPaths is null && !grounds.Sources.Any(s =>
+            if (needsDossier && !grounds.Sources.Any(s =>
                     s.Ref == "dossier:" + item.DossierKey &&
                     string.Equals(s.Project, item.Project, StringComparison.OrdinalIgnoreCase)))
                 return "dossier-reference-unresolvable";
@@ -279,7 +284,8 @@ public static class TeamMemberOutputValidator
                             || c.Tags.Contains(fingerprint, StringComparer.OrdinalIgnoreCase))
                         && c.State != TaskStates.Archive))
                     return "proposal-duplicate-existing";
-                proposals++;
+                // The closed checks bound the lessons, so only their draft cards count.
+                if (item.Lesson is null) proposals++;
                 if (item.DraftCard) cardsDrafted++;
             }
         }
@@ -1857,8 +1863,15 @@ public sealed partial class TeamMemberOccurrenceService
         var omissions = new List<string>();
         var omittedImprovements = new List<string>();
         if (ImprovementScoutRole.Is(activation))
-            sources.InsertRange(0, ImprovementScoutRole.Sources(activation, ImprovementProjects(allowed),
-                ReportedSources(receipt.WorkspaceId, activation), DateOnly.FromDateTime(now), StrictJson, omittedImprovements));
+        {
+            var improvementProjects = ImprovementProjects(allowed);
+            sources.InsertRange(0,
+            [
+                .. ImprovementScoutRole.Sources(activation, improvementProjects, ReportedSources(receipt.WorkspaceId, activation),
+                    items, DateOnly.FromDateTime(now), StrictJson, omittedImprovements),
+                .. ImprovementScoutLessons.Sources(activation, improvementProjects, now, StrictJson, omittedImprovements),
+            ]);
+        }
         var (decisionHistory, decisionBytes) = TeamMemberGroundsPolicy.DecisionGrounds(decisions, sourceByteLimit, StrictJson, omissions);
         var (pickedNotes, noteBytes) = TeamMemberGroundsPolicy.NoteGrounds(availableNotes, activation.Scope.Areas,
             DateOnly.FromDateTime(now), sourceByteLimit, StrictJson, omissions, noteProject);

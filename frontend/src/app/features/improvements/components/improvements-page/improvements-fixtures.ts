@@ -1,4 +1,4 @@
-import type { ImprovementCard, ImprovementCardsResponse, ImprovementLoss, ImprovementLossList, MissedFault, MissedFaultList, MissedFaultReasonKey } from '../../models/improvements.model';
+import type { ImprovementCard, ImprovementCardsResponse, ImprovementLesson, ImprovementLoss, ImprovementLossList, MissedFault, MissedFaultList, MissedFaultReasonKey } from '../../models/improvements.model';
 
 /** Deterministic answers of the improvement routes for the component and end-to-end specs. */
 function loss(key: string, label: string, hours: number, changePercent: number | null, examples: string[] = []): ImprovementLoss {
@@ -35,8 +35,14 @@ export function improvementCard(key: string, overrides: Partial<ImprovementCard>
   return {
     key, title: `Improvement ${key}`, label: 'Builds in coding runs', startMinutesPerCard: 29.4, targetMinutesPerCard: 20,
     liveSince: null, state: 'planned', outcome: null, beforeMinutesPerCard: null, afterMinutesPerCard: null, reason: null,
+    summary: null, lesson: null,
     ...overrides,
   };
+}
+
+export function improvementLesson(decision: ImprovementLesson['decision'], reason: string,
+  overrides: Partial<ImprovementLesson> = {}): ImprovementLesson {
+  return { decision, reason, standardText: null, documentPath: null, followUpCard: null, ...overrides };
 }
 
 function closedCard(key: string, title: string, overrides: Partial<ImprovementCard>): ImprovementCard {
@@ -48,19 +54,31 @@ export function improvementCardsFixture(): ImprovementCardsResponse {
   return {
     cards: [
       improvementCard('AGT-5431', { title: 'Coding runs reuse the build output of the integration branch',
-        state: 'measuring', liveSince: '2026-12-27T23:30:00Z' }),
+        state: 'measuring', liveSince: '2026-12-27T23:30:00Z',
+        summary: 'Coding runs start from the build output of the integration branch. Each run compiled the whole solution again.' }),
       improvementCard('AGT-5440', { title: 'The integration lane checks two deliveries at the same time',
         label: 'Waiting in the integration lane', startMinutesPerCard: 22.7, targetMinutesPerCard: 12 }),
       closedCard('AGT-5312', 'The agent check builds only the affected projects', { outcome: 'better',
+        summary: 'The agent check built every project, also for a change in one of them. After this card it builds the changed projects and those that use them. The release build stays complete.',
+        lesson: improvementLesson('standard', 'The builds are 11 minutes shorter per card and no gate missed a compile error.', {
+          standardText: 'Author checks build the affected projects; only the release builds everything.',
+          documentPath: 'docs/operations/testing/backend-test-projects.md' }),
         beforeMinutesPerCard: 29.4, afterMinutesPerCard: 18.1,
         reason: 'The value fell by more than its week-to-week variation of 3.2 minutes before the deploy.' }),
       closedCard('AGT-5298', 'Reviews start on every host', { label: 'Waiting for a review slot', outcome: 'worse',
+        startMinutesPerCard: 9.5, targetMinutesPerCard: 5,
+        summary: 'Every host accepts reviews. Reviews waited although two hosts were idle.',
+        lesson: improvementLesson('taken-back', 'Reviews took the memory of coding runs, and both waited longer.', { followUpCard: 'AGT-5452' }),
         beforeMinutesPerCard: 9.5, afterMinutesPerCard: 14,
         reason: 'The value rose by more than its week-to-week variation of 1.5 minutes before the deploy.' }),
       closedCard('AGT-5270', 'Test classes run in parallel', { label: 'Tests in coding runs', outcome: 'no-visible-effect',
+        startMinutesPerCard: 25, targetMinutesPerCard: 15,
+        summary: 'Test classes of one project run at the same time. The tests used one core of twelve.',
+        lesson: improvementLesson('try-other', 'The database fixture still runs the tests one after the other.'),
         beforeMinutesPerCard: 25, afterMinutesPerCard: 24.2,
         reason: 'The value did not move by more than its week-to-week variation of 4 minutes before the deploy.' }),
       closedCard('AGT-5255', 'Shorter prompts for documentation cards', { label: 'Model time in coding runs', outcome: 'not-attributable',
+        startMinutesPerCard: 21, targetMinutesPerCard: 15,
         beforeMinutesPerCard: 21, afterMinutesPerCard: 19,
         reason: 'Another card for the same loss went live in the measured weeks: AGT-5261.' }),
     ],

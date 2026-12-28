@@ -553,6 +553,7 @@ test('the owner checks and publishes a project team and sees both members of a h
   await management.locator(`[data-testid="settings-workspace-row"][data-workspace-id="${workspace.id}"]`)
     .getByTestId('settings-workspace-add-project').click();
   const dialog = page.getByTestId('onboard-project-dialog');
+  await dialog.getByTestId('onboard-project-more').click();
   const starter = dialog.getByTestId('onboard-project-starter-team');
   await expect(starter).toHaveValue('');
   await starter.selectOption({ label: 'Website team · v1 · Shipped' });
@@ -588,7 +589,7 @@ test('the owner checks and publishes a project team and sees both members of a h
   });
   await dialog.getByTestId('onboard-project-submit').click();
   const created = await create;
-  await expect(dialog.getByRole('heading', { name: 'Place the starter team' })).toBeVisible();
+  await expect(dialog.getByTestId('onboard-project-step-team')).toContainText('Verify to place');
   const factor = dialog.getByLabel('Authenticator or recovery code');
   await expect(factor).toBeVisible();
   await expect(dialog.getByTestId('step-up-action')).toContainText('in Starter website.');
@@ -597,6 +598,8 @@ test('the owner checks and publishes a project team and sees both members of a h
   expect((await json<TeamEditorState>(await page.request.post(starterRoute, { headers }))).version).toBeNull();
   await factor.fill(recoveryCodes[7]);
   await dialog.getByRole('button', { name: 'Verify code' }).click();
+  await expect(dialog.getByTestId('onboard-project-step-team')).toHaveAttribute('data-state', 'done');
+  await dialog.getByTestId('onboard-project-open-settings').click();
   await expect(dialog).toBeHidden();
   expect(placements.map(placement => placement.projectId)).toEqual([created.id, created.id]);
   expect(placements[0].placementId).toBe(placements[1].placementId);

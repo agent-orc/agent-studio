@@ -1,203 +1,127 @@
 @if (manager.onboardProjectOpen()) {
   <app-dialog
-    eyebrow="Project onboarding"
-    [title]="pendingTeam() ? 'Place the starter team' : 'Create a project'"
-    [subtitle]="pendingTeam() ? '' : standaloneRegistry() ? 'Register the repository and choose where coding tasks run.' : 'Set up the essentials now, or finish optional code-location details later in Project Settings.'"
+    [title]="run.active() ? displayName().trim() : 'Create a project'"
+    [subtitle]="run.active() ? (run.done() ? 'The project is ready.' : 'Studio sets up the project.') : null"
     kind="primary"
     widthTier="lg"
     testid="onboard-project-dialog"
     (closeRequest)="onCancel()"
     (backdropClick)="onCancel()">
     <div class="opd__content">
-      @if (pendingTeam(); as pending) {
-        <p class="opd__hint">{{ pending.project.displayName }} was created.</p>
-        @if (teamStepUp(); as purpose) {
-          <app-owner-step-up [purpose]="purpose" [disabled]="submitting()" (verified)="placeTeam()" />
-        } @else if (submitting()) {
-          <p role="status">Placing {{ pending.entry.name }}…</p>
-        }
+      @if (run.active()) {
+        <app-onboard-project-progress [steps]="run.steps()" (act)="runStepAction($event)" />
+        @if (run.teamStepUp(); as purpose) { <app-owner-step-up [purpose]="purpose" (verified)="run.placeTeam()" /> }
       } @else {
-      @if (standaloneRegistry()) {
-        @if (!registryWorkspaces().length) {
-          <button type="button" class="opd__btn" (click)="createWorkspace()">Create workspace</button>
+        @if (standaloneRegistry() && !registryWorkspaces().length) {
+          <button type="button" class="btn" (click)="createWorkspace()">Create workspace</button>
         }
-        <section class="opd__section" aria-label="Repository setup">
-          <label class="opd__field"><span class="opd__label">Repository clone URL</span>
-            <input class="opd__input" data-testid="onboard-project-repository-url" autocomplete="off"
-                   [disabled]="submitting()" [ngModel]="repositoryUrl()" (ngModelChange)="repositoryUrl.set($event)" />
-            @if (repositoryUrl() && validation().repositoryUrl; as error) {
-              <span class="opd__error" role="alert">{{ error }}</span>
-            } @else {
-              <span class="opd__hint">Enter the existing Git origin without credentials.</span>
-            }
-          </label>
-          <label class="opd__field"><span class="opd__label">Integration branch</span>
-            <input class="opd__input" data-testid="onboard-project-integration-ref" autocomplete="off"
-                   [disabled]="submitting()" [ngModel]="integrationRef()" (ngModelChange)="integrationRef.set($event)" />
-          </label>
-        </section>
-      } @else {
-        <section class="opd__section" aria-label="Repository setup">
-          <label class="opd__field">
-            <span class="opd__label">Repository setup</span>
-            <select class="opd__input" data-testid="onboard-project-repository-mode"
-                    [disabled]="submitting()" [ngModel]="repositoryMode()"
-                    (ngModelChange)="setRepositoryMode($event)">
-              <option value="existing">Use an existing repository</option>
-              <option value="create">Create a new repository</option>
-            </select>
-          </label>
-          @if (repositoryMode() === 'create') {
-            <div class="opd__repository-grid">
-              <label class="opd__field"><span class="opd__label">GitHub owner</span>
-                <input class="opd__input" data-testid="onboard-project-repository-owner" autocomplete="off"
-                       [disabled]="submitting()" [ngModel]="repositoryOwner()"
-                       (ngModelChange)="repositoryOwner.set($event)" />
-                <span class="opd__hint">A user or organisation the Studio installation can access.</span>
-              </label>
-              <label class="opd__field"><span class="opd__label">Repository name</span>
-                <input class="opd__input" data-testid="onboard-project-repository-name" autocomplete="off"
-                       [disabled]="submitting()" [ngModel]="repositoryName()"
-                       (ngModelChange)="repositoryName.set($event)" />
-              </label>
-              <label class="opd__field"><span class="opd__label">Visibility</span>
-                <select class="opd__input" data-testid="onboard-project-repository-visibility"
-                        [disabled]="submitting()" [ngModel]="repositoryVisibility()"
-                        (ngModelChange)="repositoryVisibility.set($event)">
-                  <option value="private">Private</option><option value="public">Public</option>
+        <app-project-basics-form
+          topic="identity" mode="create" testidPrefix="onboard-project"
+          [registration]="standaloneRegistry()"
+          [showValidation]="showValidation()"
+          [workspaces]="registryWorkspaces()"
+          [projects]="allProjects()"
+          [(workspaceId)]="workspaceId"
+          [(displayName)]="displayName"
+          [(shortCode)]="shortCode" />
+        @if (canConnectRepository()) {
+          <app-onboard-repository-input
+            [choices]="repositoryChoices()"
+            [repositories]="repositories()"
+            [problem]="reachable()?.problem ?? null"
+            [hint]="repositoryHint()"
+            [error]="repositoryError()"
+            [choice]="repositoryChoice()" (choiceChange)="chooseRepository($event)"
+            [(url)]="repositoryUrl"
+            [(folder)]="repositoryFolder"
+            [(owner)]="repositoryOwner"
+            [(name)]="repositoryName"
+            [(visibility)]="repositoryVisibility"
+            [(template)]="repositoryTemplate"
+            (left)="leaveRepository()" />
+        } @else {
+          <p class="opd__hint" data-testid="onboard-project-repository-owner-only">The Owner connects the repository in the project settings.</p>
+        }
+
+        <app-more-options testid="onboard-project-more" [summary]="moreSummary()" [(open)]="moreOpen">
+          <div class="opd__content">
+            <div class="opd__grid">
+              @if (repositoryChoice() !== 'create') {
+                <label class="opd__field"><span class="opd__label">Integration branch</span>
+                  <input class="opd__input" id="onboard-project-integration-branch" data-testid="onboard-project-integration-branch"
+                         autocomplete="off" spellcheck="false" [placeholder]="defaultBranch() ?? 'Default branch of the repository'"
+                         [attr.aria-invalid]="branchError() ? 'true' : null" [ngModel]="branch()" (ngModelChange)="branch.set($event)" />
+                  @if (branchError(); as error) { <span class="opd__field-error" role="alert">{{ error }}</span> }
+                </label>
+              }
+              <label class="opd__field"><span class="opd__label">Runner</span>
+                <select class="opd__input" id="onboard-project-runner" data-testid="onboard-project-runner"
+                        [attr.aria-invalid]="showValidation() && runnerError() ? 'true' : null"
+                        [ngModel]="executionRunner()" (ngModelChange)="chooseRunner($event)">
+                  <option value="" disabled>Choose a runner</option>
+                  <option value="local" [disabled]="!localCodingAdmitted()">Local host{{ localCodingAdmitted() ? '' : ' (Local coding is disabled)' }}</option>
+                  @for (host of codingRunners(); track host.id) {
+                    <option [value]="host.id" [disabled]="!!runnerUnavailableReason(host)">{{ runnerLabel(host) }}</option>
+                  }
                 </select>
-              </label>
-              <label class="opd__field"><span class="opd__label">Template</span>
-                <select class="opd__input" data-testid="onboard-project-repository-template"
-                        [disabled]="submitting()" [ngModel]="repositoryTemplate()"
-                        (ngModelChange)="repositoryTemplate.set($event)">
-                  <option value="static-web">Static web app</option>
-                  <option value="container-service">Container web service</option>
-                  <option value="web-app">Web app with login and database</option>
-                </select>
+                @if (showValidation() && runnerError(); as error) {
+                  <span class="opd__field-error" role="alert" data-testid="onboard-project-runner-required">{{ error }}</span>
+                }
               </label>
             </div>
-          }
-        </section>
-      }
-      <app-project-basics-form
-        mode="create"
-        testidPrefix="onboard-project"
-        [disabled]="submitting()"
-        [registration]="standaloneRegistry()"
-        [showCodeLocation]="!standaloneRegistry() && repositoryMode() === 'existing'"
-        [workspaces]="registryWorkspaces()"
-        [projects]="allProjects()"
-        [availableModels]="models()"
-        [(workspaceId)]="workspaceId"
-        [(displayName)]="displayName"
-        [(shortCode)]="shortCode"
-        [(color)]="color"
-        [(repositoryPath)]="repositoryPath"
-        [(rootPath)]="rootPath"
-        [(repositoryUrl)]="repositoryUrl"
-        [(cliDefault)]="cliDefault"
-        [(modelDefault)]="modelDefault" />
-
-      @if (offerCheckout()) {
-        <label class="opd__checkout" data-testid="onboard-project-create-checkout-label">
-          <input type="checkbox" data-testid="onboard-project-create-checkout"
-                 [disabled]="submitting()" [ngModel]="createCheckout()"
-                 (ngModelChange)="createCheckout.set($event)" />
-          <span>Create a server checkout now. Studio clones the URL on this host and checks out the integration branch, so cards can integrate without a shell.</span>
-        </label>
-      }
-
-      <section class="opd__section" aria-labelledby="onboard-project-execution-title">
-        <header class="opd__section-head">
-          <span class="opd__step" aria-hidden="true">4</span>
-          <div>
-            <h3 id="onboard-project-execution-title" class="opd__section-title">Execution location</h3>
-            <p class="opd__section-desc">Coding tasks need a runner host with a source checkout. Choose one before creating the first coding card.</p>
-          </div>
-        </header>
-        <label class="opd__field">
-          <span class="opd__label">Execution location</span>
-          <select class="opd__input"
-                  data-testid="onboard-project-runner"
-                  [disabled]="submitting()"
-                  [ngModel]="executionRunner()"
-                  (ngModelChange)="executionRunner.set($event)">
-            <option value="" disabled>Select an execution location</option>
-            <option value="local" [disabled]="!localCodingAdmitted()">Local host{{ localCodingAdmitted() ? '' : ' (Local coding is disabled)' }}</option>
-            @for (host of hostRegistry.hosts(); track host.id) {
-              @if (codingRunner(host) && host.status !== 'retired') {
-                <option [value]="host.id" [disabled]="runnerUnavailable(host)" [attr.title]="runnerUnavailableReason(host) || null">
-                  {{ runnerLabel(host) }}
-                </option>
+            @if (!standaloneRegistry()) {
+              <app-project-basics-form
+                topic="options" mode="create" testidPrefix="onboard-project"
+                [showSubfolder]="repositoryChoice() !== 'create'"
+                [showValidation]="showValidation()"
+                [availableModels]="models()"
+                [workspaceId]="workspaceId()" [displayName]="displayName()" [shortCode]="shortCode()"
+                [(subfolder)]="subfolder"
+                [(color)]="color"
+                [(cliDefault)]="cliDefault" (cliDefaultChange)="chooseAgent()"
+                [(modelDefault)]="modelDefault" (modelDefaultChange)="chooseAgent()" />
+            }
+            @if (canPlaceTeam() && workspaceId()) {
+              <label class="opd__field">
+                <span class="opd__label">Starter team</span>
+                <select class="opd__input" data-testid="onboard-project-starter-team"
+                        [disabled]="!!templateLoad()" [ngModel]="templateKey()" (ngModelChange)="templateKey.set($event)">
+                  <option value="">None</option>
+                  @for (entry of teamTemplates(); track versionKey(entry)) {
+                    <option [value]="versionKey(entry)">{{ templateLabel(entry) }}{{ entry.shipped ? ' · Shipped' : '' }}</option>
+                  }
+                </select>
+                @if (templateLoad() === 'loading') {
+                  <span class="opd__hint" role="status">Loading team templates…</span>
+                } @else if (selectedTemplate(); as entry) {
+                  @if (entry.purpose) { <span class="opd__hint">{{ entry.purpose }}</span> }
+                  <span class="opd__hint">Team placement may require Owner verification.</span>
+                }
+              </label>
+              @if (templateLoad() === 'failed') {
+                <p class="opd__hint" role="status">Team templates could not be loaded.</p>
+                <button type="button" class="btn" (click)="reloadTemplates()">Retry loading templates</button>
               }
             }
-          </select>
-          @if (codingNeedsRunner() && executionRunner() === 'local') {
-            <span class="opd__hint" role="alert" data-testid="onboard-project-runner-required">Local coding is disabled on this orchestrator. Start a runner host next to the source checkout and select it here.</span>
-          } @else if (codingNeedsRunner() && !executionRunner()) {
-            <span class="opd__hint" role="alert" data-testid="onboard-project-runner-required">Start a runner host next to the source checkout, then select it here before creating this project.</span>
-          }
-          <span class="opd__hint">Unavailable coding runners stay visible with a reason and cannot be selected.</span>
-        </label>
-      </section>
-
-      @if (canPlaceTeam() && workspaceId()) {
-        <label class="opd__field">
-          <span class="opd__label">Starter team</span>
-          <select class="opd__input" data-testid="onboard-project-starter-team"
-                  [disabled]="submitting() || !!templateLoad()" [ngModel]="templateKey()"
-                  (ngModelChange)="templateKey.set($event)">
-            <option value="">None</option>
-            @for (entry of teamTemplates(); track versionKey(entry)) {
-              <option [value]="versionKey(entry)">{{ templateLabel(entry) }}{{ entry.shipped ? ' · Shipped' : '' }}</option>
-            }
-          </select>
-          @if (templateLoad() === 'loading') {
-            <span class="opd__hint" role="status">Loading team templates…</span>
-          } @else if (selectedTemplate(); as team) {
-            @if (team.purpose) { <span class="opd__hint">{{ team.purpose }}</span> }
-            <span class="opd__hint">Team placement may require Owner verification.</span>
-          }
-        </label>
-        @if (templateLoad() === 'failed') {
-          <p class="opd__hint" role="status">Team templates could not be loaded.</p>
-          <button type="button" class="opd__btn" (click)="reloadTemplates()">Retry loading templates</button>
-        }
+          </div>
+        </app-more-options>
       }
-
-      <div class="opd__preview" data-testid="onboard-project-preview">
-        <strong>{{ displayName().trim() || 'New project' }}</strong>
-        will be created in workspace "{{ currentWorkspaceName() }}" with the next stable project ID.
-        Task storage stays in the Agent Studio store, never in the product repository.
-      </div>
-      }
-      @if (errorMsg(); as message) {
+      @if (errorMsg() ?? run.error(); as message) {
         <p class="opd__error" role="alert" data-testid="onboard-project-error">{{ message }}</p>
       }
     </div>
     <div footer class="opd__actions">
-      @if (pendingTeam()) {
-        <button type="button" class="opd__btn" [disabled]="submitting()" (click)="onCancel()">Continue to project</button>
-        @if (!teamStepUp()) {
-          <button type="button" class="opd__btn opd__btn--primary" [appPendingButton]="submitting()"
-                  pendingLabel="Placing team…" [disabled]="submitting()" (click)="placeTeam()">Retry team placement</button>
+      @if (run.active()) {
+        <button type="button" class="btn btn--ghost" data-testid="onboard-project-open-settings" [disabled]="run.submitting()"
+                (click)="onCancel()">{{ run.project() ? 'Open project settings' : 'Cancel' }}</button>
+        @if (run.done()) {
+          <button type="button" class="btn btn--primary" data-testid="onboard-project-first-card"
+                  [appPendingButton]="run.openingCard()" pendingLabel="Opening card…" (click)="openFirstCard()">Create the first card</button>
         }
       } @else {
-      <button type="button"
-              class="opd__btn"
-              data-testid="onboard-project-cancel"
-              [disabled]="submitting()"
-              (click)="onCancel()">Cancel</button>
-      <button type="button"
-              class="opd__btn opd__btn--primary"
-              data-testid="onboard-project-submit"
-              [appPendingButton]="submitting()"
-              pendingLabel="Creating project..."
-              [disabled]="!canSubmit()"
-              (click)="onSubmit()">
-        Create project
-      </button>
+        <button type="button" class="btn btn--ghost" data-testid="onboard-project-cancel" (click)="onCancel()">Cancel</button>
+        <button type="button" class="btn btn--primary" data-testid="onboard-project-submit"
+                [disabled]="!executionCapabilityLoaded()" (click)="onSubmit()">Create project</button>
       }
     </div>
   </app-dialog>

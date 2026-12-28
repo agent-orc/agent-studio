@@ -20,7 +20,7 @@ const CHECKOUT_MISSING_GATE = {
 };
 
 /** Settings for one registered project with a missing checkout, under the local profile. */
-async function settingsWithoutCheckout(project: RegistryProjectSummary) {
+async function settingsWithoutCheckout(project: RegistryProjectSummary, section = 'settings/repository') {
   const store = {
     load: vi.fn(), start: vi.fn(), statusFor: () => null,
     projectFor: (reference: { id?: string | null; name?: string | null }) =>
@@ -34,20 +34,22 @@ async function settingsWithoutCheckout(project: RegistryProjectSummary) {
   }).compileComponents();
   const fixture = TestBed.createComponent(ProjectSettingsPanelComponent);
   fixture.componentRef.setInput('projectName', project.displayName);
-  fixture.componentRef.setInput('section', 'settings/repository');
+  fixture.componentRef.setInput('section', section);
   fixture.detectChanges();
   const http = TestBed.inject(HttpTestingController);
   http.expectOne(`/api/projects/${project.displayName}/build-profile`).flush(CHECKOUT_MISSING_GATE);
   const workspaces = [{ id: 'ws-default', displayName: 'Default', sortOrder: 0, isDefault: true, color: null,
     createdAt: project.createdAt, projects: [project] }];
-  for (const request of http.match(req => req.url === '/api/v1/workspaces')) request.flush(workspaces);
+  for (const request of http.match(req => req.url.split('?')[0] === '/api/v1/workspaces')) request.flush(workspaces);
   for (const request of http.match(req => req.url.endsWith('/projects/settings'))) request.flush({});
   await fixture.whenStable();
   fixture.detectChanges();
   const host = fixture.nativeElement as HTMLElement;
   return {
+    host,
     checkoutNotices: host.querySelectorAll('[data-testid="server-checkout-notice"]'),
     verifyNotice: host.querySelector('[data-testid="project-settings-no-verify-commands"]'),
+    setupLinks: Array.from(host.querySelectorAll('[data-testid="project-settings-setup"] a')).map(link => link.getAttribute('href')),
   };
 }
 
@@ -77,7 +79,7 @@ describe('ProjectSettingsPanelComponent (smoke)', () => {
     expect(ProjectSettingsPanelComponent).toBeTruthy();
   });
 
-  it('refreshes the verify gate when Project basics saves paths', async () => {
+  it('refreshes the missing steps when Project basics saves', async () => {
     await TestBed.configureTestingModule({
       imports: [ProjectSettingsPanelComponent],
       providers: [WORKSPACE_DIRECTORY_PROVIDER, provideZonelessChangeDetection(), provideHttpClient(),
@@ -93,25 +95,41 @@ describe('ProjectSettingsPanelComponent (smoke)', () => {
     const basics = fixture.debugElement.query(By.directive(ProjectBasicsCardComponent))
       ?.componentInstance as ProjectBasicsCardComponent;
     expect(basics).toBeTruthy();
-    basics.pathsSaved.emit();
+    basics.saved.emit();
     http.expectOne('/api/projects/Library/build-profile').flush({ gateApplicable: true,
       verifyDefinition: { state: 'ready' } });
     expect(fixture.componentInstance.buildProfileGate()?.verifyDefinition?.state).toBe('ready');
   });
 
-  it('offers only Create server checkout for a URL project without a checkout', async () => {
-    const { checkoutNotices, verifyNotice } = await settingsWithoutCheckout(urlProject());
-    expect(checkoutNotices).toHaveLength(1);
-    expect(checkoutNotices[0].querySelector('[data-testid="server-checkout-create"]')?.textContent)
-      .toContain('Create server checkout');
-    expect(verifyNotice).toBeNull();
+  it.each(['settings', 'settings/general', 'settings/repository', 'settings/execution'])(
+    'offers the missing server checkout once, above the content of %s', async section => {
+      const { host, checkoutNotices, verifyNotice, setupLinks } = await settingsWithoutCheckout(urlProject(), section);
+      expect(checkoutNotices).toHaveLength(1);
+      expect(checkoutNotices[0].querySelector('[data-testid="server-checkout-create"]')?.textContent)
+        .toContain('Create server checkout');
+      expect(host.querySelector('.ps-settings__content')!.firstElementChild!.contains(checkoutNotices[0])).toBe(true);
+      expect(setupLinks).toEqual([]);
+      expect(verifyNotice).toBeNull();
+    });
+
+  it('asks only for the repository URL while it is missing, never for a path', async () => {
+    const { host, checkoutNotices, setupLinks } = await settingsWithoutCheckout(urlProject({ repositoryUrl: null }));
+    expect(checkoutNotices).toHaveLength(0);
+    expect(setupLinks).toEqual(['#/projects/library/settings/repository?field=repository-url']);
+    expect(host.textContent).not.toMatch(/checkout path/i);
   });
 
-  it('links the checkout path field for a local project whose checkout is missing', async () => {
-    const { checkoutNotices, verifyNotice } = await settingsWithoutCheckout(urlProject({ repositoryUrl: null }));
-    expect(checkoutNotices).toHaveLength(0);
-    expect(verifyNotice?.textContent).toContain('Repository checkout missing');
-    expect(verifyNotice?.querySelector('a')?.getAttribute('href')).toBe('#project-basics-repository-path');
+  it('lists the basics directly below the missing step, each linked to its field', async () => {
+    const { host } = await settingsWithoutCheckout(urlProject({ shortCode: 'LIB' }), 'settings');
+    const groups = Array.from(host.querySelectorAll('.ps-settings__content > *')).map(group => group.getAttribute('data-testid'));
+    expect(groups.slice(0, 3)).toEqual(['project-settings-setup', 'project-settings-basics', 'project-settings-topics']);
+    const rows = Array.from(host.querySelectorAll('[data-testid="project-settings-basics"] a'));
+    expect(rows.map(row => [...row.children].map(part => part.textContent!.trim()).filter(Boolean).join(': '))).toEqual([
+      'Name: Library', 'Short code: LIB', 'Workspace: Default', 'Repository: https://github.com/example/library.git',
+      'Integration branch: Default branch of the repository', 'Runner: Local host']);
+    expect(rows.map(row => row.getAttribute('href')!.split('/settings/')[1])).toEqual(['general?field=project-name',
+      'general?field=short-code', 'general?field=project-workspace', 'repository?field=repository-url',
+      'repository?field=integration-branch', 'execution?field=execution-runner']);
   });
 
   it('lists each missing setup item with a link to its field, and drops the group when nothing is missing', async () => {

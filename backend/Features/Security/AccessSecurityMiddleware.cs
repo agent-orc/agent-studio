@@ -1093,7 +1093,8 @@ public sealed class AccessSecurityMiddleware
         if (teamDelegation is not null)
             bindingPermission = target.Projects.Count > 0 ? IamPermissions.ProjectRead : IamPermissions.WorkspaceRead;
         // A workspace operator API token may report observations on the two deploy-record
-        // writes. It gains no permission to change reserve settings or perform a deploy.
+        // writes, ask about a new Studio version and turn its hold on. It gains no permission to
+        // change reserve settings or perform a deploy.
         var tokenReport = required.OperatorTokenReport && account.Origin == ServiceAccountOrigins.ApiToken
             && target.Scope == ProjectRouteScope.WorkspaceWide;
         var workspaceTeamMemberApproval = awaitsOwner && operation?.Id == OperatorOperationIds.TeamMemberChangeRequest;

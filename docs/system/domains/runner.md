@@ -439,7 +439,8 @@ runs one read-only digest call. The grounds pack contains only in-scope project
 references, Watcher cases, cards and prior item outcomes. Standard sessions
 allow 24,000 input tokens and 2,500 output tokens. The Improvement scout keeps
 its 9,000-byte source budget, of which at most 3,500 bytes hold the
-[measured losses and improvement cards](../../operations/improvements.md#the-improvement-scout).
+[measured losses and improvement cards](../../operations/improvements.md#the-improvement-scout)
+and at most 1,500 bytes the lessons of the last 90 days.
 Fleet diagnosis, Design walk and card planning
 keep their separate limits.
 

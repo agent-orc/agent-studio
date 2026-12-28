@@ -76,9 +76,29 @@ it opens and changes nothing.
 | Section | Content |
 |---|---|
 | Where the time goes | The eight rows with the most hours, "Show all" for the rest. A row opens its example cards. |
-| In work | The cards in state `planned` or `measuring`, with start and target. The result date is day L + 8. |
-| What helped | The ten newest closed checks with the values before and after, the outcome and the reason. |
+| In work | The cards in state `planned` or `measuring`, each with its [six steps](#the-six-steps-of-an-improvement). The result date is day L + 8. |
+| What helped | The ten newest closed checks with the outcome, each with its [six steps](#the-six-steps-of-an-improvement). |
 | Faults that the tests of a card did not find | The number of faults per reason in the last 30 days. A row opens its faults with links to the card and to the run in the Operations view. |
+
+### The six steps of an improvement
+
+Each card is one row of six steps (AGT-5598). On a phone the steps stand below
+each other. A step without data says "Not recorded".
+
+| Step | Content |
+|---|---|
+| Fault | The loss, with the start value and the target. |
+| Cause | From the summary of the card, see below. |
+| Proposal | From the summary of the card, see below. |
+| Trial | Since when the card is live. |
+| Result | The measured minutes per card of the week before and the week after as two bars, and the reason of the outcome. |
+| Standard | The [lesson](#lesson-of-a-closed-check): "Kept as the standard" with the text of the standard, "Taken back" or "Try something else", each with its reason. The document and the follow-up card are named when they are set. |
+
+The page splits the summary by one rule. When a sentence after the first one
+starts with "After this card", "With this card" or "This card", it is the
+proposal, and the text before it is the cause. Any other summary is read as the
+card-writing guide asks for it: the first sentence says what is delivered
+(Proposal), the second one why (Cause).
 
 ## Table of losses
 
@@ -226,6 +246,46 @@ whatever the outcome is. Closing writes one timeline event
 per card. Better. Target 20 reached." The check never moves or reopens a card
 and creates none.
 
+### Lesson of a closed check
+
+`PUT /api/tasks/{jobId}/improvement/lesson` (AGT-5598) stores what the team
+decided about the measured result as `improvement.lesson`:
+
+```json
+{
+  "decision": "standard",
+  "reason": "The builds are 11 minutes shorter per card.",
+  "standardText": "Author checks build only the affected projects.",
+  "documentPath": "docs/operations/testing/backend-test-projects.md",
+  "followUpCard": null
+}
+```
+
+| Field | Rule |
+|---|---|
+| `decision` | `standard` (keep it), `taken-back` (remove it) or `try-other` (another change is needed). |
+| `reason` | Required, at most 200 characters. |
+| `standardText` | At most 120 characters. Required for `standard`; the other decisions have none. |
+| `documentPath` | Optional. An existing file, relative to the repository of the project. |
+| `followUpCard` | Optional. The key of a card of the same project. |
+
+The server adds `author` and `atUtc` and answers `{ "lesson": <the stored lesson> }`.
+The route accepts `project` as a query and has the right of
+`PUT /api/tasks/{jobId}/improvement`; an operator session uses it as
+`card.improvement`. The Product role edits cards only in Backlog and Ready, so it
+cannot write a lesson for a finished card.
+
+| Answer | When |
+|---|---|
+| `400` with `error` | A field breaks its rule. |
+| `404` | The card is unknown. |
+| `409` with `error: "improvement-not-closed"` | The check of the card is not closed, or the card has no improvement. |
+
+A second write replaces the lesson. The audit log keeps the old one as
+`improvement.lesson.replace` with the field `previous`. The same lesson again
+changes nothing. A lesson with the decision `taken-back` does not change the
+product; that needs its own card.
+
 ### List of the project
 
 `GET /api/projects/{projectName}/improvements` returns `cards`, archived cards
@@ -240,6 +300,8 @@ included: first `measuring`, then `planned`, then `closed` with the newest first
 | `liveSince` | When the card went live, or `null`. |
 | `state` | `planned`, `measuring` or `closed`. |
 | `outcome`, `beforeMinutesPerCard`, `afterMinutesPerCard`, `targetReached`, `reason` | The result; `null` until the check is closed. `beforeMinutesPerCard` is the value of day L that the outcome compares with and can differ from `startMinutesPerCard`; it stays `null` when that week has no value. `afterMinutesPerCard` stays `null` when no card finished in the week after. |
+| `summary` | The summary of the card, or `null`. |
+| `lesson` | The [lesson](#lesson-of-a-closed-check), or `null`. |
 
 ## Faults that the tests of a card did not find
 
@@ -300,16 +362,18 @@ Preparation. The owner activates the member in the Team view.
 
 ### What a session reads
 
-Two kinds of sources come before all others, together at most 3,500 bytes of the
-scout's 9,000-byte source budget:
+Three kinds of sources come before all others. The first two have together at
+most 3,500 bytes of the scout's 9,000-byte source budget, the lessons at most
+1,500 bytes:
 
 | Kind | Reference | Content |
 |---|---|---|
 | `improvement-loss` | `improvement-loss:<project id>:<key>` | The eight losses with the most hours of the newest list: label, hours, minutes per card, change and example cards. With several projects in scope, the eight largest over all of them. |
-| `improvement-card` | `improvement-card:<card>`, with `:closed` after the check closed | Every card in state `planned` or `measuring`, and the checks closed in the last 30 days with outcome and reason. |
+| `improvement-card` | `improvement-card:<card>`, with `:closed` after the check closed | Every card in state `planned` or `measuring`, the checks closed in the last 30 days, and every closed check without a lesson, with outcome and reason. A closed check also says which lesson it has, that it has none yet, or that a proposed one waits or was rejected. |
+| `improvement-lesson` | `improvement-lesson:<card>` | The lessons of the last 90 days with decision, reason and standard, newest first. |
 
-Losses come first. Then follow closed checks that no report of the member has
-shown, open cards, and closed checks that a report has shown. Rows that do not
+Losses come first. Then follow closed checks without a lesson or that no report
+of the member has shown, open cards, and the other closed checks. Rows that do not
 fit, and losses after the eighth, are named in the `omittedSources` of the
 session. A check counts as closed on day L + 8. Without a list and without
 improvement cards the session runs with its other sources only.
@@ -344,15 +408,60 @@ the answer are kept, and a refused draft does not count against the weekly limit
 |---|---|
 | `improvement-loss-unknown` | The key is not among the `improvement-loss` sources of this session for the project of the draft. Without a list, this holds for every key. |
 | `improvement-already-open` | A card of the project with this key is `planned` or `measuring`, or another draft with this key waits for a decision or is part of the same answer. |
+| `improvement-already-rejected` | The draft names a card with the lesson `taken-back` as its model and gives no new evidence; see [Models](#models-that-were-taken-back). |
 | `improvement-target-missing` | The draft has no `improvement` or no target, or the target is negative or not smaller than the newest value. |
 
 A card that was given up before its deploy stays `planned`, also in the archive,
 and keeps its loss closed for new drafts. Remove its field with
 `DELETE /api/tasks/{jobId}/improvement`.
 
+### Models that were taken back
+
+A draft that repeats or adapts the change of an earlier improvement card names
+that card in the optional field `modelCard`. When its lesson is `taken-back`, the
+draft must cite new evidence: a Watcher case or the closed check of another card
+that was observed after the lesson was written. A newer value of the loss alone
+is no new evidence.
+
+### Lessons the scout proposes
+
+In each session the scout proposes a lesson for each closed check of its sources
+that has none. The proposal carries
+
+```json
+"lesson": { "card": "AGT-5312", "decision": "standard", "reason": "...", "standardText": "...", "documentPath": null, "followUpCard": null }
+```
+
+It is a proposal like the others of the scout: the Chief of staff accepts it with
+`team-member.proposal.accept`, or the Owner decides it. Until then it waits and
+the card has no lesson. The acceptance writes the lesson with the member or the
+person as author. It is refused with `improvement-lesson-exists` when somebody
+wrote another lesson in the meantime. When the Owner undoes an acceptance of the
+Chief of staff, the lesson is removed and stays in the audit log as
+`improvement.lesson.remove`.
+
+- A card has at most one waiting proposal. Studio writes its title and puts the
+  decision and the reason at the start of its text.
+- `taken-back` needs `draftCard: true`. The draft card removes the change and
+  follows the rules of [every draft card](#what-a-draft-names), also the weekly
+  limit and `improvement`. The acceptance creates the card in Preparation and
+  stores its key as `followUpCard`. The other decisions have no draft card and
+  need no Dossier.
+- Lessons without a draft card do not count against the weekly limit of proposals.
+
+A lesson is refused for one of these reasons; the rest of the answer is kept:
+
+| Reason | When |
+|---|---|
+| `improvement-lesson-invalid` | A field breaks a rule of the [lesson](#lesson-of-a-closed-check), or the draft card does not fit the decision. |
+| `improvement-lesson-not-open` | The sources of the session have no closed check of this card without a lesson, a proposal for it waits, or one was rejected and this one cites no new evidence. |
+
+Another role that sends `lesson` gets the whole answer refused with
+`proposal-lesson-invalid`.
+
 ### What the report says
 
 Studio writes the first line of each report of the scout, "Where the time goes":
-the largest loss with its change to the week before, the outcome of every check
-that closed since the last report, and each refused draft with its reason. It is
+the largest loss with its change to the week before, the outcome of every closed
+check that no report has shown, and each refused draft or lesson with its reason. It is
 left out when there is nothing to say.

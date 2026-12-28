@@ -138,7 +138,7 @@ export class DecideQuestionService {
       actor: this.session.status()?.user?.displayName ?? 'Operator',
       responses: [
         ...(detail.dossierResponses ?? []).filter(response => response.decisionId !== detail.decisionId),
-        { decisionId: detail.decisionId!, kind: detail.decisionKind!, selectedOptionIds: [...reply.optionIds], comment: this.reason(question, reply) },
+        { decisionId: detail.decisionId!, kind: detail.decisionKind!, selectedOptionIds: [...reply.optionIds], comment: reply.comment?.trim() || null },
       ],
     };
     const prepared = await firstValueFrom(this.dossiers.prepare(detail.project!, detail.subjectKey, request));
@@ -192,7 +192,8 @@ export class DecideQuestionService {
   }
 
   private reason(question: DecideQuestion, reply: DecideReply): string {
-    if (reply.instruction) return reply.instruction.slice(0, 4000);
+    const own = reply.instruction || reply.comment?.trim();
+    if (own) return own.slice(0, 4000);
     const advice = question.detail ? evidenceValue(question.detail.recommendation) : null;
     const followed = reply.optionIds.length === 1 && advice?.optionId === reply.optionIds[0];
     return followed ? ('Followed the recommendation. ' + (evidenceValue(advice!.reason) ?? '')).trim().slice(0, 4000)
