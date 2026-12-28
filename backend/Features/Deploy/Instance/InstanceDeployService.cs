@@ -20,6 +20,9 @@ public sealed partial class InstanceDeployService
     private const int RangeWindow = 5000;
     private const int ReachableWindow = 50000;
     private const int MaxComponents = 16;
+    private const string RolledBack = "rolled-back";
+    /// <summary>A run of studio-deploy that updates only the runner hosts, after the version is live.</summary>
+    private const string HostsRunPrefix = "hosts-";
 
     private readonly InstanceDeployStore _store;
     private readonly GitService _git;
@@ -61,6 +64,16 @@ public sealed partial class InstanceDeployService
 
     public bool IsSource(string project)
         => SourceProject is { } source && string.Equals(source, project, StringComparison.OrdinalIgnoreCase);
+
+    // ---- The program studio-quick (AGT-5570) --------------------------------
+
+    private long _quickProgramAskedAt;
+
+    /// <summary>Whether the program on the Studio host asked for work lately. Known again a few seconds after a restart.</summary>
+    public bool QuickProgramAsks => _clock.GetUtcNow().UtcTicks - Interlocked.Read(ref _quickProgramAskedAt)
+        <= QuickMasterPolicy.ProgramAsksEvery.Ticks;
+
+    internal void QuickProgramAsked() => Interlocked.Exchange(ref _quickProgramAskedAt, _clock.GetUtcNow().UtcTicks);
 
     // ---- Record API ---------------------------------------------------------
 
@@ -155,7 +168,7 @@ public sealed partial class InstanceDeployService
     public DeployOutcome<InstanceDeployRunView> Finish(string runId, InstanceDeployFinishRequest request)
     {
         var outcomeState = request.Outcome?.Trim().ToLowerInvariant();
-        if (outcomeState is not (InstanceDeployStates.Succeeded or InstanceDeployStates.Failed or "rolled-back"))
+        if (outcomeState is not (InstanceDeployStates.Succeeded or InstanceDeployStates.Failed or RolledBack))
             return DeployOutcome<InstanceDeployRunView>.Invalid("outcome must be succeeded, failed or rolled-back.");
         if (Message(request.Message) is { } invalid) return DeployOutcome<InstanceDeployRunView>.Invalid(invalid);
         InstanceRelease? wentLive = null;
@@ -412,13 +425,32 @@ public sealed partial class InstanceDeployService
                 facts?.NotLiveYet, facts?.LiveCardReleases ?? new Dictionary<string, string>(),
                 liveSince, state.Runs.ToDictionary(item => item.Id, item => (IReadOnlyList<InstanceDeployStep>)item.Steps,
                     StringComparer.Ordinal))
-            { LatestRun = latest is null ? null : ToView(latest, state, now) };
+            {
+                LatestRun = latest is null ? null : ToView(latest, state, now),
+                ServerCommit = ServerCommit(_identity, live.LastOrDefault()?.CommitSha),
+                DeployRunning = state.Runs.Any(run => RunState(run, now) == InstanceDeployStates.Running
+                    && !run.Id.StartsWith(HostsRunPrefix, StringComparison.Ordinal)),
+                InterfaceSwitchedAtUtc = state.Runs
+                    .Where(run => run.Kind != DeployKinds.ServerOnly && run.Outcome != RolledBack)
+                    .SelectMany(run => run.Steps).Where(step => step.Kind == InstanceDeployStepKinds.ServerSwitch
+                        && step.State == InstanceDeployStates.Succeeded).Max(step => step.FinishedAtUtc),
+            };
         }
     }
 
     // ---- Internals ----------------------------------------------------------
 
     private DateTime Now => _clock.GetUtcNow().UtcDateTime;
+
+    /// <summary>
+    /// What this process was built from: a deploy without run reports leaves the
+    /// record behind. An installation without a release identity runs the
+    /// recorded release. Null when a short build commit is not the recorded one.
+    /// </summary>
+    internal static string? ServerCommit(BuildIdentity? build, string? recorded)
+        => build is not { Legacy: false } identity || !ShortCommitPattern().IsMatch(identity.Commit ?? "")
+            || recorded is not null && SameCommit(recorded, identity.Commit!) ? recorded
+            : FullCommitPattern().IsMatch(identity.Commit!.ToLowerInvariant()) ? identity.Commit.ToLowerInvariant() : null;
 
     private string? Configured() => _configuration["InstanceDeploy:SourceProject"] is { Length: > 0 } value
         ? value.Trim() : null;
@@ -687,6 +719,15 @@ internal sealed record InstanceDeployOverlay(DeployEnvironment Environment, IRea
     /// server already runs its release.
     /// </summary>
     public Release? LiveRelease => LiveReleases.Count == 0 ? null : LiveReleases[^1];
+
+    /// <summary>The commit the server runs; null when it is unknown (AGT-5570).</summary>
+    public string? ServerCommit { get; init; }
+
+    /// <summary>A normal deploy is under way. An update of only the runner hosts is none.</summary>
+    public bool DeployRunning { get; init; }
+
+    /// <summary>When a deploy last replaced the web container, which removes a quick change; null when none is recorded.</summary>
+    public DateTime? InterfaceSwitchedAtUtc { get; init; }
 
     /// <summary>The latest reported run with its derived state, stalled included.</summary>
     public InstanceDeployRunView? LatestRun { get; init; }

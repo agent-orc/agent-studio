@@ -104,8 +104,8 @@ public sealed class QuickChangeLiveService(DeployService deploy, DeployStore sto
                     && string.Equals(record.BaseCommit, below.QuickCommit, StringComparison.OrdinalIgnoreCase)).ToArray()
                 .Select(record => (record, QuickChangeWatchPolicy.BuiltOn(below.CardKey))));
         }
-        var result = deploy.TakeBackQuickReleases(root.Project, affected.Select(item => item.Record.Live!.ReleaseId).ToHashSet(),
-            root.Live!.PreviousReleaseId, $"Quick change {root.CardKey} taken back: {root.Reason}");
+        var result = deploy.TakeBackQuickReleases(root.Project, affected.Select(item => item.Record.Live!.ReleaseId!).ToHashSet(),
+            root.Live!.PreviousReleaseId!, $"Quick change {root.CardKey} taken back: {root.Reason}");
         if (result is { Kind: DeployOutcomeKind.Ok, Value: null })
         {
             // The root goes last: after a stop in between, the next round finds the rest through it.

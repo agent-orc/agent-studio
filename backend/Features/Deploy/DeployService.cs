@@ -858,7 +858,12 @@ public sealed partial class DeployService
     }
 
     private DeploySettingsResponse WithNote(string project, DeploySettingsResponse settings)
-        => settings with { QuickChangesNote = QuickChangeModes.Note(settings.QuickChanges, Beta(project)) };
+        => settings with
+        {
+            QuickChangesNote = _instance?.IsSource(project) != true
+                ? QuickChangeModes.Note(settings.QuickChanges, Beta(project))
+                : settings.QuickChanges == QuickChangeModes.Off || _instance.QuickProgramAsks ? null : QuickMasterPolicy.NoProgram,
+        };
 
     private DeploySettingsResponse SettingsFor(string project)
         => _store.ReadSettings(ResolveDeploySettingsProject(project) ?? project);

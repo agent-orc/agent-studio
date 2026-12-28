@@ -58,18 +58,20 @@ public static class SystemEndpoints
         // code this process actually loaded.
         var buildIdentity = app.Services.GetRequiredService<BuildIdentity>();
         BuildIdentity ReadBuildIdentity() => buildIdentity;
-        object About() {
+        object About(AgentStudio.Deploy.QuickMasterService quick) {
             var identity = ReadBuildIdentity();
             return new {
                 identity.SchemaVersion, identity.Application, identity.Tag,
                 identity.Version, identity.Commit, identity.Dirty,
                 identity.BuiltAt, deployedAt = identity.BuiltAt,
                 identity.Integrity, identity.CodingAgentRunner,
-                identity.CodingAgentChat, identity.Legacy
+                identity.CodingAgentChat, identity.Legacy,
+                // AGT-5570: set only while a quick change makes the interface differ from the server.
+                interfaceCommit = quick.InterfaceCommit()
             };
         }
-        app.MapGet("/api/system/version", () => Results.Ok(About()));
-        app.MapGet("/api/system/about", () => Results.Ok(About()));
+        app.MapGet("/api/system/version", (AgentStudio.Deploy.QuickMasterService quick) => Results.Ok(About(quick)));
+        app.MapGet("/api/system/about", (AgentStudio.Deploy.QuickMasterService quick) => Results.Ok(About(quick)));
 
         app.MapGet("/api/system/execution-infrastructure", (IConfiguration config,
             AgentStudio.Gates.GateSlotUsageTracker gateSlots,

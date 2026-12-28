@@ -328,6 +328,9 @@ public static class RoutePermissionCatalog
         // deploy reporter token; issuing or revoking one is an Owner action.
         Add("POST", IamPermissions.Anonymous, "/api/instance/deploy/runs", "/api/instance/deploy/runs/{}/finish");
         Add("PUT", IamPermissions.Anonymous, "/api/instance/deploy/runs/{}/steps/{}");
+        // Quick interface changes in Master (AGT-5570): the routes check a reporter token with the scope quick.
+        Add("POST", IamPermissions.Anonymous, "/api/instance/quick/claim", "/api/instance/quick/{}/report");
+        Add("GET", IamPermissions.Anonymous, "/api/instance/quick/{}/site");
         Add("*", IamPermissions.WorkspaceAdminister, "/api/instance/deploy/reporter-tokens",
             "/api/instance/deploy/reporter-tokens/{}", "/api/usage-reader-tokens", "/api/usage-reader-tokens/{}");
         Add("GET", IamPermissions.ProjectRead, "/api/projects/{}/token-usage/by-phase");

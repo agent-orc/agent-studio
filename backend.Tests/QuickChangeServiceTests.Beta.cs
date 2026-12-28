@@ -350,9 +350,10 @@ public sealed partial class QuickChangeServiceTests
         _clock.Advance(TimeSpan.FromSeconds(30));
     }
 
-    private async Task<QuickChangeRecord> GreenAsync(string key, string page = "ONE\ntwo\nthree\nfour\nfive\nsix\nseven\n")
+    private async Task<QuickChangeRecord> GreenAsync(string key, string page = "ONE\ntwo\nthree\nfour\nfive\nsix\nseven\n",
+        string target = QuickMarkTargets.Beta)
     {
-        Deliver(key, () => Write(Page, page));
+        Deliver(key, () => Write(Page, page), target: target);
         Assert.Equal((QuickChangeStates.Prepared, null), (Prepare(key).State, Quick(key).Reason));
         Gates.Register(Host, Host, runKinds: Kinds);
         Checks.StartOpen();

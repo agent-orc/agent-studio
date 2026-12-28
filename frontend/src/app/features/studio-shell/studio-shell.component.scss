@@ -213,8 +213,10 @@
   .studio &__deploy {
     display: inline-flex;
     align-items: center;
-    height: var(--studio-shell-control-h);
-    padding: 0 var(--studio-spacing-2);
+    // Two commits (AGT-5570) need a second line on a narrow phone.
+    min-height: var(--studio-shell-control-h);
+    padding: var(--studio-spacing-1) var(--studio-spacing-2);
+    text-align: start;
     border: 1px solid var(--studio-border);
     border-radius: var(--studio-shell-radius-sm);
 

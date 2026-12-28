@@ -209,7 +209,7 @@ public sealed partial class QuickChangeServiceTests
         Assert.Equal(DeployOutcomeKind.Ok, Deploy.SaveDeploySettings(Project, new("K1", false), new("owner", true, "Owner")).Kind);
         ToProduction("first");
         ToProduction("second");
-        // Quick changes do not go live in Production yet, so the record stands for one.
+        // Quick changes go live only in the Production of Studio itself, so the record stands for one.
         Deliver("QC-1", () => Write(Page, OtherContent), target: QuickMarkTargets.Master);
         Store.SaveQuickChange(new(Project, "QC-1", QuickMarkTargets.Master, Git("rev-parse", "runner/host/QC-1").Trim(), null, _live,
             QuickChangeStates.Live, null, [new(QuickChangeStates.Live, Now)]));

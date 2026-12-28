@@ -392,7 +392,7 @@ file, or with a file written before this value existed, reads as `off` until the
 Owner changes it. This includes a project that Studio registers from an existing
 task folder at startup. How a card is marked, checked, put live in Beta and taken
 back is described in [Quick changes](../operations/quick-changes.md). A quick
-change does not go live in Master yet.
+change goes live in Master only in Agent Studio itself, which has no Beta (AGT-5570).
 
 For `beta` and `beta-and-master`, `quickChangesNote` says why no quick change can
 go live in Beta:
@@ -403,7 +403,11 @@ go live in Beta:
 | None | This application has no Beta. Declare one in the deploy settings. |
 | A container | Quick changes work only for applications with static files. |
 
-A quick change creates a release with `kind` `quick`; its field `quick` holds `cardKey`,
+In the project the running Studio is built from, the note is about Master instead. It
+is null while the program `studio-quick` has asked for work in the last two minutes,
+and otherwise "Quick changes need the program studio-quick on the Studio host."
+
+A quick change in Beta creates a release with `kind` `quick`; its field `quick` holds `cardKey`,
 `baseCommit`, `previousReleaseId` and `orderAtUtc`. Both fields are null for every
 other release. Production refuses a quick release (409), and the
 release goes to Beta only through the quick change of its card. In the order of
@@ -485,8 +489,8 @@ decided.
 The following operations use `/api/projects/{projectName}/deploy` as their base.
 
 - `GET /settings` returns `{deployClass, holdAutomatic, quickChanges,
-  quickChangesNote, betaReleaseBy, canEdit}`. `quickChangesNote` is null for `off` and for a
-  declared Beta with static files. Unknown projects return 404. `canEdit` reflects the authenticated Owner role.
+  quickChangesNote, betaReleaseBy, canEdit}`. `quickChangesNote` is null for `off`, for a
+  declared Beta with static files, and in the project of Studio itself while `studio-quick` asks for work. Unknown projects return 404. `canEdit` reflects the authenticated Owner role.
 - `PUT /settings` accepts `{deployClass?, holdAutomatic?, quickChanges?,
   betaReleaseBy?}` and returns `{deployClass, holdAutomatic, quickChanges,
   quickChangesNote, betaReleaseBy}`. Only K1, K2 and K3, only `off`, `beta` and
