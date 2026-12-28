@@ -95,4 +95,15 @@ describe('MobileSheetComponent', () => {
     expect(tab.defaultPrevented).toBe(true);
     expect(document.activeElement?.id).toBe('first');
   });
+
+  it('keeps Escape for the sheet that lies on top of it', async () => {
+    await openSheet();
+    const own = window.history.state as Record<string, unknown>;
+    window.history.replaceState({ ...own, mobileSheet: -1 }, '');
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+    expect(fixture.componentInstance.open()).toBe(true);
+    window.history.replaceState(own, '');
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+    expect(fixture.componentInstance.open()).toBe(false);
+  });
 });

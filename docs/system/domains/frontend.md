@@ -441,6 +441,24 @@ lives in `features/mobile/`:
 - `MobileInstallService` offers "Add to home screen" in the menu on the first
   five visits in the browser: the browser's own prompt where there is one, else
   the steps for iPhone or Android.
+- `MobileMessagesService` (AGT-5447) drives the sheet "Messages" in the menu over
+  [`/api/operator/push`](../../operations/operator-push-messages.md). The pure
+  `messageState()` names its state: `unavailable`, `needs-install`, `blocked`,
+  `off` or `on`. The server never returns an endpoint, so this device keeps the
+  endpoint, mode, quiet time and person of its registration in
+  `atp.studio.mobile.messages`. At the start of the phone view `messageRepair()`
+  compares: a lost phone or a renewed endpoint is registered again once with the
+  kept settings, a phone without a browser subscription is deleted, and a
+  subscription that this person did not switch on is ended.
+  `PushSubscriptionService` holds the browser side; `AuthService.logout()` ends
+  the subscription there first, for at most three seconds, also on the desktop.
+- A tap on a message navigates through the Angular service worker.
+  `MobileRouteService.openedOutside` marks an address the browser opened; when its
+  question no longer waits, Decide shows the list with "This question is already
+  answered." `MobileBadgesService` puts the Decide count on the app icon where
+  the browser has `navigator.setAppBadge`.
+  `frontend/e2e/mobile/mobile-messages.spec.ts` covers the sheet with a stubbed
+  `PushManager`.
 - `frontend/e2e/mobile/mobile-offline.spec.ts` runs all of this with a real
   service worker and measures the first load on a simulated Fast 3G connection.
   With a service worker, Chromium sometimes leaves a stored module unfinished

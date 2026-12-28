@@ -175,8 +175,10 @@ that is already allowed to edit that project's checkout.
     does not empty it.
   - In local storage, `atp.studio.person` names the owner of the reading marks
     (`atp.studio.mobile.reading.v1`) and of unsent Dossier answers
-    (`atp.workbench-decision-drafts.v1`). Signing out and another person's
-    sign-in delete all three; an expired session keeps them for the same person.
+    (`atp.workbench-decision-drafts.v1`), and `atp.studio.mobile.messages` holds
+    the person, endpoint, mode and quiet time of this browser's push
+    registration, without its keys. Signing out and another person's sign-in
+    delete all four; an expired session keeps them for the same person.
     Theme, view choice, and visit count describe the device and stay.
 - Owner, Admin, Developer, Approver, and Viewer must enroll an authenticator or a
   WebAuthn passkey. Their permissions include run operation, deployment or
@@ -2015,6 +2017,12 @@ no redirect:
 message, the public signing key and the product's repository URL as contact.
 On the phone, mode `question` can show the title of one item on the lock
 screen; mode `number` shows only numbers.
+
+**When the browser subscription ends.** Signing out ends it before the session.
+After an expired session the phone view registers it again only for the same
+person, with the settings that person chose. When another person opens the phone
+view in this browser, it ends the subscription, so messages stay off until that
+person switches them on.
 
 **Who gets a message.** The service builds each list with the current role
 bindings of the person, by the same code as the attention list. A registration
