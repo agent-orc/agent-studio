@@ -8,6 +8,7 @@ import { RunDevelopmentComponent } from '../components/run-development/run-devel
 import { RunDistributionComponent } from '../components/run-distribution/run-distribution';
 import { RunHostsComponent } from '../components/run-hosts/run-hosts';
 import { RunOperationsComponent } from '../components/run-operations/run-operations';
+import { RunStudioVersionComponent } from '../components/run-studio-version/run-studio-version';
 import { RunUsageComponent } from '../components/run-usage/run-usage';
 
 /**
@@ -17,7 +18,7 @@ import { RunUsageComponent } from '../components/run-usage/run-usage';
  */
 @Component({
   selector: 'app-run-area',
-  imports: [NgTemplateOutlet, RunDeliveryComponent, RunDevelopmentComponent, RunDistributionComponent, RunHostsComponent, RunOperationsComponent, RunUsageComponent],
+  imports: [NgTemplateOutlet, RunDeliveryComponent, RunDevelopmentComponent, RunDistributionComponent, RunHostsComponent, RunOperationsComponent, RunStudioVersionComponent, RunUsageComponent],
   templateUrl: './run-area.html',
   styleUrl: './run-area.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
