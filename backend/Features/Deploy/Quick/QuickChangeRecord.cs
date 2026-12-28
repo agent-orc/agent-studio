@@ -3,6 +3,9 @@ namespace AgentStudio.Deploy;
 /// <summary>How far one quick change came.</summary>
 public static class QuickChangeStates
 {
+    /// <summary>All places at the target are taken (AGT-5568). Studio starts the change when one is free.</summary>
+    public const string Waiting = "waiting";
+
     /// <summary>The quick commit exists on top of the live version; nothing is live yet.</summary>
     public const string Prepared = "prepared";
 

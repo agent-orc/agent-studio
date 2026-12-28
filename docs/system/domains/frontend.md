@@ -359,14 +359,15 @@ other controls, and Shift+F10 opens its task actions menu.
 ### Phone view (AGT-5394)
 
 `#/m/<page>` is a separate phone view with the pages Today, Decide, Projects, Read and
-Team, Operations at `#/m/now` and the journal at `#/m/journal` below Today, and one project at `#/m/project/<id>` below Projects; the design is the [phone Dossier](../../mobile-app/index.html). The code
+Team, Operations at `#/m/now` and the journal at `#/m/journal` below Today, one project at `#/m/project/<id>` below Projects, and the page of one card without a tab; the design is the [phone Dossier](../../mobile-app/index.html). The code
 lives in `features/mobile/`:
 
 - `MobileRouteService` (`index.ts`) reads the hash: `active`, `page` and
   `subPath`. `#/m` and an unknown page rewrite to `#/m/today`; `open()` pushes
   a history entry and notes the page it came from. `up()` goes back to that
   page, or to `parentRoute()` when the browser opened the address directly:
-  one segment up, Today for Operations and the journal, and Projects for one project. It is created before the app
+  one segment up, Today for Operations, the journal and a card, and Projects for one project. A plain
+  `#/m/...` link inside the phone view goes through `open()`. The service is created before the app
   root, after `SubAppRouteService`, so what the Studio opens is decided before
   any desktop service reads the hash or sends a request.
 - What the Studio opens (AGT-5586) is in `models/mobile-entry.ts`. The path `/m`
@@ -429,6 +430,14 @@ lives in `features/mobile/`:
   only with `canSetMeasure`. The goals come from `GET /api/projects/{p}/goals`;
   `TeamBriefService.goal()` asks the project's own workspace when the team's
   workspace does not know the goal.
+- Servers (`pages/projects/servers-list/`) and one server (`pages/server/`), AGT-5591, read
+  [`GET /api/operator/servers/brief`](../../operations/operator-api.md#read-how-every-server-is-doing)
+  through `ServerBriefService`; Today shows its number and Operations its row. The addresses are
+  `#/m/projects/servers`, the second segment of the Projects page with the navigation bar, and
+  `#/m/server/<id>`. The server chooses the states, the sentences and the forecast;
+  `models/server-brief.ts` holds the wording of the pages. `step="day"` makes
+  `app-mobile-line-chart` name days. A person who may not see the servers gets no tile and no links.
+  `ServerBriefService` and `ProjectBriefService` share `BriefSource`: one answer, its copy, its age and its refresh.
 - `app-mobile-usage` (`kit/mobile-usage/`) shows the subscriptions of
   `MobileNowService`, which reads again for it after five minutes. `models/usage.ts`
   computes the part of the week that is over from the seven days before
@@ -437,11 +446,20 @@ lives in `features/mobile/`:
 - Operations (`pages/now/`, AGT-5398, AGT-5588) reads
   [`GET /api/operator/now`](../../operations/operator-api.md#now), and
   `DecideListService` for the number of cards that wait for a decision. `MobileNowService` reads it every 20 seconds while the page is open and
-  visible, and at once on return. A failed read keeps the last answer on
+  visible, and at once on return; `services/live-answer.ts` holds that cycle for
+  the card page, too. A failed read keeps the last answer on
   screen and says the time it is from. The server writes the problem sentences; `now-text.ts` holds
   the other wording of the page. The rows Review and Recovery stand in for the
   status bar that phones do not show; a person without installation access sees
   no Recovery row. Recoveries are decided in the full Studio from 768 px.
+- The card page (`pages/card/`, AGT-5587) is `#/m/card/<KEY>`; `PHONE_ENTRY` sends
+  a `#/tasks/<KEY>` link there, with or without a pane. It reads
+  [`GET /api/operator/cards/{key}/brief`](../../operations/operator-api.md#card-brief)
+  and takes what waits for the person from `DecideListService`; such an item
+  turns the state into "Waits for you", except on a stuck or finished card.
+  `card-text.ts` holds the wording. `app-mobile-steps`, `models/card-steps.ts`
+  and `app-mobile-pictures` are shared with the sheet of Operations and with Decide. A
+  step nobody recorded reads "Not measured" once the work is past it.
 - The Decide page (AGT-5395, AGT-5592) lives in `pages/decide/`; its two services and their
   models are in `features/decide/`, shared with the morning round. What a list keeps
   on the phone and the count on the tab go through `DECIDE_LIST_HOST`
@@ -512,9 +530,9 @@ lives in `features/mobile/`:
 #### Copy on the device, connection and updates (AGT-5399)
 
 - `DeviceCopyStore` keeps the last answers of `attention/brief`,
-  `workbenches?view=brief`, `operator/now`, `team-members/brief` and `operator/projects/brief`, the
+  `workbenches?view=brief`, `operator/now`, `team-members/brief`, `operator/projects/brief` and `operator/servers/brief`, the
   titles of the goals per opened project, the last ten
-  opened documents, the last visit of Today and the answers that were not sent, in the IndexedDB database
+  opened documents, the last ten opened cards, the last visit of Today and the answers that were not sent, in the IndexedDB database
   `atp.studio.mobile.copy`. A page asks the server and reads its copy at the
   same time, shows the copy first and replaces it when the server answers.
   `MobileScrollService.keep()` holds the first visible card in its place
@@ -711,6 +729,12 @@ conversation (below) starts lookups. "Schedule and skills" saves at once.
   and answers. `models/round-ask.ts` holds the page context, the refusal and the search for
   a queued question as pure functions. The mark comes from the stored reply, see
   [Marked answers](../../concepts/orchestrator-chat.md#marked-answers-in-the-morning-round-agt-5546).
+- The start page uses the same component as "Ask the team" (AGT-5551). `teamAsked` addresses the chief
+  of staff, or the Studio chat (`recipient: { instanceId: null }`) when the recipient preview does not list
+  that member as able to answer. `teamExcerpt` sends the sentences, marks and sources of today's round, and
+  nothing is sent while the round loads. "Ask <name>" confirms the stored handover offer; `mayAskColleague`
+  ends the offers after two colleagues for each typed question. Every page keeps its own list of questions. See
+  [A question to the whole team](../../concepts/orchestrator-chat.md#a-question-to-the-whole-team-agt-5551).
 - `data-reference-chips="off"` on an element keeps `RenderedReferenceHydrator` from turning card
   keys in it into chips. The answers of the round use it, because a chip opens its card
   on the board, which a sub-app does not load.
@@ -723,7 +747,8 @@ conversation (below) starts lookups. "Schedule and skills" saves at once.
   `POST /api/runner/{chat}/orchestrator-chat/recipient` only read.
   `frontend/e2e/sub-apps/morning-round.spec.ts`, `morning-round-report.spec.ts`,
   `morning-round-board.spec.ts`, `morning-round-objections.spec.ts`, `morning-round-decisions.spec.ts`,
-  `morning-round-ask.spec.ts` and `morning-round-voice.spec.ts` fail for a request that is not listed.
+  `morning-round-ask.spec.ts`, `morning-round-team.spec.ts` and `morning-round-voice.spec.ts` fail for a
+  request that is not listed.
 - Voice conversation (AGT-5520, `components/round-talk/`): `VoiceConversation` holds one
   conversation with its limits, `VoiceAudio` microphone and playback, `VoiceLookups` the
   lookups; `models/voice-wire.ts` and `models/voice-pcm.ts` are the pure message and sample
@@ -749,6 +774,26 @@ conversation (below) starts lookups. "Schedule and skills" saves at once.
   newest waiting value, and goes back to the stored value when the server refuses.
 - A suggestion becomes a card through `POST /api/tasks`, in the backlog of the project.
   `frontend/e2e/sub-apps/morning-round-setup.spec.ts` covers the page.
+
+#### Look and voice (AGT-5550)
+
+`features/sub-apps/look-and-voice/` is the second sub-app, for the Owner only:
+`#/apps/look-and-voice/<project or workspace id>/<member id>`. It edits the
+[look and voice](../contracts/team-definition.md#look-and-voice) of one team file.
+The last row in the panel of a member on the Team page and the card "Team" in the
+general settings of a project link to it (`domain/team/team-presentation.ts`).
+
+- `LookService` holds the draft in memory. Only `save` writes: first the pictures the
+  team file does not name yet, then `POST .../team/publish` once. It keeps every field
+  the page does not show.
+- `models/` holds the rules as pure functions: `look-draft.ts` (start, change of set,
+  earlier version, published file), `member-picture-choice.ts` (suggestions, colours,
+  pictures that are hard to tell apart), `role-suggestions.ts` and `style-text.ts`.
+- A member keeps its picture of every set until the page closes. A stored picture whose
+  recipe this version cannot draw is shown and kept.
+- After a change by somebody else the draft stays and the page offers to load the new
+  version. While the installation does not write look and voice, only Save is off.
+- `frontend/e2e/sub-apps/look-and-voice.spec.ts` covers the page.
 
 ### Round player (AGT-5607)
 
@@ -873,6 +918,32 @@ prompt, and the header chrome of the legacy (non VS Code) layout also load on
 first render or first open. diff2html's stylesheet is a non-injected style
 bundle (`diff2html.css`); `loadDiff2Html()` links it directly after the app
 stylesheet, keeping the cascade order, and waits for it before a diff renders.
+
+## Page load data budget
+
+A page asks at the start only for data that it shows (AGT-5641). Four large
+answers have a small form, and a page takes the large one only when it shows it.
+
+- **Board.** `pageShowsCards` (`core/navigation/board-need.ts`) names the pages
+  without card faces. They read `view=brief`, which carries the sidebar, footer
+  and Decisions counts. `BoardFeedService` makes the first read: the brief board,
+  the paged board, or every card (`full=true`) for the board of one project, a
+  goal page and a board a workspace limits. The all-projects board waits for the
+  project registry, because only that tells which of the two it needs. The first
+  page with cards after a brief board reads the cards once; the feed then keeps
+  them for the session. The first hub connect does not repeat a board read of
+  the last ten seconds. Later connects do, and the 30 s heartbeat reconciles.
+- **Dossiers.** Counts, references, search and decision rows use the list of
+  `view=index`. Only the Documents page reads the full overview.
+- **Project settings.** Cards of one project read `ProjectSettingsReads`, which
+  shares one `?project=` answer for ten seconds and drops it on every write to a
+  project. The board reads `?view=board`.
+- **Git inventory.** The Git page reads it when it opens. Project settings read
+  only the branch names, when General opens.
+
+`e2e/perf/page-load-api-budget.spec.ts` counts the API answers and their bytes on
+a board of 1,000 cards and fails above a fixed limit for each page. Add a page
+there when it gets its own data.
 
 ## Environment flow
 
@@ -1454,7 +1525,9 @@ decide whether Accept is available. There is no full-detail lookahead.
 - **Selection never reads the grouped board.** Board click, Explorer, pager,
   triage advance, deep link, Back/Forward and editor-tab switches do not call
   `TaskService.refresh`. Only mutation replies, SignalR events, the reconnect
-  resync and the 30 s conditional heartbeat do. The board component is
+  resync and the 30 s conditional heartbeat do. The one exception is the first
+  page with cards after a [brief board](#page-load-data-budget), which reads
+  the cards once. The board component is
   re-created from the resident store when its tab returns; filters, lane sort,
   lane focus and collapse live in services, and `ScrollMemoryDirective`
   restores the board and lane-group scroll offsets.
@@ -2028,6 +2101,9 @@ occur. It is not a claim about tunnel transfer time.
   `?view=wiki` lists folders from the accessible projects' Wiki trees and
   links to their existing project Wiki routes. View and filter query values
   can coexist. This uses the existing catalogue and Wiki endpoints.
+
+  Only the Documents page reads the full answer. Counts, reference chips,
+  search and decision rows use `?view=index` (`DossierCatalogueService.list`).
 
   `GET /api/workbenches` returns ordered
   `columns` entries with `id` and `label`, ordered `kinds` with `id`,

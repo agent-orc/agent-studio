@@ -271,6 +271,14 @@ def http_lost(error):
     return isinstance(error, (OSError, HTTPException, json.JSONDecodeError))
 
 
+def error_code(error):
+    """The error field of a refusal, or None for an answer without one."""
+    try:
+        return json.loads(error.read())["error"]
+    except (OSError, HTTPException, ValueError, KeyError, TypeError):
+        return None
+
+
 def repeat(host, operation, lost=ssh_lost, seconds=RETRY_SECONDS):
     """Repeat an operation that is safe to run twice while its connection fails, for a limited time."""
     deadline, pause = None, 2
@@ -927,6 +935,8 @@ class Installation:
     # Directory of the quick interface changes, and the target of the link that this attempt removed.
     live_root = live_noted = None
     kind = None
+    # Whether the target is an earlier version of the live one. Known after step 1.
+    goes_back = False
     # Owner facts and card texts for the message, read before Studio goes away.
     message_facts = None
     switched_at = went_back_at = None
@@ -1342,7 +1352,7 @@ class Installation:
 
         def send():
             with self.http.open(request, timeout=20) as response:
-                return json.load(response)
+                return None if getattr(response, "status", None) == 204 else json.load(response)
 
         # A lost answer to a POST does not say whether the change happened. "again" marks one that is safe to repeat.
         return (send() if once or post and not again
@@ -1442,8 +1452,55 @@ class Installation:
                 raise Refusal("image revision mismatch")
             self.ids[role] = image
 
+    def is_earlier_version(self):
+        """Whether the live version descends from the target. Without an answer from Git it does not count as earlier."""
+        if self.commit == self.previous:
+            return False
+        try:
+            if SOURCE != ROOT:
+                fetch_commit(SOURCE, self.previous)
+            run(["git", "-C", SOURCE, "merge-base", "--is-ancestor", self.commit, self.previous])
+        except ERRORS as error:
+            if isinstance(error, Abort) and not isinstance(error, Unreachable):
+                raise
+            return False
+        return True
+
+    def missing_quick_changes(self):
+        """The cards whose quick change is live and not in the target. Without an answer the attempt stops."""
+        path = (f"/api/projects/{quote(self.config['project'], safe='')}/deploy/quick-changes/missing"
+                f"?target=master&commit={self.commit}")
+        try:
+            answer = self.api(path, seconds=ANSWER_SECONDS)
+        except HTTPError as error:
+            code = error_code(error)
+            # A server from before this route. For a token it refuses a path without a route with 403.
+            if (error.code == 404 and code in (None, "route-not-mapped")
+                    or error.code == 403 and code == "permission-undeclared"):
+                return []
+            raise Refusal("Studio did not say which quick changes are missing: "
+                          + (f"{error.code} {code}" if code else str(error))) from error
+        # An older server reads "missing" as the key of a card without a quick change and answers 204.
+        if answer is None:
+            return []
+        missing = answer.get("missing") if isinstance(answer, dict) else None
+        if not isinstance(missing, list) or not all(isinstance(key, str) for key in missing):
+            raise Refusal("Studio did not say which quick changes are missing: invalid answer")
+        return missing
+
+    def require_quick_changes(self):
+        """A deploy must not remove a quick change that is live. Going back to an earlier version may."""
+        if not self.goes_back and (missing := self.missing_quick_changes()):
+            raise Refusal(f"quick changes that are live in Master are missing in {self.commit}: {', '.join(missing)}. "
+                          "Integrate these cards, then deploy a version that contains them")
+
+    def check_quick_changes(self):
+        self.goes_back = self.is_earlier_version()
+        self.require_quick_changes()
+
     def builds(self):
         self.observe_live()
+        self.check_quick_changes()
         self.check_builds()
         if self.prepared:
             images = {role: image["id"] for role, image in self.prepared["images"].items()}
@@ -2152,6 +2209,8 @@ class Installation:
                 raise Refusal("live API is unhealthy before the switch")
             self.select_images()
             self.assert_original()
+            # A quick change can have gone live since step 1.
+            self.require_quick_changes()
             if self.web_root is not None:
                 claim_web_releases(self.web_root, self.web_releases)
             switched = True
@@ -3961,6 +4020,7 @@ class ServerOnly(Builder):
         return self.judge(result_of(check, self.commit), reason)
 
     def builds(self):
+        self.check_quick_changes()
         self.remove_old_artifacts()
         self.require_space()
         with tempfile.TemporaryDirectory(dir=self.journal) as scratch:

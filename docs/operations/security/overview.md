@@ -678,7 +678,9 @@ account role and does not use human sign-in.
   samples for a caller without installation-wide `workspace.operate`. Such a
   caller never starts a quota probe. `GET /api/operator/now` has the same
   permission and project filter; it leaves host, server load and subscription
-  facts out for such a caller.
+  facts out for such a caller. `GET /api/operator/cards/{key}/brief` requires
+  `project.read` on the project of the card, like the card detail, and does not
+  name cards of other projects that the caller cannot read.
 - Secret routes (AGT-3222) declare `secrets.read` for metadata reads and
   `secrets.write` for put, rotate, revoke, and delete, at the workspace
   (`/api/secrets/workspace`, which needs a workspace binding), project
@@ -1997,6 +1999,11 @@ stream that API tokens may read. SignalR stays closed to tokens.
   project scope to the totals, and starts no Git process.
   `PUT` and `DELETE /api/projects/{projectName}/success-measure` declare
   `project.settings.write`.
+- `GET /api/operator/servers/brief` returns the load, the last backup and the
+  running cards of every machine. It declares `project.read`. Like the hosts of
+  the capacity route it shows a machine only to a reader with
+  `workspace.operate` for the whole workspace; everybody else gets an empty
+  list. The answer holds no address, user name or path, and no reason text of a runner.
 - `GET /api/operator/watcher/lease` reads the lease. `POST` takes it, `POST
   .../lease/{leaseId}/heartbeat` renews it, and `DELETE .../lease/{leaseId}`
   releases it. The writes declare `project.runs.operate` with project

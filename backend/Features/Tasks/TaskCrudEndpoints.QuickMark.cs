@@ -32,7 +32,8 @@ public static partial class TaskCrudEndpoints
             }
             return QuickMarkResult(context, mutations.SetQuickMark(jobId, watchPath, target, OperatorActor(context),
                 current => attempts.GetTaskProjection(TaskIdentity.AuthorityKey(current)).CurrentRunAttempt
-                    is { State: AttemptLifecycleState.Completed, ResultSha: not null }));
+                    is { State: AttemptLifecycleState.Completed, ResultSha: not null },
+                quick.CancelWaiting));
         }).WithTaskProjectAddress(IamPermissions.ProjectCardsWrite);
 
     /// <summary>Without sign-in the middleware records no access, and the installation has no rights to check.</summary>

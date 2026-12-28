@@ -204,10 +204,10 @@ export class ProjectWorkflowSectionComponent implements OnInit {
       next: (cat) => this.pipelineCatalogue.set(cat.steps ?? []),
       error: () => { /* gate count just stays at zero */ },
     });
-    this.jobService.getAllProjectSettings().subscribe({
-      next: (all) => {
-        this.pipelineOverrides.set(all[project]?.pipelineSteps ?? {});
-        this.integrationBranch.set(all[project]?.integrationBranch?.trim() || null);
+    this.jobService.getProjectSettings(project).subscribe({
+      next: (settings) => {
+        this.pipelineOverrides.set(settings?.pipelineSteps ?? {});
+        this.integrationBranch.set(settings?.integrationBranch?.trim() || null);
       },
       error: () => { /* keep empty overrides */ },
     });

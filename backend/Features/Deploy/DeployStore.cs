@@ -322,19 +322,27 @@ public sealed class DeployStore
     }
 
     /// <summary>Adds the record of a card, or replaces it: a card has one quick change.</summary>
-    public void SaveQuickChange(QuickChangeRecord record)
+    public void SaveQuickChange(QuickChangeRecord record) => SaveQuickChange(record, _ => true);
+
+    /// <summary>
+    /// Saves only while the stored record of the card, or null, still passes
+    /// <paramref name="expected"/>. Returns whether it did (AGT-5568).
+    /// </summary>
+    public bool SaveQuickChange(QuickChangeRecord record, Func<QuickChangeRecord?, bool> expected)
     {
         lock (_quickChangeGate)
         {
             var records = ReadQuickChanges(record.Project).ToList();
             var index = records.FindIndex(item =>
                 string.Equals(item.CardKey, record.CardKey, StringComparison.OrdinalIgnoreCase));
+            if (!expected(index < 0 ? null : records[index])) return false;
             if (index < 0) records.Add(record);
             else records[index] = record;
             var root = ProjectRoot(record.Project);
             Directory.CreateDirectory(root);
             var path = Path.Combine(root, "quick-changes.json");
             DurableFile.Write(path, stream => JsonSerializer.Serialize(stream, records, _json));
+            return true;
         }
     }
 

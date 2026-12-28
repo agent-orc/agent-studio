@@ -1,15 +1,34 @@
 import type { ChatRecipientResponse, FollowUpSendBody, LiveChatTurn, OrchestratorChatTurn } from '../../../orchestrator';
+import { ALL } from './round-address';
+import { entryOf, isOfToday, type RoundDay, type RoundDayText } from './round-day';
+import { filled } from './round-page';
 import type { RoundProject } from './round-project';
+import { ready, type Part, type RoundSeat } from './round-seat';
 
 /** Characters of `pageExcerpt` a member reads (backend `ChatRoundTurn.MaxPageExcerptLength`). */
 export const EXCERPT_LIMIT = 4_000;
 
-/** The member a question goes to, with the page it is asked on. */
+/** Colleagues the Owner can ask one after the other about one question to the team. */
+const COLLEAGUES = 2;
+
+/** Who a question goes to, with the page it is asked on. */
 export interface AskedMember {
-  readonly id: string;
+  /** Null for the Studio chat. */
+  readonly id: string | null;
   readonly name: string;
-  readonly roleId: string;
-  readonly roleTitle: string;
+  /** Last segment of the page's address: a role, or `all` for the start page. Each page keeps its own questions. */
+  readonly page: string;
+  readonly pageTitle: string;
+}
+
+/** The member of a role, asked on its own page. */
+export function memberAsked(id: string, name: string, role: { readonly id: string; readonly title: string }): AskedMember {
+  return { id, name, page: role.id, pageTitle: `Morning round: ${name}, ${role.title}` };
+}
+
+/** The chief of staff, asked on the start page for the whole team; the Studio chat while there is none. */
+export function teamAsked(chief: { readonly id: string; readonly name: string } | null): AskedMember {
+  return { id: chief?.id ?? null, name: chief?.name ?? 'The Studio chat', page: ALL, pageTitle: 'Morning round: the whole team' };
 }
 
 export interface PreparedAnswer { readonly question: string; readonly answer: string }
@@ -34,14 +53,39 @@ export function pageExcerpt(name: string, sentence: string, opened: readonly Pre
   return excerpt.trim();
 }
 
-/** The send body of a question typed on a member's page. */
+/** One member's line for the team: its sentences, the mark and as many sources as fit. */
+function teamLine(name: string, text: RoundDayText, limit: number): string {
+  const sentences = [...new Set([text.report?.title ?? '', text.say].map(part => filled(part, text.facts).trim()).filter(Boolean))];
+  const start = `${name}: ${sentences.join(' ')} (${text.mark}`;
+  let sources = '';
+  for (const { kind, ref } of text.sources) {
+    const next = `${sources ? `${sources}, ` : '; sources: '}${kind} ${ref}`;
+    if (start.length + next.length + 1 > limit) break;
+    sources = next;
+  }
+  return `${start.slice(0, limit - 1)}${sources})`;
+}
+
+/** What today's round says: the main sentences of the team with marks and sources. Null while the round loads. */
+export function teamExcerpt(part: Part<RoundDay | null>, seats: readonly RoundSeat[], now: Date): string | null {
+  if (part.state !== 'ready') return part.state === 'loading' ? null : "Today's round could not be read.";
+  const day = part.value;
+  const lines = isOfToday(day, now) ? seats.flatMap(({ role, member }) => {
+    const person = ready(member);
+    const text = entryOf(day.members, role.id, person?.id ?? null)?.text;
+    return text ? [teamLine(person ? `${person.name}, ${role.title}` : role.title, text, Math.floor(EXCERPT_LIMIT / seats.length) - 1)] : [];
+  }) : [];
+  return lines.join('\n') || 'No member wrote a text for a round of today.';
+}
+
+/** The send body of a question typed in the round. */
 export function askBody(text: string, member: AskedMember, project: RoundProject, excerpt: string): FollowUpSendBody {
   return {
     text: text.trim(),
     recipient: { instanceId: member.id },
     navigationContext: {
-      pageRef: `apps/morning-round/${project.segment}/${member.roleId}`,
-      pageTitle: `Morning round: ${member.name}, ${member.roleTitle}`,
+      pageRef: `apps/morning-round/${project.segment}/${member.page}`,
+      pageTitle: member.pageTitle,
       pageExcerpt: excerpt,
     },
   };
@@ -84,6 +128,12 @@ export interface RoundAsk {
 
 export function isOpen(ask: RoundAsk): boolean {
   return ask.state === 'sending' || ask.state === 'waiting' || ask.state === 'running';
+}
+
+/** Whether the Owner can go on from the last answer to one more colleague: two for each question typed on the start page. */
+export function mayAskColleague(asks: readonly RoundAsk[]): boolean {
+  const typed = asks.map(ask => !ask.body.handover).lastIndexOf(true);
+  return asks.slice(typed + 1).filter(ask => ask.state === 'answered').length < COLLEAGUES;
 }
 
 /** The text a turn has so far: its finished messages and the one being written. */

@@ -98,7 +98,7 @@ async function fillCopy(page: Page, context: BrowserContext): Promise<void> {
   await page.getByTestId('mobile-tab-team').tap();
   await expect(page.getByTestId('team-member')).toHaveCount(4);
   await page.getByTestId('mobile-tab-decide').tap();
-  await expect.poll(async () => (await storedKeys(page)).length).toBe(8);
+  await expect.poll(async () => (await storedKeys(page)).length).toBe(9);
   await appStored(page);
 }
 
@@ -136,7 +136,7 @@ test('starts without a connection, reads from the copy and says what it cannot d
   await expectQuestions(page, 8);
   await expect(line(page)).toHaveText(OFFLINE);
   await expect(page.getByTestId('mobile-tab-decide').locator('app-count-badge')).toHaveText('8');
-  await items(page).first().getByRole('link').tap();
+  await items(page).first().getByRole('link').first().tap();
   await expect(page.getByTestId('decide-title')).toHaveText(CLUSTER);
   await expect(page.getByTestId('mobile-state-offline')).toBeVisible();
   await page.getByTestId('mobile-page-back').tap();
@@ -172,7 +172,7 @@ test('starts without a connection, reads from the copy and says what it cannot d
 
 test('an answer that could not be sent stays with "Try again", also after a restart', async ({ page, context }) => {
   await fillCopy(page, context);
-  await items(page).first().getByRole('link').tap();
+  await items(page).first().getByRole('link').first().tap();
   await answer(page).tap();
   await expect(page.getByTestId('mobile-undo')).toBeVisible();
   studio.offline = true;
@@ -327,7 +327,7 @@ test('Team opens from its copy while the server does not answer, says its age an
 
 test('offers a new version in one line, but not while an answer is open', async ({ page, context }) => {
   await fillCopy(page, context);
-  await items(page).first().getByRole('link').tap();
+  await items(page).first().getByRole('link').first().tap();
   await expect(answer(page)).toBeEnabled();
   studio.newVersion = true;
   const update = page.getByTestId('mobile-update');
@@ -438,7 +438,7 @@ for (const theme of ['light', 'dark'] as const) {
     studio.release();
     await expect(line(page)).toHaveText('');
 
-    await items(page).first().getByRole('link').tap();
+    await items(page).first().getByRole('link').first().tap();
     await answer(page).tap();
     await expect(page.getByTestId('mobile-undo')).toBeVisible();
     studio.offline = true;
@@ -452,7 +452,7 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(page.getByTestId('mobile-menu-offline')).toBeVisible();
     await shot('06-menu-offline');
     await page.keyboard.press('Escape');
-    await items(page).nth(1).getByRole('link').tap();
+    await items(page).nth(1).getByRole('link').first().tap();
     await expect(page.getByTestId('mobile-state-offline')).toBeVisible();
     await shot('07-question-offline');
     await page.getByTestId('mobile-page-back').tap();

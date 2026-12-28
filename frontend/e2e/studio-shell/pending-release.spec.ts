@@ -91,7 +91,7 @@ async function install(page: Page, canRelease = true) {
   await page.route('**/api/usage/cockpit*', route => json(route, {
     clis: [], runs: [], slots: [], sources: {}, cost: { currency: 'USD', todayUsd: null, weekUsd: null, projects: [] },
   }));
-  await page.route('**/api/workbenches', route => json(route, { items: [] }));
+  await page.route('**/api/workbenches*', route => json(route, { items: [] }));
   await page.route('**/api/operator/backups', route => json(route, {
     state: 'ok', stale: false, generatedAt: NOW, warnings: [], backups: [], offHost: {},
   }));

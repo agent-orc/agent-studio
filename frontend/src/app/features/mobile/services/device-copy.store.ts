@@ -5,13 +5,16 @@ import { readCsrfCookie } from '../../../services/csrf-cookie';
 const DATABASE = 'atp.studio.mobile.copy';
 const STORE = 'entries';
 const OWNER = 'owner';
-const DOCUMENT = 'document:';
-const MAX_DOCUMENTS = 10;
+/** Of each kind of {@link OpenedKind}. */
+const MAX_OPENED = 10;
 /** The longest session the server gives by default; an older copy opens only after the server confirmed the person. */
 const MAX_OWNER_AGE_MS = 7 * 86_400_000;
 
 /** The lists the phone keeps, one entry each, the last visit of Today, and the answers that were not sent. */
-export type DeviceCopyKey = 'attention' | 'workbenches' | 'now' | 'team' | 'projects' | 'project-goals' | 'today' | 'unsent';
+export type DeviceCopyKey = 'attention' | 'workbenches' | 'now' | 'team' | 'projects' | 'servers' | 'project-goals' | 'today' | 'unsent';
+
+/** Pages about one thing; the phone keeps those opened last. */
+export type OpenedKind = 'document' | 'card';
 
 /** A stored answer of the server with the time it arrived. */
 export interface DeviceCopy<T> {
@@ -27,7 +30,7 @@ interface Owner {
   readonly confirmedAt: number;
 }
 
-interface StoredDocument extends DeviceCopy<unknown> {
+interface StoredOpened extends DeviceCopy<unknown> {
   readonly openedAt: number;
 }
 
@@ -115,31 +118,31 @@ export class DeviceCopyStore {
     await this.owned('readwrite', async store => { store.delete(key); });
   }
 
-  /** Reading a document counts as opening it. */
-  readDocument<T>(key: string): Promise<DeviceCopy<T> | null> {
+  /** Reading a page counts as opening it. */
+  readOpened<T>(kind: OpenedKind, key: string): Promise<DeviceCopy<T> | null> {
     return this.owned('readwrite', async store => {
-      const stored = await done<StoredDocument | undefined>(store.get(DOCUMENT + key));
+      const stored = await done<StoredOpened | undefined>(store.get(`${kind}:${key}`));
       if (!stored) return null;
-      store.put({ ...stored, openedAt: Date.now() }, DOCUMENT + key);
+      store.put({ ...stored, openedAt: Date.now() }, `${kind}:${key}`);
       return stored as DeviceCopy<T>;
     });
   }
 
-  /** Keeps the ten documents opened last. */
-  async writeDocument(key: string, value: unknown): Promise<void> {
+  /** Keeps the ten pages of this kind that were opened last. */
+  async writeOpened(kind: OpenedKind, key: string, value: unknown): Promise<void> {
     await this.owned('readwrite', async store => {
       const now = Date.now();
-      store.put({ at: now, openedAt: now, value } satisfies StoredDocument, DOCUMENT + key);
-      const range = IDBKeyRange.bound(DOCUMENT, DOCUMENT + '\uffff');
-      const [keys, documents] = await Promise.all([done(store.getAllKeys(range)), done<StoredDocument[]>(store.getAll(range))]);
-      keys.map((stored, index) => ({ stored, openedAt: documents[index].openedAt }))
-        .sort((a, b) => b.openedAt - a.openedAt).slice(MAX_DOCUMENTS)
+      store.put({ at: now, openedAt: now, value } satisfies StoredOpened, `${kind}:${key}`);
+      const range = IDBKeyRange.bound(`${kind}:`, `${kind}:\uffff`);
+      const [keys, pages] = await Promise.all([done(store.getAllKeys(range)), done<StoredOpened[]>(store.getAll(range))]);
+      keys.map((stored, index) => ({ stored, openedAt: pages[index].openedAt }))
+        .sort((a, b) => b.openedAt - a.openedAt).slice(MAX_OPENED)
         .forEach(({ stored }) => store.delete(stored));
     });
   }
 
-  async removeDocument(key: string): Promise<void> {
-    await this.owned('readwrite', async store => { store.delete(DOCUMENT + key); });
+  async removeOpened(kind: OpenedKind, key: string): Promise<void> {
+    await this.owned('readwrite', async store => { store.delete(`${kind}:${key}`); });
   }
 
   /** Runs only while the stored owner is the person of this page. Null when it is not, or when the storage fails. */

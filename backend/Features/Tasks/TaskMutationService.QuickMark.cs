@@ -15,10 +15,11 @@ public partial class TaskMutationService
     /// or removes the mark (null). Runs under the card's lane mutex and
     /// admission mark like the exclusive mark, so no run is admitted or moved
     /// in between. After the coding run has delivered the mark is fixed,
-    /// because the quick commit is made from that delivery.
+    /// because the quick commit is made from that delivery. Only a change that
+    /// still waits for a place can be cancelled then, by removing its mark.
     /// </summary>
     internal QuickMarkOutcome SetQuickMark(string jobId, string? watchPath, string? target, string actor,
-        Func<TaskInfo, bool> runDelivered)
+        Func<TaskInfo, bool> runDelivered, Func<TaskInfo, bool> cancelWaiting)
     {
         var found = _scanner.FindJob(jobId, watchPath);
         if (found is null) return new(QuickMarkStatus.NotFound);
@@ -30,7 +31,7 @@ public partial class TaskMutationService
                 return new(QuickMarkStatus.Busy, Message: $"Run admission of this card is in progress ({admittedBy}). Retry the change.");
             var info = _scanner.FindJob(jobId, watchPath);
             if (info is null) return new(QuickMarkStatus.NotFound);
-            if (HasDelivery(info) || runDelivered(info))
+            if ((HasDelivery(info) || runDelivered(info)) && !(target is null && cancelWaiting(info)))
                 return new(QuickMarkStatus.Delivered, info,
                     Message: "The coding run of this card has delivered; the quick mark cannot change any more.");
             if (info.Quick?.Target == target) return new(QuickMarkStatus.Unchanged, info, Mark: info.Quick);

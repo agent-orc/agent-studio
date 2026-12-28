@@ -22,11 +22,11 @@ public sealed partial class DeployService
         lock (_gate)
         {
             return (reconcile ? SyncLocked(project) : ReadOnlySnapshot(project)) is { } snapshot
-                ? BetaReleaseOf(project, snapshot) : null;
+                ? BetaReleaseOf(project, snapshot, forRead: !reconcile) : null;
         }
     }
 
-    private BetaReleaseState? BetaReleaseOf(string project, Snapshot snapshot)
+    private BetaReleaseState? BetaReleaseOf(string project, Snapshot snapshot, bool forRead = false)
     {
         var beta = snapshot.Environments.FirstOrDefault(item => item.Kind == EnvironmentKinds.Staging);
         var master = snapshot.Environments.FirstOrDefault(item => item.Kind == EnvironmentKinds.Production);
@@ -42,7 +42,7 @@ public sealed partial class DeployService
         return new(beta, master, live,
             status.Health == EnvironmentHealth.Healthy && !status.ReleaseUncertain && !HasOpenIncident(project, beta.Id),
             inMaster, releasing,
-            inMaster || releasing ? null : MasterRefusal(project, snapshot, snapshot.Records[live.Id], master),
+            inMaster || releasing ? null : MasterRefusal(project, snapshot, snapshot.Records[live.Id], master, forRead),
             BetaReleasePolicy.Attempted(runs), settings);
     }
 
@@ -102,7 +102,7 @@ public sealed partial class DeployService
         }
     }
 
-    private string? MasterRefusal(string project, Snapshot snapshot, ReleaseRecord record, DeployEnvironment master)
+    private string? MasterRefusal(string project, Snapshot snapshot, ReleaseRecord record, DeployEnvironment master, bool forRead)
     {
         var waiting = snapshot.Runs.LastOrDefault(item => item.EnvironmentId == master.Id && item.Tenant is null
             && item.ReleaseId == record.Release.Id && item.State == DeploymentStates.AwaitingApproval);
@@ -114,7 +114,9 @@ public sealed partial class DeployService
         var decision = StandardLifecyclePolicy.Decide(Facts(project, snapshot, record.Release, master, DeployIntent.Deploy,
             approve: false, new DeployActor(BetaReleasePolicy.Actor, false), waiting?.Id, null)
             with { ClassDecision = admission?.Decision });
-        return decision.Outcome == LifecycleOutcome.Reject ? decision.Reason : null;
+        // AGT-5568: a version that lacks a live quick change is not ready, so nobody is asked about it.
+        return decision.Outcome == LifecycleOutcome.Reject ? decision.Reason
+            : QuickChangesMissing(project, master.Kind, record.Release.CommitSha, forRead);
     }
 
     /// <summary>An unreadable health state counts as an incident: nothing goes to Master on unknown health.</summary>

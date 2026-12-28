@@ -1,7 +1,7 @@
 import { DestroyRef, computed, inject } from '@angular/core';
 import { MobileConnectionService } from '../../services/mobile-connection.service';
 import { ProjectBriefService } from '../../services/project-brief.service';
-import { age } from '../now/models/now-text';
+import { age } from '../../models/moment';
 
 /** What every page over the numbers of the projects does: keep them fresh, say how old they are, and name what is missing. Call it in a constructor. */
 export function projectsPage() {

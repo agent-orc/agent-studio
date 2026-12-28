@@ -410,6 +410,14 @@ release goes to Beta only through the quick change of its card. In the order of
 releases it stands directly after the normal release below it, so the next normal
 release is accepted.
 
+A release that lacks a live quick change does not replace it (AGT-5568). The
+integration release then waits in the state `waiting-for-quick-changes` and is
+created by itself once the cards are integrated. Every other deploy to Staging or
+Production answers 409 with the reason `quick-changes-missing` and the card keys.
+A rollback is never refused for this. `GET /quick-changes/missing` answers the
+same question for one commit. See
+[Large deploys contain the live changes](../operations/quick-changes.md#large-deploys-contain-the-live-changes).
+
 #### Release from Beta to Master (AGT-5572)
 
 The Owner can let the release manager release the Beta to Master. One step
@@ -442,7 +450,8 @@ A Beta version is ready when all of these are true:
   unreadable.
 - It is not a release of the kind `quick`.
 - The deploy itself would be accepted: the class evidence exists, no other deploy
-  runs, Master does not run a newer version and has its secrets.
+  runs, Master does not run a newer version and has its secrets, and the version
+  contains every quick change that is live in Master.
 
 The release manager is asked only through a grant of the Owner for
 [`deploy.release-beta`](../system/contracts/team-definition.md) in the team

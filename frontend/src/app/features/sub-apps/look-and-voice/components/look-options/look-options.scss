@@ -1,0 +1,21 @@
+@use '../look-card' as look;
+
+:host { display: block; }
+
+.options {
+  display: grid;
+  grid-template-columns: repeat(var(--look-options-per-row, 6), minmax(0, 1fr));
+  gap: var(--studio-spacing-2);
+}
+
+.option {
+  @include look.tile;
+
+  padding: var(--studio-spacing-1);
+
+  img {
+    width: 100%;
+    aspect-ratio: 1;
+    border-radius: 6px;
+  }
+}

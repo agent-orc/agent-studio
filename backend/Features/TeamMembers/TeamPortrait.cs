@@ -24,6 +24,7 @@ internal static partial class TeamPortrait
         "viewBox", "width", "height", "x", "y", "rx", "ry", "d", "transform", "opacity",
         "fill", "fill-opacity", "fill-rule", "stroke", "stroke-width", "stroke-opacity",
         "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset",
+        "shape-rendering",
     };
 
     internal static bool IsName(string name) => NamePattern().IsMatch(name);

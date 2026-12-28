@@ -92,7 +92,7 @@ export class MobileRootComponent implements MobileMenu {
   protected select(event: MouseEvent, page: MobilePage): void {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    if (page.id === this.activePage() && !this.subPage()) {
+    if (page.id === this.activePage() && this.route.subPath().length === 0) {
       this.scroller().nativeElement.scrollTo({ top: 0 });
       return;
     }

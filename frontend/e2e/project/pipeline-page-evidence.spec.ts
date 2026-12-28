@@ -139,7 +139,7 @@ test('pipeline page: reworked panel shows health, steps, models, prompt bindings
   await page.route('**/api/v1/studio/runner/status', r => r.fulfill(json({ projects: {} })));
   await page.route('**/api/bus/*/messages**', r => r.fulfill(json([])));
   await page.route('**/api/projects/pipeline-catalogue**', r => r.fulfill(json(CATALOGUE)));
-  await page.route('**/api/projects/settings', r => r.fulfill(json({ [projectName]: SETTINGS_PROJECTION })));
+  await page.route('**/api/projects/settings*', r => r.fulfill(json({ [projectName]: SETTINGS_PROJECTION })));
   await page.route('**/token-usage/pipeline-cost*', r => r.fulfill(json(fakeCost(projectName))));
   await page.route('**/token-usage/summary', r => r.fulfill(json({
     project: projectName, hasData: true,
@@ -312,7 +312,7 @@ test('pipeline page: pure dotnet project keeps Angular stylelint visible but ina
   await page.route('**/api/v1/studio/runner/status', r => r.fulfill(json({ projects: {} })));
   await page.route('**/api/bus/*/messages**', r => r.fulfill(json([])));
   await page.route('**/api/projects/pipeline-catalogue**', r => r.fulfill(json(dotnetCatalogue)));
-  await page.route('**/api/projects/settings', r => r.fulfill(json({ [projectName]: SETTINGS_PROJECTION })));
+  await page.route('**/api/projects/settings*', r => r.fulfill(json({ [projectName]: SETTINGS_PROJECTION })));
   await page.route('**/token-usage/pipeline-cost*', r => r.fulfill(json(fakeCost(projectName))));
   await page.route('**/api/projects/*/pipeline-health', r => r.fulfill(json({
     project: projectName,

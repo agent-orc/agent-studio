@@ -93,8 +93,10 @@ public static class EndpointMapping
         app.MapOperatorEndpoints();
         app.MapOperatorCapacityEndpoints();
         app.MapOperatorNowEndpoints();
+        app.MapOperatorCardBriefEndpoints();
         app.MapOperatorPushEndpoints();
         app.MapProjectBriefEndpoints();
+        app.MapServersBriefEndpoints();
         AgentStudio.Journal.JournalEndpoints.MapJournalEndpoints(app);
         app.MapCodingCapacityEndpoints();
         app.MapClaimDecisionEndpoints();

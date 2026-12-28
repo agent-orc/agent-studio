@@ -153,6 +153,9 @@ $six: calc(var(--studio-spacing-1) * 1.5);
     color: var(--studio-fg-muted);
   }
 
+  // For a page whose segments are its first control.
+  .m-segments--tall .segmented.segmented .segmented__option { min-height: var(--studio-mobile-tap); }
+
   .m-segments .segmented.segmented .segmented__option.segmented__option--active {
     background: var(--studio-bg-surface);
     color: var(--studio-fg-strong);
@@ -753,6 +756,30 @@ $six: calc(var(--studio-spacing-1) * 1.5);
     u { position: absolute; top: -3px; width: 2px; height: 12px; border-radius: 1px; background: var(--studio-fg-strong); }
   }
 
+  .m-meter + .m-meta { margin-top: var(--studio-spacing-1); }
+
+  // A server with its three thin bars.
+  .m-row--server {
+    align-items: flex-start;
+
+    > div > p:last-child { margin-top: var(--studio-spacing-2); }
+  }
+
+  .m-load {
+    display: grid;
+    grid-template-columns: 78px 1fr 42px;
+    gap: var(--studio-spacing-2);
+    align-items: center;
+    margin-top: var(--studio-spacing-1);
+    font-size: var(--studio-mobile-small);
+    color: var(--studio-fg-muted);
+
+    b { text-align: right; font-weight: 600; color: var(--studio-fg-strong); font-variant-numeric: tabular-nums; }
+    em { grid-column: 2 / -1; font-style: normal; }
+    .m-meter i { background: var(--studio-fg-muted); }
+    .m-meter i.high { background: var(--studio-state-warn); }
+  }
+
   .m-link {
     min-height: var(--studio-mobile-tap);
     display: inline-flex;
@@ -900,6 +927,13 @@ $six: calc(var(--studio-spacing-1) * 1.5);
     dd { margin: 0; }
   }
 
+  // Facts with a word in front instead of a sign.
+  .m-facts--words {
+    div { grid-template-columns: auto 1fr; gap: var(--studio-spacing-4); min-height: var(--studio-mobile-tap); }
+    dt { color: var(--studio-fg-muted); }
+    dd { text-align: right; color: var(--studio-fg-strong); font-weight: 600; }
+  }
+
   app-mobile-mark { display: flex; flex: none; }
 
   .m-mark {
@@ -954,6 +988,7 @@ $six: calc(var(--studio-spacing-1) * 1.5);
   }
 
   .m-tiles--two { grid-template-columns: 1fr 1fr; }
+  .m-tile--wide { grid-column: 1 / -1; }
 
   a.m-tile {
     text-decoration: none;

@@ -154,7 +154,7 @@ public static class BoardSummaryPolicy
     /// </summary>
     public static byte[] ComposeGrouped(
         IReadOnlyList<BoardSummaryCard> cards, bool legacyReviewLane, DateTimeOffset? gitStateAt,
-        StudioBoardWindow? window = null)
+        StudioBoardWindow? window = null, bool brief = false)
     {
         IReadOnlyList<byte[]> SortLane(string lane) => cards
             .Where(card => card.State == lane)
@@ -165,7 +165,7 @@ public static class BoardSummaryPolicy
             .ToList();
         return BoardCardSummary.SerializeSummaryGrouped(
             BoardCardSummary.GroupedLanes(SortLane, legacyReviewLane), gitStateAt, stale: true,
-            window, BoardCardSummary.Reference);
+            window, BoardCardSummary.Reference, brief);
     }
     private static int HeldCount(BoardSummaryCard card)
     {

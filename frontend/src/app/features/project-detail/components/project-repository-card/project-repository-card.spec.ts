@@ -15,7 +15,7 @@ describe('ProjectRepositoryCardComponent', () => {
     fixture.componentRef.setInput('projectName', 'Demo');
     fixture.detectChanges();
     const http = TestBed.inject(HttpTestingController);
-    http.expectOne('/api/projects/settings').flush({ Demo: settings });
+    http.expectOne('/api/projects/settings?project=Demo').flush({ Demo: settings });
     fixture.detectChanges();
     return { fixture, http, root: fixture.nativeElement as HTMLElement };
   }

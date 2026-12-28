@@ -68,6 +68,11 @@ export interface DecideAnswered {
   readonly step: DecisionProgressStep;
 }
 
+/** The card an item is about, or null. A question of a document carries the key of the document there. */
+export function cardKeyOf(item: DecideItem): string | null {
+  return item.subjectKind === 'dossier' ? null : item.cardKey ?? null;
+}
+
 export interface DecideAnswer {
   readonly items: readonly DecideItem[];
   /** The newest first; absent in a copy from before AGT-5557. */

@@ -191,6 +191,7 @@
 /api/operator/backups	free	-	-	-
 /api/operator/batch-triage	free	-	-	-
 /api/operator/capacity	free	-	-	-
+/api/operator/cards/{key}/brief	reachable	measured-zero	-	-
 /api/operator/claim-decisions	free	-	-	-
 /api/operator/coding-capacity	free	-	-	-
 /api/operator/decisions	free	-	-	-
@@ -203,6 +204,7 @@
 /api/operator/projects/brief	free	-	-	-
 /api/operator/push/	free	-	-	-
 /api/operator/runtime-compatibility/readers	free	-	-	-
+/api/operator/servers/brief	free	-	-	-
 /api/operator/task-server-cpu	free	-	-	-
 /api/operator/watcher/lease/	free	-	-	-
 /api/orchestration/decision-receipts/	free	-	-	-
@@ -314,6 +316,7 @@
 /api/projects/{projectName}/deploy/operations	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/deploy/operations/logs	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/deploy/quick-changes	free	-	-	-
+/api/projects/{projectName}/deploy/quick-changes/missing	reachable	gap	Deploy and environments	Containment of live quick changes in a commit
 /api/projects/{projectName}/deploy/quick-changes/{cardKey}	free	-	-	-
 /api/projects/{projectName}/deploy/quick-changes/{cardKey}/pictures/{name}	free	-	-	-
 /api/projects/{projectName}/deploy/release-gate	free	-	-	-

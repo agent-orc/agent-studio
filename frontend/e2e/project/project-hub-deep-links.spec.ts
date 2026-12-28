@@ -107,7 +107,7 @@ async function installRoutes(page: Page, fallbackStatus = 200): Promise<void> {
     summary: { unreadCount: 0, openCourseCorrections: [], autonomyShare: null,
       teamMemberDecisions: 0, ownerDecisions: 0, codeChangeByArea: [] },
   }));
-  await page.route('**/api/projects/settings', route => json(route, {
+  await page.route('**/api/projects/settings*', route => json(route, {
     [PROJECT_NAME]: {
       autoCommit: true,
       crashRecoveryEnabled: true,

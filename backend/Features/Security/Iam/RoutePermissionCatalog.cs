@@ -352,6 +352,7 @@ public static class RoutePermissionCatalog
             "/api/projects/{}/deploy/runbooks/runs/{}", "/api/projects/{}/deploy/runbooks/runs/{}/log",
             "/api/projects/{}/deploy/release-knowledge", "/api/projects/{}/deploy/settings",
             "/api/projects/{}/deploy/quick-changes", "/api/projects/{}/deploy/quick-changes/{}",
+            "/api/projects/{}/deploy/quick-changes/missing",
             "/api/projects/{}/deploy/quick-changes/{}/pictures/{}", "/api/projects/{}/deploy/beta-release");
         Add("PUT", IamPermissions.WorkspaceAdminister, "/api/projects/{}/deploy/settings", "/api/projects/{}/acceptance-rail",
             "/api/projects/{}/green-deploy-release", "/api/projects/{}/voice-conversation");
@@ -433,9 +434,11 @@ public static class RoutePermissionCatalog
         // operate runs in at least one project.
         Add("R", IamPermissions.ProjectRead,
             "/api/operator/decisions", "/api/operator/decisions/stream", "/api/operator/attention", "/api/operator/attention/brief",
-            "/api/operator/projects/brief",
+            "/api/operator/projects/brief", "/api/operator/servers/brief",
             "/api/operator/watcher/lease",
             "/api/operator/capacity", "/api/operator/now", "/api/operator/backups", "/api/operator/push");
+        // AGT-5587: one card on the phone, with the permission of the card detail; the handler checks the card's project.
+        Add("R", IamPermissions.ProjectRead, "/api/operator/cards/{}/brief");
         // AGT-5446: a person who may read the attention list manages the own phones; the handler
         // refuses every principal that is not a signed-in person.
         AddProjectChecked("W", IamPermissions.ProjectRead,
