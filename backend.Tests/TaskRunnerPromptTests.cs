@@ -853,6 +853,7 @@ public class TaskRunnerPromptTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void RenderModeFraming_Coding_AsksForPicturePairsOfAnInterfaceChange()
     {
         var framing = Prompts().RenderModeFraming("coding", allowWebAccess: false);
