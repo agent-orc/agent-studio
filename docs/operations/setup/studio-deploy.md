@@ -119,6 +119,59 @@ Each of them stops the attempt before a container changes. In step 9 the setting
 4. [Update the installed scripts](#install-or-update-the-unit) if they are older than this section.
 5. Wait for the next normal deploy. It recreates the frontend with the mount. No separate restart is needed.
 
+### Install the program for quick changes
+
+`studio-quick.service` puts a [quick change of the interface](../quick-changes.md#live-in-master-of-agent-studio) live in the running Studio and takes it back. It asks Studio for work every five seconds, sets the link in `web-live` and compares the result through `studioUrl`. Until it runs, Studio offers no quick change to Master.
+
+| Right | Used for |
+| --- | --- |
+| Account `studio-deploy` | The account that owns `web-live` and the journal. |
+| Write `web-live` | One folder per version and the link `current`. |
+| Write its own state folder `/var/lib/agent-studio-quick` | The download of one version. |
+| Read `/etc/agent-studio/studio-deploy.json` and the deploy lock in `journalDirectory` | `studioUrl`, and to never run beside a deploy or a preparation. |
+| `STUDIO_QUICK_TOKEN` from `/etc/agent-studio/studio-quick.env`, owner root, mode `0600` | The three routes of the program. |
+| Outgoing HTTPS to `studioUrl` | Jobs, built files, the check after the switch. |
+
+It uses no Docker and no sudo rule. The unit hides the Docker socket from the program, because the account needs it for deploys. Everything else on the host is read-only for it.
+
+**Owner step.** Run these commands on the Studio host. [The folder](#install-the-folder-for-quick-interface-changes) must be mounted, and `studio-deploy` must have run once, so that its lock exists.
+
+1. [Update the installed scripts](#install-or-update-the-unit). This also installs the unit file. If `STUDIO_DATA_DIR` is not `/srv/agent-studio/data`, replace both paths of `web-live` with `sudo systemctl edit studio-quick.service`:
+
+   ```ini
+   [Service]
+   ReadWritePaths=
+   ReadWritePaths=/path/to/data/web-live
+   ExecStart=
+   ExecStart=/opt/agent-studio-deploy/current/deploy/compose/scripts/studio-quick --config /etc/agent-studio/studio-deploy.json --web-live /path/to/data/web-live
+   ```
+
+2. Create a token with the scope `quick` with an Owner session, and write it to the environment file without showing it. Set `STUDIO_URL`, and `OWNER_TOKEN_FILE` to a file with an Owner credential:
+
+   ```sh
+   sudo install -m 0600 /dev/null /etc/agent-studio/studio-quick.env
+   curl -fsS -X POST "$STUDIO_URL/api/instance/deploy/reporter-tokens" \
+     -H "Authorization: Bearer $(cat "$OWNER_TOKEN_FILE")" -H 'Content-Type: application/json' \
+     -d '{"name":"studio-quick","scopes":["quick"]}' |
+     jq -r '"STUDIO_QUICK_TOKEN=" + .secret' | sudo tee /etc/agent-studio/studio-quick.env >/dev/null
+   ```
+
+3. Start the program and read its log:
+
+   ```sh
+   sudo systemctl enable --now studio-quick.service
+   systemctl status studio-quick.service
+   sudo journalctl -u studio-quick.service
+   ```
+
+   It writes one line per job and one line when Studio stops or starts to answer. In the deploy settings of Agent Studio, the note about `studio-quick` disappears.
+
+4. Set **Quick changes** in the deploy settings of Agent Studio to **Beta and Master**.
+
+To stop quick changes, run `sudo systemctl disable --now studio-quick.service`. A job that runs ends first. A quick change that is live then stays live until the next normal deploy, also when it turns red. To take it back by hand, stop the program and remove the link with `sudo -u studio-deploy rm /srv/agent-studio/data/web-live/current`. To end the access as well, revoke the token with `DELETE /api/instance/deploy/reporter-tokens/<id>`.
+
+A deploy that starts during a job stops with `another deploy, preparation or quick change is running`. A job takes a few seconds, so start the deploy again.
+
 ## Prepare a version on the server
 
 `studio-deploy-prepare@<commit>.service` builds one commit on the Studio host and takes it up to the point before the switch. It needs no laptop. It never switches a version, never recreates a running container and has no timer. A person starts it and later starts the switch.
@@ -343,12 +396,14 @@ The unit runs an installed copy of the scripts, never the scripts of the target 
     deploy/systemd/studio-deploy-resume.service deploy/systemd/studio-deploy-load.service \
     deploy/systemd/studio-deploy-load.timer deploy/systemd/studio-deploy-messages.service \
     deploy/systemd/studio-deploy-messages.timer deploy/systemd/studio-deploy-hosts.service \
-    deploy/systemd/studio-deploy-hosts.timer /etc/systemd/system/
+    deploy/systemd/studio-deploy-hosts.timer deploy/systemd/studio-quick.service /etc/systemd/system/
   sudo systemctl daemon-reload
+  # Only a running program is started again, with the new script.
+  sudo systemctl try-restart studio-quick.service
   systemd-analyze verify "/etc/systemd/system/studio-deploy-prepare@$sha.service" \
     /etc/systemd/system/studio-deploy-switch@prepare.service /etc/systemd/system/studio-deploy-resume.service \
     /etc/systemd/system/studio-deploy-load.timer /etc/systemd/system/studio-deploy-messages.timer \
-    /etc/systemd/system/studio-deploy-hosts.timer
+    /etc/systemd/system/studio-deploy-hosts.timer /etc/systemd/system/studio-quick.service
   sudo systemctl enable studio-deploy-resume.service
 )
 ```
@@ -526,6 +581,7 @@ deploy/compose/scripts/studio-deploy --commit 0123456789abcdef0123456789abcdef01
 deploy/compose/scripts/studio-deploy --commit 0123456789abcdef0123456789abcdef01234567 --prepare-only \
   --config deploy/compose/scripts/tests/studio-deploy.fixture.json
 python3 -B deploy/compose/scripts/tests/studio-deploy.test.py
+python3 -B deploy/compose/scripts/tests/studio-quick.test.py
 ```
 
 The second command writes a complete `prepared.json` below `/tmp/studio-deploy-rehearsal` and contacts no host.

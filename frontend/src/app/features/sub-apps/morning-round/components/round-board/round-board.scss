@@ -144,6 +144,6 @@
   .head__text,
   .head__actions { grid-column: 1 / -1; }
   .head__note { max-width: none; }
-  .player ::ng-deep :is(.controls, app-round-notice) { order: 0; }
+  .player ::ng-deep :is(.controls, app-round-notice, app-round-speaker) { order: 0; }
   .head__actions { justify-content: space-between; }
 }

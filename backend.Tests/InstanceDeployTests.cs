@@ -353,6 +353,46 @@ public sealed class InstanceDeployTests : IDisposable
     }
 
     [Fact]
+    public void The_build_of_the_server_counts_when_a_deploy_was_not_reported()
+    {
+        var recorded = new string('a', 39) + "1";
+        string? Server(string commit, bool legacy = false)
+        {
+            var part = new ReleaseArtifactIdentity("part", "0.9.5", "v0.9.5", commit, "unverified");
+            return InstanceDeployService.ServerCommit(new BuildIdentity(1, "Agent Studio", "v0.9.5", "0.9.5", commit, false,
+                _clock.GetUtcNow(), "unverified", part, part, legacy), recorded);
+        }
+
+        Assert.Equal(recorded, Server(recorded));
+        Assert.Equal(recorded, Server(recorded[..9]));
+        Assert.Equal(new string('c', 40), Server(new string('C', 40)));
+        Assert.Null(Server("ccccccccc"));
+        Assert.Equal(recorded, Server(new string('c', 40), legacy: true));
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public void A_deploy_runs_from_its_start_to_its_end_and_an_update_of_only_the_hosts_is_none()
+    {
+        var (instance, _) = Build();
+        InstanceDeployOverlay Studio() => instance.Overlay("demo")!;
+        instance.Start(Start("hosts-a", Head()), "scripts");
+        Assert.False(Studio().DeployRunning);
+        instance.Start(Start("run-a", Head()) with { Kind = DeployKinds.ServerOnly }, "scripts");
+        instance.ReportStep("run-a", "server_switch", new InstanceDeployStepRequest("succeeded"));
+        Assert.True(Studio().DeployRunning);
+        // The web container stays at a server-only switch, so a quick change stays too.
+        Assert.Null(Studio().InterfaceSwitchedAtUtc);
+        instance.Finish("run-a", new InstanceDeployFinishRequest("succeeded"));
+        Assert.False(Studio().DeployRunning);
+        instance.Start(Start("run-b", Head()), "scripts");
+        instance.ReportStep("run-b", "server_switch", new InstanceDeployStepRequest("succeeded"));
+        Assert.Equal(_clock.GetUtcNow().UtcDateTime, Studio().InterfaceSwitchedAtUtc);
+        instance.Finish("run-b", new InstanceDeployFinishRequest("rolled-back"));
+        Assert.Null(Studio().InterfaceSwitchedAtUtc);
+    }
+
+    [Fact]
     public void Read_paths_start_no_git()
     {
         var (instance, _) = Build();

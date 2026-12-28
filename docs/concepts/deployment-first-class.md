@@ -391,22 +391,32 @@ Studio stores `beta` for every project it creates. A project without a settings
 file, or with a file written before this value existed, reads as `off` until the
 Owner changes it. This includes a project that Studio registers from an existing
 task folder at startup. How a card is marked, checked, put live in Beta and taken
-back is described in [Quick changes](../operations/quick-changes.md). A quick
-change does not go live in Master yet.
+back is described in [Quick changes](../operations/quick-changes.md). The direct way
+to Master is described in [Live in Master](../operations/quick-changes.md#live-in-master),
+and the way of Agent Studio itself, which has no Beta, in
+[Live in Master of Agent Studio](../operations/quick-changes.md#live-in-master-of-agent-studio).
 
-For `beta` and `beta-and-master`, `quickChangesNote` says why no quick change can
-go live in Beta:
+`quickChangesNote` says why no quick change can go live. For `beta` it speaks about
+the declared Beta, for `beta-and-master` about the declared Master:
 
-| Declared Beta | `quickChangesNote` |
+| Declared environment | `quickChangesNote` |
 |---|---|
 | Static files | null |
-| None | This application has no Beta. Declare one in the deploy settings. |
+| None | This application has no Beta. Declare one in the deploy settings. For `beta-and-master` with a declared Beta it names the Master instead. |
 | A container | Quick changes work only for applications with static files. |
 
-A quick change creates a release with `kind` `quick`; its field `quick` holds `cardKey`,
-`baseCommit`, `previousReleaseId` and `orderAtUtc`. Both fields are null for every
-other release. Production refuses a quick release (409), and the
-release goes to Beta only through the quick change of its card. In the order of
+In the project the running Studio is built from, the note is about its own Master
+instead. It is null while the program `studio-quick` has asked for work in the last two
+minutes, and otherwise "Quick changes need the program studio-quick on the Studio host."
+
+A quick change creates a release with `kind` `quick`, except in the Master of Studio
+itself, where no release exists; its field `quick` holds `cardKey`,
+`baseCommit`, `previousReleaseId`, `orderAtUtc` and `target` (`beta` or `master`). Both
+fields are null for every other release. Every environment except the target
+refuses a quick release (409), and the release goes live only through the quick
+change of its card. In Production the short check and the setting
+`beta-and-master` take the place of the full check and the approval; class K3
+refuses it. In the order of
 releases it stands directly after the normal release below it, so the next normal
 release is accepted.
 
@@ -485,8 +495,8 @@ decided.
 The following operations use `/api/projects/{projectName}/deploy` as their base.
 
 - `GET /settings` returns `{deployClass, holdAutomatic, quickChanges,
-  quickChangesNote, betaReleaseBy, canEdit}`. `quickChangesNote` is null for `off` and for a
-  declared Beta with static files. Unknown projects return 404. `canEdit` reflects the authenticated Owner role.
+  quickChangesNote, betaReleaseBy, canEdit}`. `quickChangesNote` is null for `off`, when the
+  declared Beta, or for `beta-and-master` the declared Master, has static files, and in the project of Studio itself while `studio-quick` asks for work. Unknown projects return 404. `canEdit` reflects the authenticated Owner role.
 - `PUT /settings` accepts `{deployClass?, holdAutomatic?, quickChanges?,
   betaReleaseBy?}` and returns `{deployClass, holdAutomatic, quickChanges,
   quickChangesNote, betaReleaseBy}`. Only K1, K2 and K3, only `off`, `beta` and

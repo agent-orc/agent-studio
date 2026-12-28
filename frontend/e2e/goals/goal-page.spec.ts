@@ -3,7 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   exampleBoard, exampleCostAccount, exampleDecisionDocument, exampleDecisions, exampleGoal, exampleJournal, examplePage,
-  examplePageDocument, exampleStatus,
+  examplePageDocument, exampleProgressDocument, exampleStatus,
 } from '../../src/app/features/goals/testing/goal-page.fixture';
 import { fixtureMilestoneList } from '../../src/app/features/progress-story/testing/milestone-fixtures';
 import type { WorkbenchDecisionResponse } from '../../src/app/models/project-docs.model';
@@ -34,10 +34,10 @@ const journalFirst = exampleJournal(50);
 const journalOlder = exampleJournal(4, undefined, 50);
 const journalCursor = `${journalFirst[49].at}|${journalFirst[49].id}`;
 
-interface MockOptions { pageDocument?: boolean; decisions?: boolean; demo?: boolean; confirms?: { responses: WorkbenchDecisionResponse[]; actor: string }[]; moves?: unknown[]; costAccount?: boolean; achieved?: boolean; journalBefore?: (string | null)[] }
+interface MockOptions { pageDocument?: boolean; progress?: boolean; decisions?: boolean; demo?: boolean; confirms?: { responses: WorkbenchDecisionResponse[]; actor: string }[]; moves?: unknown[]; costAccount?: boolean; achieved?: boolean; journalBefore?: (string | null)[] }
 
 async function mockStudio(page: Page, role: 'owner' | 'operator', options: MockOptions = {}) {
-  const { moves = [], costAccount = true, journalBefore = [], decisions = false, demo = false, pageDocument = decisions, achieved = false, confirms = [] } = options;
+  const { moves = [], costAccount = true, journalBefore = [], decisions = false, demo = false, progress = false, pageDocument = decisions || progress, achieved = false, confirms = [] } = options;
   let recorded: WorkbenchDecisionResponse[] | undefined;
   await page.route('**/hubs/v1/studio/negotiate**', route => route.fulfill({ json: {
     negotiateVersion: 1, connectionId: 'goal-mock', connectionToken: 'goal-mock',
@@ -75,7 +75,7 @@ async function mockStudio(page: Page, role: 'owner' | 'operator', options: MockO
     if (path === `${goalUrl}/status`) return json(current.state === 'achieved' ? exampleStatus({ state: null, rule: null, forecast: null, continuesWhen: null })
       : current.state === 'paused'
       ? exampleStatus({ state: 'paused', continuesWhen: 'The Owner resumes the goal.', problems }) : exampleStatus({ problems }));
-    if (path === `/api/projects/${project.id}/workbenches/${examplePage.id}`) return json(decisions ? exampleDecisionDocument(recorded) : examplePageDocument());
+    if (path === `/api/projects/${project.id}/workbenches/${examplePage.id}`) return json(progress ? exampleProgressDocument() : decisions ? exampleDecisionDocument(recorded) : examplePageDocument());
     if (path.startsWith(`/api/projects/`) && path.endsWith('/decisions/prepare'))
       return json({ success: true, revision: null, fingerprint: 'f2', responses: route.request().postDataJSON().responses });
     if (path.startsWith(`/api/projects/`) && path.endsWith('/decisions/confirm')) {
@@ -503,3 +503,50 @@ test('an operator sees no Pause and reaches the page from the Goals list', async
   await expect(view.getByTestId('goal-page-title')).toHaveText('MemoWikis migration');
   await expect(view.getByTestId('goal-page-pause')).toHaveCount(0);
 });
+
+// AGT-5557: what became of every answer. The Dossier reader has its own test in concept-accept-refusal.spec.ts.
+// PICTURE_STAGE=before takes the pictures of a build without the feature and checks nothing else.
+const pictureStage = process.env['PICTURE_STAGE'] === 'before' ? 'before' : 'after';
+for (const [device, viewport] of [
+  ['1440', { width: 1440, height: 900 }], ['390', { width: 390, height: 844 }],
+] as const) {
+  test(`every answer shows how far its cards are at ${device} px`, async ({ page }, testInfo) => {
+    await page.setViewportSize(viewport);
+    await page.clock.setFixedTime(new Date(stamp));
+    await mockStudio(page, 'owner', { progress: true });
+    const pictures = join(resultDir, 'decision-progress');
+    mkdirSync(pictures, { recursive: true });
+    const fits = async () => expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+
+    await page.goto(`/#/goals/${project.id}/${goal.key}`, { waitUntil: 'domcontentloaded' });
+    const area = page.getByTestId('goal-decisions');
+    await expect(area.getByTestId('dossier-rail-item')).toHaveCount(5);
+    if (pictureStage === 'after') {
+      await expect(area.getByTestId('goal-decision-counts')).toHaveText('4 decided, 1 in work, 1 live');
+      const step = (id: string) => area.locator(`[data-question-id="${id}"]`).getByTestId('decision-progress-step');
+      await expect(step('readers')).toHaveText('Step 1 of 4: Decided');
+      await expect(step('window')).toHaveText('Step 2 of 4: In work');
+      await expect(step('backup')).toHaveText('Step 3 of 4: Checked');
+      await expect(step('address')).toHaveText('Step 4 of 4: Live');
+      await expect(step('old-server')).toHaveCount(0);
+      await expect(area.getByTestId('decision-progress-no-card')).toHaveText('No card yet. Harper plans it.');
+      const window = area.locator('[data-question-id="window"]');
+      await expect(window.getByTestId('decision-progress-held')).toContainText('MEMO-42 Verify the backup restore on Stage: The backup disk of Stage is full.');
+      const toggle = window.getByTestId('decision-progress-toggle');
+      await toggle.focus();
+      await page.keyboard.press('Enter');
+      await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      await expect(window.getByTestId('decision-progress-card')).toHaveCount(2);
+      await expect(window.getByTestId('decision-progress-card').first().getByRole('link')).toHaveAttribute('href', '#/tasks/MEMO-42');
+      await toggle.blur();
+    }
+    // Tall enough to show every answer in one picture.
+    await page.setViewportSize({ ...viewport, height: 2000 });
+    await fits();
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await area.screenshot({ animations: 'disabled', path: join(pictures, `goal-${pictureStage}-${device}-${theme}.png`) });
+      if (pictureStage === 'after') await checkAccessibility(page, testInfo, `decision-progress-${device}-${theme}`, '[data-testid="goal-decisions"]');
+    }
+  });
+}

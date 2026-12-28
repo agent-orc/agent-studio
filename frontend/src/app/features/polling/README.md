@@ -16,7 +16,7 @@ Imports via `from './features/polling'`. See [`index.ts`](./index.ts).
 - `RunTimelinePollService` — 5 s. `timeline` signal + `runs` / `hasActiveRun` computeds.
 - `SessionEventsPollService` — 10 s. `response` + `latest` / `chainSegmentCount` / `chainLength` derived signals.
 - `ScreenshotsPollService` — 10 s. `screenshots` signal.
-- `CliOutputPollService` — **not** a JobBackgroundPoller subclass. It has two-buffer dedup (polled + optimistic), buffer caps, dedup against echoed user lines, an elapsed-time ticker, and starts/stops on the runner's execution status, not just on job change. Stays standalone on purpose.
+- `CliOutputPollService` — **not** a JobBackgroundPoller subclass. It has two-buffer dedup (polled + optimistic), buffer caps, dedup against echoed user lines, an elapsed-time ticker, a position so each poll fetches only later lines, and starts/stops on the runner's execution status, not just on job change. Stays standalone on purpose.
 
 ## Notable patterns
 

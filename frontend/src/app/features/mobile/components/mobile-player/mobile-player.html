@@ -1,0 +1,32 @@
+@if (current(); as current) {
+  <section class="m-player" aria-label="Player" data-testid="mobile-player" [attr.data-phase]="player.phase()">
+    <span class="m-meter" aria-hidden="true"><i [style.width.%]="percent()"></i></span>
+    <div class="m-podplay">
+      <app-mobile-face size="chat" [role]="current.chapter.speaker.role" [name]="speaker()" />
+      <span>
+        <a class="m-player__title" appMobileLink="listen" [subPath]="[current.episode.id]" data-testid="mobile-player-title">{{ current.chapter.title }}</a>
+        <small>{{ speaker() }} · <span data-testid="mobile-player-time">{{ time() }}</span></small>
+      </span>
+      <button type="button" class="m-icon-button" aria-label="Close the player" data-testid="mobile-player-close" (click)="player.close()">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+      </button>
+    </div>
+    @if (player.problem(); as problem) { <p class="m-podtime" role="alert" data-testid="mobile-player-problem">{{ problem }}</p> }
+    @if (player.phase() === 'question' && current.chapter.occurrenceId) {
+      <app-mobile-listen-question [occurrenceId]="current.chapter.occurrenceId" [last]="current.last" (goOn)="player.next()" />
+    } @else {
+      <div class="m-player__tools">
+        <button type="button" class="m-player__tool" aria-label="15 seconds back" data-testid="mobile-player-back" (click)="player.back()">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5v5h5M4.6 10a8 8 0 1 1-.4 4" /></svg><span aria-hidden="true">15</span>
+        </button>
+        <button type="button" class="m-round" [attr.aria-label]="playing() ? 'Pause' : 'Play'" data-testid="mobile-player-toggle" (click)="player.toggle()">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path [attr.d]="playing() ? 'M8.5 5.5v13M15.5 5.5v13' : 'M8 5.5v13l10.5-6.5z'" /></svg>
+        </button>
+        <button type="button" class="m-player__tool" [attr.aria-label]="current.last ? 'End the episode' : 'Next chapter'" data-testid="mobile-player-next" (click)="player.next()">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5.5v13l9-6.5zM18.5 5.5v13" /></svg>
+        </button>
+        <button type="button" class="m-player__tool" [attr.aria-label]="'Speed ' + player.speed() + '. Tap to change it.'" data-testid="mobile-player-speed" (click)="player.changeSpeed()">{{ player.speed() }}×</button>
+      </div>
+    }
+  </section>
+}

@@ -189,7 +189,8 @@ widgets the Owner chose; see [Morning rounds](#morning-rounds-agt-5543) and
 [Morning round board](#morning-round-board-agt-5603).
 
 `<TaskRepository>/.metadata/speech/` holds spoken sounds and their monthly
-budget; see [Speech](#speech-agt-5606).
+budget; see [Speech](#speech-agt-5606). `<TaskRepository>/.metadata/daily-update/`
+holds the episodes to listen to; see [Daily update](#daily-update-agt-5594).
 
 `<TaskRepository>/.metadata/journal-visits/<person>.json` holds when a person last
 opened the [journal](../../operations/journal.md) (AGT-5599): `At`, and `Since` for
@@ -473,7 +474,7 @@ price of the day applies; Google doubles it on 1 January 2027. The month is the
 calendar month in UTC. The limit is checked before each request, so the last
 sound may pass it.
 
-A stored round text wakes `RoundSpeechWorker`. It speaks what is missing of the
+A stored round text wakes `RoundSpeechWorker`, and so does a read that answers `preparing`. It speaks what is missing of the
 newest round of every project with the setting on: the `spoken` texts, or for a
 text without them the main sentence and the details in up to four parts, a fifth
 sentence joined to the last part. Every `{f:<fact id>}` is replaced by its stored
@@ -481,13 +482,19 @@ value, and signs such as "%" and card keys are written out. A failure is logged
 and leaves the round as it is. A sound whose three requests failed is tried again
 after a restart or when the Owner switches the setting on.
 
+The voice, the speed and the length of a member come from its
+[`presentation`](team-definition.md#look-and-voice) in the team file:
+`speech.voice`, `speech.rate` and `answerLength.round`. Without them the member has
+the voice of its role, `rate` 1 and `fixedParts` null. A new voice needs new
+sounds; a new speed or length does not.
+
 | Route | Answer |
 |---|---|
 | `GET /api/projects/{projectName}/morning-round/speech` | `{state, members: [{instanceId, roleId, voice, rate, fixedParts, parts: [{text, seconds, levels, url}]}]}` for the newest round. `text` is the text as it was spoken. A part appears when its sound is stored |
 | `GET` and `PUT /api/projects/{projectName}/morning-round/speech/setting` | `{enabled, canEdit}`; the write takes `{enabled}`. The project setting "Read the morning round aloud", off by default and stored in `project-settings.json` as `readMorningRoundAloud`. Everyone who reads the project reads it |
 | `GET /api/workspace/speech` | `{keyStored, month, monthlyLimitUsd, usedUsd, calculated}` with `calculated` always true. `keyStored` is false too while a refused key pauses |
 | `PUT /api/workspace/speech/limit` | Takes `{monthlyLimitUsd}`, 0 to 1000, 5 by default; answers like the route above. Another amount is 400 `invalid-limit` |
-| `POST /api/workspace/speech/sample` | Takes `{voice, style?}`, speaks one fixed sentence and answers `{url, seconds}`. It needs the key, not the project setting, and counts against the limit. 400 `unknown-voice` or `invalid-style`, 409 `no-key` or `limit`, 502 `speech-failed` |
+| `POST /api/workspace/speech/sample` | Takes `{voice, style?}`, speaks one fixed sentence and answers `{url, seconds, text}`, where `text` is that sentence. It needs the key, not the project setting, and counts against the limit. 400 `unknown-voice` or `invalid-style`, 409 `no-key` or `limit`, 502 `speech-failed` |
 | `GET /api/workspace/speech/sounds/{id}` | The `url` of a part or a sample: `audio/wav`, range requests, private cache |
 
 The state is the first of these that holds:
@@ -507,6 +514,58 @@ All routes except the read of the setting need the Owner role
 account with 403 `owner-required`. An unknown project answers 404 `not-found`,
 an unreadable budget 500 `speech-unreadable`. The audit records changes as
 `project.morning-round-speech.set` and `workspace.speech-limit.set`.
+
+### Daily update (AGT-5594)
+
+`<TaskRepository>/.metadata/daily-update/` holds the update that the team writes
+once a day, one for the whole installation. The files are runtime state:
+workspace commits exclude the directory.
+
+| File | Content |
+|---|---|
+| `<yyyy-MM-dd>.json` | `{schemaVersion, date, writtenAtUtc, language, projects, episodes: [{kind, chapters: [{kind, title, roleId, name, sentences: [{text, sources: [{kind, ref, value}]}], question?: {occurrenceId}}]}]}`. The day is a local day of the workspace time zone. Written once and never changed; kept for seven days |
+| `settings.json` | `{schemaVersion, time}`: when the update is written, 06:45 while the file is missing |
+
+`DailyUpdateWorker` looks every minute whether the time has come; a server that
+was off writes as soon as it runs. `EpisodeWriter` builds the text without a
+model from facts Studio has: `operator/now`, the attention brief, the operator
+brief, the finished steps of goals and the last version. The language is
+the reader language of the workspace, German while none is set. There are two
+kinds of episodes:
+
+- `update`: at most four chapters and 400 words, namely the situation, what
+  happened, the most important question and what runs without the person. A day
+  without news has no second chapter and asks two questions instead.
+- `decisions`: the five most important questions with their choices, one
+  chapter each. It is missing while no question waits. A question without a
+  project appears in neither episode.
+
+Every sentence with a number names its sources, and the script writes numbers in
+digits. `EpisodeNumbers` compares them with the source values before the day is
+stored and removes a sentence that says another number.
+
+`SpeechService` speaks each chapter with the voice of its member, stores it
+as described under [Speech](#speech-agt-5606) and counts it against the same
+monthly limit. The project setting "Daily update to listen to" is stored in
+`project-settings.json` as `dailyUpdateAloud`; a missing value means off. The
+update covers the projects that are switched on, and sound is made and played
+only while all of them stay on. While no project is on, it covers every project
+that is not archived and stays text. Only the newest day is still spoken.
+
+| Route | Answer |
+|---|---|
+| `GET /api/operator/daily-update/episodes` | `{episodes: [{id, kind, date, writtenAt, seconds, questions, chapters, speakers: [{role, name}], sound}], next}` of the last seven days, the newest first. `seconds` is null while a chapter has no sound. `sound` is one of the states of [Speech](#speech-agt-5606) |
+| `GET /api/operator/daily-update/episodes/{id}` | `{episode, chapters: [{kind, title, speaker, text, seconds, soundUrl, occurrenceId}]}`. The id is `<date>-update` or `<date>-decisions` |
+| `GET /api/operator/daily-update/episodes/{id}/chapters/{chapter}/sound` | The sound of a chapter, counted from 0: `audio/wav`, range requests, private cache |
+| `GET` and `PUT /api/operator/daily-update/settings` | `{time, timeZone, canEdit}`; the write takes `{time}` as `HH:mm`. Another text is 400 `invalid-time` |
+| `GET` and `PUT /api/projects/{projectName}/daily-update/setting` | `{enabled, canEdit}`; the write takes `{enabled}` |
+
+The reads need `project.read`, and an episode is answered only to a person who
+may read every project in it; for everyone else it is 404 `not-found`, as if it
+did not exist. The writes need the Owner, signed in as a person, else 403
+`owner-required`. The audit records them as `workspace.daily-update-time.set`
+and `project.daily-update-aloud.set`. Stored files that cannot be read answer
+500 `daily-update-unreadable`.
 
 ## Operational Boundary
 

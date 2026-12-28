@@ -1,0 +1,4 @@
+<button #trigger type="button" class="member" [class.member--picture]="picture()" aria-haspopup="menu" [attr.aria-expanded]="open()"
+        [attr.data-testid]="picture() ? 'member-picture-button' : 'member-button'" [attr.tabindex]="picture() ? -1 : null" [attr.aria-hidden]="picture() || null"
+        (click)="open.set(true)"><ng-content /></button>
+@if (open()) { <app-member-menu [member]="member()" [anchor]="trigger" (closed)="open.set(false)" /> }

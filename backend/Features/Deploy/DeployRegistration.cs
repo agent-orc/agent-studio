@@ -51,6 +51,7 @@ internal static class DeployRegistration
         registrations.AddSingleton<QuickCheckService>();
         registrations.AddSingleton<QuickChangeEvidence>();
         registrations.AddSingleton<QuickChangeLiveService>();
+        registrations.AddSingleton<QuickMasterService>();
         if (!publicDemoExecutionProfile && !hostEnvironment.IsEnvironment("Test") && !hostEnvironment.IsEnvironment("Testing"))
             registrationOrder.Add(395, () => registrations.AddHostedService<QuickChangeWorker>());
         registrations.AddSingleton<BetaReleaseService>();

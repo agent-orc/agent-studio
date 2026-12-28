@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, model, signal, viewChild } from '@angular/core';
 import { SegmentedControlComponent, type SegmentedOption } from '@studio/ui/components/segmented-control/segmented-control.component';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
-import { AuthService } from '../../../../services/auth.service';
+import { AuthService, AuthSessionState } from '../../../../services/auth.service';
 import { SUB_APPS, SubAppRouteService } from '../../../sub-apps';
 import { MOBILE_THEME } from '../../models/mobile-theme';
 import { MobileSheetComponent } from '../../../../components/mobile-sheet/mobile-sheet';
@@ -12,6 +12,7 @@ import { MobileMessagesService } from '../../services/mobile-messages.service';
 import { MobileRouteService } from '../../services/mobile-route.service';
 import { HomeScreenStepsComponent } from '../home-screen-steps/home-screen-steps';
 import { MobileMessagesComponent } from '../mobile-messages/mobile-messages';
+import { SpeechCostsComponent } from '../speech-costs/speech-costs';
 
 type ThemeChoice = 'light' | 'dark' | 'system';
 
@@ -26,10 +27,10 @@ const STAGE_OPTIONS: readonly SegmentedOption<LoopView>[] = [
   { value: 'line', label: 'Line with names', testid: 'mobile-stages-line' },
 ];
 
-/** The phone view's menu: "Add to home screen" on the first visits, the push messages, the sub-apps, open the full Studio, the theme choice, how the stages of a project look, and sign out. */
+/** The phone view's menu: "Add to home screen" on the first visits, the push messages, the costs of the daily update, the sub-apps, open the full Studio, the theme choice, how the stages of a project look, and sign out. */
 @Component({
   selector: 'app-mobile-menu',
-  imports: [HomeScreenStepsComponent, MobileMessagesComponent, MobileSheetComponent, SegmentedControlComponent, StatusIndicatorComponent],
+  imports: [HomeScreenStepsComponent, MobileMessagesComponent, MobileSheetComponent, SegmentedControlComponent, SpeechCostsComponent, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './mobile-menu.html',
   styleUrl: './mobile-menu.scss',
@@ -59,6 +60,8 @@ export class MobileMenuComponent {
   protected readonly stageOptions = STAGE_OPTIONS;
   protected readonly themeOptions = THEME_OPTIONS;
   protected readonly themePreference = this.theme.preference;
+  /** The costs are for the Owner, and are read when the menu opens. */
+  protected readonly owner = inject(AuthSessionState).owner;
   /** Sign out exists for a networked session, as in the desktop account menu. */
   protected readonly signedIn = this.auth.networkedAuthenticated;
   protected readonly account = computed(() => {

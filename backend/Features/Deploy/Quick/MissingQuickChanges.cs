@@ -106,15 +106,33 @@ public sealed class MissingQuickChanges(DeployStore store, GitService git, Relea
         }
         if (cards is not null) missing = NotIn(project, repo, commit, missing, cards);
 
-        // A person can roll Beta back below a change; then it is not live any more. In Master a
-        // quick change can lie over the served version, so there only its record counts.
-        if (missing.Count > 0 && cards is not null && target == QuickMarkTargets.Beta
+        // A person can roll back below a change; then it is not live any more. In the Master of
+        // the running Studio a quick change can lie over the served version, so there only its
+        // record counts.
+        if (missing.Count > 0 && cards is not null
+            && (target == QuickMarkTargets.Beta || !live.IsStudio(project))
             && live.Read(project, target) is { } served && git.HasCommitObject(repo, served))
         {
             var gone = NotIn(project, repo, served, missing, cards).Select(record => record.CardKey).ToHashSet();
             missing = missing.Where(record => switching.Contains(record.CardKey) || !gone.Contains(record.CardKey)).ToArray();
         }
         return missing.Select(record => record.CardKey).ToArray();
+    }
+
+    /// <summary>
+    /// Whether the change is in the history of the commit (AGT-5571); null when
+    /// Studio cannot tell now.
+    /// </summary>
+    public bool? Contains(QuickChangeRecord change, string commit)
+    {
+        if (git.ResolveRepoRootForProject(change.Project) is not { } repo || !git.HasCommitObject(repo, commit)) return null;
+        if (NotIn(change.Project, repo, commit, [change], []).Count == 0) return true;
+        try { return NotIn(change.Project, repo, commit, [change], attribution.IntegratedCards(change.Project)).Count == 0; }
+        catch (ReleaseAttributionUnavailableException exception)
+        {
+            logger.LogWarning(exception, "Studio cannot tell yet whether {Commit} contains the quick change of {CardKey}", commit, change.CardKey);
+            return null;
+        }
     }
 
     public static string Message(string target, string commit, IReadOnlyList<string> missing)
@@ -128,13 +146,17 @@ public sealed class MissingQuickChanges(DeployStore store, GitService git, Relea
     public static string Comparing(string commit)
         => $"Studio still compares commit {commit[..Math.Min(8, commit.Length)]} with the live quick changes. Ask again.";
 
-    private static string NameOf(string target) => target == QuickMarkTargets.Master ? "Master" : "Beta";
+    private static string NameOf(string target) => QuickReleasePolicy.NameOf(target);
 
     /// <summary>Changes whose deploy is queued, runs, or just ended well; their record says so a round later.</summary>
     private HashSet<string> Switching(string project, IReadOnlyList<QuickChangeRecord> records)
     {
         var green = records.Where(record => record.State == QuickChangeStates.CheckGreen).ToArray();
         if (green.Length == 0) return [];
+        // In the Master of the running Studio the program studio-quick switches, not a deploy.
+        if (green[0].Target == QuickMarkTargets.Master && live.IsStudio(project))
+            return green.Where(record => record.Job?.State == QuickMasterJobStates.Switching)
+                .Select(record => record.CardKey).ToHashSet();
         var releases = store.ReadReleases(project).Where(release => release.Quick is not null).ToArray();
         var active = store.ReadDeployments(project)
             .Where(run => run.State is DeploymentStates.Queued or DeploymentStates.Running or DeploymentStates.Succeeded)

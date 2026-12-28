@@ -1,3 +1,4 @@
+import type { DecisionProgressStep } from '../../../models/project-docs.model';
 import { attentionAge } from '../../operator-attention';
 
 export type DecideGroup = 'questions' | 'accept' | 'stuck';
@@ -56,6 +57,17 @@ export function sameWalk(a: DecideItem, b: DecideItem): boolean {
   return a.group === b.group && !a.ownerReason === !b.ownerReason;
 }
 
+/** An answer of the last seven days with the step its cards have reached (AGT-5557). It waits for nobody. */
+export interface DecideAnswered {
+  readonly id: string;
+  readonly project: string;
+  readonly projectName: string;
+  readonly title: string;
+  readonly answer: string;
+  readonly answeredAt: string;
+  readonly step: DecisionProgressStep;
+}
+
 /** The card an item is about, or null. A question of a document carries the key of the document there. */
 export function cardKeyOf(item: DecideItem): string | null {
   return item.subjectKind === 'dossier' ? null : item.cardKey ?? null;
@@ -63,6 +75,8 @@ export function cardKeyOf(item: DecideItem): string | null {
 
 export interface DecideAnswer {
   readonly items: readonly DecideItem[];
+  /** The newest first; absent in a copy from before AGT-5557. */
+  readonly answers?: readonly DecideAnswered[];
   /** Projects and documents the server could not read for this answer. */
   readonly unread: number;
 }
@@ -71,7 +85,7 @@ export interface DecideAnswer {
 export function readDecideAnswer(value: unknown): DecideAnswer | null {
   const answer = value as Partial<DecideAnswer> | null;
   if (!answer || !Array.isArray(answer.items)) return null;
-  return { items: answer.items as DecideItem[], unread: answer.unread ?? 0 };
+  return { items: answer.items as DecideItem[], unread: answer.unread ?? 0, ...(Array.isArray(answer.answers) ? { answers: answer.answers } : {}) };
 }
 
 /** "waiting 2 h", or "new" in the first minute. */

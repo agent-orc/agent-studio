@@ -4,7 +4,7 @@ Use `import { MenuComponent } from '@studio/ui'` and `<sui-menu>`. Existing `app
 
 Purpose: menu primitive, moved with its current appearance.
 
-Inputs: items, open, anchorEl, position, placement, testIdPrefix, minWidth, ariaLabel. The controller contains the input types and defaults.
+Inputs: items, open, anchorEl, position, placement, alignment, testIdPrefix, minWidth, ariaLabel. The controller contains the input types and defaults.
 
 States: closed, open. See the adjacent `menu.catalogue.ts` for reproducible inputs.
 

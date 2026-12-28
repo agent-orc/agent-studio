@@ -25,6 +25,7 @@ public sealed partial class RuntimePromptService
     public const string RunnerReissueTreatmentV1 = "runner-reissue-treatment-v1.md";
     public const string CardShortVersion = "card-short-version.md";
     public const string MorningRoundVoice = "morning-round-voice.md";
+    public const string PhoneVoice = "phone-voice.md";
     public const string SummaryProtocol = "summary-protocol.md";
     public const string CommitMessage = "commit-message.md";
     public const string ModeFramingReadOnly = "mode-framing-readonly.md";

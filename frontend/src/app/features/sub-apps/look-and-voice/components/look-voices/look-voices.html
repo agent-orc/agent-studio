@@ -1,0 +1,39 @@
+<ng-template #tile let-voice let-group="group">
+  <div class="voice" [attr.data-testid]="group + '-tile-' + voice.name">
+    <input type="radio" [name]="group" [attr.data-testid]="group + '-' + voice.name" [checked]="voice.name === chosen()"
+           [attr.aria-label]="voice.label" (change)="choose(voice.name)" />
+    <span class="voice__text">
+      <b>{{ voice.name }}</b>
+      @if (voice.sounds) { <small>{{ voice.sounds }}</small> }
+      @if (voice.holder) { <small class="voice__holder">Voice of {{ voice.holder }}</small> }
+    </span>
+    @let playing = sound.playingVoice() === voice.name;
+    <button type="button" class="play" [attr.data-testid]="group + '-play-' + voice.name" [disabled]="sound.muted()" [attr.aria-busy]="sound.loading() === voice.name"
+            [attr.aria-label]="(playing ? 'Stop ' : 'Play ') + voice.name" (click)="play(voice.name)">
+      <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+        @if (playing) { <rect x="3.5" y="3.5" width="9" height="9" rx="1.5" /> } @else { <path d="M5 3.2v9.6a.6.6 0 0 0 .9.5l7.6-4.8a.6.6 0 0 0 0-1L5.9 2.7A.6.6 0 0 0 5 3.2z" /> }
+      </svg>
+    </button>
+  </div>
+</ng-template>
+
+<div class="voices voices--suggested" role="radiogroup" aria-label="Suggested voices" data-testid="look-voice-suggestions">
+  @for (voice of suggestions(); track voice.name) {
+    <ng-container [ngTemplateOutlet]="tile" [ngTemplateOutletContext]="{ $implicit: voice, group: 'look-voice' }" />
+  }
+</div>
+<button type="button" class="more" data-testid="look-more-voices" [attr.aria-expanded]="open()" (click)="open.set(!open())">
+  <app-disclosure-marker [open]="open()" /><span>More voices</span><span class="more__chosen">{{ chosen() }} is chosen</span>
+</button>
+@if (open()) {
+  <div class="groups" role="radiogroup" aria-label="All voices" data-testid="look-voice-groups">
+    @for (group of groups(); track group.name) {
+      <h4>{{ group.name }}</h4>
+      <div class="voices">
+        @for (voice of group.voices; track voice.name) {
+          <ng-container [ngTemplateOutlet]="tile" [ngTemplateOutletContext]="{ $implicit: voice, group: 'look-any-voice' }" />
+        }
+      </div>
+    }
+  </div>
+}

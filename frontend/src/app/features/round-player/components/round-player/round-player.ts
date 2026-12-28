@@ -17,6 +17,8 @@ export class RoundPlayerComponent {
   readonly project = input.required<string>();
   /** Names of the members by instance id; without one the role stands in. */
   readonly names = input<Readonly<Record<string, string>>>({});
+  /** Pictures of the members by instance id; without one the drawing of the role stands in. */
+  readonly portraits = input<Readonly<Record<string, string>>>({});
 
   protected readonly host = playerHost(this, () => this.project());
   protected readonly members = computed(() => {

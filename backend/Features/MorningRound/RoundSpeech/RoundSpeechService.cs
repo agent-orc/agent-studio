@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using AgentStudio.Speech;
+using AgentStudio.TeamMembers;
 
 namespace AgentStudio.MorningRound;
 
@@ -19,7 +20,7 @@ internal sealed record RoundSpeechPart(string Text, double Seconds, IReadOnlyLis
 /// queued: a pass after a restart, a new key or a new month continues where the last one stopped.
 /// </summary>
 internal sealed class RoundSpeechService(MorningRoundService rounds, SpeechService speech, ProjectSettingsService settings,
-    ProjectRegistry projects, TaskScannerService scanner, ILogger<RoundSpeechService> logger)
+    ProjectRegistry projects, TaskScannerService scanner, ITeamMemberPresentations presentations, ILogger<RoundSpeechService> logger)
 {
     /// <summary>A sound is kept for a round of this many local days, the day of the round included.</summary>
     internal const int RetentionDays = 7;
@@ -91,14 +92,18 @@ internal sealed class RoundSpeechService(MorningRoundService rounds, SpeechServi
     }
 
     /// <summary>Project settings are stored under the name of the watch path.</summary>
-    private string SettingName(ProjectRecord project) => scanner.GetWatchPaths()
+    internal string SettingName(ProjectRecord project) => scanner.GetWatchPaths()
         .FirstOrDefault(path => projects.FindByStorageLocation(path.Path)?.Id == project.Id)?.Name ?? project.DisplayName;
 
     private Round? Newest(ProjectRecord project)
-        => rounds.Read(project, null) is { } day && day.Date > rounds.Today(project).AddDays(-RetentionDays)
-            ? new(day.Date, [.. day.Members.Where(member => member is { Text: not null, InstanceId: not null }).Select(member =>
-            {
-                var voice = RoundVoice.Of(member.RoleId);
-                return new Member(member, voice, [.. RoundSpokenText.Parts(member.Text!).Select(text => new SpeechRequest(text, voice.Voice, voice.Style))]);
-            })]) : null;
+    {
+        if (rounds.Read(project, null) is not { } day || day.Date <= rounds.Today(project).AddDays(-RetentionDays)) return null;
+        var team = presentations.For(project.WorkspaceId, project.Id);
+        return new(day.Date, [.. day.Members.Where(member => member is { Text: not null, InstanceId: not null }).Select(member =>
+        {
+            var (name, rate, parts) = team.Speech(member.InstanceId!);
+            var voice = RoundVoice.Of(member.RoleId, name, rate, parts);
+            return new Member(member, voice, [.. RoundSpokenText.Parts(member.Text!).Select(text => new SpeechRequest(text, voice.Voice, voice.Style))]);
+        })]);
+    }
 }

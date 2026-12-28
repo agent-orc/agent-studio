@@ -245,6 +245,47 @@ public sealed partial class TeamMemberEndpointsTeamChangeTests : TeamMemberEndpo
             (await ReadOk(owner.PostAsJsonAsync(route + "/publish", new TeamEditorDraft(draft, baseVersion)))).GetProperty("version").GetString();
     }
 
+    /// <summary>
+    /// AGT-5648: a stored portrait made the data repository refuse every later commit, so no voice reached the chat.
+    /// Outside MachineBound on purpose: the card review runs it.
+    /// </summary>
+    [Fact]
+    public async Task A_published_team_file_with_a_portrait_gives_the_chat_its_style_note()
+    {
+        using var factory = BuildFactory();
+        var project = RegisterAlpha(factory);
+        using var owner = await OwnerClientAsync(factory);
+        var member = await CreateNoteTeamMember(owner, $"/api/workspaces/{project.WorkspaceId}/team-members/instances",
+            new("quality-lead", new(TeamMemberPlaces.Project, project.Id)));
+        var data = factory.Services.GetRequiredService<StudioDataRepository>();
+        var presentations = factory.Services.GetRequiredService<ITeamMemberPresentations>();
+        var scope = new TeamScope(project.WorkspaceId, project.Id);
+        var name = TeamPortrait.NameOf(TeamPortraitTests.Picture);
+
+        var bare = new TeamDefinition(1, [member.InstanceId!], [], []);
+        var version = Store(null, scope.Path, JsonSerializer.Serialize(bare, TeamDefinition.Json));
+        Assert.Null(Note());
+
+        version = Store(version, TeamPortrait.PathFor(project.WorkspaceId, name), TeamPortraitTests.Picture);
+        var styled = bare with
+        {
+            MemberSettings = new Dictionary<string, TeamMemberSettings>
+            {
+                [member.InstanceId!] = new(Presentation: new(Voice: "Calm and short.", AnswerLength: new(1, 2), Portrait: name)),
+            },
+        };
+        version = Store(version, scope.Path, JsonSerializer.Serialize(styled, TeamDefinition.Json));
+        Assert.Equal("Wording: Calm and short. Answer in one line. " + TeamMemberStyleNote.Limits, Note());
+
+        Store(version, scope.Path, JsonSerializer.Serialize(bare, TeamDefinition.Json));
+        Assert.Null(Note());
+
+        string? Note() => presentations.For(project.WorkspaceId, project.Id)
+            .StyleNote(member.InstanceId!, TeamMemberPlaceOfAnswer.Chat);
+        string Store(string? expected, string path, string content) =>
+            data.Write(expected, new Dictionary<string, string?> { [path] = content }, StudioDataAuthor.Studio, "Test change")!;
+    }
+
     private static void Write(WebApplicationFactory<Program> factory, bool on) =>
         factory.Services.GetRequiredService<IConfiguration>()[TeamPresentationPolicy.WriteSetting] = on ? "true" : "false";
 

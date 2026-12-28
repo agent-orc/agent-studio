@@ -1,0 +1,35 @@
+<section class="card" aria-labelledby="look-speech-title" data-testid="look-speech">
+  <h2 id="look-speech-title">Voice and length</h2>
+  <div class="listen">
+    <!-- One button for both, so that the keyboard focus stays when the sound starts, stops or ends. -->
+    <button type="button" class="btn btn--primary listen__play" data-testid="look-play" [disabled]="sound.muted()" [attr.aria-busy]="sound.loading() !== null" (click)="toggle()">
+      @if (sound.playing()) {
+        <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true"><rect x="3" y="3" width="10" height="10" rx="1.5" /></svg>Stop
+      } @else {
+        <svg viewBox="0 0 16 16" width="18" height="18" aria-hidden="true"><path d="M5 3.2v9.6a.6.6 0 0 0 .9.5l7.6-4.8a.6.6 0 0 0 0-1L5.9 2.7A.6.6 0 0 0 5 3.2z" /></svg>{{ play().label }}
+        @if (play().time; as time) { <span class="listen__time">{{ time }}</span> }
+      }
+    </button>
+    @if (silence(); as reason) {
+      <p class="silent" role="status" data-testid="look-silence">{{ reason.text }} You can still choose.
+        @if (reason.href) { <a [href]="reason.href">{{ reason.link }}</a> }
+      </p>
+    } @else if (sound.problem(); as problem) {
+      <p class="problem" role="alert" data-testid="look-sound-problem">{{ problem }}</p>
+    } @else if (play().hint; as hint) { <p class="quiet" data-testid="look-play-hint">{{ hint }}</p> }
+  </div>
+  @if (sound.speaker()) { <app-round-speaker class="speaker" [names]="names()" [portraits]="portraits()" /> }
+  <div class="group">
+    <h3>Voice</h3>
+    <app-look-voices [member]="member()" />
+  </div>
+  <div class="group">
+    <h3>Speed</h3>
+    <sui-segmented-control class="speeds" [options]="speeds" [value]="draft().speech.rate" ariaLabel="Speed" (valueChange)="chooseRate($event)" />
+  </div>
+  <div class="group">
+    <h3>Length of an answer</h3>
+    <p class="quiet">The times are those of the text of today.</p>
+    <app-look-lengths [chosen]="draft().answerLength" [times]="times()" (lengthChosen)="chooseLength($event)" />
+  </div>
+</section>

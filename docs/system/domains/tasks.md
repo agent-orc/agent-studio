@@ -625,7 +625,9 @@ diagnostic; it does not make Git or scanner work permissible on a core read.
   through `POST /api/projects/{project}/workbenches/{id}/decisions/prepare` and
   `/decisions/confirm` with the actor `Owner`. The rail names the cards an
   option starts and shows each card's result after confirming
-  ([rules](../../operations/decision-cards.md#cards-that-a-document-option-starts)). Section comments in the rail's
+  ([rules](../../operations/decision-cards.md#cards-that-a-document-option-starts)). Under a confirmed
+  answer it shows how far these cards are, up to live
+  ([steps](../../operations/decision-cards.md#how-far-the-cards-of-an-answer-are)). Section comments in the rail's
   Comments tab go out with **Send comments as follow-up round** as one
   `POST /api/tasks/{id}/continue` with `modeOverride: concept` whose prompt
   names the section heading of each comment. The other HTML files of the
@@ -3737,8 +3739,11 @@ from completion backfill, cycle time, throughput, and environment flow metrics.
   an option together with its comment. Entries in a request are ignored. A
   `record-only` request also keeps the commented answers it does not name. A
   receipt written before has no entries; it reads as one entry with the
-  receipt's `confirmedBy` and `confirmedAt`. The Decision Desk and the phone's
-  Decide list leave out a question as soon as its answer is recorded, also while
+  receipt's `confirmedBy` and `confirmedAt`. The server-written `answeredAt`
+  (UTC, AGT-5557) says when the options were chosen or the own answer was given;
+  a later comment on an option and an unchanged repeat keep it, a new text of an
+  own answer renews it, and a receipt without it reads its `confirmedAt`. The
+  Decision Desk and the phone's Decide list leave out a question as soon as its answer is recorded, also while
   the Dossier stays `decision-pending`.
 - A delivering card resolved through `references.workbenches` or a descriptor
   `sourceTaskKeys` back edge receives the Dossier maintenance prompt contract.
@@ -4117,6 +4122,31 @@ neither is duplicated under `/details`. The client loading order (two
 documents after core paint, usage after the rich view, Git with its pane,
 history and review evidence on expansion) is documented in the
 [frontend domain](frontend.md) and the task-detail feature README.
+
+## Task output after a position (AGT-5642)
+
+`GET /api/tasks/{jobId}/output` returns the stored `logs/cli-output.log`
+followed by the live lines of the current run. The optional `position` query
+selects the shape of the answer:
+
+- **Without `position`** the answer is the whole output as a list of lines
+  (`timestamp`, `stream`, `text`).
+- **With `position`** the answer is `{ startOver, position, lines }`. With
+  `startOver: false` the lines follow the ones the caller has. With
+  `startOver: true` they are the whole output and replace them. The caller
+  sends the returned `position` with its next request. The first request sends
+  `position=start`.
+
+The position is opaque. It names the run, the place in the stored log and the
+number of the next live line. The server starts over instead of refusing when
+the position is unknown, a new run started, the log was rotated, a line the
+caller does not have was dropped, or a line entered the stored log before the
+live lines. The live buffer keeps the newest 5,000 lines of a run, and dropping
+lines the caller already has does not start over. An unknown task answers
+`startOver: true` with no lines.
+
+`CliOutputPollService` is the caller that follows a running card. It also
+accepts the plain list, which a server without this parameter returns.
 
 ## Conditional board reads (AGT-2703)
 
