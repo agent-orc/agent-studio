@@ -111,7 +111,8 @@ if [[ "${mode:-dry-run}" == dry-run ]]; then
 Enable k3s.service and hosting-etcd-backup.timer.
 Copy snapshots to gdrive:hosting/etcd and onedrive:hosting/etcd with rclone.
 After install, bootstrap Flux from clusters/hosting for Traefik and application quotas.
-Add hosted domains to the existing Caddy edge, upstream 10.77.0.80:80.
+Choose the node of the public entrance, load its firewall and label it
+hosting.studio.io/ingress=true (docs/operations/setup/hosting-cluster.md, section 4).
 Dry run complete. Files changed: 0. Services changed: 0.
 PLAN
     exit 0
