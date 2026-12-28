@@ -13,25 +13,18 @@ import { UpdateClientService } from '../../../../services/update.service';
  */
 describe('UpdatesSettingsComponent (smoke)', () => {
   it('compiles + instantiates without throwing', async () => {
-    try {
-      await TestBed.configureTestingModule({
-        imports: [UpdatesSettingsComponent],
-        providers: [
-          provideZonelessChangeDetection(),
-          provideHttpClient(),
-          provideHttpClientTesting(),
-          provideRouter([]),
-        ],
-      }).compileComponents();
-      const fixture = TestBed.createComponent(UpdatesSettingsComponent);
-      try { fixture.detectChanges(); } catch (e) {
-        console.warn('[smoke] UpdatesSettingsComponent initial render skipped:', (e as Error).message);
-      }
-      expect(fixture.componentInstance).toBeTruthy();
-    } catch (e) {
-      console.warn('[smoke] UpdatesSettingsComponent TestBed setup skipped:', (e as Error).message);
-      expect(UpdatesSettingsComponent).toBeTruthy();
-    }
+    await TestBed.configureTestingModule({
+      imports: [UpdatesSettingsComponent],
+      providers: [
+        provideZonelessChangeDetection(),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        provideRouter([]),
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(UpdatesSettingsComponent);
+    fixture.detectChanges();
+    expect(fixture.componentInstance).toBeTruthy();
   });
 
   describe('status indicator', () => {

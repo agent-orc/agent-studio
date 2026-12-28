@@ -16,26 +16,19 @@ import { WORKSPACE_DIRECTORY_PROVIDER } from '../../../../services/workspace-dir
  */
 describe('WorkspaceManagementComponent (smoke)', () => {
   it('compiles + instantiates without throwing', async () => {
-    try {
-      await TestBed.configureTestingModule({
-        imports: [WorkspaceManagementComponent],
-        providers: [
-          WORKSPACE_DIRECTORY_PROVIDER,
-          provideZonelessChangeDetection(),
-          provideHttpClient(),
-          provideHttpClientTesting(),
-          provideRouter([]),
-        ],
-      }).compileComponents();
-      const fixture = TestBed.createComponent(WorkspaceManagementComponent);
-      try { fixture.detectChanges(); } catch (e) {
-        console.warn('[smoke] WorkspaceManagementComponent initial render skipped:', (e as Error).message);
-      }
-      expect(fixture.componentInstance).toBeTruthy();
-    } catch (e) {
-      console.warn('[smoke] WorkspaceManagementComponent TestBed setup skipped:', (e as Error).message);
-      expect(WorkspaceManagementComponent).toBeTruthy();
-    }
+    await TestBed.configureTestingModule({
+      imports: [WorkspaceManagementComponent],
+      providers: [
+        WORKSPACE_DIRECTORY_PROVIDER,
+        provideZonelessChangeDetection(),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        provideRouter([]),
+      ],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(WorkspaceManagementComponent);
+    fixture.detectChanges();
+    expect(fixture.componentInstance).toBeTruthy();
   });
 });
 

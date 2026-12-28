@@ -1,0 +1,214 @@
+@use '../../../../../styles/mixins' as m;
+
+:host {
+  display: block;
+  min-width: 0;
+}
+
+.comparison {
+  display: flex;
+  flex-direction: column;
+  gap: var(--studio-spacing-3);
+  min-width: 0;
+  color: var(--studio-fg);
+}
+
+.comparison__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-2) var(--studio-spacing-3);
+  min-width: 0;
+}
+
+.comparison__title {
+  margin: 0;
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-font-size-lg);
+  font-weight: 600;
+}
+
+.comparison__select {
+  @include m.form-control('sm');
+
+  max-width: 100%;
+}
+
+.comparison__view {
+  min-width: 0;
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-sm);
+  overflow-wrap: anywhere;
+}
+
+.comparison__modes { margin-inline-start: auto; }
+
+.comparison__overlay,
+.comparison__single {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--studio-spacing-1);
+  width: 100%;
+}
+
+.comparison__single {
+  align-items: flex-start;
+  gap: var(--studio-spacing-2);
+}
+
+.comparison__sides {
+  display: flex;
+  justify-content: space-between;
+}
+
+.comparison__sides,
+.comparison__caption,
+.comparison__mark-stage {
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-sm);
+  font-weight: 600;
+}
+
+// Both layers share one grid cell, so pictures of different height stay
+// aligned at the top and the taller one gives the stage its height.
+.comparison__stage {
+  position: relative;
+  display: grid;
+  cursor: ew-resize;
+  touch-action: pan-y;
+  user-select: none;
+
+  &:focus-visible {
+    outline: 2px solid var(--studio-accent);
+    outline-offset: 2px;
+  }
+}
+
+.comparison__layer {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+
+.comparison__divider {
+  position: absolute;
+  inset-block: 0;
+  width: 2px;
+  background: var(--studio-accent);
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.comparison__handle {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 16px;
+  height: 32px;
+  border: 2px solid var(--studio-accent);
+  border-radius: 4px;
+  background: var(--studio-bg-surface);
+  transform: translate(-50%, -50%);
+}
+
+.comparison__columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--studio-spacing-3);
+
+  @media (max-width: 699px) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.comparison__figure {
+  display: flex;
+  flex-direction: column;
+  gap: var(--studio-spacing-1);
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+}
+
+.comparison__frame {
+  position: relative;
+  width: 100%;
+  box-sizing: border-box;
+  overflow: hidden;
+  border: 1px solid var(--studio-border);
+  background: var(--studio-bg-muted);
+}
+
+.comparison__picture {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.comparison__failed {
+  margin: 0;
+  padding: var(--studio-spacing-4);
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-sm);
+  overflow-wrap: anywhere;
+}
+
+// The second ring keeps the rectangle visible on a picture in the accent colour.
+.comparison__mark {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid var(--studio-accent);
+  outline: 1px solid var(--studio-bg-surface);
+  pointer-events: none;
+}
+
+.comparison__number {
+  display: inline-grid;
+  place-items: center;
+  box-sizing: border-box;
+  width: 20px;
+  height: 20px;
+  border-radius: 4px;
+  background: var(--studio-accent);
+  color: var(--studio-on-accent);
+  font-size: var(--studio-font-size-sm);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.comparison__number--placed {
+  position: absolute;
+  pointer-events: none;
+}
+
+.comparison__marks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--studio-spacing-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.comparison__mark-row {
+  display: grid;
+  grid-template-columns: 20px repeat(2, minmax(0, 1fr));
+  gap: var(--studio-spacing-1) var(--studio-spacing-3);
+  align-items: start;
+
+  @media (max-width: 699px) {
+    grid-template-columns: 20px minmax(0, 1fr);
+
+    .comparison__mark-text { grid-column: 2; }
+  }
+}
+
+.comparison__mark-text {
+  margin: 0;
+  font-size: var(--studio-font-size-md);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.comparison__mark-stage { margin-inline-end: var(--studio-spacing-1); }

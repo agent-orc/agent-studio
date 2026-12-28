@@ -129,9 +129,7 @@ async function build(job: TaskInfo, agentWork: AgentWorkSummary | null = null, s
   const fixture = TestBed.createComponent(OverviewPaneComponent);
   fixture.componentRef.setInput('job', job);
   fixture.componentRef.setInput('section', section);
-  try { fixture.detectChanges(); } catch (e) {
-    console.warn('[smoke] OverviewPaneComponent initial render skipped:', (e as Error).message);
-  }
+  fixture.detectChanges();
   return fixture;
 }
 

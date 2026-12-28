@@ -69,6 +69,8 @@ RETAINED_VERSIONS = 2
 RETAINED_SECONDS = 7 * 24 * 3600
 NOT_RETAINED = ("Open tabs lose their files at this switch: the frontend does not serve " + RETAINED_MOUNT
                 + ". Owner step: studio-deploy.md, Files for open tabs")
+LIVE_MOUNT = "/srv/live"
+NOT_LIVE = "Quick interface changes are not possible: "
 APPROVER = "/usr/local/sbin/studio-deploy-approve"
 RETRY_SECONDS = 600
 SWITCH_WINDOW = "/api/operator/deploy/integration-switch-window"
@@ -426,6 +428,53 @@ def retained_web_root(services):
     return Path(retained["source"]).parent
 
 
+def live_mount(services):
+    """The web-live directory behind the frontend's mount, or None, and what step 1 reports about it."""
+    volumes = {volume.get("target"): volume for volume in services["frontend"].get("volumes", [])}
+    mount, caddyfile = volumes.get(LIVE_MOUNT), volumes.get("/etc/caddy/Caddyfile")
+    if not mount or mount.get("type") != "bind":
+        return None, NOT_LIVE + "the folder web-live is not mounted"
+    root = Path(mount["source"])
+    if not caddyfile or LIVE_MOUNT not in Path(caddyfile["source"]).read_text():
+        return root, NOT_LIVE + f"the installed Caddyfile.frontend does not serve {LIVE_MOUNT}"
+    return root, f"Quick interface changes are possible: {root} is mounted"
+
+
+def live_target(root):
+    """The target of the link "current", or None without a link."""
+    try:
+        return os.readlink(root / "current")
+    except FileNotFoundError:
+        return None
+
+
+def set_live_link(root, target):
+    """Point "current" to a version folder in one step, or remove it for None."""
+    link, staged = root / "current", root / ".current"
+    if target is None:
+        link.unlink(missing_ok=True)
+    else:
+        staged.unlink(missing_ok=True)
+        staged.symlink_to(target)
+        staged.replace(link)
+    sync(root)
+
+
+def prune_live(root, noted):
+    """Remove version folders past the age limit, except the targets of "current" and of the noted link."""
+    kept = {Path(target).name for target in (live_target(root), noted) if target}
+    for path in list(root.iterdir()):
+        if re.fullmatch(r"[0-9a-f]{64}", path.name) and path.is_dir() and not path.is_symlink():
+            # An archive can bring an old modification time. The change time says when the folder came here.
+            if path.name in kept or path.stat().st_ctime >= time.time() - RETAINED_SECONDS:
+                continue
+            # A stop during the removal must not leave half a version under its digest.
+            path = path.rename(root / f".removed-{path.name}")
+        elif not path.name.startswith(".removed-"):
+            continue
+        shutil.rmtree(path)
+
+
 def prune_retained(root):
     prune_web_releases(root, RETAINED_VERSIONS, RETAINED_SECONDS)
 
@@ -645,6 +694,8 @@ class Installation:
     check = None
     # Null until the attempt closes admission.
     phase = cause = None
+    # Directory of the quick interface changes, and the target of the link that this attempt removed.
+    live_root = live_noted = None
     kind = None
     health_seconds = 180
     trial_options = ()
@@ -751,15 +802,19 @@ class Installation:
     def enter(self, phase, cause=None, detail=None):
         """Write the phase before its first action. --resume reads it after a stop at any point."""
         self.phase, self.cause = phase, cause
+        self.write_phase(detail)
+        with suppress(OSError):
+            print(f"Phase {phase}" + (f" ({cause})" if cause else ""), flush=True)
+
+    def write_phase(self, detail=None):
         write_catalog_file(self.journal / "phase.json", {
-            "schemaVersion": 1, "phase": phase, "cause": cause, "detail": detail, "atUtc": timestamp(),
+            "schemaVersion": 1, "phase": self.phase, "cause": self.cause, "detail": detail, "atUtc": timestamp(),
             "commit": self.commit, "fromCommit": self.previous, "serverOnly": self.actions[-1] == "switch",
             "kind": self.kind,
             "images": self.ids, "oldImages": self.base_images,
+            "webLive": {"root": str(self.live_root), "target": self.live_noted} if self.live_noted else None,
         })
         sync(self.journal)
-        with suppress(OSError):
-            print(f"Phase {phase}" + (f" ({cause})" if cause else ""), flush=True)
 
     def open_transaction(self):
         """From here on only this attempt or --resume may continue."""
@@ -795,6 +850,8 @@ class Installation:
                 wait_until(180, 3, lambda: self.healthy(self.stack, service, self.base_images[service]),
                            f"restored {service} health timed out")
             recovered = time.monotonic()
+            if self.live_noted and live_target(self.live_root) != self.live_noted:
+                set_live_link(self.live_root, self.live_noted)
             if engine and self.kind != SERVER_ONLY:
                 self.up(self.engine, "orchestrator-engine")
                 wait_until(180, 3, lambda: self.healthy(self.engine, "orchestrator-engine",
@@ -911,6 +968,10 @@ class Installation:
         self.base_images = {service: docker("inspect", "-f", "{{.Image}}", container)
                             for service, container in self.base.items()}
         self.previous = revision(docker("image", "inspect", "-f", IMAGE_REVISION, self.base_images["api"]))
+        # A server-only switch keeps the web container, so the quick interface changes stay as they are.
+        if self.kind != SERVER_ONLY:
+            self.live_root, report = live_mount(self.stack_services(self.stack))
+            print(report, flush=True)
 
     def part_commit(self, stack, service):
         image = docker("inspect", "-f", "{{.Image}}", self.container(stack, service))
@@ -1422,16 +1483,33 @@ class Installation:
                              include=hashed_asset)
             for image in (self.base_images["frontend"], self.ids["web"])]
 
+    def remove_live_link(self):
+        """The new image must be visible. The target is on the disk before the link goes, for the way back."""
+        if self.live_root is None or not (target := live_target(self.live_root)):
+            return None
+        self.live_noted = target
+        self.write_phase()
+        set_live_link(self.live_root, None)
+        return f"Quick interface change removed: {self.live_root / 'current'} pointed to {target}"
+
     def prune_after_switch(self):
+        return self.clean_up("Old web files", self.web_root, prune_retained)
+
+    def prune_live_versions(self):
+        return self.clean_up("Old quick interface changes", self.live_root,
+                             lambda root: prune_live(root, self.live_noted))
+
+    @staticmethod
+    def clean_up(name, root, prune):
         """Cleanup must not change the outcome of a finished switch or way back."""
-        if self.web_root is None:
+        if root is None:
             return None
         try:
-            prune_retained(self.web_root)
+            prune(root)
         except Abort:
             raise
         except ERRORS as error:
-            note = f"Old web files not removed: {error}"
+            note = f"{name} not removed: {error}"
             print(note, file=sys.stderr, flush=True)
             return note
 
@@ -1555,6 +1633,7 @@ class Installation:
         engine_attempted = False
         first_unhealthy = None
         api_recovered = None
+        removed = None
 
         def api_ready(compose_finished):
             nonlocal first_unhealthy, api_recovered
@@ -1611,6 +1690,7 @@ class Installation:
                 self.outage = round(api_recovered - first_unhealthy)
             if self.kind != SERVER_ONLY:
                 self.healthy_frontend()
+                removed = self.remove_live_link()
                 engine_attempted = True
                 self.up(self.engine, "orchestrator-engine")
                 wait_until(180, 3, lambda: self.healthy(self.engine, "orchestrator-engine", self.ids["engine"]),
@@ -1642,7 +1722,7 @@ class Installation:
             raise
         self.open_admission()
         self.close_transaction()
-        return self.prune_after_switch()
+        return "\n".join(filter(None, (removed, self.prune_after_switch(), self.prune_live_versions()))) or None
 
     def select_images(self):
         """Name the new images in the settings."""
@@ -1842,6 +1922,9 @@ class Recovery(Installation):
         self.phase, self.cause = self.found, _ = state["phase"], state["cause"]
         self.commit, self.previous = state["commit"], state["fromCommit"]
         self.ids, self.base_images = state["images"], state["oldImages"]
+        # Attempts of an earlier script version have no such note.
+        if live := state.get("webLive"):
+            self.live_root, self.live_noted = Path(live["root"]), live["target"]
         self.kind = state.get("kind")
         if state["serverOnly"]:
             self.actions, self.OUTCOMES = PreparedSwitch.actions, {**self.OUTCOMES, "live": "succeeded"}
