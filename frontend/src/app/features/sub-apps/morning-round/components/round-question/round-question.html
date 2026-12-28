@@ -1,0 +1,57 @@
+<div class="question" role="group" [attr.aria-labelledby]="'question-' + row().id" data-testid="morning-round-question" [attr.data-occurrence]="row().id">
+  <h4 #heading class="question__title" tabindex="-1" [id]="'question-' + row().id">{{ title() }}</h4>
+  @if (row().result?.kind === 'changed') {
+    <p class="question__warning" role="alert" data-testid="morning-round-changed">This question changed since you read it. Nothing was sent. Please look again.</p>
+  }
+  @if (row().question; as question) {
+    @if (question.text) { <p class="question__text">{{ question.text }}</p> }
+    @if (question.undo) { <p class="question__undo">{{ question.undo }}</p> }
+    @if (question.agentWords; as words) {
+      <div class="question__agent" data-testid="morning-round-agent-words">
+        <p>Reason in the words of {{ words.agent }}, not checked by Studio</p>
+        <blockquote>{{ words.reason }}</blockquote>
+        @if (words.warning) { <p>{{ words.warning }}</p> }
+      </div>
+    }
+    <p class="question__meta">{{ meta() }}</p>
+    @if (blocked(); as reason) { <p class="question__warning" data-testid="morning-round-blocked">{{ reason }}</p> }
+    @for (option of question.options; track option.id) {
+      <label class="option" [class.option--locked]="option.disabled || locked()">
+        <input [type]="question.multiple ? 'checkbox' : 'radio'" [name]="'answer-' + row().id" [checked]="chosen(option.id)"
+               [disabled]="option.disabled || locked()" [attr.data-testid]="'morning-round-option-' + option.id" (change)="answers.choose(row().id, option.id)" />
+        <span class="option__body">
+          <span class="option__label">{{ option.label }}</span>
+          @if (option.recommended) { <app-status-indicator tone="success" label="Recommended" /> }
+          @if (option.text) { <span class="option__text">{{ option.text }}</span> }
+        </span>
+      </label>
+    }
+    @if (question.notice) { <p class="question__warning" data-testid="morning-round-unseen">{{ question.notice }}</p> }
+    @if (question.kind === 'elsewhere') {
+      <p><a class="question__link" [href]="question.page?.href ?? '#/decisions'">{{ question.page?.name ?? 'Open in the full Studio' }}</a></p>
+    } @else {
+      <p class="question__note" role="status" data-testid="morning-round-note">
+        @if (note(); as text) {
+          <span>{{ text }}</span>
+          <button type="button" class="btn btn--ghost" [disabled]="answers.sending()" (click)="answers.clear(row().id)">Take back</button>
+        }
+      </p>
+    }
+    @if (question.facts.length || question.request) {
+      <button type="button" class="question__more" [attr.aria-expanded]="detailsOpen()" (click)="detailsOpen.set(!detailsOpen())">
+        <app-disclosure-marker [open]="detailsOpen()" />{{ question.kind === 'approval' ? 'The request' : 'More details' }}
+      </button>
+      @if (detailsOpen()) {
+        <dl class="question__facts">
+          @for (fact of question.facts; track fact.label) { <div><dt>{{ fact.label }}</dt><dd>{{ fact.value }}</dd></div> }
+        </dl>
+        @if (question.request) { <pre class="question__request" tabindex="0" aria-label="The exact request">{{ question.request }}</pre> }
+      }
+    }
+  } @else if (row().read === 'failed') {
+    <p class="question__note" role="alert"><span>This question could not be read.</span>
+      <button type="button" class="btn" data-testid="morning-round-question-retry" (click)="retry()">Try again</button></p>
+  } @else {
+    <p class="question__meta" aria-busy="true">Loading the question</p>
+  }
+</div>

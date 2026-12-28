@@ -1,0 +1,146 @@
+@use '../../../../../../styles/mixins' as m;
+@use '../round-shared' as round;
+
+@include m.action-buttons;
+@include round.large-buttons;
+
+:host { display: block; }
+
+h2,
+h3,
+p { margin: 0; }
+
+// The agreed example sets the minutes as a sheet in the middle of the page.
+.minutes {
+  max-width: 1040px;
+  margin-inline: auto;
+}
+
+.minutes__title {
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-mobile-title);
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 4px; }
+}
+
+.minutes__lead {
+  margin-block-start: var(--studio-spacing-1);
+  color: var(--studio-fg-muted);
+}
+
+.rows {
+  margin: var(--studio-spacing-5) 0 0;
+  padding: 0;
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-mobile-radius);
+  background: var(--studio-bg-surface);
+  list-style: none;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) minmax(0, 1fr) 190px;
+  align-items: center;
+  gap: var(--studio-spacing-4);
+  padding: var(--studio-spacing-4);
+  overflow-wrap: anywhere;
+
+  & + & { border-block-start: 1px solid var(--studio-border); }
+}
+
+.row__face {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+}
+
+.row__question,
+.row__chosen {
+  color: var(--studio-fg-strong);
+  font-weight: 600;
+}
+
+.row__text {
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-mobile-small);
+}
+
+.row__failure {
+  color: var(--studio-status-danger);
+  font-size: var(--studio-mobile-small);
+}
+
+.row__state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--studio-spacing-1);
+}
+
+.factor,
+.send {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--studio-spacing-4) var(--studio-spacing-5);
+  margin-block-start: var(--studio-spacing-5);
+}
+
+.factor {
+  padding: var(--studio-spacing-4);
+  border: 1px solid var(--studio-border-strong);
+  border-radius: var(--studio-mobile-radius);
+  background: var(--studio-bg-surface);
+
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
+
+  > div { min-width: 0; }
+  app-owner-step-up { flex: none; }
+}
+
+.factor__title {
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-mobile-body);
+  font-weight: 650;
+}
+
+.factor__refused { color: var(--studio-status-danger); }
+
+.send .btn { flex: none; }
+
+@media (width < 768px) {
+  .row {
+    grid-template-columns: 36px minmax(0, 1fr);
+    align-items: start;
+    gap: var(--studio-spacing-1) var(--studio-spacing-3);
+  }
+
+  .row__face {
+    grid-row: 1 / 4;
+    width: 36px;
+    height: 36px;
+  }
+
+  .row__answer,
+  .row__state { grid-column: 2; }
+
+  .row__state {
+    flex-flow: row wrap;
+    align-items: center;
+
+    // Without a result before it, the word stands below the answer.
+    .btn--ghost:first-child { margin-inline-start: calc(var(--studio-spacing-4) * -1); }
+  }
+
+  .factor,
+  .send {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  // The navigation covers the lowest part of the screen.
+  .factor { scroll-margin-block-end: calc(var(--studio-spacing-6) * 3 + env(safe-area-inset-bottom)); }
+}

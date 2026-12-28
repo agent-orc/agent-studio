@@ -56,6 +56,7 @@ public static class TaskDetailResources
                 TransitiveWaiters = presentation.TransitiveWaiters,
                 BriefCheck = task.BriefCheck,
                 Exclusive = task.Exclusive,
+                Quick = task.Quick,
                 Improvement = task.Improvement,
             };
             return Reply(context, core, lookup.ProjectId!, runtime, "overview", "ready", data,
@@ -367,6 +368,8 @@ public sealed record TaskOverviewResource(DecisionContent? Decision,
     public BriefCheckRecord? BriefCheck { get; init; }
     /// <summary>AGT-5029: the operator mark "run alone in this project", or null.</summary>
     public ExclusiveMark? Exclusive { get; init; }
+    /// <summary>AGT-5565: the quick mark with its target, or null.</summary>
+    public QuickMark? Quick { get; init; }
     /// <summary>AGT-5422: the loss this card should reduce, or null.</summary>
     public TaskImprovement? Improvement { get; init; }
 }

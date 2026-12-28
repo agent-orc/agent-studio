@@ -31,6 +31,7 @@ public sealed class ZonePolicyApplyTests : IDisposable
     private static readonly string[] Sets = ["control-plane", "git-hosts", "package-registries", "model-providers"];
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Dry_run_reads_and_validates_but_changes_nothing()
     {
         var host = new FakeZoneHost();
@@ -60,6 +61,7 @@ public sealed class ZonePolicyApplyTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Dry_run_without_root_reports_every_firewall_check_as_unchecked()
     {
         var host = new FakeZoneHost { Root = false };
@@ -75,6 +77,7 @@ public sealed class ZonePolicyApplyTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Execute_applies_once_and_a_second_run_changes_nothing()
     {
         var host = new FakeZoneHost();
@@ -110,6 +113,7 @@ public sealed class ZonePolicyApplyTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task A_changed_resolver_configuration_restarts_the_resolver()
     {
         var host = new FakeZoneHost();
@@ -126,6 +130,7 @@ public sealed class ZonePolicyApplyTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Without_docker_ip6tables_the_ipv6_jump_goes_into_forward()
     {
         var host = new FakeZoneHost { Ip6DockerUser = false };
@@ -140,6 +145,7 @@ public sealed class ZonePolicyApplyTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task A_conflicting_network_is_never_recreated_and_no_rule_is_loaded()
     {
         var host = new FakeZoneHost();
@@ -155,6 +161,7 @@ public sealed class ZonePolicyApplyTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task An_ipset_with_another_timeout_is_a_conflict_and_no_rule_is_loaded()
     {
         var host = new FakeZoneHost();
@@ -194,6 +201,7 @@ public sealed class ZonePolicyApplyTests : IDisposable
         => Assert.Equal(expected, ZonePolicyApplier.IpSetConflict(new ZoneIpSetSpec("agent-zone-git-hosts", "git-hosts", 86400), listed));
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Without_ipv6_in_the_kernel_the_ipv6_rules_are_skipped_after_the_ipv4_jumps()
     {
         var host = new FakeZoneHost { Ipv6Kernel = false };
@@ -226,6 +234,7 @@ public sealed class ZonePolicyApplyTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task A_missing_ip6tables_filter_table_on_a_kernel_with_ipv6_fails_the_apply()
     {
         var host = new FakeZoneHost { Ip6FilterTableMissing = true };
@@ -247,6 +256,7 @@ public sealed class ZonePolicyApplyTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task An_ip6tables_without_its_filter_table_is_skipped_too()
     {
         var host = new FakeZoneHost { Ip6TablesUnsupported = true };
@@ -265,6 +275,7 @@ public sealed class ZonePolicyApplyTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task After_a_reboot_a_failing_resolver_and_an_unresolvable_probe_host_still_load_both_chains_and_every_jump()
     {
         var (host, resolver, policyPath, statePath) = Setup();
@@ -300,6 +311,7 @@ public sealed class ZonePolicyApplyTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task A_blocked_probe_host_that_does_not_resolve_fails_its_check_instead_of_the_apply()
     {
         var (host, resolver, policyPath, statePath) = Setup();
@@ -321,6 +333,7 @@ public sealed class ZonePolicyApplyTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Docker_down_fails_before_touching_networks_or_rules()
     {
         var host = new FakeZoneHost { DockerUp = false };
@@ -332,6 +345,7 @@ public sealed class ZonePolicyApplyTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Command_apply_execute_records_the_verified_state_the_daemon_reports()
     {
         var (host, resolver, policyPath, statePath) = Setup();
@@ -369,6 +383,7 @@ public sealed class ZonePolicyApplyTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Command_dry_run_is_the_default_and_writes_no_state()
     {
         var (host, resolver, policyPath, statePath) = Setup();
@@ -384,6 +399,7 @@ public sealed class ZonePolicyApplyTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Verify_record_turns_the_capability_unavailable_when_the_rules_are_gone()
     {
         var (host, resolver, policyPath, statePath) = Setup();
@@ -410,6 +426,7 @@ public sealed class ZonePolicyApplyTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Verify_record_refuses_when_the_rendered_rules_differ_from_the_applied_ones()
     {
         var (host, resolver, policyPath, statePath) = Setup();
@@ -424,6 +441,7 @@ public sealed class ZonePolicyApplyTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task A_failed_apply_is_recorded_as_unverified()
     {
         var (host, resolver, policyPath, statePath) = Setup();
@@ -438,6 +456,7 @@ public sealed class ZonePolicyApplyTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task A_policy_error_under_execute_is_recorded_as_unverified()
     {
         var (host, resolver, policyPath, statePath) = Setup();
@@ -459,6 +478,7 @@ public sealed class ZonePolicyApplyTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task A_denied_name_that_does_not_resolve_still_loads_the_other_rules_and_is_recorded_failed()
     {
         var (host, resolver, policyPath, statePath) = Setup();
@@ -495,6 +515,7 @@ public sealed class ZonePolicyApplyTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task An_io_error_or_another_exception_under_execute_is_recorded_as_unverified()
     {
         var (host, resolver, policyPath, statePath) = Setup();
@@ -528,6 +549,7 @@ public sealed class ZonePolicyApplyTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Remove_is_a_dry_run_by_default_and_idempotent_with_execute()
     {
         var (host, resolver, policyPath, statePath) = Setup();
@@ -576,6 +598,7 @@ public sealed class ZonePolicyApplyTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task A_remove_that_stops_partway_is_recorded_as_incomplete_until_a_rerun_completes_it()
     {
         var (host, resolver, policyPath, statePath) = Setup();
@@ -611,6 +634,7 @@ public sealed class ZonePolicyApplyTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Remove_without_root_is_unchecked_as_a_dry_run_and_fails_with_execute()
     {
         var host = new FakeZoneHost { Root = false };
@@ -627,6 +651,7 @@ public sealed class ZonePolicyApplyTests : IDisposable
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData(new[] { "apply", "--force" }, "apply does not accept --force")]
     [InlineData(new[] { "verify", "--execute" }, "verify does not accept --execute")]
     [InlineData(new[] { "apply", "--state" }, "--state needs a value")]
@@ -641,6 +666,7 @@ public sealed class ZonePolicyApplyTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Env_file_supplies_the_installation_addresses()
     {
         var (host, resolver, policyPath, _) = Setup();
@@ -667,6 +693,7 @@ public sealed class ZonePolicyApplyTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task Render_out_dir_writes_both_payloads_the_resolver_configuration_and_the_plan()
     {
         var (host, resolver, policyPath, _) = Setup();

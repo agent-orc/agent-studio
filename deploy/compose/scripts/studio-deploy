@@ -52,6 +52,9 @@ STEPS = (
     ("Review host rollout", "review_rollout", "review-host"),
     ("Catalog after the rollout", "catalog_final", "other"),
 )
+# Step 0 belongs only to --server-only. Every other step has the same number in each kind of attempt.
+SCOPE_STEP = ("Server-only scope", "scope", "other")
+STEP_OF = {action: (index, name, kind) for index, (name, action, kind) in enumerate((SCOPE_STEP, *STEPS))}
 PREPARE_ACTIONS = ("builds", "verification", "review_image", "catalog_before", "preflight")
 ERRORS = (RuntimeError, ValueError, OSError, TypeError, KeyError, subprocess.SubprocessError)
 # The gate host gets these files for each full check.
@@ -66,6 +69,8 @@ RETAINED_VERSIONS = 2
 RETAINED_SECONDS = 7 * 24 * 3600
 NOT_RETAINED = ("Open tabs lose their files at this switch: the frontend does not serve " + RETAINED_MOUNT
                 + ". Owner step: studio-deploy.md, Files for open tabs")
+LIVE_MOUNT = "/srv/live"
+NOT_LIVE = "Quick interface changes are not possible: "
 APPROVER = "/usr/local/sbin/studio-deploy-approve"
 # Stores whose schema number every version reports. A further store in an answer is compared too.
 STORES = ("AttemptAuthorityService", "TaskServerStore")
@@ -88,6 +93,10 @@ WAY_BACK_FAILED = "way-back-failed"
 # Exit code of --resume that studio-deploy-resume.service does not repeat.
 OPERATOR_EXIT = 3
 WAY_BACK_BYTES = 5 * 10**9
+SERVER_ONLY = "server-only"
+SERVER_FOLDERS = ("backend/", "contracts/", "backend.Tests/", "docs/")
+WEB_FOLDER = "frontend/"
+PACKAGE_FILE = re.compile(r"(?:.*/)?(?:[^/]*\.(?:csproj|props|targets)|packages\.lock\.json|global\.json)", re.IGNORECASE)
 STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
 FREE_BYTES = 20 * 10**9
 FREE_PERCENT = 15
@@ -242,10 +251,21 @@ def verify_result(check, reason):
     raise Refusal(f"verification has no result{detail}")
 
 
-def result_of(check, commit):
+def result_of(check, commit, kind="full"):
     if not isinstance(check, dict) or check.get("commit") != commit:
-        raise Refusal(f"result.json of the full check belongs to another commit than {commit}")
+        raise Refusal(f"result.json of the {kind} check belongs to another commit than {commit}")
     return check
+
+
+def require_server_change(files):
+    """Refuse changes that need more than a new API container, and name their files."""
+    reasons = (
+        ("outside the server folders", [name for name in files if not name.startswith((*SERVER_FOLDERS, WEB_FOLDER))]),
+        ("project or package files", [name for name in files if PACKAGE_FILE.fullmatch(name)]),
+        ("migrations", [name for name in files if "migration" in name.lower()]))
+    found = "; ".join(f"{reason}: {', '.join(names)}" for reason, names in reasons if names)
+    if found:
+        raise Refusal(f"--server-only cannot switch these changes, use the full chain. {found}")
 
 
 def repeated_tests(check):
@@ -470,6 +490,53 @@ def retained_web_root(services):
     return Path(retained["source"]).parent
 
 
+def live_mount(services):
+    """The web-live directory behind the frontend's mount, or None, and what step 1 reports about it."""
+    volumes = {volume.get("target"): volume for volume in services["frontend"].get("volumes", [])}
+    mount, caddyfile = volumes.get(LIVE_MOUNT), volumes.get("/etc/caddy/Caddyfile")
+    if not mount or mount.get("type") != "bind":
+        return None, NOT_LIVE + "the folder web-live is not mounted"
+    root = Path(mount["source"])
+    if not caddyfile or LIVE_MOUNT not in Path(caddyfile["source"]).read_text():
+        return root, NOT_LIVE + f"the installed Caddyfile.frontend does not serve {LIVE_MOUNT}"
+    return root, f"Quick interface changes are possible: {root} is mounted"
+
+
+def live_target(root):
+    """The target of the link "current", or None without a link."""
+    try:
+        return os.readlink(root / "current")
+    except FileNotFoundError:
+        return None
+
+
+def set_live_link(root, target):
+    """Point "current" to a version folder in one step, or remove it for None."""
+    link, staged = root / "current", root / ".current"
+    if target is None:
+        link.unlink(missing_ok=True)
+    else:
+        staged.unlink(missing_ok=True)
+        staged.symlink_to(target)
+        staged.replace(link)
+    sync(root)
+
+
+def prune_live(root, noted):
+    """Remove version folders past the age limit, except the targets of "current" and of the noted link."""
+    kept = {Path(target).name for target in (live_target(root), noted) if target}
+    for path in list(root.iterdir()):
+        if re.fullmatch(r"[0-9a-f]{64}", path.name) and path.is_dir() and not path.is_symlink():
+            # An archive can bring an old modification time. The change time says when the folder came here.
+            if path.name in kept or path.stat().st_ctime >= time.time() - RETAINED_SECONDS:
+                continue
+            # A stop during the removal must not leave half a version under its digest.
+            path = path.rename(root / f".removed-{path.name}")
+        elif not path.name.startswith(".removed-"):
+            continue
+        shutil.rmtree(path)
+
+
 def prune_retained(root):
     prune_web_releases(root, RETAINED_VERSIONS, RETAINED_SECONDS)
 
@@ -647,6 +714,9 @@ class RunReporter:
             return
         commit = record["toCommit"]
         tag = f"v{record['version']}-{commit[:9]}"
+        if record.get("kind") == SERVER_ONLY:
+            self.start_run(record, {"server": tag, **record["unchangedVersions"]}, kind=SERVER_ONLY)
+            return
         components = {"server": tag, "frontend": tag, "orchestrator-engine": commit[:9],
                       "gate-worker": commit}
         if "install" in driver.actions:
@@ -658,9 +728,12 @@ class RunReporter:
                 components["agent-host"] = driver.runner_release_id()
         if not skip_review:
             components["review-host"] = tag
+        self.start_run(record, components)
+
+    def start_run(self, record, components, **extra):
         self.send("POST", self.PATH, {
-            "runId": record["id"], "targetCommit": commit, "version": record["version"],
-            "components": components, "startedAtUtc": record["startedAtUtc"],
+            "runId": record["id"], "targetCommit": record["toCommit"], "version": record["version"],
+            "components": components, "startedAtUtc": record["startedAtUtc"], **extra,
         })
 
     def hook_step(self, record, step, action, kind):
@@ -684,6 +757,12 @@ class Installation:
     check = None
     # Null until the attempt closes admission.
     phase = cause = None
+    # Directory of the quick interface changes, and the target of the link that this attempt removed.
+    live_root = live_noted = None
+    kind = None
+    health_seconds = 180
+    trial_options = ()
+    trial_seconds = 300
 
     def __init__(self, config, commit, skip_review):
         self.read_config(config)
@@ -741,10 +820,26 @@ class Installation:
         self.http = build_opener(NoRedirect)
 
     @property
-    def parts(self):
-        """Compose project, service and image role of each part that a switch replaces."""
+    def all_parts(self):
+        """Compose project, service and image role of each part on the Studio host."""
         return ((self.stack, "api", "api"), (self.stack, "frontend", "web"),
                 (self.engine, "orchestrator-engine", "engine"))
+
+    @property
+    def parts(self):
+        """The parts that this switch replaces."""
+        return self.all_parts[:1] if self.kind == SERVER_ONLY else self.all_parts
+
+    @property
+    def services(self):
+        """The services of the Studio Compose project that this switch replaces."""
+        return [service for stack, service, _ in self.parts if stack == self.stack]
+
+    @property
+    def environments(self):
+        """The environment files that a way back restores, with their names in the journal."""
+        files = ((self.env, "studio.env"), (self.engine_env, "engine.env"))
+        return files[:1] if self.kind == SERVER_ONLY else files
 
     @staticmethod
     def absolute(value):
@@ -772,14 +867,19 @@ class Installation:
     def enter(self, phase, cause=None, detail=None):
         """Write the phase before its first action. --resume reads it after a stop at any point."""
         self.phase, self.cause = phase, cause
-        write_catalog_file(self.journal / "phase.json", {
-            "schemaVersion": 1, "phase": phase, "cause": cause, "detail": detail, "atUtc": timestamp(),
-            "commit": self.commit, "fromCommit": self.previous, "serverOnly": self.actions[-1] == "switch",
-            "images": self.ids, "oldImages": self.base_images,
-        })
-        sync(self.journal)
+        self.write_phase(detail)
         with suppress(OSError):
             print(f"Phase {phase}" + (f" ({cause})" if cause else ""), flush=True)
+
+    def write_phase(self, detail=None):
+        write_catalog_file(self.journal / "phase.json", {
+            "schemaVersion": 1, "phase": self.phase, "cause": self.cause, "detail": detail, "atUtc": timestamp(),
+            "commit": self.commit, "fromCommit": self.previous, "serverOnly": self.actions[-1] == "switch",
+            "kind": self.kind,
+            "images": self.ids, "oldImages": self.base_images,
+            "webLive": {"root": str(self.live_root), "target": self.live_noted} if self.live_noted else None,
+        })
+        sync(self.journal)
 
     def open_transaction(self):
         """From here on only this attempt or --resume may continue."""
@@ -810,12 +910,14 @@ class Installation:
         try:
             self.check_rollback_owner()
             self.restore_settings()
-            self.up(self.stack, "api", "frontend")
-            for service in ("api", "frontend"):
+            self.up(self.stack, *self.services)
+            for service in self.services:
                 wait_until(180, 3, lambda: self.healthy(self.stack, service, self.base_images[service]),
                            f"restored {service} health timed out")
             recovered = time.monotonic()
-            if engine:
+            if self.live_noted and live_target(self.live_root) != self.live_noted:
+                set_live_link(self.live_root, self.live_noted)
+            if engine and self.kind != SERVER_ONLY:
                 self.up(self.engine, "orchestrator-engine")
                 wait_until(180, 3, lambda: self.healthy(self.engine, "orchestrator-engine",
                                                         self.base_images["orchestrator-engine"]),
@@ -934,6 +1036,26 @@ class Installation:
         self.base_images = {service: docker("inspect", "-f", "{{.Image}}", container)
                             for service, container in self.base.items()}
         self.previous = revision(docker("image", "inspect", "-f", IMAGE_REVISION, self.base_images["api"]))
+        # A server-only switch keeps the web container, so the quick interface changes stay as they are.
+        if self.kind != SERVER_ONLY:
+            self.live_root, report = live_mount(self.stack_services(self.stack))
+            print(report, flush=True)
+
+    def part_commit(self, stack, service):
+        image = docker("inspect", "-f", "{{.Image}}", self.container(stack, service))
+        return revision(docker("image", "inspect", "-f", IMAGE_REVISION, image))
+
+    def api_environment(self):
+        return dict(item.split("=", 1) for item in json.loads(
+            docker("inspect", "-f", "{{json .Config.Env}}", self.container(self.stack, "api"))) if "=" in item)
+
+    def read_images(self):
+        self.ids = {}
+        for role, ref in self.refs.items():
+            image, source = docker("image", "inspect", "-f", "{{.Id}} " + IMAGE_REVISION, ref).split()
+            if revision(source) != self.commit:
+                raise Refusal("image revision mismatch")
+            self.ids[role] = image
 
     def builds(self):
         self.observe_live()
@@ -966,12 +1088,7 @@ class Installation:
             if any(value != "green" for value in status.values()):
                 return status
             try:
-                self.ids = {}
-                for role, ref in self.refs.items():
-                    image, source = docker("image", "inspect", "-f", "{{.Id}} " + IMAGE_REVISION, ref).split()
-                    if revision(source) != self.commit:
-                        raise Refusal("image revision mismatch")
-                    self.ids[role] = image
+                self.read_images()
             except (RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
                 raise Refusal(f"image build not green: {error}") from error
             runner = "pending"
@@ -1029,6 +1146,10 @@ class Installation:
             if check["result"] != "no-result":
                 break
             print(f"The full check has no result: {check['reason']}", file=sys.stderr, flush=True)
+        return self.judge(check, reason)
+
+    def judge(self, check, reason):
+        """Save the result of a full check, compare it with the live version and refuse one that is not green."""
         self.save_check(check)
         if check["result"] == "green-after-repeat":
             same = self.same_as_live(self.check["repeatedTests"])
@@ -1043,12 +1164,16 @@ class Installation:
     def check_directory(self, commit):
         return self.absolute(self.gate["releases"]) / "verification" / commit
 
+    def stored_result(self, commit):
+        """The result.json of the last full check on the gate host, or None."""
+        return json.loads(self.gate_repeat("sh", "-c", 'if [ -e "$1" ]; then cat "$1"; else echo null; fi', "sh",
+                                           self.check_directory(commit) / "result.json"))
+
     def same_as_live(self, repeated):
         """Name the repeated tests that failed in the live version too. They count as red."""
         if not repeated or self.previous == self.commit:
             return None
-        live = json.loads(self.gate_repeat("sh", "-c", 'if [ -e "$1" ]; then cat "$1"; else echo null; fi', "sh",
-                                           self.check_directory(self.previous) / "result.json"))
+        live = self.stored_result(self.previous)
         if live is None:
             print(f"No full check of the live version {self.previous} to compare the repeated tests with", flush=True)
             return None
@@ -1213,34 +1338,38 @@ class Installation:
                     raise Refusal("runtime compatibility catalog: Studio revision differs from its image")
                 readers[-1].update(release=release, revision=commit, integrity=integrity)
 
-            gate = scratch / "gate.tar"
-            for worker, release, commit in self.gate_readers():
-                self.archive_command(self.gate_command("tar", "-C", worker, "-cf", "-", "."), gate,
-                                     self.gate["ssh"])
-                self.package(gate, "gate", "", readers)
-                readers[-1].update(release=release, revision=commit)
-
-            current = self.absolute(self.studio["runnerCurrent"]).resolve(strict=True)
-            release = current.name
-            marker = current / "COMMIT"
-            if marker.exists():
-                runner_commit = revision(marker.read_text().strip())
-            else:
-                version = run([current / "agent-host", "--version"])
-                match = re.search(r"\+sha\.([0-9a-fA-F]{40})$", version)
-                if not match:
-                    raise Refusal("runtime compatibility catalog: Studio runner reports no revision")
-                runner_commit = revision(match[1])
-            runner = scratch / "runner.tar"
-            self.archive_command(["tar", "-C", current, "-cf", "-", "."], runner)
-            self.package(runner, "runner", "", readers)
-            readers[-1].update(release=release, revision=runner_commit)
-
-            if self.review:
-                self.review_readers(scratch, readers)
+            self.other_readers(scratch, readers)
             if not all(known_reader(reader) for reader in readers):
                 raise Refusal("runtime compatibility catalog: a reader reports no release or revision")
             self.publish_catalog(scratch, readers)
+
+    def other_readers(self, scratch, readers):
+        """Package the gate workers, the Studio runner and the review runners."""
+        gate = scratch / "gate.tar"
+        for worker, release, commit in self.gate_readers():
+            self.archive_command(self.gate_command("tar", "-C", worker, "-cf", "-", "."), gate,
+                                 self.gate["ssh"])
+            self.package(gate, "gate", "", readers)
+            readers[-1].update(release=release, revision=commit)
+
+        current = self.absolute(self.studio["runnerCurrent"]).resolve(strict=True)
+        release = current.name
+        marker = current / "COMMIT"
+        if marker.exists():
+            runner_commit = revision(marker.read_text().strip())
+        else:
+            version = run([current / "agent-host", "--version"])
+            match = re.search(r"\+sha\.([0-9a-fA-F]{40})$", version)
+            if not match:
+                raise Refusal("runtime compatibility catalog: Studio runner reports no revision")
+            runner_commit = revision(match[1])
+        runner = scratch / "runner.tar"
+        self.archive_command(["tar", "-C", current, "-cf", "-", "."], runner)
+        self.package(runner, "runner", "", readers)
+        readers[-1].update(release=release, revision=runner_commit)
+
+        if self.review:
+            self.review_readers(scratch, readers)
 
     def package(self, source, role, prefix, readers):
         archive, checksum, files = release_zip(source, source.parent, role, prefix)
@@ -1250,8 +1379,7 @@ class Installation:
 
     def gate_readers(self):
         target = (self.worker, self.commit, self.commit)
-        environment = dict(item.split("=", 1) for item in json.loads(
-            docker("inspect", "-f", "{{json .Config.Env}}", self.container(self.stack, "api"))) if "=" in item)
+        environment = self.api_environment()
         old_worker = environment.get("RemoteGate__WorkerPath")
         old_host = environment.get("RemoteGate__SshHost")
         if not old_worker and not old_host:
@@ -1400,7 +1528,8 @@ class Installation:
             if repository != self.studio["images"]["api"]:
                 raise Refusal("preflight API repository differs from the live stack")
             self.check_candidate_images()
-            output = run(["sudo", "-n", self.studio["preflight"], self.tag, "240"], seconds=300)
+            output = run(["sudo", "-n", self.studio["preflight"], self.tag, "240", *self.trial_options],
+                         seconds=self.trial_seconds)
             (self.journal / "preflight.log").write_text(output + "\n")
             return self.retain_web_assets(services)
         except ERRORS as error:
@@ -1423,16 +1552,33 @@ class Installation:
                              include=hashed_asset)
             for image in (self.base_images["frontend"], self.ids["web"])]
 
+    def remove_live_link(self):
+        """The new image must be visible. The target is on the disk before the link goes, for the way back."""
+        if self.live_root is None or not (target := live_target(self.live_root)):
+            return None
+        self.live_noted = target
+        self.write_phase()
+        set_live_link(self.live_root, None)
+        return f"Quick interface change removed: {self.live_root / 'current'} pointed to {target}"
+
     def prune_after_switch(self):
+        return self.clean_up("Old web files", self.web_root, prune_retained)
+
+    def prune_live_versions(self):
+        return self.clean_up("Old quick interface changes", self.live_root,
+                             lambda root: prune_live(root, self.live_noted))
+
+    @staticmethod
+    def clean_up(name, root, prune):
         """Cleanup must not change the outcome of a finished switch or way back."""
-        if self.web_root is None:
+        if root is None:
             return None
         try:
-            prune_retained(self.web_root)
+            prune(root)
         except Abort:
             raise
         except ERRORS as error:
-            note = f"Old web files not removed: {error}"
+            note = f"{name} not removed: {error}"
             print(note, file=sys.stderr, flush=True)
             return note
 
@@ -1447,8 +1593,7 @@ class Installation:
                 raise Refusal(f"replaced: {service} changed before the switch")
 
     def take_backups(self):
-        for source, name in ((self.env, "studio.env"), (self.engine_env, "engine.env"),
-                             (self.override_path, "compose.override.yaml")):
+        for source, name in (*self.environments, (self.override_path, "compose.override.yaml")):
             if source.is_symlink():
                 raise Refusal(f"expected a regular Compose configuration file: {source}")
             if source.exists():
@@ -1459,8 +1604,8 @@ class Installation:
         sync(self.journal)
 
     def restore_settings(self):
-        self.restore(self.env, "studio.env")
-        self.restore(self.engine_env, "engine.env")
+        for target, name in self.environments:
+            self.restore(target, name)
         self.restore(self.override_path, "compose.override.yaml")
 
     def restore(self, target, name):
@@ -1486,8 +1631,24 @@ class Installation:
             document = (yaml.safe_load(self.override_path.read_text()) if self.override_path.exists() else {}) or {}
         except yaml.YAMLError as error:
             raise Refusal(f"cannot read Compose override: {error}") from error
-        services = document.setdefault("services", {})
-        api = services.setdefault("api", {})
+        self.configure(document.setdefault("services", {}).setdefault("api", {}))
+        self.take_backups()
+        try:
+            self.enter("switching")
+            # JSON is a valid Compose YAML document. Existing unrelated keys
+            # remain in the override, including profiles and other services.
+            self.write_override(document)
+            self.compose(self.stack, "config", "-q")
+        except ERRORS:
+            try:
+                self.undo_settings()
+            except ERRORS as rollback:
+                self.outcome = "partial"
+                raise Refusal(f"Compose override requires recovery from {self.journal}: {rollback}") from rollback
+            raise
+
+    def configure(self, api):
+        """Give the API the gate worker of its own version and the catalog."""
         env = api.setdefault("environment", {})
         if isinstance(env, list):
             env = dict(item.split("=", 1) if "=" in item else (item, None) for item in env)
@@ -1505,20 +1666,6 @@ class Installation:
                       else (mount.split(":") + [""])[1]) != "/run/runtime-compatibility"]
         volumes.append({"type": "bind", "source": str(self.catalog_root),
                         "target": "/run/runtime-compatibility", "read_only": True})
-        self.take_backups()
-        try:
-            self.enter("switching")
-            # JSON is a valid Compose YAML document. Existing unrelated keys
-            # remain in the override, including profiles and other services.
-            self.write_override(document)
-            self.compose(self.stack, "config", "-q")
-        except ERRORS:
-            try:
-                self.undo_settings()
-            except ERRORS as rollback:
-                self.outcome = "partial"
-                raise Refusal(f"Compose override requires recovery from {self.journal}: {rollback}") from rollback
-            raise
 
     def write_override(self, document):
         with tempfile.TemporaryDirectory(dir=self.stack) as scratch:
@@ -1546,7 +1693,7 @@ class Installation:
                      seconds=120)
 
     def assert_env_unchanged(self):
-        for target, name in ((self.env, "studio.env"), (self.engine_env, "engine.env")):
+        for target, name in self.environments:
             if target.read_bytes() != (self.journal / name).read_bytes():
                 raise Refusal(f"replaced: {target} changed after its backup")
 
@@ -1555,6 +1702,7 @@ class Installation:
         engine_attempted = False
         first_unhealthy = None
         api_recovered = None
+        removed = None
 
         def api_ready(compose_finished):
             nonlocal first_unhealthy, api_recovered
@@ -1596,15 +1744,7 @@ class Installation:
                 raise Refusal("integration lane busy at the server switch")
             if not self.healthy(self.stack, "api", self.base_images["api"]):
                 raise Refusal("live API is unhealthy before the switch")
-            document = json.loads(self.override_path.read_text())
-            document["services"]["api"]["image"] = self.refs["api"]
-            document["services"].setdefault("frontend", {})["image"] = self.refs["web"]
-            self.write_override(document)
-            env_set(self.env, {"STUDIO_VERSION": self.tag})
-            env_set(self.engine_env, {"ENGINE_VERSION": self.commit[:9],
-                                      "ORCHESTRATOR_ENGINE_IMAGE_REF": self.refs["engine"]})
-            self.compose(self.stack, "config", "-q")
-            self.compose(self.engine, "config", "-q")
+            self.select_images()
             self.assert_original()
             if self.web_root is not None:
                 claim_web_releases(self.web_root, self.web_releases)
@@ -1617,13 +1757,16 @@ class Installation:
                 self.outage = 0
             elif api_recovered is not None:
                 self.outage = round(api_recovered - first_unhealthy)
-            self.healthy_frontend()
-            engine_attempted = True
-            self.up(self.engine, "orchestrator-engine")
-            wait_until(180, 3, lambda: self.healthy(self.engine, "orchestrator-engine", self.ids["engine"]),
-                       "engine health timed out")
-            for path in (self.env, self.stack, self.engine_env, self.engine_env.parent):
+            if self.kind != SERVER_ONLY:
+                self.healthy_frontend()
+                removed = self.remove_live_link()
+                engine_attempted = True
+                self.up(self.engine, "orchestrator-engine")
+                wait_until(180, 3, lambda: self.healthy(self.engine, "orchestrator-engine", self.ids["engine"]),
+                           "engine health timed out")
+            for path, _ in self.environments:
                 sync(path)
+                sync(path.parent)
             self.enter("live")
         except ERRORS as error:
             ignore_signals()
@@ -1648,18 +1791,32 @@ class Installation:
             raise
         self.open_admission()
         self.close_transaction()
-        return self.prune_after_switch()
+        return "\n".join(filter(None, (removed, self.prune_after_switch(), self.prune_live_versions()))) or None
+
+    def select_images(self):
+        """Name the new images in the settings."""
+        document = json.loads(self.override_path.read_text())
+        document["services"]["api"]["image"] = self.refs["api"]
+        if self.kind != SERVER_ONLY:
+            document["services"].setdefault("frontend", {})["image"] = self.refs["web"]
+        self.write_override(document)
+        if self.kind != SERVER_ONLY:
+            env_set(self.env, {"STUDIO_VERSION": self.tag})
+            env_set(self.engine_env, {"ENGINE_VERSION": self.commit[:9],
+                                      "ORCHESTRATOR_ENGINE_IMAGE_REF": self.refs["engine"]})
+            self.compose(self.engine, "config", "-q")
+        self.compose(self.stack, "config", "-q")
 
     def observe_switch(self, observe):
         # Use the same Compose command as up(), with its own deadline so a
         # stalled Compose process cannot outlive this transaction.
         with (self.journal / "compose-switch.log").open("w") as log:
             argv, options = self.compose_call(self.stack, "up", "-d", "--no-deps", "--no-build",
-                                              "--pull", "never", "api", "frontend")
+                                              "--pull", "never", *self.services)
             with subprocess.Popen(["timeout", "120", *argv], **options, stdout=log,
                                   stderr=subprocess.STDOUT) as process:
                 try:
-                    deadline = time.monotonic() + 180
+                    deadline = time.monotonic() + self.health_seconds
                     while time.monotonic() < deadline:
                         code = process.poll()
                         if code:
@@ -1834,6 +1991,10 @@ class Recovery(Installation):
         self.phase, self.cause = self.found, _ = state["phase"], state["cause"]
         self.commit, self.previous = state["commit"], state["fromCommit"]
         self.ids, self.base_images = state["images"], state["oldImages"]
+        # Attempts of an earlier script version have no such note.
+        if live := state.get("webLive"):
+            self.live_root, self.live_noted = Path(live["root"]), live["target"]
+        self.kind = state.get("kind")
         if state["serverOnly"]:
             self.actions, self.OUTCOMES = PreparedSwitch.actions, {**self.OUTCOMES, "live": "succeeded"}
 
@@ -1940,67 +2101,20 @@ rm -rf -- "$1"' sh "$1"
 """
 
 
-class Preparation(PreparedResult, Installation):
-    """Build one commit and prepare it on the installation. Never changes a running container."""
-    needs_token = False
+class Builder(Installation):
+    """Build from a commit on this host, record what was made and remove what older attempts made."""
 
     def __init__(self, config, commit, skip_review):
         super().__init__(config, commit, skip_review)
-        self.outcome = PreparedResult.outcome
-        self.release_id = self.worker_commit = self.review_id = None
-        self.owner_facts = self.service_update = None
         self.ledgers = self.journal_root / "artifacts"
 
-    def artifacts(self):
-        return {
-            "images": {role: {"ref": ref, "id": self.ids.get(role)} for role, ref in self.refs.items()},
-            "agentHostReleaseId": self.release_id, "workerCommit": self.worker_commit,
-            "reviewImage": {"ref": self.review_ref, "id": self.review_id} if self.review_id else None,
-            "verification": self.check and {key: self.check[key] for key in ("result", "repeatedTests")},
-            "ownerFacts": self.owner_facts, "serviceUpdate": self.service_update,
-        }
-
-    def stack_check(self):
-        """Name what the Owner and the operator should know about this version. Never stops the attempt."""
-        comparison = self.compare_stack()
-        self.owner_facts = owner_facts(self.version_facts.get(self.base_images["api"]),
-                                       self.version_facts.get(self.ids["api"]),
-                                       None if comparison is None else comparison[0])
-        self.service_update = self.brings_service()
-        return "\n".join((stack_report(comparison), owner_report(self.owner_facts), "Deploy service: " + (
-            "this version brings a new one. The installed one stays until a person updates it."
-            if self.service_update else "no change")))
-
-    def brings_service(self):
-        """Whether the commit changes the deploy service since the installed one. True if that cannot be read."""
-        try:
-            installed = "HEAD" if SOURCE == ROOT else revision(ROOT.name)
-            return bool(run(["git", "-C", SOURCE, "diff", "--name-only", f"{installed}...{self.commit}",
-                             "--", *SERVICE_PATHS]))
-        except Abort:
-            raise
-        except ERRORS:
-            return True
-
-    def builds(self):
-        self.observe_live()
-        self.remove_old_artifacts()
-        self.require_space()
-        self.copy_commit_to_gate()
-        with tempfile.TemporaryDirectory(dir=self.journal) as scratch:
-            scratch = Path(scratch)
-            source = scratch / "source"
-            source.mkdir()
-            run(["git", "--no-replace-objects", "-C", SOURCE, "archive", "-o", scratch / "source.tar", self.commit],
-                seconds=300)
-            run(["tar", "-xf", scratch / "source.tar", "-C", source], seconds=300)
-            with self.producer("images"):
-                self.build_images(source)
-            with self.producer("runner"):
-                self.build_runner(source)
-            self.build_worker(source, scratch)
-        self.check_builds()
-        self.release_id, self.worker_commit = self.runner_release_id(), self.commit
+    def export_source(self, scratch):
+        source = scratch / "source"
+        source.mkdir()
+        run(["git", "--no-replace-objects", "-C", SOURCE, "archive", "-o", scratch / "source.tar", self.commit],
+            seconds=300)
+        run(["tar", "-xf", scratch / "source.tar", "-C", source], seconds=300)
+        return source
 
     def require_space(self):
         for name, path in self.disks():
@@ -2042,6 +2156,8 @@ class Preparation(PreparedResult, Installation):
     def build_images(self, source):
         for role, dockerfile in (("api", "backend/Dockerfile"), ("web", "frontend/Dockerfile"),
                                  ("engine", "orchestrator-engine/Dockerfile")):
+            if role not in self.refs:
+                continue
             ref = self.refs[role]
             if self.image_exists(ref):
                 if docker("image", "inspect", "-f", IMAGE_REVISION, ref) != self.commit:
@@ -2136,6 +2252,16 @@ class Preparation(PreparedResult, Installation):
             self.ledgers.mkdir(mode=0o700, exist_ok=True)
             write_catalog_file(self.ledgers / f"{self.commit}.json", [*entries, [kind, name]])
 
+    def live_commits(self):
+        """The commits of all live parts. After a server-only switch the server is newer than the others."""
+        return {self.previous, self.live_worker(), *(self.part_commit(stack, service)
+                                                     for stack, service, _ in self.all_parts[1:])}
+
+    def live_worker(self):
+        """The commit of the gate worker that the API uses, from <releases>/<commit>/backend."""
+        path = self.api_environment().get("RemoteGate__WorkerPath")
+        return Path(path).parent.name if path else None
+
     def version_before_live(self):
         switches = []
         try:
@@ -2159,11 +2285,18 @@ class Preparation(PreparedResult, Installation):
     def remove_old_artifacts(self):
         """Remove what older attempts of this service made, except for versions still in use or in reach."""
         # The deploy lock is held, so a scratch directory here belongs to a killed attempt.
-        for path in self.journal_root.glob("prepare-*/tmp*"):
+        for path in self.journal_root.glob("*/tmp*"):
             if path.is_dir() and not path.is_symlink():
                 shutil.rmtree(path)
+        try:
+            live = self.live_commits()
+        except Abort:
+            raise
+        except ERRORS as error:
+            print(f"Keeping all older artifacts: a live version is unknown: {error}", flush=True)
+            return
         before_live = self.version_before_live()
-        keep = {self.commit, self.previous, before_live, self.last_prepared()}
+        keep = {self.commit, before_live, self.last_prepared()} | live
         for path in sorted(self.ledgers.glob("*.json")):
             commit = revision(path.stem)
             if commit in keep:
@@ -2213,13 +2346,169 @@ class Preparation(PreparedResult, Installation):
             status_dir.rmdir()
 
 
+class Preparation(PreparedResult, Builder):
+    """Build one commit and prepare it on the installation. Never changes a running container."""
+    needs_token = False
+
+    def __init__(self, config, commit, skip_review):
+        super().__init__(config, commit, skip_review)
+        self.outcome = PreparedResult.outcome
+        self.release_id = self.worker_commit = self.review_id = None
+        self.owner_facts = self.service_update = None
+
+    def artifacts(self):
+        return {
+            "images": {role: {"ref": ref, "id": self.ids.get(role)} for role, ref in self.refs.items()},
+            "agentHostReleaseId": self.release_id, "workerCommit": self.worker_commit,
+            "reviewImage": {"ref": self.review_ref, "id": self.review_id} if self.review_id else None,
+            "verification": self.check and {key: self.check[key] for key in ("result", "repeatedTests")},
+            "ownerFacts": self.owner_facts, "serviceUpdate": self.service_update,
+        }
+
+    def stack_check(self):
+        """Name what the Owner and the operator should know about this version. Never stops the attempt."""
+        comparison = self.compare_stack()
+        self.owner_facts = owner_facts(self.version_facts.get(self.base_images["api"]),
+                                       self.version_facts.get(self.ids["api"]),
+                                       None if comparison is None else comparison[0])
+        self.service_update = self.brings_service()
+        return "\n".join((stack_report(comparison), owner_report(self.owner_facts), "Deploy service: " + (
+            "this version brings a new one. The installed one stays until a person updates it."
+            if self.service_update else "no change")))
+
+    def brings_service(self):
+        """Whether the commit changes the deploy service since the installed one. True if that cannot be read."""
+        try:
+            installed = "HEAD" if SOURCE == ROOT else revision(ROOT.name)
+            return bool(run(["git", "-C", SOURCE, "diff", "--name-only", f"{installed}...{self.commit}",
+                             "--", *SERVICE_PATHS]))
+        except Abort:
+            raise
+        except ERRORS:
+            return True
+
+    def builds(self):
+        self.observe_live()
+        self.remove_old_artifacts()
+        self.require_space()
+        self.copy_commit_to_gate()
+        with tempfile.TemporaryDirectory(dir=self.journal) as scratch:
+            scratch = Path(scratch)
+            source = self.export_source(scratch)
+            with self.producer("images"):
+                self.build_images(source)
+            with self.producer("runner"):
+                self.build_runner(source)
+            self.build_worker(source, scratch)
+        self.check_builds()
+        self.release_id, self.worker_commit = self.runner_release_id(), self.commit
+
+
+class ServerOnly(Builder):
+    """Build and switch only the API container. All other parts keep their versions."""
+    kind = SERVER_ONLY
+    actions = ("scope", "verification", "builds", "catalog_before", "preflight",
+               "switch_window", "idle_lane", "override", "switch")
+    health_seconds = 240
+    # The live version starts on the same copy after the new one. Each start has 240 seconds.
+    trial_options = ("--then-live",)
+    trial_seconds = 720
+
+    def __init__(self, config, commit, short_check):
+        super().__init__(config, commit, not config.get("review"))
+        self.refs = {"api": self.refs["api"]}
+        self.short_check = short_check
+
+    @contextmanager
+    def attempt(self, record_id):
+        with super().attempt(record_id):
+            self.observe_live()
+            self.unchanged = self.other_versions()
+            yield
+
+    def facts(self):
+        return {"kind": self.kind, "unchangedVersions": self.unchanged}
+
+    def other_versions(self):
+        """The versions that stay. They are only reported, so one that cannot be read does not stop the attempt."""
+        reads = {service: lambda stack=stack, service=service: self.part_commit(stack, service)
+                 for stack, service, _ in self.all_parts[1:]}
+        reads["agent-host"] = lambda: self.absolute(self.studio["runnerCurrent"]).resolve(strict=True).name
+        reads["gate-worker"] = lambda: self.live_worker() or "none"
+        if self.review:
+            reads["review-host"] = self.review_versions
+        versions = {}
+        for name, read in reads.items():
+            try:
+                versions[name] = read()
+            except Abort:
+                raise
+            except ERRORS as error:
+                print(f"The version of {name} is unknown: {error}", file=sys.stderr, flush=True)
+                versions[name] = "unknown"
+        return versions
+
+    def review_versions(self):
+        commits = set()
+        for service in self.review["services"]:
+            container = self.review_compose("ps", "-aq", service)
+            image = run(self.review_command("docker", "inspect", "-f", "{{.Image}}", container))
+            commits.add(revision(run(self.review_command("docker", "image", "inspect", "-f", IMAGE_REVISION, image))))
+        return commits.pop() if len(commits) == 1 else "+".join(sorted(commit[:9] for commit in commits))
+
+    def scope(self):
+        if self.commit == self.previous:
+            raise Refusal(f"{self.commit} is already the live server commit")
+        git = ["git", "--no-replace-objects", "-C", SOURCE]
+        if self.previous not in run([*git, "rev-list", "--first-parent", self.commit]).splitlines():
+            raise Refusal(f"the first-parent history of {self.commit} does not contain "
+                          f"the live server commit {self.previous}")
+        # Without rename detection a moved file counts at both places.
+        files = [name for name in run([*git, "diff", "--name-only", "--no-renames", "-z", self.previous,
+                                       self.commit]).split("\0") if name]
+        require_server_change(files)
+        versions = ", ".join(f"{name} {value[:9] if re.fullmatch(r'[0-9a-f]{40}', value) else value}"
+                             for name, value in self.unchanged.items())
+        note = f"Server only: {self.previous[:9]} to {self.commit[:9]}. Unchanged: {versions}."
+        web = sum(name.startswith(WEB_FOLDER) for name in files)
+        return note + (f" Not switched: {web} changed file(s) below {WEB_FOLDER}." if web else "")
+
+    def verification(self, reason):
+        """Only read a finished check. This option never starts one."""
+        if self.short_check:
+            check = result_of(json.loads(self.short_check.read_text()), self.commit, "short")
+            if check.get("result") != "green":
+                raise Refusal(f"the short check is not green: {check.get('result')}")
+            write_catalog_file(self.journal / "verification.json", {**check, "shortCheck": True})
+            return f"Only a short check was used, no full check: {self.short_check}"
+        check = self.stored_result(self.commit)
+        if check is None:
+            raise Refusal(f"no full check of {self.commit} has ended; run it first or use --short-check")
+        return self.judge(result_of(check, self.commit), reason)
+
+    def builds(self):
+        self.remove_old_artifacts()
+        self.require_space()
+        with tempfile.TemporaryDirectory(dir=self.journal) as scratch:
+            self.build_images(self.export_source(Path(scratch)))
+        self.read_images()
+
+    def other_readers(self, scratch, readers):
+        """The other parts stay, and so do their catalog rows."""
+
+    def retain_web_assets(self, services):
+        """The web container stays."""
+
+    def configure(self, api):
+        """The gate worker and the catalog mount stay."""
+
+
 def execute(driver, record, args, reporter):
     notes = []
     error = None
     reporter.hook_start(record, driver, args.skip_kori)
-    for index, (name, action, kind) in enumerate(STEPS, 1):
-        if action not in driver.actions:
-            continue
+    for action in driver.actions:
+        index, name, kind = STEP_OF[action]
         step = {"name": name, "startedAtUtc": timestamp()}
         print(f"{index:02}. {name}" + (" [skipped]" if args.skip_kori and index in (3, 12) else ""),
               flush=True)
@@ -2236,7 +2525,7 @@ def execute(driver, record, args, reporter):
                 step["outcome"] = "succeeded"
                 if note:
                     step["note"] = "\n".join(filter(None, (step.get("note"), note)))
-                    if action in ("verification", "preflight", "switch") and note != "planned":
+                    if action in ("scope", "verification", "preflight", "switch") and note != "planned":
                         print(note, flush=True)
                         notes.append(note)
         except ERRORS as caught:
@@ -2316,6 +2605,10 @@ def main():
                         help="switch the server to a finished --prepare-only attempt: steps 5, 6, 8 and 9")
     parser.add_argument("--hosts", action="store_true",
                         help="run steps 10 to 13 for a --prepared attempt that is live on the server")
+    parser.add_argument("--server-only", action="store_true",
+                        help="build and switch only the API container after a trial start and a trial way back")
+    parser.add_argument("--short-check", metavar="FILE", type=Path,
+                        help="green result.json of a short check, for --server-only without a green full check")
     parser.add_argument("--resume", action="store_true",
                         help="finish or take back an interrupted switch, according to its phase")
     parser.add_argument("--config", type=Path, default=Path(os.environ.get(
@@ -2325,9 +2618,14 @@ def main():
         parser.error("--accept-red-verification requires a nonempty reason")
     if sum(map(bool, (args.commit, args.prune_web_assets, args.switch, args.resume))) != 1 or (not args.commit and (
             args.check_stack or args.dry_run or args.prepare_only or args.prepared or args.hosts or args.skip_kori
-            or args.accept_red_verification)):
+            or args.server_only or args.short_check or args.accept_red_verification)):
         parser.error("use one of --commit, --prune-web-assets, --switch and --resume; "
                      "the other options need --commit")
+    if args.short_check and not args.server_only:
+        parser.error("--short-check requires --server-only")
+    if args.server_only and (args.check_stack or args.dry_run or args.prepare_only or args.prepared or args.hosts
+                             or args.skip_kori or args.accept_red_verification):
+        parser.error("--server-only can be combined only with --short-check")
     if args.hosts and not args.prepared:
         parser.error("--hosts requires --prepared")
     if args.check_stack != bool(args.live_commit) or (args.check_stack and args.dry_run):
@@ -2371,6 +2669,9 @@ def main():
             # Images and releases take their file modes from here. The journal stays private by its directory.
             os.umask(0o022)
             driver = Rehearsal(config, commit) if "fixture" in config else Preparation(config, commit, args.skip_kori)
+        elif args.server_only:
+            os.umask(0o022)
+            driver = ServerOnly(config, commit, args.short_check)
         else:
             # The server switch leaves the review host alone.
             args.skip_kori = args.skip_kori or bool(args.switch)
@@ -2380,6 +2681,8 @@ def main():
                 driver.use_prepared(args.switch or args.prepared)
         with driver.attempt(record_id):
             record.update(version=driver.version, fromCommit=driver.previous)
+            if args.server_only:
+                record.update(driver.facts())
             driver.save(record)
             # Deployment history and run reporting describe deploys, not preparations.
             return execute(driver, record, args, RunReporter({} if args.prepare_only else config, args))

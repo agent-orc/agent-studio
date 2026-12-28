@@ -23,6 +23,7 @@ namespace AgentStudio.Tests;
 /// the resolver used by the audit import and the marks agrees with the router,
 /// and the Owner's report lists unused routes with their studio-op and alias marks.
 /// </summary>
+[Trait("Category", "Guard")]
 public sealed class RouteUsageHostTests : IDisposable
 {
     private const string Password = "correct horse battery staple!";

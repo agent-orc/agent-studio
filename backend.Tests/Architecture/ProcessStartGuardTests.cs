@@ -25,6 +25,7 @@ public sealed partial class ProcessStartGuardTests
     ];
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Every_process_start_is_hidden_on_windows()
     {
         var sites = ScanRepository();

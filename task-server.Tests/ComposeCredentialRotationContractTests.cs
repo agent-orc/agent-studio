@@ -22,6 +22,7 @@ namespace TaskServer.Tests;
 /// surfaced only in the one-box smoke. These tests post the exact request plan
 /// the script renders, so a contract change fails here first.
 /// </summary>
+[Trait("Category", "Guard")]
 public sealed class ComposeCredentialRotationContractTests
 {
     private static readonly JsonSerializerOptions StrictWire = new(JsonSerializerDefaults.Web)

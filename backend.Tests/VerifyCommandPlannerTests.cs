@@ -764,6 +764,7 @@ public sealed class VerifyCommandPlannerTests : IDisposable
     // ---- Real case: this repo (agent-studio) ------------------------------
 
     [SkippableFact]
+    [Trait("Category", "Guard")]
     public void RealCase_ThisRepo_UsesRepositoryDefinition()
     {
         // The TE-2 finding was a real mixed repo escalating on a hardcoded path.

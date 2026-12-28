@@ -41,33 +41,50 @@
             Referrer-Policy same-origin
             X-Content-Type-Options nosniff
         }
-        # Hashed bundles of earlier releases stay available to open tabs
-        # (AGT-4548). The deploy adapter stages them in the read-only
-        # retained directory. Shared URLs have identical bytes in both roots,
-        # and index.html always comes from this release.
+        # A file comes from the quick interface change behind the link
+        # /srv/live/current (AGT-5569), then from the image, then from the
+        # hashed bundles that the deploy adapter retains from earlier releases
+        # for open tabs (AGT-4548). Every request resolves the link again, so
+        # a switch needs no restart. pass_thru continues with the next place
+        # if the link changes between the match and the read.
+        @file not path /index.html
+        @live file {
+            root /srv/live/current
+            try_files {path}
+        }
         @current file {
             root /srv/studio
             try_files {path}
         }
-        @retained {
-            not path /index.html
-            file {
-                root /srv/retained
-                try_files {path}
-            }
+        @retained file {
+            root /srv/retained
+            try_files {path}
         }
         route {
-            root * /srv/studio
-            handle @current {
-                file_server
+            route @file {
+                file_server @live {
+                    root /srv/live/current
+                    pass_thru
+                }
+                file_server @current {
+                    root /srv/studio
+                    pass_thru
+                }
+                file_server @retained {
+                    root /srv/retained
+                    pass_thru
+                }
             }
-            handle @retained {
-                root * /srv/retained
-                file_server
+            # The start page, also for every application route. It never comes
+            # from the retained files.
+            header Cache-Control no-cache
+            rewrite * /index.html
+            file_server {
+                root /srv/live/current
+                pass_thru
             }
-            handle {
-                rewrite * /index.html
-                file_server
+            file_server {
+                root /srv/studio
             }
         }
     }

@@ -4,6 +4,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
 import { of } from 'rxjs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { SUB_APP_MENU } from '../../../../core/navigation/sub-app-menu.port';
 import { AuthService } from '../../../../services/auth.service';
 import { AccountControlComponent } from './account-control';
 
@@ -18,23 +19,25 @@ describe('AccountControlComponent', () => {
       status, networkedAuthenticated: signal(networked), logout: vi.fn(() => of(undefined)),
       listSessions: vi.fn(() => of([])),
     };
+    const enter = vi.fn();
     await TestBed.configureTestingModule({
       imports: [AccountControlComponent],
       providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(),
-        { provide: AuthService, useValue: auth }],
+        { provide: AuthService, useValue: auth },
+        { provide: SUB_APP_MENU, useValue: { apps: [{ id: 'morning-round', name: 'Morning round', state: 'experiment' }], enter } }],
     }).compileComponents();
     const fixture = TestBed.createComponent(AccountControlComponent);
     fixture.componentRef.setInput('menu', menu);
     fixture.componentRef.setInput('themePreference', 'system');
     fixture.detectChanges();
     await fixture.whenStable();
-    return { fixture, host: fixture.nativeElement as HTMLElement, auth };
+    return { fixture, host: fixture.nativeElement as HTMLElement, auth, enter };
   }
 
   const rows = () => Array.from(document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'));
 
   it('offers the theme, Sessions and sign-out from the desktop account menu', async () => {
-    const { fixture, host, auth } = await setup(true, true);
+    const { fixture, host, auth, enter } = await setup(true, true);
     const trigger = host.querySelector<HTMLButtonElement>('[data-testid="studio-titlebar-account"]')!;
     expect(host.querySelector('.account-control__initials')?.textContent?.trim()).toBe('AL');
     expect(host.querySelector('.account-control__name')?.textContent?.trim()).toBe('Ada Lovelace');
@@ -49,6 +52,12 @@ describe('AccountControlComponent', () => {
     rows()[1].click();
     await fixture.whenStable();
     expect(themes).toEqual(['dark']);
+
+    trigger.click();
+    await fixture.whenStable();
+    rows()[3].click();
+    await fixture.whenStable();
+    expect(enter).toHaveBeenCalledWith('morning-round');
 
     trigger.click();
     await fixture.whenStable();

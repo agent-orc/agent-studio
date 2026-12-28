@@ -48,6 +48,7 @@ public sealed class DispatchReplayTests(ITestOutputHelper output)
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void StoredWaveForecastsReproduceDossierPairF1()
     {
         using var wave = Wave();
@@ -82,6 +83,7 @@ public sealed class DispatchReplayTests(ITestOutputHelper output)
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void OriginalFindingTextsRecoverDossierCitationsForAtLeastFiftyCards()
     {
         using var wave = Wave();
