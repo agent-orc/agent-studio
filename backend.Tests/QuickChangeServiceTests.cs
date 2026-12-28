@@ -37,6 +37,8 @@ public sealed partial class QuickChangeServiceTests : IDisposable
     private DateTime Now => _clock.GetUtcNow().UtcDateTime;
     private readonly List<DeployJob> _jobs = [];
     private WebApplicationFactory<Program>? _factory;
+    /// <summary>AGT-5570: the running Studio is built from the test project.</summary>
+    private bool _sourceOfStudio;
 
     public QuickChangeServiceTests()
     {
@@ -267,6 +269,7 @@ public sealed partial class QuickChangeServiceTests : IDisposable
             builder.UseSetting("WatchPaths:0:RootPath", _repo);
             builder.UseSetting("WatchPaths:0:RepositoryPath", _repo);
             builder.UseSetting("Logging:BackendFile:LogDirectory", Path.Combine(_root, "logs"));
+            if (_sourceOfStudio) builder.UseSetting("InstanceDeploy:SourceProject", Project);
             builder.ConfigureTestServices(services =>
             {
                 TestHostFactory.RemoveBackgroundHostedServices(services);
