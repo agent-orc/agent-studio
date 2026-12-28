@@ -31,6 +31,7 @@ public sealed partial class PostMergeIncidentService
         lock (_gate)
         {
             ApplyPendingReceipts(project, _store.Read(project.Id), run);
+            RecordMissedFaults(project);
         }
     }
 
@@ -70,13 +71,13 @@ public sealed partial class PostMergeIncidentService
                 [], LiftCondition, memoryReason, run.Id, run.TipSha, "", run.Id, SystemPrincipal, _clock.GetUtcNow()));
             return;
         }
-        if (run.HasMissingEnvelopeEvidence())
+        if (run.MissingEnvelopeSignal() is { } signal)
         {
-            var test = run.TestVerdicts?.FirstOrDefault()?.Test ?? TestEnvelope.CanaryName;
+            var test = PostMergeEnvironmentFault.SignalSubject(signal);
             var facts = new RedTestTriageFacts(test, "receipt", RedTestCategory.Base)
             { EnvelopeCanary = RedTestResult.Fail, IncidentFingerprint = run.Id };
             var decision = MonolithTransitionAdapter.RedTestTriage(facts);
-            var envelopeReason = decision.Decisions.Single().Reason;
+            var envelopeReason = decision.Decisions.Single().Reason + " " + PostMergeEnvironmentFault.SignalDetail(run, signal);
             _guardian.Evaluate(project.Id, run, facts, decision, _clock.GetUtcNow(), run.Id + ":envelope");
             if (laterRuns is null)
                 _store.SetDevelopDisposition(project.Id, state.LineStop is null ? "inconclusive" : "red", state.LineStop, run.Id);
@@ -366,9 +367,18 @@ public sealed partial class PostMergeIncidentService
                             incident.Action == "Revert" ? RedDevelopRepairAction.Revert : RedDevelopRepairAction.FixForward,
                             fingerprint), project.StorageLocation))
                     throw new InvalidOperationException("The red-test repair could not receive updated evidence.");
+                // AGT-5584: a later run can confirm another merge as the cause.
+                var confirmed = decision.Classification == RedTestClassification.Regression
+                    && decision.AttributedMerge is { } cause && cause != incident.AttributedMerge ? cause : null;
+                var confirmedCard = confirmed == failure?.AttributedMerge ? failure?.AttributedTaskId : null;
                 _store.UpdateIncidents(project.Id, items => items.Select(item => item.TestId == incident.TestId
                     && item.Fingerprint == fingerprint && item.ResolvedAtUtc is null
-                        ? item with { LatestEvidenceRunId = run.Id } : item).ToArray());
+                        ? item with
+                        {
+                            LatestEvidenceRunId = run.Id,
+                            AttributedMerge = confirmed ?? item.AttributedMerge,
+                            OriginalTaskId = confirmed is null ? item.OriginalTaskId : confirmedCard,
+                        } : item).ToArray());
             }
             foreach (var action in actions)
                 ApplyAction(project, run, test, fingerprint, incident, facts, action, principal, observations);

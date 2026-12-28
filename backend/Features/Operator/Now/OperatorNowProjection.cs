@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using AgentStudio.Deploy;
 using AgentStudio.Pipeline;
+using AgentStudio.Runner;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Tokens;
 
@@ -244,6 +245,10 @@ internal static partial class OperatorNowProjection
             .GroupBy(row => row.Provider, StringComparer.Ordinal)
             .Select(group => group.MaxBy(row => row.UsedPercent)!)
             .OrderBy(row => row.Provider, StringComparer.Ordinal).ToArray();
+
+    /// <summary>Recoveries a person has to decide; trivial metadata sidecars are left out, as in the Studio's status bar.</summary>
+    public static int Recoveries(IEnumerable<PendingCrashRecovery> pending)
+        => pending.Count(item => item.Classification != CrashRecoveryClassifications.Trivial);
 
     // ---- Text and size ----------------------------------------------------
 

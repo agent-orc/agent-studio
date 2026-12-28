@@ -66,6 +66,7 @@ public sealed partial class TeamMemberRunReasonsTests
         Assert.Equal("The session waits. The reason has no description yet.", TeamMemberRunReasons.Text("some-new-code"));
         Assert.Equal("The session waits. The reason has no description yet.", TeamMemberRunReasons.Text(null));
         Assert.Equal("Cards in Ready go first.", TeamMemberRunReasons.Text("ready-card-waiting"));
+        Assert.Equal("The answer proposed an improvement without a valid target.", TeamMemberRunReasons.Text("proposal-improvement-invalid"));
     }
 
     // A code directly after a construct that returns, assigns or stores a reason.

@@ -313,18 +313,19 @@ already and never refreshes the task index.
 | `running` | At most 20 cards, latest step first: `key`, `title`, `project`, `step` (`coding`, `review` or `merge`), `minutes` in that step, `steps` with their times, and `summary`, the short version of the card, when it has one |
 | `version` | `name` without a commit hash, `switchedAt` and `healthy` of the last recorded switch of this server. `healthy` is null while a switch runs or when none is recorded |
 | `subscriptions` | Per AI provider with a current weekly reading: `usedPercent` of the most used weekly window and `resetsAt`. A provider without a current reading is left out |
+| `recoveries` | Number of changes the Studio found after a crash that wait for a person to decide, without the trivial metadata files. `null` when it cannot be read or the caller may not see it |
 | `unavailable` | Names of the parts that could not be read |
 
 A part that cannot be read is `null` and named in `unavailable`; the route still
 answers 200 with the other parts. The names are `timeZone`, `running`, `counts`,
-`days`, `health`, `version` and `subscriptions`. `health` can be named and still
-carry a value: then some of its checks did not answer, and `good` means only
+`days`, `health`, `version`, `subscriptions` and `recoveries`. `health` can be
+named and still carry a value: then some of its checks did not answer, and `good` means only
 that the others found nothing.
 
-Host, server load and subscription facts belong to the installation. A caller
-without installation-wide `workspace.operate` gets an empty `subscriptions`
-list and a `health` built from the readable attention items; neither is named
-as unavailable. A caller who cannot read the project this server is deployed
+Host, server load, subscription and recovery facts belong to the installation. A
+caller without installation-wide `workspace.operate` gets an empty
+`subscriptions` list, `null` for `recoveries` and a `health` built from the
+readable attention items; none of them is named as unavailable. A caller who cannot read the project this server is deployed
 from gets no switch record in `version`.
 
 ## Queue evidence
@@ -788,7 +789,8 @@ never started is not. The answer stays below 60 KB with 30 members and 20 goals
 of 20 steps each.
 
 `GET .../team-members/brief/goals/{projectId}/{key}` returns one goal or limit
-with `goal`, `who` (takes the next step), `steps`, the last eight `journal`
+with `goal`, `responsible` (see [Goals](goals.md#responsible-member); empty
+fields are left out), `who` (takes the next step), `steps`, the last eight `journal`
 entries and `documents`. It also answers for a finished goal; an unknown,
 unreadable or drafted goal is 404 `goal-not-found`.
 `GET .../team-members/brief/members/{instanceId}` returns `member`, `purpose`,

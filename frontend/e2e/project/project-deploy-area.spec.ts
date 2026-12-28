@@ -682,6 +682,33 @@ test.describe('Project Deploy area (mocked)', () => {
     await capture(page, 'operations-older-release');
   });
 
+  test('a run link from Improvements opens Operations and marks that after-merge run', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openDeploy(page, fullMocks());
+    await page.route(`**/api/projects/${PROJECT}/post-merge-runs`, route => answer(route, ['run-3', 'run-2', 'run-1'].map(id => ({
+      id, kind: 'window', status: 'red', tipSha: id.padEnd(40, '0'), startedAtUtc: '2026-10-19T09:00:00Z', executionHost: 'host-1' }))));
+    await page.route(`**${DEPLOY}/operations`, route => answer(route, {
+      project: PROJECT, since: '2026-09-20T00:00:00Z', until: '2026-10-20T00:00:00Z', environments: [],
+      dora: { successfulProductionDeploys: 0, deploysPerWeek: null, medianCardToProductionHours: null,
+        cardsMeasured: 0, changeFailureRate: null, medianRecoveryHours: null, recoveriesMeasured: 0 },
+    }));
+    await page.evaluate(() => { window.location.hash = '#/projects/website/deploy?view=operations&run=run-2'; });
+    const marked = page.getByTestId('after-merge-runs').locator('tr[aria-current="true"]');
+    await expect(marked).toHaveAttribute('data-run', 'run-2');
+    await expect(marked).toBeInViewport();
+    await expect(page.getByTestId('error-dialog-overlay')).toBeHidden();
+    fs.mkdirSync(results, { recursive: true });
+    for (const [width, height] of [[1440, 900], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      for (const theme of ['light', 'dark'] as const) {
+        await setTheme(page, theme);
+        await marked.evaluate(row => row.scrollIntoView({ block: 'center' }));
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+        await page.screenshot({ path: path.join(results, `operations-linked-run--${width}x${height}--${theme}--mocked.png`), animations: 'disabled' });
+      }
+    }
+  });
+
   test('Operations shows a slow trace waterfall and opens it from a log line', async ({ page }) => {
     await openDeploy(page, fullMocks());
     const traceId = '11111111111111111111111111111111';

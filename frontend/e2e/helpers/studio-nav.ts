@@ -116,6 +116,15 @@ export async function openBoardFilters(page: Page): Promise<Locator> {
   return panel;
 }
 
+/** The project chat button: in the footer from 768 px, in the header's More menu below (AGT-5489). */
+export async function toggleProjectChat(page: Page): Promise<void> {
+  const toggle = page.getByTestId('orch-side-sheet-toggle');
+  const more = page.getByTestId('studio-topbar-more');
+  await expect(toggle.or(more).filter({ visible: true }).first()).toBeVisible();
+  if (!(await toggle.isVisible())) await more.click();
+  await toggle.click();
+}
+
 /** The Workspace settings view (the former header Settings button). */
 export async function openWorkspaceSettings(page: Page): Promise<Locator> {
   await openSidebarItem(page, 'settings');

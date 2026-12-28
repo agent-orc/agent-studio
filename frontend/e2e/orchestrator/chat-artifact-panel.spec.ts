@@ -4,6 +4,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { installOrchestratorChatBootstrap } from '../helpers/orchestrator-chat-bootstrap';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
 import { setTheme } from '../helpers/theme';
+import { toggleProjectChat } from '../helpers/studio-nav';
 import { fixtureMilestoneList } from '../../src/app/features/progress-story/testing/milestone-fixtures';
 
 /**
@@ -173,7 +174,7 @@ for (const viewport of VIEWPORTS) {
         await page.goto('/', { waitUntil: 'domcontentloaded' });
         await setTheme(page, theme);
         const sheet = page.getByTestId('orch-side-sheet');
-        if (!(await sheet.isVisible())) await page.getByTestId('orch-side-sheet-toggle').click();
+        if (!(await sheet.isVisible())) await toggleProjectChat(page);
         await expect(sheet.getByTestId('chat-input')).toBeVisible();
         await expect(sheet.getByTestId('orch-artifact-workspace')).toHaveCount(0);
 
