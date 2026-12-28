@@ -100,6 +100,7 @@ Run `npm --prefix frontend run lint` for the frontend lint manifest.
 - [`monolith-networked-firewall.test.sh`](monolith-networked-firewall.test.sh)
 - [`monolith-networked-host-tools.test.py`](monolith-networked-host-tools.test.py)
 - [`monolith-networked-key-escrow.test.sh`](monolith-networked-key-escrow.test.sh)
+- [`monolith-networked-live-interface.test.py`](monolith-networked-live-interface.test.py)
 - [`monolith-seed-cli-auth.sh`](monolith-seed-cli-auth.sh)
 - [`monolith-seed-cli-auth.test.sh`](monolith-seed-cli-auth.test.sh)
 - [`networked-https-e2e-key.sh`](networked-https-e2e-key.sh)
