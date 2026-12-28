@@ -97,6 +97,7 @@ AgentStudio.Deploy.IReleaseCheckRunner | Singleton | factory -> AgentStudio.Depl
 AgentStudio.Deploy.InstanceDeployService | Singleton | AgentStudio.Deploy.InstanceDeployService
 AgentStudio.Deploy.InstanceDeployStore | Singleton | AgentStudio.Deploy.InstanceDeployStore
 AgentStudio.Deploy.IntegrationReleaseService | Singleton | AgentStudio.Deploy.IntegrationReleaseService
+AgentStudio.Deploy.MissingQuickChanges | Singleton | AgentStudio.Deploy.MissingQuickChanges
 AgentStudio.Deploy.ObservedInstallation | Singleton | AgentStudio.Deploy.ObservedInstallation
 AgentStudio.Deploy.ProdPromotionService | Singleton | AgentStudio.Deploy.ProdPromotionService
 AgentStudio.Deploy.ProductStateService | Singleton | AgentStudio.Deploy.ProductStateService

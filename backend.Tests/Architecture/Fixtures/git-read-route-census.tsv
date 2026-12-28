@@ -314,6 +314,7 @@
 /api/projects/{projectName}/deploy/operations	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/deploy/operations/logs	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/deploy/quick-changes	free	-	-	-
+/api/projects/{projectName}/deploy/quick-changes/missing	reachable	gap	Deploy and environments	Containment of live quick changes in a commit
 /api/projects/{projectName}/deploy/quick-changes/{cardKey}	free	-	-	-
 /api/projects/{projectName}/deploy/quick-changes/{cardKey}/pictures/{name}	free	-	-	-
 /api/projects/{projectName}/deploy/release-gate	free	-	-	-

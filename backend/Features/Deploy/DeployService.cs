@@ -78,6 +78,7 @@ public sealed partial class DeployService
     /// <summary>Failed Production runs whose failure card exists or was attempted in this process.</summary>
     private readonly HashSet<string> _failureCardsHandled = new(StringComparer.Ordinal);
     private readonly AgentStudio.Benchmarks.BenchRunStore? _benchRuns;
+    private readonly MissingQuickChanges? _missingQuickChanges;
     private readonly Dictionary<string, (string Signature, DeliveryLaneResponse Value)> _deliveryLaneCache =
         new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, (string Signature, DeliveryColumnsResponse Value)> _deliveryColumnCache =
@@ -97,8 +98,9 @@ public sealed partial class DeployService
         AgentStudio.Projects.HealthCheckStore? health = null,
         IncidentActions? incidentActions = null, TestQuarantineStore? postMergeQuarantines = null,
         IDeployResponsibleMembers? responsibleMembers = null, DeployClassEvidence? classEvidence = null, DeployRecordStore? deployRecords = null,
-        AgentStudio.Benchmarks.BenchRunStore? benchRuns = null)
+        AgentStudio.Benchmarks.BenchRunStore? benchRuns = null, MissingQuickChanges? missingQuickChanges = null)
     {
+        _missingQuickChanges = missingQuickChanges;
         _benchRuns = benchRuns;
         _responsibleMembers = responsibleMembers;
         _deployRecords = deployRecords;
@@ -309,6 +311,10 @@ public sealed partial class DeployService
             if (newest?.Id != newestSeen?.Id && OrderRejection(repo, newest, id, commit,
                     current.Any(item => item.Release.Id == id)) is { } raced)
                 return DeployOutcome<Release>.Conflict(raced.Error, raced.Reason);
+            // Under the lock, so that no quick change goes live between this look and the Staging job.
+            if (!directProduction && benchmarkLifecycle is null
+                && QuickChangesMissing(project, EnvironmentKinds.Staging, commit) is { } missing)
+                return DeployOutcome<Release>.Conflict(missing, DeployRefusalReasons.QuickChangesMissing);
             var now = _clock.GetUtcNow().UtcDateTime;
             var (record, created) = FindOrCreateRelease(project, id, commit, [artifact], declarations, definition,
                 channel?.Name ?? ReleaseSnapshot.DefaultChannel, lifecycle, repo, integrated, now, preDeliveryVerdict);
@@ -585,6 +591,9 @@ public sealed partial class DeployService
         if (decision.Forbidden)
             decision = StandardLifecyclePolicy.Decide(Facts(project, snapshot, release, environment, intent,
                 approve: false, actor, excludeRunId: null, tenant: null));
+        if (decision.Outcome != LifecycleOutcome.Reject
+            && QuickChangesMissing(project, environment.Kind, release.CommitSha, forRead: true) is { } missing)
+            return new(environment.Id, action, release.Id, release.Version, false, false, missing);
         return new(environment.Id, action, release.Id, release.Version, decision.Outcome != LifecycleOutcome.Reject,
             decision.Outcome == LifecycleOutcome.AwaitApproval, decision.Reason);
     }
@@ -1259,6 +1268,9 @@ public sealed partial class DeployService
                 approve: true, actor, excludeRunId: run.Id, tenant: run.Tenant)
                 with { ClassDecision = admission?.Decision });
             if (decision.Outcome == LifecycleOutcome.Reject) return Rejected(decision);
+            if (intent != DeployIntent.Rollback && run.Tenant is null
+                && QuickChangesMissing(project, environment.Kind, release.CommitSha) is { } missing)
+                return DeployOutcome<Deployment>.Conflict(missing, DeployRefusalReasons.QuickChangesMissing);
 
             var now = _clock.GetUtcNow().UtcDateTime;
             var guided = guidedFailure ?? run.GuidedFailure;
@@ -1538,6 +1550,10 @@ public sealed partial class DeployService
         if (takesBackQuickChange) facts = facts with { IsRollbackTarget = true };
         var decision = StandardLifecyclePolicy.Decide(facts);
         if (decision.Outcome == LifecycleOutcome.Reject) return Rejected(decision);
+        // A rollback is always possible. A quick change is never live at a tenant.
+        if (intent != DeployIntent.Rollback && tenant is null
+            && QuickChangesMissing(project, environment.Kind, release.CommitSha) is { } missing)
+            return DeployOutcome<Deployment>.Conflict(missing, DeployRefusalReasons.QuickChangesMissing);
 
         var trigger = intent switch
         {

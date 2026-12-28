@@ -96,6 +96,20 @@ describe('QuickChangePanelComponent', () => {
     http.expectNone(URL);
   });
 
+  it('shows why a change waits and follows it until it starts', () => {
+    const { text, answer } = render();
+    const waiting = { state: 'waiting' as const, atUtc: '2026-12-28T09:00:00Z' };
+    answer({ state: 'waiting', reason: 'Five quick changes are still being tested.', states: [waiting] });
+    expect(text('quick-change-state')).toBe('Quick change is waiting');
+    expect(text('quick-change-reason')).toBe('Five quick changes are still being tested.');
+    expect(text('quick-change-time')).toBeUndefined();
+
+    vi.advanceTimersByTime(5_000);
+    answer(change('prepared', { states: [waiting, { state: 'prepared', atUtc: START }] }));
+    expect(text('quick-change-state')).toBe('Quick change prepared');
+    expect(text('quick-change-time')).toBe('Started 2m 10s ago');
+  });
+
   it('says once why a change was taken back and keeps the link', () => {
     const { element, text, answer } = render();
     answer(change('taken-back', {
