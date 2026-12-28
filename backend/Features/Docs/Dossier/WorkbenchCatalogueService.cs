@@ -1693,7 +1693,7 @@ public record WorkbenchListItem(string Id, string Title, string Summary, string 
     /// </summary>
     public string[] Findings { get; init; } = [];
     public bool ReviewDue { get; init; }
-    /// <summary>Document kind (plan, decision, research, guide, story) from <see cref="DossierKinds"/>; null when unset or unknown.</summary>
+    /// <summary>Document kind (plan, decision, research, guide, story, goal) from <see cref="DossierKinds"/>; null when unset or unknown.</summary>
     public string? Kind { get; init; }
     public string? KindLabel => DocumentLifecycleMap.KindLabel(Kind);
     /// <summary>The stored state in the kind's vocabulary; null for an invalid descriptor.</summary>

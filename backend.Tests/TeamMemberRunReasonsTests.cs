@@ -28,6 +28,7 @@ public sealed partial class TeamMemberRunReasonsTests
         ["run-end", "usage-settled", "platform-rule", "team-planning-setting-invalid", "team-planning-off", "bench-run-stopped"];
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Every_stored_reason_has_a_sentence()
     {
         var root = CSharpSourceScanner.RepoRoot();

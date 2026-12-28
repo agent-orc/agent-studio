@@ -13,6 +13,7 @@ namespace AgentStudio.Tests.Architecture;
 public sealed class ProcessReferenceTraitGuardTests
 {
     [Fact]
+    [Trait("Category", "Guard")]
     public void New_backend_process_proofs_declare_their_machine_boundary()
     {
         var root = CSharpSourceScanner.RepoRoot();
@@ -306,6 +307,7 @@ public sealed class ProcessReferenceTraitGuardTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Every_process_test_names_the_program_it_starts()
     {
         var root = CSharpSourceScanner.RepoRoot();

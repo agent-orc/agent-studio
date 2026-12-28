@@ -23,6 +23,7 @@ namespace AgentStudio.Tests;
 /// break the report contract or the report's place in the analysis-report
 /// surface.
 /// </summary>
+[Trait("Category", "Guard")]
 public class RuntimeLogAnalysisSkillTests : IDisposable
 {
     private readonly string _workspace;

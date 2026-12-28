@@ -1,4 +1,4 @@
-import { decodeRoutePart, routePathOf, routeSegmentOf, withRouteSegment } from '../../../core/navigation/url-hash.util';
+import { decodeRoutePart, routePathOf, withRouteSegment } from '../../../core/navigation/url-hash.util';
 
 /** The four pages of the phone view, in the order of the navigation bar. */
 const MOBILE_PAGE_IDS = ['decide', 'read', 'team', 'now'] as const;
@@ -48,26 +48,4 @@ export function needsCanonicalMobilePath(hash: string, route: MobileRoute): bool
 /** Hash with the route segment replaced, keeping independent segments such as board filters. */
 export function hashWithRoute(hash: string, path: string | null): string {
   return withRouteSegment(hash, path);
-}
-
-/** Facts the entry rule reads when the Studio opens. */
-export interface MobileEntryFacts {
-  readonly hash: string;
-  /** `(pointer: coarse)` matches. */
-  readonly coarsePointer: boolean;
-  /** The viewport is narrower than 768 px. */
-  readonly narrow: boolean;
-  /** The person chose "Open the full Studio" on this device. */
-  readonly fullStudioChosen: boolean;
-}
-
-/**
- * Entry rule: a touch device below 768 px that opens the Studio without a hash
- * route lands on the Decide page, unless the person chose the full Studio on
- * this device. Returns the route path to open, or null to keep the address.
- */
-export function mobileEntryRoute(facts: MobileEntryFacts): string | null {
-  if (routeSegmentOf(facts.hash) !== null) return null;
-  if (!facts.coarsePointer || !facts.narrow || facts.fullStudioChosen) return null;
-  return mobileRoutePath({ page: MOBILE_DEFAULT_PAGE, subPath: [] });
 }

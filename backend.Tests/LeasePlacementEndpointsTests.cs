@@ -94,6 +94,28 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
     }
 
     [Fact]
+    public async Task Direct_lease_records_the_authored_brief_version()
+    {
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId);
+        await RegisterCodingRunnerAsync(client, http, platformClass: null);
+        await AssignAsync(http, ProjectName);
+        SeedStartedTask(factory, "LP-BRIEF-1");
+
+        var granted = await AcquireAsync(http, client, "LP-BRIEF-1");
+        Assert.True(granted.Body.Granted);
+
+        var card = factory.Services.GetRequiredService<TaskScannerService>().FindJob("LP-BRIEF-1", _watchPath)!;
+        var run = factory.Services.GetRequiredService<AttemptAuthorityService>()
+            .GetTaskProjection(TaskIdentity.AuthorityKey(card)).CurrentRunAttempt!;
+        Assert.Equal(granted.Body.Lease!.AttemptId, run.AttemptId);
+        Assert.Equal(
+            RunDispositionPolicy.BriefVersion(File.ReadAllText(Path.Combine(card.FolderPath, "prompt.md"))),
+            run.BriefVersion);
+    }
+
+    [Fact]
     public async Task Direct_lease_is_refused_when_the_class_project_has_no_free_slot()
     {
         SeedTask(TaskStates.Ready, "LP-BUSY-1", order: 1);
@@ -343,6 +365,50 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
             $"/api/projects/{ProjectName}/dispatch/overlap-window", new { window = "everything" });
         Assert.Equal(HttpStatusCode.BadRequest, bad.StatusCode);
     }
+
+    /// <summary>
+    /// AGT-5503: a card without a model pin on a host that advertised no CLI
+    /// gets a quota plan that names no model. The refusal then names the CLI;
+    /// it used to dereference the missing model and answer 500.
+    /// </summary>
+    [Fact]
+    public async Task Claim_whose_quota_plan_names_no_model_is_refused_by_its_missing_cli()
+    {
+        SeedTask(TaskStates.Ready, "LP-NO-MODEL");
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId);
+        await client.RegisterAsync(ProjectName, "service", CancellationToken.None);
+        await AssignAsync(http, ProjectName);
+        await AddRepositoryUrlAsync(http, "https://github.com/example/lease-placement.git");
+
+        using var response = await http.PostAsJsonAsync("/api/runner/claim", new
+        {
+            runnerId = RunnerId,
+            runnerName = ProjectName,
+            hostname = "host",
+            pid = 1,
+            backendName = "remote-runner",
+            availableSlots = 1,
+        });
+
+        var body = await response.Content.ReadAsStringAsync();
+        Assert.True(response.StatusCode == HttpStatusCode.OK, body);
+        Assert.Equal(nameof(RClaimStatus.Empty), (string?)System.Text.Json.Nodes.JsonNode.Parse(body)!["status"],
+            ignoreCase: true);
+        var card = await TaskAsync(http, "LP-NO-MODEL");
+        Assert.Null(card["model"]);
+        var refusal = card["executionLocation"]!["lastRejection"]!;
+        Assert.Equal("host-model-unavailable", (string?)refusal["code"]);
+        Assert.Equal(Contract.CapabilityProtocol.CliExecution(CliTypes.Claude), (string?)refusal["capability"]);
+    }
+
+    [Theory]
+    [InlineData(null, "cli-execution:claude")]
+    [InlineData(" ", "cli-execution:claude")]
+    [InlineData(ModelIds.ClaudeSonnet5, "model-acceptance:claude:" + ModelIds.ClaudeSonnet5)]
+    public void Refused_route_names_its_model_or_its_cli(string? model, string expected)
+        => Assert.Equal(expected, Contract.CapabilityProtocol.RouteCapability("Claude", model));
 
     private static async Task<AgentStudio.TaskServer.Contracts.RunnerWire.RunnerClaimResponse> ClaimWithSuccessfulPreflightAsync(
         RClient client, RClaim request)

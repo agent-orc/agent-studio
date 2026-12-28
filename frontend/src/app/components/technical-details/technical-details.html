@@ -1,0 +1,12 @@
+@if (visible()) {
+  <button type="button" class="technical-details__toggle" [attr.aria-expanded]="open()" [attr.aria-controls]="bodyId"
+          (click)="toggle($event)" (keydown.enter)="$event.stopPropagation()" (keydown.space)="$event.stopPropagation()">
+    <app-disclosure-marker [open]="open()" [size]="10" />Technical details
+  </button>
+  @if (open()) {
+    <div class="technical-details__body" data-testid="technical-details-body" [id]="bodyId">
+      @if (code(); as code) { <p><code>{{ code }}</code></p> }
+      @defer (on immediate) { <cac-markdown [source]="text()" [dense]="true" /> } @placeholder { <p>{{ text() }}</p> }
+    </div>
+  }
+}

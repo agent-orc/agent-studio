@@ -482,6 +482,9 @@ internal static class BoardCardSummary
         Add(fields, "blockedBy", job.BlockedBy.Count == 0 ? null : job.BlockedBy);
         Add(fields, "transitiveWaiters", job.TransitiveWaiters);
         Add(fields, "waitingReason", job.WaitingReason);
+        // Sent only when it adds something to the stored text the card already carries.
+        Add(fields, "plainReason", job.PlainReason == (job.WaitingReason ?? Short(job.ParkedBlocker?.Reason, 100))
+            ? null : job.PlainReason);
         if (job.PickupHold is { } hold)
             fields["pickupHold"] = new
             {

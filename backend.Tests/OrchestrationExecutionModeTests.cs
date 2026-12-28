@@ -50,6 +50,7 @@ public sealed class OrchestrationExecutionModeTests
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData("OrchestratorPrepHostedService", "OrchestratorPrepRules.Decide(")]
     [InlineData("MetaCycleHostedService", "MetaCycleRules.BuildReport(")]
     [InlineData("AutoInterventionHostedService", "AutoInterventionMapping.MapAdvisory(")]

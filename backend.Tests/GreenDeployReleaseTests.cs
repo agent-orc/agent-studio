@@ -83,6 +83,7 @@ public sealed class GreenDeployReleaseTests : IDisposable
     [InlineData("red-check", "The deploy verification of production commit {0} is red.")]
     [InlineData("accepted-red-check", "The deploy verification of production commit {0} is red.")]
     [InlineData("missing-check", "No full check is recorded for production commit {0}.")]
+    [InlineData("short-check", "No full check is recorded for production commit {0}.")]
     [InlineData("unreadable-check", "The batch gate of production commit {0} cannot be read.")]
     [InlineData("failed-deploy", "The deploy of production commit {0} did not finish successfully.")]
     [InlineData("rolled-back-deploy", "The deploy of production commit {0} did not finish successfully.")]
@@ -127,6 +128,7 @@ public sealed class GreenDeployReleaseTests : IDisposable
             {
                 "red-check" => new("Full verification", Outcome: "failed"),
                 "accepted-red-check" => new("Full verification", Outcome: "succeeded", Note: "Accepted red verification: known flake"),
+                "short-check" => new("Full verification", Outcome: "succeeded", Note: "Only a short check was used, no full check: /tmp/result.json"),
                 "missing-check" => new("Server switch", Outcome: "succeeded"),
                 _ => Green,
             }, scenario switch

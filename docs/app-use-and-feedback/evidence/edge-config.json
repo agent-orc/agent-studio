@@ -1,0 +1,33 @@
+{
+  "measuredAt": "2026-12-28T01:26:28.954Z",
+  "plainBytes": 684,
+  "filteredBytes": 356,
+  "filteredLine": {
+    "level": "info",
+    "ts": 1798421188.2098637,
+    "logger": "http.log.access.log0",
+    "msg": "handled request",
+    "request": {
+      "client_ip": "203.0.113.77",
+      "proto": "HTTP/1.1",
+      "method": "GET",
+      "host": "localhost:18095",
+      "uri": "/order",
+      "headers": {
+        "User-Agent": [
+          "Mozilla/5.0 (X11; Linux x86_64) Chrome/140.0"
+        ]
+      }
+    },
+    "bytes_read": 0,
+    "user_id": "",
+    "duration": 0.004995336,
+    "size": 2,
+    "status": 200
+  },
+  "leaks": [],
+  "clientAddress": {
+    "trustedProxy": "203.0.113.77",
+    "untrustedProxy": "127.0.0.1"
+  }
+}

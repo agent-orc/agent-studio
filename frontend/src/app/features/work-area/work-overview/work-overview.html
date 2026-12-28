@@ -13,30 +13,42 @@
   </header>
 
   <div class="work-needs" data-testid="work-overview-needs">
-    <a class="work-tile" [class.work-tile--acute]="escalated().length > 0" [attr.href]="linkUnlessFailed(board, decideHref())" data-testid="work-tile-escalated">
-      <span class="work-tile__top">
-        <span class="work-tile__label">{{ laneName('5e-escalated') }}</span>
-        @if (escalated().length > 0) { <app-status-indicator tone="danger" label="Needs you" [compact]="true" /> }
-      </span>
-      <app-first-load [read]="board" [label]="laneName('5e-escalated')">
-        <span class="work-tile__value" data-testid="work-tile-escalated-value">{{ escalated().length }}</span>
-        <span class="work-tile__sub">
-          @if (oldestEscalated(); as task) { Oldest {{ reference(task) }} · {{ age(task, now()) }} } @else { Nothing escalated }
+    <div class="work-need">
+      <a class="work-tile" [class.work-tile--acute]="escalated().length > 0" [attr.href]="linkUnlessFailed(board, decideHref())" data-testid="work-tile-escalated">
+        <span class="work-tile__top">
+          <span class="work-tile__label">{{ laneName('5e-escalated') }}</span>
+          @if (escalated().length > 0) { <app-status-indicator tone="danger" label="Needs you" [compact]="true" /> }
         </span>
-      </app-first-load>
-    </a>
-    <a class="work-tile" [class.work-tile--attention]="humanReview().length > 0" [attr.href]="linkUnlessFailed(board, decideHref())" data-testid="work-tile-human-review">
-      <span class="work-tile__top">
-        <span class="work-tile__label">{{ laneName('5-human-review') }}</span>
-        @if (humanReview().length > 0) { <app-status-indicator tone="warning" label="Accept" [compact]="true" /> }
-      </span>
-      <app-first-load [read]="board" [label]="laneName('5-human-review')">
-        <span class="work-tile__value" data-testid="work-tile-human-review-value">{{ humanReview().length }}</span>
-        <span class="work-tile__sub">
-          @if (oldestHumanReview(); as task) { Oldest {{ reference(task) }} · waiting {{ age(task, now()) }} } @else { Nothing waiting }
+        <app-first-load [read]="board" [label]="laneName('5e-escalated')">
+          <span class="work-tile__value" data-testid="work-tile-escalated-value">{{ escalated().length }}</span>
+          <span class="work-tile__sub">
+            @if (oldestEscalated(); as task) { Oldest {{ reference(task) }} · {{ age(task, now()) }} } @else { Nothing escalated }
+          </span>
+          @if (escalatedReason(); as reason) { <span class="work-tile__reason">{{ reason.text }}</span> }
+        </app-first-load>
+      </a>
+      @if (escalatedReason(); as reason) {
+        <app-technical-details [stored]="reason.stored" [shown]="reason.text" [card]="reason.card" />
+      }
+    </div>
+    <div class="work-need">
+      <a class="work-tile" [class.work-tile--attention]="humanReview().length > 0" [attr.href]="linkUnlessFailed(board, decideHref())" data-testid="work-tile-human-review">
+        <span class="work-tile__top">
+          <span class="work-tile__label">{{ laneName('5-human-review') }}</span>
+          @if (humanReview().length > 0) { <app-status-indicator tone="warning" label="Accept" [compact]="true" /> }
         </span>
-      </app-first-load>
-    </a>
+        <app-first-load [read]="board" [label]="laneName('5-human-review')">
+          <span class="work-tile__value" data-testid="work-tile-human-review-value">{{ humanReview().length }}</span>
+          <span class="work-tile__sub">
+            @if (oldestHumanReview(); as task) { Oldest {{ reference(task) }} · waiting {{ age(task, now()) }} } @else { Nothing waiting }
+          </span>
+          @if (reviewReason(); as reason) { <span class="work-tile__reason">{{ reason.text }}</span> }
+        </app-first-load>
+      </a>
+      @if (reviewReason(); as reason) {
+        <app-technical-details [stored]="reason.stored" [shown]="reason.text" [card]="reason.card" />
+      }
+    </div>
     @if (operator()) {
       @let inWindow = changesInWindow();
       <a class="work-tile" [attr.href]="linkUnlessFailed(changes, '#/decisions/changes')" data-testid="work-tile-changes">

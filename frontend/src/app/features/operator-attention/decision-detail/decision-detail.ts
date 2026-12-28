@@ -2,12 +2,13 @@ import { DatePipe, DecimalPipe, NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, TemplateRef, computed, input, output } from '@angular/core';
 import { evidenceValue, type DecisionDelivery, type DecisionLink } from '../decision-desk/decision-detail';
 import { DecisionCommitFilesComponent } from '../decision-commit-files/decision-commit-files';
+import { TechnicalDetailsComponent } from '../../../components/technical-details/technical-details';
 import { DecisionListCountComponent } from '../decision-list-count/decision-list-count';
 
 @Component({
   selector: 'app-decision-detail',
   standalone: true,
-  imports: [DatePipe, DecimalPipe, DecisionCommitFilesComponent, DecisionListCountComponent, NgTemplateOutlet],
+  imports: [DatePipe, DecimalPipe, DecisionCommitFilesComponent, DecisionListCountComponent, NgTemplateOutlet, TechnicalDetailsComponent],
   templateUrl: './decision-detail.html',
   styleUrl: './decision-detail.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

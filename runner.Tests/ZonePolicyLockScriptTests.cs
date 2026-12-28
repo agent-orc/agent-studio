@@ -9,6 +9,7 @@ namespace AgentRunner.Tests;
 /// so a non-root dry run or plain verify can never create or hold the lock
 /// file that a later root apply needs.
 /// </summary>
+[Trait("Category", "Guard")]
 public sealed class ZonePolicyLockScriptTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), $"zone-lock-{Guid.NewGuid():N}");

@@ -5,6 +5,7 @@ import * as path from 'path';
 import { SNAPSHOT } from '../../src/mockups/usage-chips/app/usage-chips.fixtures';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
 import { openPane, openPipeline } from '../helpers/task-panes';
+import { chooseFullStudio } from '../helpers/mobile-phone';
 
 /**
  * HUC-S6 (AGT-2965): board and task protocol rhythm.
@@ -347,6 +348,7 @@ test.describe('HUC-S6 board and task protocol rhythm', () => {
 test.describe('Phone touch targets', () => {
   test.describe.configure({ timeout: 180_000 });
   test.use({ viewport: { width: 390, height: 844 }, navigationTimeout: 60_000, actionTimeout: 30_000, hasTouch: true, serviceWorkers: 'block' });
+  test.beforeEach(({ page }) => chooseFullStudio(page));
 
   test('lane help and collapse respond independently at all four edges', async ({ page }, testInfo) => {
     await connectStudio(page);

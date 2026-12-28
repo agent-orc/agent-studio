@@ -2,7 +2,7 @@
 
 | Use | Command from the installed stack directory | Success means |
 | --- | --- | --- |
-| Before switching a release | `sudo ./preflight-start.sh IMAGE-TAG [DEADLINE-SECONDS]` | The candidate API passed its image health check against the installation's data and cleanup succeeded. |
+| Before switching a release | `sudo ./preflight-start.sh IMAGE-TAG [DEADLINE-SECONDS [--then-live]]` | The candidate API passed its image health check against the installation's data and cleanup succeeded. |
 | Inspect owner pages or compare two releases | `sudo ./shadow-studio.sh start [IMAGE-TAG]` | The API is healthy. The web container is healthy if its image defines a health check, or running if it has none. Forward the printed web address over SSH. |
 | Recover runner disk space between attempts | `sudo env RUNNER_WORKDIR="$RUNNER_WORKDIR" ./prune-prep-runs.sh PROJECT` | The sweep completed for that project's preparation cache. |
 
@@ -23,6 +23,8 @@ The API environment file contains the single-line values Compose resolves for th
 Run the command before switching traffic. Its default health deadline is 240 seconds. A deadline of zero samples health once. The API has no network interfaces beyond loopback, a 12 GiB memory limit and six CPUs. Use the timing to spot startup work that grows with the production card count. Calls to runners, providers and remotes cannot succeed. Edge routing, frontend behavior and external dependencies need their own checks.
 
 The tool prints bounded recent API logs, startup phases and memory use. Its private per-tag log lives under the preflight scratch directory. A completed probe ends with a line such as `result=healthy seconds=37`. The other results are `unhealthy` for a deadline or tool failure and `exited` for a stopped API. Exit 0 allows the switch. Exit 1 means the health probe failed, 2 covers input or admission, and 3 covers setup or teardown. Use the process exit status in the deploy job. A busy mount leaves its scratch intact and makes cleanup fail. After resolving the busy mount, rerun preflight to reclaim the stopped session.
+
+With `--then-live` the tool also tests the way back. When the candidate is healthy, it is stopped, and the image of the running API starts on the same copy with the same limits and its own deadline. That version must become healthy and log at least as many workspaces and projects as the candidate did. The output then has `reverse=healthy seconds=N` before the final line. If the running version fails, the output has `reverse=no-way-back`, the final line is `result=no-way-back seconds=N`, and the exit status is 1. The seconds of the final line are those of the candidate. [`studio-deploy --server-only`](setup/studio-deploy.md#switch-only-the-server) uses this option.
 
 A failed container health inspection reports `unknown` in shadow status. Preflight, shadow startup and the shadow watchdog check again on the next poll. Preflight reports `unhealthy` if its deadline expires before it can confirm health or exit.
 

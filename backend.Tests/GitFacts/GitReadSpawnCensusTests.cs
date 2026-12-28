@@ -38,6 +38,7 @@ namespace AgentStudio.Tests;
 /// scenario, spawns, commands, owner, removal slice).</para>
 /// </summary>
 [Collection(GitFactsCollection.Name)]
+[Trait("Category", "Guard")]
 public sealed class GitReadSpawnCensusTests(GitFactsBoardFixture board, ITestOutputHelper output)
 {
     public static TheoryData<string> Scenarios
