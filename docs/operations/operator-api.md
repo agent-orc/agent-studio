@@ -890,8 +890,13 @@ scope and `workspace.operate`. It accepts `untilUtc`, a future timestamp no
 more than two hours away, and returns 200 with `gateBusy`. An invalid expiry
 returns 400 with `invalid-integration-switch-window`. The outgoing coordinator
 holds speculative admission until the requested expiry or its replacement.
-Repeating the call may extend the hold. The networked deploy polls while
-`gateBusy` is true and rechecks the read-only preflight before switching.
+Repeating the call may extend the hold and never shortens it. `{"open": true}`
+without `untilUtc` ends the hold at once and also returns `gateBusy`; both
+fields together return the same 400. A coordinator from before this field
+answers it with that 400, and its hold ends at the expiry. The networked deploy
+polls while `gateBusy` is true and rechecks the read-only preflight before
+switching. The [Docker deploy](setup/studio-deploy.md#chain) holds admission
+for 15 minutes at a time while it waits, and opens it at every exit.
 
 `POST /api/operator/preflight/{restart|deploy}/override` is a T2 operation.
 An operator session with installation scope first receives `approval-required`;

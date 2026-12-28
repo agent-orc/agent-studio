@@ -58,6 +58,16 @@ public sealed partial class MergeIntoDevelopRunner
             if (until > _deploySwitchUntil) _deploySwitchUntil = until;
     }
 
+    internal void OpenSpeculativeAdmission()
+    {
+        lock (_stackedSlotsLock) _deploySwitchUntil = default;
+    }
+
+    internal bool IsSpeculativeAdmissionHeld
+    {
+        get { lock (_stackedSlotsLock) return _deploySwitchUntil > _gateTime.GetUtcNow(); }
+    }
+
     private void StartSpeculativeGate(IntegrationLookAhead? lookAhead, string root, string branch,
         string parent, RemoteDeliveryIntegrationRequest? head)
     {
@@ -150,7 +160,7 @@ public sealed partial class MergeIntoDevelopRunner
             Task<BuildTestGateResult> runningGate;
             lock (_stackedSlotsLock)
             {
-                if (_deploySwitchUntil > _gateTime.GetUtcNow()) return null;
+                if (IsSpeculativeAdmissionHeld) return null;
                 runningGate = GateStackedCandidateAsync(root, item, parent, sha, plan, ct);
             }
             var gate = await runningGate.ConfigureAwait(false);
@@ -230,7 +240,7 @@ public sealed partial class MergeIntoDevelopRunner
             : FreeBridgeSlots();
         lock (_stackedSlotsLock)
         {
-            if (_deploySwitchUntil > _gateTime.GetUtcNow() || free <= _stackedSlotsReserved
+            if (IsSpeculativeAdmissionHeld || free <= _stackedSlotsReserved
                 || _stackedPullGates?.HasRestartFence(_configuration?["RemoteGate:Host"] ?? "") == true)
                 return false;
             var dispatch = _stackedGateSlots?.TryBeginDispatch($"speculation-{Guid.NewGuid():N}");
