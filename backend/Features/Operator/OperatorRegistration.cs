@@ -172,6 +172,12 @@ internal static class OperatorRegistration
         registrations.AddSingleton<ProjectBriefCollector>();
         if (!publicDemoExecutionProfile)
             registrationOrder.Add(1417, () => registrations.AddHostedService<ProjectBriefWorker>());
+        registrations.AddSingleton<ServerBackupSource>();
+        registrations.AddSingleton<ServerHistoryStore>();
+        registrations.AddSingleton<ServersBriefReader>();
+        registrations.AddSingleton<ServerHistoryCollector>();
+        if (!publicDemoExecutionProfile)
+            registrationOrder.Add(1418, () => registrations.AddHostedService<ServerHistoryWorker>());
         registrations.AddOperatorPush(publicDemoExecutionProfile, registrationOrder);
     }
 }

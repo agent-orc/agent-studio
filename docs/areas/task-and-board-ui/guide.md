@@ -191,6 +191,7 @@ Routes are parsed in [studio-route.ts](../../../frontend/src/app/core/navigation
 | `GET /api/tasks/ready-queue` | Ready in dispatch order |
 | `GET /api/journal` | What changed, what the team learned and what waits, for the page Journal |
 | `GET /api/operator/projects/brief` | How every project is doing, for the phone's Projects page and Today |
+| `GET /api/operator/servers/brief` | How busy every server is, for the phone's Servers page, Today and Operations |
 | `GET /api/workbenches?view=brief` | The small document list of the phone's Read page |
 
 No `scripts/*.sh` targets this area directly; frontend checks run through `scripts/agent-check.sh`.

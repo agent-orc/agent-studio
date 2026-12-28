@@ -1996,6 +1996,11 @@ stream that API tokens may read. SignalR stays closed to tokens.
   project scope to the totals, and starts no Git process.
   `PUT` and `DELETE /api/projects/{projectName}/success-measure` declare
   `project.settings.write`.
+- `GET /api/operator/servers/brief` returns the load, the last backup and the
+  running cards of every machine. It declares `project.read`. Like the hosts of
+  the capacity route it shows a machine only to a reader with
+  `workspace.operate` for the whole workspace; everybody else gets an empty
+  list. The answer holds no address, user name or path, and no reason text of a runner.
 - `GET /api/operator/watcher/lease` reads the lease. `POST` takes it, `POST
   .../lease/{leaseId}/heartbeat` renews it, and `DELETE .../lease/{leaseId}`
   releases it. The writes declare `project.runs.operate` with project

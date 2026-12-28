@@ -429,6 +429,14 @@ lives in `features/mobile/`:
   only with `canSetMeasure`. The goals come from `GET /api/projects/{p}/goals`;
   `TeamBriefService.goal()` asks the project's own workspace when the team's
   workspace does not know the goal.
+- Servers (`pages/projects/servers-list/`) and one server (`pages/server/`), AGT-5591, read
+  [`GET /api/operator/servers/brief`](../../operations/operator-api.md#read-how-every-server-is-doing)
+  through `ServerBriefService`; Today shows its number and Operations its row. The addresses are
+  `#/m/projects/servers`, the second segment of the Projects page with the navigation bar, and
+  `#/m/server/<id>`. The server chooses the states, the sentences and the forecast;
+  `models/server-brief.ts` holds the wording of the pages. `step="day"` makes
+  `app-mobile-line-chart` name days. A person who may not see the servers gets no tile and no links.
+  `ServerBriefService` and `ProjectBriefService` share `BriefSource`: one answer, its copy, its age and its refresh.
 - `app-mobile-usage` (`kit/mobile-usage/`) shows the subscriptions of
   `MobileNowService`, which reads again for it after five minutes. `models/usage.ts`
   computes the part of the week that is over from the seven days before
@@ -509,7 +517,7 @@ lives in `features/mobile/`:
 #### Copy on the device, connection and updates (AGT-5399)
 
 - `DeviceCopyStore` keeps the last answers of `attention/brief`,
-  `workbenches?view=brief`, `operator/now`, `team-members/brief` and `operator/projects/brief`, the
+  `workbenches?view=brief`, `operator/now`, `team-members/brief`, `operator/projects/brief` and `operator/servers/brief`, the
   titles of the goals per opened project, the last ten
   opened documents, the last visit of Today and the answers that were not sent, in the IndexedDB database
   `atp.studio.mobile.copy`. A page asks the server and reads its copy at the
