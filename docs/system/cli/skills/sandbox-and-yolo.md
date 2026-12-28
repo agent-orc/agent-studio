@@ -67,6 +67,7 @@ The pure mapper `CliPermissionFlags.For(cliType, mode)` in `AgentTaskboard.Share
 Notes:
 - The stored `gemini` id runs agy print mode. Since CodingAgentRunner 0.9.0, which no longer knows `gemini`, Studio's `CliPermissionFlags` alias (`StudioCliPermissionFlags`) renders the `agy` descriptor's flags for it, the flags agy is launched with. The retired Gemini CLI's `--skip-trust` flags no longer apply.
 - **Chat artifact turns** narrow the chat's read-only posture to one scratch folder: Claude gets `--permission-mode default --add-dir <scratch> --allowedTools "Edit(/<scratch>/**)"` in place of `plan` (or the local one-shot's `--dangerously-skip-permissions`); Codex runs in the scratch folder with `--sandbox workspace-write`, no network and no temporary folders. See [Chat artifacts](../../contracts/studio-data-repository.md#chat-artifacts).
+- **Web access** narrows these flags further: a run without `allowWebAccess` starts without web tools, and a research run with it writes only its results folder, whatever the mode is. See [Web access of a run](../../domains/cli.md#web-access-of-a-run).
 
 ## Effective-mode probe
 

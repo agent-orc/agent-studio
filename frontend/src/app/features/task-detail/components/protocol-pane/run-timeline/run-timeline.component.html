@@ -124,6 +124,16 @@
                 }
               </div>
 
+              @if (r.webAccess) {
+                <div class="run-card__row" data-testid="run-web-access">
+                  <span class="run-card__row-label">Web access</span>
+                  <div class="run-card__context">
+                    <span>{{ r.webAccess }}</span>
+                    @if (webAccessSentence(r.webAccess); as sentence) { <span>{{ sentence }}</span> }
+                  </div>
+                </div>
+              }
+
               <div class="run-card__row run-card__row--context">
                 <span class="run-card__row-label">Prompt text</span>
                 @if (selectedPromptText(); as promptText) {
