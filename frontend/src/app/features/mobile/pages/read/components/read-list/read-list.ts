@@ -1,6 +1,6 @@
 import { NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
-import { MOBILE_MENU } from '../../../../kit/mobile-menu';
+import { MobileHeaderActionsComponent } from '../../../../kit/mobile-header-actions/mobile-header-actions';
 import { MobileStateComponent } from '../../../../kit/mobile-state/mobile-state';
 import { mobileRoutePath } from '../../../../models/mobile-route';
 import { MobileConnectionService } from '../../../../services/mobile-connection.service';
@@ -17,7 +17,7 @@ const SECTION_ROWS = 6;
 /** The list of the Read page: search, "Continue reading", questions, new documents, and the rest by kind. */
 @Component({
   selector: 'app-read-list',
-  imports: [NgTemplateOutlet, MobileStateComponent],
+  imports: [NgTemplateOutlet, MobileHeaderActionsComponent, MobileStateComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './read-list.html',
   styleUrl: './read-list.scss',
@@ -26,7 +26,6 @@ export class ReadListComponent {
   private readonly route = inject(MobileRouteService);
   private readonly memory = inject(ReadingMemoryStore);
   protected readonly store = inject(ReadingListStore);
-  protected readonly menu = inject(MOBILE_MENU, { optional: true });
 
   protected readonly query = signal('');
   private readonly expanded = signal<ReadonlySet<string>>(new Set());

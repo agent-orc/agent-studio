@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { GoalView, goalStateLabel, goalStateTone, goalsProjectOf, goalsRoute, healthTone, lastStateChange, teamMemberLabel, sortGuardrails, sortOutcomes, transitionLabel } from './goals.model';
+import { GoalView, archivedGoals, goalStateLabel, goalStateTone, goalsProjectOf, goalsRoute, healthTone, lastStateChange, openGoals, teamMemberLabel, sortGuardrails, sortOutcomes, transitionLabel } from './goals.model';
 
 const goal = (key: string, type: GoalView['type'], rank: number | null = null, filled = true): GoalView => ({
   key, type, title: key, state: type === 'guardrail' ? 'defined' : 'proposed', owner: 'quality-lead', responsible: { name: 'Quinn', filled }, contributors: [],
@@ -31,6 +31,14 @@ describe('goals model', () => {
       goal('AGT-G4', 'outcome'), goal('AGT-G5', 'outcome', null, false)];
     expect(sortGuardrails(items).map(g => g.key)).toEqual(['AGT-G2', 'AGT-G3', 'AGT-G1']);
     expect(sortOutcomes(items).map(g => g.key)).toEqual(['AGT-G5', 'AGT-G4']);
+  });
+
+  it('splits open goals from ended Outcomes, newest end first and an unknown date last (AGT-5558)', () => {
+    const ended = (key: string, state: GoalView['state'], archivedAt: string | null) => ({ ...goal(key, 'outcome'), state, archivedAt });
+    const items = [ended('AGT-G4', 'closed', null), ended('AGT-G5', 'achieved', '2026-12-01T09:00:00Z'), goal('AGT-G2', 'outcome'),
+      ended('AGT-G6', 'dropped', '2026-12-03T09:00:00Z'), { ...goal('AGT-G7', 'outcome'), state: 'paused' as const }, goal('AGT-G1', 'guardrail', 1)];
+    expect(openGoals(items).map(g => g.key)).toEqual(['AGT-G1', 'AGT-G2', 'AGT-G7']);
+    expect(archivedGoals(items).map(g => g.key)).toEqual(['AGT-G6', 'AGT-G5', 'AGT-G4']);
   });
 
   it('maps states and health to labels and tones, unknown states to neutral', () => {

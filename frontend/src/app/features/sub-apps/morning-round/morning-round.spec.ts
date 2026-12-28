@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SubAppRootComponent } from '../components/sub-app-root/sub-app-root';
 import { SubAppRouteService } from '../services/sub-app-route.service';
 import { ROUND_PROJECT_KEY } from './morning-round';
+import { dayBefore, localDay } from './models/round-page';
 
 const project = (id: string, displayName: string) => ({ id, displayName, shortCode: id, archived: false });
 const WORKSPACES = [{ id: 'ws', displayName: 'W', isDefault: true, projects: [project('P-1', 'First'), project('P-2', 'Second')] }];
@@ -40,17 +41,18 @@ describe('MorningRoundComponent', () => {
   }
   const pending = () => http.match(() => true);
   /** Answer every open read for a project without members or events; `failing` marks one that fails. Returns their number. */
-  function answer(failing = 'none'): number {
+  function answer(failing = 'none', instances: object[] = []): number {
     const answers: readonly [string, object][] = [
-      ['/instances', []], ['/reports', []], ['/brief', { items: [], unread: 0 }],
+      ['/instances', instances], ['/reports', []], ['/brief', { items: [], unread: 0 }],
       ['/page', { items: [], total: 0 }], ['/operations', { environments: [] }],
       ['/bugs', { days: [{ openBugCards: { count: 0, references: [] }, bugCardsOpened: { references: [] } }] }],
       ['/cycle-time', { aggregates: [{ stage: 'reviewWait', count: 0, p50: null }], tasks: [] }],
-      ['/morning-round', { date: null, members: [] }], ['/board', { members: [] }], ['/settings', { enabled: false }], ['/runs', []],
+      ['/morning-round', { date: null, members: [] }], ['/board', { members: [] }], ['/settings', { enabled: false }], ['/speech', { state: 'off', members: [] }], ['/runs', []],
       ['/cockpit', { clis: [{ cliId: 'claude', windows: [{ label: 'Week', usedPct: 10 }] }] }],
     ];
     const reads = pending();
     for (const read of reads) {
+      if (read.request.url.endsWith('/instances')) expect(read.request.params.get('projectId')).toBe('P-1');
       if (read.request.url.endsWith(failing)) read.flush('', { status: 500, statusText: 'Error' });
       else read.flush(answers.find(([end]) => read.request.url.endsWith(end))![1]);
     }
@@ -67,6 +69,7 @@ describe('MorningRoundComponent', () => {
   afterEach(() => {
     TestBed.resetTestingModule();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
     if (stored === null) localStorage.removeItem(ROUND_PROJECT_KEY);
     else localStorage.setItem(ROUND_PROJECT_KEY, stored);
     setHash(originalHash);
@@ -148,7 +151,7 @@ describe('MorningRoundComponent', () => {
 
   it('repeats only the reads that failed', async () => {
     await open('#/apps/morning-round/first/all');
-    expect(answer('/bugs')).toBe(13);
+    expect(answer('/bugs')).toBe(14);
     await settle();
     expect(find('round-tile-quality-lead')?.textContent).toContain('Not available');
     expect(find('round-tile-release-manager')?.textContent).toContain('no deploy finished');
@@ -157,6 +160,32 @@ describe('MorningRoundComponent', () => {
     find('morning-round-retry')!.click();
     await settle();
     expect(pending().map(read => read.request.url)).toEqual(['/api/projects/First/bugs']);
+  });
+
+  it('shows line and picture of the team file, and those of the role without values', async () => {
+    const member = (roleId: string, name: string, presentation?: object) =>
+      ({ teamMemberId: roleId, instanceId: roleId, roleId, name, state: 'active', place: { kind: 'project', id: 'P-1' }, presentation });
+    const picture = '/api/workspaces/ws/portraits/abc';
+    const images = (id: string) => [...find(id)!.querySelectorAll('img')].map(image => image.getAttribute('src'));
+    await open('#/apps/morning-round/first/all');
+    answer('none', [member('quality-lead', 'Quinn', { line: 'Asks for the proof.', portraitUrl: picture }), member('review-lead', 'Mara')]);
+    await settle();
+    expect(images('round-tile-quality-lead')).toEqual([picture]);
+    expect(images('round-tile-review-lead')).toEqual(['assets/portraits/review-lead.svg']);
+    expect(images('morning-round-nav-quality-lead')).toEqual([picture]);
+    expect(images('morning-round-nav-review-lead')).toEqual(['assets/portraits/review-lead.svg']);
+
+    TestBed.inject(SubAppRouteService).open(['first', 'quality-lead']);
+    await settle();
+    expect(find('morning-round-line')?.textContent).toBe('Asks for the proof.');
+    expect(find('morning-round-face')?.getAttribute('src')).toBe(picture);
+    expect(images('morning-round-report-of-quality-lead')).toEqual([picture]);
+    expect(images('morning-round-report-of-review-lead')).toEqual(['assets/portraits/review-lead.svg']);
+
+    TestBed.inject(SubAppRouteService).open(['first', 'review-lead']);
+    await settle();
+    expect(find('morning-round-line')?.textContent).toBe('Measures waiting time.');
+    expect(find('morning-round-face')?.getAttribute('src')).toBe('assets/portraits/review-lead.svg');
   });
 
   it('reads the texts, the board and the runs once a report is open, and hides how it was made without that route', async () => {
@@ -180,9 +209,47 @@ describe('MorningRoundComponent', () => {
     expect(pending().map(read => read.request.url), 'only the part that failed').toEqual(['/api/projects/First/morning-round/board']);
   });
 
+  it('offers the player with its time only for a text of today, and starts it from the head', async () => {
+    const play = vi.fn(() => Promise.resolve());
+    vi.stubGlobal('Audio', class extends EventTarget { play = play; pause = () => undefined; });
+    await open('#/apps/morning-round/first/quality-lead');
+    const today = localDay(new Date());
+    const stored = { writtenAtUtc: new Date().toISOString(), say: 'Two new bugs.', mark: 'proven', details: [], sources: [], questions: [], decisionNotes: [], facts: [] };
+    const rounds = (date: string) => ({ date, members: [{ roleId: 'quality-lead', instanceId: 'TMI-4', state: 'written', changedAtUtc: stored.writtenAtUtc, text: stored }] });
+    http.expectOne('/api/workspaces/ws/team-members/instances?projectId=P-1').flush([{ teamMemberId: 'q', instanceId: 'TMI-4', roleId: 'quality-lead', name: 'Jordan', displayName: 'Jordan',
+      handle: 'jordan', previousHandles: [], state: 'active', place: { kind: 'project', id: 'P-1' } }]);
+    http.expectOne('/api/projects/First/morning-round').flush(rounds(dayBefore(today, 1)));
+    await settle();
+    expect(find('morning-round-text')?.textContent).toContain('Two new bugs.');
+    expect(find('morning-round-listen-card')).toBeNull();
+    http.expectNone('/api/projects/First/morning-round/speech');
+
+    // The person comes back later, and the member has written.
+    const now = Date.now();
+    vi.spyOn(Date, 'now').mockReturnValue(now + 61_000);
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+    document.dispatchEvent(new Event('visibilitychange'));
+    await settle();
+    http.expectOne('/api/projects/First/morning-round').flush(rounds(today));
+    await settle();
+    expect(find('morning-round-listen-card')?.textContent).toContain('Listen to Jordan');
+    expect(find('morning-round-listen'), 'no button before the sound is known').toBeNull();
+    http.expectOne('/api/projects/First/morning-round/speech').flush({ state: 'ready', members: [
+      { instanceId: 'TMI-4', roleId: 'quality-lead', voice: 'v', rate: 1, fixedParts: 1, parts: [{ text: 'Two new bugs.', seconds: 5, levels: [], url: '/s' }] },
+    ] });
+    await settle();
+    expect(find('morning-round-listen')?.textContent?.trim()).toBe('Listen 0:05');
+    find('morning-round-listen')!.click();
+    expect(play, 'within the click').toHaveBeenCalledTimes(1);
+    await settle();
+    expect(document.activeElement).toBe(find('morning-round-listen-card'));
+    find('morning-round-listen')!.click();
+    expect(play, 'a report that plays goes on').toHaveBeenCalledTimes(1);
+  });
+
   it('reads again when the person returns after a while', async () => {
     await open('#/apps/morning-round/first/all');
-    expect(answer()).toBe(13);
+    expect(answer()).toBe(14);
     await settle();
     vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
     document.dispatchEvent(new Event('visibilitychange'));

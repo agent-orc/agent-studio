@@ -193,7 +193,7 @@ public sealed class DecisionCardStartTests : IDisposable
         Assert.Equal(MoveJobStatus.Success, states.MoveJob("card-6", TaskStates.Preparation, Jobs, "human:ada").Status);
         var running = Prompt(factory, 3);
 
-        var result = await Confirm(http, Request(factory, "operation-two", ("D-1", "B", "Second."), ("D-2", "A", null)));
+        var result = await Confirm(http, Request(factory, "operation-two", ("D-1", "B", "First.\n\nSecond."), ("D-2", "A", null)));
 
         Assert.Equal(["PRJ-2 already-ready", "PRJ-4 started", "PRJ-1 returned", "PRJ-3 already-running"],
             Cards(result).Select(card => $"{card.Key} {card.Status}"));
@@ -205,7 +205,9 @@ public sealed class DecisionCardStartTests : IDisposable
         {
             Assert.Equal(2, Prompt(factory, number).Split("## Owner decision").Length);
             Assert.Contains("Chosen option: B, Pause it", Prompt(factory, number));
-            Assert.DoesNotContain("First.", Prompt(factory, number));
+            // A changed answer keeps the earlier comment and adds to it (AGT-5555).
+            Assert.Contains("  > First.\n", Prompt(factory, number));
+            Assert.Contains("  > Second.\n", Prompt(factory, number));
         }
         Assert.Contains("does not name this card any more", Prompt(factory, 1));
         Assert.DoesNotContain("does not name this card any more", Prompt(factory, 2));

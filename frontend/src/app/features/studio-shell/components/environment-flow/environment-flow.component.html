@@ -56,7 +56,7 @@
               <div><dt>Slots used / total</dt><dd>{{ usedSlots(host) ?? '—' }} / {{ totalSlots(host) ?? '—' }}
                 @if (host.claimLoadGate; as gate) {
                   <app-status-indicator [tone]="gate.state === 'closed' ? 'warning' : 'success'"
-                    [label]="claimLoadGateLabel(gate)" [compact]="true" [wrap]="true" />
+                    [label]="claimLoadGateLabel(gate)" [detail]="claimLoadGateDetail(gate)" [compact]="true" [wrap]="true" />
                 }
               </dd></div>
               <div><dt>Free slots</dt><dd>{{ freeSlots(host) ?? '—' }}</dd></div></dl>

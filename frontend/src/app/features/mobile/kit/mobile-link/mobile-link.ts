@@ -1,4 +1,4 @@
-import { Directive, computed, inject, input } from '@angular/core';
+import { Directive, computed, inject, input, output } from '@angular/core';
 import { mobileRoutePath, type MobilePageId } from '../../models/mobile-route';
 import { MobileRouteService } from '../../services/mobile-route.service';
 
@@ -15,11 +15,14 @@ export class MobileLinkDirective {
   private readonly route = inject(MobileRouteService);
   readonly page = input.required<MobilePageId>({ alias: 'appMobileLink' });
   readonly subPath = input<readonly string[]>([]);
+  /** A plain tap, before the page opens. */
+  readonly opening = output<void>();
   protected readonly href = computed(() => '#' + mobileRoutePath({ page: this.page(), subPath: this.subPath() }));
 
   protected open(event: MouseEvent): void {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
+    this.opening.emit();
     this.route.open(this.page(), this.subPath());
   }
 }

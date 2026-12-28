@@ -352,6 +352,8 @@ public static class V1ReviewPlaneEndpoints
             var alternativeHosts = freshSnapshots
                 .Where(snapshot => !string.Equals(snapshot.RunnerId, runnerId, StringComparison.Ordinal)
                     && snapshot.HostAdmission.AdmissionState == "open"
+                    // AGT-5630: a draining executor's own claim is refused above, so yielding to it only delays the review.
+                    && clients.Find(snapshot.RunnerId) is null or { DrainRequestedAt: null, DeploySwitchStartedAt: null }
                     && activeByRunner.GetValueOrDefault(snapshot.RunnerId)
                         < (snapshot.EffectiveMaxParallelism ?? snapshot.RoleMaxParallelism ?? 1)
                     // AGT-5431: a host without memory for another start cannot take the review soon.
@@ -426,7 +428,7 @@ public static class V1ReviewPlaneEndpoints
                         + $"reviews it. {Describe(servingHosts)}."),
                     _ => (
                         Contract.ReviewHostPlacementReasons.NoOtherHost,
-                        $"No other review host has a free slot and open admission; coding host '{codingHost}' reviews it."),
+                        $"No other review host that takes new work has a free slot and open admission; coding host '{codingHost}' reviews it."),
                 };
                 var recorded = placementLog.Record(candidate.AttemptId, candidate.TaskKey, runnerId,
                     placement, reason, detail, codingHost, now);

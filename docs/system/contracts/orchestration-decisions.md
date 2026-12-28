@@ -125,7 +125,9 @@ acceptance-rail, brief-check-routing and green-deploy-release rules live here (`
 `GateEnvironmentRetryPolicy`, `GateCancellationPolicy`, `DeliveryChainPolicy`, `CauseBreakerClosePolicy`,
 `IntakeRoutingPolicy`, `AcceptanceRailDecisionPolicy`, `BriefCheckRoutingPolicy`, see
 [Brief check before Ready](brief-check.md), `GreenDeployReleasePolicy`, see
-[Pending releases](../domains/tasks.md#pending-releases-agt-5389)). `AiOperatorDecisionPolicy`
+[Pending releases](../domains/tasks.md#pending-releases-agt-5389)). `StudioVersionStartPolicy`
+decides whether a prepared version of Studio itself may be switched, see
+[When a version may start](../../operations/studio-versions.md#when-a-version-may-start). `AiOperatorDecisionPolicy`
 is the AI Operator role of AGT-W73 O1 A: it selects the decider's policy,
 classifies the effect with an autonomy class, and limits it (A0 and A1 act, A2
 becomes a proposal, A3 is asked of a person). The monolith submits frozen facts
@@ -966,6 +968,13 @@ stopped line: with `LineStopped` and an incident age of two hours it returns
 `SwitchProjectToStrict` and `LiftEnvironmentStop`, recommending the lift when
 `EnvironmentEvidence` is set. Without `LineStopped` it keeps the AGT-4102
 behaviour and never asks.
+
+`ReviewRedTestPolicy` (AGT-5621) decides what a settled review with the outcome
+`IntegrationBranchDefect` means for one named test: `OpenRepair`, `AddEvidence`
+on the repair that already names it, or `Drop` with a reason. The facts and
+their order are in the [review domain](../domains/review.md). It has no action
+for a quarantine or a line stop. `ClosesWithRepair` closes an incident that only
+reviews reported when its repair card is Completed or archived.
 
 `PostMergeEnvironmentFaultPolicy` (AGT-4760) decides the environment-fault
 rules of post-merge measurement: `ProvidesReferenceEnvelope` (every cgroup kind

@@ -2,7 +2,11 @@
 
 // The goal's document (AGT-5554): a flat panel below the header. The report
 // scrolls inside a frame sized to the viewport, so the rest stays in reach.
-:host { display: block; min-width: 0; }
+:host { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--studio-spacing-4); min-width: 0; }
+
+// The decisions of the document stand above it (AGT-5555).
+.decisions { @include work.panel; }
+.decisions__error { margin: 0; color: var(--studio-error); }
 
 .document { @include work.panel; }
 .document__head { @include work.panel-head; flex-wrap: wrap; align-items: baseline; }

@@ -1,4 +1,5 @@
-import type { NowDay, NowRunningCard, NowStep, NowStepId, NowSubscription, NowVersion } from './now.model';
+import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
+import type { NowDay, NowResponse, NowRunningCard, NowStep, NowStepId, NowSubscription, NowVersion } from './now.model';
 
 /** The steps of a card in their order; the fourth segment of the strip is the finished card. */
 export const NOW_STEPS: readonly NowStepId[] = ['coding', 'review', 'merge'];
@@ -12,8 +13,11 @@ export interface NowDayView {
   readonly today: boolean;
   /** Height of the bar relative to the best day. */
   readonly percent: number;
-  /** The sentence of a tap and of a screen reader, for example "Saturday: 9 cards finished". */
+  /** The sentence for a screen reader, for example "Saturday: 9 cards finished". */
   readonly text: string;
+  readonly finished: number;
+  /** "today" or "on Saturday", beside the number. */
+  readonly when: string;
 }
 
 export interface NowStepView {
@@ -45,7 +49,7 @@ export function providerName(provider: string): string {
 
 export function workLine(card: NowRunningCard): string {
   const step = STEP_NAMES[card.step];
-  return `${card.minutes === null ? step : `${step} for ${duration(card.minutes)}`} · ${card.project}`;
+  return card.minutes === null ? step : `${step} for ${duration(card.minutes)}`;
 }
 
 /** "4 cards are in review." */
@@ -72,6 +76,7 @@ export function dayViews(days: readonly NowDay[]): NowDayView[] {
       date: day.date, today,
       short: today ? 'Today' : name('short'),
       percent: Math.round(day.finished / best * 100),
+      finished: day.finished, when: today ? 'today' : `on ${name('long')}`,
       text: `${today ? 'Today' : name('long')}: ${count(day.finished, 'card')} finished`,
     };
   });
@@ -108,7 +113,7 @@ export function resetLine(subscription: NowSubscription, now: Date, timeZone: st
 export function versionLine(version: NowVersion, now: Date, timeZone: string): string | null {
   if (!version.switchedAt) return null;
   const at = moment(version.switchedAt, now, timeZone);
-  return at.includes(',') ? `Since ${at}` : `Since today, ${at}`;
+  return at.includes(',') ? `live since ${at}` : `live since today, ${at}`;
 }
 
 function stepText(step: NowStep, now: Date, timeZone: string): string {
@@ -124,4 +129,59 @@ export function stepViews(card: NowRunningCard, now: Date, timeZone: string): No
     const step = card.steps.find(candidate => candidate.step === id);
     return { name: STEP_NAMES[id], text: step ? stepText(step, now, timeZone) : 'Comes next' };
   });
+}
+
+/** The heading of Operations. `stale` is true when the answer could not be refreshed. */
+export function technologyTitle(now: NowResponse, stale: boolean): string {
+  const state = now.health?.state;
+  if (state === 'broken') return 'Something is broken';
+  if (state === 'slow') return 'Something is slow';
+  if (!now.health || now.unavailable.includes('health')) return 'Some checks do not answer';
+  return stale ? 'The technology worked at the last check' : 'The technology works';
+}
+
+export interface TechnologyRow {
+  readonly name: string;
+  readonly tone: StatusTone;
+  readonly text: string;
+}
+
+function studioRow(now: NowResponse, clock: Date): TechnologyRow {
+  const { version } = now;
+  if (!version) return { name: 'Studio', tone: 'neutral', text: 'The version is not available right now' };
+  const text = [versionName(version.name) ?? 'Current version', versionLine(version, clock, now.timeZone)].filter(Boolean).join(', ');
+  return version.healthy === false ? { name: 'Studio', tone: 'danger', text: `${text}. It has a problem` }
+    : { name: 'Studio', tone: version.healthy ? 'success' : 'neutral', text };
+}
+
+function providersRow(now: NowResponse): TechnologyRow {
+  const name = 'Connection to the providers';
+  if (!now.subscriptions) return { name, tone: 'neutral', text: 'Not available right now' };
+  const names = now.subscriptions.map(row => providerName(row.provider));
+  if (names.length === 0) return { name, tone: 'neutral', text: 'Not measured' };
+  return { name, tone: 'success', text: `${names.join(' and ')} ${names.length === 1 ? 'answers' : 'answer'}` };
+}
+
+/** What the technology is made of. The server counts neither websites nor the free space, so both rows say that. */
+export function technologyRows(now: NowResponse, clock: Date): readonly TechnologyRow[] {
+  return [
+    { name: 'Websites', tone: 'neutral', text: 'Not measured' }, studioRow(now, clock),
+    { name: 'Test server', tone: 'neutral', text: 'Not measured' }, providersRow(now),
+  ];
+}
+
+/** Below the three numbers of the work. `held` counts the cards that wait for an open decision; null while nobody knows. */
+export function waitingLine(waiting: number | null, held: number | null): string | null {
+  if (!waiting) return null;
+  if (held === null) return 'A line is normal. How many cards wait for a decision is not available right now.';
+  if (held === 0) return 'A line is normal. No card waits for a decision from you.';
+  const cards = `${held} ${held === 1 ? 'card waits' : 'cards wait'} for a decision from you`;
+  // A card can wait for two decisions, or outside the line; then the numbers do not belong together.
+  return held >= waiting ? `A line is normal. ${cards}.`
+    : `A line is normal. ${held} of the ${waiting} cards ${held === 1 ? 'waits' : 'wait'} for a decision from you, the others for a free place.`;
+}
+
+/** "Version 96"; the server's name can carry the word already. */
+export function versionName(name: string | null): string | null {
+  return name && (/^version\b/i.test(name) ? name : `Version ${name}`);
 }

@@ -148,6 +148,7 @@ public static class EndpointMapping
         AgentStudio.TeamMembers.TeamMemberEndpoints.MapTeamMemberEndpoints(app);
         AgentStudio.TeamMembers.TeamDefinitionEndpoints.MapTeamDefinitionEndpoints(app);
         AgentStudio.TeamMembers.TeamDefinitionEditorEndpoints.MapTeamDefinitionEditorEndpoints(app);
+        AgentStudio.TeamMembers.TeamPortraitEndpoints.MapTeamPortraitEndpoints(app);
         AgentStudio.TeamMembers.TeamTemplateEndpoints.MapTeamTemplateEndpoints(app);
         AgentStudio.TeamMembers.SkillLibraryEndpoints.MapSkillLibraryEndpoints(app);
         AgentStudio.TeamMembers.ProjectSkillPinEndpoints.MapProjectSkillPinEndpoints(app);
@@ -178,6 +179,7 @@ public static class EndpointMapping
         app.MapStudioVersionEndpoints();
         AgentStudio.Milestones.MilestoneEndpoints.MapMilestoneEndpoints(app);
         AgentStudio.MorningRound.MorningRoundEndpoints.MapMorningRoundEndpoints(app);
+        AgentStudio.Speech.GeminiEndpoints.MapGeminiEndpoints(app);
         AgentStudio.MorningRound.RoundSpeechEndpoints.MapRoundSpeechEndpoints(app);
         AgentStudio.Speech.SpeechEndpoints.MapSpeechEndpoints(app);
         AgentStudio.Benchmarks.BenchRunEndpoints.MapBenchRunEndpoints(app);
@@ -213,6 +215,7 @@ public static class EndpointMapping
         app.MapProjectOperatorDashboardEndpoints();
         app.MapDeployEndpoints();
         app.MapDeployRecordEndpoints();
+        app.MapStudioVersionStartEndpoints();
         app.MapInstanceDeployEndpoints();
         app.MapProdPromotionEndpoints();
         app.MapStudioReleasesEndpoints();

@@ -36,7 +36,8 @@ public static class DeployClassPolicy
 
 public sealed record DeploySettingsResponse(string DeployClass, bool HoldAutomatic, string QuickChanges)
 {
-    public string? QuickChangesNote => QuickChangeModes.Note(QuickChanges);
+    /// <summary>Set for a read of the settings; it depends on the declared Beta.</summary>
+    public string? QuickChangesNote { get; init; }
 }
 
 /// <summary>An omitted hold or quick changes value keeps the stored one.</summary>

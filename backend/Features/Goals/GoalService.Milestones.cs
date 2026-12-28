@@ -114,9 +114,11 @@ public sealed partial class GoalService
     /// Reaches a planned milestone, then proposes its chronicle milestone and links it in a
     /// second commit (AGT-5279). A repeated reach of a reached milestone without a link
     /// proposes again; the milestone service reuses a proposal that already stands.
+    /// Reaching the last milestone of an active Outcome achieves it in the same commit (AGT-5558).
     /// </summary>
     public GoalWriteResult ReachMilestone(string projectName, string key, string id, ReachGoalMilestoneRequest body, StudioUser? user)
     {
+        var achieved = false;
         var reached = ChangeMilestone(projectName, key, id, body.ExpectedRevision, user, "Reached.", (milestone, actor) =>
         {
             if (milestone["criteria"]!.AsArray().Any(criterion => criterion!["done"]!.GetValue<bool>() == false))
@@ -125,9 +127,13 @@ public sealed partial class GoalService
             milestone["reachedAt"] = Now();
             milestone["reachedBy"] = actor;
             return null;
-        });
+        }, goal => achieved = AchieveWhenAllReached(goal));
+        if (reached.Success)
+        {
+            var result = _chronicle is null ? reached : Chronicle(projectName, reached.Goal!, id, user) ?? reached;
+            return achieved ? FollowPage(projectName, result) : result;
+        }
         if (_chronicle is null) return reached;
-        if (reached.Success) return Chronicle(projectName, reached.Goal!, id, user) ?? reached;
         if (reached.ErrorCode == "invalid-transition" && Get(projectName, key) is { } goal &&
             (body.ExpectedRevision is null || body.ExpectedRevision == goal.Revision) &&
             goal.Milestones.FirstOrDefault(milestone => milestone.Id == id) is { State: "reached", ChronicleMilestoneId: null })
@@ -210,7 +216,7 @@ public sealed partial class GoalService
     }
 
     private GoalWriteResult ChangeMilestone(string projectName, string key, string id, string? revision,
-        StudioUser? user, string reason, Func<JsonObject, string, Refused?> apply) =>
+        StudioUser? user, string reason, Func<JsonObject, string, Refused?> apply, Action<JsonObject>? then = null) =>
         Mutate(projectName, key, revision, $"Change milestone {id} of {key}", user, (_, goal) =>
         {
             var milestone = FindById(goal["milestones"] as JsonArray, id);
@@ -220,6 +226,7 @@ public sealed partial class GoalService
             var actor = MilestoneActor(user);
             if (apply(milestone, actor) is { } refusal) return refusal;
             AppendHistory(goal, actor, $"{id}: {reason}", state, Text(milestone["state"])!, "milestone");
+            then?.Invoke(goal);
             return null;
         });
 

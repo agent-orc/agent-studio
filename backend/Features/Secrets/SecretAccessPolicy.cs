@@ -28,6 +28,8 @@ public static partial class SecretAccessPolicy
     public const string GitHubPublishAppPrivateKeyName = "AGENT_STUDIO_GITHUB_PUBLISH_APP_PRIVATE_KEY";
     public const string PushSigningKeyName = "AGENT_STUDIO_PUSH_SIGNING_KEY";
     public const string GitHubProvisioningTokenName = "AGENT_STUDIO_GITHUB_PROVISIONING_TOKEN";
+
+    /// <summary>The Google Gemini key of the workspace, which every speech function uses.</summary>
     public const string GeminiApiKeyName = "gemini-api-key";
 
     /// <summary>

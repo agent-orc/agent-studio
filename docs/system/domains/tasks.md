@@ -332,7 +332,9 @@ the same object as `improvement`. The rights are those of `PUT
 /api/tasks/{id}/tags`; an operator session uses both routes as
 `card.improvement` (T1, like `card.route`). After the deploy the server
 measures the loss again, stores the result in the field and writes one
-`improvement_measured` timeline row; the card stays in its lane. Fields,
+`improvement_measured` timeline row; the card stays in its lane. `PUT
+/api/tasks/{id}/improvement/lesson` (AGT-5598) then stores the decision of the
+team as `task.json.improvement.lesson`, with the same rights. Fields,
 refusals and rules:
 [improvements](../../operations/improvements.md#improvement-of-a-card).
 
@@ -603,7 +605,12 @@ diagnostic; it does not make Git or scanner work permissible on a core read.
   (`questionId`, recommended, choice, confirmed, note) per Dossier: a pick in
   the report's inline controls shows in the rail and the other way round. A
   preselected recommendation is `open` and an own pick is `marked` (kept as
-  the Dossier's browser draft) until **Confirm**; the confirmed count reads the
+  the Dossier's browser draft) until **Confirm**; choosing the recommended
+  option marks it, too, and a comment alone does not. **Confirm N answers**
+  records the marked answers together and leaves every other question open. The
+  rail lists open questions first and collapses a confirmed one to question,
+  choice and comment, with **Options** to change it and **Add to comment** to
+  extend the comment (AGT-5555). The confirmed count reads the
   same on the card and in Documents (`0 of 8` until the Dossier records the
   answers). Confirming writes the whole answer set as a `record-only` decision
   through `POST /api/projects/{project}/workbenches/{id}/decisions/prepare` and
@@ -2917,6 +2924,13 @@ records the Owner's decisions for PT-14.
   the compatible `displayName` field, `handle`, `previousHandles`, `nameHistory`,
   the effective settings, state and activation history. Follow-up requests may
   use the returned stable instance ID.
+  A workspace member whose team file sets a
+  [look](../contracts/team-definition.md#look-and-voice) also has
+  `presentation: { line, portraitUrl }`, each only when set; `portraitUrl` is the
+  address of the stored picture. By default the values are those of the place
+  the member holds. With the optional query `projectId` on the workspace
+  collection they are those that apply in that project. The list
+  `GET /api/workspaces/{id}/team-members` has the same field in `instances`.
   The Owner's installation roster at `GET /api/team-members/installation/team`
   and the `role` object in `GET /api/team-members/installation/team/{role}`
   include `name` and `handle` for instantiated roles. These fields are null
@@ -3656,6 +3670,18 @@ from completion backfill, cycle time, throughput, and environment flow metrics.
   Concept promotion creates slice cards without changing the descriptor status.
   Concept acceptance marks the descriptor `decided` and retains those recorded
   choices. Promotion can be retried without duplicating cards.
+- The comment of a recorded answer is only ever extended (AGT-5555,
+  `WorkbenchDecisionContracts.KeepComments`). `comment` is the whole text and
+  the server-written `commentEntries` holds its parts, each with `text`, `by`
+  and `at` (UTC). A prepare or confirm request keeps the comment when it leaves
+  it out or repeats it, adds a paragraph when it sends the earlier text followed
+  by an empty line and the new text, and gets `400` with the code `validation`
+  when it changes the earlier text. Entries in a request are ignored. A
+  `record-only` request also keeps the commented answers it does not name. A
+  receipt written before has no entries; it reads as one entry with the
+  receipt's `confirmedBy` and `confirmedAt`. The Decision Desk and the phone's
+  Decide list leave out a question as soon as its answer is recorded, also while
+  the Dossier stays `decision-pending`.
 - A delivering card resolved through `references.workbenches` or a descriptor
   `sourceTaskKeys` back edge receives the Dossier maintenance prompt contract.
   It appends only its own dated implementation entry between the canonical log

@@ -1,0 +1,5 @@
+@if (shown()) {
+  <div class="m-track" aria-hidden="true" data-testid="mobile-loop-track">
+    @for (stage of stages(); track stage.id) { <span [class]="stage.state">{{ stage.name }}</span> }
+  </div>
+}

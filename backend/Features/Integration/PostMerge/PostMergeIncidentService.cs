@@ -23,6 +23,7 @@ public sealed partial class PostMergeIncidentService
     private readonly TaskStateMachine _states;
     private readonly TimeProvider _clock;
     private readonly AttemptAuthorityService? _attempts;
+    private readonly IIntegrationBranchHistory? _history;
     private readonly ILogger<PostMergeIncidentService> _logger;
 
     public PostMergeIncidentService(PostMergeRunStore store, TaskMutationService mutations,
@@ -32,9 +33,10 @@ public sealed partial class PostMergeIncidentService
         IModelRoutingModeProvider? routingMode = null,
         Func<ProjectRecord, string, string, bool>? containsRepair = null,
         AgentStudio.TeamMembers.LineGuardianStore? guardian = null, AgentStudio.Bus.AgentMessageBusBridge? bus = null,
-        AttemptAuthorityService? attempts = null)
+        AttemptAuthorityService? attempts = null, IIntegrationBranchHistory? history = null)
     {
         _store = store;
+        _history = history;
         _attempts = attempts;
         _mutations = mutations;
         _scanner = scanner;
@@ -195,7 +197,8 @@ public sealed partial class PostMergeIncidentService
     /// </summary>
     private static PostMergeIncident? CurrentIncident(PostMergeProjectState state)
     {
-        var open = (state.Incidents ?? []).Where(item => item.ResolvedAtUtc is null).ToArray();
+        // A review never stops develop, so its incident never takes the stop's question.
+        var open = (state.Incidents ?? []).Where(item => item.ResolvedAtUtc is null && !OnlyReviewed(item)).ToArray();
         var latestRed = state.Runs.LastOrDefault(run => run.Status == "red");
         return open.Where(item => latestRed is not null && item.LatestEvidenceRunId == latestRed.Id)
                 .OrderByDescending(item => item.LineStopReason is not null).ThenBy(item => item.TestId is not null)
@@ -280,14 +283,16 @@ public sealed partial class PostMergeIncidentService
 
     private void CloseOnGreen(ProjectRecord project, PostMergeProjectState state, PostMergeRunRecord run)
     {
-        var open = (state.Incidents ?? []).Where(item => item.TestId is null && item.ResolvedAtUtc is null).ToArray();
+        // A green run closes a review incident only when it passed the tests after the compared commit.
+        var open = (state.Incidents ?? []).Where(item => item.TestId is null && item.ResolvedAtUtc is null
+            && (!OnlyReviewed(item) || PassedSinceReviews(project, item, run))).ToArray();
         if (open.Length == 0) return;
         var at = run.FinishedAtUtc ?? _clock.GetUtcNow();
         foreach (var incident in open) CloseUnusedRepair(project, incident.RepairCardId);
         // Attribution and a recommended repair action do not prove that any
         // published commit reverted the original card. Resolving an incident
         // must not mutate completed suspects, including historical incidents.
-        _store.UpdateIncidents(project.Id, items => items.Select(item => item.TestId is null && item.ResolvedAtUtc is null
+        _store.UpdateIncidents(project.Id, items => items.Select(item => open.Any(closed => SameIncident(closed, item))
             ? item with { ResolvedAtUtc = at }
             : item).ToArray());
         _logger.LogInformation("Post-merge green resolved {Count} incidents for {Project}; original cards retain their lanes",

@@ -314,7 +314,17 @@ export interface WorkbenchDecisionResponse {
   decisionId: string;
   kind: WorkbenchDecisionKind;
   selectedOptionIds: string[];
+  /** The whole comment; the server only ever extends the comment of a recorded answer. */
   comment: string | null;
+  /** The parts of the comment with name and time; written by the server, ignored in a request. */
+  commentEntries?: WorkbenchDecisionComment[];
+}
+
+export interface WorkbenchDecisionComment {
+  text: string;
+  by: string;
+  /** ISO UTC timestamp; empty when an older receipt does not name it. */
+  at: string;
 }
 
 /** The durable decision receipt stored inside `workbench.json` (schema v2). */

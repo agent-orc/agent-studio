@@ -12,7 +12,8 @@ public static class ImprovementStates
 /// <summary>One card of <c>GET /api/projects/{projectName}/improvements</c>.</summary>
 public sealed record ImprovementCard(string Key, string Title, string Lane, string LossKey, string Label,
     double? StartMinutesPerCard, DateOnly? StartDay, double TargetMinutesPerCard, DateTime? LiveSince, string State,
-    string? Outcome, double? BeforeMinutesPerCard, double? AfterMinutesPerCard, bool? TargetReached, string? Reason);
+    string? Outcome, double? BeforeMinutesPerCard, double? AfterMinutesPerCard, bool? TargetReached, string? Reason,
+    string? Summary = null, TaskImprovementLesson? Lesson = null);
 
 public sealed record ImprovementCardsResponse(IReadOnlyList<ImprovementCard> Cards);
 
@@ -170,7 +171,8 @@ public class ImprovementEffectService(
             improvement.StartMinutesPerCard, improvement.StartDay, improvement.TargetMinutesPerCard, liveSince,
             effect is not null ? ImprovementStates.Closed
                 : liveSince is not null ? ImprovementStates.Measuring : ImprovementStates.Planned,
-            effect?.Outcome, effect?.BeforeMinutesPerCard, effect?.AfterMinutesPerCard, effect?.TargetReached, effect?.Reason);
+            effect?.Outcome, effect?.BeforeMinutesPerCard, effect?.AfterMinutesPerCard, effect?.TargetReached, effect?.Reason,
+            string.IsNullOrWhiteSpace(card.Summary) ? null : card.Summary.Trim(), improvement.Lesson);
     }
 
     private IReadOnlyList<TaskInfo> Cards(ProjectRecord project)

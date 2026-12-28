@@ -303,9 +303,10 @@ value in force again writes nothing. The limit inside each host is separate, see
 
 ## Now
 
-`GET /api/operator/now` (AGT-5398) answers the Now page of the
+`GET /api/operator/now` (AGT-5398) answers the page Operations of the
 [phone view](../system/domains/frontend.md#phone-view-agt-5394) in one read: is
-everything all right, and what is happening. It requires `project.read`, like
+everything all right, and what is happening. The start page Today and the usage
+rings in the page headers read it, too. It requires `project.read`, like
 the capacity route, and covers the projects the caller can read. It only reads,
 is sent with `Cache-Control: no-store` and stays below 20 KB; long titles and
 short versions are shortened to keep that size. It joins read models that exist
@@ -412,7 +413,10 @@ like the rest of the installation-wide runner facts. The answer is
   gate), `loadPerCore`, `threshold`, `thresholdSource` (`central` or
   `bootstrap`), `since`, `sustainedSeconds` and `observedAt` of the heartbeat,
   and `reason`, what closed a closed gate: `load`, `memory-available` or
-  `memory-pressure` (AGT-4234; null while open or from an older runner);
+  `memory-pressure` (AGT-4234; null while open or from an older runner). An open
+  gate has the reason `worker-throttled` while `throttledWorker`
+  (`<unit>/<cgroup>`, else null) alone explains the host's memory pressure
+  (AGT-5623, see [Memory next to load](setup/linux-runner-host.md#claim-load-threshold));
 - `claimHold`: a current coding heartbeat hold with `code`, `reason`,
   `since` and `observedAt`, or null when absent or expired;
 - `acceptance[]`: `cli`, `model`, `status` (`ready`, `unavailable` or
@@ -595,8 +599,8 @@ again, including a recurring host condition after an observed recovery.
 ### Read what waits for you
 
 `GET /api/operator/attention/brief` returns everything that waits for the
-signed-in person, in plain text and longest wait first. The phone page Decide
-reads it. It needs `project.read` and lists only projects the person can read.
+signed-in person, in plain text and longest wait first. The phone pages Decide,
+Today and Operations read it. It needs `project.read` and lists only projects the person can read.
 It joins the decisions of the attention list, the open Dossier questions and,
 for the Owner, the open team decisions. Notices are not part of it.
 
@@ -684,6 +688,7 @@ The example leaves out the other stages and numbers.
 | `series` | At most eight weekly values, oldest first, the last one from the day of the measurement. Null is a week without a value. |
 | `totals` | Finished cards and versions add up over the projects; the share of answers is the mean of the projects. |
 | `unread` | Stages of this project whose data could not be read, or all three before the first measurement. A stage without a number has the state `none`. Absent when everything was read. |
+| `canSetMeasure` | True when the person may [choose the measure of success](#choose-what-success-means) of this project, else absent. |
 | `shortened` | What the answer left out to stay small, see below. Absent when it is complete. |
 
 | Stage | Number and unit | Source |
@@ -731,8 +736,8 @@ refusals and sending rules: [Push messages to a phone](operator-push-messages.md
 ### Read how the team works
 
 `GET /api/workspaces/{id}/team-members/brief` answers whether the team works,
-how far the goals are and who did what, in plain text. The phone page Team
-reads it. It needs `workspace.read`, as every read of the team members, and
+how far the goals are and who did what, in plain text. The phone pages Team
+and Today read it. It needs `workspace.read`, as every read of the team members, and
 lists only goals of projects the person can read. It starts no Git process.
 
 ```json
@@ -787,7 +792,7 @@ shows. Every other value of `view` gives the answer above.
 | `week` | `used` and `limit`: the tokens of the whole team in the current week. |
 | `next` | At most eight sessions: the running ones (`running` is true, `at` is the start), then the planned ones of the next seven days by time. A planned time in the past waits for a free place. `member` is the instance id, `target` the title of the goal or the name of the member's project. |
 | `next[].kind` | `goal-check`, `weekly-look`, `regular-look` (another rhythm than a week, or a time the member chose), `second-try` (it was due and could not start, or its first answer was refused) or `asked` (by a person). |
-| `goals[].lead`, `goals[].contributors` | Each has a `name`. Limits have none of the goal fields. |
+| `goals[].lead`, `goals[].contributors` | Each has a `name`. A lead who is a member of the team also has `member`, its instance id. Limits have none of the goal fields. |
 | `goals[].due`, `goals[].stepList` | Target date, and the steps by date with `title`, `due` and `state` (`planned`, `overdue`, `reached` or `missed`). The next step is `next`, or `waitsFor` while the goal waits. |
 | `goals[].lastReport` | `at`, `by` and `text` of the last report of the lead, one sentence of at most 240 characters. |
 | `activity[].result` | `waits-for-you`, `accepted`, `rejected`, `nothing-to-do` or `failed`: what became of the proposals of that session. |
@@ -803,11 +808,15 @@ with `goal`, `responsible` (see [Goals](goals.md#responsible-member); empty
 fields are left out), `who` (takes the next step), `steps`, the last eight `journal`
 entries and `documents`. It also answers for a finished goal; an unknown,
 unreadable or drafted goal is 404 `goal-not-found`.
+`GET .../team-members/brief/archive` returns `goals`, the achieved, closed and
+dropped goals of the workspace, newest first ([archive](goals.md#archive-and-return)).
+Each has `project`, `key`, `title`, `state`, `by` (who answers for it) and `at`
+(the time it ended); `by` and `at` are absent when they are not known.
 `GET .../team-members/brief/members/{instanceId}` returns `member`, `purpose`,
 the last five `results`, `budget` (`used` and `allowance` in tokens for this
 week) and `chat` (`handle` and `projectName`), which is absent while the member
 cannot answer; an unknown or former member is 404 `team-member-not-found`.
-Both need `workspace.read`.
+All three need `workspace.read`.
 
 ### Read one decision
 
@@ -975,7 +984,10 @@ and rationale to `POST /api/tasks/{jobId}/decision`. That endpoint also accepts
 older clients that omit the header. A mismatched revision is refused before
 the choice is recorded. Dossier choices use the existing `record-only`
 prepare/confirm flow with the Dossier revision or fingerprint, preserving
-other responses in the document.
+other responses in the document. The comment of a recorded response can be
+extended and not changed; a request that changes the earlier text is refused
+with `400` and the code `validation`. A request that leaves the comment out
+keeps it.
 
 ### Protected steps in the Decision Desk
 
@@ -1067,6 +1079,11 @@ switching. The [Docker deploy](setup/studio-deploy.md#chain) holds admission
 for 15 minutes at a time while it waits, and opens it at every exit. It closes
 admission again for at most five minutes of waiting before a way back that a
 failed [check](setup/studio-deploy.md#checks-and-watch) of the new version starts.
+
+`GET /api/operations/studio-version` shows the hold, the refused commits, the
+next version of Studio and whether it may be switched now. The installation
+Owner changes them with `PUT .../hold`, `PUT` and `DELETE .../refused/{commit}`
+and `POST .../start`. See [Hold, refuse and start a new version](studio-versions.md).
 
 `POST /api/operator/preflight/{restart|deploy}/override` is a T2 operation.
 An operator session with installation scope first receives `approval-required`;

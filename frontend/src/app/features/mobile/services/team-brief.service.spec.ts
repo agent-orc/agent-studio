@@ -62,6 +62,20 @@ describe('TeamBriefService', () => {
     expect(service.brief()?.members).toHaveLength(0);
   });
 
+  it('finds a goal of a project outside the workspace of the team', async () => {
+    const goal = service.goal('PROJ-4', 'FIX-G1');
+    listWorkspaces();
+    await settle();
+    http.expectOne(url('main') + '/brief').flush(team(1));
+    await settle();
+    http.expectOne(url('main') + '/brief/goals/PROJ-4/FIX-G1').flush(null, { status: 404, statusText: 'Not Found' });
+    await settle();
+    http.expectOne('/api/operator/projects/brief').flush({ measuredAt: null, workspaces: [], totals: [], projects: [{ id: 'PROJ-4', name: 'Learning site', workspace: 'other', success: null, stages: [] }] });
+    await settle();
+    http.expectOne(url('other') + '/brief/goals/PROJ-4/FIX-G1').flush({ goal: { title: 'Found' } });
+    expect((await goal).goal.title).toBe('Found');
+  });
+
   it('asks for the second factor, then renews and reads the team again', async () => {
     const read = service.load();
     listWorkspaces();

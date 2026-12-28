@@ -1556,7 +1556,22 @@ class Answer(io.BytesIO):
         self.headers = Message()
         self.headers["Content-Type"] = kind
 cards = {}
+# The answers of StudioVersionStartEndpoints for the hold, the file and the ways back. "answers" replaces them in order.
+def studio_version(path, body):
+    saved = stub / "studio-version.json"
+    hold = json.loads(saved.read_text()) if saved.exists() else {"on": False, "offAtUtc": None}
+    if path.endswith("/hold"):
+        hold = {**hold, "on": body["on"], "reason": body["reason"]}
+        saved.write_text(json.dumps(hold))
+        return Answer({"settings": {"hold": hold}, "next": None, "decision": None, "canWrite": False})
+    ways_back = [item for item in body["switches"]
+                 if item["wentBack"] and item["atUtc"] > (hold["offAtUtc"] or "")]
+    reason = "hold" if hold["on"] or body["holdFile"] else "two-ways-back" if len(ways_back) > 1 else None
+    decision = {"result": "wait" if reason else "may-start", "reason": reason, "earliestUtc": None, "facts": []}
+    if options.get("answers"): decision |= options["answers"].pop(0)
+    return Answer({"settings": {"hold": hold}, "next": {"commit": body["commit"]}, "decision": decision, "canWrite": False})
 def studio(path, body):
+    if path.startswith("/api/operations/studio-version"): return studio_version(path, body)
     if path == "/": return Answer(b'<link href="styles-ABCDEFGH.css"><script src="main-ABCDEFGH.js"></script><a href="/help">', "text/html")
     if path.endswith((".js", ".css")): return Answer(b"content", "text/html" if fails("asset") else "text/javascript")
     if path == "/api/system/version":
@@ -2211,6 +2226,117 @@ class HostsTests(SwitchFixture):
             self.assertIn(text, self.output)
 
 
+class StudioQuestionTests(SwitchFixture):
+    """The switch unit asks Studio before it closes admission."""
+
+    def questions(self):
+        return [body for path, body, *_ in self.requests() if path.endswith("/studio-version/question")]
+
+    def assert_not_started(self, message):
+        self.assertIn(message, self.output)
+        # The first question comes before the first Docker call.
+        self.assertFalse((self.root / "calls").exists() and self.ups())
+        self.assertFalse(any("switch-window" in path for path, *_ in self.requests()))
+        self.assert_version("old")
+
+    def test_asks_with_the_facts_of_the_preparation_before_admission_closes(self):
+        self.assertEqual(self.switch(), 0, self.output)
+        paths = [path for path, *_ in self.requests()]
+        asked = [index for index, path in enumerate(paths) if path.endswith("/studio-version/question")]
+        self.assertEqual(len(asked), 2)
+        self.assertLess(asked[1], next(index for index, path in enumerate(paths) if "switch-window" in path))
+        self.assertEqual(self.questions()[1], {
+            "commit": self.commit, "liveCommit": LIVE, "version": "0.9.5", "attempt": self.prepared["id"], "holdFile": False,
+            "ownerFacts": self.prepared["ownerFacts"], "switches": []})
+
+    def test_hold_in_studio_ends_without_closing_admission(self):
+        (self.root / "studio-version.json").write_text(json.dumps({"on": True, "offAtUtc": None}))
+        self.assertEqual(self.switch(), 1)
+        self.assert_not_started("does not allow a switch now: hold")
+        # Nothing began, so the history gets no record. A preparation is still possible.
+        self.assertEqual(list(self.journal.glob("deploy-*")), [])
+
+    def test_hold_during_the_checks_ends_without_closing_admission(self):
+        self.assertEqual(self.switch(answers=[{}, {"result": "wait", "reason": "hold"}]), 1)
+        self.assert_not_started("does not allow a switch now: hold")
+
+    def test_hold_during_the_switch_does_not_stop_it(self):
+        self.assertEqual(self.switch(answers=[{}, {}, {"result": "wait", "reason": "hold"}]), 0, self.output)
+        self.assertEqual(len(self.questions()), 2)
+        self.assert_version("new")
+
+    def test_other_answers_do_not_start(self):
+        fact = {"rule": "stored-data", "subject": "TaskServerStore", "old": 48, "new": 49}
+        for answer, message in (
+                ({"result": "needs-owner", "facts": [fact]},
+                 "waits for the Owner. Owner facts: stored-data (TaskServerStore): 48 -> 49"),
+                ({"result": "wait", "reason": "refused"}, "does not allow a switch now: refused"),
+                ({"result": "wait", "reason": "quiet-time", "earliestUtc": "2026-12-29T06:00:00+00:00"},
+                 "quiet-time, at the earliest at 2026-12-29T06:00:00+00:00")):
+            with self.subTest(message=message):
+                self.assertEqual(self.switch(answers=[answer]), 1)
+                self.assert_not_started(message)
+
+    def test_no_answer_does_not_start(self):
+        self.assertEqual(self.switch(fail=[["studio-version", "old", 0, 999]]), 1)
+        self.assert_not_started("did not answer for 2 minutes")
+
+    def test_preparation_without_owner_facts_does_not_start(self):
+        path = self.journal / self.prepared["id"] / "prepared.json"
+        path.write_text(json.dumps({**self.prepared, "ownerFacts": None}))
+        self.assertEqual(self.switch(), 1)
+        self.assert_not_started("has no Owner facts; prepare the commit again")
+
+    def test_two_ways_back_set_the_hold_until_the_owner_turns_it_off(self):
+        unhealthy, hold = self.root / "unhealthy", self.journal / "hold"
+        unhealthy.write_text(f"id-engine:{self.commit[:9]}")
+        for _ in range(2):
+            self.assertEqual(self.switch(speed=10), 1)
+            self.assertEqual(self.phase(), ("went-back", None), self.output)
+        unhealthy.unlink()
+        (self.root / "api").unlink()
+        # Studio does not store the hold at first. The file holds alone, and the next start tries again.
+        self.assertEqual(self.switch(fail=[["studio-version/hold", "old", 0, 999]]), 1)
+        self.assertIn("Studio did not store the hold", self.output)
+        self.assertEqual(json.loads(hold.read_text())["reason"], "two-ways-back")
+        self.assertFalse((self.root / "studio-version.json").exists())
+        for _ in range(2):
+            self.assertEqual(self.switch(), 1)
+            self.assertIn("the hold is set after two ways back within 24 h", self.output)
+        stored = json.loads((self.root / "studio-version.json").read_text())
+        self.assertEqual((stored["on"], stored["reason"]), (True, "two ways back within 24 h"))
+        self.assertEqual(sum(path.endswith("/hold") for path, *_ in self.requests() if "studio-version" in path) > 1, True)
+        self.assertFalse(any("switch-window" in path for path, *_ in self.requests()))
+        off = time.strftime("%Y-%m-%dT%H:%M:%S.1234567+00:00", time.gmtime(time.time() + 2))
+        (self.root / "studio-version.json").write_text(json.dumps({"on": False, "offAtUtc": off}))
+        self.assertEqual(self.switch(), 0, self.output)
+        self.assertFalse(hold.exists())
+        self.assert_version("new")
+
+    def test_file_of_an_operator_is_not_removed(self):
+        hold = self.journal / "hold"
+        hold.touch()
+        (self.root / "studio-version.json").write_text(json.dumps({"on": False, "offAtUtc": "2999-01-01T00:00:00+00:00"}))
+        self.assertEqual(self.switch(), 1)
+        self.assert_not_started("Find the cause, then remove this file")
+        self.assertEqual(hold.read_bytes(), b"")
+        self.assertIs(self.questions()[0]["holdFile"], True)
+        self.assertFalse(any(path.endswith("studio-version/hold") for path, *_ in self.requests()))
+
+    def test_switches_of_the_journal(self):
+        script = runpy.run_path(str(self.script))
+        step = {"name": "Server switch", "startedAtUtc": "s", "outcome": "succeeded"}
+        record = {"id": "a", "fromCommit": LIVE, "toCommit": self.commit, "outcome": "partial", "endedAtUtc": "e", "steps": [step]}
+        for changes, expected in (
+                ({}, {"id": "a", "atUtc": "s", "wentBack": False}),
+                ({"outcome": "rolled-back", "steps": [{**step, "outcome": "failed"}]}, {"id": "a", "atUtc": "e", "wentBack": True}),
+                ({"outcome": "stopped-before-switch", "steps": []}, None),
+                # The hosts follow the live version.
+                ({"fromCommit": self.commit, "outcome": "succeeded"}, None)):
+            with self.subTest(changes=changes):
+                self.assertEqual(script["switch_of"]({**record, **changes}), expected)
+
+
 class ResumeTests(SwitchFixture):
     """The process dies without a chance to clean up, then --resume runs as after a start of the server."""
 
@@ -2242,6 +2368,8 @@ class ResumeTests(SwitchFixture):
         self.assert_version("new")
 
     def test_stop_with_a_mixture_of_containers(self):
+        # Three ways back in a row. None counts, because the Owner turned the hold off later.
+        (self.root / "studio-version.json").write_text(json.dumps({"on": False, "offAtUtc": "2999-01-01T00:00:00+00:00"}))
         for service, mixed in (("api", 1), ("frontend", 2), ("orchestrator-engine", 3)):
             with self.subTest(service=service):
                 (self.root / "kill-up").write_text(service)

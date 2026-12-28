@@ -1,0 +1,11 @@
+<div class="setup" data-testid="round-setup">
+  <header class="top">
+    <a class="back" data-testid="round-setup-back" [href]="homeHref()"><app-studio-icon name="chevronLeft" [size]="14" aria-hidden="true" />Overview</a>
+    <h2>Schedule and skills</h2>
+  </header>
+  <app-round-schedule />
+  <app-round-today [project]="project()" [openSkill]="skillName()" (skillChosen)="openNamed($event)" />
+  <app-round-skills [project]="project()" [role]="member()" (chosen)="open($event)" (wish)="wish.set($event)" />
+  <app-earlier-runs />
+</div>
+@if (wish(); as subject) { <app-round-wish [subject]="subject" (closeRequest)="wish.set(null)" /> }

@@ -1,21 +1,24 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, Injector, afterNextRender, computed, inject, input, linkedSignal, viewChild } from '@angular/core';
 import { rxResource } from '@angular/core/rxjs-interop';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { teamHref } from '../../../../../core/navigation/studio-route';
 import { withRouteSegment } from '../../../../../core/navigation/url-hash.util';
-import { portraitOf } from '../../../../../domain/morning-round/round-roles';
 import { NowTickService } from '../../../../../services/now-tick.service';
 import { TaskService } from '../../../../../services/task.service';
 import { ReportWidgetCardComponent } from '../../../../report-widgets';
+import { MemberPlayerComponent } from '../../../../round-player';
 import { SubAppRouteService } from '../../../services/sub-app-route.service';
+import { SETUP } from '../../models/round-address';
 import { studioPageOf } from '../../models/round-figures';
 import { cardKeys, entryOf, madeBy, oldFigures, pageText, roundTime, roundTitle, runStateOf, type RoundRunState, type SourceContext } from '../../models/round-page';
+import type { AskedMember, PreparedAnswer } from '../../models/round-ask';
 import type { RoundProject } from '../../models/round-project';
 import { notesFor, type NoteAuthor, type RoundRow } from '../../models/round-question';
-import { notStaffed, ready, seatLabel, type RoundSeat, type RoundStop } from '../../models/round-seat';
+import { lineOf, notStaffed, portraitOf, ready, seatLabel, type RoundSeat, type RoundStop } from '../../models/round-seat';
 import { counted, inSentence, stampText } from '../../models/round-text';
 import { MorningRoundService } from '../../services/morning-round.service';
 import { RoundAnswersService } from '../../services/round-answers.service';
+import { RoundAskComponent } from '../round-ask/round-ask';
 import { RoundComparisonComponent } from '../round-comparison/round-comparison';
 import { RoundKeyFiguresComponent } from '../round-key-figures/round-key-figures';
 import { RoundLiveFigureComponent } from '../round-live-figure/round-live-figure';
@@ -35,7 +38,7 @@ function sameQuery(a: TextQuery | undefined, b: TextQuery | undefined): boolean 
 @Component({
   selector: 'app-round-member',
   imports: [
-    ReportWidgetCardComponent, RoundComparisonComponent, RoundKeyFiguresComponent, RoundLiveFigureComponent, RoundMadeComponent,
+    MemberPlayerComponent, ReportWidgetCardComponent, RoundAskComponent, RoundComparisonComponent, RoundKeyFiguresComponent, RoundLiveFigureComponent, RoundMadeComponent,
     RoundPeopleComponent, RoundPreparedComponent, RoundQuestionComponent, RoundReportTextComponent, StatusIndicatorComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -45,6 +48,7 @@ function sameQuery(a: TextQuery | undefined, b: TextQuery | undefined): boolean 
 export class RoundMemberComponent {
   private readonly route = inject(SubAppRouteService);
   private readonly tasks = inject(TaskService);
+  private readonly injector = inject(Injector);
   protected readonly round = inject(MorningRoundService);
   protected readonly answers = inject(RoundAnswersService);
   protected readonly now = inject(NowTickService).now;
@@ -59,13 +63,14 @@ export class RoundMemberComponent {
   protected readonly member = computed(() => ready(this.seat().member));
   protected readonly absent = computed(() => notStaffed(this.seat()));
   protected readonly figure = computed(() => ready(this.seat().figure));
-  protected readonly portrait = computed(() => portraitOf(this.seat().role));
+  protected readonly portrait = computed(() => portraitOf(this.seat()));
+  protected readonly line = computed(() => lineOf(this.seat()));
   protected readonly page = computed(() => {
     const { label, route } = studioPageOf(this.seat().role.figure, this.project());
     return { label, href: withRouteSegment(window.location.hash, route) };
   });
-  protected readonly setupHref = this.route.href(['setup']);
-  protected readonly roleSetupHref = computed(() => this.route.href(['setup', this.seat().role.id]));
+  protected readonly setupHref = computed(() => this.route.href(this.round.subPath(this.project(), SETUP)));
+  protected readonly roleSetupHref = computed(() => this.route.href(this.round.subPath(this.project(), SETUP, this.seat().role.id)));
 
   // The round and the text of this member.
   private readonly texts = computed(() => ready(this.round.texts()));
@@ -98,9 +103,10 @@ export class RoundMemberComponent {
     const answer = this.texts();
     return answer ? { title: roundTitle(answer.date, this.round.today()), time: roundTime(answer, new Date(this.now())) } : { title: 'Morning round', time: '' };
   });
+  private readonly isToday = computed(() => (this.texts()?.date ?? '') >= this.round.today());
   protected readonly state = computed<RoundRunState>(() => {
     const member = this.member();
-    return member ? runStateOf(this.entry(), this.runs(), member.id, (this.texts()?.date ?? '') >= this.round.today()) : { kind: 'normal' };
+    return member ? runStateOf(this.entry(), this.runs(), member.id, this.isToday()) : { kind: 'normal' };
   });
   protected readonly failure = computed(() => {
     const state = this.state();
@@ -126,6 +132,31 @@ export class RoundMemberComponent {
   protected readonly report = computed(() => {
     const member = this.member();
     return member && ready(member.report);
+  });
+
+  // The spoken report: only a text of today is offered, not the last one of the days before.
+  protected readonly spoken = computed(() => this.isToday() && !!this.entry()?.text);
+  private readonly listenCard = viewChild<ElementRef<HTMLElement>>('listenCard');
+  private readonly player = viewChild(MemberPlayerComponent);
+  /** The length the player shows on its own button; empty while it has nothing to play. The brackets read its protected members. */
+  protected readonly listenTime = computed(() => {
+    const player = this.player();
+    return player?.['host'].ready() ? player['time']() : '';
+  });
+
+  // A question to the member.
+  protected readonly asked = computed<AskedMember | null>(() => {
+    const member = this.member();
+    const { id, title } = this.seat().role;
+    return member && { id: member.id, name: member.name, roleId: id, roleTitle: title };
+  }, { equal: (a, b) => a?.id === b?.id && a?.name === b?.name && a?.roleId === b?.roleId });
+  /** Every prepared question opened on this page, also when it is closed again; a new text starts over. */
+  protected readonly opened = linkedSignal<string, readonly number[]>({
+    source: () => `${this.member()?.id} ${this.text()?.writtenAtUtc}`, computation: () => [],
+  });
+  protected readonly openedAnswers = computed<readonly PreparedAnswer[]>(() => {
+    const questions = this.text()?.questions ?? [];
+    return this.opened().map(index => questions[index]);
   });
 
   // Figures and charts.
@@ -166,12 +197,30 @@ export class RoundMemberComponent {
     this.round.openReports();
   }
 
+  protected noteOpened(index: number): void {
+    this.opened.update(opened => [...opened.filter(other => other !== index), index]);
+  }
+
   protected notes(row: RoundRow) {
     return notesFor(row, this.answers.rows(), this.authors());
   }
 
   protected stamp(utc: string): string {
     return stampText(new Date(utc), new Date(this.now()));
+  }
+
+  /** Starts the player of the card and shows it. A report that plays already goes on. */
+  protected listen(): void {
+    const player = this.player();
+    if (!player) return;
+    // Within the click, or the browser refuses the sound.
+    if (!player['host'].playing()) player['toggle']();
+    // The card grows when the sound starts; the keyboard goes on from there, next to "Stop".
+    afterNextRender(() => {
+      const card = this.listenCard()?.nativeElement;
+      card?.focus({ preventScroll: true });
+      card?.scrollIntoView?.({ block: 'start' });
+    }, { injector: this.injector });
   }
 
   protected retry(): void {

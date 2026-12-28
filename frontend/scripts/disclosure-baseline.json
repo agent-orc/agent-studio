@@ -9,6 +9,8 @@
     "(covered by the rule, not yet migrated). A template in neither list fails the check."
   ],
   "enforced": [
+    "src/app/features/dossier-reader/components/dossier-decision-rail/dossier-decision-rail.html",
+    "src/app/features/sub-apps/morning-round/components/round-ask-item/round-ask-item.html",
     "src/app/features/sub-apps/morning-round/components/round-prepared/round-prepared.html",
     "src/app/features/sub-apps/morning-round/components/round-question/round-question.html",
     "src/app/components/technical-details/technical-details.html",
@@ -67,7 +69,8 @@
     "src/app/features/structure/live/live-structure-view/live-structure-view.component.html",
     "src/app/features/usage-cockpit/components/usage-detail-panel/usage-detail-panel.html",
     "src/app/features/work-area/work-projects/work-projects.html",
-    "src/app/features/work-area/work-workspaces/work-workspaces.html"
+    "src/app/features/work-area/work-workspaces/work-workspaces.html",
+    "src/app/features/mobile/pages/project/project-measure/project-measure.html"
   ],
   "documented": {
     "src/app/features/sub-apps/morning-round/components/round-run/round-run.html": {

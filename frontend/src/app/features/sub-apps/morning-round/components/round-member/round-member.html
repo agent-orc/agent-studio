@@ -4,7 +4,7 @@
     @if (head().time; as time) { <p class="head__time" data-testid="morning-round-time">{{ time }}</p> }
     <p class="head__links">
       <a class="btn btn--ghost" data-testid="morning-round-overview" [href]="overviewHref()">Overview</a>
-      <a class="btn" data-testid="morning-round-setup" [href]="setupHref">Schedule and skills</a>
+      <a class="btn" data-testid="morning-round-setup" [href]="setupHref()">Schedule and skills</a>
     </p>
   </header>
 
@@ -22,6 +22,7 @@
           · <span data-testid="morning-round-report-date">{{ latest.age ? 'last report ' + inSentence(latest.date) + ', ' + latest.age : 'reported ' + inSentence(latest.date) }}</span>
         }
       </p>
+      <p class="headline__line" data-testid="morning-round-line">{{ line() }}</p>
       @if (text(); as shown) {
         <p class="headline__text" data-testid="morning-round-headline">{{ shown.headline }}</p>
       } @else if (absent()) {
@@ -40,6 +41,9 @@
       <p class="headline__actions">
         @if (open()) { <app-status-indicator tone="warning" [label]="counted(open(), 'decision waits for you', 'decisions wait for you')" /> }
         <a class="btn" data-testid="morning-round-studio-page" [href]="page().href">{{ page().label }}</a>
+        @if (listenTime(); as time) {
+          <button type="button" class="btn" data-testid="morning-round-listen" (click)="listen()">Listen <span class="headline__length">{{ time }}</span></button>
+        }
         @if (absent()) {
           <a class="link" [href]="memberHref()">Open the Team page</a>
         } @else if (!text() && report(); as latest) {
@@ -79,7 +83,16 @@
     <div class="column">
       @if (text(); as shown) {
         <app-round-report-text [text]="shown" [old]="oldFigures()" [figureReadAt]="figure()?.readAt ?? null" [context]="sources()" [now]="now()" />
-        @if (shown.questions.length) { <app-round-prepared [name]="member()!.name" [text]="shown" [context]="sources()" /> }
+        @if (spoken()) {
+          <section #listenCard class="listen" tabindex="-1" aria-labelledby="round-listen-title" data-testid="morning-round-listen-card">
+            <h2 id="round-listen-title">Listen to {{ member()!.name }}</h2>
+            <app-member-player [project]="project().name" [instanceId]="member()!.id" [name]="member()!.name" />
+          </section>
+        }
+        @if (shown.questions.length) { <app-round-prepared [name]="member()!.name" [text]="shown" [context]="sources()" (opened)="noteOpened($event)" /> }
+      }
+      @if (asked(); as person) {
+        <app-round-ask [member]="person" [project]="project()" [sentence]="text()?.headline ?? report()?.sentence ?? ''" [opened]="openedAnswers()" />
       }
       <section class="decisions" aria-labelledby="round-decisions-title" data-testid="morning-round-decisions">
         <h2 id="round-decisions-title">{{ questions().length > 1 ? 'Your decisions' : 'Your decision' }}</h2>
@@ -96,7 +109,7 @@
     </div>
     <div class="column">
       @if (board(); as figures) { <app-round-comparison [comparison]="figures.comparison" /> }
-      @if (made(); as how) { <app-round-made [made]="how" [role]="seat().role" [setupHref]="setupHref" [roleSetupHref]="roleSetupHref()" /> }
+      @if (made(); as how) { <app-round-made [made]="how" [role]="seat().role" [setupHref]="setupHref()" [roleSetupHref]="roleSetupHref()" /> }
       @if (runsFailed()) {
         <p class="notice" data-testid="morning-round-runs-failed">How this report was made could not be read. <button type="button" class="btn" (click)="retry()">Try again</button></p>
       }

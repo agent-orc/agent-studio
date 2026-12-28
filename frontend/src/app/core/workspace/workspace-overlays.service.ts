@@ -29,6 +29,7 @@ export type WorkspaceSettingsSection =
   | 'installation'
   | 'first-run'
   | 'github'
+  | 'gemini'
   | 'appearance'
   | 'access'
   | 'updates'
@@ -282,6 +283,7 @@ export class WorkspaceOverlaysService {
       case '/installation/setup':
       case '/workspace/settings/first-run': return 'first-run';
       case '/workspace/settings/github': return 'github';
+      case '/workspace/settings/gemini': return 'gemini';
       case '/workspace/settings/environment':
       case '/workspace/settings/execution-hosts':
       case '/workspace/settings/remote-hosts': return 'remote-hosts';
@@ -329,6 +331,7 @@ export class WorkspaceOverlaysService {
       case 'guardrails': return '/workspace/settings/guardrails';
       case 'notifications': return '/workspace/settings/notifications';
       case 'github': return '/workspace/settings/github';
+      case 'gemini': return '/workspace/settings/gemini';
       case 'remote-hosts': return '/workspace/settings/environment';
       case 'operations': return '/workspace/settings/operations';
       case 'orchestrator': return '/workspace/settings/orchestrator';

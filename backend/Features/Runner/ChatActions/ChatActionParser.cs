@@ -61,11 +61,11 @@ public static class ChatActionParser
 
     /// <summary>
     /// The displayed text of a reply, for streamed text events. A valid CH-9 question block is hidden too,
-    /// and on a member turn the notes and handover blocks.
+    /// and on a member turn the mark, verdict, notes and handover blocks.
     /// </summary>
     public static string StripForDisplay(string? reply, bool memberTurn = false)
         => ChatQuestionParser.Parse(Parse(ChatMemberNotes.StripForDisplay(
-            ChatHandoverParser.StripForDisplay(ChatVerdictParser.Parse(reply, memberTurn).Text, memberTurn), memberTurn), memberTurn).Text).Text;
+            ChatHandoverParser.StripForDisplay(ChatVerdictParser.Parse(ChatMarkParser.Parse(reply, memberTurn).Text, memberTurn).Text, memberTurn), memberTurn), memberTurn).Text).Text;
 
     private static ParsedChatAction ParseBody(string body)
     {

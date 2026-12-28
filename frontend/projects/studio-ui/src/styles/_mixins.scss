@@ -31,7 +31,8 @@
   align-items: center;
   justify-content: center;
   gap: var(--studio-spacing-1);
-  min-height: 24px;
+  // A host with touch targets sets the height; the default is the dense desktop size.
+  min-height: var(--studio-segmented-option-height, 24px);
   margin: 0;
   padding: 0 var(--studio-spacing-3);
   background: transparent;
