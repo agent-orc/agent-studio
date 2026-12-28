@@ -1,0 +1,35 @@
+:host { display: contents; }
+
+ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: var(--studio-spacing-4) var(--studio-spacing-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+li {
+  min-width: 0;
+  display: grid;
+  align-content: start;
+  justify-items: center;
+  text-align: center;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+img {
+  margin-block-end: var(--studio-spacing-2);
+  border-radius: 8px;
+}
+
+b {
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-font-size-md);
+}
+
+small {
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-sm);
+}

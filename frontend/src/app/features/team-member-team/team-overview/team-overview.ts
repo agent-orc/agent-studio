@@ -5,6 +5,7 @@ import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-mark
 import { SegmentedControlComponent } from '@studio/ui/components/segmented-control/segmented-control.component';
 import { catchError, from, mergeMap, of, toArray } from 'rxjs';
 import { TeamStandstillComponent } from '../../../components/team-standstill/team-standstill';
+import { lookHref, lookSummary } from '../../../domain/team/team-presentation';
 import type { TeamStandstill } from '../../../models/team-standstill.model';
 import type { RegistryWorkspaceListItem } from '../../../models/task.model';
 import { versionHistoryUrl, type VersionHistory } from '../../../models/version-history';
@@ -76,6 +77,12 @@ export class TeamOverviewComponent {
       relations: definitions.flatMap(definition => definition.relations),
       rights: definitions.flatMap(definition => definition.rights),
     } };
+  });
+  /** Per member the way to the page "Look and voice", in the team that lists the member: its project before the workspace. */
+  protected readonly looks = computed(() => {
+    const workspace = this.definition();
+    return new Map([...workspace ? [workspace] : [], ...this.projectTeams()].flatMap(({ scope, definition }) => definition.members
+      .map(id => [id, { href: lookHref(scope?.projectId ?? this.workspaceId(), id), summary: lookSummary(definition, id) }] as const)));
   });
   /** Until when the rights of the team last. Ended rights are named in Manage; the Work tab has its own notice. */
   protected readonly rightsLine = computed(() => {

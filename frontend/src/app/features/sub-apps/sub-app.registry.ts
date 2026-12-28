@@ -126,6 +126,41 @@ export const SUB_APPS: readonly SubAppManifest[] = [
     phone: true,
     load: () => import('./morning-round/morning-round').then(m => m.MorningRoundComponent),
   },
+  {
+    id: 'look-and-voice',
+    name: 'Look and voice',
+    // A person who speaks.
+    icon: [
+      'M6 8a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0 -7 0',
+      'M3 20v-1a5 5 0 0 1 5 -5h3a5 5 0 0 1 5 5v1',
+      'M16.5 5.5a4 4 0 0 1 0 5',
+      'M19 3a8 8 0 0 1 0 10',
+    ],
+    owner: 'Design lead',
+    state: 'experiment',
+    since: '2026-12-28',
+    reviewOn: '2027-01-25',
+    reads: [
+      ...STUDIO_READS,
+      // The teams of the picker; which address answers depends on the server.
+      'GET /api/v1/workspaces',
+      'GET /api/workspaces',
+      // The team file with its members and the roles of the catalogue.
+      'POST /api/projects/{project}/team/load',
+      'POST /api/workspaces/{workspaceId}/team/load',
+      'POST /api/projects/{project}/team/presentation/versions',
+      'POST /api/workspaces/{workspaceId}/team/presentation/versions',
+      'GET /api/workspaces/{workspaceId}/portraits/{sha256}',
+    ],
+    // Both only after "Save": the new pictures, then the team file once.
+    actions: [
+      'PUT /api/workspaces/{workspaceId}/portraits/{sha256}',
+      'POST /api/projects/{project}/team/publish',
+      'POST /api/workspaces/{workspaceId}/team/publish',
+    ],
+    phone: true,
+    load: () => import('./look-and-voice/look-and-voice').then(m => m.LookAndVoiceComponent),
+  },
 ];
 
 export function findSubApp(id: string | null | undefined): SubAppManifest | null {

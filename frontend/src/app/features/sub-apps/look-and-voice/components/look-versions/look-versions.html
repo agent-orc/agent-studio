@@ -1,0 +1,28 @@
+<app-dialog title="Earlier versions" subtitle="A version replaces your draft. It applies to the team only after you save." widthTier="lg" testid="look-versions"
+            (closeRequest)="closeRequest.emit()" (backdropClick)="closeRequest.emit()">
+  @if (versions.status() === 'error') {
+    <div role="alert" class="failed">
+      <p>The earlier versions could not be read.</p>
+      <button type="button" class="btn" data-testid="look-versions-retry" (click)="versions.reload()">Try again</button>
+    </div>
+  } @else if (versions.hasValue()) {
+    <ol>
+      @for (row of rows(); track row.version.version; let index = $index) {
+        <li [attr.data-testid]="'look-version-' + (index + 1)">
+          <div class="what">
+            <b>{{ row.at }}</b>
+            <span>{{ row.version.person }} · {{ row.set }}</span>
+          </div>
+          <div class="pictures" aria-hidden="true">
+            @for (picture of row.pictures; track $index) {
+              @if (!missing().has(picture)) { <img [src]="look.portraitUrl(picture)" alt="" width="32" height="32" (error)="drop(picture)" /> }
+            }
+          </div>
+          <button type="button" class="btn" [attr.aria-label]="'Use the version of ' + row.at" (click)="use(row.version)">Use as draft</button>
+        </li>
+      } @empty { <li class="none" data-testid="look-versions-none">Look and voice were not saved for this team yet.</li> }
+    </ol>
+  } @else {
+    <app-loading-surface kind="list" label="Loading the earlier versions" />
+  }
+</app-dialog>

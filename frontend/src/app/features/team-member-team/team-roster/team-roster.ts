@@ -3,6 +3,7 @@ import { HttpClient } from '@angular/common/http';
 import { afterRenderEffect, ChangeDetectionStrategy, Component, computed, effect, ElementRef, inject, input, output, signal, TemplateRef, viewChild } from '@angular/core';
 import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/index';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { StudioIconComponent } from '@studio/ui/components/studio-icon/studio-icon.component';
 import { MemberPictureComponent } from '../member-picture/member-picture';
 import { TeamMemberSettingsComponent } from '../team-member-settings/team-member-settings';
 import { catchError, from, map, mergeMap, of } from 'rxjs';
@@ -27,7 +28,7 @@ const LINES_FROM_REM = 23;
 
 @Component({
   selector: 'app-team-roster',
-  imports: [CurrencyPipe, DatePipe, DecimalPipe, LoadingSurfaceComponent, MemberPictureComponent, StatusIndicatorComponent, TeamMemberSettingsComponent],
+  imports: [CurrencyPipe, DatePipe, DecimalPipe, LoadingSurfaceComponent, MemberPictureComponent, StatusIndicatorComponent, StudioIconComponent, TeamMemberSettingsComponent],
   templateUrl: './team-roster.html',
   styleUrl: './team-roster.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -38,6 +39,8 @@ export class TeamRosterComponent {
   readonly cards = input.required<readonly TeamMemberCard[]>();
   readonly team = input<TeamEditorState | null>(null);
   readonly standstill = input<TeamStandstill | null>(null);
+  /** The way to the page "Look and voice" per member, for the Owner. */
+  readonly looks = input<ReadonlyMap<string, { readonly href: string; readonly summary: string }>>(new Map());
   readonly departmentIds = input<ReadonlySet<string>>(new Set());
   readonly view = input.required<'chart' | 'members'>();
   readonly owner = input(false);
