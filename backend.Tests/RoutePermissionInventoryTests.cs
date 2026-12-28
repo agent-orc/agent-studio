@@ -331,6 +331,7 @@ public sealed class RoutePermissionInventoryTests : IDisposable
     [InlineData("GET", "/api/secrets", IamPermissions.SecretsRead)]
     [InlineData("PUT", "/api/secrets/backends", IamPermissions.WorkspaceAdminister)]
     [InlineData("POST", "/api/secrets/workspace", IamPermissions.SecretsWrite)]
+    [InlineData("POST", "/api/workspace/gemini/test", IamPermissions.WorkspaceAdminister)]
     [InlineData("GET", "/api/projects/{project}/secrets/{name}", IamPermissions.SecretsRead)]
     [InlineData("DELETE", "/api/projects/{project}/secrets/{name}", IamPermissions.SecretsWrite)]
     [InlineData("POST", "/api/projects/{project}/environments/{environment}/secrets/{name}/rotate", IamPermissions.SecretsWrite)]

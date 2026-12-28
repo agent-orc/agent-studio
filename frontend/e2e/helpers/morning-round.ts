@@ -85,6 +85,12 @@ const bugDays = [
 
 export interface Traffic { requests: string[]; errors: string[]; sent: { method: string; path: string }[] }
 
+/** `GET /api/secrets` with or without the Gemini key of the workspace. */
+export function secretsAnswer(geminiKey: boolean) {
+  return { store: 'builtin', keySource: 'key-file', canWriteWorkspace: true, unreadable: [], backends: [], backendHealth: [],
+    secrets: geminiKey ? [{ reference: 'secret://workspace/gemini-api-key', scope: 'workspace', name: 'gemini-api-key', status: 'active', versions: [] }] : [] };
+}
+
 /** Answers for one project with a full team; `absent` roles have no member. */
 export async function mockRound(page: Page, absent: readonly string[] = []): Promise<Traffic> {
   await page.clock.setFixedTime(new Date(NOW));
@@ -132,6 +138,7 @@ export async function mockRound(page: Page, absent: readonly string[] = []): Pro
     goal('GOAL-1', 'A new customer signs in without help', 'jordan', 'at-risk', 1, 4),
     goal('GOAL-2', 'Every deploy reaches all servers', 'sam', 'running', 2, 3),
   ] }));
+  await page.route('**/api/secrets', route => json(route, secretsAnswer(true)));
   return { ...boot, sent };
 }
 

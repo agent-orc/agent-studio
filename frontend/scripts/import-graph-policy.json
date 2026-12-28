@@ -176,6 +176,10 @@
     "watcher": [
       "features/watcher/index.ts"
     ],
+    "secrets": [
+      "features/secrets/index.ts",
+      "features/secrets/lazy.ts"
+    ],
     "run-area": [
       "features/run-area/index.ts"
     ],

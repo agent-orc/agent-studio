@@ -72,6 +72,8 @@ export const SUB_APPS: readonly SubAppManifest[] = [
       'GET /api/projects/{project}/cycle-time',
       'GET /api/projects/{project}/goals',
       'GET /api/usage/cockpit',
+      // Whether the key for speech is stored; the answer never holds a value.
+      'GET /api/secrets',
       // One open question; the detail takes its query as a body.
       'POST /api/operator/attention/detail',
       'GET /api/auth/iam/operator-approvals',

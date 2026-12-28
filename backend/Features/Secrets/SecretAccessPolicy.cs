@@ -29,6 +29,9 @@ public static partial class SecretAccessPolicy
     public const string PushSigningKeyName = "AGENT_STUDIO_PUSH_SIGNING_KEY";
     public const string GitHubProvisioningTokenName = "AGENT_STUDIO_GITHUB_PROVISIONING_TOKEN";
 
+    /// <summary>The Google Gemini key of the workspace, which every speech function uses.</summary>
+    public const string GeminiApiKeyName = "gemini-api-key";
+
     /// <summary>
     /// Root material only the platform itself reads: the GitHub App key can mint a
     /// token for every repository. A workload never gets it, at any scope, since a
@@ -41,6 +44,12 @@ public static partial class SecretAccessPolicy
             or "quality-studio/api-token" or "quality-studio/signing-key"
             || name?.StartsWith(BenchUsageReaderPrefix, StringComparison.OrdinalIgnoreCase) == true
                 && Guid.TryParseExact(name[BenchUsageReaderPrefix.Length..], "N", out _);
+
+    /// <summary>
+    /// Workspace secrets the platform reads for itself. The Gemini key is not
+    /// platform-only: its name is an ordinary one that a project may already use.
+    /// </summary>
+    public static bool IsPlatformReadable(string? name) => name == GeminiApiKeyName || IsPlatformOnly(name);
 
     public static SecretAccessDecision ForWorkload(SecretReference reference, SecretWorkload workload, string? purpose)
     {

@@ -115,7 +115,7 @@ public sealed class SecretProvider : ISecretProvider
 
     public Task<ResolvedSecret> GetForPlatformAsync(SecretReference reference, string purpose, CancellationToken ct = default)
     {
-        if (reference.Scope != SecretScope.Workspace || !SecretAccessPolicy.IsPlatformOnly(reference.Name))
+        if (reference.Scope != SecretScope.Workspace || !SecretAccessPolicy.IsPlatformReadable(reference.Name))
             throw new SecretAccessDeniedException("platform-scope-denied", "The platform reads only its own workspace-level secrets.");
         var platform = new SecretWorkload("platform", "studio-platform", SecretScope.Workspace.Key, null);
         return AuditedAsync(SecretAuditActions.Resolve, reference, platform.Actor, purpose, platform, async () =>

@@ -20,7 +20,9 @@ AGT-3228 and its follow-up, not IP-9 storage adapters.
 
 The platform reads its own root material through `GetForPlatformAsync`, limited
 to the workspace scope and audited like a workload read: today the
-[GitHub App](../setup/github-app.md) private key and client secret.
+[GitHub App](../setup/github-app.md) private key and client secret. It also reads
+the [Google Gemini key](#google-gemini-key-agt-5605) that way. That key is not
+platform-only: a project may have its own secret with the same name.
 
 ## External stores and selection
 
@@ -523,6 +525,37 @@ The Secrets section is under Settings → Global → Secrets, next to Credential
 (`#/workspace/settings/secrets`). It lists the secrets of the selected scope
 (workspace, project, or project environment) with versions and metadata. Owners
 and operators can add, rotate and revoke there. Viewers see metadata only.
+
+## Google Gemini key (AGT-5605)
+
+The workspace has one Gemini key, stored as `secret://workspace/gemini-api-key`.
+Speech functions read it on the server through `GeminiKey`
+(`backend/Features/Speech/`), which names an audited purpose for each read.
+On the server the name is written once, in `SecretAccessPolicy.GeminiApiKeyName`.
+
+Settings > Google Gemini (`#/workspace/settings/gemini`) shows whether a key is
+stored, with the day, the person and the last use. The Owner saves, replaces,
+tests and removes it there. Save and replace are a put, so the key before is
+revoked at once; remove is a delete. These are the workspace secret routes above
+with their existing [rights](#rights). While no key is stored, the morning round
+shows the Owner a link to this card.
+
+`POST /api/workspace/gemini/test` needs the Owner and takes no body. The server
+lists the models of the stored key at Google and gives Google ten seconds. The
+request carries the key and nothing of the workspace. `200` answers
+`{ "result": "<value>" }`:
+
+| `result` | Meaning |
+|---|---|
+| `ok` | Google accepted the key. |
+| `refused` | Google answered 400, 401 or 403, or the stored value cannot be a key. |
+| `quota` | Google answered 429. |
+| `unreachable` | No answer within ten seconds, no connection, or any other status. |
+
+Without an active key it answers `404` with `gemini-key-missing`. A store that
+cannot open the key answers `503` or `500` with the error shape above. Studio does
+not read, return or log Google's text, because it can repeat the key. The test
+counts as a use of the key and is audited with the purpose `gemini-key-test`.
 
 ## Credential inventory metadata (WI-1)
 
