@@ -8,6 +8,7 @@
 import http, { type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { gzipSync } from 'node:zlib';
+import { PROJECTS, briefOf } from '../../../src/app/features/mobile/testing/project-fixtures';
 import { BRIEF, NOTES_DOCUMENT, NOTES_ID, PROJECT, SERVERS_ID, serversDocument } from './reading-fixtures';
 
 const FAST_3G = { latencyMs: 562.5, bytesPerMs: 1_440_000 / 8 / 1000 };
@@ -21,7 +22,7 @@ export function question(index: number, title: string) {
   return {
     occurrenceId: `decision-card.opened|PROJ-1|ALPHA-${index}`, subjectKind: 'card', subjectKey: `ALPHA-${index}`, cardKey: `ALPHA-${index}`,
     group: 'questions', title, shortText: 'Websites and coding work share two servers. One cluster decides where a program runs.',
-    waitingSince: ago(50 - index), project: 'PROJ-1', projectName: 'Agent Studio', choices: 2, recommended: 'Yes, with three nodes',
+    waitingSince: ago(50 - index), project: 'PROJ-1', projectName: 'Agent Studio', choices: 2, recommended: 'Yes, with three nodes', heldCards: 0,
   };
 }
 
@@ -199,6 +200,7 @@ export class OfflineStudio {
       return ok({ decision: { status: 'decided', chosenOptionId: (body as { optionId: string }).optionId }, targetState: '9' });
     }
     if (path === '/api/operator/now') return ok(this.now);
+    if (path === '/api/operator/projects/brief') return ok(briefOf(PROJECTS));
     if (path === '/api/v1/workspaces') return ok(TEAM_WORKSPACES);
     if (path === '/api/workspaces/ws-main/team-members/brief') return ok(this.team);
     if (path === '/api/workspaces/ws-other/team-members/brief') return ok({ ...this.team, goals: [], members: [], activity: [] });

@@ -99,6 +99,39 @@ public sealed class TeamMemberProposalLifecycleTests : IDisposable
     }
 
     [Fact]
+    public void An_accepted_taken_back_lesson_creates_the_card_that_removes_the_change()
+    {
+        var fixture = Build(TaskStates.HumanReview);
+        var card = fixture.ClosedCheck();
+        var item = fixture.LessonProposal(card);
+
+        var accepted = fixture.Lifecycle.Decide("main", item.Id, new("accepted"), Now, "owner-1");
+
+        var removal = fixture.Scanner.FindJob(accepted.PromotedTaskKey!, fixture.TaskStore)!;
+        Assert.Equal((TaskStates.Preparation, "Add backup check"), (removal.State, removal.Title));
+        var lesson = fixture.Scanner.FindJob(card.Id, fixture.TaskStore)!.Improvement!.Lesson!;
+        Assert.Equal(("taken-back", "The value rose.", removal.Key ?? removal.Id, "human:owner-1"),
+            (lesson.Decision, lesson.Reason, lesson.FollowUpCard, lesson.Author));
+    }
+
+    [Fact]
+    public void A_lesson_that_a_person_wrote_first_stays_and_no_card_is_created()
+    {
+        var fixture = Build(TaskStates.HumanReview);
+        var card = fixture.ClosedCheck();
+        var item = fixture.LessonProposal(card);
+        Assert.Equal(ImprovementLessonStatus.Saved,
+            fixture.Lessons.Save(card, new("standard", "It helps.", "Check each backup."), "human:owner", replace: true).Status);
+
+        Assert.Equal("improvement-lesson-exists", Assert.Throws<TeamMemberDecisionConflictException>(() =>
+            fixture.Lifecycle.Decide("main", item.Id, new("accepted"), Now)).Code);
+
+        Assert.Equal("standard", fixture.Scanner.FindJob(card.Id, fixture.TaskStore)!.Improvement!.Lesson!.Decision);
+        Assert.Equal("draft", fixture.Items.Find("main", item.Id)!.State);
+        Assert.Empty(SpawnedTaskLedger.Read(fixture.Source.FolderPath, NullLogger.Instance));
+    }
+
+    [Fact]
     public void Promoted_teamMember_proposal_and_concept_slice_carry_the_summary_and_the_guide_sections()
     {
         var fixture = Build(TaskStates.HumanReview);
@@ -314,8 +347,26 @@ public sealed class TeamMemberProposalLifecycleTests : IDisposable
 
     private sealed record Fixture(TeamMemberProposalLifecycle Lifecycle, TeamMemberItemStore Items,
         WatcherSuppressionStore Suppressions, TaskScannerService Scanner, TaskInfo Source, string TaskStore,
-        ConceptPromotionService Promotion, StudioDecisionStore Records, ImprovementLossStore Losses, string ProjectId)
+        ConceptPromotionService Promotion, StudioDecisionStore Records, ImprovementLossStore Losses, string ProjectId,
+        TaskMutationService Mutations, ImprovementLessonService Lessons)
     {
+        public TaskInfo ClosedCheck()
+        {
+            var id = Mutations.CreateJob(new CreateTaskRequest { Id = "measured", Title = "Measured change", WatchPath = TaskStore })!;
+            Mutations.WriteImprovement(Scanner.FindJob(id, TaskStore)!, new TaskImprovement
+            {
+                LossKey = "coding.build", TargetMinutesPerCard = 20,
+                Effect = new TaskImprovementEffect { LiveSince = Now.AddDays(-9), Outcome = "worse", Reason = "The value rose." },
+            });
+            return Scanner.FindJob(id, TaskStore)!;
+        }
+
+        public TeamMemberItemV1 LessonProposal(TaskInfo card) => Items.Upsert("main", "scout-1", ImprovementScoutRole.Id, "occ-1", Draft() with
+        {
+            Kind = TeamMemberItemKinds.Proposal, DossierKey = Source.Key ?? Source.Id, DraftCard = true,
+            Lesson = new(card.Key ?? card.Id, "taken-back", "The value rose."),
+        }, 0, Now);
+
         public TeamMemberItemV1 Proposal() => Items.Upsert("main", "warden-1", "operations-warden", "occ-1",
             Draft() with { Kind = TeamMemberItemKinds.Proposal, DossierKey = Source.Key ?? Source.Id, DraftCard = true }, 0, Now);
 
@@ -385,8 +436,11 @@ public sealed class TeamMemberProposalLifecycleTests : IDisposable
         var losses = new ImprovementLossStore(Path.Combine(_root, "losses"), NullLogger<ImprovementLossStore>.Instance);
         var improvements = new ImprovementEffectService(losses, new ImprovementLiveTimes(null!), scanner, mutations, null!,
             NullLogger<ImprovementEffectService>.Instance);
-        return new Fixture(new TeamMemberProposalLifecycle(items, suppressions, scanner, promotion, config, null, improvements, projects),
-            items, suppressions, scanner, source, taskStore, promotion, records, losses, project.Id);
+        var lessons = new ImprovementLessonService(mutations, scanner, projects,
+            new AgentStudio.Security.AccessSecurityStore(config, NullLogger<AgentStudio.Security.AccessSecurityStore>.Instance),
+            new Microsoft.Extensions.Time.Testing.FakeTimeProvider(Now));
+        return new Fixture(new TeamMemberProposalLifecycle(items, suppressions, scanner, promotion, config, null, improvements, projects, lessons),
+            items, suppressions, scanner, source, taskStore, promotion, records, losses, project.Id, mutations, lessons);
     }
 
     public void Dispose()

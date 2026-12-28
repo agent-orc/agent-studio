@@ -314,7 +314,19 @@ export interface WorkbenchDecisionResponse {
   decisionId: string;
   kind: WorkbenchDecisionKind;
   selectedOptionIds: string[];
+  /** The whole comment; the server only ever extends the comment of a recorded answer. */
   comment: string | null;
+  /** AGT-5592: `comment` is the answer in the person's own words; no option counts as chosen. */
+  ownAnswer?: boolean;
+  /** The parts of the comment with name and time; written by the server, ignored in a request. */
+  commentEntries?: WorkbenchDecisionComment[];
+}
+
+export interface WorkbenchDecisionComment {
+  text: string;
+  by: string;
+  /** ISO UTC timestamp; empty when an older receipt does not name it. */
+  at: string;
 }
 
 /** The durable decision receipt stored inside `workbench.json` (schema v2). */
@@ -502,6 +514,8 @@ export interface DocumentDecisionEntry {
     cards?: string[];
     changes?: Record<string, unknown>;
   }[] | null;
+  /** AGT-5557: what became of a confirmed decision; a server without it leaves the field out. */
+  progress?: unknown;
 }
 
 export interface DocumentDecisionChange {

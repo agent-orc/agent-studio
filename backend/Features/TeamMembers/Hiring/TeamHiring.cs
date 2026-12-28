@@ -25,8 +25,12 @@ internal sealed class TeamHiring(PeoplePartner partner, HiringStore store,
         lock (changes.Gate) return Confirm(scope, selection, actor, null);
     }
 
-    internal StudioDecisionRecord Approve(StudioDecisionRecord record, HumanPrincipal owner)
+    internal StudioDecisionRecord Approve(StudioDecisionRecord record, HumanPrincipal owner, string? comment = null)
     {
+        if (comment?.Trim() is { Length: > 4000 })
+            throw new SecurityOperationException(400, "reason-too-long", "The comment has at most 4000 characters.");
+        var reason = string.Join(' ', new[] { "The Owner approved the estimated weekly cost.", comment?.Trim() }
+            .Where(text => !string.IsNullOrEmpty(text)));
         lock (changes.Gate)
         {
             record = decisions.Read(record.Id)!;
@@ -37,7 +41,7 @@ internal sealed class TeamHiring(PeoplePartner partner, HiringStore store,
             var actor = TeamActor.Owner(owner) with { MemberId = approval.RequestedBy };
             Confirm(scope, new(approval.ShortlistId, approval.CandidateId, approval.Rights, record.Timeline[0].Reasons), actor, record.Id);
             decisions.ResolveOpen(record.Id, StudioDecisionWriter.Step("owner-approved-team-hire", partner.Now,
-                "approve", "The Owner approved the estimated weekly cost.", "human:" + owner.User.Id, "owner"));
+                "approve", reason, "human:" + owner.User.Id, "owner"));
             return decisions.Read(record.Id)!;
         }
     }

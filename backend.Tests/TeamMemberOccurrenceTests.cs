@@ -130,6 +130,25 @@ public sealed partial class TeamMemberOccurrenceTests : IDisposable
         Assert.Equal(10, TeamMemberGroundsPolicy.DecisionGrounds(decided, 30_000, json).Decisions!.Count);
     }
 
+    [Theory]
+    [InlineData(4_000)]
+    [InlineData(200)]
+    public void A_long_comment_does_not_hide_the_chosen_option_or_older_decisions(int length)
+    {
+        var json = new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web);
+        var comment = new string('a', length);
+        TeamMemberDecisionV1 Decided(string id, string reason, string? option, int minutes) => new(id, "prs_one", "decision-request",
+            "Choose a day", "Question", [], Now, "accepted", new("accepted", reason, "owner", Now.AddMinutes(minutes)) { ChosenOption = option });
+
+        var (packed, _) = TeamMemberGroundsPolicy.DecisionGrounds(
+            [Decided("older", "Fine.", null, 0), Decided("newest", comment, "On Monday", 1)], 8_000, json);
+
+        Assert.Equal(["newest", "older"], packed!.Select(row => row.Id));
+        Assert.Equal("On Monday", packed![0].ChosenOption);
+        Assert.InRange(packed[0].Reason!.Length, 1, 200);
+        Assert.Equal(length <= 200, packed[0].Reason == comment);
+    }
+
     [Fact]
     public void Unresolvable_reference_and_out_of_scope_project_fail_the_receipt()
     {

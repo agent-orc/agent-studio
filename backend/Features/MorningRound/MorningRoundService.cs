@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using AgentStudio.TeamMembers;
 
 namespace AgentStudio.MorningRound;
@@ -6,7 +7,12 @@ namespace AgentStudio.MorningRound;
 /// The answer of <c>GET /api/projects/{projectName}/morning-round</c>. Without a stored round the date is null
 /// and there are no members. It carries references only; the page reads card titles and lanes live.
 /// </summary>
-public sealed record MorningRoundResponse(string ProjectId, DateOnly? Date, IReadOnlyList<RoundMember> Members);
+public sealed record MorningRoundResponse(string ProjectId, DateOnly? Date, IReadOnlyList<RoundMember> Members)
+{
+    /// <inheritdoc cref="RoundDay.Objections"/>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public RoundObjections? Objections { get; init; }
+}
 
 /// <summary>Reads and stores the morning rounds of a project in the local days of its workspace.</summary>
 internal sealed class MorningRoundService(MorningRoundStore store, TaskScannerService scanner, ProjectRegistry projects,
@@ -21,7 +27,7 @@ internal sealed class MorningRoundService(MorningRoundStore store, TaskScannerSe
     {
         if (FindProject(projectName) is not { } project) return null;
         var day = Read(project, date);
-        return new MorningRoundResponse(project.Id, day?.Date, day?.Members ?? []);
+        return new MorningRoundResponse(project.Id, day?.Date, day?.Members ?? []) { Objections = day?.Objections };
     }
 
     /// <inheritdoc cref="MorningRoundStore.Read"/>
@@ -43,6 +49,15 @@ internal sealed class MorningRoundService(MorningRoundStore store, TaskScannerSe
         }
         return refusals;
     }
+
+    /// <inheritdoc cref="MorningRoundStore.WriteObjection"/>
+    internal IReadOnlyList<RoundTextRefusal> WriteObjection(ProjectRecord project, DateOnly date, string instanceId,
+        RoundObjection? objection, IReadOnlyList<RoundFact> sessionFacts)
+        => store.WriteObjection(project.WorkspaceId, project.Id, date, instanceId, objection, sessionFacts, Today(project));
+
+    /// <inheritdoc cref="MorningRoundStore.WriteObjections"/>
+    internal void WriteObjections(ProjectRecord project, DateOnly date, RoundObjections objections)
+        => store.WriteObjections(project.WorkspaceId, project.Id, date, objections, Today(project));
 
     /// <inheritdoc cref="MorningRoundStore.WriteState"/>
     internal bool WriteState(ProjectRecord project, DateOnly date, string roleId, string? instanceId, string state, string? reason = null)

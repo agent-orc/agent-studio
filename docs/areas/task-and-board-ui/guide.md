@@ -17,7 +17,7 @@ This area covers the surfaces an operator works in every day: the board with its
 | Escalations | Escalated lane grouped by cause burst; escalation summary panel in the task detail |
 | Decisions | Decision Desk tab with Open and Answered views, opened from the header bell |
 | Scripting | `studio-op` board working set and single-card commands; Task API skill for bulk work |
-| Phone view | `#/m` shows the pages Decide, Read, Team and Now with a navigation bar at the bottom; it loads no board |
+| Phone view | `#/m` shows the pages Today, Decide, Projects, Read and Team with a navigation bar at the bottom; it loads no board |
 | Sub-apps | `#/apps/morning-round` opens the morning round, an experiment, in place of the Studio pages |
 
 ## What it does
@@ -58,24 +58,27 @@ This area covers the surfaces an operator works in every day: the board with its
 
 ### Phone view
 
-On a phone the Studio opens as an app. It starts with Today, which says whether anything needs you; Decide, Read and Team are the other tabs. The page Operations lies below Today. The tab Projects follows with AGT-5590. The design is in the [phone Dossier](../../mobile-app/index.html).
+On a phone the Studio opens as an app. It starts with Today, which says whether anything needs you; Decide, Projects, Read and Team are the other tabs. The page Operations lies below Today. The design is in the [phone Dossier](../../mobile-app/index.html).
 
 | Element | Behaviour |
 |---|---|
-| Short address | `https://<studio>/m` opens the phone view on every device, also on a computer, and `/m/decide`, `/m/read`, `/m/team` or `/m/now` opens that page. The address becomes `/#/m/<page>`; an unknown page opens the start page |
-| Address | `#/m/today`, `#/m/decide`, `#/m/read`, `#/m/team`, `#/m/now` for Operations, and paths below them such as `#/m/read/<project>/<document>`; `#/m` opens Today. Browser Back moves between pages and sub-pages |
+| Short address | `https://<studio>/m` opens the phone view on every device, also on a computer, and `/m/decide`, `/m/projects`, `/m/read`, `/m/team` or `/m/now` opens that page. The address becomes `/#/m/<page>`; an unknown page opens the start page |
+| Address | `#/m/today`, `#/m/decide`, `#/m/projects`, `#/m/read`, `#/m/team`, `#/m/now` for Operations, `#/m/project/<id>` for one project, and paths below them such as `#/m/read/<project>/<document>`; `#/m` opens Today. Browser Back moves between pages and sub-pages |
 | Opening on a phone | The normal address of the Studio opens the phone view by itself. A phone is a touch device whose shorter screen side is below 600 px, upright or turned; a tablet and a narrow window on a computer open the desktop. A goal and a Dossier open their phone page. A link to one card, one decision, one Magazine article, a sub-app, or a sign-in or approval step opens that. Every other address, such as a saved board or settings page, opens the start page |
 | On the home screen | The installed app starts in the phone view on a phone and in the desktop on a computer |
 | Navigation | A bar at the bottom with icon and label for each page and a count on Decide; a sub-page and Operations hide it and show a back button, which leads to the page you came from. Each page keeps its scroll position |
-| Today | One sentence says whether something needs you or what is broken. "You are needed" shows at most two questions: those that cards wait for, and the permission of the team when it ends within 24 hours or has ended; "Decide now" goes through all of them. Below it: what has changed since your last visit on this device, at most three lines; your goals with their state; and one line about Operations. A visit counts as new after 30 minutes away. A part that cannot be loaded says so and the others stay |
+| Today | One sentence says whether something needs you or what is broken. "You are needed" shows at most two questions: those that cards wait for, and the permission of the team when it ends within 24 hours or has ended; "Decide now" goes through all of them. Below it: what has changed since your last visit on this device, at most three lines; your goals with their state; "Your studio in numbers" with four numbers and the project that misses its target; and one line about Operations. A visit counts as new after 30 minutes away. A part that cannot be loaded says so and the others stay |
 | Tokens of the week | The rings at the top right of every main page show how much of the week's tokens each AI provider has used. An exclamation mark means that the week ends above 100 percent at this pace. A tap opens the percent used, the part of the week that is over, the expected end at this pace and the reset time |
-| Menu | "More" in the page header opens a panel from the bottom edge: "Messages" with its state, "Morning round", "Open the full Studio", the theme (Light, Dark, System) and "Sign out". Back, Escape or a tap outside closes it |
+| Menu | "More" in the page header opens a panel from the bottom edge: "Messages" with its state, "Morning round", "Open the full Studio", the theme (Light, Dark, System), how the stages of a project look (a ring or a line with names) and "Sign out". Back, Escape or a tap outside closes it |
 | Messages | Off until you switch them on for this phone. Then choose "Show the question" or "Only the number" and a quiet time (22:00 to 07:00 at first), or send a test message. On the iPhone the app has to be on the home screen first. A tap on a message opens the question, or the list when it is already answered. Signing out ends the messages on this phone |
 | App icon | Shows the count of the Decide tab where the phone supports it, while the app runs |
 | Decide, list | Everything that waits for the person, longest wait first, in the segments Questions, Accept and Stuck. The count on the tab is questions plus stuck cards. "Start" goes through the open segment one by one |
 | Decide, one question | The question, its short text, how long it waits and what it holds, and the choices with the recommended one first and selected. A question of a team member names who asks. "More details" and "Proof" open as panels. "Later" goes to the next item |
 | Answering | The answer waits five seconds behind "Undo", is then sent, and the next question follows. Leaving the page sends it at once; if the server refuses it, the list says so. A changed question loads again and is not answered. An answer that needs the second factor asks for it in a panel |
 | Accepting on the phone | Cards that only the Owner may accept come first, under their own heading and with their reason; "Start" goes through them one after the other. Finished work shows review, tests and result pictures. "Accept" is active only when the server permits it; otherwise one sentence says what is missing. "Send back" and a stuck card ask for one instruction |
+| Projects, list | One sentence says how many projects do well. A project that misses its target stands on top as a card. Then the five stages over all projects, and the projects by workspace with one sign each. The ring shows Build, Release, Run, Use and Learn clockwise from the top: thin is fine, thick needs a look, dashed is not measured. Inside is a check, an exclamation mark or, without a measure or a value, a question mark. "What the signs mean" explains it. A tap on a stage lists the projects with those that need a look first |
+| Projects, one project | "Is it successful?" shows the chosen number with its line and target. Below it the five stages and the open goals. Without a measure, a person who may change the project settings chooses a number and types a target; the same person can choose another number later |
+| Projects, one stage | One card per number with its line, target and sentences. A tap on the line shows the value of a week, and "How it is measured" explains the number. The last row leads to the next stage. A number that nobody measures says "Not measured"; Use and Learn have no numbers yet |
 | Read, list | Search over titles and first sentences, "Continue reading" with the progress, documents with questions for you, new documents of the last seven days with release pages and reports of team members, then the rest by kind. Older documents appear only in the search |
 | Read, document | "Short" shows the summary and the open questions, "Full" the whole document in one column, "Contents" the headings. Text size in three steps, a progress line and the minutes left. Wide tables and pictures scroll inside themselves |
 | Read, questions | Choose an option and tap "Send 1 answer"; the answer is recorded in the document like on the desktop. A recommendation is only sent when you choose it. A question without options is answered in the full Studio |
@@ -97,7 +100,7 @@ A sub-app is another way to look at the same work, next to the normal Studio pag
 | Open at start | The arrow beside "Studio" holds "Open at start on this device". Studio then opens the sub-app when the link has no address. Leaving through "Studio" keeps the choice; the same menu entry clears it |
 | Unknown address | An address without a known sub-app opens the normal Studio |
 
-The morning round shows where one project stands, through the six people who answer for it, and collects your answers to their open decisions. In the round, nothing is sent before "Send" on the last page.
+The morning round shows where one project stands, through the six people who answer for it, and collects your answers to their open decisions. In the round, no decision is sent before "Send" on the last page. A question you type to a member is sent at once.
 
 | Element | Behaviour |
 |---|---|
@@ -110,7 +113,9 @@ The morning round shows where one project stands, through the six people who ans
 | One person | The report of one member: all six people at the top, the headline with a button to the matching Studio page, three key figures, the charts the member chose, the text in four parts ("What happened", "Why", "What I do next", "What I do not know"), the comparison, and "How this report was made". "Previous" and "Next" lead through all six |
 | Listen | "Listen" in the head, with the length of the report, or "Play" in the card "Listen to" below the text reads the report of today aloud and marks the spoken word. "Shorter" ends after the current part, "Tell me more" adds one. The sound stops when you open another member or leave the page. When nothing can be played, the card says why. A member without a text today has neither |
 | Marks and sources | The text and each prepared answer say "Proven", "Derived" or "Unknown" and link their sources. A card shows the lane it is in now |
+| Objection | After the texts, each member may object once to a colleague: something is missing, not proven, or has a cost nobody named. The objection stands with its sources on the page of the member it is about. Without any, the start page says "Nobody objected today", or why nobody was asked |
 | Prepared questions | A tap opens the answer the member wrote with the report. It asks no model and saves nothing |
+| Ask a member | Type a question on the page of a member. The question and the answer are messages in the chat of the project, so "Open in the chat" shows them there later. The steps and the text appear as they arrive, "Stop" ends the answer. While another answer runs in that chat, the question "waits for the answer before it" and can be taken back. The answer says "Proven", "Derived" or "Unknown" with its sources, or "Not marked" when the member gave no valid mark. A member can propose a colleague with "Continue with". The page lists the questions of this visit only. When the member cannot answer, for example because it is paused, the page gives the reason instead of the input |
 | Older figure | Figures and decisions are always live. When a figure changed after the text was written, the page says "The text is older than the figure" with both values and times |
 | New report | While a member writes, the last report stays. When a report failed, the picture is grey and the page gives the reason, the time and the last text with its date. On a day without a round the title names the last one, for example "Round of Friday" |
 | Decisions | The open questions of the project and of the whole workspace stand on the page of a member: releases and deploys with the release manager, an incident of an environment with deployment and hosting, a question a member asks on its own page, all else with the chief of staff. Each shows its options, what an option leads to and the recommended one; none is chosen for you. A question Studio answers elsewhere has a link. Proposals and objections of a member are on the Team page |
@@ -159,7 +164,7 @@ The board is the single owner of the grouped store and refreshes on mutations, h
 | Task detail | `#/tasks/<KEY>` or `#/tasks/<KEY>/<pane>` with the panes `brief`, `concept`, `runs`, `review`, `changes`, `relations`, `result`; an old `?view=<tab>:<inspector>` opens its pane (AGT-5021) | Increment 3 header, deck, summary tiles, one pane at a time |
 | Decision Desk | `#/decision-desk`, bell control in the header | Open and Answered decisions with detail |
 | Activity Feed | `#/feed`, Activity icon in the left rail | Owner actions and task events across projects |
-| Phone view | `/m`, `#/m/<page>`, the normal address on a phone, "Phone view" in the narrow header's More menu | Decide, Read, Team and Now behind a bottom navigation bar |
+| Phone view | `/m`, `#/m/<page>`, the normal address on a phone, "Phone view" in the narrow header's More menu | Today, Decide, Projects, Read and Team behind a bottom navigation bar |
 
 Routes are parsed in [studio-route.ts](../../../frontend/src/app/core/navigation/studio-route.ts).
 
@@ -181,6 +186,7 @@ Routes are parsed in [studio-route.ts](../../../frontend/src/app/core/navigation
 | `GET /api/tasks/{id}/timeline` | Task timeline events |
 | `POST /api/tasks/{id}/move`, `POST /api/tasks/reorder`, `POST /api/tasks/{id}/move-to-top`, `POST /api/tasks/batch-move` | Lane moves and ordering |
 | `GET /api/tasks/ready-queue` | Ready in dispatch order |
+| `GET /api/operator/projects/brief` | How every project is doing, for the phone's Projects page and Today |
 | `GET /api/workbenches?view=brief` | The small document list of the phone's Read page |
 
 No `scripts/*.sh` targets this area directly; frontend checks run through `scripts/agent-check.sh`.

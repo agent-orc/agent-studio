@@ -1,0 +1,5 @@
+@if (shown(); as picture) {
+  <img [src]="picture" alt="" data-testid="member-picture" (error)="failedUrl.set(picture)" />
+} @else {
+  {{ monogram() }}
+}

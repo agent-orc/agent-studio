@@ -114,15 +114,75 @@ public sealed class RoundOccurrenceRulesTests
     [Theory]
     [InlineData("round:PROJ-9:2026-11-10:daily-2026-11-10", true, false)]
     [InlineData("round:PROJ-9:2026-11-10:manual-1:over", true, true)]
+    [InlineData("round:PROJ-9:2026-11-10:manual-1:objection", true, false, RoundSteps.Objection)]
+    [InlineData("round:PROJ-9:2026-11-10:manual-1:over:proof", true, true, RoundSteps.Proof)]
+    [InlineData("round:PROJ-9:2026-11-10:manual-1:later", false, false)]
     [InlineData("round:PROJ-9:10.11.2026:manual-1", false, false)]
     [InlineData("goal:PROJ-9:AGT-G1", false, false)]
     [InlineData(null, false, false)]
-    public void The_reference_of_a_session_is_read_back(string? text, bool valid, bool overLimit)
+    public void The_reference_of_a_session_is_read_back(string? text, bool valid, bool overLimit, string? step = null)
     {
         var reference = RoundReference.Parse(text);
         Assert.Equal(valid, reference is not null);
-        if (reference is not null) Assert.Equal((text, "PROJ-9", overLimit), (reference.ToString(), reference.ProjectId, reference.OverLimit));
+        if (reference is not null) Assert.Equal((text, "PROJ-9", overLimit, step),
+            (reference.ToString(), reference.ProjectId, reference.OverLimit, reference.Step));
     }
+
+    [Fact]
+    public void Everybody_with_a_text_is_asked_once_and_the_quality_lead_again_when_all_have_none()
+    {
+        var facts = new RoundObjectionFacts(true, ["chief-1", "quality-1"], 40_000);
+        var asked = RoundRunPolicy.WithObjections(Texts(), facts, SevenInBerlin.AddMinutes(10));
+        Assert.Equal([("chief-1", RoundSteps.Objection), ("quality-1", RoundSteps.Objection)], asked.ObjectionSessions!.Select(row => (row.InstanceId, row.Step!)));
+        Assert.False(RoundRunPolicy.IsDone(asked));
+        Assert.Same(asked, RoundRunPolicy.WithObjections(asked, facts, SevenInBerlin.AddMinutes(11)));
+
+        Assert.Equal(new(RoundObjectionStates.Raised), After(RoundRunMemberStates.None, RoundRunMemberStates.Objected).Objections);
+        var second = After(RoundRunMemberStates.None, RoundRunMemberStates.None);
+        Assert.Equal((3, "quality-1", RoundSteps.Proof, null), (second.ObjectionSessions!.Count, second.ObjectionSessions[2].InstanceId,
+            second.ObjectionSessions[2].Step, second.Objections));
+        // The second look changes only its own session.
+        var ended = RoundRunPolicy.Replace(second, second.ObjectionSessions[2] with { State = RoundRunMemberStates.Failed, Reason = "no-host" });
+        Assert.Equal(RoundRunMemberStates.None, ended.ObjectionSessions![1].State);
+        Assert.Equal(new(RoundObjectionStates.None), RoundRunPolicy.WithObjections(ended, facts, SevenInBerlin.AddMinutes(20)).Objections);
+
+        // One member could not answer: only the second look can still say that nobody objects.
+        var partly = After(RoundRunMemberStates.Failed, RoundRunMemberStates.None);
+        Assert.Null(partly.Objections);
+        Assert.Equal(new(RoundObjectionStates.Failed, "no-host"), End(partly, RoundRunMemberStates.Failed));
+        Assert.Equal(new(RoundObjectionStates.None), End(partly, RoundRunMemberStates.None));
+
+        StoredRoundRun After(string chief, string quality) => RoundRunPolicy.WithObjections(asked with { ObjectionSessions =
+            [asked.ObjectionSessions![0] with { State = chief, Reason = "no-host" }, asked.ObjectionSessions[1] with { State = quality }] }, facts, SevenInBerlin.AddMinutes(12));
+        RoundObjections? End(StoredRoundRun run, string proof) => RoundRunPolicy.WithObjections(
+            RoundRunPolicy.Replace(run, run.ObjectionSessions![2] with { State = proof, Reason = "no-host" }), facts, SevenInBerlin.AddMinutes(20)).Objections;
+    }
+
+    [Fact]
+    public void Nobody_is_asked_without_a_reason_to_or_the_means()
+    {
+        string[] both = ["chief-1", "quality-1"];
+        Assert.Null(Ask(new(true, ["quality-1"], 0)).ObjectionSessions);
+        Assert.Null(RoundRunPolicy.WithObjections(Texts() with { Members = [Texts().Members[1]] }, new(true, both, 0), SevenInBerlin).ObjectionSessions);
+        Assert.Null(RoundRunPolicy.WithObjections(Run(), new(true, both, 0), SevenInBerlin).ObjectionSessions);
+        Assert.Null(Ask(new(true, both, 113_000)).Objections);
+        Assert.Equal(new(RoundObjectionStates.Skipped, RoundOccurrence.LimitReason), Ask(new(true, both, 113_001)).Objections);
+        Assert.Null(RoundRunPolicy.WithObjections(Texts() with { OverLimit = true }, new(true, both, 130_000), SevenInBerlin).Objections);
+        Assert.Equal(new(RoundObjectionStates.Skipped, RoundOccurrence.SwitchedOff), Ask(new(false, both, 0)).Objections);
+        Assert.Equal(new(RoundObjectionStates.Skipped, RoundOccurrence.TimeOver), Ask(new(true, both, 0), 34).Objections);
+        Assert.True(RoundRunPolicy.IsDone(Ask(new(true, both, 0), 34)));
+
+        static StoredRoundRun Ask(RoundObjectionFacts facts, int minutes = 33) => RoundRunPolicy.WithObjections(Texts(), facts, SevenInBerlin.AddMinutes(minutes));
+    }
+
+    [Fact]
+    public void A_run_with_the_chief_of_staff_is_expected_to_ask_for_objections()
+    {
+        Assert.Equal(6 * 13_500, RoundRunPolicy.Estimate(6, false, []));
+        Assert.Equal(6 * 17_000, RoundRunPolicy.Estimate(6, true, []));
+    }
+
+    private static StoredRoundRun Texts() => Run() with { Members = Run().Members.Select(member => member with { State = RoundRunMemberStates.Written }).ToArray() };
 
     [Fact]
     public void Settings_need_all_three_known_fields()

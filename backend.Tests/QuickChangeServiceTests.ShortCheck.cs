@@ -209,14 +209,14 @@ public sealed partial class QuickChangeServiceTests
 
     /// <summary>The gate host uploads what the script left and reports how its process ended.</summary>
     private void Answer(PullGateClaim claim, BuildTestGateProcessEvidence script, byte[]? site = null,
-        string? report = null, bool picture = false)
+        string? report = null, bool picture = false, string key = "QC-1")
     {
         void Upload(string name, byte[] content)
             => Gates.UploadArtifact(Host, claim.RunId, claim.Lease, name, new MemoryStream(content));
         if (site is not null) Upload(QuickCheckRuns.SiteFile, site);
         if (report is not null) Upload(QuickCheckRuns.ResultFile, Encoding.UTF8.GetBytes(report));
         if (picture) Upload("board-1440.png", Picture(1440));
-        var commit = Change.QuickCommit;
+        var commit = _factory!.Services.GetRequiredService<QuickChangeService>().Record(Project, key)!.QuickCommit;
         var bundle = Invocation(claim).BundleSha256;
         var passed = script is { ExitCode: 0, TimedOut: false };
         Gates.Complete(Host, claim.RunId, claim.Lease, new RemoteGateResponse(1, claim.RunId, bundle,

@@ -93,6 +93,12 @@ public sealed record Release(
 {
     public ReleaseSuiteVerdict? PreDeliveryVerdict { get; init; }
     public ReleaseQuality? Quality { get; init; }
+
+    /// <summary><c>quick</c> for the release of a quick change (AGT-5567); null for a normal release.</summary>
+    public string? Kind => Quick is null ? null : QuickReleasePolicy.Kind;
+
+    /// <summary>The base commit and the card of a quick release; null for a normal release.</summary>
+    public QuickReleaseDetails? Quick { get; init; }
 }
 
 public sealed record DeploymentStep(string Name, string State, DateTime? StartedAtUtc,

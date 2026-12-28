@@ -48,14 +48,17 @@ internal sealed class ReviewLoadGateObservation
 /// <summary>
 /// AGT-4234: one way for both roles to put the memory half of admission on the
 /// claim gate the waiting line and Operations read. A closed gate names its
-/// typed reason: memory when memory closed it, load otherwise.
+/// typed reason: memory when memory closed it, load otherwise. An open gate
+/// names one only when a throttled worker explains the host's pressure (AGT-5623).
 /// </summary>
 internal static class ClaimGateSnapshot
 {
     public static ClaimLoadGateDto WithMemory(ClaimLoadGateDto gate, HostMemoryAdmissionDecision? memory)
         => gate with
         {
-            Reason = gate.State != "closed" ? null : memory?.Reason ?? ClaimGateReasons.Load,
+            Reason = gate.State == "closed" ? memory?.Reason ?? ClaimGateReasons.Load
+                : memory?.ThrottledWorker is null ? null : ClaimGateReasons.WorkerThrottled,
+            ThrottledWorker = memory?.ThrottledWorker?.Worker,
             MemoryAvailableBytes = memory?.AvailableBytes,
             MinimumMemoryAvailableBytes = memory?.MinimumAvailableBytes,
             MemoryPressureAvg10 = memory?.PressureAvg10,

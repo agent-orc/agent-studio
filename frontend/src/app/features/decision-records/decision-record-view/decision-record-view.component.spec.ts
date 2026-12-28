@@ -44,7 +44,10 @@ describe('DecisionRecordViewComponent', () => {
     http.verify();
   });
 
-  it('allows the Owner to decide a PROD promotion escalated by the coordinator', () => {
+  it.each([
+    ['prod-promotion-grounds', 'deploy.promote-prod'],
+    ['beta-release-grounds', 'deploy.release-beta'],
+  ])('allows the Owner to decide a release escalated by the coordinator: %s', (kind, decisionKind) => {
     TestBed.configureTestingModule({
       imports: [DecisionRecordViewComponent],
       providers: [provideHttpClient(), provideHttpClientTesting()],
@@ -57,9 +60,9 @@ describe('DecisionRecordViewComponent', () => {
       choice: null, reasons: null, deciders: [],
       options: [{ id: 'promote', label: 'Promote' }, { id: 'hold', label: 'Hold' }],
       timeline: [
-        { atUtc, kind: 'prod-promotion-grounds' },
+        { atUtc, kind },
         { atUtc, kind: 'team-outcome', teamDecision: {
-          flow: 'plan', role: 'outcome', decisionKind: 'deploy.promote-prod',
+          flow: 'plan', role: 'outcome', decisionKind,
           right: 'owner-only', teamVersion: null, shadow: false,
         } },
       ],

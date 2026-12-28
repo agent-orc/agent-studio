@@ -1,0 +1,23 @@
+@use '../../../styles/mixins' as m;
+
+// Nothing stretches: while the field is measured its place keeps the old height.
+:host { display: grid; align-content: start; gap: var(--studio-spacing-1); min-width: 0; }
+
+.comment { display: grid; align-content: start; gap: var(--studio-spacing-1); min-width: 0; }
+.comment__label { color: var(--studio-fg-strong); font-weight: 600; }
+
+.comment__text {
+  @include m.form-control;
+  width: 100%;
+  // The rows set the height, not the one-line size of the shared control.
+  height: auto;
+  padding: var(--studio-spacing-2);
+  font-size: inherit;
+  // Unitless, so the rows can be counted from the height of the text.
+  line-height: 1.5;
+  resize: none;
+
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 1px; }
+}
+
+.comment__help { margin: 0; color: var(--studio-fg-muted); font-size: var(--comment-field-help-size, var(--studio-font-size-sm)); }

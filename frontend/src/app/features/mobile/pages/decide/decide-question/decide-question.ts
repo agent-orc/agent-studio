@@ -3,28 +3,28 @@ import {
   untracked, viewChild,
 } from '@angular/core';
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
-import { RovingFocusDirective } from '@studio/ui/directives/roving-focus.directive';
 import { OwnerStepUpComponent } from '../../../../../components/owner-step-up/owner-step-up';
 import { connectionLost } from '../../../../../services/server-connection.service';
 import { PublicDemoModeService } from '../../../../../services/public-demo-mode.service';
-import { MOBILE_MENU } from '../../../kit/mobile-menu';
+import { MobileHeaderActionsComponent } from '../../../kit/mobile-header-actions/mobile-header-actions';
 import { MobileNotSentComponent } from '../../../kit/mobile-not-sent/mobile-not-sent';
 import { MobileSheetComponent } from '../../../../../components/mobile-sheet/mobile-sheet';
 import { MobileStateComponent } from '../../../kit/mobile-state/mobile-state';
 import { MobileUndoComponent } from '../../../kit/mobile-undo/mobile-undo';
-import {
-  DecideListService, DecideQuestionService, OWNER_CHECK_TEXT, askedText, heldText, proofText, sentenceStart, waitingText,
-  type DecideOption, type DecideQuestion, type DecideReply,
-} from '../../../../decide';
+import { DecideListService, DecideQuestionService, kindName, type DecideQuestion, type DecideReply } from '../../../../decide';
 import { OFFLINE_REASON } from '../../../models/state-line';
 import { ANSWER_CHANGED, ANSWER_NEEDS_FACTOR, DecideOutboxService, type UnsentAnswer } from '../../../services/decide-outbox.service';
 import { MobileConnectionService } from '../../../services/mobile-connection.service';
 import { MobileUpdateService } from '../../../services/mobile-update.service';
 import { MobileRouteService } from '../../../services/mobile-route.service';
+import { DecideContextComponent } from '../decide-context/decide-context';
 import { DecideDeliveryComponent } from '../decide-delivery/decide-delivery';
+import { DecideDetailsComponent } from '../decide-details/decide-details';
+import { DecideDoneComponent, type SentAnswer } from '../decide-done/decide-done';
+import { DecideOptionsComponent } from '../decide-options/decide-options';
+import { actionText, isComplete, newDraft, replyOf } from '../models/decide-answer';
 
-/** More steps than this do not fit beside each other; the text "14 of 61" stays. */
-const MAX_STEPS = 12;
+const OPEN_AGAIN = 'The question is open again. Choose your new answer.';
 
 interface Answer {
   readonly question: DecideQuestion;
@@ -46,15 +46,16 @@ function historySettled(): Promise<void> {
 
 /**
  * One question of the walk. The chosen answer waits five seconds behind
- * "Undo", is then sent, and the next question follows. When the person leaves
- * earlier the answer is sent at once, and a refusal shows on the list. An
- * answer that was not sent stays here and on the list with "Try again".
+ * "Undo" and is then sent; the page after it says what happens now, and the
+ * next question comes on a tap. When the person leaves earlier the answer is
+ * sent at once, and a refusal shows on the list. An answer that was not sent
+ * stays here and on the list with "Try again".
  */
 @Component({
   selector: 'app-mobile-decide-question',
   imports: [
-    DecideDeliveryComponent, MobileNotSentComponent, MobileSheetComponent, MobileStateComponent, MobileUndoComponent, OwnerStepUpComponent, PendingButtonDirective,
-    RovingFocusDirective,
+    DecideContextComponent, DecideDeliveryComponent, DecideDetailsComponent, DecideDoneComponent, DecideOptionsComponent, MobileHeaderActionsComponent,
+    MobileNotSentComponent, MobileSheetComponent, MobileStateComponent, MobileUndoComponent, OwnerStepUpComponent, PendingButtonDirective,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './decide-question.html',
@@ -73,59 +74,53 @@ export class DecideQuestionComponent {
   private readonly readOnly = inject(PublicDemoModeService).readOnly;
   private readonly heading = viewChild<ElementRef<HTMLElement>>('heading');
   private readonly factorSheet = viewChild<MobileSheetComponent>('factorSheet');
-  protected readonly menu = inject(MOBILE_MENU, { optional: true });
 
-  protected readonly state = signal<'loading' | 'ready' | 'gone' | 'error' | 'offline'>('loading');
+  protected readonly state = signal<'loading' | 'ready' | 'done' | 'gone' | 'error' | 'offline'>('loading');
   protected readonly offline = this.connection.offline;
   protected readonly offlineReason = OFFLINE_REASON;
   protected readonly unsent = computed(() => this.outbox.find(this.occurrenceId()));
   /** What the list knows of a question that cannot be read without a connection. */
   protected readonly preview = computed(() => this.list.find(this.occurrenceId()));
   protected readonly question = signal<DecideQuestion | null>(null);
-  protected readonly selected = signal<readonly string[]>([]);
-  protected readonly instruction = signal('');
+  /** What the person has entered; it stays when the page is left without an answer. */
+  protected readonly draft = signal(newDraft(null));
+  protected readonly done = signal<SentAnswer | null>(null);
   protected readonly notice = signal<string | null>(null);
   protected readonly undo = signal<{ message: string; send: () => void } | null>(null);
   protected readonly busy = signal(false);
-  protected readonly detailsOpen = signal(false);
-  protected readonly proofOpen = signal(false);
   protected readonly factor = signal<Answer | null>(null);
-  protected readonly proofText = proofText;
-  protected readonly checkText = OWNER_CHECK_TEXT;
-  protected readonly detailsLabel = computed(() => this.question()?.kind === 'approval' ? 'Show the request' : 'More details');
   /** Counts the reads, so a late answer for an earlier question is dropped. */
   private reads = 0;
 
-  protected readonly position = computed(() => this.list.walk().indexOf(this.occurrenceId()));
-  protected readonly place = computed(() => this.position() < 0 ? '' : `${this.position() + 1} of ${this.list.walk().length}`);
+  /** Only the round counts its questions; another page shows the kind of the question. */
   protected readonly steps = computed(() => {
-    const walk = this.list.walk();
-    return walk.length > 1 && walk.length <= MAX_STEPS ? walk.map((id, index) => ({ id, done: index <= this.position() })) : [];
+    const walk = this.list.inRound() ? this.list.walk() : [];
+    const position = walk.indexOf(this.occurrenceId());
+    return walk.length > 1 ? walk.map((id, index) => ({ id, done: index <= position })) : [];
   });
-  protected readonly meta = computed(() => {
-    const question = this.question();
-    if (!question) return '';
-    return sentenceStart([askedText(question.item), waitingText(question.item, Date.now()), heldText(question.item), question.changeable ? 'can be changed later' : '']
-      .filter(Boolean).join(' · '));
+  protected readonly place = computed(() => {
+    const steps = this.steps();
+    if (steps.length > 0) return `${steps.filter(step => step.done).length} of ${steps.length}`;
+    const item = this.question()?.item ?? this.preview();
+    return item ? kindName(item) : '';
   });
-  protected readonly blocked = computed(() => this.readOnly() ? 'This is the public demo. You cannot answer here.' : this.question()?.blocked ?? null);
-  private readonly choices = computed(() => (this.question()?.options ?? []).filter(option => this.selected().includes(option.id)));
-  protected readonly asksInstruction = computed(() => {
-    const question = this.question();
-    return !!question && (question.kind === 'stuck' && question.options.length === 0 || this.choices().some(option => option.asksInstruction));
-  });
+  /** The next question of the walk, for the page after an answer. */
+  protected readonly next = computed(() => this.list.after(this.occurrenceId()));
+  /** Every phone page renews the permission of the team in one place. */
+  private readonly permission = computed(() => this.question()?.item.occurrenceId.startsWith('team-rights.ending|') ?? false);
+  protected readonly blocked = computed(() => this.readOnly() ? 'This is the public demo. You cannot answer here.'
+    : this.permission() ? 'The owner renews the permission on the page Team.' : this.question()?.blocked ?? null);
+  protected readonly page = computed(() => this.permission() ? { name: 'Open the team', href: '#/m/team' }
+    : this.question()?.page ?? { name: 'Open in the full Studio', href: '#/decisions' });
+  protected readonly locked = computed(() => this.busy() || !!this.undo());
   protected readonly action = computed(() => {
     const question = this.question();
-    const [choice, ...others] = this.choices();
-    if (!question) return '';
-    if (question.kind === 'stuck' && (choice?.asksInstruction || question.options.length === 0)) return 'Send instruction';
-    if (!choice) return question.kind === 'delivery' ? 'Accept' : 'Choose an answer';
-    if (others.length > 0) return `Choose ${others.length + 1} answers`;
-    return ['delivery', 'approval', 'hire'].includes(question.kind) ? choice.label : `Choose “${choice.label}”`;
+    return question ? actionText(question, this.draft()) : '';
   });
-  protected readonly canAnswer = computed(() => !this.busy() && !this.readOnly() && !this.offline()
-    && (this.asksInstruction() ? this.instruction().trim().length > 0 : this.choices().length > 0)
-    && this.choices().every(option => !option.disabled));
+  protected readonly canAnswer = computed(() => {
+    const question = this.question();
+    return !!question && !this.busy() && !this.readOnly() && !this.offline() && isComplete(question, this.draft());
+  });
 
   constructor() {
     this.connection.describe(this.list.pageState);
@@ -136,35 +131,51 @@ export class DecideQuestionComponent {
       this.occurrenceId();
       untracked(() => void this.open());
     });
+    effect(() => {
+      const draft = this.draft();
+      const question = untracked(this.question);
+      if (question && untracked(this.state) === 'ready') this.outbox.keepDraft(question, draft);
+    });
   }
 
   protected back(): void {
     this.route.up();
   }
 
+  /** The next question of the walk, or back to where the first one was opened. */
   protected later(): void {
-    const next = this.list.after(this.occurrenceId());
-    if (next) this.route.replace('decide', [next]);
-    else this.route.up();
-  }
-
-  protected choose(option: DecideOption): void {
-    if (option.disabled || this.undo()) return;
-    const selected = this.selected();
-    this.selected.set(!this.question()?.multiple ? [option.id]
-      : selected.includes(option.id) ? selected.filter(id => id !== option.id) : [...selected, option.id]);
+    const next = this.next();
+    if (next) {
+      this.route.replace('decide', [next]);
+      return;
+    }
+    this.list.endRound();
+    this.route.up();
   }
 
   /** Shows the undo bar; the bar sends the answer after its time or when the person leaves. */
   protected answer(): void {
     const question = this.question();
     if (!question || !this.canAnswer()) return;
-    const answer: Answer = {
-      question, reply: { optionIds: [...this.selected()], instruction: this.asksInstruction() ? this.instruction().trim() : '' },
-    };
-    const label = this.choices().length > 1 ? `${this.choices().length} answers` : this.choices()[0]?.label ?? 'Your instruction';
+    const reply = replyOf(question, this.draft());
     this.notice.set(null);
-    this.undo.set({ message: `You chose “${label}”`, send: () => void this.deliver(answer) });
+    const message = reply.ownAnswer ? 'You answered in your own words' : reply.optionIds.length === 0 ? 'You wrote an instruction'
+      : reply.optionIds.length > 1 ? `You chose ${reply.optionIds.length} answers`
+      : `You chose “${question.options.find(option => option.id === reply.optionIds[0])?.label}”`;
+    this.undo.set({ message, send: () => void this.deliver({ question, reply }) });
+  }
+
+  /** "Change the answer": a decision card waits again in the list, a document takes the next answer right here. */
+  protected async change(question: DecideQuestion | null): Promise<void> {
+    if (question) {
+      this.show(question, OPEN_AGAIN);
+      return;
+    }
+    const item = this.done()?.question.item;
+    if (item) this.list.show(item);
+    this.state.set('loading');
+    await this.list.reload();
+    if (!this.destroyRef.destroyed && this.done()?.question.item === item) await this.open(OPEN_AGAIN);
   }
 
   protected async retry(entry: UnsentAnswer): Promise<void> {
@@ -198,13 +209,19 @@ export class DecideQuestionComponent {
     this.undo.set(null);
     this.factor.set(null);
     this.busy.set(false);
-    this.detailsOpen.set(false);
-    this.proofOpen.set(false);
+    this.done.set(null);
+    this.question.set(null);
     this.notice.set(null);
-    this.instruction.set('');
     this.state.set('loading');
     try {
       const id = this.occurrenceId();
+      this.list.passRound(id);
+      // The list does not have a question whose sent answer the person was changing.
+      const again = this.outbox.find(id)?.question;
+      if (again?.again) {
+        this.show(again);
+        return;
+      }
       // An address opened directly has no list yet.
       if (!this.list.find(id)) await this.list.load();
       const item = this.list.find(id);
@@ -214,21 +231,29 @@ export class DecideQuestionComponent {
       const question = item ? await this.questions.load(item) : null;
       if (read !== this.reads || this.destroyRef.destroyed) return;
       if (item && !question) this.list.hide(item);
+      const unsent = this.outbox.find(id);
+      if (!question && unsent && !unsent.repeatable) this.outbox.drop(unsent.question.item);
       if (!question && this.route.openedOutside()) {
         // A list with unread documents may only miss the question, and says that itself.
         this.list.openedAnswered.set(!!item || this.list.unread() === 0);
         this.route.replace('decide', []);
         return;
       }
-      this.question.set(question);
-      this.selected.set(question?.options.filter(option => option.recommended && !option.disabled).map(option => option.id) ?? []);
-      this.state.set(question ? 'ready' : 'gone');
-      this.notice.set(question ? notice : null);
-      afterNextRender(() => this.heading()?.nativeElement.focus({ preventScroll: true }), { injector: this.injector });
+      if (question) this.show(question, notice);
+      else this.state.set('gone');
     } catch (error: unknown) {
       if (read !== this.reads || this.destroyRef.destroyed) return;
       this.state.set(connectionLost(error) || this.list.state() === 'offline' || this.offline() ? 'offline' : 'error');
     }
+  }
+
+  private show(question: DecideQuestion, notice: string | null = null): void {
+    this.done.set(null);
+    this.question.set(question);
+    this.draft.set(this.outbox.draftOf(question) ?? newDraft(question));
+    this.state.set('ready');
+    this.notice.set(notice);
+    afterNextRender(() => this.heading()?.nativeElement.focus({ preventScroll: true }), { injector: this.injector });
   }
 
   private async deliver(answer: Answer, verified = false, repeated?: UnsentAnswer): Promise<void> {
@@ -240,12 +265,14 @@ export class DecideQuestionComponent {
       this.busy.set(true);
     }
     const outcome = await (repeated ? this.outbox.retry(repeated) : this.outbox.send(answer.question, answer.reply));
+    if (outcome.kind === 'sent') this.outbox.forgetDraft(answer.question);
     if (!here()) return;
+    this.busy.set(false);
     if (outcome.kind === 'sent') {
-      this.later();
+      this.done.set({ ...answer, result: outcome.result });
+      this.state.set('done');
       return;
     }
-    this.busy.set(false);
     if (outcome.kind === 'failed') return;
     // The page asks for the next step itself.
     this.outbox.drop(item);

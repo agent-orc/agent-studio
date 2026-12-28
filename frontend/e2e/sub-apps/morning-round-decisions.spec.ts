@@ -76,7 +76,7 @@ async function mockDecisions(page: Page, questions: Question[]): Promise<Backend
   const backend: Backend = { ...traffic, writes: [], revisions: {}, broken: new Set(), verified: false, parallel: 0 };
   page.on('request', request => {
     const url = new URL(request.url());
-    if (!url.pathname.startsWith('/api/') || request.method() === 'GET' || url.pathname.endsWith('/attention/detail')) return;
+    if (!url.pathname.startsWith('/api/') || request.method() === 'GET' || /\/(?:attention\/detail|orchestrator-chat\/recipient)$/.test(url.pathname)) return;
     backend.writes.push({ method: request.method(), url: url.pathname + url.search, body: request.postDataJSON(), ifMatch: request.headers()['if-match'] });
   });
   /** An answer takes a moment, so two at once would be seen. */
@@ -408,7 +408,7 @@ test.describe('desktop at 1440 px', () => {
       await phone.getByTestId('decide-answer').click();
       // Five seconds of undo pass before the page sends.
       await expect.poll(() => decide.writes.length, { timeout: 10_000 }).toBeGreaterThan(before);
-      if (item !== PROMOTE) await expect(phone.getByTestId('decide-title')).not.toHaveText(item.title);
+      if (item !== PROMOTE) await expect(phone.getByTestId('decide-done-question')).toHaveText(item.title);
     }
     // Only the key of the operation is new for every answer.
     const plain = (writes: Sent[]) => writes.map(write => ({ ...write, body: write.body && { ...write.body, operationId: typeof write.body['operationId'] } }));

@@ -1,0 +1,50 @@
+<ol class="way">
+  <li class="way__step way__step--recorded" data-step="fault">
+    <h3 class="way__name">Fault</h3>
+    <div class="way__content">
+      <span class="way__text">{{ card().label }}</span>
+      <span class="way__figure">{{ fault() }}</span>
+    </div>
+  </li>
+  <li class="way__step" data-step="cause" [class.way__step--recorded]="story().cause">
+    <h3 class="way__name">Cause</h3>
+    <div class="way__content"><span class="way__text">{{ story().cause ?? 'Not recorded' }}</span></div>
+  </li>
+  <li class="way__step" data-step="proposal" [class.way__step--recorded]="story().proposal">
+    <h3 class="way__name">Proposal</h3>
+    <div class="way__content"><span class="way__text">{{ story().proposal ?? 'Not recorded' }}</span></div>
+  </li>
+  <li class="way__step" data-step="trial" [class.way__step--recorded]="live()">
+    <h3 class="way__name">Trial</h3>
+    <div class="way__content"><span class="way__text">{{ live() ?? 'Not recorded' }}</span></div>
+  </li>
+  <li class="way__step" data-step="result" [class.way__step--recorded]="bars().length">
+    <h3 class="way__name">Result</h3>
+    <div class="way__content">
+      @for (bar of bars(); track bar.label) {
+        <span class="bar" [attr.data-bar]="bar.label">
+          <span class="bar__label">{{ bar.label }}</span>
+          <span class="bar__track" aria-hidden="true"><span class="bar__fill" [style.width.%]="bar.share"></span></span>
+          <span class="bar__value">{{ bar.value ?? 'No value' }}</span>
+        </span>
+      } @empty {
+        <span class="way__text">Not recorded</span>
+      }
+      @if (card().reason; as reason) { <span class="way__note">{{ reason }}</span> }
+    </div>
+  </li>
+  <li class="way__step" data-step="standard" [class.way__step--recorded]="card().lesson">
+    <h3 class="way__name">Standard</h3>
+    <div class="way__content">
+      @if (card().lesson; as lesson) {
+        @if (decision(); as badge) { <app-status-indicator [tone]="badge.tone" [label]="badge.label" testId="improvement-decision" /> }
+        @if (lesson.standardText; as standard) { <span class="way__text">{{ standard }}</span> }
+        <span class="way__note">{{ lesson.reason }}</span>
+        @if (lesson.documentPath; as path) { <span class="way__path">@for (part of pathParts(path); track $index) {{{ part }}<wbr>}</span> }
+        @if (lesson.followUpCard; as key) { <a class="way__link" [href]="href(key)">Next card {{ key }}</a> }
+      } @else {
+        <span class="way__text">Not recorded</span>
+      }
+    </div>
+  </li>
+</ol>

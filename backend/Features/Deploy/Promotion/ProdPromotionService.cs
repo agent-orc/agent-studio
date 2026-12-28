@@ -8,7 +8,7 @@ namespace AgentStudio.Deploy;
 /// <summary>Decision records are the durable authority for the exact PROD plan and the owner hold.</summary>
 internal sealed class ProdPromotionService(StudioDecisionStore records, TeamDecisionCoordinator coordinator,
     TeamDefinitionReader teams, TeamMemberActivationStore activations, ProjectRegistry projects,
-    DeployRecordStore deployRecords, TimeProvider clock, ProdPromotionVerdictRunner runner, AccessSecurityStore security)
+    DeployRecordStore deployRecords, TimeProvider clock, ReleaseVerdictRunner runner, AccessSecurityStore security)
 {
     internal const string GroundsKind = "prod-promotion-grounds";
     internal const string Playbook = "docs/operations/agt-prod/promotion-and-rollback.md";

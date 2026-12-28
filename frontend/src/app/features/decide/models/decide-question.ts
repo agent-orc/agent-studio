@@ -31,6 +31,10 @@ export interface DecideQuestion {
   /** One sentence why the main answer, or every answer, is not possible here. */
   readonly blocked?: string;
   readonly changeable?: boolean;
+  /** The server stores an answer in the person's own words; no option counts as chosen then. */
+  readonly ownAnswer?: boolean;
+  /** The answer replaces one the server already has, so the list does not have the question any more. */
+  readonly again?: boolean;
   /** The page that settles a question the phone cannot answer; without it the full Studio opens. */
   readonly page?: DecideFile;
   readonly facts: readonly DecideFact[];
@@ -52,7 +56,11 @@ export interface DecideQuestion {
 
 export interface DecideReply {
   readonly optionIds: readonly string[];
+  /** An instruction, or the answer in the person's own words. */
   readonly instruction: string;
+  readonly ownAnswer?: boolean;
+  /** What the person adds to a chosen option: why, or what must be different. */
+  readonly comment?: string;
 }
 
 /** The parts of `GET /api/decision-records/{id}` a team question needs. */
@@ -81,6 +89,11 @@ const EMPTY = { facts: [], checks: [], pictures: [], files: [], fileCount: 0, op
 const NOT_ALLOWED = 'You do not have the right to answer this.';
 const PICTURE = /\.(png|jpe?g|webp|gif|svg)$/i;
 export const OWN_INSTRUCTION = 'own-instruction';
+
+/** The longest comment the server takes with an answer of this kind. */
+export function commentLimit(question: DecideQuestion): number {
+  return question.kind === 'dossier' ? 20_000 : question.kind === 'approval' ? 500 : question.kind === 'revert' ? 1600 : 4000;
+}
 
 /** What stops "Accept", by readiness class of the server. */
 const MISSING: Readonly<Record<string, string>> = {
@@ -148,7 +161,7 @@ function stuckQuestion(detail: DecisionDetail, base: DecideQuestion): DecideQues
   // Without prepared choices the only answer is an instruction for the next round.
   return base.options.length === 0 ? { ...base, kind: 'stuck' } : {
     ...base, kind: 'stuck',
-    options: [...base.options, { id: OWN_INSTRUCTION, label: 'Something else', text: 'Write your own instruction.', asksInstruction: true }],
+    options: [...base.options, { id: OWN_INSTRUCTION, label: 'Something else', text: 'Say it in your own words.', asksInstruction: true }],
   };
 }
 
@@ -183,9 +196,9 @@ export function detailQuestion(item: DecideItem, detail: DecisionDetail & { shor
   };
   if (item.group === 'accept' && delivery) return deliveryQuestion(detail, base);
   if (item.group === 'stuck' && delivery) return stuckQuestion(detail, base);
-  if (actions.has('decide') && detail.cardRevision) return { ...base, kind: 'card', changeable: true };
+  if (actions.has('decide') && detail.cardRevision) return { ...base, kind: 'card', changeable: true, ownAnswer: !!detail.acceptsOwnAnswer };
   if (actions.has('decide-in-dossier') && detail.decisionId && detail.decisionKind)
-    return { ...base, kind: 'dossier', changeable: true, multiple: detail.decisionKind === 'multi' };
+    return { ...base, kind: 'dossier', changeable: true, ownAnswer: !!detail.acceptsOwnAnswer, multiple: detail.decisionKind === 'multi' };
   if (item.occurrenceId.startsWith('provider.sign-in-required|')) {
     const [host] = detail.evidence;
     const href = host && evidenceHref(host);

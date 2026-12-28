@@ -162,16 +162,15 @@ Recommended: the in-app **Create a project** dialog, not hand-editing config fil
    workspace row. Create a workspace first with **+ New workspace** if there is
    none. The first-run checklist's **Create project** button opens the same
    dialog.
-2. Under **Identity**, enter the display name (the short code is derived and
-   editable). Under **Code location**, set **Repository checkout path** to the
-   target project's Git checkout and, if the CLI should start elsewhere,
-   **Working directory**. Under **Default coding agent**, pick the CLI and
-   model.
-3. Under **Execution location**, choose the **Execution runner**. The
-   checkout tells the agent where the source is; it does not provide a coding
-   executor. When local coding is disabled, the orchestrator is listed as
-   **Local (board and orchestration only)** and the dialog requires a runner
-   for a project with a checkout. If no host is listed, start one next to the
+2. Enter the display name (the short code is derived and editable). Under
+   **Repository**, choose **Use a folder on this computer** and enter the target
+   project's Git checkout, or enter the repository URL and let Studio make its
+   own copy.
+3. **More options** shows the integration branch, runner and default agent that
+   the project gets. Open it to change them, or to start the CLI in a subfolder
+   of the repository. The checkout tells the agent where the source is; it does
+   not provide a coding executor. When local coding is disabled, the dialog
+   requires a runner, opens the section and moves the focus there. If no host is listed, start one next to the
    source checkout in **Workspace Settings > Execution Hosts > Set up agent
    host** ([host walkthrough](./linux-runner-host.md#product-onboarding-from-execution-hosts),
    or [workstation-runner-host.md](./workstation-runner-host.md)), give it
@@ -181,10 +180,11 @@ Recommended: the in-app **Create a project** dialog, not hand-editing config fil
 
 This is the current, working path (`RegistryEndpoints.cs`, ADR-0042/ADR-0046). Note on scope: the persistent **Orchestrator Chat** side panel (the chat window docked to a project) is great for asking the orchestrator questions about a project once it's onboarded, but it cannot create a project registration for you today - that capability is still on the roadmap (see [orchestrator-chat.md](../../concepts/orchestrator-chat.md)). Use the dialog above for the actual creation step.
 
-Two cases the dialog doesn't cover, still documented in [onboard-a-project.md](./onboard-a-project.md):
+One case the dialog doesn't cover, still documented in [onboard-a-project.md](./onboard-a-project.md):
 
 - **Legacy `WatchPaths` bootstrap** (kept for reference / scripted setups) - editing `appsettings.Local.json` directly and restarting.
-- **Repo root differs from the CLI working directory** (monorepo, app nested under a parent repo) - set `RepositoryPath` via `PUT /api/projects/{id}` after creating the project, so Git status/diff/commits resolve from the right folder.
+
+When the CLI should start in a folder of the repository (monorepo, app nested under a parent repo), enter it as **Subfolder in the repository** under **More options**; Git status, diff and commits still resolve from the repository folder.
 
 That's the whole onboarding step: **register the project, and (if you want the project wiki) enable a wiki-writing pipeline step.** There is no separate "bootstrap the wiki" action and no "not-onboarded" state to clear. Each wiki-writing step (`post-wiki-maintenance`, `post-wiki-learnings`, `post-agents-wiki-sync`) *self-provisions* its own home under the project's `docs/` (`common-problems/`, `learnings/`, `concepts/designated-topics/`) the first time it runs, idempotently and without overwriting existing content. Details: [onboard-a-project.md](./onboard-a-project.md).
 

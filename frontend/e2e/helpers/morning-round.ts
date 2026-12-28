@@ -94,7 +94,7 @@ export async function mockRound(page: Page, absent: readonly string[] = []): Pro
     const path = new URL(request.url()).pathname;
     if (path.startsWith('/api/')) sent.push({ method: request.method(), path });
   });
-  await page.route('**/api/workspaces/*/team-members/instances', route => json(route, instances(absent)));
+  await page.route('**/api/workspaces/*/team-members/instances?**', route => json(route, instances(absent)));
   await page.route('**/api/workspaces/*/team-members/reports', route => json(route, reports));
   await page.route('**/api/operator/attention/brief', route => json(route, {
     counts: { questions: 3, accept: 0, stuck: 0 }, unread: 0, items: [
@@ -128,6 +128,9 @@ export async function mockRound(page: Page, absent: readonly string[] = []): Pro
     { cliId: 'claude', subscriptionKey: 'a', primary: true, fetchedAt: '2026-12-28T08:05:00Z', ttlSeconds: 600, suspicious: false, availability: { status: 'complete' },
       windows: [{ id: 'claude/weekly', label: 'Current week (all models)', usedPct: 64, resetAtUtc: '2026-12-31T08:00:00Z', resetLabel: null, suspiciousReason: null }] },
   ] }));
+  // Every member can answer in the project chat.
+  await page.route('**/api/runner/*/orchestrator-chat/recipient', route => json(route, { recipient: null, reason: 'multiple', unavailable: [],
+    candidates: instances(absent).map(({ instanceId, name, handle, roleId }) => ({ instanceId, name, handle: `@${handle}`, role: roleId })) }));
   await page.route('**/api/secrets', route => json(route, secretsAnswer(true)));
   // A server without a round, a board, a schedule and runs; `mockBoard` adds them.
   await page.route(/\/morning-round(?:\?.*)?$/, route => json(route, { projectId: 'PROJ-001', date: null, members: [] }));

@@ -13,8 +13,9 @@ public sealed partial class BuildTestGateRunner
     /// before the other waiting gates and shares their checkout, preparation
     /// and process handling. Nothing is repeated, diagnosed or cached.
     /// </summary>
+    /// <param name="warmCopy">The folder of a ready warm copy, which the script may use for its build.</param>
     internal async Task<BuildTestGateResult> RunQuickCheckAsync(BuildTestGateRequest request, string artifacts,
-        TimeSpan limit, CancellationToken ct)
+        TimeSpan limit, CancellationToken ct, string? warmCopy = null)
     {
         using var temporary = new TestEnvelopeWorkspace();
         ActiveTestWorkspace.Value = temporary;
@@ -68,7 +69,9 @@ public sealed partial class BuildTestGateRunner
             var ring = new RingOutput(MaxOutputLines);
             var budget = new GateContentionBudget(limit) { AllowExtension = false, Stages = StageContext(request, plan) };
             var process = await RunShellAsync(workspace.Path,
-                $"{QuickCheckRuns.OutputVariable}={RemoteGateTransport.Quote(output)} {QuickCheckRuns.Command}",
+                $"{QuickCheckRuns.OutputVariable}={RemoteGateTransport.Quote(output)} "
+                + (warmCopy is null ? "" : $"{QuickWarmCopy.DirectoryVariable}={RemoteGateTransport.Quote(warmCopy)} ")
+                + QuickCheckRuns.Command,
                 VerifyCommandShell.Bash, budget, TimeSpan.Zero, ring, ct, "verification", preparation,
                 verification: QuickCheckCommand(plan)).ConfigureAwait(false);
             await CollectQuickOutputAsync(output, artifacts, ct).ConfigureAwait(false);

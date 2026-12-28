@@ -126,17 +126,23 @@ public sealed class OrchestratorChatFollowUpStore(ILogger<OrchestratorChatFollow
     }
 
     /// <summary>
-    /// Take every queued message of the context, oldest first. Messages handed
-    /// to a running turn and undelivered ones stay.
+    /// Take the queued messages of the next turn, oldest first: those at the head of the queue that may share
+    /// one, or <paramref name="chosenId"/> with every message that may share its turn. The others stay queued
+    /// for a later turn; messages handed to a running turn and undelivered ones stay too. Empty when nothing
+    /// is queued or the chosen message no longer is.
     /// </summary>
-    public IReadOnlyList<OrchestratorChatFollowUp> TakeAll(string watchPath, OrchestratorContextKey context)
+    public IReadOnlyList<OrchestratorChatFollowUp> TakeTurn(string watchPath, OrchestratorContextKey context, string? chosenId = null)
     {
         lock (_gate)
         {
             var path = PathFor(watchPath, context);
             var items = Read(path);
-            var taken = items.Where(item => item.IsQueued).ToList();
-            if (taken.Count > 0) Write(path, items.Where(item => !item.IsQueued).ToList());
+            var queued = items.Where(item => item.IsQueued).ToList();
+            var first = chosenId is null ? queued.FirstOrDefault() : queued.Find(item => item.Id == chosenId);
+            if (first is null) return [];
+            bool Joins(OrchestratorChatFollowUp item) => item == first || OrchestratorChatFollowUpPrompt.ShareTurn(first, item);
+            var taken = (chosenId is null ? queued.TakeWhile(Joins) : queued.Where(Joins)).ToList();
+            Write(path, items.Where(item => !taken.Contains(item)).ToList());
             return taken;
         }
     }
@@ -219,6 +225,14 @@ public sealed class OrchestratorChatFollowUpStore(ILogger<OrchestratorChatFollow
 /// </summary>
 internal static class OrchestratorChatFollowUpPrompt
 {
+    /// <summary>
+    /// Whether two queued messages may share a turn. One turn has one answering member and one page, so a
+    /// message to another chosen member waits for the next turn, and so does a question from the morning round.
+    /// </summary>
+    internal static bool ShareTurn(OrchestratorChatFollowUp one, OrchestratorChatFollowUp other) =>
+        string.Equals(one.Request.Recipient?.InstanceId, other.Request.Recipient?.InstanceId, StringComparison.Ordinal)
+        && !ChatRoundTurn.Asks(one.Request.NavigationContext) && !ChatRoundTurn.Asks(other.Request.NavigationContext);
+
     /// <summary>
     /// One send body for the queued messages, oldest first: the texts joined
     /// by blank lines, every attachment, and the latest message's model,

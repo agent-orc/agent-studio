@@ -28,8 +28,10 @@ internal static partial class TeamMembersRegistration
         registrations.AddSingleton<IStudioDataValidator, TeamMemberNotesDataValidator>();
         registrations.AddSingleton<IStudioDataValidator, TeamMemberNotesMigrationValidator>();
         registrations.AddSingleton<IStudioDataValidator, TeamDefinitionValidator>();
+        registrations.AddSingleton<IStudioDataValidator, TeamPortraitValidator>();
         registrations.AddSingleton<TeamDefinitionReader>();
         registrations.AddSingleton<ITeamMemberChatModels, TeamMemberChatModels>();
+        registrations.AddSingleton<ITeamMemberPresentations, TeamMemberPresentations>();
         registrations.AddTeamDecisions();
         registrations.AddChronicler(publicDemoExecutionProfile, registrationOrder);
         registrations.AddSingleton<TeamChangeLog>();

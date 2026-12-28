@@ -12,7 +12,7 @@
         "testid:mobile-now-day:pressed"
       ]
     },
-    "src/app/features/mobile/pages/decide/decide-question/decide-question.html": {
+    "src/app/features/mobile/pages/decide/decide-options/decide-options.html": {
       "reason": "Each answer is a card with a label, its consequences and the recommendation. A question can also take several answers.",
       "controls": [
         "testid:'decide-option-' + option.id:checked"
@@ -298,6 +298,12 @@
       "reason": "Decision options are full-width rows with an explanation, and a question can allow several answers. A segmented control fits neither.",
       "controls": [
         "testid:read-option:checked"
+      ]
+    },
+    "src/app/features/mobile/kit/mobile-line-chart/mobile-line-chart.html": {
+      "reason": "AGT-5590: the buttons are the weeks of a line chart, invisible tap areas over the plot that show the value of one week. A segmented control has no place for them.",
+      "controls": [
+        "testid:line-chart-week:pressed"
       ]
     }
   }

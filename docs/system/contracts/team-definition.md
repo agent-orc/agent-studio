@@ -4,7 +4,7 @@ A team describes the owner’s choice of members, hierarchy, communication and d
 
 ## File format
 
-Save a UTF-8 JSON object at `workspaces/<workspaceId>/projects/<projectId>/team.json` or `workspaces/<workspaceId>/team.json`. Use stable registry IDs in the path. Set `schemaVersion` to `1`. All three arrays are required. Empty arrays are valid. The optional `memberSettings` object is described under [Member chat model](#member-chat-model).
+Save a UTF-8 JSON object at `workspaces/<workspaceId>/projects/<projectId>/team.json` or `workspaces/<workspaceId>/team.json`. Use stable registry IDs in the path. Set `schemaVersion` to `1`. All three arrays are required. Empty arrays are valid. The optional `memberSettings` object is described under [Member chat model](#member-chat-model), and the optional `presentationStyle` under [Look and voice](#look-and-voice).
 
 - `members` lists distinct, stable team member instance IDs from the workspace. Use the instance ID from the team member record.
 - Each entry in `relations` has `kind`, `from` and `to`. Both ends use instance IDs. `reports-to` points from the member to the person they report to. `escalates-to` points from the member to the next escalation destination. `second-opinion-for` and `decides-disputes-of` point from the giver or decider to the member they serve. `hands-off-to` points from sender to recipient. `informs` also provides `what` (`report`, `handoff` or `alarm`) and `when` (nonblank text).
@@ -151,6 +151,102 @@ includes stays valid in the file, does not block other edits of the team, and
 the chat then runs on the default. Studio releases before AGT-5166 reject the
 `memberSettings` field, so write it only after every host runs a release that
 reads it.
+
+## Look and voice
+
+A team has one drawing style, and each member can have a line, a tone, a habit,
+a picture and a spoken voice of its own (AGT-5549, Owner decision of
+28 December 2026). They change pictures and wording only. Facts, rights, tools
+and marks never depend on them. All fields are optional, and a file without
+them reads and shows as before.
+
+```json
+"presentationStyle": {
+  "set": "people",
+  "people": { "family": "Round heads", "palette": "Harbour", "background": "Paper",
+    "stroke": 40, "round": 70, "colour": 55, "contrast": 60, "detail": 30, "rough": 10 }
+},
+"memberSettings": {
+  "prs_11111111111111111111111111111111": {
+    "presentation": {
+      "line": "Objects when a proof is missing.",
+      "tone": { "warmth": 40, "directness": 80, "scepticism": 75, "humour": 10, "length": 25, "formality": 50 },
+      "habit": "Names the source of every number.",
+      "voice": "Short, calm sentences. Says first what is missing.",
+      "answerLength": { "chat": 2, "alert": 1, "round": 1 },
+      "portrait": "<SHA-256 of the stored picture>",
+      "recipe": { "seed": 7 },
+      "speech": { "voice": "Alto", "rate": 1.0, "pitch": 1.0 }
+    }
+  }
+}
+```
+
+| Field | Content | Limit |
+|---|---|---|
+| `presentationStyle.set` | The drawing style of the team; required in `presentationStyle` | `flowers`, `toys`, `patterns` or `people` |
+| `presentationStyle.people.family`, `.palette`, `.background` | Names of the drawn people | 1 to 40 characters each |
+| `presentationStyle.people.stroke`, `.round`, `.colour`, `.contrast`, `.detail`, `.rough` | Sliders of the drawn people | 0 to 100 each |
+| `presentation.line` | Sentence under the name | 1 to 90 characters |
+| `presentation.tone` | Sliders `warmth`, `directness`, `scepticism`, `humour`, `length`, `formality` | 0 to 100 each |
+| `presentation.habit` | What one recognises the member by | 1 to 160 characters |
+| `presentation.voice` | The style text made from tone and habit; the only one of these texts the model gets | 1 to 240 characters |
+| `presentation.answerLength` | `chat`, `alert` and `round`; `chat` and `alert` are required in it | 1 (one line) to 4 (full) |
+| `presentation.portrait` | Name of the [stored picture](studio-data-repository.md#member-portraits) | Lowercase SHA-256 of the file |
+| `presentation.recipe` | Values from which the picture was drawn | JSON object of at most 2048 bytes |
+| `presentation.speech` | `voice` (name of at most 100 characters), `rate` and `pitch`; stored, Studio does not speak yet | 0.5 to 2 for `rate` and `pitch` |
+
+Every text is one line without control characters. Sliders are whole numbers.
+
+**Unknown fields.** A field this version does not know inside
+`presentationStyle` or `presentation`, also in their nested objects, is kept on
+a round trip and reported by the check as the warning
+`presentation-unknown-field`. Everything else in the file stays strict.
+
+**Check.** The [editor check](#team-editor-api), a publish and a hand commit
+apply the same limits, with the error `presentation-style` or
+`member-presentation`. A portrait that is not stored in the workspace is the
+error `portrait-not-stored`. A stored picture cannot be deleted while a team of
+the workspace names it.
+
+**Who and how.** Only the Owner changes these fields, through `POST /publish`
+with its version check and [change record](decision-records.md#team-changes). A
+team top with `team.edit` gets HTTP 403 `team-presentation-owner-only`; its
+other edits keep the look of every member that stays in the team.
+
+**Installation setting.** Studio writes these fields only while
+`TeamPresentation:Write` is `true`. It is off by default, because a Studio
+version that does not know the fields refuses a team file that has them, and an
+installation must be able to go back to its former version. The operator turns
+it on when the live version and the one before it both read the fields (both
+contain AGT-5549): in a networked Compose install set
+`STUDIO_TEAM_PRESENTATION_WRITE=true` in the stack's `.env` and recreate the
+API service. While it is off:
+
+- A draft that sets or changes one of the fields has the error
+  `presentation-off`, so `/publish` returns HTTP 422 and commits nothing.
+- A draft that leaves the fields as the active file has them, or removes them,
+  can be published. Turning the setting off therefore blocks no other edit.
+- Undoing a team change that would bring the fields back returns HTTP 409
+  `presentation-off`.
+- Reading, storing pictures and hand commits are not affected. A hand commit
+  that sets the fields earlier has the same risk on a way back.
+
+**Where Studio shows them.** The lookup is the one of the chat model: the
+project team file, else the workspace team file, each only for the members it
+lists. The first file with a `presentation` for the member counts as a whole.
+
+| Place | Shows | Without a value |
+|---|---|---|
+| Morning round | `line` and picture | Line and drawing of the role |
+| Team page (Work, People) | Picture | Monogram |
+| Chat (answers, recipient, mentions, second opinions) | Picture | Monogram |
+
+**Style note.** The instructions of a member in the chat get one line from
+`TeamMemberStyleNote.For`: the `voice`, the answer length of the place, and
+"This note is about wording only. It changes no fact, number, right or mark."
+A member with neither value gets no line. The rest of the instructions, the
+rights and the tools are the same with and without it.
 
 ## Naming strategy
 
@@ -668,6 +764,12 @@ and can hold the environment independently. The right grants no shell or
 deployment token. Other team roles cannot hold it. See the
 [PROD promotion contract](../../operations/agt-prod/promotion-and-rollback.md).
 
+The project right `deploy.release-beta` follows the same rules for every other
+project: only the Release manager may hold it, at A1 or higher, and only through a
+grant of the Owner. Its outcomes are `release` and `wait`. It counts while the
+deploy settings of the project say `betaReleaseBy: release-manager`. See
+[Release from Beta to Master](../../concepts/deployment-first-class.md#release-from-beta-to-master-agt-5572).
+
 Deployment and hosting operates: application health, application backups, application certificates
 and repair cards. Its descriptor and grants hold no deploy-start operation.
 
@@ -835,4 +937,6 @@ blank, too long, of another count or on another kind is refused with
 
 A proposal with a draft card also accepts the optional object `improvement`; its
 fields and refusals are in [improvements](../../operations/improvements.md#the-improvement-scout).
-The item then returns it as `improvement`.
+The item then returns it as `improvement`. The improvement scout also sends
+`lesson` on a proposal and `modelCard` on a draft card (AGT-5598); the item
+returns `lesson`.

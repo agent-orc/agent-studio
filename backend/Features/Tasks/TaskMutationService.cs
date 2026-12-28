@@ -2933,6 +2933,7 @@ public partial class TaskMutationService
             {
                 Status = DecisionStatuses.Pending,
                 ChosenOptionId = null,
+                OwnAnswer = false,
                 Rationale = null,
                 DecidedBy = null,
                 DecidedAt = null,

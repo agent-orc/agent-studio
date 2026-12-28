@@ -223,6 +223,8 @@ public sealed record OrchestratorContextTurnDto(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public OrchestratorChatVerdictDto? Verdict { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public OrchestratorChatMarkDto? Mark { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public OrchestratorChatOpinionDto? Opinion { get; init; }
     /// <summary>JSON of the navigation context and context envelope a user turn was sent with (AGT-5103).</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -231,6 +233,12 @@ public sealed record OrchestratorContextTurnDto(
 
 /// <summary>The position a team member's answer takes (AGT-5103).</summary>
 public sealed record OrchestratorChatVerdictDto(string Position, string Stance, string? OptionId = null);
+
+/// <summary>How certain a team member's answer in the morning round is, with the sources that carry it (AGT-5546).</summary>
+public sealed record OrchestratorChatMarkDto(string Mark, IReadOnlyList<OrchestratorChatMarkSourceDto> Sources);
+
+/// <summary>One source of a marked answer: its kind and its key or id, never a title.</summary>
+public sealed record OrchestratorChatMarkSourceDto(string Kind, string Ref);
 
 /// <summary>Links a turn to its second-opinion exchange (AGT-5103).</summary>
 public sealed record OrchestratorChatOpinionDto(string Role, string QuestionTurnId, string? DecisionId = null, int Turns = 0);

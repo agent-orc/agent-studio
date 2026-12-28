@@ -289,7 +289,7 @@ public sealed class TeamMemberGoals(GoalService goals, TaskScannerService cards,
                     RecommendedOption = "Hold the hard limit",
                     OptionNotes = null,
                     DraftCard = false, DossierKey = null, DossierSection = null,
-                    DraftTitle = null, DraftPrompt = null, Summary = null, Improvement = null,
+                    DraftTitle = null, DraftPrompt = null, Summary = null, Improvement = null, Lesson = null, ModelCard = null,
                 });
             }
             else drafts.Add(draft);

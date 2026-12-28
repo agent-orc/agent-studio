@@ -194,7 +194,7 @@ public sealed record WorkerResourceEnvelope(
         return Math.Min(Math.Max(share, MinimumMemoryMaxBytes), usable);
     }
 
-    private static long HostReserve(long total)
+    internal static long HostReserve(long total)
         => Math.Max(MinimumHostMemoryReserveBytes, (long)(total * HostMemoryReserveFraction));
 
     // A full suite can use a whole test host even when many coding slots are declared.

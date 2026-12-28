@@ -193,6 +193,22 @@ public sealed class WorkerMemoryLimitTests : IDisposable
     }
 
     [Fact]
+    public async Task Worker_watch_names_the_raised_limit_when_the_kernel_kills_after_a_raise()
+    {
+        var cgroup = Path.Combine(_root, "worker-raised");
+        Directory.CreateDirectory(cgroup);
+        File.WriteAllText(Path.Combine(cgroup, "memory.max"), (8 * GiB).ToString());
+        File.WriteAllText(Path.Combine(cgroup, "memory.events"), "oom 0\noom_kill 0\n");
+        await using var watch = WorkerMemoryWatch.Start(_root, (_, _) => { }, cgroup, Timeout.InfiniteTimeSpan)!;
+
+        // AGT-5623: the daemon raised the limit while the worker ran.
+        File.WriteAllText(Path.Combine(cgroup, "memory.max"), (12 * GiB).ToString());
+        File.WriteAllText(Path.Combine(cgroup, "memory.events"), "oom 1\noom_kill 1\n");
+
+        Assert.Equal(new WorkerMemoryLimitEvidence(12 * GiB, 1, null), await watch.StopAsync());
+    }
+
+    [Fact]
     public void Worker_without_an_enforced_memory_limit_starts_no_watch()
     {
         var cgroup = Path.Combine(_root, "worker-unlimited");

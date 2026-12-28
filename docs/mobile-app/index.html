@@ -122,8 +122,8 @@ svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
  <h2>The five pages</h2>
  <div class="pages">
   <section><h3>Today</h3><p>The start page. One sentence says whether you are needed. Below it: at most two questions that hold work, what has changed since your last visit on this device, your goals, and one line about Operations.</p><p class="meta">Address <code>#/m/today</code>, also <code>#/m</code> and <code>/m</code> · built by AGT-5588</p></section>
-  <section><h3>Decide</h3><p>The questions that wait for you, each with the recommended answer in one line. "Start" goes through them one by one. AGT-5592 turns the page into one list with an own answer.</p><p class="meta">Address <code>#/m/decide</code> · built by AGT-5395, changed by AGT-5592</p></section>
-  <section><h3>Projects</h3><p>The numbers of every project from building to feedback, one project, and one stage. The tab appears together with its pages; until then the bar has four tabs.</p><p class="meta">Built by AGT-5590 with the numbers of AGT-5589</p></section>
+  <section><h3>Decide</h3><p>One list of everything that waits for you, the most urgent first: due today, work waits for it, when you have time. "Start" goes through the five most important ones. You can answer in your own words or add a comment, and then you see what happens now.</p><p class="meta">Address <code>#/m/decide</code> · built by AGT-5395, changed by AGT-5592</p></section>
+  <section><h3>Projects</h3><p>The numbers of every project from building to feedback, one project, and one stage. The bar has five tabs since this page exists.</p><p class="meta">Built by AGT-5590 with the numbers of AGT-5589</p></section>
   <section><h3>Read</h3><p>New documents, the one to continue with the time left, and the rest by kind. A document opens as an article in Short, Full or Contents form; questions inside it are answered at its end.</p><p class="meta">Address <code>#/m/read</code>, a document at <code>#/m/read/&lt;project&gt;/&lt;document&gt;</code> · built by AGT-5396</p></section>
   <section><h3>Team</h3><p>What the team members do: a warning with the one action when the team stands still, the goals with their steps, and the members with what each did last.</p><p class="meta">Address <code>#/m/team</code> · built by AGT-5397, changed by AGT-5593</p></section>
  </div>
@@ -137,7 +137,7 @@ svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
  <h2>Cards of this design</h2>
  <div class="table"><table><thead><tr><th>Card</th><th>Delivers</th></tr></thead><tbody><tr><td>AGT-5586</td><td>A phone always opens the phone view; short address <code>/m</code></td></tr><tr><td>AGT-5587</td><td>A card link opens a card page on the phone</td></tr><tr><td>AGT-5588</td><td>Five-page frame, start page Today, usage in the header</td></tr><tr><td>AGT-5589</td><td>Server: numbers of all projects from building to feedback</td></tr><tr><td>AGT-5590</td><td>Pages Projects, one project, one stage</td></tr><tr><td>AGT-5591</td><td>Pages for the servers</td></tr><tr><td>AGT-5592</td><td>Decide as one list, own answer, what happens next</td></tr><tr><td>AGT-5593</td><td>Team with faces, people and goals</td></tr><tr><td>AGT-5594</td><td>Daily update to listen to</td></tr><tr><td>AGT-5595</td><td>Talk to a member on the phone</td></tr><tr><td>AGT-5596</td><td>Concept: visitors and reports from users</td></tr></tbody></table></div>
  <h2>Layouts of AGT-5588</h2>
- <p>Example texts and invented numbers. Today shows the later tab Projects in its bar.</p>
+ <p>Example texts and invented numbers.</p>
 </main>
 <svg width="0" height="0" style="position:absolute"><defs>
 <symbol id="i-decide" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8.5 12.2 2.4 2.4 4.6-5"/></symbol>
@@ -211,29 +211,34 @@ svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke
 </div>
 <div class="doc doc--after"><p>AGT-5591 brings the numbers for the websites and the test server. Until then both rows say "Not measured".</p>
  <h2>Layouts of the other pages</h2>
- <p>Decide, Read and Team keep these layouts until their cards change them: AGT-5592 for Decide and AGT-5593 for Team. The rings beside "More" are not drawn here.</p></div>
+ <p>Read and Team keep these layouts until their cards change them: AGT-5593 for Team. The rings beside "More" are not drawn here.</p></div>
 <div class="stage">
 
 <section class="phone" aria-label="Decide, list"><div class="m-page">
- <header class="m-head"><div><h1 class="m-title">Decide</h1><p class="m-lead">6 questions are waiting for you.</p></div><button class="m-icon-button" aria-label="More"><svg><use href="#i-more"/></svg></button></header>
- <div class="m-segments"><span class="on">Questions 6</span><span>Accept 61</span><span>Stuck 14</span></div>
- <article class="m-card m-card--accent"><h2>Go through them one by one</h2><p class="m-meta">6 questions, about 4 minutes</p><button class="m-button m-button--primary">Start</button></article>
- <article class="m-card"><p class="m-meta">Agent Studio · waiting 2 h</p><h2>Should both servers form one cluster?</h2><p class="m-clamp">Websites and coding work share two servers. If one server fails, the other one takes over.</p><p class="m-hint"><svg><use href="#i-check"/></svg>Recommended: Yes, with three nodes</p></article>
- <article class="m-card"><p class="m-meta">Agent Studio · waiting 8 days</p><h2>Who writes the report for a new version?</h2><p class="m-clamp">A team member could write one page per version, in simple language and with pictures.</p><p class="m-hint"><svg><use href="#i-check"/></svg>Recommended: Only for large versions</p></article>
+ <header class="m-head"><div><h1 class="m-title">Decide</h1><p class="m-lead">Two due today, work waits for 2 more. The rest can wait.</p></div><button class="m-icon-button" aria-label="More"><svg><use href="#i-more"/></svg></button></header>
+ <article class="m-card m-card--accent"><h2>The 5 most important ones</h2><p class="m-meta">About 3 minutes. You can stop at any time.</p><button class="m-button m-button--primary">Start</button></article>
+ <p class="m-section">Due today</p>
+ <article class="m-card"><p class="m-meta">Question · 4 cards wait for it</p><h2>When should the websites move?</h2><p>Today. The question asks for an answer by then.</p></article>
+ <article class="m-card"><p class="m-meta">Permission · Without it the team stops</p><h2>May the team keep working?</h2><p>Until tomorrow, 09:00. Then the permission of the team ends.</p></article>
+ <p class="m-section">Work waits for it</p>
+ <div class="m-list"><div class="m-row"><div><h3>Should both servers form one cluster?</h3><p>Question · 2 cards wait for it</p></div><svg><use href="#i-next"/></svg></div><div class="m-row"><div><h3>Move the backups to the new disk</h3><p>Stuck · 1 card waits for it</p></div><svg><use href="#i-next"/></svg></div></div>
+ <p class="m-section">When you have time</p>
+ <div class="m-list"><div class="m-row"><div><h3>Who writes the report for a new version?</h3><p>Document · waiting 8 d</p></div><svg><use href="#i-next"/></svg></div><div class="m-row"><div><h3>57 finished results</h3><p>They wait for you to accept them.</p></div><svg><use href="#i-next"/></svg></div></div>
  </div>
  <nav class="m-tabs"><span class="m-tab"><svg><use href="#i-today"/></svg>Today</span><span class="m-tab on"><svg><use href="#i-decide"/></svg>Decide<b class="m-badge">18</b></span><span class="m-tab"><svg><use href="#i-projects"/></svg>Projects</span><span class="m-tab"><svg><use href="#i-read"/></svg>Read</span><span class="m-tab"><svg><use href="#i-team"/></svg>Team</span></nav>
 </section>
 
 <section class="phone" aria-label="Decide, one question"><div class="m-page">
- <div class="m-top"><button class="m-icon-button" aria-label="Back" style="margin:0"><svg><use href="#i-back"/></svg></button><span>1 of 6</span><button class="m-icon-button" aria-label="More" style="margin:0"><svg><use href="#i-more"/></svg></button></div>
- <div class="m-steps"><i class="done"></i><i></i><i></i><i></i><i></i><i></i></div>
+ <div class="m-top"><button class="m-icon-button" aria-label="Back" style="margin:0"><svg><use href="#i-back"/></svg></button><span>1 of 5</span><button class="m-icon-button" aria-label="More" style="margin:0"><svg><use href="#i-more"/></svg></button></div>
+ <div class="m-steps"><i class="done"></i><i></i><i></i><i></i><i></i></div>
  <h1 class="m-question">Should both servers form one cluster?</h1>
  <p>Websites and coding work share two servers. If one server fails, the other one takes over.</p>
- <p class="m-meta">Waiting 2 h · holds 3 cards · can be changed later</p>
+ <div class="m-list"><div class="m-row" style="min-height:48px"><p>Why you</p><div><p>Only the owner can decide this.</p></div></div><div class="m-row" style="min-height:48px"><p>Waits for it</p><div><h3>2 cards</h3></div></div></div>
+ <p><b>Sam recommends “Yes, with three nodes”.</b> One failed server does not stop the websites.</p>
  <div class="m-option on"><span class="ring"></span><b>Yes, with three nodes</b><p><em>Recommended.</em> The websites move after a passed test.</p></div>
- <div class="m-option"><span class="ring"></span><b>Only the websites</b><p>Simpler. Half of the computing time stays unused.</p></div>
  <div class="m-option"><span class="ring"></span><b>Not now</b><p>Both servers stay as they are.</p></div>
- <div class="m-list"><div class="m-row" style="min-height:52px"><div><h3>More details</h3></div><svg><use href="#i-next"/></svg></div><div class="m-row" style="min-height:52px"><div><h3>Proof</h3></div><p>3 reports</p><svg><use href="#i-next"/></svg></div></div>
+ <div class="m-option"><span class="ring"></span><b>Something else</b><p>Say it in your own words.</p></div>
+ <div class="m-list"><div class="m-row" style="min-height:52px"><div><h3>Details and proof</h3></div><svg><use href="#i-next"/></svg></div></div>
  </div>
  <div class="m-actions"><button class="m-button m-button--primary">Choose “Yes, with three nodes”</button><button class="m-button m-button--quiet">Later</button></div>
 </section>

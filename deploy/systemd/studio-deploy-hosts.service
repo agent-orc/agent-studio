@@ -1,0 +1,24 @@
+# Update the runner hosts to the live Studio version, one after the other. Without a host to update it
+# ends at once. Started by studio-deploy-hosts.timer, so an interrupted update goes on and a host that
+# slept is updated before it takes work. Never blocks the preparation or the switch of the next version.
+# Runbook: docs/operations/setup/studio-deploy.md, "Runner hosts".
+[Unit]
+Description=Update the runner hosts to the live Agent Studio version
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=studio-deploy
+WorkingDirectory=/opt/agent-studio-deploy/current
+StateDirectory=agent-studio-deploy
+StateDirectoryMode=0700
+# STUDIO_DEPLOY_TOKEN. Owner root, mode 0600.
+EnvironmentFile=/etc/agent-studio/studio-deploy.env
+ExecStart=/opt/agent-studio-deploy/current/deploy/compose/scripts/studio-deploy --hosts --config /etc/agent-studio/studio-deploy.json
+# 7 hours for all hosts, and the installation and proof of the last one.
+TimeoutStartSec=9h
+# A stop signal goes to the script only, which finishes a started installation first.
+KillMode=mixed
+TimeoutStopSec=20min
+# No NoNewPrivileges here: the installation goes through sudo.

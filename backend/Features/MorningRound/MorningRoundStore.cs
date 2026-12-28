@@ -32,10 +32,46 @@ internal sealed partial class MorningRoundStore(IConfiguration configuration, IL
         if (check.Refusals.Count > 0) return check.Refusals;
         var now = _clock.GetUtcNow().UtcDateTime;
         var stored = text with { WrittenAtUtc = now, FactsDigest = RoundFact.Digest(sessionFacts), Facts = check.UsedFacts };
-        Write(workspaceId, projectId, text.Date, today,
-            new RoundMember(text.RoleId, text.InstanceId, RoundMemberStates.Written, now, Text: stored));
+        var member = new RoundMember(text.RoleId, text.InstanceId, RoundMemberStates.Written, now, Text: stored);
+        Change(workspaceId, projectId, text.Date, today, day => RoundMemberPolicy.WithText(day, member));
         return [];
     }
+
+    /// <summary>
+    /// Stores what a member objects to in its text of the day, or with null that it has no objection. The words of
+    /// the text stay as they are. Returns the refusals; a refused objection is not stored.
+    /// </summary>
+    internal IReadOnlyList<RoundTextRefusal> WriteObjection(string workspaceId, string projectId, DateOnly date, string instanceId,
+        RoundObjection? objection, IReadOnlyList<RoundFact> sessionFacts, DateOnly today)
+    {
+        IReadOnlyList<RoundTextRefusal> refusals = [];
+        Change(workspaceId, projectId, date, today, day =>
+        {
+            if (!day.Members.Any(member => member.InstanceId == instanceId && member.Text is not null)) return null;
+            var stored = objection;
+            if (objection is not null)
+            {
+                var authors = day.Members.Where(member => member.Text is not null).Select(member => member.InstanceId!).ToArray();
+                var check = RoundTextValidator.CheckObjection(objection, instanceId, authors, sessionFacts);
+                refusals = check.Refusals;
+                if (refusals.Count > 0) return null;
+                stored = objection with { Facts = check.UsedFacts };
+            }
+            return day with
+            {
+                Members = day.Members.Select(member => member.InstanceId == instanceId
+                    ? member with { Text = member.Text! with { Objection = stored } } : member).ToArray(),
+            };
+        });
+        return refusals;
+    }
+
+    /// <summary>Stores what asking for objections led to. An objection of an earlier run of the day still counts.</summary>
+    internal void WriteObjections(string workspaceId, string projectId, DateOnly date, RoundObjections objections, DateOnly today)
+        => Change(workspaceId, projectId, date, today, day => day with
+        {
+            Objections = RoundMemberPolicy.HasObjection(day.Members) ? new(RoundObjectionStates.Raised) : objections,
+        });
 
     /// <summary>Stores a state without a text. Returns false when the member's text of the day already stands.</summary>
     internal bool WriteState(string workspaceId, string projectId, DateOnly date, string roleId, string? instanceId,
@@ -44,7 +80,8 @@ internal sealed partial class MorningRoundStore(IConfiguration configuration, IL
         var member = new RoundMember(roleId, instanceId, state, _clock.GetUtcNow().UtcDateTime,
             state == RoundMemberStates.Failed ? reason : null);
         if (RoundMemberPolicy.Invalid(member) is { } invalid) throw new ArgumentException(invalid);
-        return Write(workspaceId, projectId, date, today, member);
+        return Change(workspaceId, projectId, date, today, day =>
+            RoundMemberPolicy.Apply(day.Members, member) is { } members ? day with { Members = members } : null);
     }
 
     /// <summary>The round of a day, or the newest one; null when none is stored or it is past its retention.</summary>
@@ -59,7 +96,8 @@ internal sealed partial class MorningRoundStore(IConfiguration configuration, IL
         return day is { } wanted && Keeps(wanted, today) ? Load(PathFor(folder, wanted)) : null;
     }
 
-    private bool Write(string workspaceId, string projectId, DateOnly date, DateOnly today, RoundMember member)
+    /// <summary>Replaces the round of a day; false when <paramref name="change"/> leaves it as it is.</summary>
+    private bool Change(string workspaceId, string projectId, DateOnly date, DateOnly today, Func<RoundDay, RoundDay?> change)
     {
         if (_root is null) throw new InvalidOperationException("A morning round requires the installation task repository.");
         if (date > today || !Keeps(date, today))
@@ -68,10 +106,8 @@ internal sealed partial class MorningRoundStore(IConfiguration configuration, IL
         lock (_gate)
         {
             // An unreadable file throws here: replacing it would drop the texts of the other members.
-            var members = RoundMemberPolicy.Apply(Load(path)?.Members ?? [], member);
-            if (members is null) return false;
-            DurableFile.WriteAllText(path, JsonSerializer.Serialize(
-                new RoundDay(RoundDay.CurrentSchemaVersion, workspaceId, projectId, date, members), Json));
+            if (change(Load(path) ?? new RoundDay(RoundDay.CurrentSchemaVersion, workspaceId, projectId, date, [])) is not { } day) return false;
+            DurableFile.WriteAllText(path, JsonSerializer.Serialize(day, Json));
             Prune();
         }
         return true;

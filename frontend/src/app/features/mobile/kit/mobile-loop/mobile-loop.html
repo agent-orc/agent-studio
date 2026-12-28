@@ -1,0 +1,7 @@
+<svg class="m-loop" [class.m-loop--mid]="ring() && size() === 'mid'" [class.m-loop--big]="ring() && size() === 'big'" [class.m-loop--in]="!ring()"
+     [attr.viewBox]="ring() ? '0 0 44 44' : '11 11 22 22'" role="img" [attr.aria-label]="text()" data-testid="mobile-loop">
+  @if (ring()) {
+    @for (arc of arcs(); track arc.d) { <path [attr.class]="arc.state" [attr.d]="arc.d" /> }
+  }
+  <path [attr.class]="'in in--' + inside()" [attr.d]="sign()" />
+</svg>

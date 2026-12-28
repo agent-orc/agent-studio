@@ -253,6 +253,17 @@ internal static class RemoteReviewReportEvidence
             }
         }
 
+        if (request.Artifacts.FirstOrDefault(artifact => artifact.Name == Contract.ReviewArtifactNames.WorkerMemory
+                && artifact.ContentBase64 is not null) is { } workerMemory)
+        {
+            text.AppendLine();
+            text.AppendLine("## Worker memory limit");
+            text.AppendLine();
+            foreach (var line in Encoding.UTF8.GetString(Convert.FromBase64String(workerMemory.ContentBase64!))
+                         .Split('\n', StringSplitOptions.RemoveEmptyEntries))
+                text.AppendLine($"- {Cell(line)}");
+        }
+
         text.AppendLine();
         text.AppendLine("## Immutable subject proof");
         text.AppendLine();

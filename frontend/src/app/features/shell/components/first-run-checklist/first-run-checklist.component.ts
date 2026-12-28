@@ -1,4 +1,4 @@
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, type HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, OnDestroy, OnInit, computed, effect, inject, output, signal } from '@angular/core';
 import { catchError, forkJoin, map, of, switchMap } from 'rxjs';
 import { copyTextToClipboard } from '../../../../services/clipboard.util';
@@ -286,7 +286,8 @@ export class FirstRunChecklistComponent implements OnInit, OnDestroy {
     this.http.post(`${root}/${encodeURIComponent(id)}/verify`, {})
       .subscribe({
         next: () => this.refreshGitSetup(),
-        error: () => this.gitSetupError.set('Read and write verification could not start.'),
+        error: (response: HttpErrorResponse) => this.gitSetupError.set(
+          response.error?.error ?? 'Read and write verification could not start.'),
       });
   }
   async copyDeployKey(): Promise<void> {
