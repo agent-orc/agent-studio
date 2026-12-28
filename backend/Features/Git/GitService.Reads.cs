@@ -354,6 +354,9 @@ public partial class GitService
     public string? ResolveRepoRootForProject(string projectName)
         => _reader.ResolveRepoRootForProject(projectName);
 
+    public string? FindRepoRootForProject(string projectName)
+        => _reader.FindRepoRootForProject(projectName);
+
     public string? ResolveRepoRootForWatchPath(string? watchPath)
         => _reader.ResolveRepoRootForWatchPath(watchPath);
 

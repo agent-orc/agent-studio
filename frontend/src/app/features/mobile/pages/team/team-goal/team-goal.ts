@@ -6,7 +6,7 @@ import { MobileLinkDirective } from '../../../kit/mobile-link/mobile-link';
 import { MobilePageComponent } from '../../../kit/mobile-page/mobile-page';
 import { MobileStateComponent } from '../../../kit/mobile-state/mobile-state';
 import {
-  goalSince, goalState, limitText, momentText, stepBar, stepDate, stepState, type TeamGoalDetail,
+  goalSince, goalState, isEnded, limitText, momentText, stepBar, stepDate, stepState, type TeamGoalDetail,
 } from '../../../models/team-brief';
 import { MobileRouteService } from '../../../services/mobile-route.service';
 import { TeamBriefService, readFailure } from '../../../services/team-brief.service';
@@ -24,8 +24,8 @@ export class TeamGoalComponent {
   readonly goalKey = input.required<string>();
 
   private readonly team = inject(TeamBriefService);
-  private readonly waiting = inject(DecideListService);
   private readonly route = inject(MobileRouteService);
+  private readonly decide = inject(DecideListService);
   protected readonly state = signal<'loading' | 'ready' | 'gone' | 'error' | 'offline'>('loading');
   private readonly detail = signal<TeamGoalDetail | null>(null);
   /** Counts the reads, so a late answer for an earlier goal is dropped. */
@@ -47,10 +47,13 @@ export class TeamGoalComponent {
       journal: detail.journal.map((entry, index) => ({ index, text: entry.text, meta: `${entry.by} · ${momentText(entry.at, now)}` })),
     };
   });
-  /** The questions that wait in the documents of this goal. */
-  protected readonly questions = computed(() => {
-    const keys = new Set(this.detail()?.documents.map(document => document.key));
-    return this.waiting.items().filter(item => item.subjectKind === 'dossier' && (keys.has(item.subjectKey) || !!item.cardKey && keys.has(item.cardKey)));
+  /** The questions of the goal's document that wait for the person, answered in Decide (AGT-5555). */
+  protected readonly decisions = computed(() => {
+    const page = this.detail()?.page;
+    const items = page ? this.decide.ofDocument(page.project, page.key) : [];
+    return items.length === 0 ? null : {
+      first: items[0].occurrenceId, text: items.length === 1 ? '1 decision waits for you' : `${items.length} decisions wait for you`,
+    };
   });
   protected readonly title = computed(() => this.view()?.goal.title
     ?? this.team.brief()?.goals.find(goal => goal.project === this.project() && goal.key === this.goalKey())?.title ?? 'Goal');
@@ -63,14 +66,23 @@ export class TeamGoalComponent {
     });
   }
 
+  /** Before the link opens Decide: the walk there has the decisions of this goal only. */
+  protected walkDecisions(): void {
+    const page = this.detail()?.page;
+    if (page) this.decide.startDocumentWalk(page.project, page.key);
+  }
+
   protected back(): void {
-    this.route.up([]);
+    // An ended goal stands in the archive, not in the list of the team.
+    const goal = this.detail()?.goal;
+    this.route.up(goal && isEnded(goal) ? ['archive'] : []);
   }
 
   protected async load(): Promise<void> {
     const read = ++this.reads;
     this.detail.set(null);
     this.state.set('loading');
+    void this.decide.load();
     try {
       const detail = await this.team.goal(this.project(), this.goalKey());
       if (read !== this.reads) return;

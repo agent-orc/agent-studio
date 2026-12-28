@@ -1,14 +1,14 @@
 import { ChangeDetectionStrategy, Component, computed, input, model } from '@angular/core';
 import { RovingFocusDirective } from '@studio/ui/directives/roving-focus.directive';
-import type { DecideOption, DecideQuestion } from '../../../../decide';
+import { CommentFieldComponent } from '../../../../../components/comment-field/comment-field';
+import { commentLimit, type DecideOption, type DecideQuestion } from '../../../../decide';
 import type { DecideDraft } from '../../../models/decide-draft';
 import { OWN_ANSWER, answerOptions, asksWords } from '../models/decide-answer';
-import { commentLimit } from '../models/decide-text';
 
 /** The choices of a question, the answer in the person's own words, and a comment beside a chosen option (AGT-5592). */
 @Component({
   selector: 'app-mobile-decide-options',
-  imports: [RovingFocusDirective],
+  imports: [CommentFieldComponent, RovingFocusDirective],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './decide-options.html',
   styleUrl: './decide-options.scss',
@@ -21,6 +21,8 @@ export class DecideOptionsComponent {
   protected readonly options = computed(() => answerOptions(this.question()));
   protected readonly asksWords = computed(() => asksWords(this.question(), this.draft()));
   protected readonly wordsLabel = computed(() => this.draft().selected[0] === OWN_ANSWER ? 'Your answer' : 'What should happen next?');
+  /** A question of a document or a card shows the field at once (AGT-5555), the others after "Add a comment". */
+  protected readonly takesComment = computed(() => ['dossier', 'card'].includes(this.question().kind) || this.draft().comment !== null);
   protected readonly commentLimit = computed(() => commentLimit(this.question()));
 
   protected choose(option: DecideOption): void {

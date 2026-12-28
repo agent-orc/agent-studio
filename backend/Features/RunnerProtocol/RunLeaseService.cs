@@ -316,6 +316,29 @@ public sealed class RunLeaseService
                && string.Equals(run.Lease.ExecutorId, Normalize(runnerId), StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// AGT-5627: whether a release comes from the card's newest attempt after its
+    /// authority ended with the host. The exact fenced identity must match, so a
+    /// superseded, revoked, stopped or completed attempt never qualifies.
+    /// </summary>
+    internal bool IsInterruptedAttempt(RunLeaseReleaseRequest request)
+    {
+        var run = Current(request.TaskKey);
+        if (run is not { Lease: not null, CompletionPending: false }
+            || !string.Equals(run.AttemptId, request.AttemptId, StringComparison.Ordinal)
+            || run.AuthorityEpoch != request.AuthorityEpoch
+            || run.LastFence != request.FencingToken
+            || !string.Equals(run.Lease.LeaseId, request.LeaseId, StringComparison.Ordinal)
+            || !string.Equals(run.Lease.ExecutorId, Normalize(request.RunnerId), StringComparison.Ordinal))
+            return false;
+        // A lost worker whose lease is still live gets its continuation round. After
+        // the expiry that round has no authority left to move the card.
+        return LostWorkerContinuationPolicy.IsLostWorkerRelease(request.Outcome)
+            ? run.State == AttemptLifecycleState.Leased && run.Lease.ExpiresAt <= _utcNow()
+            : request.Outcome == InterruptedRunWork.DeadlineOutcome
+              && run.State is AttemptLifecycleState.Leased or AttemptLifecycleState.Pending;
+    }
+
     public AttemptWriteReference? CurrentWriteReference(string taskKey, string? idempotencyKey = null)
     {
         var run = Current(taskKey);

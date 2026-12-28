@@ -82,8 +82,3 @@ export function adviceOf(question: DecideQuestion, members: readonly TeamMember[
 export function readableFacts(question: DecideQuestion): DecideQuestion['facts'] {
   return question.facts.filter(fact => !KEY_FACTS.has(fact.label) && !(fact.label === 'Asked by' && /[:@|]/.test(fact.value)));
 }
-
-/** The longest comment the route of the answer takes. */
-export function commentLimit(question: DecideQuestion): number {
-  return question.kind === 'approval' ? 500 : question.kind === 'revert' ? 1600 : 4000;
-}

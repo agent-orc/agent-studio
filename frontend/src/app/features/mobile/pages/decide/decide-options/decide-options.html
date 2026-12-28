@@ -17,11 +17,9 @@
     <textarea rows="3" maxlength="4000" data-testid="decide-instruction" [value]="draft().words" [disabled]="locked()"
               (input)="change({ words: $any($event.target).value })"></textarea>
   </label>
-} @else if (draft().comment === null) {
+} @else if (!takesComment()) {
   <button type="button" class="m-link m-link--in m-link--left" data-testid="decide-add-comment" [disabled]="locked()" (click)="change({ comment: '' })">Add a comment</button>
 } @else {
-  <label class="m-remark"><span>Your comment <i>(optional)</i></span>
-    <textarea rows="2" [attr.maxlength]="commentLimit()" data-testid="decide-comment" [value]="draft().comment" [disabled]="locked()"
-              (input)="change({ comment: $any($event.target).value })"></textarea>
-  </label>
+  <app-comment-field testId="decide-comment" [value]="draft().comment ?? ''" [maxLength]="commentLimit()" [disabled]="locked()"
+                     (valueChange)="change({ comment: $event })" />
 }

@@ -63,6 +63,12 @@ if (args is ["--remote-build-test-gate-worker", var remoteGateRequest])
     return;
 }
 
+if (args is [AgentStudio.Gates.QuickWarmCopy.KeeperFlag, var quickWarmRoot])
+{
+    Environment.ExitCode = await AgentStudio.Gates.QuickWarmKeeper.RunProcessAsync(quickWarmRoot);
+    return;
+}
+
 if (args is ["--pull-build-test-gate-worker", var serverUrl])
 {
     Environment.ExitCode = await AgentStudio.Gates.PullGateDaemon.RunAsync(serverUrl);
@@ -407,6 +413,7 @@ builder.Services.AddDeploy(builder.Environment, publicDemoExecutionProfile, regi
 builder.Services.AddDesign();
 AgentStudio.Milestones.MilestonesRegistration.AddMilestones(builder.Services);
 AgentStudio.MorningRound.MorningRoundEndpoints.AddMorningRound(builder.Services, publicDemoExecutionProfile, registrationOrder);
+AgentStudio.Speech.GeminiEndpoints.AddSpeech(builder.Services, registrationOrder);
 AgentStudio.Speech.SpeechEndpoints.AddSpeech(builder.Services, registrationOrder);
 AgentStudio.Benchmarks.BenchRunRegistration.AddBenchRuns(builder.Services, publicDemoExecutionProfile, registrationOrder);
 builder.Services.AddDiagnostics(registrationOrder);

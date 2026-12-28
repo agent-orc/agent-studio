@@ -1261,16 +1261,8 @@ public static class ProjectSettingsEndpoints
             if (!known) return Results.NotFound(new { error = $"Unknown project '{projectName}'" });
 
             var branch = req.Branch?.Trim();
-            if (!string.IsNullOrEmpty(branch))
-            {
-                var start = new System.Diagnostics.ProcessStartInfo("git")
-                { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
-                start.ArgumentList.Add("check-ref-format");
-                start.ArgumentList.Add("refs/heads/" + branch);
-                if (branch.StartsWith('-') || branch is "@" or "HEAD"
-                    || !GitProcessBoundary.Run(start, timeout: TimeSpan.FromSeconds(5)).Success)
-                    return Results.BadRequest(new { error = "Enter a valid Git branch name, such as main or develop, or leave it blank to follow the repository default branch." });
-            }
+            if (!string.IsNullOrEmpty(branch) && !IntegrationBranchName.IsValid(branch))
+                return Results.BadRequest(new { error = IntegrationBranchName.Invalid });
 
             settings.SetIntegrationBranch(projectName, req.Branch);
             var project = projects.FindByIdOrDisplayName(projectName);

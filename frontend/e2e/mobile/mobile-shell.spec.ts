@@ -16,6 +16,7 @@ const TURNED = { width: 844, height: 390 };
 const PAGES = [
   { id: 'today', title: 'Nothing needs you today' },
   { id: 'decide', title: 'Decide' },
+  { id: 'projects', title: 'Projects' },
   { id: 'read', title: 'Read' },
   { id: 'team', title: 'Team' },
 ] as const;
@@ -37,7 +38,7 @@ for (const phone of PHONES) {
         await load(page, `/#/m/${id}`);
         await expectPage(page, title);
         if (id === 'team') {
-          await expect(page.getByText('There is no goal yet. The owner creates goals on the desktop.')).toBeVisible();
+          await expect(page.getByText('There is no open goal. The owner creates goals on the desktop.')).toBeVisible();
         } else if (id === 'decide') {
           await expect(page.getByText('You are done. New questions appear here.')).toBeVisible();
         }
@@ -72,7 +73,7 @@ for (const phone of PHONES) {
       await page.goto('/#/m');
       await expectPage(page, TODAY);
       await expect(page).toHaveURL(/#\/m\/today$/);
-      await expect(page.getByTestId('mobile-tabs').locator('.m-tab')).toHaveText(['Today', 'Decide', 'Read', 'Team']);
+      await expect(page.getByTestId('mobile-tabs').locator('.m-tab')).toHaveText(['Today', 'Decide', 'Projects', 'Read', 'Team']);
       for (const { id, title } of PAGES.slice(1)) {
         await page.getByTestId(`mobile-tab-${id}`).tap();
         await expectPage(page, title);
@@ -83,7 +84,7 @@ for (const phone of PHONES) {
       await page.goBack();
       await expectPage(page, 'Read');
       await page.goBack();
-      await expectPage(page, 'Decide');
+      await expectPage(page, 'Projects');
       await page.goForward();
       await expectPage(page, 'Read');
       expect(boardTraffic(boot)).toEqual([]);

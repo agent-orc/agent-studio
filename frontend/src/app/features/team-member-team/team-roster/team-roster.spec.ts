@@ -33,6 +33,27 @@ describe('TeamRosterComponent', () => {
     host.remove();
   });
 
+  it('shows the picture of the team file, and the monogram without one or when it does not load', () => {
+    TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+    vi.stubGlobal('ResizeObserver', class { observe() { /* no layout in jsdom */ } disconnect() { /* nothing observed */ } });
+    const fixture = TestBed.createComponent(TeamRosterComponent);
+    const card = (name: string, presentation?: object) => ({ entry: { id: name, title: name, aspect: 'design', descriptor: { charter: '' },
+      activation: { teamMemberId: name, instanceId: name, name, state: 'active', activationRevision: 1, presentation } },
+      used: 0, allowance: 0, report: null, highest: null, overdue: false, goals: [] }) as unknown as TeamMemberCard;
+    fixture.componentRef.setInput('workspace', { id: 'ws', displayName: 'Studio', projects: [] } as unknown as RegistryWorkspaceListItem);
+    fixture.componentRef.setInput('cards', [card('Quinn Berg', { portraitUrl: '/api/workspaces/ws/portraits/abc' }), card('Mara Lund')]);
+    fixture.componentRef.setInput('view', 'chart');
+    fixture.detectChanges();
+    const host = fixture.nativeElement as HTMLElement;
+    const frames = () => ['[data-testid="team-node-Quinn Berg"]', '[data-testid="team-node-Mara Lund"]', '.inspector-heading']
+      .map(place => host.querySelector(`${place} .initials`)!)
+      .map(frame => frame.querySelector('img')?.getAttribute('src') ?? frame.textContent!.trim());
+    expect(frames()).toEqual(['/api/workspaces/ws/portraits/abc', 'ML', '/api/workspaces/ws/portraits/abc']);
+    host.querySelectorAll('img').forEach(image => image.dispatchEvent(new Event('error')));
+    fixture.detectChanges();
+    expect(frames()).toEqual(['QB', 'ML', 'QB']);
+  });
+
   it.each([
     ['the planned model before the first run', { plannedModel: { model: 'Model A', thinkingLevel: 'high' } }, 'Model A planned'],
     ['the last used model after a run', { plannedModel: null,

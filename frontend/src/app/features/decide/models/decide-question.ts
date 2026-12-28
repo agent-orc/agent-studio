@@ -59,7 +59,7 @@ export interface DecideReply {
   /** An instruction, or the answer in the person's own words. */
   readonly instruction: string;
   readonly ownAnswer?: boolean;
-  /** What the person adds to a chosen option. */
+  /** What the person adds to a chosen option: why, or what must be different. */
   readonly comment?: string;
 }
 
@@ -76,6 +76,11 @@ const EMPTY = { facts: [], checks: [], pictures: [], files: [], fileCount: 0, op
 const NOT_ALLOWED = 'You do not have the right to answer this.';
 const PICTURE = /\.(png|jpe?g|webp|gif|svg)$/i;
 export const OWN_INSTRUCTION = 'own-instruction';
+
+/** The longest comment the server takes with an answer of this kind. */
+export function commentLimit(question: DecideQuestion): number {
+  return question.kind === 'dossier' ? 20_000 : question.kind === 'approval' ? 500 : question.kind === 'revert' ? 1600 : 4000;
+}
 
 /** What stops "Accept", by readiness class of the server. */
 const MISSING: Readonly<Record<string, string>> = {

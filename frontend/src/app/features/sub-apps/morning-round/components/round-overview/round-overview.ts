@@ -20,6 +20,8 @@ export class RoundOverviewComponent {
   readonly refreshGeneration = input(0);
 
   constructor() {
+    // The overview shows this part only to the Owner.
+    this.round.open.set(true);
     this.round.details.set(false);
     effect(() => {
       const projects = this.round.projects.hasValue() ? this.round.projects.value() : [];

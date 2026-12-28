@@ -20,7 +20,7 @@
           @for (item of group.items; track item.occurrenceId) {
             <article class="m-card m-open" data-testid="decide-item">
               <p class="m-meta"><svg viewBox="0 0 24 24" aria-hidden="true"><path [attr.d]="icon(item)" /></svg>{{ text(item) }}</p>
-              <h2><a appMobileLink="decide" [subPath]="[item.occurrenceId]" (opened)="list.startWalk(item)">{{ item.title }}</a></h2>
+              <h2><a appMobileLink="decide" [subPath]="[item.occurrenceId]" (opening)="list.startWalk(item)">{{ item.title }}</a></h2>
               <p data-testid="decide-due">{{ due(item) }}</p>
             </article>
           }

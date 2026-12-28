@@ -3,7 +3,9 @@
  * cards and Documents, and the one decision state API of a Dossier.
  */
 export { DossierReportWorkspaceComponent } from './components/dossier-report-workspace/dossier-report-workspace';
+export { DossierDecisionRailComponent } from './components/dossier-decision-rail/dossier-decision-rail';
 export { DossierReportFrameComponent, type ReportReading } from './components/dossier-report-frame/dossier-report-frame';
+export { dossierDecisionSession } from './state/dossier-decision-session';
 export { DossierDecisionStateStore } from './state/dossier-decision-state.store';
 export {
   WorkbenchDecisionDraftStore,
@@ -15,6 +17,7 @@ export {
   changedQuestion,
   decisionCounts,
   decisionStates,
+  documentSettled,
   reportResponses,
   type DecisionState,
 } from './models/decision-state.model';

@@ -32,7 +32,7 @@ const WORKSPACE: RegistryWorkspaceListItem = {
 };
 
 describe('WorkspaceGoalsComponent (AGT-5116)', () => {
-  async function mount() {
+  async function mount(ended: GoalView[] = []) {
     TestBed.configureTestingModule({
       imports: [WorkspaceGoalsComponent],
       providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting()],
@@ -43,7 +43,7 @@ describe('WorkspaceGoalsComponent (AGT-5116)', () => {
     fixture.detectChanges();
     await fixture.whenStable();
     const http = TestBed.inject(HttpTestingController);
-    http.expectOne('/api/projects/PROJ-1/goals').flush(list('Alpha', [goal('ALP-G2', 'outcome', 'active', 'Ship faster'), goal('ALP-G1', 'guardrail', 'healthy')]));
+    http.expectOne('/api/projects/PROJ-1/goals').flush(list('Alpha', [goal('ALP-G2', 'outcome', 'active', 'Ship faster'), goal('ALP-G1', 'guardrail', 'healthy'), ...ended]));
     http.expectOne('/api/projects/PROJ-2/goals').flush(list('Beta', [goal('BET-G1', 'outcome', 'proposed')]));
     http.expectOne('/api/projects/PROJ-3/goals').flush('down', { status: 500, statusText: 'Error' });
     fixture.detectChanges();
@@ -124,6 +124,21 @@ describe('WorkspaceGoalsComponent (AGT-5116)', () => {
     await answer(id => http.expectOne(`/api/projects/${id}/goals`).flush(list(id, [])));
     expect(root.querySelector('[data-testid="workspace-goals-empty"]')!.textContent).toContain('No project in this workspace has goals yet.');
     expect(root.querySelector('[data-testid="workspace-goals-meta"]')!.textContent).toContain('0 goals');
+  });
+
+  it('lists ended Outcomes in Archive, newest first (AGT-5558)', async () => {
+    const { fixture, root } = await mount([
+      { ...goal('ALP-G3', 'outcome', 'achieved'), archivedAt: '2026-12-01T09:00:00Z' },
+      { ...goal('ALP-G4', 'outcome', 'dropped'), archivedAt: '2026-12-09T09:00:00Z' },
+      { ...goal('ALP-G5', 'outcome', 'closed'), archivedAt: '2026-12-05T09:00:00Z' },
+    ]);
+    expect(keys(root)).toEqual(['ALP-G1', 'ALP-G2', 'BET-G1']);
+    root.querySelector<HTMLButtonElement>('#workspace-goals-panel-tab-archive')!.click();
+    fixture.detectChanges();
+    expect(keys(root)).toEqual(['ALP-G4', 'ALP-G5', 'ALP-G3']);
+    const text = root.querySelector('[data-testid="workspace-goals-table"]')!.textContent!;
+    for (const part of ['Result', 'Responsible', 'Date', 'Dropped', 'Closed', 'Achieved', '9 Dec 2026']) expect(text).toContain(part);
+    expect(root.querySelector('[data-testid="workspace-goal-inspector"]')!.textContent).toContain('ALP-G4');
   });
 
   it('opens the chosen goal on its project Goals page', async () => {

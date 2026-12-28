@@ -7,7 +7,6 @@ import { PendingButtonDirective } from '@studio/ui/components/async-feedback/ind
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import {
   PROJECT_COLOR_SWATCHES,
-  effectiveProjectRootPath,
   projectBasicsAreValid,
   projectRepositoryUrl,
   validateProjectBasics,
@@ -22,7 +21,8 @@ import { TaskService } from '../../../../services/task.service';
 import { WorkspaceManagerService } from '../../../../core/workspace/workspace-manager.service';
 import { ProjectOverlaysService } from '../../state/project-overlays.service';
 import { ProjectRepositoryCardComponent, type RepositorySaveFailure } from '../project-repository-card/project-repository-card';
-import { ServerCheckoutNoticeComponent, ServerCheckoutStore, serverCheckoutMissing } from '../../../server-checkout';
+import { ServerCheckoutStore, serverCheckoutMissing } from '../../../server-checkout';
+import { copyTextToClipboard } from '../../../../services/clipboard.util';
 
 interface CheckoutStatus {
   status: string;
@@ -50,7 +50,7 @@ export function checkoutStatusTone(status: string): StatusTone {
 @Component({
   selector: 'app-project-basics-card',
   standalone: true,
-  imports: [ProjectBasicsFormComponent, SettingRowComponent, PendingButtonDirective, ProjectRepositoryCardComponent, StatusIndicatorComponent, ServerCheckoutNoticeComponent],
+  imports: [ProjectBasicsFormComponent, SettingRowComponent, PendingButtonDirective, ProjectRepositoryCardComponent, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './project-basics-card.component.html',
   styleUrl: './project-basics-card.component.scss',
@@ -58,7 +58,11 @@ export function checkoutStatusTone(status: string): StatusTone {
 export class ProjectBasicsCardComponent {
   readonly topic = input.required<'general' | 'repository' | 'agents'>();
   readonly projectName = input.required<string>();
-  readonly pathsSaved = output<void>();
+  /** The first setup step the settings page still misses. */
+  readonly nextStep = input<string | null>(null);
+  /** The registered checkout folder is not on the server any more. */
+  readonly checkoutFolderMissing = input(false);
+  readonly saved = output<void>();
   readonly repository = viewChild(ProjectRepositoryCardComponent);
   readonly repositoryDirty = computed(() => !!this.repository()?.changes().length);
 
@@ -100,8 +104,7 @@ export class ProjectBasicsCardComponent {
   readonly displayName = signal('');
   readonly shortCode = signal('');
   readonly color = signal<string>(PROJECT_COLOR_SWATCHES[0]);
-  readonly repositoryPath = signal('');
-  readonly rootPath = signal('');
+  readonly subfolder = signal('');
   readonly repositoryUrl = signal('');
   readonly remoteExecutionLocation = signal<string | null>(null);
   readonly agentOverrideEnabled = signal(false);
@@ -115,8 +118,8 @@ export class ProjectBasicsCardComponent {
     displayName: this.displayName(),
     shortCode: this.shortCode(),
     color: this.color(),
-    repositoryPath: this.repositoryPath(),
-    rootPath: this.rootPath(),
+    repositoryPath: '',
+    subfolder: this.subfolder(),
     repositoryUrl: this.repositoryUrl(),
     agentOverrideEnabled: this.agentOverrideEnabled(),
     cliDefault: this.cliDefault(),
@@ -137,8 +140,7 @@ export class ProjectBasicsCardComponent {
       ...(value.displayName.trim() !== project.displayName ? ['Display name'] : []),
       ...(value.shortCode.trim().toUpperCase() !== project.shortCode ? ['Short code'] : []),
       ...(value.color !== (project.color ?? PROJECT_COLOR_SWATCHES[0]) ? ['Project color'] : []),
-      ...(value.repositoryPath.trim() !== (project.repositoryPath ?? '') ? ['Repository checkout path'] : []),
-      ...(value.rootPath.trim() !== (project.rootPath ?? '') ? ['Working directory'] : []),
+      ...(value.subfolder.trim() !== (project.repositorySubfolder ?? '') ? ['Subfolder in the repository'] : []),
       ...(value.repositoryUrl.trim() !== projectRepositoryUrl(project) ? ['Repository URL'] : []),
       ...(value.agentOverrideEnabled !== !!project.cliDefault ||
         (value.agentOverrideEnabled && (value.cliDefault !== project.cliDefault ||
@@ -159,9 +161,41 @@ export class ProjectBasicsCardComponent {
     && !this.repositoryUrl().trim(),
   );
 
+  /** Where the code lies, read-only: Studio chooses the folder (AGT-5514). */
+  readonly checkoutState = computed<{ tone: StatusTone; label: string; hint: string; path: string | null } | null>(() => {
+    const project = this.project();
+    if (!project) return null;
+    const view = this.serverCheckout.viewFor(project);
+    const path = project.repositoryPath?.trim() || view?.path || null;
+    if (path && this.checkoutFolderMissing()) return { tone: 'danger', label: 'Folder not found', path,
+      hint: 'The folder of this checkout is no longer on the server. Restore it there; Studio does not replace a registered folder.' };
+    if (path) return { tone: 'success', label: 'On the server', path, hint: 'Studio keeps the code of this project in this folder.' };
+    if (view?.state === 'running') return { tone: view.tone, label: view.headline, hint: view.detail, path };
+    if (serverCheckoutMissing(project)) return { tone: view?.tone ?? 'warning', label: view?.headline ?? 'No server checkout', path,
+      hint: view ? 'Create it at the top of this page. Studio chooses the folder.' : 'The Owner creates it here. Studio chooses the folder.' };
+    return { tone: 'neutral', label: 'No repository yet', path,
+      hint: 'Add the repository URL. Studio then copies the code and chooses the folder.' };
+  });
+  /** A working directory set through the API that the subfolder field cannot show. */
+  readonly outsideDirectory = computed(() => {
+    const project = this.project();
+    const root = project?.rootPath?.trim();
+    return root && root !== project?.repositoryPath?.trim() && !project?.repositorySubfolder ? root : null;
+  });
+  /** The registry entry is newer than the page's setup list right after a save, so it is asked first. */
+  readonly missingStep = computed(() => {
+    const project = this.project();
+    if (!project) return null;
+    if (!projectRepositoryUrl(project).trim()) return 'Repository URL';
+    if (serverCheckoutMissing(project)) return 'Server checkout';
+    const next = this.nextStep();
+    return next === 'Repository URL' || next === 'Server checkout' ? null : next;
+  });
+  readonly pathCopied = signal(false);
+
   constructor() {
     effect(() => this.load(this.projectName()));
-    // AGT-3809: a created server checkout fills the repository and working paths.
+    // AGT-3809: a created server checkout fills the read-only path.
     effect(() => {
       const project = this.project();
       const status = project ? this.serverCheckout.statusFor(project.id) : null;
@@ -174,6 +208,10 @@ export class ProjectBasicsCardComponent {
       const cli = this.cliDefault();
       this.catalog.ensure(cli).subscribe({ error: () => void 0 });
     });
+  }
+
+  async copyPath(path: string): Promise<void> {
+    this.pathCopied.set(await copyTextToClipboard(path));
   }
 
   syncCheckout(): void {
@@ -237,24 +275,24 @@ export class ProjectBasicsCardComponent {
     this.saveError.set(null);
     this.savedMessage.set(null);
     if (!this.dirty()) {
-      saveRepository().subscribe((failure) =>
-        this.finishSave('Repository settings saved.', 'Repository settings saved. Recheck readiness to confirm.', failure, repository));
+      saveRepository().subscribe((failure) => {
+        this.emitSaved();
+        this.finishSave('Repository settings saved.', this.missingStep()
+          ? 'Repository settings saved.' : 'Repository settings saved. Recheck readiness to confirm.', failure, repository);
+      });
       return;
     }
     const value = this.value();
-    const effectiveRootPath = effectiveProjectRootPath(value.rootPath, value.repositoryPath);
+    const subfolder = value.subfolder.trim();
     const renamed = value.displayName.trim() !== project.displayName;
-    const pathsChanged = value.repositoryPath.trim() !== (project.repositoryPath ?? '')
-      || effectiveRootPath !== (project.rootPath ?? '');
+    // The checkout path is never sent, and the subfolder only when it changed: a project keeps the folders it has.
+    const subfolderChanged = subfolder !== (project.repositorySubfolder ?? '');
     this.tasks.updateRegistryProject(project.id, {
       workspaceId: value.workspaceId.trim(),
       displayName: value.displayName.trim(),
       shortCode: value.shortCode.trim().toUpperCase(),
       color: value.color,
-      repositoryPath: value.repositoryPath.trim() || undefined,
-      clearRepositoryPath: !value.repositoryPath.trim(),
-      rootPath: effectiveRootPath || undefined,
-      clearRootPath: !effectiveRootPath,
+      ...(subfolderChanged ? subfolder ? { repositorySubfolder: subfolder } : { clearRepositorySubfolder: true } : {}),
       repositoryUrl: value.repositoryUrl.trim() || undefined,
       clearRepositoryUrl: !value.repositoryUrl.trim(),
       cliDefault: value.agentOverrideEnabled ? value.cliDefault : undefined,
@@ -263,7 +301,7 @@ export class ProjectBasicsCardComponent {
       clearModelDefault: !value.agentOverrideEnabled || !value.modelDefault.trim(),
     }).pipe(
       switchMap((updated) => {
-        this.applyUpdate(project, updated, pathsChanged);
+        this.applyUpdate(project, updated);
         return saveRepository().pipe(map((failure) => ({ updated, failure })));
       }),
     ).subscribe({
@@ -271,7 +309,7 @@ export class ProjectBasicsCardComponent {
         const runningCards = updated.configurationAppliesAfterJobIds ?? [];
         this.finishSave('Project basics saved.', runningCards.length
           ? `Saved. Changes apply after ${runningCards.join(', ')} ${runningCards.length === 1 ? 'finishes' : 'finish'} running.`
-          : renamed || pathsChanged
+          : renamed || subfolderChanged
             ? 'Saved. Changes are active for the next pickup.'
             : 'Project basics saved.', failure, repository);
       },
@@ -282,17 +320,22 @@ export class ProjectBasicsCardComponent {
     });
   }
 
-  private applyUpdate(previous: RegistryProjectSummary, updated: RegistryProjectSummary, pathsChanged: boolean): void {
+  private applyUpdate(previous: RegistryProjectSummary, updated: RegistryProjectSummary): void {
     this.seed(updated);
     this.serverCheckout.load(updated.id);
-    if (pathsChanged) this.pathsSaved.emit();
     if (updated.displayName !== previous.displayName) {
       this.manager.notifyProjectRenamed(previous.displayName, updated.displayName);
       this.overlays.renameOpenProjectShell(updated.displayName);
     } else {
       this.manager.notifyRegistryChanged();
+      this.emitSaved();
     }
     this.refreshRegistry();
+  }
+
+  /** A save can end after the person left the topic; the page it would refresh is gone then. */
+  private emitSaved(): void {
+    if (!this.destroyRef.destroyed) this.saved.emit();
   }
 
   /** Runs after the last write, so a success message never precedes a refused field. */
@@ -301,7 +344,8 @@ export class ProjectBasicsCardComponent {
     this.saving.set(false);
     if (!failure) {
       this.savedMessage.set(message);
-      this.notifications.success(toast);
+      const next = this.missingStep();
+      this.notifications.success(next ? `${toast} Next step: ${next}.` : toast);
       return;
     }
     const later = repository?.changes().filter((field) => field !== failure.field) ?? [];
@@ -375,8 +419,7 @@ export class ProjectBasicsCardComponent {
     this.displayName.set(project.displayName);
     this.shortCode.set(project.shortCode);
     this.color.set(project.color ?? PROJECT_COLOR_SWATCHES[0]);
-    this.repositoryPath.set(project.repositoryPath ?? '');
-    this.rootPath.set(project.rootPath ?? '');
+    this.subfolder.set(project.repositorySubfolder ?? '');
     this.repositoryUrl.set(projectRepositoryUrl(project));
     const cli = project.cliDefault && (CLI_TYPES as readonly string[]).includes(project.cliDefault)
       ? project.cliDefault as CliType

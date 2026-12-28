@@ -1115,8 +1115,16 @@ public sealed class WorkbenchCatalogueService
             || !decision.TryGetProperty("outcome", out var outcome)
             || outcome.GetString() != "record-only"
             || !decision.TryGetProperty("responses", out var responses)) return [];
-        return responses.Deserialize<List<WorkbenchDecisionResponse>>(
+        var recorded = responses.Deserialize<List<WorkbenchDecisionResponse>>(
             new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? [];
+        // A receipt written before AGT-5555 names one person and time for all of its comments.
+        return recorded.ConvertAll(response =>
+            string.IsNullOrWhiteSpace(response.Comment) || response.CommentEntries is { Count: > 0 } ? response
+                : response with
+                {
+                    CommentEntries = [new(response.Comment.Trim(), OptionalString(decision, "confirmedBy") ?? "",
+                        OptionalString(decision, "confirmedAt") ?? "")],
+                });
     }
 
     private static bool ChangeTouchesPath(string changedPath, string targetPath)

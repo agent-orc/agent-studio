@@ -124,10 +124,10 @@ a:focus-visible {
 
 .card-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 15rem 12rem 10rem;
+  grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: var(--studio-spacing-1) var(--studio-spacing-3);
-  padding: var(--studio-spacing-2);
+  gap: var(--studio-spacing-2) var(--studio-spacing-3);
+  padding: var(--studio-spacing-3) var(--studio-spacing-2);
   font-size: var(--studio-font-size-md);
 }
 
@@ -138,15 +138,7 @@ a:focus-visible {
   text-decoration: none;
 }
 
-.card-row__loss,
-.card-row__reason { color: var(--studio-fg-dim); }
-
-.card-row__figures { font-variant-numeric: tabular-nums; }
-
-.card-row__reason {
-  grid-column: 1 / -1;
-  font-size: var(--studio-font-size-sm);
-}
+.card-row__way { grid-column: 1 / -1; }
 
 // First the shared control, so that both kinds of row keep the layout below.
 .reason--control { @include m.disclosure-control; }

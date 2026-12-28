@@ -1,8 +1,9 @@
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
-import { numberWord, type DecideItem } from '../../../../decide';
+import type { DecideItem } from '../../../../decide';
 import type { MobilePageId } from '../../../models/mobile-route';
 import type { MobilePageState } from '../../../models/state-line';
 import { goalProgress, goalState, momentText, roleId, targetPath, type TeamBrief, type TeamFacts, type TeamGoal } from '../../../models/team-brief';
+import { numberWord } from '../../../models/words';
 import type { NowDay, NowResponse } from '../../now/models/now.model';
 import { duration, versionName } from '../../now/models/now-text';
 import type { ReadingItem } from '../../read/models/reading-item';

@@ -1,6 +1,9 @@
 :host { display: grid; min-width: 0; }
 
 .tile {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -12,8 +15,24 @@
   color: var(--studio-fg);
 }
 
+.tile--speaking {
+  border-color: var(--studio-accent-strong);
+
+  // The part already spoken, as a quiet surface behind the content.
+  &::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    transform: scaleX(var(--spoken, 0));
+    transform-origin: left;
+    background: var(--studio-accent-soft);
+  }
+}
+
 .who {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--studio-spacing-3);
 }
@@ -31,6 +50,7 @@
 }
 
 .who__name {
+  flex: 1 1 0;
   min-width: 0;
   margin: 0;
   overflow-wrap: anywhere;
@@ -45,6 +65,42 @@
   color: var(--studio-fg-muted);
   font-size: var(--studio-font-size-sm);
   font-weight: 400;
+}
+
+// The player has one layout, for a page of its own. In a tile its button ends the head row and the
+// spoken text goes below it; picture, name and role are those of the tile, and the notice stands
+// once in the head of the block.
+.listen {
+  display: contents;
+
+  ::ng-deep {
+    .member-player { display: contents; }
+    app-round-notice,
+    .speaker__face,
+    .speaker__who { display: none; }
+
+    .btn {
+      max-width: 100%;
+      min-height: 32px;
+      padding-inline: var(--studio-spacing-3);
+      font-size: var(--studio-font-size-md);
+    }
+
+    .problem,
+    app-round-speaker { flex: 1 0 100%; min-width: 0; }
+
+    .problem { font-size: var(--studio-font-size-md); }
+
+    .speaker {
+      grid-template: auto auto / minmax(0, 1fr);
+      gap: var(--studio-spacing-3);
+    }
+
+    .speaker__text,
+    .speaker__actions { grid-column: 1; }
+
+    .speaker__text { font-size: var(--studio-font-size-lg); }
+  }
 }
 
 // The whole sentence stands in the report.
@@ -100,6 +156,7 @@
 }
 
 @media (width < 1180px), (pointer: coarse) {
+  .listen ::ng-deep .btn { min-height: var(--studio-target-coarse-min); }
   .foot { padding-block-start: 0; }
   .foot__link { min-height: var(--studio-target-coarse-min); }
 }

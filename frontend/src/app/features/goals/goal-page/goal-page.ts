@@ -20,8 +20,9 @@ import { GoalPauseComponent } from '../goal-pause/goal-pause';
 import { GoalProblemsComponent } from '../goal-problems/goal-problems';
 import { GoalResponsibleComponent } from '../goal-responsible/goal-responsible';
 import { GoalTeamComponent } from '../goal-team/goal-team';
+import { isArchivedGoal } from '../../../domain/goals/goal-labels';
 import {
-  computedStatePresentation, criteriaDone, lifecycleLabel, nextMilestone,
+  archiveReason, computedStatePresentation, criteriaDone, lifecycleLabel, nextMilestone,
 } from '../goal-page.model';
 
 /**
@@ -31,7 +32,7 @@ import {
  * timeline (AGT-5288); U3, the goal's cards by milestone, and U4, its
  * problems and decisions with hard-limit escalations first (AGT-5289); U5,
  * the journal, U6, the team, and U7, the costs (AGT-5290). The goal's own
- * document stands below the header (AGT-5554).
+ * document stands below the header (AGT-5554), its decisions first (AGT-5555).
  */
 @Component({
   selector: 'app-goal-page',
@@ -66,11 +67,13 @@ export class GoalPageComponent {
   readonly decisionsFailed = signal(false);
   private request = 0;
 
-  /** Start, Pause and Resume are shown to the Owner; the move route refuses Pause and Resume from every other role. */
+  /** Start, Pause, Resume and Bring back are shown to the Owner; the move route refuses all but Start from every other role. */
   readonly isOwner = computed(() => this.auth.status()?.user?.role === 'owner');
   readonly lifecycle = computed(() => { const goal = this.goal(); return goal ? lifecycleLabel(goal.state) : ''; });
   readonly computedState = computed(() => { const state = this.status()?.state; return state ? computedStatePresentation(state) : null; });
   readonly next = computed(() => nextMilestone(this.goal()?.milestones));
+  /** AGT-5558: why the goal is in the archive; null for an open goal. */
+  readonly archived = computed(() => { const goal = this.goal(); return goal && isArchivedGoal(goal) ? archiveReason(goal) : null; });
   readonly criteriaDone = criteriaDone;
   /** A status from a server before AGT-5283 carries no problem list; it reads as none. */
   readonly problems = computed(() => { const status = this.status(); return status ? status.problems ?? [] : null; });
@@ -117,6 +120,12 @@ export class GoalPageComponent {
     if (goal.key !== this.goal()?.key) return;
     this.goal.set(goal);
     this.loadStatus(this.projectId(), goal.key, this.request);
+  }
+
+  /** An answer in the goal's document may let the goal continue, so its state and decisions are read again. */
+  onAnswered(): void {
+    this.loadStatus(this.projectId(), this.goalKey(), this.request);
+    this.reloadDecisions();
   }
 
   openList(event: MouseEvent): void {

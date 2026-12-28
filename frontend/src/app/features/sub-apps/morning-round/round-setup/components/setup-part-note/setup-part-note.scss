@@ -1,0 +1,21 @@
+@use '../../../../../../../styles/mixins' as m;
+
+@include m.action-buttons;
+
+:host {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-3);
+  margin-block-start: var(--studio-spacing-2);
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-lg);
+}
+
+p { margin: 0; }
+
+.btn { font-family: inherit; }
+
+@media (width < 768px) {
+  .btn { min-height: var(--studio-target-coarse-min); }
+}

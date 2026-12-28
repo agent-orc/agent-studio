@@ -1453,6 +1453,10 @@ otherwise. `Hold` preserves a repair in Auto Review, Human Review, Completed
 or Archive. The repair card starts at the front of Ready and uses the normal
 integration path and publication lease.
 
+A review that finds develop red can open an incident and its repair card before
+any post-merge run (AGT-5621); see "Repair of a red integration branch" in
+[review.md](review.md).
+
 The project post-merge store keeps one open incident per fingerprint, and
 each incident keeps its own clock from its first red receipt; a second
 fingerprint that turns red later does not inherit the first one's age. A
@@ -2645,6 +2649,14 @@ kinds it knows in `runKinds` when it registers and when it claims, and a run of
 this kind goes only to a worker that names it. Over SSH Studio asks the worker
 first. The invocation carries version 2, which an older worker refuses. When the
 lease of such a run ends, the run is lost and is not offered again.
+
+**Warm copy (AGT-5573).** With `QUICK_WARM=1` on the gate host, the worker keeps
+one [warm copy of the interface](../../operations/remote-hosts.md#warm-copy-of-the-interface-for-quick-checks-agt-5573)
+for this kind. The copy outlives the run in a keeper process of the same binary
+(`--quick-warm-keeper <folder>`), which holds a 5 GiB reservation in the memory
+admission. A stage that could start with this memory asks the keeper to stop. The
+answer to `/api/pull-gates/register` has `drained: true` while the host has a
+restart fence, and the pull worker then stops the copy.
 
 Installation gate capacity can be changed in Workspace Settings, Environment,
 without restarting the API. The stored override supplies slots and processors

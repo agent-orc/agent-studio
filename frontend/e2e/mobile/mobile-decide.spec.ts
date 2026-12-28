@@ -180,7 +180,8 @@ async function mockBackend(page: Page, items = fixtures()): Promise<Backend> {
     team: { state: 'working', permission: 'valid', canRenew: true, members: 1, workingMembers: 1 }, activity: [],
     goals: [{ project: 'PROJ-1', key: 'PRO-G1', title: 'A lost server comes back in one hour', kind: 'goal', state: 'waiting-for-owner', steps: 2, stepsDone: 1 }],
     members: [{ id: 'prs_sam', name: 'Sam', role: 'Operations lead', department: 'Operations', state: 'working' }] }));
-  await page.route('**/team-members/brief/goals/PROJ-1/PRO-G1', route => json(route, { who: 'The owner', steps: [], journal: [], responsible: null, page: null,
+  await page.route('**/team-members/brief/goals/PROJ-1/PRO-G1', route => json(route, { who: 'The owner', steps: [], journal: [], responsible: null,
+    page: { project: 'PROJ-1', key: 'restore-plan', title: DOCUMENT },
     goal: { project: 'PROJ-1', key: 'PRO-G1', title: 'A lost server comes back in one hour', kind: 'goal', state: 'waiting-for-owner', steps: 2, stepsDone: 1 },
     documents: [{ project: 'PROJ-1', key: 'restore-plan', title: DOCUMENT }] }));
   await page.route('**/api/projects/PROJ-1/workbenches/restore-plan', route => json(route, restoreDocument(backend)));
@@ -451,8 +452,23 @@ test('an answer with a comment shows both, and a document answer can be changed'
   await page.clock.install();
   await open(page);
   await row(page, RESTORE).tap();
-  await page.getByTestId('decide-add-comment').tap();
-  await page.getByTestId('decide-comment').fill('Please test it once before Friday.');
+  // The field shows at once and grows with the text (AGT-5555).
+  const comment = page.getByRole('textbox', { name: 'Comment' });
+  const lines = (count: number) => Array.from({ length: count }, (_, index) => `Reason ${index + 1}`).join('\n');
+  const height = async () => (await comment.boundingBox())!.height;
+  await expect(comment).toHaveAttribute('rows', '4');
+  const fourRows = await height();
+  expect(fourRows).toBeGreaterThan(80);
+  await expect(page.getByTestId('decide-comment-help')).toHaveText('Say why, or what must be different.');
+  await comment.fill(lines(7));
+  await expect(comment).toHaveAttribute('rows', '7');
+  await comment.fill(lines(20));
+  await expect(comment).toHaveAttribute('rows', '12');
+  expect(await height()).toBeGreaterThan(fourRows * 2.5);
+  expect(await comment.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true);
+  await expectFits(page);
+  await comment.fill('Please test it once before Friday.');
+  await expect(comment).toHaveAttribute('rows', '4');
   await choose(page);
   const responses = () => backend.sent.at(-1)!.body['responses'];
   expect(responses()).toEqual([{ decisionId: 'restore', kind: 'single', selectedOptionIds: ['cold'], comment: 'Please test it once before Friday.' }]);
@@ -522,7 +538,7 @@ test('Back leads to where the question was opened: Today, a document and a goal'
   await expect(page.getByTestId('mobile-page-title')).toHaveText(DOCUMENT);
 
   await open(page, '/#/m/team/goal/PROJ-1/PRO-G1');
-  await page.getByTestId('team-goal-question').getByRole('link').tap();
+  await page.getByTestId('team-goal-decisions').getByRole('link').tap();
   await expect(title(page)).toHaveText(RESTORE);
   // An answer in progress survives a look at the document.
   await page.getByTestId('decide-option-warm').tap();
@@ -769,7 +785,6 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(page.getByTestId('decide-waiting-cards')).toBeVisible();
     await shoot(page, '06-waiting-cards');
     await page.keyboard.press('Escape');
-    await page.getByTestId('decide-add-comment').tap();
     await page.getByTestId('decide-comment').fill('Please start with the small one.');
     await page.getByTestId('decide-comment').scrollIntoViewIfNeeded();
     await shoot(page, '07-comment');

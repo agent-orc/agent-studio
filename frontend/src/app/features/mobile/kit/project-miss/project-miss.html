@@ -1,0 +1,7 @@
+@if (view(); as view) {
+  <article class="m-card m-card--warning m-open" data-testid="project-miss">
+    <p class="m-meta"><svg class="m-mark--warning" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 2.8 19.5h18.4zM12 10v4.5M12 17v.1" /></svg>{{ project().name }} misses its target</p>
+    <h2><a appMobileLink="project" [subPath]="[project().id]">{{ view.text }}</a></h2>
+    @if (view.trend; as trend) { <p>{{ trend }}</p> }
+  </article>
+}

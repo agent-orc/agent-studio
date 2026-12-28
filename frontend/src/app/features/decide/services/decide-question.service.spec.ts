@@ -108,16 +108,31 @@ describe('DecideQuestionService', () => {
   it('keeps the other recorded answers of a document', async () => {
     const other = { decisionId: 'host', kind: 'single' as const, selectedOptionIds: ['one'], comment: null };
     const sending = service.send(question('dossier', { subjectKey: 'plan', decisionId: 'restore', decisionKind: 'single',
-      dossierFingerprint: 'f1', dossierResponses: [other] }), { optionIds: ['cold'], instruction: '' });
+      dossierFingerprint: 'f1', dossierResponses: [other] }), { optionIds: ['cold'], instruction: '', comment: ' One hour is enough. ' });
     const url = '/api/projects/PROJ-1/workbenches/plan/decisions/';
     const prepare = await next(url + 'prepare');
-    const { responses } = prepare.request.body as { responses: { decisionId: string }[] };
-    expect(responses.map(response => response.decisionId)).toEqual(['host', 'restore']);
+    const { responses } = prepare.request.body as { responses: { decisionId: string; comment: string | null }[] };
+    expect(responses.map(response => [response.decisionId, response.comment])).toEqual([['host', null], ['restore', 'One hour is enough.']]);
     prepare.flush({ success: true, revision: 'v2', fingerprint: 'f2', responses: [] });
     const confirm = await next(url + 'confirm');
     expect(confirm.request.body).toMatchObject({ expectedFingerprint: 'f2', confirmed: true, outcome: 'record-only' });
     confirm.flush({ success: true, decisionStage: 'succeeded', responses });
     expect(await sending).toMatchObject({ kind: 'sent', result: { responses: [other, { decisionId: 'restore' }] } });
+  });
+
+  it('adds a new comment to the recorded one when a document answer is changed', async () => {
+    const recorded = { decisionId: 'restore', kind: 'single' as const, selectedOptionIds: ['warm'], comment: 'Fast.' };
+    const prepared = async (earlier: object, comment?: string) => {
+      const sending = service.send(question('dossier', { subjectKey: 'plan', decisionId: 'restore', decisionKind: 'single',
+        dossierResponses: [{ ...recorded, ...earlier }] }), { optionIds: ['cold'], instruction: '', ...(comment ? { comment } : {}) });
+      const prepare = await next('/api/projects/PROJ-1/workbenches/plan/decisions/prepare');
+      prepare.flush({ success: false, error: 'stop' });
+      await sending;
+      return (prepare.request.body as { responses: { comment: string | null }[] }).responses[0].comment;
+    };
+    expect(await prepared({}, 'And cheap.')).toBe('Fast.\n\nAnd cheap.');
+    expect(await prepared({})).toBeNull();
+    expect(await prepared({ selectedOptionIds: [], ownAnswer: true }, 'And cheap.')).toBe('And cheap.');
   });
 
   it('sends an own answer without an option, and refuses one the server did not take', async () => {
@@ -181,6 +196,15 @@ describe('DecideQuestionService', () => {
     const document = service.effect(question('dossier', { subjectKey: 'plan', decisionId: 'restore', ...waits }), { optionIds: ['cold'], instruction: '' });
     (await next('/api/projects/PROJ-1/workbenches/plan')).flush({ workbench: { decisionEntries: [{ id: 'E1', decisionId: 'restore', progress: { step: 'live', cards: [] } }] } });
     expect(await document).toMatchObject({ step: { label: 'Live' }, cards: [] });
+  });
+
+  it('records no invented comment in a document', async () => {
+    const sending = service.send(question('dossier', { subjectKey: 'plan', decisionId: 'restore', decisionKind: 'single',
+      dossierFingerprint: 'f1', dossierResponses: [] }), { optionIds: ['cold'], instruction: '' });
+    const prepare = await next('/api/projects/PROJ-1/workbenches/plan/decisions/prepare');
+    expect(prepare.request.body).toMatchObject({ responses: [{ decisionId: 'restore', comment: null }] });
+    prepare.flush({ success: false, error: 'stop' });
+    expect((await sending).kind).toBe('failed');
   });
 
   it('reads an item that does not wait any more as no question', async () => {

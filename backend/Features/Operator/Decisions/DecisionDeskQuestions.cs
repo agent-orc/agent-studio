@@ -113,11 +113,13 @@ internal sealed partial class DecisionDeskReadModel
             ? DeskEvidence<DeskRecommendation>.Known(new(advised.Id, Text(FirstText(
                 element?.QuerySelector("[data-recommendation-reason], .consequence")?.TextContent, advised.Consequences)), owner))
             : DeskEvidence<DeskRecommendation>.Unavailable();
-        var choice = response is not null && (receipt?.State == "succeeded" || point?.Decided == true)
+        // An answer recorded in the Dossier closes its question, also while the Dossier itself still waits.
+        var recorded = receipt is null && response is { SelectedOptionIds.Count: > 0 };
+        var choice = response is not null && (recorded || receipt?.State == "succeeded" || point?.Decided == true)
             ? new DeskChoice(response.SelectedOptionIds, Text(response.Comment), receipt?.ConfirmedBy,
                 ParseDate(receipt?.DecidedAt ?? receipt?.ConfirmedAt))
             {
-                Effect = receipt?.Outcome == "record-only" ? "recorded" : receipt?.Action,
+                Effect = recorded || receipt?.Outcome == "record-only" ? "recorded" : receipt?.Action,
                 EffectReason = receipt?.Failure,
                 OwnAnswer = response.OwnAnswer,
             } : null;

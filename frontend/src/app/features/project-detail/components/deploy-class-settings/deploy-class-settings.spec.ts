@@ -6,7 +6,7 @@ import { DeployClassSettingsComponent } from './deploy-class-settings';
 
 describe('DeployClassSettingsComponent', () => {
   const url = '/api/projects/Website/deploy/settings';
-  const note = 'Quick changes are not available yet. Studio stores your choice.';
+  const note = 'This application has no Beta. Declare one in the deploy settings.';
 
   function render(settings: object) {
     TestBed.configureTestingModule({

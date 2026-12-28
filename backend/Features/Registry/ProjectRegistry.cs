@@ -548,6 +548,11 @@ public sealed partial class ProjectRegistry
             ? ValidateRootPath(update.ClearRootPath == true ? null : update.RootPath)
             : null;
 
+        var updateSubfolder = update.RepositorySubfolder != null || update.ClearRepositorySubfolder == true;
+        var subfolder = RepositorySubfolder.Normalize(update.ClearRepositorySubfolder == true ? null : update.RepositorySubfolder);
+        if (updateSubfolder && updateRootPath)
+            throw new ArgumentException("Send either rootPath or repositorySubfolder, not both.", nameof(update.RepositorySubfolder));
+
         var updateRepositoryUrl = update.RepositoryUrl != null || update.ClearRepositoryUrl == true;
         var repositoryUrl = updateRepositoryUrl
             ? ValidateRepositoryUrl(update.ClearRepositoryUrl == true ? null : update.RepositoryUrl)
@@ -598,8 +603,14 @@ public sealed partial class ProjectRegistry
                 ModelDefault = updateModelDefault ? modelDefault : current.ModelDefault,
                 Archived = update.Archived ?? current.Archived,
             };
+            if (updateSubfolder)
+                updated = string.IsNullOrWhiteSpace(updated.RepositoryPath)
+                    ? updated with { PendingRepositorySubfolder = subfolder }
+                    : updated with { RootPath = RepositorySubfolder.Resolve(updated.RepositoryPath, subfolder), PendingRepositorySubfolder = null };
+            updated = RepositorySubfolder.Settle(updated);
             if (_networked && actor?.Role != StudioRoles.Owner
                 && (!string.Equals(current.RepositoryPath, updated.RepositoryPath, StringComparison.Ordinal)
+                    || !string.Equals(current.PendingRepositorySubfolder, updated.PendingRepositorySubfolder, StringComparison.Ordinal)
                     || !string.Equals(current.RootPath, updated.RootPath, StringComparison.Ordinal)))
                 throw new UnauthorizedAccessException("owner-required");
 
@@ -638,7 +649,11 @@ public sealed partial class ProjectRegistry
             // If registry persistence fails, a retry reuses the repository and checkout.
             configureSettings();
             if (origin == url && current.RepositoryPath == checkout) return;
-            var updated = current with { RepositoryPath = checkout, Urls = ApplyRepositoryUrl(current.Urls, url) };
+            // A subfolder chosen for another repository does not exist in the new one.
+            var updated = current with
+            {
+                RepositoryPath = checkout, Urls = ApplyRepositoryUrl(current.Urls, url), PendingRepositorySubfolder = null,
+            };
             var next = _state.Projects.ToList();
             next[index] = updated;
             var audit = _state.RepositoryAudit.ToList();
@@ -738,7 +753,7 @@ public sealed partial class ProjectRegistry
     public ProjectRecord SetRepositoryPath(string id, string? repositoryPath)
     {
         var trimmed = ValidateRepositoryPath(repositoryPath);
-        return MutateLocked(id, p => p with { RepositoryPath = trimmed },
+        return MutateLocked(id, p => RepositorySubfolder.Settle(p with { RepositoryPath = trimmed }),
             trimmed == null ? "repository-path-cleared" : "repository-path-set");
     }
 
@@ -750,7 +765,8 @@ public sealed partial class ProjectRegistry
             if (!string.IsNullOrWhiteSpace(current.RepositoryPath)
                 || RemoteProjectRepositoryResolver.ResolveRepositoryUrl(current) != RemoteProjectRepositoryResolver.ResolveRepositoryUrl(expected))
                 throw new InvalidOperationException("The project repository registration changed during checkout.");
-            return current with { RepositoryPath = path, RootPath = string.IsNullOrWhiteSpace(current.RootPath) ? path : current.RootPath };
+            var settled = RepositorySubfolder.Settle(current with { RepositoryPath = path });
+            return string.IsNullOrWhiteSpace(settled.RootPath) ? settled with { RootPath = path } : settled;
         }, "server-checkout-registered");
     }
 

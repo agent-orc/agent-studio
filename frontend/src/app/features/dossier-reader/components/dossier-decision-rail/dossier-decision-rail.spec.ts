@@ -21,7 +21,12 @@ const DOCUMENT = {
     <label data-option-id="window-30"><input type="radio" checked>30 days</label></section>`,
 } as unknown as WorkbenchDocument;
 
-async function mount(states: DecisionState[], locked = false) {
+const ANSWERED = { ...DOCUMENT, workbench: { ...DOCUMENT.workbench, recordedResponses: [
+  { decisionId: 'window', kind: 'single', selectedOptionIds: ['window-7'], comment: 'Short is enough.',
+    commentEntries: [{ text: 'Short is enough.', by: 'Ada Owner', at: '2027-01-19T08:00:00Z' }] },
+] } } as WorkbenchDocument;
+
+async function mount(states: DecisionState[], locked = false, canDecide = true) {
   await TestBed.configureTestingModule({
     imports: [DossierDecisionRailComponent],
     providers: [provideZonelessChangeDetection()],
@@ -29,9 +34,11 @@ async function mount(states: DecisionState[], locked = false) {
   const fixture = TestBed.createComponent(DossierDecisionRailComponent);
   fixture.componentRef.setInput('states', states);
   fixture.componentRef.setInput('locked', locked);
-  const events = { mark: [] as unknown[], confirm: [] as string[][], reveal: [] as string[] };
+  fixture.componentRef.setInput('canDecide', canDecide);
+  const events = { mark: [] as unknown[], confirm: [] as string[][], reveal: [] as string[], add: [] as unknown[] };
   fixture.componentInstance.mark.subscribe(value => events.mark.push(value));
   fixture.componentInstance.confirm.subscribe(value => events.confirm.push(value));
+  fixture.componentInstance.addComment.subscribe(value => events.add.push(value));
   fixture.componentInstance.reveal.subscribe(value => events.reveal.push(value));
   fixture.detectChanges();
   return { fixture, host: fixture.nativeElement as HTMLElement, events };
@@ -50,7 +57,7 @@ describe('DossierDecisionRailComponent', () => {
     expect(text(rows[0].querySelector('[data-testid="dossier-rail-provenance"]'))).toBe('Recommendation');
     expect(rows[0].querySelector<HTMLInputElement>('[data-option-id="window-30"] input')!.checked).toBe(true);
     expect(rows[1].getAttribute('data-status')).toBe('confirmed');
-    expect((rows[1].querySelector('[data-testid="dossier-rail-confirm"]') as HTMLButtonElement).disabled).toBe(true);
+    expect(rows[1].querySelector('[data-testid="dossier-rail-confirm"]')).toBeNull();
   });
 
   it('marks a pick, confirms one question and jumps to the report', async () => {
@@ -82,7 +89,7 @@ describe('DossierDecisionRailComponent', () => {
 
   it('names the cards an option starts before the person confirms it', async () => {
     const [entry, second] = DOCUMENT.workbench.decisionEntries!;
-    const { host } = await mount(decisionStates({ ...DOCUMENT, workbench: { ...DOCUMENT.workbench, decisionEntries: [
+    const { host } = await mount(decisionStates({ ...DOCUMENT, workbench: { ...DOCUMENT.workbench, recordedResponses: [], decisionEntries: [
       { ...entry, optionCards: { 'window-30': [{ key: 'AGT-12', title: 'Keep 30 days', lane: '0-backlog' }, { key: 'AGT-99' }] } },
       { ...second, optionCards: { B: [{ key: 'AGT-13', title: 'Skip the receipt', lane: '3-progress' }] } },
     ] } } as WorkbenchDocument));
@@ -95,15 +102,102 @@ describe('DossierDecisionRailComponent', () => {
     expect(host.querySelector('[data-option-id="window-7"] input')!.hasAttribute('aria-describedby')).toBe(false);
   });
 
-  it('offers Confirm remaining for every unconfirmed question and takes nothing while locked', async () => {
-    const open = decisionStates({ ...DOCUMENT, workbench: { ...DOCUMENT.workbench, recordedResponses: [] } } as WorkbenchDocument);
-    const { host, events } = await mount(open);
-    (host.querySelector('[data-testid="dossier-rail-confirm-all"]') as HTMLButtonElement).click();
+  it('confirms marked answers together and leaves a question without a marked option open', async () => {
+    const open = { ...DOCUMENT, workbench: { ...DOCUMENT.workbench, recordedResponses: [], decisionEntries: [
+      ...DOCUMENT.workbench.decisionEntries!,
+      { id: 'ER-D3', title: 'Owner of the export', question: 'Who?', options: { A: 'Ops', B: 'Support' }, recommended: 'A', status: 'open' },
+    ] } } as WorkbenchDocument;
+    const states = decisionStates(open, [
+      { decisionId: 'window', kind: 'single', selectedOptionIds: ['window-7'], comment: null },
+      { decisionId: 'ER-D2', kind: 'single', selectedOptionIds: ['A'], comment: null },
+    ], ['window', 'ER-D2']);
+    const { host, events } = await mount(states);
+    const all = host.querySelector('[data-testid="dossier-rail-confirm-all"]') as HTMLButtonElement;
+    expect(text(all)).toBe('Confirm 2 answers');
+    all.click();
     expect(events.confirm).toEqual([['window', 'ER-D2']]);
+    expect(host.querySelector('[data-question-id="ER-D3"]')!.getAttribute('data-status')).toBe('open');
 
     TestBed.resetTestingModule();
-    const locked = await mount(open, true);
+    const locked = await mount(states, true);
     expect((locked.host.querySelector('[data-testid="dossier-rail-confirm-all"]') as HTMLButtonElement).disabled).toBe(true);
     expect(locked.host.querySelector<HTMLFieldSetElement>('fieldset')!.disabled).toBe(true);
+  });
+
+  it('offers nothing to confirm together while only recommendations are shown', async () => {
+    const { host } = await mount(decisionStates({ ...DOCUMENT, workbench: { ...DOCUMENT.workbench, recordedResponses: [] } } as WorkbenchDocument));
+    expect(host.querySelector('[data-testid="dossier-rail-confirm-all"]')).toBeNull();
+  });
+
+  it('lists open questions first and collapses a confirmed one to question, choice and comment', async () => {
+    const { fixture, host, events } = await mount(decisionStates(ANSWERED));
+    const rows = Array.from(host.querySelectorAll<HTMLElement>('[data-testid="dossier-rail-item"]'));
+    expect(rows.map(row => [row.dataset['questionId'], row.dataset['status']])).toEqual([['ER-D2', 'open'], ['window', 'confirmed']]);
+    const row = rows[1];
+    expect(text(row.querySelector('[data-testid="dossier-rail-jump"]'))).toBe('1. Retention window');
+    expect(text(row.querySelector('[data-testid="dossier-rail-choice"]'))).toBe('7 days');
+    expect(row.querySelector('fieldset')).toBeNull();
+    const comment = row.querySelector('[data-testid="dossier-rail-comment"]')!;
+    expect(text(comment)).toContain('Short is enough.');
+    expect(text(comment)).toContain('Ada Owner');
+    expect(text(comment.querySelector('time'))).toContain('19 Jan 2027');
+
+    const toggle = row.querySelector<HTMLButtonElement>('[data-testid="dossier-rail-toggle"]')!;
+    toggle.click();
+    fixture.detectChanges();
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(row.querySelector<HTMLInputElement>('[data-option-id="window-7"] input')!.checked).toBe(true);
+    expect(events.mark).toEqual([]);
+  });
+
+  it('adds a paragraph to the comment of a confirmed answer and keeps the text until it is stored', async () => {
+    const { fixture, host, events } = await mount(decisionStates(ANSWERED));
+    const row = host.querySelector('[data-question-id="window"]')!;
+    row.querySelector<HTMLButtonElement>('[data-testid="dossier-rail-add"]')!.click();
+    fixture.detectChanges();
+    expect(row.querySelectorAll('textarea')).toHaveLength(1);
+    const field = row.querySelector<HTMLTextAreaElement>('[data-testid="dossier-rail-add-text"]')!;
+    expect(field.value).toBe('');
+    field.value = ' Until June. ';
+    field.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    row.querySelector<HTMLButtonElement>('[data-testid="dossier-rail-add-save"]')!.click();
+    expect(events.add).toEqual([{ questionId: 'window', text: 'Until June.' }]);
+    expect(row.querySelector('[data-testid="dossier-rail-add-text"]')).not.toBeNull();
+
+    const [window] = ANSWERED.workbench.recordedResponses!;
+    fixture.componentRef.setInput('states', decisionStates({ ...ANSWERED, workbench: { ...ANSWERED.workbench, recordedResponses: [{ ...window,
+      comment: 'Short is enough.\n\nUntil June.', commentEntries: [...window.commentEntries!, { text: 'Until June.', by: 'Ada Owner', at: '2027-01-20T08:00:00Z' }] }] } }));
+    await fixture.whenStable();
+    expect(row.querySelector('[data-testid="dossier-rail-add-text"]')).toBeNull();
+    expect(row.querySelectorAll('[data-testid="dossier-rail-comment"]')).toHaveLength(2);
+  });
+
+  it('leaves every key to the page when it stands on one', async () => {
+    const { fixture, host } = await mount(decisionStates(DOCUMENT));
+    fixture.componentRef.setInput('layout', 'page');
+    fixture.detectChanges();
+    const input = host.querySelector('input')!;
+    for (const key of ['Tab', 'ArrowDown', 'PageDown']) {
+      expect(input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })), key).toBe(true);
+    }
+  });
+
+  it('counts a click on the recommended option as a choice', async () => {
+    const { host, events } = await mount(decisionStates(DOCUMENT));
+    host.querySelector<HTMLInputElement>('[data-question-id="window"] [data-option-id="window-30"] input')!.click();
+    expect(events.mark).toEqual([{ questionId: 'window', optionIds: ['window-30'] }]);
+  });
+
+  it('shows question, options and answers without controls to a person who may not decide', async () => {
+    const { host } = await mount(decisionStates(ANSWERED), false, false);
+    expect(host.querySelectorAll('button, input, textarea, select')).toHaveLength(0);
+    const row = host.querySelector('[data-question-id="window"]')!;
+    expect(text(row)).toContain('Which window?');
+    expect(row.querySelectorAll('[data-testid="dossier-rail-answer"]')).toHaveLength(2);
+    expect(row.querySelector('[data-testid="dossier-rail-chosen"]')!.closest('li')!.getAttribute('data-option-id')).toBe('window-7');
+    expect(text(row.querySelector('[data-testid="dossier-rail-comment"]'))).toContain('Short is enough.');
+    // A recommendation is no answer.
+    expect(host.querySelector('[data-question-id="ER-D2"] [data-testid="dossier-rail-chosen"]')).toBeNull();
   });
 });

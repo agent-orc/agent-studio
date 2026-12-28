@@ -123,7 +123,7 @@ public sealed class OrchestratorChatFollowUpQueueTests : IDisposable
         Assert.Null(store.Edit(_watchPath, context, handed.Id, "Changed"));
         Assert.False(store.Remove(_watchPath, context, handed.Id));
 
-        Assert.Equal(["legacy"], store.TakeAll(_watchPath, context).Select(item => item.Id));
+        Assert.Equal(["legacy"], store.TakeTurn(_watchPath, context).Select(item => item.Id));
         Assert.Equal([handed.Id, lost.Id], store.List(_watchPath, context).Select(item => item.Id));
 
         var delivered = store.SetDelivery(_watchPath, context, handed.Id, ChatFollowUpDeliveryStates.Delivered, null);
@@ -133,8 +133,48 @@ public sealed class OrchestratorChatFollowUpQueueTests : IDisposable
         var undelivered = Assert.Single(store.List(_watchPath, context));
         Assert.Equal((lost.Id, ChatFollowUpDeliveryStates.NotDelivered, "turn ended"),
             (undelivered.Id, undelivered.Delivery, undelivered.DeliveryReason));
-        Assert.Empty(store.TakeAll(_watchPath, context));
+        Assert.Empty(store.TakeTurn(_watchPath, context));
         Assert.True(store.Remove(_watchPath, context, lost.Id));
+    }
+
+    [Fact]
+    public void Messages_to_different_members_and_questions_from_the_round_never_share_a_turn()
+    {
+        var store = new OrchestratorChatFollowUpStore(NullLogger<OrchestratorChatFollowUpStore>.Instance);
+        var context = ProjectContext();
+        var page = new ChatNavigationContext(PageRef: "apps/morning-round/project-a/quality-lead");
+        string Add(string? member, ChatNavigationContext? from = null) => store.Add(_watchPath, context,
+            new SendOrchestratorChatRequest("Text", null, NavigationContext: from, Recipient: member is null ? null : new(member))).Id;
+        string[] Take(string? chosen = null) => [.. store.TakeTurn(_watchPath, context, chosen).Select(item => item.Id)];
+        string[] ids = [Add(null), Add(null), Add("TMI-1"), Add("TMI-2", page), Add("TMI-2"), Add("TMI-1"), Add("TMI-2")];
+
+        // Send now takes the chosen message with those that go to the same member, wherever they wait.
+        Assert.Equal([ids[2], ids[5]], Take(ids[5]));
+        Assert.Empty(Take(ids[5]));
+        Assert.Equal([ids[0], ids[1]], Take());
+        Assert.Equal([ids[3]], Take());
+        Assert.Equal([ids[4], ids[6]], Take());
+        Assert.Empty(Take());
+        Assert.Empty(store.List(_watchPath, context));
+    }
+
+    [SkippableFact]
+    public async Task A_question_from_the_round_goes_out_alone_after_the_messages_before_it()
+    {
+        Skip.If(OperatingSystem.IsWindows(), "The fake codex is a POSIX shell script.");
+        var (service, chat, _) = CreateService();
+        service.Start(Project, _watchPath, new SendOrchestratorChatRequest("First question", null), null, ProjectContext());
+        await WaitForAsync(() => File.Exists(PromptFile(0)));
+        service.QueueFollowUp(Project, _watchPath, new SendOrchestratorChatRequest("From the chat", null), null, ProjectContext());
+        service.QueueFollowUp(Project, _watchPath, new SendOrchestratorChatRequest("From the round", null,
+            NavigationContext: new(PageRef: "apps/morning-round/project-a/quality-lead")), null, ProjectContext());
+
+        File.WriteAllText(_release, "");
+        await WaitForAsync(() => chat.Read(_watchPath, ProjectContext()).Count == 6);
+        Assert.Equal(["First question", "From the chat", "From the round"],
+            chat.Read(_watchPath, ProjectContext()).Where(turn => turn.Role == OrchestratorChatRoles.User).Select(turn => turn.Text));
+        Assert.Empty(service.FollowUps(_watchPath, ProjectContext()));
+        await AssertNoFurtherTurnAsync(chat, 6);
     }
 
     [SkippableFact]

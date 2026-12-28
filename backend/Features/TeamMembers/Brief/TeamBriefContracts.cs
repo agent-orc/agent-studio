@@ -51,7 +51,11 @@ internal sealed record TeamBriefGoal(string Project, string ProjectName, string 
 }
 
 /// <summary>Somebody who works on a goal: a member or a person.</summary>
-internal sealed record TeamBriefPerson(string Name);
+internal sealed record TeamBriefPerson(string Name)
+{
+    /// <summary>The instance id of the lead of a goal, by which the page finds the picture (AGT-5549).</summary>
+    public string? Member { get; init; }
+}
 
 /// <summary>The last report of a goal in one sentence.</summary>
 internal sealed record TeamBriefGoalReport(DateTime At, string By, string Text);
@@ -158,6 +162,12 @@ internal sealed record TeamBriefMemberResponse(TeamBriefMember Member, string Pu
     /// <summary>Absent while the member cannot answer.</summary>
     public TeamBriefChat? Chat { get; init; }
 }
+
+/// <summary>One achieved, closed or dropped goal (AGT-5558). <see cref="By"/> is the member that answers for it.</summary>
+internal sealed record TeamBriefArchivedGoal(string Project, string Key, string Title, string State, string? By, DateTime? At);
+
+/// <summary>The archive of the goals, newest first.</summary>
+internal sealed record TeamBriefArchiveResponse(IReadOnlyList<TeamBriefArchivedGoal> Goals);
 
 internal sealed record TeamBriefErrorResponse(string Error, string Message);
 

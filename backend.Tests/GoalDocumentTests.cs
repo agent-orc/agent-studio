@@ -120,6 +120,76 @@ public sealed class GoalDocumentTests : IDisposable
     }
 
     [Fact]
+    public async Task The_page_follows_its_goal_into_the_archive_and_back()
+    {
+        WriteDocument("first");
+        using var factory = Factory();
+        using var client = await OwnerClient(factory);
+        var goal = CreateGoal(factory, "One");
+        var url = $"/api/projects/Project/goals/{goal}";
+        await Ok(SetGoals(client, "first", goal));
+        await Ok(SetKind(client, "first", "goal"));
+        Task<HttpResponseMessage> MoveGoal(string to, string reason) => client.PostAsJsonAsync(url + "/move", new { to, reason });
+        (string?, string?, string?) Page()
+        {
+            var last = Descriptor("first")["lifecycleHistory"]!.AsArray()[^1]!;
+            return (Descriptor("first")["state"]!.GetValue<string>(), last["editedBy"]!.GetValue<string>(), last["note"]!.GetValue<string>());
+        }
+
+        await Ok(client.PostAsJsonAsync(url + "/milestones", new { title = "Step", due = "2027-01-01", criteria = Array.Empty<string>() }));
+        await Ok(MoveGoal("active", "Start."));
+        var reached = (await Ok(client.PostAsJsonAsync(url + "/milestones/M1/reach", new { }))).GetProperty("goal");
+        Assert.Equal(("achieved", "first"), (reached.GetProperty("state").GetString(), reached.GetProperty("page").GetProperty("id").GetString()));
+        Assert.Equal(("done", "Studio", "All milestones reached"), Page());
+
+        var entries = Descriptor("first")["lifecycleHistory"]!.AsArray().Count;
+        await Ok(MoveGoal("closed", "Filed."));
+        Assert.Equal(entries, Descriptor("first")["lifecycleHistory"]!.AsArray().Count);
+
+        await Ok(MoveGoal("active", "More to do."));
+        Assert.Equal(("active", "Operator", "More to do."), Page());
+        await Ok(MoveGoal("dropped", "Not needed."));
+        Assert.Equal(("done", "Operator", "Not needed."), Page());
+    }
+
+    [Fact]
+    public async Task A_missed_page_move_is_repeated_and_a_later_change_by_hand_stands()
+    {
+        WriteDocument("first");
+        using var factory = Factory();
+        using var client = await OwnerClient(factory);
+        var goals = factory.Services.GetRequiredService<GoalService>();
+        var goal = CreateGoal(factory, "One");
+        await Ok(SetGoals(client, "first", goal));
+        await Ok(SetKind(client, "first", "goal"));
+        Assert.True(goals.Move("Project", goal, new() { To = "active", Reason = "Start." }).Success);
+
+        // The descriptor cannot be written, so the goal is achieved and its page stays behind.
+        var descriptor = Path.Combine(_root, "docs", "first", "workbench.json");
+        var valid = File.ReadAllText(descriptor);
+        File.WriteAllText(descriptor, "{");
+        factory.Services.GetRequiredService<ProjectDocsService>().InvalidateWikiContent("Project");
+        Assert.True(goals.Move("Project", goal, new() { To = "achieved", Reason = "Done." }).Success);
+        File.WriteAllText(descriptor, valid);
+        factory.Services.GetRequiredService<ProjectDocsService>().InvalidateWikiContent("Project");
+        Assert.Equal("active", Descriptor("first")["state"]!.GetValue<string>());
+
+        goals.ReconcilePages("Project");
+        Assert.Equal("done", Descriptor("first")["state"]!.GetValue<string>());
+        Assert.Equal("Done.", Descriptor("first")["statusReason"]!.GetValue<string>());
+
+        // Somebody opens the page again after the goal was achieved.
+        await Ok(Move(client, "first", "active"));
+        var edited = Descriptor("first");
+        edited["lifecycleHistory"]!.AsArray()[^1]!["editedAt"] = DateTimeOffset.Parse(goals.Get("Project", goal)!.ArchivedAt!, System.Globalization.CultureInfo.InvariantCulture)
+            .AddMinutes(1).ToString("yyyy-MM-dd'T'HH:mm:ss'Z'");
+        File.WriteAllText(descriptor, edited.ToJsonString());
+        factory.Services.GetRequiredService<ProjectDocsService>().InvalidateWikiContent("Project");
+        goals.ReconcilePages("Project");
+        Assert.Equal("active", Descriptor("first")["state"]!.GetValue<string>());
+    }
+
+    [Fact]
     public async Task The_authoring_routes_keep_the_rules_too()
     {
         WriteDocument("first");

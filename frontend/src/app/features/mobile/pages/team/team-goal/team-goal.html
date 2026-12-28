@@ -12,6 +12,14 @@
         <p class="m-meta">{{ view.stepsText }}</p>
       }
     </article>
+    @if (decisions(); as decisions) {
+      <div class="m-list">
+        <div class="m-row m-open" data-testid="team-goal-decisions">
+          <div><h3><a appMobileLink="decide" [subPath]="[decisions.first]" (opening)="walkDecisions()">{{ decisions.text }}</a></h3></div>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+        </div>
+      </div>
+    }
     <article class="m-card" data-testid="team-goal-responsible">
       <p class="m-meta">Responsible</p>
       <app-goal-responsible [responsible]="view.detail.responsible" [showRole]="true" [projectId]="project()" [goalKey]="goalKey()" (chosen)="load()" />
@@ -30,17 +38,6 @@
         <h2>{{ view.next }}</h2>
         @if (view.who; as who) { <p class="m-meta">By {{ who }}</p> }
       </article>
-    }
-    @if (questions().length > 0) {
-      <p class="m-section">Waits for your answer</p>
-      <div class="m-list">
-        @for (question of questions(); track question.occurrenceId) {
-          <div class="m-row m-open" data-testid="team-goal-question">
-            <div><h3><a appMobileLink="decide" [subPath]="[question.occurrenceId]">{{ question.title }}</a></h3></div>
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
-          </div>
-        }
-      </div>
     }
     @if (view.stepRows.length > 0) {
       <p class="m-section">Steps</p>

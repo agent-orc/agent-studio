@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace AgentStudio.Docs;
 
 /// <summary>
@@ -89,6 +91,55 @@ public static class WorkbenchDecisionContracts
         return null;
     }
 
+    /// <summary>
+    /// The answer set as it is written: every new comment carries who wrote it and when, and the
+    /// comment of an answer recorded before is only ever extended (AGT-5555). A request that leaves
+    /// that comment out keeps it, one that puts text after it adds a paragraph, and one that changes
+    /// it is refused. An answer in own words is the answer itself and no comment (AGT-5592), so another
+    /// answer may replace it, and it may replace an option with its comment.
+    /// <paramref name="keepOmitted"/> also keeps the commented answers the request does not name,
+    /// because a recorded answer set replaces the one before it. Entries sent by the caller are never read.
+    /// </summary>
+    public static (List<WorkbenchDecisionResponse> Responses, string? Error) KeepComments(
+        IReadOnlyList<WorkbenchDecisionResponse> recorded,
+        IReadOnlyList<WorkbenchDecisionResponse> responses,
+        string actor, string at, bool keepOmitted)
+    {
+        var written = new List<WorkbenchDecisionResponse>();
+        foreach (var response in responses)
+        {
+            var before = recorded.FirstOrDefault(candidate => candidate.DecisionId == response.DecisionId);
+            var earlier = before?.Comment?.Trim() ?? "";
+            var text = response.Comment?.Trim() ?? "";
+            var extended = earlier.Length > 0 && text.StartsWith(earlier, StringComparison.Ordinal)
+                && text.Length > earlier.Length && char.IsWhiteSpace(text[earlier.Length]);
+            if (earlier.Length > 0 && (text == earlier || text.Length == 0 && before is { IsAnswered: true, OwnAnswer: false }))
+                written.Add(response with { Comment = before!.Comment, CommentEntries = before.CommentEntries });
+            else if (earlier.Length == 0 || before is not { IsAnswered: true } || response.OwnAnswer || before.OwnAnswer && !extended)
+                written.Add(response with
+                {
+                    CommentEntries = text.Length == 0 ? null : [new(text, actor, at)],
+                });
+            else if (extended)
+            {
+                var added = text[earlier.Length..].Trim();
+                written.Add(response with
+                {
+                    Comment = $"{earlier}\n\n{added}",
+                    CommentEntries = [.. before.CommentEntries ?? [], new(added, actor, at)],
+                    // A client that does not know the mark added a paragraph to the own answer.
+                    OwnAnswer = before.OwnAnswer && response.SelectedOptionIds.Count == 0,
+                });
+            }
+            else
+                return ([], $"The earlier comment on '{response.DecisionId}' cannot be changed. Add a paragraph to it instead.");
+        }
+        if (keepOmitted)
+            written.AddRange(recorded.Where(before => before.IsAnswered && !string.IsNullOrWhiteSpace(before.Comment)
+                && responses.All(response => response.DecisionId != before.DecisionId)));
+        return (written, null);
+    }
+
     private static bool SafeMarkupId(string? value) =>
         value is { Length: >= 1 and <= 80 }
         && value.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_');
@@ -137,13 +188,20 @@ public sealed record WorkbenchDecisionResponse
     public string DecisionId { get; init; } = "";
     public string Kind { get; init; } = "";
     public List<string> SelectedOptionIds { get; init; } = [];
+    /// <summary>The whole comment; its paragraphs are <see cref="CommentEntries"/>.</summary>
     public string? Comment { get; init; }
     /// <summary>AGT-5592: <see cref="Comment"/> is the answer in the Owner's own words, and no option counts as chosen.</summary>
-    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool OwnAnswer { get; init; }
-    [System.Text.Json.Serialization.JsonIgnore]
+    [JsonIgnore]
     internal bool IsAnswered => OwnAnswer || SelectedOptionIds.Count > 0;
+    /// <summary>Who wrote which part of the comment and when. Written by the server only.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<WorkbenchDecisionComment>? CommentEntries { get; init; }
 }
+
+/// <summary>One part of a comment on an answer; <see cref="At"/> is an ISO UTC timestamp.</summary>
+public sealed record WorkbenchDecisionComment(string Text, string By, string At);
 
 /// <summary>
 /// The task a feature decision asks for. It is stored verbatim in the decision

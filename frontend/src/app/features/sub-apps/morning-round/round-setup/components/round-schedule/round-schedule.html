@@ -1,0 +1,35 @@
+<section class="card" aria-labelledby="round-setup-schedule" data-testid="round-setup-schedule">
+  @if (settings(); as shown) {
+    <div class="next">
+      <h2 id="round-setup-schedule">Schedule</h2>
+      <p class="next__run" data-testid="round-setup-next">
+        @if (!shown.enabled) { The round does not start by itself. }
+        @else if (setup.scheduleSaving()) { Saving the schedule }
+        @else if (setup.nextRun(); as next) { Next run <b>{{ next }}</b> }
+        @else { The next run is not planned yet. }
+      </p>
+      @if (order(); as words) { <p class="quiet">{{ words }}</p> }
+    </div>
+    <div class="fields">
+      <div class="field"><span>Starts by itself</span>
+        <app-segmented-control ariaLabel="Starts by itself" [options]="switchOptions" [value]="shown.enabled ? 'on' : 'off'" (valueChange)="setup.setSchedule({ enabled: $event === 'on' })" /></div>
+      <div class="field"><span>Days</span>
+        <app-segmented-control ariaLabel="Days" [options]="dayOptions" [value]="shown.days" (valueChange)="setup.setSchedule({ days: $event })" /></div>
+      <div class="field"><span>Start</span>
+        <app-segmented-control ariaLabel="Start" [options]="startOptions" [value]="shown.start" (valueChange)="setup.setSchedule({ start: $event })" /></div>
+      @if (setup.scheduleFailure(); as failure) { <p class="problem" role="alert" data-testid="round-setup-schedule-error">{{ failure }}</p> }
+    </div>
+    @if (used(); as day) {
+      <div class="limit" data-testid="round-setup-tokens">
+        <b>{{ day.sum }}</b>
+        <div class="limit__track" aria-hidden="true"><i [class.over]="day.over" [style.width.%]="day.percent"></i></div>
+        <span class="quiet">{{ day.words }}</span>
+      </div>
+    }
+  } @else {
+    <div class="next">
+      <h2 id="round-setup-schedule">Schedule</h2>
+      <app-setup-part-note [state]="setup.settings().state" (retry)="setup.retry('settings')" />
+    </div>
+  }
+</section>

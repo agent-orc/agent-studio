@@ -1,0 +1,23 @@
+<article class="m-card" data-testid="project-number">
+  <h2 class="m-verdict">
+    <app-mobile-mark [state]="number().state" />
+    @if (verdict(); as verdict) { <b>{{ verdict }}</b> } @else { <span>{{ number().name }}</span> }
+  </h2>
+  @if (verdict()) { <p>{{ number().name }}</p> }
+  <app-mobile-line-chart [series]="series()" [labels]="labels()" [unit]="number().unit" [target]="number().target ?? null" />
+  @if (number().means; as means) { <p>{{ means }}</p> }
+  @if (trend(); as trend) { <p data-testid="project-number-trend">{{ trend }}</p> }
+  <p class="m-meta" data-testid="project-number-state">{{ state() }}</p>
+  <div class="m-cardlinks">
+    <button type="button" class="m-link m-link--left" aria-haspopup="dialog" data-testid="project-number-how" (click)="howOpen.set(true)">How it is measured</button>
+    <ng-content />
+  </div>
+</article>
+<app-mobile-sheet label="How it is measured" [(open)]="howOpen">
+  <div class="m-signs" data-testid="project-number-sheet">
+    <h2>{{ number().name }}</h2>
+    @if (number().means; as means) { <p>{{ means }}</p> }
+    <p>{{ number().how ?? 'The explanation is not available right now.' }}</p>
+    <p class="m-meta">The server measures it every five minutes. The line shows one value per week.</p>
+  </div>
+</app-mobile-sheet>

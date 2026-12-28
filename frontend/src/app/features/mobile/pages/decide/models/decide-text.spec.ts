@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { DecideItem, DecideQuestion } from '../../../../decide';
 import type { TeamMember } from '../../../models/team-brief';
-import { adviceOf, commentLimit, dueText, readableFacts, rowText, waitsOf, whyYou } from './decide-text';
+import { adviceOf, dueText, readableFacts, rowText, waitsOf, whyYou } from './decide-text';
 
 const NOW = new Date(2026, 11, 28, 9, 0);
 const base: DecideItem = { occurrenceId: 'decision-card.opened|P|A-1', subjectKind: 'card', subjectKey: 'A-1', group: 'questions', title: 'Which path?',
@@ -61,9 +61,5 @@ describe('Texts of the Decide page', () => {
     expect(adviceOf(question({ options: [{ id: 'yes', label: 'Yes' }] }), [sam])).toBeNull();
     const facts = [{ label: 'Card', value: 'A-1' }, { label: 'Asked by', value: ASKED_BY }, { label: 'Asked by', value: 'Release team' }, { label: 'Goal', value: 'Restore' }];
     expect(readableFacts(question({ facts })).map(fact => fact.value)).toEqual(['Release team', 'Restore']);
-  });
-
-  it('limits a comment to what its route takes', () => {
-    expect((['approval', 'revert', 'card'] as const).map(kind => commentLimit(question({ kind })))).toEqual([500, 1600, 4000]);
   });
 });

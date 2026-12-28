@@ -6,12 +6,12 @@ export {
   OWNER_CHECK_TEXT, countText, heldText, sentenceStart, waitingText, type DecideAnswer, type DecideItem,
 } from './models/decide-item';
 export {
-  SHOWN_FIRST, decideLead, decideOrder, dueOf, effortText, kindName, numberWord, orderedItems,
+  SHOWN_FIRST, decideLead, decideOrder, dueOf, effortText, kindName, orderedItems,
   type DecideKindName, type DecideOrderGroup,
 } from './models/decide-order';
 export { waitingCards, type DecideEffect } from './models/decide-effect';
 export {
-  proofText, type DecideCheck, type DecideKind, type DecideFile, type DecideOption, type DecideQuestion, type DecideReply,
+  commentLimit, proofText, type DecideCheck, type DecideKind, type DecideFile, type DecideOption, type DecideQuestion, type DecideReply,
 } from './models/decide-question';
 export { DECIDE_LIST_HOST, type DecideListHost } from './services/decide-list-host';
 export { DecideListService } from './services/decide-list.service';

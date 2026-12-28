@@ -162,7 +162,7 @@ export class DecideQuestionService {
       responses: [
         ...(detail.dossierResponses ?? []).filter(response => response.decisionId !== detail.decisionId),
         { decisionId: detail.decisionId!, kind: detail.decisionKind!, selectedOptionIds: reply.ownAnswer ? [] : [...reply.optionIds],
-          comment: this.reason(question, reply), ...(reply.ownAnswer ? { ownAnswer: true } : {}) },
+          comment: reply.ownAnswer ? reply.instruction : this.documentComment(detail, reply), ...(reply.ownAnswer ? { ownAnswer: true } : {}) },
       ],
     };
     const prepared = await firstValueFrom(this.dossiers.prepare(detail.project!, detail.subjectKey, request));
@@ -174,6 +174,14 @@ export class DecideQuestionService {
     const taken = reply.ownAnswer ? recorded?.ownAnswer : reply.optionIds.every(id => recorded?.selectedOptionIds.includes(id));
     if (result.decisionStage !== 'succeeded' || !taken) throw { message: FAILED };
     return result;
+  }
+
+  /** The server only extends the comment of a recorded option, so a changed answer adds a paragraph to it. */
+  private documentComment(detail: DecisionDetail, reply: DecideReply): string | null {
+    const comment = reply.comment?.trim() || null;
+    const recorded = detail.dossierResponses?.find(response => response.decisionId === detail.decisionId);
+    const earlier = recorded && !recorded.ownAnswer && recorded.selectedOptionIds.length > 0 ? recorded.comment?.trim() : null;
+    return comment && earlier && comment !== earlier ? `${earlier}\n\n${comment}` : comment;
   }
 
   private async review(question: DecideQuestion, reply: DecideReply, key: string): Promise<void> {
@@ -217,7 +225,7 @@ export class DecideQuestionService {
   }
 
   private reason(question: DecideQuestion, reply: DecideReply): string {
-    const words = reply.instruction || reply.comment;
+    const words = reply.instruction || reply.comment?.trim();
     if (words) return words.slice(0, 4000);
     const advice = question.detail ? evidenceValue(question.detail.recommendation) : null;
     const followed = reply.optionIds.length === 1 && advice?.optionId === reply.optionIds[0];

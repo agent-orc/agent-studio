@@ -7,9 +7,10 @@ import * as path from 'node:path';
 export const WCAG_TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'] as const;
 const BLOCKING_IMPACTS = new Set(['critical', 'serious']);
 
-/** Run the WCAG rules, report every result, and gate critical and serious issues. */
-export async function checkAccessibility(page: Page, testInfo: TestInfo, name: string): Promise<void> {
-  const result = await new AxeBuilder({ page }).withTags([...WCAG_TAGS]).analyze();
+/** Run the WCAG rules, report every result, and gate critical and serious issues; `within` limits it to one part of the page. */
+export async function checkAccessibility(page: Page, testInfo: TestInfo, name: string, within?: string): Promise<void> {
+  const builder = new AxeBuilder({ page }).withTags([...WCAG_TAGS]);
+  const result = await (within ? builder.include(within) : builder).analyze();
   const report = {
     name,
     url: result.url,

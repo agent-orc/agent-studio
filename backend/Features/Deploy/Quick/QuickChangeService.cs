@@ -162,7 +162,7 @@ public sealed class QuickChangeService(DeployService deploy, DeployStore store, 
             QuickChangeModes.BetaAndMaster => null,
             QuickChangeModes.Beta when target == QuickMarkTargets.Beta => null,
             QuickChangeModes.Beta => "Quick changes of this application may only go to Beta.",
-            _ => "Quick changes are off for this application.",
+            _ => QuickReleasePolicy.Off,
         };
 
     private static string NoLiveVersion(string target)
@@ -184,11 +184,12 @@ public sealed class QuickChangeService(DeployService deploy, DeployStore store, 
 }
 
 /// <summary>
-/// Looks for delivered quick changes and begins their short check; the first
-/// round after a restart picks up what is open.
+/// Looks for delivered quick changes, begins their short check, and moves the
+/// checked ones on to Beta and back; the first round after a restart picks up
+/// what is open.
 /// </summary>
-public sealed class QuickChangeWorker(QuickChangeService quick, QuickCheckService checks, TaskScannerService scanner,
-    ILogger<QuickChangeWorker> logger) : BackgroundService
+public sealed class QuickChangeWorker(QuickChangeService quick, QuickCheckService checks, QuickChangeLiveService live,
+    TaskScannerService scanner, ILogger<QuickChangeWorker> logger) : BackgroundService
 {
     private static readonly TimeSpan Interval = TimeSpan.FromSeconds(10);
 
@@ -202,6 +203,7 @@ public sealed class QuickChangeWorker(QuickChangeService quick, QuickCheckServic
             {
                 quick.PrepareDelivered(stoppingToken);
                 checks.StartOpen(stoppingToken);
+                live.Advance(stoppingToken);
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {

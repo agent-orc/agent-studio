@@ -84,7 +84,7 @@ export function effortText(count: number): string {
 }
 
 /** "Two", and digits above ten. */
-export function numberWord(value: number): string {
+function numberWord(value: number): string {
   return NUMBERS[value] ?? String(value);
 }
 
