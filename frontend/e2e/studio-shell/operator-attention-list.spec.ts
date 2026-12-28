@@ -83,7 +83,7 @@ test.describe('Operator attention list', () => {
     let items: object[] = [];
     let backupFail = false;
     let backupState = 'ok';
-    await page.route('**/api/workbenches', route => route.fulfill({ json: { items: [] } }));
+    await page.route('**/api/workbenches*', route => route.fulfill({ json: { items: [] } }));
     await page.route('**/api/v1/management/credential-inventory', route => route.fulfill({
       json: { generatedAt: new Date(start).toISOString(), items: [] },
     }));
@@ -172,7 +172,7 @@ test.describe('Operator attention list', () => {
 
   test('backup action opens installation Operations and scrolls to the backup block', async ({ page }) => {
     test.setTimeout(120_000);
-    await page.route('**/api/workbenches', route => route.fulfill({ json: { items: [] } }));
+    await page.route('**/api/workbenches*', route => route.fulfill({ json: { items: [] } }));
     await page.route('**/api/operator/attention', route => route.fulfill({ json: { items: [], count: 0 } }));
     await page.route('**/api/operator/backups', route => route.fulfill({ json: {
       state: 'disabled', stale: false, generatedAt: new Date().toISOString(), warnings: [], backups: [], offHost: {},
@@ -250,7 +250,7 @@ test.describe('Operator attention list', () => {
       permitted = true;
       return route.fulfill({ json: { permitted: true, expiresInMinutes: 10 } });
     });
-    await page.route('**/api/workbenches', route => route.fulfill({ json: { items: [] } }));
+    await page.route('**/api/workbenches*', route => route.fulfill({ json: { items: [] } }));
     await gotoStudio(page);
     for (const { name, width, height } of VIEWPORTS) {
       await page.setViewportSize({ width, height });
@@ -342,7 +342,7 @@ test.describe('Operator attention list', () => {
 
   test('review host drift shows a status cue and opens its host detail', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
-    await page.route('**/api/workbenches', route => route.fulfill({
+    await page.route('**/api/workbenches*', route => route.fulfill({
       status: 200, contentType: 'application/json', body: JSON.stringify({ items: [] }),
     }));
     await page.route('**/api/v1/management/credential-inventory', route => route.fulfill({
@@ -550,7 +550,7 @@ test.describe('Operator attention list', () => {
         await route.fulfill({ response, json: { items, count: items.length } });
       });
       await page.route('**/api/v1/studio/board?**', route => route.fulfill({ json: {} }));
-      await page.route('**/api/workbenches', route => route.fulfill({ json: { items: [] } }));
+      await page.route('**/api/workbenches*', route => route.fulfill({ json: { items: [] } }));
       await page.route('**/api/operator/backups', route => route.fulfill({ json: {
         state: 'ok', stale: false, warnings: [], backups: [], offHost: {},
       } }));
@@ -589,7 +589,7 @@ test.describe('Operator attention list', () => {
   });
 
   test('groups every decision-event class and counts exactly the visible rows', async ({ page }) => {
-    await page.route('**/api/workbenches', route => route.fulfill({
+    await page.route('**/api/workbenches*', route => route.fulfill({
       status: 200, contentType: 'application/json', body: JSON.stringify({ items: [] }),
     }));
     await page.route('**/api/v1/management/credential-inventory', route => route.fulfill({
@@ -679,7 +679,7 @@ test.describe('Operator attention list', () => {
           `Grade ${i === 4 ? 'B' : i === 7 ? 'C' : 'A'} · ${i === 4 ? 2 : 0} concerns.`)),
       row('batch', 'batch.red', null, 'Batch gate', 'Three tests failed.'),
     ];
-    await page.route('**/api/workbenches', route => route.fulfill({
+    await page.route('**/api/workbenches*', route => route.fulfill({
       status: 200, contentType: 'application/json', body: JSON.stringify({ items: [{
         projectName: 'Owner day', workbench: { id: 'concept', key: 'DOC-17',
           title: 'Concept Dossier', status: 'decision-pending', openDecisionCount: 2,
@@ -775,7 +775,7 @@ test.describe('Decision Desk', () => {
       state: 'ok', stale: false, generatedAt: observedAt, warnings: [], backups: [], offHost: {},
     } }));
     await page.route('**/api/v1/management/credential-inventory', route => route.fulfill({ json: { generatedAt: observedAt, items: [] } }));
-    await page.route('**/api/workbenches', route => route.fulfill({ json: { items: recorded ? [] : [{
+    await page.route('**/api/workbenches*', route => route.fulfill({ json: { items: recorded ? [] : [{
       projectName: project, workbench: {
         id: 'release-guide', title: 'Release checklist Dossier', status: 'decision-pending',
         openDecisionCount: 1, updatedAtUtc: observedAt,
@@ -974,7 +974,7 @@ test.describe('Decision Desk', () => {
     const owner = { label: 'Dossier', href: '/api/projects/release-control/workbenches/release-guide' };
     const unavailable = { state: 'unavailable' };
     await page.route('**/api/operator/attention', route => route.fulfill({ json: { items: [], count: 0 } }));
-    await page.route('**/api/workbenches', route => route.fulfill({ json: { items: [{
+    await page.route('**/api/workbenches*', route => route.fulfill({ json: { items: [{
       projectName: project, workbench: { id: dossierId, title, status: 'decision-pending',
         openDecisionCount: open.length, updatedAtUtc: observedAt },
     }] } }));
@@ -1075,7 +1075,7 @@ test.describe('Decision Desk', () => {
       await pending;
       await route.fulfill({ json: { items: [], count: 0 } });
     });
-    await page.route('**/api/workbenches', route => route.fulfill({ json: { items: [] } }));
+    await page.route('**/api/workbenches*', route => route.fulfill({ json: { items: [] } }));
     await gotoStudio(page);
     await page.getByTestId('studio-attention-trigger').press('Enter');
     const heading = page.getByRole('heading', { name: 'Decisions', exact: true });

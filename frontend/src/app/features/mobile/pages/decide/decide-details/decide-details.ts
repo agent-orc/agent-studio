@@ -4,7 +4,7 @@ import { cardKeyOf, proofText, type DecideQuestion } from '../../../../decide';
 import { MobileLinkDirective } from '../../../kit/mobile-link/mobile-link';
 import { readableFacts } from '../models/decide-text';
 
-/** The rows below the answer: everything else Studio knows of the question with its files, its card, and the document it stands in. */
+/** The rows below the answer: everything else Studio knows of the question with its files, and its card or the document it stands in. */
 @Component({
   selector: 'app-mobile-decide-details',
   imports: [MobileLinkDirective, MobileSheetComponent],

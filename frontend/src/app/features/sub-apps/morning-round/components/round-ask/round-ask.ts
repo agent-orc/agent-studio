@@ -1,17 +1,22 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
 import { rxResource } from '@angular/core/rxjs-interop';
+import { map } from 'rxjs';
 import { withRouteSegment } from '../../../../../core/navigation/url-hash.util';
 import { PublicDemoModeService } from '../../../../../services/public-demo-mode.service';
 import { TaskService } from '../../../../../services/task.service';
 import { OrchestratorChatSessionsStore, unavailableReason, type FollowUpSendBody } from '../../../../orchestrator';
 import { SubAppLeaveGuard } from '../../../services/sub-app-leave-guard';
-import { askBody, cannotAnswer, isOpen, pageExcerpt, projectChat, type AskedMember, type PreparedAnswer, type RoundAsk } from '../../models/round-ask';
+import { askBody, cannotAnswer, isOpen, mayAskColleague, projectChat, teamAsked, type AskedMember, type RoundAsk } from '../../models/round-ask';
+import { ALL } from '../../models/round-address';
 import type { SourceContext } from '../../models/round-page';
 import type { RoundProject } from '../../models/round-project';
 import { RoundAskService } from '../../services/round-ask.service';
-import { RoundAskItemComponent } from '../round-ask-item/round-ask-item';
+import { RoundAskItemComponent, type Continued } from '../round-ask-item/round-ask-item';
 
-/** The person types a question to the member of the page; the member answers in the project chat and here. */
+/**
+ * The person types a question to the member of the page, who answers in the project chat and here. On the
+ * start page the chief of staff answers for the team, or the Studio chat while no chief of staff can.
+ */
 @Component({
   selector: 'app-round-ask',
   imports: [RoundAskItemComponent],
@@ -28,24 +33,38 @@ export class RoundAskComponent {
 
   readonly member = input.required<AskedMember>();
   readonly project = input.required<RoundProject>();
-  /** What the member says on this page. */
-  readonly sentence = input.required<string>();
-  /** The prepared questions opened so far. */
-  readonly opened = input.required<readonly PreparedAnswer[]>();
+  /** What the page says; the member reads it with the question. Null while it loads, and nothing is sent then. */
+  readonly excerpt = input.required<string | null>();
 
   private readonly chat = computed(() => projectChat(this.project()));
   protected readonly preview = rxResource({
     params: () => this.demo.readOnly() ? undefined : { chat: this.chat(), member: this.member().id },
-    stream: ({ params }) => this.tasks.previewOrchestratorChatRecipient(params.chat, ''),
+    stream: ({ params }) => this.tasks.previewOrchestratorChatRecipient(params.chat, '').pipe(map(answer => {
+      // An answer of another shape is a failed read; read in the template it would stop the whole page.
+      if (!Array.isArray(answer?.candidates)) throw new Error('The answer names no candidates.');
+      return answer;
+    })),
   });
-  /** Why nobody can ask here; null while the member can answer or it is not known yet. */
+  protected readonly team = computed(() => this.member().page === ALL);
+  private readonly unable = computed(() => this.preview.hasValue()
+    ? cannotAnswer(this.preview.value(), this.member(), reason => unavailableReason(reason, 'project')) : null);
+  /** Why nobody can ask here; null while somebody can answer or it is not known yet. */
   protected readonly refusal = computed(() => {
     if (this.demo.readOnly()) return 'The public demo takes no questions.';
-    return this.preview.hasValue() ? cannotAnswer(this.preview.value(), this.member(), reason => unavailableReason(reason, 'project')) : null;
+    return this.team() ? null : this.unable();
   });
-  protected readonly asks = computed(() => this.service.of(this.chat(), this.member().id));
-  protected readonly draft = computed(() => this.service.draft(this.chat(), this.member().id));
-  protected readonly canAsk = computed(() => this.draft().trim().length > 0 && !this.asks().some(isOpen));
+  /** Who gets the next typed question. */
+  private readonly recipient = computed(() => this.team() && this.unable() ? teamAsked(null) : this.member());
+  protected readonly hint = computed(() => {
+    const project = this.project().name;
+    if (!this.team()) return `${this.member().name} answers in the chat of ${project}.`;
+    return this.recipient().id ? `${this.member().name} answers for the team in the chat of ${project} and can name a colleague who knows more.`
+      : `No chief of staff is active in ${project}. Your question goes to the Studio chat.`;
+  });
+  protected readonly asks = computed(() => this.service.of(this.chat(), this.member().page));
+  protected readonly mayGoOn = computed(() => !this.team() || mayAskColleague(this.asks()));
+  protected readonly draft = computed(() => this.service.draft(this.chat(), this.member().page));
+  protected readonly canAsk = computed(() => this.excerpt() !== null && this.draft().trim().length > 0 && !this.asks().some(isOpen));
 
   // The lanes of the cards the answers name.
   private readonly lanes = rxResource({
@@ -54,11 +73,11 @@ export class RoundAskComponent {
     stream: ({ params }) => this.tasks.getReferenceStatuses(params.split(' ')),
   });
   protected readonly context = computed<SourceContext>(() => ({
-    project: this.project(), memberId: this.member().id, cards: this.lanes.hasValue() ? this.lanes.value() : [],
+    project: this.project(), memberId: this.team() ? '' : this.member().id ?? '', cards: this.lanes.hasValue() ? this.lanes.value() : [],
   }));
 
   protected write(event: Event): void {
-    this.service.write(this.chat(), this.member().id, (event.target as HTMLTextAreaElement).value);
+    this.service.write(this.chat(), this.member().page, (event.target as HTMLTextAreaElement).value);
   }
 
   protected onEnter(event: Event): void {
@@ -71,13 +90,13 @@ export class RoundAskComponent {
   protected ask(): void {
     if (!this.canAsk()) return;
     const text = this.draft();
-    this.service.write(this.chat(), this.member().id, '');
-    this.send(this.body(text));
+    this.service.write(this.chat(), this.member().page, '');
+    this.send(this.recipient(), this.body(text));
   }
 
   /** The person takes the handover a member proposed; the server finds the next member in the offer. */
-  protected goOn(reply: { readonly text: string; readonly turnId: string }): void {
-    this.send({ ...this.body(reply.text), recipient: undefined, handover: { turnId: reply.turnId } });
+  protected goOn({ text, turnId, to }: Continued): void {
+    this.send({ ...this.member(), ...to }, { ...this.body(text), recipient: undefined, handover: { turnId } });
   }
 
   protected lastOf(ask: RoundAsk): boolean {
@@ -93,10 +112,10 @@ export class RoundAskComponent {
   }
 
   private body(text: string): FollowUpSendBody {
-    return askBody(text, this.member(), this.project(), pageExcerpt(this.member().name, this.sentence(), this.opened()));
+    return askBody(text, this.recipient(), this.project(), this.excerpt() ?? '');
   }
 
-  private send(body: FollowUpSendBody): void {
-    void this.service.ask(this.chat(), this.member(), body);
+  private send(to: AskedMember, body: FollowUpSendBody): void {
+    void this.service.ask(this.chat(), to, body);
   }
 }

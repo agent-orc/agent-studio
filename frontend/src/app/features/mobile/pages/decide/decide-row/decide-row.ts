@@ -16,7 +16,8 @@ export class DecideRowComponent {
   readonly item = input.required<DecideItem>();
 
   protected readonly list = inject(DecideListService);
-  protected readonly cardKey = computed(() => cardKeyOf(this.item()));
   protected readonly icon = computed(() => KIND_ICONS[kindName(this.item())]);
+  /** The card the item is about; the row then links to its page, too. */
+  protected readonly cardKey = computed(() => cardKeyOf(this.item()));
   protected readonly text = computed(() => rowText(this.item(), Date.now()));
 }

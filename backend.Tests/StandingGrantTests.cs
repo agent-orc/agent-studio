@@ -67,7 +67,7 @@ public sealed class StandingGrantTests : IDisposable
         Assert.Equal(OperatorPolicyReasons.GrantRequired, Admit().Reason);
         Assert.Equal(StandingGrantStates.Expired, _store.ToStandingGrantResponse(_store.ListStandingGrants().Single(item => item.Id == grant.Id)).State);
         Assert.Equal("standing-grant-ended", Refused(() =>
-            _store.RenewStandingGrant(grant.Id, new RenewStandingGrantRequest(null), SteppedUpOwner())).Code);
+            _store.RenewStandingGrant(grant.Id, new RenewStandingGrantRequest(null), SteppedUpOwner(StepUpActions.StandingGrantRenew))).Code);
     }
 
     [Fact]
@@ -76,17 +76,17 @@ public sealed class StandingGrantTests : IDisposable
         var grant = Issue(days: 2);
         Assert.True(Admit().Admitted);
         _clock.Advance(TimeSpan.FromDays(1));
-        var renewed = _store.RenewStandingGrant(grant.Id, new RenewStandingGrantRequest(10), SteppedUpOwner());
+        var renewed = _store.RenewStandingGrant(grant.Id, new RenewStandingGrantRequest(10), SteppedUpOwner(StepUpActions.StandingGrantRenew));
         Assert.Equal((Now.AddDays(10), _ownerId), (renewed.ExpiresAt, renewed.RenewedBy));
         Assert.Equal("invalid-lifetime", Refused(() =>
-            _store.RenewStandingGrant(grant.Id, new RenewStandingGrantRequest(31), SteppedUpOwner())).Code);
+            _store.RenewStandingGrant(grant.Id, new RenewStandingGrantRequest(31), SteppedUpOwner(StepUpActions.StandingGrantRenew))).Code);
 
         var revoked = _store.RevokeStandingGrant(grant.Id, new RevokeStandingGrantRequest("Done with the overnight run"), _ownerId);
         Assert.Equal((Now, "Done with the overnight run"), (revoked.RevokedAt!.Value, revoked.RevokeReason));
         // No clock advance: the very next request after the revocation is refused.
         Assert.Equal(OperatorPolicyReasons.GrantRequired, Admit().Reason);
         Assert.Equal("standing-grant-ended", Refused(() =>
-            _store.RenewStandingGrant(grant.Id, new RenewStandingGrantRequest(null), SteppedUpOwner())).Code);
+            _store.RenewStandingGrant(grant.Id, new RenewStandingGrantRequest(null), SteppedUpOwner(StepUpActions.StandingGrantRenew))).Code);
     }
 
     [Fact]
@@ -157,7 +157,7 @@ public sealed class StandingGrantTests : IDisposable
     {
         var start = _store.ControlPlaneAudit.HeadSequence;
         var grant = Issue();
-        _store.RenewStandingGrant(grant.Id, new RenewStandingGrantRequest(3), SteppedUpOwner());
+        _store.RenewStandingGrant(grant.Id, new RenewStandingGrantRequest(3), SteppedUpOwner(StepUpActions.StandingGrantRenew));
         _store.RevokeStandingGrant(grant.Id, new RevokeStandingGrantRequest("Rotation"), _ownerId);
         var second = Issue();
         _store.DisableOperatorAgent(_agentId, _ownerId);
@@ -226,14 +226,13 @@ public sealed class StandingGrantTests : IDisposable
             scope ?? new StandingGrantScope(OperatorScopeKinds.Project, "alpha"), rate, window, days, reason);
 
     /// <summary>A fresh Owner session right after a second-factor step-up; the fake clock may have outrun older sessions.</summary>
-    private HumanPrincipal SteppedUpOwner()
+    private HumanPrincipal SteppedUpOwner(string action = StepUpActions.StandingGrantIssue)
     {
         _clock.Advance(TimeSpan.FromSeconds(30));
         var session = _store.Login("first.owner", Password, "standing-grant-tests", SecondFactorCodes.CurrentTotp(_totpSecret, Now)).SessionToken;
         var owner = _store.AuthenticateSession(session)!;
         _clock.Advance(TimeSpan.FromSeconds(30));
-        _store.VerifyStepUp(owner, SecondFactorCodes.CurrentTotp(_totpSecret, Now));
-        return owner;
+        return _store.ConfirmStepUp(owner, action, SecondFactorCodes.CurrentTotp(_totpSecret, Now));
     }
 
     private static SecurityOperationException Refused(Action action) => Assert.Throws<SecurityOperationException>(action);

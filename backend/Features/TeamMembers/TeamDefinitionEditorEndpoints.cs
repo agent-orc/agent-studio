@@ -1,6 +1,7 @@
 using System.Text.Json;
 using AgentStudio.Registry;
 using AgentStudio.Security;
+using AgentStudio.StudioData;
 
 namespace AgentStudio.TeamMembers;
 
@@ -28,6 +29,9 @@ internal static class TeamDefinitionEditorEndpoints
         group.RequirePermission(IamPermissions.WorkspaceAdminister);
         group.MapPost("/load", (HttpContext context, TeamDefinitionEditor editor) =>
             Execute(context, scope, (team, owner) => Results.Ok(editor.Load(team, owner.User))));
+        // A POST like /load: it reads the Git history, which a GET request must not start (AGT-3321).
+        group.MapPost("/presentation/versions", (HttpContext context, StudioDataRepository data) =>
+            Execute(context, scope, (team, _) => Results.Ok(TeamPresentationHistory.Read(data, team))));
         group.MapPost("/check", (HttpContext context, JsonElement draft, TeamDefinitionEditor editor) =>
             Execute(context, scope, (team, _) => Results.Ok(editor.Check(team, TeamDefinition.Parse(draft.GetRawText())))));
         group.MapPost("/publish", (HttpContext context, JsonElement request, TeamDefinitionEditor editor) =>

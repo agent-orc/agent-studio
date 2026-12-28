@@ -5,10 +5,10 @@
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
   </button>
   @if (cardKey(); as key) {
-    <a class="m-row m-row--slim" appMobileLink="card" [subPath]="[key]" data-testid="decide-card">
-      <div><h3>Open the card</h3></div>
+    <div class="m-row m-row--slim m-open" data-testid="decide-card">
+      <div><h3><a appMobileLink="card" [subPath]="[key]">Open the card</a></h3></div>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
-    </a>
+    </div>
   }
   @if (document(); as document) {
     <div class="m-row m-open" data-testid="decide-document">

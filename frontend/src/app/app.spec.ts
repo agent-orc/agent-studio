@@ -115,8 +115,14 @@ describe('App boot board reads (AGT-3088)', () => {
     (app as unknown as { initializeStudio(): void }).initializeStudio();
     expect(loadWatchPaths).toHaveBeenCalledWith(false);
 
+    // Only the registry tells whether a workspace limits the board of all projects (AGT-5641).
+    TestBed.tick();
+    expect(http.match(boardRequest)).toHaveLength(0);
+    TestBed.inject(ProjectLookupService).setWorkspaces([]);
+    TestBed.tick();
     const boot = http.match(boardRequest);
     expect(boot).toHaveLength(1);
+    expect(boot[0].request.params.has('full')).toBe(false);
     const refresh = vi.spyOn(taskService, 'refresh');
     http.expectOne(watchPathsRequest).flush([{ name: 'demo', path: 'C:/demo' }]);
     for (const request of http.match('/api/v1/projects')) request.flush([]);

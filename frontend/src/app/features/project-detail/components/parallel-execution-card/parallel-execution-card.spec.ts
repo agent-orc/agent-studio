@@ -21,7 +21,7 @@ describe('ParallelExecutionCardComponent', () => {
     fixture.componentRef.setInput('projectName', 'Agent Studio');
     fixture.detectChanges();
     const http = TestBed.inject(HttpTestingController);
-    http.expectOne('/api/projects/settings').flush(settings);
+    http.expectOne('/api/projects/settings?project=Agent%20Studio').flush(settings);
     fixture.detectChanges();
     return { fixture, http };
   }

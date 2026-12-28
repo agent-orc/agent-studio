@@ -4,6 +4,7 @@ import { basename, join } from 'node:path';
 import { expect, test, type APIResponse, type Locator, type Page } from '@playwright/test';
 import { setTheme } from '../helpers/theme';
 import { openWorkspaceManagement } from '../helpers/studio-nav';
+import { purposeOf } from '../helpers/step-up';
 import { totp } from '../helpers/totp';
 import type { TeamDefinition, TeamEditorState, TeamPublication } from '../../src/app/features/team-member-team/team-editor.model';
 
@@ -23,6 +24,14 @@ async function json<T>(response: APIResponse): Promise<T> {
   const body = await response.text();
   expect(response.ok(), `${response.status()} ${response.url()} ${body}`).toBe(true);
   return JSON.parse(body) as T;
+}
+
+/** The refused change is named above the code field; the code admits only that change. */
+async function confirmStepUp(scope: Locator, code: string, sentence: string) {
+  await expect(scope.getByTestId('step-up-action')).toContainText(sentence);
+  await scope.getByLabel('Authenticator or recovery code').fill(code);
+  await scope.getByRole('button', { name: 'Verify code' }).click();
+  await expect(scope.getByRole('alert')).toHaveCount(0);
 }
 
 async function dragConnection(page: Page, from: string, to: string) {
@@ -205,11 +214,13 @@ test('the owner checks and publishes a project team and sees both members of a h
   const workspaceRoute = `/api/workspaces/${workspace.id}/team`;
 
   async function activate(roleId: string, displayName: string | undefined, recoveryIndex: number, place: { kind: string; id: string }) {
-    const verified = await page.request.post('/api/auth/step-up', { headers, data: { code: recoveryCodes[recoveryIndex] } });
+    const path = `/api/workspaces/${workspace.id}/team-members/instances`;
+    const data = { roleId, displayName, place };
+    const verified = await page.request.post('/api/auth/step-up', {
+      headers, data: { code: recoveryCodes[recoveryIndex], purpose: purposeOf('team-member.change', path, data) },
+    });
     expect(verified.ok(), await verified.text()).toBe(true);
-    return json<CreatedMember>(await page.request.post(`/api/workspaces/${workspace.id}/team-members/instances`, {
-      headers, data: { roleId, displayName, place },
-    }));
+    return json<CreatedMember>(await page.request.post(path, { headers, data }));
   }
 
   const place = { kind: 'project', id: project.id };
@@ -241,7 +252,8 @@ test('the owner checks and publishes a project team and sees both members of a h
   const unprovisionedProjectReads = new Set<string>([new URL(
     `/api/workspaces/${workspace.id}/team-members/instances/quality-lead-demo-app/profile`, page.url()).href]);
   page.on('console', message => {
-    const expectedStepUp = message.location().url.endsWith('/team-templates/place')
+    // The first attempt of a protected change is refused, and the dialog then names that change.
+    const expectedStepUp = /\/(team-templates\/place|hiring\/hire)$/.test(message.location().url)
       && message.text().includes('403 (Forbidden)');
     const expectedMissing = unprovisionedProjectReads.has(message.location().url)
       && message.text().includes('404 (Not Found)');
@@ -311,8 +323,6 @@ test('the owner checks and publishes a project team and sees both members of a h
   await expect(surface.getByTestId(`team-node-${cost.instanceId}`)).toBeVisible();
   await surface.getByRole('button', { name: 'Remove team member' }).click();
   await expect(surface.getByTestId(`team-node-${cost.instanceId}`)).toHaveCount(0);
-  const verified = await page.request.post('/api/auth/step-up', { headers, data: { code: recoveryCodes[3] } });
-  expect(verified.ok(), await verified.text()).toBe(true);
   await surface.getByRole('button', { name: 'Add team member' }).click();
   const hiring = surface.getByTestId('hiring');
   await hiring.getByLabel('Charter focus').fill('Make release notes easier to verify');
@@ -339,6 +349,8 @@ test('the owner checks and publishes a project team and sees both members of a h
   const hireName = (await hire.innerText()).replace(/^Hire /, '');
   await hire.click();
   await expect(hiring.getByTestId('change-cost-after')).toBeVisible();
+  await hiring.getByTestId('change-preview-confirm').click();
+  await confirmStepUp(hiring, recoveryCodes[3], `You confirm: hire ${hireName}`);
   await hiring.getByTestId('change-preview-confirm').click();
   const inspector = surface.getByTestId('team-member-inspector');
   await expect(inspector.getByRole('heading', { name: hireName, exact: true })).toBeVisible();
@@ -394,9 +406,9 @@ test('the owner checks and publishes a project team and sees both members of a h
   await expect(comparison).toContainText('With second opinion');
 
   await catalog.getByRole('button', { name: 'Delivery team v3', exact: true }).click();
-  const ready = await page.request.post('/api/auth/step-up', { headers, data: { code: recoveryCodes[4] } });
-  expect(ready.ok(), await ready.text()).toBe(true);
   await catalog.getByLabel('Destination').selectOption(destination.id);
+  await catalog.getByRole('button', { name: 'Place team', exact: true }).click();
+  await confirmStepUp(catalog, recoveryCodes[4], 'You confirm: place the team Delivery team in Demo Platform.');
   await catalog.getByRole('button', { name: 'Place team', exact: true }).click();
   await expect(catalog.getByRole('status').filter({ hasText: 'Published team version 1 in Demo Platform.' })).toBeVisible();
   const placed = await json<TeamEditorState>(await page.request.post(destinationRoute + '/load', { headers }));
@@ -432,8 +444,6 @@ test('the owner checks and publishes a project team and sees both members of a h
   await naming.selectOption('V3');
   await surface.getByRole('button', { name: 'Check', exact: true }).click();
   await expect(surface.getByRole('region', { name: 'Draft check' })).toContainText('No errors or warnings');
-  const namingStepUp = await page.request.post('/api/auth/step-up', { headers, data: { code: recoveryCodes[5] } });
-  expect(namingStepUp.ok(), await namingStepUp.text()).toBe(true);
   await surface.getByRole('button', { name: 'Publish', exact: true }).click();
   await expect(surface.getByTestId('team-naming-preview')).toContainText('existing names stay');
   await surface.getByTestId('change-preview-confirm').click();
@@ -582,6 +592,7 @@ test('the owner checks and publishes a project team and sees both members of a h
   await expect(dialog.getByTestId('onboard-project-step-team')).toContainText('Verify to place');
   const factor = dialog.getByLabel('Authenticator or recovery code');
   await expect(factor).toBeVisible();
+  await expect(dialog.getByTestId('step-up-action')).toContainText('in Starter website.');
   await capturePanel(page, dialog, 'starter-placement-step-up-390');
   const starterRoute = `/api/projects/${created.id}/team/load`;
   expect((await json<TeamEditorState>(await page.request.post(starterRoute, { headers }))).version).toBeNull();

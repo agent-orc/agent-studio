@@ -58,9 +58,9 @@ describe('phone view route', () => {
     expect(parentRoute({ page: 'read', subPath: ['p', 'd'] })).toEqual({ page: 'read', subPath: ['p'] });
     expect(parentRoute({ page: 'team', subPath: ['goal', 'p', 'k'] }, [])).toEqual({ page: 'team', subPath: [] });
     expect(parentRoute({ page: 'now', subPath: [] })).toEqual({ page: 'today', subPath: [] });
+    expect(parentRoute({ page: 'card', subPath: ['AGT-1'] })).toEqual({ page: 'today', subPath: [] });
     expect(parentRoute({ page: 'journal', subPath: [] })).toEqual({ page: 'today', subPath: [] });
     expect(parentRoute({ page: 'journal', subPath: ['deploy:d-1'] })).toEqual({ page: 'journal', subPath: [] });
-    expect(parentRoute({ page: 'card', subPath: ['AGT-1'] })).toEqual({ page: 'today', subPath: [] });
     expect(parentRoute({ page: 'team', subPath: [] })).toBeNull();
     // A tab with its own address is no page below another one.
     expect(parentRoute({ page: 'team', subPath: ['goals'] })).toBeNull();

@@ -28,11 +28,11 @@
     }
     @if (view.server.running !== null) {
       <h2 class="m-section">Running cards</h2>
-      @if (view.cards.length > 0) {
+      @if (view.server.cards.length > 0) {
         <div class="m-list" data-testid="server-cards">
-          @for (card of view.cards; track card.key) {
+          @for (card of view.server.cards; track card.key) {
             <div class="m-row m-open">
-              <div><h3><a [href]="card.address">{{ card.title }}</a></h3><p>{{ card.project }}</p></div>
+              <div><h3><a appMobileLink="card" [subPath]="[card.key]">{{ card.title }}</a></h3><p>{{ card.project }}</p></div>
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
             </div>
           }

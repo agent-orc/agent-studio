@@ -1,4 +1,4 @@
-import type { InstructionSource } from './operator-approval.model';
+import type { InstructionSource, OperatorConfirmationLevel } from './operator-approval.model';
 
 export interface OperatorBatchItem {
   index: number;
@@ -19,5 +19,7 @@ export interface OperatorBatch {
   instructionSourceText?: string | null;
   expiresAt: string;
   state: string;
+  /** The confirmation level the batch was submitted at; absent on older batches. */
+  level?: OperatorConfirmationLevel | null;
   items: OperatorBatchItem[];
 }

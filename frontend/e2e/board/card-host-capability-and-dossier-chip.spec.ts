@@ -146,7 +146,7 @@ async function installRoutes(page: Page): Promise<void> {
   await page.route('**/api/operator/attention', route => json(route, { items: [], count: 0 }));
   await page.route('**/api/operator/backups', route => json(route, { state: 'ok', warnings: [], backups: [], offHost: {} }));
   await page.route('**/api/watcher/stalls', route => json(route, { cases: [], count: 0 }));
-  await page.route('**/api/workbenches', route => json(route, {
+  await page.route('**/api/workbenches*', route => json(route, {
     items: [{
       projectName: PROJECT,
       workbench: {

@@ -1,3 +1,4 @@
+import { sendConfirmed, type StepUpRequestContent } from '../../../models/step-up.model';
 import { stepUpMessage } from '../../../services/step-up-error';
 import { HttpClient, HttpErrorResponse, HttpParams } from '@angular/common/http';
 import { Injectable, inject, signal } from '@angular/core';
@@ -110,10 +111,14 @@ export class OperatorAgentsService {
     return this.loadActivity();
   }
 
+  rearmRequest(agentId: string, sessionId: string, classId: string): StepUpRequestContent {
+    return { method: 'POST', url: `${OPERATORS}/${encodeURIComponent(agentId)}/sessions/${encodeURIComponent(sessionId)}/rearm`, body: { classId } };
+  }
+
   async rearm(agentId: string, sessionId: string, classId: string): Promise<boolean> {
     this.busy.set(true); this.error.set(null);
     try {
-      await firstValueFrom(this.http.post(`${OPERATORS}/${encodeURIComponent(agentId)}/sessions/${encodeURIComponent(sessionId)}/rearm`, { classId }));
+      await firstValueFrom(sendConfirmed(this.http, this.rearmRequest(agentId, sessionId, classId)));
       await this.load();
       return true;
     } catch (failure: unknown) {

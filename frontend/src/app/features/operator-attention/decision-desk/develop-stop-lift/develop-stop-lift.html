@@ -16,7 +16,7 @@
         [value]="reason()" (input)="reason.set($any($event.target).value)"></textarea>
     </label>
     <app-owner-step-up codeLabel="Verify and lift" inputTestId="develop-stop-lift-step-up"
-      [disabled]="!ready() || pending()" (pendingChange)="verifying.set($event)" (verified)="lift()" />
+      [purpose]="purpose()" missingText="Write the reason first. Your confirmation is given for exactly this lift." [disabled]="pending()" (pendingChange)="verifying.set($event)" (verified)="lift()" />
     @if (error()) { <p role="alert">{{ error() }}</p> }
     <div class="actions">
       <button type="button" class="btn" [disabled]="pending() || verifying()" (click)="open.set(false)">Cancel</button>

@@ -122,7 +122,7 @@
             @if (staged(); as approval) {
               <p data-testid="runner-setup-handoff-staged" role="status">Handoff staged for {{ approval.runnerId }}. Start the task before {{ approval.expiresAt | date:'shortTime' }}.</p>
             } @else if (canAuthorize()) {
-              <app-owner-step-up codeLabel="Verify and stage handoff" inputTestId="runner-setup-owner-code"
+              <app-owner-step-up [purpose]="handoff()" codeLabel="Verify and stage handoff" inputTestId="runner-setup-owner-code"
                 [disabled]="staging()" (pendingChange)="verifying.set($event)" (verified)="stageHandoff()" />
             }
             @if (staging()) { <p role="status">Staging the handoff on the host…</p> }

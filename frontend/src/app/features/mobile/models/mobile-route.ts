@@ -3,8 +3,8 @@ import { isBriefStage } from './brief-stage';
 
 /**
  * The pages of the phone view. `project` (one project) and `server` (one server) stand below Projects,
- * `now` (Operations) and `journal` below Today; they have no tab, nor has `card`,
- * which always names one card: `#/m/card/<key>` (AGT-5587).
+ * `now` (Operations) and `journal` below Today; they have no tab, nor has `card`, which always names
+ * one card: `#/m/card/<key>` (AGT-5587).
  */
 const MOBILE_PAGE_IDS = ['today', 'decide', 'projects', 'project', 'server', 'read', 'team', 'now', 'journal', 'card'] as const;
 export type MobilePageId = typeof MOBILE_PAGE_IDS[number];

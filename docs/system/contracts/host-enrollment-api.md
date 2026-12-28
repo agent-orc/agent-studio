@@ -50,8 +50,12 @@ Use an active Owner browser session and follow Studio's same-origin policy.
 Send the session's `X-CSRF-Token` header on POST requests. Approval also
 requires step-up in the same session through `POST /api/auth/step-up`. Verify
 with an authenticator or recovery `code`, or a `passkey` assertion using
-`POST /api/auth/passkeys/step-up-options`. Approval consumes the verification,
-which is valid for up to five minutes.
+`POST /api/auth/passkeys/step-up-options`. Send `purpose` with the code or with
+the passkey options: `action` is `host-enrollment.approve`, and `method`,
+`path`, `query`, and `body` are those of the approval request. See the
+[security overview](../../operations/security/overview.md) for the fields.
+Approval consumes the verification, which admits only that request and is valid
+for up to five minutes.
 
 | Route | Request body | Success response |
 |---|---|---|
@@ -94,7 +98,7 @@ Enrollment errors have a JSON body with `error` and `message`. Branch on the
 |---|---|
 | `400` | Start rejects `invalid-host-name`, `invalid-purpose`, `invalid-host-facts`, `invalid-projects`, or `invalid-enrollment-proof`. Approval rejects `projects-required` for a missing or null array, `unknown-project` for an invalid or inactive ID, or `enrollment-project-widening` for a project outside the request. |
 | `401` | `invalid-enrollment-proof` on redeem if the proof is malformed or fails verification. `authentication-required` for Owner routes without a human session. |
-| `403` | Owner route denials include `owner-required`, `csrf-invalid` for browser mutations, and `step-up-required` on approval. |
+| `403` | Owner route denials include `owner-required`, `csrf-invalid` for browser mutations, and on approval `step-up-required`, or `step-up-other-action` when the verification was given for another request or other projects. |
 | `404` | `enrollment-request-not-found` if the ID is unknown or its record has been pruned. |
 | `409` | A decision requires `pending`, and redemption requires `approved`. When the current state differs, the code is `enrollment-request-<status>`, for example `enrollment-request-pending` on early redemption or `enrollment-request-used` on a second redemption. |
 | `426` | `https-required` for HTTP on networked Studio. |

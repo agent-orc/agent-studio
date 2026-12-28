@@ -102,7 +102,7 @@ async function installRoutes(page: Page, cards: Card[]): Promise<void> {
   await page.route('**/api/environment**', (route) => json(route, {
     isDev: false, devTools: { updateStableEnabled: false, deleteE2EJobsEnabled: false },
   }));
-  await page.route('**/api/projects/settings', (route) => json(route, Object.fromEntries(
+  await page.route('**/api/projects/settings*', (route) => json(route, Object.fromEntries(
     [APP, PLATFORM].map((name) => [name, { laneSortStrategies: { '2-ready': 'lane-entry' } }]),
   )));
   await page.route(/\/api\/v1\/studio\/runner\/status(\?|$)/, (route) => json(route, {

@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TestBed } from '@angular/core/testing';
-import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
+import { sessionSecurityInterceptor } from '../../../services/session-security.interceptor';
 import { AuthSessionState, type AuthStatus } from '../../../services/auth.service';
 import { FakeDeviceCopy } from './device-copy.fake';
 import { DeviceCopyStore } from './device-copy.store';
@@ -26,7 +27,7 @@ describe('TeamBriefService', () => {
     stored = localStorage.getItem('studio.workspaceScope');
     localStorage.removeItem('studio.workspaceScope');
     copy = new FakeDeviceCopy();
-    TestBed.configureTestingModule({ providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(),
+    TestBed.configureTestingModule({ providers: [provideZonelessChangeDetection(), provideHttpClient(withInterceptors([sessionSecurityInterceptor])), provideHttpClientTesting(),
       { provide: DeviceCopyStore, useValue: copy }] });
     service = TestBed.inject(TeamBriefService);
     http = TestBed.inject(HttpTestingController);
@@ -85,7 +86,10 @@ describe('TeamBriefService', () => {
     const refused = service.renew();
     await settle();
     http.expectOne(url('main') + '/renew-grants').flush({ error: 'step-up-required' }, { status: 403, statusText: 'Forbidden' });
-    expect(await refused).toEqual({ kind: 'step-up' });
+    expect(await refused).toEqual({ kind: 'step-up', target: {
+      action: 'team-grants.renew', method: 'POST', url: url('main') + '/renew-grants', body: {},
+      sentence: 'You confirm: renew the permission of the team.',
+    } });
     const renewed = service.renew();
     await settle();
     http.expectOne(url('main') + '/renew-grants').flush({ grants: [] });

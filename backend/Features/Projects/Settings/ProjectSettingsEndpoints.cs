@@ -121,6 +121,11 @@ public record SetCauseBreakerRequest
 /// </summary>
 public static class ProjectSettingsEndpoints
 {
+    /// <summary>The sort strategy of every lane, defaults filled in.</summary>
+    private static Dictionary<string, string> ResolvedLaneSort(ProjectSettings settings)
+        => TaskStates.All.ToDictionary(
+            lane => lane, lane => LaneSortStrategies.Resolve(settings, lane), StringComparer.OrdinalIgnoreCase);
+
     public static void MapProjectSettingsEndpoints(this WebApplication app)
     {
         app.MapGet("/api/projects/{projectName}/acceptance-rail", (HttpContext context, string projectName,
@@ -361,7 +366,11 @@ public static class ProjectSettingsEndpoints
         app.MapGet("/api/projects/execution-capability", (TaskRunnerService runner) =>
             Results.Ok(new { localCodingAdmitted = runner.AllowsLocalCoding }));
 
+        // project=<name or id> answers only that project's entry, and view=board
+        // only what the board reads of each project (AGT-5641).
         app.MapGet("/api/projects/settings", (
+            string? project,
+            string? view,
             HttpContext context,
             ProjectSettingsService settings,
             ProjectRegistry projects,
@@ -369,9 +378,25 @@ public static class ProjectSettingsEndpoints
             IConfiguration configuration,
             TaskRunnerService runner) =>
         {
+            if (view is not (null or "" or "board"))
+                return Results.BadRequest(new { error = "Unknown settings view." });
             var all = settings.GetAll().AsEnumerable();
             if (context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is HumanPrincipal human)
                 all = all.Where(kv => ProjectAccessAuthorization.Allows(human.User, kv.Key, projects));
+            if (!string.IsNullOrWhiteSpace(project))
+            {
+                var name = projects.FindByIdOrDisplayName(project)?.DisplayName ?? project;
+                all = all.Where(kv => string.Equals(kv.Key, name, StringComparison.OrdinalIgnoreCase));
+            }
+            if (view == "board")
+                return Results.Ok(all.ToDictionary(
+                    kv => kv.Key,
+                    kv => new
+                    {
+                        pickupMode = ProjectExecutionPolicy.ResolvePickupMode(kv.Value),
+                        laneSortStrategies = ResolvedLaneSort(kv.Value),
+                    },
+                    StringComparer.OrdinalIgnoreCase));
             var projected = all.ToDictionary(
                 kv => kv.Key,
                 kv => new
@@ -433,10 +458,7 @@ public static class ProjectSettingsEndpoints
                     // F35: resolved per-lane strategy map (defaults filled in).
                     // The board uses this for the lane-header icon + the
                     // drag-disabled hint without a per-project round-trip.
-                    laneSortStrategies = TaskStates.All.ToDictionary(
-                        lane => lane,
-                        lane => LaneSortStrategies.Resolve(kv.Value, lane),
-                        StringComparer.OrdinalIgnoreCase),
+                    laneSortStrategies = ResolvedLaneSort(kv.Value),
                     // Per-step pipeline overrides (enabled / mode / model).
                     // Only the steps the operator has touched appear here;
                     // an absent step is on its built-in default.

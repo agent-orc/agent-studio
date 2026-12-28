@@ -5,7 +5,8 @@ import type { Observable } from 'rxjs';
 import { LoadingSurfaceComponent, PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { OwnerStepUpComponent } from '../../../components/owner-step-up/owner-step-up';
-import { stepUpErrorCode } from '../../../services/step-up-error';
+import { STEP_UP_ACTIONS, type StepUpTarget } from '../../../models/step-up.model';
+import { refusedStepUp } from '../../../services/step-up-error';
 import { editorMemberMessage, TEAM_RELATIONS, TEAM_RIGHTS, type RelationKind, type RightMode } from '../team-editor.model';
 import { TeamTemplateApi } from '../../../services/team-template-api';
 import { templateLabel, templatePath, versionKey, type TemplateCatalog, type TemplateChange, type TemplateEntry } from '../../../models/team-template.model';
@@ -34,7 +35,7 @@ export class TeamTemplateCatalogComponent {
   protected readonly changes = signal<TemplateChange[] | null>(null);
   protected readonly busy = signal<'load' | 'place' | 'compare' | null>('load');
   protected readonly error = signal('');
-  protected readonly verification = signal(false);
+  protected readonly verification = signal<StepUpTarget | null>(null);
   protected readonly published = signal<{ projectId: string | null; label: string; version: string } | null>(null);
   private readonly endpoint = computed(() => templatePath(this.workspaceId()));
   private readonly reloads = signal(0);
@@ -92,7 +93,7 @@ export class TeamTemplateCatalogComponent {
     this.destination.set(value);
     this.placementId = crypto.randomUUID();
     this.published.set(null);
-    this.verification.set(false);
+    this.verification.set(null);
     this.error.set('');
   }
 
@@ -106,7 +107,7 @@ export class TeamTemplateCatalogComponent {
     const place = this.destinations().find(candidate => (candidate.projectId ?? 'workspace') === this.destination());
     if (!entry || !place || this.busy()) return;
     this.request('place', this.templates.place(this.workspaceId(), entry.template, place.projectId, this.placementId), publication => {
-      this.verification.set(false);
+      this.verification.set(null);
       this.destination.set('');
       this.published.set({ projectId: place.projectId, label: place.name, version: publication.version });
       this.reload();
@@ -144,7 +145,11 @@ export class TeamTemplateCatalogComponent {
       },
       error: failure => {
         this.busy.set(null);
-        if (action === 'place') this.verification.set(stepUpErrorCode(failure) === 'step-up-required');
+        if (action === 'place') {
+          const place = this.destinations().find(candidate => (candidate.projectId ?? 'workspace') === this.destination());
+          this.verification.set(refusedStepUp(failure, STEP_UP_ACTIONS.teamMemberChange,
+            `You confirm: place the team ${this.selected()?.name ?? 'template'} in ${place?.name ?? 'the chosen place'}.`));
+        }
         const issues: { message: string; severity: string }[] | undefined = failure.error?.issues;
         this.error.set(issues?.find(issue => issue.severity === 'error')?.message ??
           editorMemberMessage(failure, action === 'place' ? 'The team could not be placed.' : 'The comparison could not be loaded.'));

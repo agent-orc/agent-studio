@@ -1,6 +1,7 @@
 import { JsonPipe } from '@angular/common';
 import { OwnerStepUpComponent } from '../../../../components/owner-step-up/owner-step-up';
-import { stepUpErrorCode } from '../../../../services/step-up-error';
+import { STEP_UP_ACTIONS, type StepUpTarget } from '../../../../models/step-up.model';
+import { refusedStepUp } from '../../../../services/step-up-error';
 import { ChangePreviewComponent, changePreviewHeaders } from '../../../change-impact';
 import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
@@ -119,7 +120,8 @@ export class OrchestratorChatProposalsComponent {
   readonly busy = signal<string | null>(null);
   /** Last refusal per proposal id, shown until the next decision. */
   readonly errors = signal<Readonly<Record<string, string>>>({});
-  readonly verifying = signal<string | null>(null);
+  /** The proposal whose approval waits for its second factor. */
+  readonly verifying = signal<{ id: string; target: StepUpTarget } | null>(null);
 
   title(proposal: ChatActionProposal): string {
     return KIND_TITLES[proposal.kind] ?? (proposal.kind || 'Action');
@@ -252,11 +254,16 @@ export class OrchestratorChatProposalsComponent {
       previewId ? changePreviewHeaders(previewId) : undefined).subscribe({
       next: () => {
         this.busy.set(null);
-        if (this.verifying() === proposal.id) this.verifying.set(null);
+        if (this.verifying()?.id === proposal.id) this.verifying.set(null);
         this.changed.emit();
       },
-      error: (err) => this.fail(proposal.id, err),
+      error: (err) => this.fail(proposal.id, err, `You confirm: ${decision} “${this.draftTitle(proposal)}”.`),
     });
+  }
+
+  stepUpFor(proposal: ChatActionProposal): StepUpTarget | null {
+    const waiting = this.verifying();
+    return waiting?.id === proposal.id ? waiting.target : null;
   }
 
   verified(id: string): void {
@@ -271,9 +278,10 @@ export class OrchestratorChatProposalsComponent {
     });
   }
 
-  private fail(id: string, err: { error?: { error?: string; message?: string }; message?: string } | null): void {
+  private fail(id: string, err: { error?: { error?: string; message?: string }; message?: string } | null, sentence?: string): void {
     this.busy.set(null);
-    if (stepUpErrorCode(err) === 'step-up-required') this.verifying.set(id);
+    const target = sentence ? refusedStepUp(err, STEP_UP_ACTIONS.teamMemberChange, sentence) : null;
+    if (target) this.verifying.set({ id, target });
     const message = err?.error?.error || err?.error?.message || err?.message || 'The action could not be completed.';
     this.errors.update(current => ({ ...current, [id]: String(message) }));
     this.changed.emit();

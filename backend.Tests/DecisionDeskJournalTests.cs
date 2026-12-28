@@ -46,7 +46,7 @@ public sealed partial class DecisionDeskActionTests
                     SecondFactorCodes.CurrentTotp(totp, _fixture._clock.GetUtcNow().UtcDateTime));
                 owner = security.AuthenticateSession(login.SessionToken)!;
                 _fixture._clock.Advance(TimeSpan.FromSeconds(30));
-                security.VerifyStepUp(owner, SecondFactorCodes.CurrentTotp(totp, _fixture._clock.GetUtcNow().UtcDateTime));
+                owner = security.ConfirmStepUp(owner, StepUpActions.StandingGrantIssue, SecondFactorCodes.CurrentTotp(totp, _fixture._clock.GetUtcNow().UtcDateTime));
                 (ownerId, ownerToken, csrf) = (owner.User.Id, login.SessionToken, login.CsrfToken);
                 var agent = security.CreateOperatorAgent(new CreateOperatorAgentRequest("desk operator", null,
                     [new IamGrantRequest(IamRoles.OperatorAgent, IamScope.ForProject(Project))]), ownerId);

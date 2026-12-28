@@ -36,19 +36,20 @@ public sealed partial class AccessSecurityStore
 
     /// <summary>
     /// Admits an active Owner whose session verified a second factor within the
-    /// last five minutes and consumes that step-up; otherwise refuses with
-    /// <c>403 owner-required</c> or <c>403 step-up-required</c>.
+    /// last five minutes for this exact request and consumes that step-up;
+    /// otherwise refuses with <c>403 owner-required</c>,
+    /// <c>403 step-up-required</c>, or <c>403 step-up-other-action</c>.
     /// </summary>
     public void ConsumeTeamMemberActivationStepUp(HumanPrincipal owner) =>
-        ConsumeOwnerStepUp(owner, "Verify a second factor before activating a team member.");
+        ConsumeOwnerStepUp(owner, StepUpActions.TeamMemberChange, "Verify a second factor before activating a team member.");
 
-    internal void ConsumeOwnerStepUp(HumanPrincipal owner, string message)
+    internal void ConsumeOwnerStepUp(HumanPrincipal owner, string action, string message)
     {
         lock (_gate)
         {
             var next = Copy(StateLocked());
             RequireActiveTeamMemberOwnerLocked(next, owner.User.Id);
-            ConsumeStepUpLocked(next, owner, message);
+            ConsumeStepUpLocked(next, owner, action, message);
             SaveLocked(next);
         }
     }
@@ -65,7 +66,7 @@ public sealed partial class AccessSecurityStore
         {
             var next = Copy(StateLocked());
             RequireActiveTeamMemberOwnerLocked(next, owner.User.Id);
-            ConsumeStepUpLocked(next, owner, "Verify a second factor to confirm the scoped route change.");
+            ConsumeStepUpLocked(next, owner, StepUpActions.RouteChangeConfirm, "Verify a second factor to confirm the scoped route change.");
             SaveLocked(next);
         }
     }
