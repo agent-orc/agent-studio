@@ -23,6 +23,8 @@ export interface WorkbenchDecisionDraft {
    * (UI-1). Kept apart so `responses` stays the exact inline answer set.
    */
   extraResponses?: WorkbenchDecisionResponse[];
+  /** The questions whose choice the person made, also when it is the recommendation (AGT-5555). */
+  picked?: string[];
   createdCard: WorkbenchDecisionDraftCard | null;
   cliType?: string;
   model?: string;
@@ -60,11 +62,13 @@ export class WorkbenchDecisionDraftStore {
     workbenchId: string,
     responses: readonly WorkbenchDecisionResponse[],
     extraResponses?: readonly WorkbenchDecisionResponse[],
+    picked?: readonly string[],
   ): void {
     // A changed answer is a new unsaved state, so leaving warns again.
     this.patch(projectName, workbenchId, {
       responses: responses.map(copyResponse),
       ...(extraResponses ? { extraResponses: extraResponses.map(copyResponse) } : {}),
+      ...(picked ? { picked: [...picked] } : {}),
       leaveWarned: false,
     });
   }
