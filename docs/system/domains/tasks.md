@@ -4096,6 +4096,31 @@ documents after core paint, usage after the rich view, Git with its pane,
 history and review evidence on expansion) is documented in the
 [frontend domain](frontend.md) and the task-detail feature README.
 
+## Task output after a position (AGT-5642)
+
+`GET /api/tasks/{jobId}/output` returns the stored `logs/cli-output.log`
+followed by the live lines of the current run. The optional `position` query
+selects the shape of the answer:
+
+- **Without `position`** the answer is the whole output as a list of lines
+  (`timestamp`, `stream`, `text`).
+- **With `position`** the answer is `{ startOver, position, lines }`. With
+  `startOver: false` the lines follow the ones the caller has. With
+  `startOver: true` they are the whole output and replace them. The caller
+  sends the returned `position` with its next request. The first request sends
+  `position=start`.
+
+The position is opaque. It names the run, the place in the stored log and the
+number of the next live line. The server starts over instead of refusing when
+the position is unknown, a new run started, the log was rotated, a line the
+caller does not have was dropped, or a line entered the stored log before the
+live lines. The live buffer keeps the newest 5,000 lines of a run, and dropping
+lines the caller already has does not start over. An unknown task answers
+`startOver: true` with no lines.
+
+`CliOutputPollService` is the caller that follows a running card. It also
+accepts the plain list, which a server without this parameter returns.
+
 ## Conditional board reads (AGT-2703)
 
 `GET /api/tasks/grouped` and `GET /api/tasks/` are validated reads. Both emit a
