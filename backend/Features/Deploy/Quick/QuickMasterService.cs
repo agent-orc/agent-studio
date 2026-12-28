@@ -50,25 +50,25 @@ public sealed class QuickMasterService(DeployService deploy, DeployStore store, 
                     // The reason is stored first: the take back goes on also when the evidence is gone.
                     if (verdict.State == QuickChangeStates.TakenBack) Save(record, record.State, verdict.Reason);
                     else Save(record, verdict.State, null);
-            // AGT-5585: a change that waits, for example for the program, is no longer open once its tests
-            // are known. Otherwise it would hold back the next quick changes for as long as it waits.
-            foreach (var record in Waiting(view))
-                switch (QuickChangeWatchPolicy.Decide(evidence.Read(record, cards[record.CardKey].FirstOrDefault())))
-                {
-                    case { State: QuickChangeStates.Tested } when record.TestedAtUtc is null:
-                        Save(record with { TestedAtUtc = Now }, record.State, record.Reason);
-                        break;
-                    case { State: QuickChangeStates.TakenBack } red:
-                        Refuse(record, new(red.Reason!, true));
-                        break;
-                }
             view = Read()!;
             // A deploy already replaced the change, so there is no link to change.
             foreach (var record in view.Records.Where(record => record is { State: QuickChangeStates.Live, Reason: not null }
                          && !IsSwitching(record) && !view.Live.Contains(record)))
                 Save(record, QuickChangeStates.TakenBack, record.Reason);
-            foreach (var record in Waiting(view))
+            foreach (var waiting in Waiting(view))
             {
+                var record = waiting;
+                // AGT-5585: a result closes the change also while another condition holds it back,
+                // so that it does not lower the figure of the target for good.
+                switch (QuickChangeWatchPolicy.Decide(evidence.Read(record, cards[record.CardKey].FirstOrDefault())))
+                {
+                    case { State: QuickChangeStates.TakenBack } red:
+                        Refuse(record, new(red.Reason!, true));
+                        continue;
+                    case { State: QuickChangeStates.Tested } when record.TestedAtUtc is null:
+                        record = Save(record with { TestedAtUtc = Now }, record.State, record.Reason);
+                        break;
+                }
                 var refusal = Refusal(view, record, cards)
                     ?? (instance.QuickProgramAsks ? null : new(QuickMasterPolicy.NoProgram, false));
                 if (refusal is not null) Refuse(record, refusal);

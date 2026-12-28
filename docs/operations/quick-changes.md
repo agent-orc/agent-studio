@@ -127,10 +127,11 @@ finds is in no number here.
 A quick change is open from `prepared` until it is `tested`, `refused`,
 `check-red` or `taken-back`. This holds for Beta and for Master.
 
-In the Master of Agent Studio itself a change can stay in `check-green` while it
-[waits to go live](#when-a-change-goes-live). A green full check that contains it
-then sets `testedAtUtc`: the change is no longer open, keeps its state and can
-still go live. A [red result](#taken-back) of the card makes it `refused`.
+In [Master of Agent Studio itself](#live-in-master-of-agent-studio) a change can wait
+in `check-green`, for example while automatic deployment is on hold. A full check
+that contains it counts there too: a green one sets `testedAtUtc`, and the change is
+no longer open although it still waits to go live. A [red result](#taken-back) of the
+card makes it `refused` at once.
 
 The figure is (1 - fault rate) to the power of the number of open changes, in
 percent, rounded down. At a fault rate of 1 percent:
@@ -254,7 +255,7 @@ again before Studio could prepare it.
 `GET /api/projects/{projectName}/deploy/quick-changes` returns the records, newest
 first, and needs `project.read`. Each record has `project`, `cardKey`, `target`,
 `deliveryCommit`, `quickCommit`, `baseCommit`, `state`, `reason`, `testedAtUtc`
-([only for a change that waited in the Master of Studio itself](#the-figure)) and `states`, a list of
+([only for the Master of Studio itself](#the-figure)) and `states`, a list of
 `{ state, atUtc }`. `markedBy` names who set the mark; it is null in records
 from before AGT-5571. `quickCommit` is null for a refused and a waiting change. An
 unknown project is 404.
@@ -622,7 +623,7 @@ of these hold. Otherwise the record names the reason.
 | Studio knows the live version | Studio does not know which version is live in Master. | The change waits |
 | The program asks for work | Quick changes need the program studio-quick on the Studio host. | The change waits |
 | The live commit is still `baseCommit` | Another version went live in Master during the check. Start the quick change again. | `refused` |
-| No red result of the normal way exists | The reason under [Taken back](#taken-back) | `refused` |
+| No red result of the normal way exists | The reason under [Taken back](#taken-back) | `refused`, also while another condition holds the change back |
 | The built files are stored | The built files of the short check are no longer stored. | `refused` |
 
 ### The job

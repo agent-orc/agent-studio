@@ -77,14 +77,13 @@ public sealed partial class QuickChangeServiceTests
     }
 
     [Fact]
-    public async Task A_full_check_closes_a_change_that_waits_to_go_live_in_the_Master_of_Studio()
+    public async Task A_full_check_closes_a_change_to_the_Master_of_Studio_that_still_waits_to_go_live()
     {
         StudioMaster();
         await GreenAsync("QC-1", target: QuickMarkTargets.Master);
-        Store.SaveQuickChange(Next("QC-2", QuickMarkTargets.Master) with { State = QuickChangeStates.CheckGreen });
+        await GreenAsync("QC-2", Second, QuickMarkTargets.Master);
         Settings("K2", hold: true);
         Master.Advance();
-        Assert.Equal((QuickChangeStates.CheckGreen, QuickReleasePolicy.OnHold), (Quick("QC-1").State, Quick("QC-1").Reason));
         Assert.Equal(2, QuickChangePlaces.Open(Changes.Records(Project)!, QuickMarkTargets.Master));
 
         TestRun("full", Integrate("QC-1"), "green");
@@ -96,11 +95,12 @@ public sealed partial class QuickChangeServiceTests
         Assert.Equal((QuickChangeStates.Refused, QuickChangeWatchPolicy.NamedAsCause), (Quick("QC-2").State, Quick("QC-2").Reason));
         Assert.Equal(0, QuickChangePlaces.Open(Changes.Records(Project)!, QuickMarkTargets.Master));
 
-        // The change can still go live, and its tests are known then.
+        // The closed change still goes live once the hold ends.
         Settings("K2");
-        Assert.Equal("QC-1", Work().CardKey);
+        Work();
+        Assert.Equal((QuickChangeStates.Live, null), (Quick("QC-1").State, Quick("QC-1").Reason));
         Master.Advance();
-        Assert.Equal((QuickChangeStates.Tested, null), (Quick("QC-1").State, Quick("QC-1").Reason));
+        Assert.Equal(QuickChangeStates.Tested, Quick("QC-1").State);
     }
 
     /// <summary>Open changes that take part in nothing else.</summary>

@@ -81,7 +81,7 @@
       @if (rows.length > 0) {
         <div class="m-list" data-testid="mobile-now-quick-changes">
           @for (row of rows; track row.name) {
-            <div class="m-row"><div><h3>{{ row.name }}</h3><p><b>{{ row.sure }}</b></p><p class="now-open">{{ row.open }}</p></div></div>
+            <div class="m-row"><div><h3>{{ row.name }}</h3><p class="now-figure"><b>{{ row.sure }}</b></p><p class="now-figure">{{ row.open }}</p></div></div>
           }
         </div>
       } @else {

@@ -102,10 +102,10 @@ public sealed record QuickChangeRecord(string Project, string CardKey, string Ta
     public QuickChangeLive? Live { get; init; }
 
     /// <summary>
-    /// AGT-5585: when Studio saw a green full check that contains a change which
-    /// still waits to go live in the Master of Studio itself. It stays
-    /// <c>check-green</c> and can go live later, but no fault of it is open any
-    /// more. Null for every other change.
+    /// AGT-5585: when Studio saw a green full check that contains a change to
+    /// the Master of Studio itself before that change went live. It stays
+    /// <c>check-green</c> while a condition holds it back, but no fault of it is
+    /// open any more. Null for every other change.
     /// </summary>
     public DateTime? TestedAtUtc { get; init; }
 
