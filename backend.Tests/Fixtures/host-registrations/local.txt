@@ -101,6 +101,8 @@ AgentStudio.Deploy.ProdPromotionService | Singleton | AgentStudio.Deploy.ProdPro
 AgentStudio.Deploy.ProdPromotionVerdictRunner | Singleton | AgentStudio.Deploy.ProdPromotionVerdictRunner
 AgentStudio.Deploy.ProductStateService | Singleton | AgentStudio.Deploy.ProductStateService
 AgentStudio.Deploy.ProductionReleaseEvidence | Singleton | AgentStudio.Deploy.ProductionReleaseEvidence
+AgentStudio.Deploy.QuickChangeLiveVersion | Singleton | AgentStudio.Deploy.QuickChangeLiveVersion
+AgentStudio.Deploy.QuickChangeService | Singleton | AgentStudio.Deploy.QuickChangeService
 AgentStudio.Deploy.ReleaseArtifactRegistry | Singleton | AgentStudio.Deploy.ReleaseArtifactRegistry
 AgentStudio.Deploy.ReleaseCandidateEvidence | Singleton | AgentStudio.Deploy.ReleaseCandidateEvidence
 AgentStudio.Deploy.ReleaseCandidateGate | Singleton | AgentStudio.Deploy.ReleaseCandidateGate
@@ -1155,6 +1157,7 @@ Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Deploy.Stu
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Deploy.InstanceDeployWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Deploy.ProductStateWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Deploy.IntegrationReleaseReconciler
+Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Deploy.QuickChangeWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Deploy.CardPreviewSweep
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Deploy.DeploymentInterventionWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Projects.EnvironmentHealthWorker

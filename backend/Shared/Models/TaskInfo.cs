@@ -589,6 +589,13 @@ public record TaskInfo
     /// </summary>
     public ExclusiveMark? Exclusive { get; init; }
 
+    /// <summary>
+    /// AGT-5565: the change of this card should go live at the named target
+    /// after a short check. Persisted as <c>task.json.quick</c>; null when not marked.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public QuickMark? Quick { get; init; }
+
     /// <summary>AGT-5422: the loss this card should reduce, its target and the measured effect; null when not set.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TaskImprovement? Improvement { get; init; }
@@ -924,6 +931,31 @@ public sealed record ExclusiveMark
 
     [JsonPropertyName("reason")]
     public string Reason { get; init; } = "";
+    [JsonPropertyName("at")]
+    public DateTime At { get; init; }
+    [JsonPropertyName("by")]
+    public string By { get; init; } = "";
+}
+
+/// <summary>Where a quick change goes: Beta is the declared Staging environment, Master is Production.</summary>
+public static class QuickMarkTargets
+{
+    public const string Beta = "beta";
+    public const string Master = "master";
+
+    public static bool IsValid(string? value) => value is Beta or Master;
+}
+
+/// <summary>
+/// AGT-5565: who marked a card as a quick change, when and for which target.
+/// Written and removed by <c>PUT /api/tasks/{id}/quick</c>.
+/// </summary>
+public sealed record QuickMark
+{
+    public const string FieldName = "quick";
+
+    [JsonPropertyName("target")]
+    public string Target { get; init; } = "";
     [JsonPropertyName("at")]
     public DateTime At { get; init; }
     [JsonPropertyName("by")]
