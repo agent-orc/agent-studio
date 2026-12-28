@@ -6,7 +6,7 @@ import { formatCompactDateTime } from '../../../../services/format.util';
 import { clearVisibleInterval, setVisibleInterval } from '../../../../utils/visible-interval';
 import { formatDuration } from '../prompt-pane/overview-pane/overview-pane-formatters';
 
-type QuickChangeState = 'prepared' | 'refused' | 'checking' | 'check-green' | 'check-red' | 'live' | 'tested' | 'taken-back';
+type QuickChangeState = 'waiting' | 'prepared' | 'refused' | 'checking' | 'check-green' | 'check-red' | 'live' | 'tested' | 'taken-back';
 
 /** One quick change with its short check and its switch in Beta. Mirrors backend `QuickChangeRecord`. */
 export interface QuickChange {
@@ -22,6 +22,7 @@ export interface QuickChange {
 }
 
 const VIEWS: Readonly<Record<QuickChangeState, { tone: StatusTone; text: string }>> = {
+  waiting: { tone: 'neutral', text: 'Quick change is waiting' },
   prepared: { tone: 'running', text: 'Quick change prepared' },
   refused: { tone: 'warning', text: 'No quick change. The card continues as a normal card.' },
   checking: { tone: 'running', text: 'Short check is running' },
@@ -74,7 +75,9 @@ export class QuickChangePanelComponent {
     const change = this.change();
     const view = change ? VIEWS[change.state] : null;
     if (!change || !view) return null;
-    const seconds = Math.floor((this.now() - Date.parse(change.states[0]?.atUtc)) / 1000);
+    // The time before a free place is no time of the quick change itself.
+    const started = change.states.find(entry => entry.state !== 'waiting');
+    const seconds = started ? Math.floor((this.now() - Date.parse(started.atUtc)) / 1000) : NaN;
     return {
       ...view,
       text: textOf(change),
@@ -111,7 +114,7 @@ export class QuickChangePanelComponent {
     const change = this.change();
     if (!change) return !isTerminalTaskState(this.lane());
     // A passed check goes on to Beta by itself; Master has no switch yet.
-    return change.state === 'prepared' || change.state === 'checking' || change.state === 'live'
+    return change.state === 'waiting' || change.state === 'prepared' || change.state === 'checking' || change.state === 'live'
       || change.state === 'check-green' && change.target === 'beta';
   }
 

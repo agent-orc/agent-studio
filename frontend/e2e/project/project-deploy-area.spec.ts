@@ -2,7 +2,7 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { ProjectEnvironments } from '../../src/app/models/project-overview.model';
-import { setTheme } from '../helpers/theme';
+import { setSettledTheme, setTheme } from '../helpers/theme';
 import { fixtureMilestoneList } from '../../src/app/features/progress-story/testing/milestone-fixtures';
 import {
   ARTIFACT_A,
@@ -275,6 +275,36 @@ const fullMocks = (extra: Partial<DeployMocks> = {}): DeployMocks => ({
 });
 
 test.describe('Project Deploy area (mocked)', () => {
+  test('the Releases tab names the quick changes a Staging release waits for', async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await openDeploy(page, fullMocks());
+    await page.route(`**${DEPLOY}/integration-release`, route => route.fulfill(json({
+      project: PROJECT, state: 'waiting-for-quick-changes', commit: 'e'.repeat(40), releaseId: null, canCreate: false,
+      message: 'Quick changes that are live in Beta are missing in commit eeeeeeee: WEB-41, WEB-42.',
+      nextStep: 'Studio creates the release by itself when these cards are integrated.',
+    })));
+    await page.getByTestId('deploy-tab-releases').click();
+    const next = page.getByTestId('deploy-next-release');
+    await expect(next).toContainText('Waiting for quick changes');
+    await expect(page.getByTestId('deploy-next-release-message')).toContainText('WEB-41, WEB-42');
+    await expect(page.getByTestId('deploy-next-release-step')).toContainText('by itself');
+    await expect(page.getByTestId('deploy-next-release-create')).toHaveCount(0);
+    for (const [width, height] of [[1440, 900], [390, 844]] as const) {
+      await page.setViewportSize({ width, height });
+      await next.scrollIntoViewIfNeeded();
+      const box = (await next.boundingBox())!;
+      expect(box.x + box.width).toBeLessThanOrEqual(width);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      for (const theme of ['light', 'dark'] as const) {
+        await setSettledTheme(page, theme);
+        fs.mkdirSync(results, { recursive: true });
+        await page.screenshot({ path: path.join(results, `release-waiting-for-quick-changes-${width}-${theme}.png`) });
+      }
+    }
+    expect(errors).toEqual([]);
+  });
+
   test('Stop and Remove explain retention and require a later host confirmation', async ({ page }) => {
     const environments: ProjectEnvironments = deployEnvironmentsFixture();
     const calls: string[] = [];

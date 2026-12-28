@@ -351,6 +351,7 @@ public static class RoutePermissionCatalog
             "/api/projects/{}/deploy/runbooks/runs/{}", "/api/projects/{}/deploy/runbooks/runs/{}/log",
             "/api/projects/{}/deploy/release-knowledge", "/api/projects/{}/deploy/settings",
             "/api/projects/{}/deploy/quick-changes", "/api/projects/{}/deploy/quick-changes/{}",
+            "/api/projects/{}/deploy/quick-changes/missing",
             "/api/projects/{}/deploy/quick-changes/{}/pictures/{}");
         Add("PUT", IamPermissions.WorkspaceAdminister, "/api/projects/{}/deploy/settings", "/api/projects/{}/acceptance-rail",
             "/api/projects/{}/green-deploy-release");

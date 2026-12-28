@@ -202,7 +202,7 @@ public sealed partial class QuickChangeServiceTests : IDisposable
     private string Folder(string key) => Path.Combine(_root, "demo-tasks", TaskStates.AutoReview, key);
 
     /// <summary>A marked card whose coding run has delivered; origin has the delivery, as after a remote run.</summary>
-    private string Deliver(string key, Action change, string start = "develop")
+    private string Deliver(string key, Action change, string start = "develop", string target = "beta")
     {
         Git("checkout", "-q", "-b", "runner/host/" + key, start);
         var from = Git("rev-parse", "HEAD").Trim();
@@ -214,7 +214,7 @@ public sealed partial class QuickChangeServiceTests : IDisposable
         File.WriteAllText(Path.Combine(folder, "task.json"), JsonSerializer.Serialize(new
         {
             id = key, key, title = "Card " + key, state = TaskStates.AutoReview, agent = "claude",
-            mode = TaskModes.Coding, quick = new { target = "beta", by = "owner", at = Now },
+            mode = TaskModes.Coding, quick = new { target, by = "owner", at = Now },
         }));
         File.WriteAllText(Path.Combine(folder, "prompt.md"), "fixture");
         ReviewSubjectStore.Write(folder, new ReviewSubjectRecord

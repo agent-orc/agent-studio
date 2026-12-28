@@ -33,6 +33,7 @@ const NEXT_RELEASE: Readonly<Record<IntegrationReleaseStatus['state'], { tone: S
   unconfigured: { tone: 'neutral', label: 'No environments' },
   'promotion-train': { tone: 'info', label: 'Promotion train' },
   'waiting-for-gate': { tone: 'running', label: 'Waiting for the gate' },
+  'waiting-for-quick-changes': { tone: 'running', label: 'Waiting for quick changes' },
   ready: { tone: 'info', label: 'Ready to release' },
   released: { tone: 'success', label: 'Tip released' },
   blocked: { tone: 'warning', label: 'Blocked' },

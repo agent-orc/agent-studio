@@ -654,6 +654,7 @@ class ServerTransactionFixture(unittest.TestCase):
         driver.check_rollback_owner = Mock()
         driver.open_admission = Mock()
         driver.measure_before = Mock(return_value={"reason": "not in this test"})
+        driver.missing_quick_changes = Mock(return_value=[])
         driver.watch = Mock(side_effect=lambda: driver.enter("live"))
         with redirect_stdout(io.StringIO()):
             driver.open_transaction()
@@ -1372,6 +1373,7 @@ class PreparationTests(HostFixture):
         with patch.dict(os.environ, {"STUDIO_DEPLOY_TOKEN": "fixture"}):
             driver = namespace["Installation"](json.loads(self.config.read_text()), self.commit, False)
         driver.use_prepared(prepared["id"])
+        driver.missing_quick_changes = Mock(return_value=[])
         (self.root / "calls").unlink()
         driver.builds()
         self.assertIn(prepared["id"], driver.verification(None))
@@ -1573,7 +1575,20 @@ def studio_version(path, body):
     decision = {"result": "wait" if reason else "may-start", "reason": reason, "earliestUtc": None, "facts": []}
     if options.get("answers"): decision |= options["answers"].pop(0)
     return Answer({"settings": {"hold": hold}, "next": {"commit": body["commit"]}, "decision": decision, "canWrite": False})
+# "quick" lists the answers about missing quick changes in order: card keys, a status with its error code, or "down".
+def quick_changes(path):
+    asked = options.get("quick") or [[]]
+    answer = asked.pop(0) if len(asked) > 1 else asked[0]
+    if answer == "down": raise URLError("reset")
+    if isinstance(answer, dict):
+        body = json.dumps({"error": answer["error"]}).encode() if "error" in answer else b""
+        if answer["status"] >= 400: raise HTTPError(path, answer["status"], "refused", {}, io.BytesIO(body))
+        found = Answer(body)
+        found.status = answer["status"]
+        return found
+    return Answer({"project": "Studio", "target": "master", "commit": path[-40:], "missing": answer})
 def studio(path, body):
+    if "/quick-changes/missing" in path: return quick_changes(path)
     if path.startswith("/api/operations/studio-version"): return studio_version(path, body)
     if path == "/": return Answer(b'<link href="styles-ABCDEFGH.css"><script src="main-ABCDEFGH.js"></script><a href="/help">', "text/html")
     if path.endswith((".js", ".css")): return Answer(b"content", "text/html" if fails("asset") else "text/javascript")
@@ -1872,6 +1887,86 @@ class SwitchTests(SwitchFixture):
         (self.root / "hold").unlink()
         self.assertEqual(self.finish(first), 0, self.output)
         self.assert_version("new")
+
+
+class QuickChangeTests(SwitchFixture):
+    """A version without a quick change that is live does not replace the running one."""
+
+    def questions(self):
+        return [path for path, *_ in self.requests() if "/quick-changes/missing" in path]
+
+    def record(self):
+        # A stop in step 1 comes before the first phase.
+        return json.loads(max(self.journal.glob("deploy-*/deploy-record.json"),
+                              key=lambda path: path.stat().st_mtime_ns).read_text())
+
+    def assert_not_switched(self, message):
+        self.assertIn(message, self.output)
+        self.assertEqual(self.ups(), [])
+        self.assert_version("old")
+        self.assertEqual(self.record()["outcome"], "stopped-before-switch")
+
+    def assert_stopped_in_step_1(self, message):
+        self.assert_not_switched(message)
+        self.assertEqual([step["name"] for step in self.record()["steps"]], [STEPS[0]])
+        self.assertFalse(any("switch-window" in path for path, *_ in self.requests()))
+
+    def test_nothing_missing_is_asked_twice_and_switches(self):
+        self.assertEqual(self.switch(), 0, self.output)
+        self.assert_version("new")
+        self.assertEqual(self.questions(), [
+            f"/api/projects/Studio/deploy/quick-changes/missing?target=master&commit={self.commit}"] * 2)
+
+    def test_missing_change_stops_in_step_1(self):
+        self.assertEqual(self.switch(quick=[["AGT-1", "AGT-2"]]), 1)
+        self.assert_stopped_in_step_1(f"live in Master are missing in {self.commit}: AGT-1, AGT-2.")
+
+    def test_change_that_appears_before_the_switch_stops_before_the_first_container(self):
+        self.assertEqual(self.switch(quick=[[], ["AGT-3"]]), 1)
+        self.assert_not_switched(f"live in Master are missing in {self.commit}: AGT-3.")
+        step, = [step for step in self.record()["steps"] if step["name"] == STEPS[8]]
+        self.assertEqual(step["outcome"], "failed")
+        self.assertEqual(self.phase(), ("prepared", None))
+
+    def test_no_answer_stops(self):
+        self.assertEqual(self.switch(quick=["down"]), 1)
+        self.assert_stopped_in_step_1("did not answer for 2 minutes")
+        self.assertEqual(self.switch(quick=[[], "down"]), 1)
+        self.assert_not_switched("did not answer for 2 minutes")
+
+    def test_asks_again_while_studio_compares(self):
+        self.assertEqual(self.switch(quick=[{"status": 503, "error": "Ask again."}, ["AGT-1"]]), 1)
+        self.assert_stopped_in_step_1(f"live in Master are missing in {self.commit}: AGT-1.")
+        self.assertEqual(len(self.questions()), 2)
+
+    def test_refusal_stops(self):
+        for answer in ({"status": 404, "error": "Unknown project 'Studio'"}, {"status": 409, "error": "unreadable"},
+                       {"status": 403, "error": "permission-denied"}, {"status": 401}, {"status": 200, "error": "other"}):
+            with self.subTest(answer=answer):
+                self.assertEqual(self.switch(quick=[answer]), 1)
+                self.assert_stopped_in_step_1("Studio did not say which quick changes are missing")
+
+    def test_server_without_the_route_counts_as_nothing_missing(self):
+        for answer in ({"status": 404, "error": "route-not-mapped"}, {"status": 204},
+                       {"status": 403, "error": "permission-undeclared"}):
+            with self.subTest(answer=answer):
+                # Past step 1 the missing space for the way back stops the attempt.
+                self.assertEqual(self.switch(quick=[answer], free=4 * 10**9), 1)
+                self.assert_not_switched("no way back")
+        self.assertEqual(self.switch(quick=[{"status": 404}]), 0, self.output)
+        self.assert_version("new")
+
+    def test_earlier_version_is_never_refused(self):
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "newer")
+        live = self.git("rev-parse", "HEAD")
+        for name in ("api", "web", "engine"):
+            (self.root / f"images/{name}_old").write_text(f"id-{name}:old {live}\n")
+        (self.root / "runner/live-release/COMMIT").write_text(live + "\n")
+        path = self.journal / self.prepared["id"] / "prepared.json"
+        path.write_text(json.dumps({**json.loads(path.read_text()), "liveCommit": live}))
+        self.assertEqual(self.switch(quick=[["AGT-1"]]), 0, self.output)
+        self.assert_version("new")
+        self.assertEqual(self.questions(), [])
 
 
 # The root helper, systemd and ps of the agent host on the Studio server.
@@ -2842,6 +2937,14 @@ class ServerOnlyFixture(SwitchFixture):
 
 
 class ServerOnlyRefusalTests(ServerOnlyFixture):
+    def test_missing_quick_change(self):
+        self.full_check()
+        with self.subTest("before the build"):
+            self.assertEqual(self.server_only(quick=[["AGT-1"]]), 1)
+            self.assertIn(f"live in Master are missing in {self.commit}: AGT-1.", self.output)
+            self.assertFalse(any(call.startswith("docker build") for call in self.calls()), self.output)
+            self.assert_unswitched()
+
     def test_commit_without_the_live_server_commit(self):
         # The live commit is only a second parent here, so the first-parent chain does not contain it.
         self.git("checkout", "-q", "--orphan", "other")

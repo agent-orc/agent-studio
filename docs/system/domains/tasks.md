@@ -318,7 +318,8 @@ like `card.route`).
 ### Quick mark
 
 `PUT /api/tasks/{id}/quick` marks a coding card as a quick change for Beta or
-Master until its coding run has delivered (AGT-5565). It stores
+Master until its coding run has delivered (AGT-5565). After the delivery the mark
+can only be removed, and only while the change waits for a place (AGT-5568). It stores
 `task.json.quick` and appends one `quick_mark_changed` timeline row per change.
 Rights, refusals and what Studio does with the delivery are in
 [Quick changes](../../operations/quick-changes.md).

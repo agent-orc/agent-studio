@@ -409,6 +409,14 @@ release goes to Beta only through the quick change of its card. In the order of
 releases it stands directly after the normal release below it, so the next normal
 release is accepted.
 
+A release that lacks a live quick change does not replace it (AGT-5568). The
+integration release then waits in the state `waiting-for-quick-changes` and is
+created by itself once the cards are integrated. Every other deploy to Staging or
+Production answers 409 with the reason `quick-changes-missing` and the card keys.
+A rollback is never refused for this. `GET /quick-changes/missing` answers the
+same question for one commit. See
+[Large deploys contain the live changes](../operations/quick-changes.md#large-deploys-contain-the-live-changes).
+
 #### Settings and admission API
 
 The following operations use `/api/projects/{projectName}/deploy` as their base.
