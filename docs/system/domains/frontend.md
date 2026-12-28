@@ -149,7 +149,7 @@ sidebar item opens.
 The Run items Development, Delivery and Operations open the Increment 3 Run
 pages of `features/run-area` (AGT-5023): one view per area with a tab per hash
 route, `#/development[/completed|/hosts|/usage|/security]`,
-`#/delivery[/flow|/history|/runbooks]` and
+`#/delivery[/flow|/history|/runbooks|/studio-version]` and
 `#/operations[/infrastructure|/monitoring|/security|/incidents|/recovery]`.
 `#/operations/backups` still opens Recovery and selects its tab. The
 views these items opened before (project Integration, Git and URLs, Releases,
@@ -158,6 +158,10 @@ Topology, Remote hosts and Environment) follow as further view tabs and keep
 their routes. Both Security tabs open the installation posture under the
 existing security read permission. The Runbooks tab reads definitions for the
 selected project and links to the existing project Deploy Runbooks view.
+Studio version (AGT-5538) is the first Delivery tab, while `#/delivery` and the
+sidebar item still open Environments. It shows the next version of Studio, its
+cards, eight steps, the hold and the earlier versions. Only the installation
+Owner sees the controls; see [the page](../../operations/studio-versions.md#the-page-studio-version).
 See [Run area data sources](../../design/README.md#run-area).
 
 The header's workspace select scopes the views (AGT-5115).
