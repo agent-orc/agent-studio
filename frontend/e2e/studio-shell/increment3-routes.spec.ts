@@ -43,6 +43,7 @@ const ROUTES: readonly RouteCase[] = [
   { hash: '#/development/usage', item: 'development', title: /Development/ },
   { hash: '#/delivery', item: 'delivery', title: /Delivery/ },
   { hash: '#/delivery/environments', item: 'delivery', title: /Delivery/, canonical: '#/delivery' },
+  { hash: '#/delivery/studio-version', item: 'delivery', title: /Delivery/ },
   { hash: '#/delivery/flow', item: 'delivery', title: /Delivery/ },
   { hash: '#/delivery/history', item: 'delivery', title: /Delivery/ },
   { hash: '#/operations', item: 'operations', title: /Operations/ },

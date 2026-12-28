@@ -56,19 +56,22 @@ export interface RunDeployRecord {
   readonly id: string;
   readonly startedAtUtc: string;
   readonly endedAtUtc: string | null;
+  readonly fromCommit?: string | null;
   readonly toCommit: string;
   readonly version: string | null;
   readonly outcome: string | null;
   readonly outageSeconds: number | null;
   readonly steps: readonly RunDeployStep[] | null;
   readonly cardsShipped: readonly string[] | null;
+  readonly cardsInRange?: readonly string[] | null;
+  readonly cardRangeDetail?: string | null;
   readonly note: string | null;
   readonly responsible?: string | null;
   readonly project?: string | null;
   readonly environmentId?: string | null;
 }
 
-interface RunDeployStep {
+export interface RunDeployStep {
   readonly name: string;
   readonly startedAtUtc: string | null;
   readonly endedAtUtc: string | null;
@@ -143,4 +146,74 @@ export interface RunCapacity {
     readonly project: string; readonly cardKey: string; readonly outcome: string; readonly reason: string;
     readonly targetCli: string | null; readonly targetModel: string | null;
   }[];
+}
+
+/** `GET /api/operations/studio-version` (`StudioVersionResponse` in backend/Features/Deploy/StudioVersion). */
+export interface StudioVersionSnapshot {
+  readonly settings: {
+    readonly hold: {
+      readonly on: boolean; readonly by?: string | null; readonly byName?: string | null;
+      readonly atUtc?: string | null; readonly reason?: string | null; readonly offAtUtc?: string | null;
+    };
+    readonly refused: readonly {
+      readonly commit: string; readonly by: string; readonly byName?: string | null; readonly atUtc: string; readonly reason?: string | null;
+    }[];
+    readonly versionsPerDay: number;
+    readonly distanceHours: number;
+    readonly quietFrom: string;
+    readonly quietUntil: string;
+    readonly timeZone: string;
+  };
+  readonly next: NextStudioVersion | null;
+  readonly decision: {
+    readonly result: 'may-start' | 'wait' | 'needs-owner';
+    readonly reason: string | null;
+    readonly earliestUtc: string | null;
+    readonly facts: readonly StudioOwnerFact[];
+  } | null;
+  readonly canWrite: boolean;
+}
+
+export interface NextStudioVersion {
+  readonly commit: string;
+  readonly liveCommit: string;
+  readonly version: string | null;
+  readonly attempt: string | null;
+  readonly ownerFacts: readonly StudioOwnerFact[];
+  readonly cards: readonly string[] | null;
+  readonly cardsDetail: string | null;
+  readonly askedAtUtc: string;
+  readonly start: { readonly commit: string; readonly by: string; readonly byName?: string | null; readonly atUtc: string } | null;
+}
+
+export interface StudioOwnerFact {
+  readonly rule: string;
+  readonly subject: string;
+  readonly old?: unknown;
+  readonly new?: unknown;
+}
+
+/** The parts of `GET /api/projects/{project}/deploy/instance` (`InstanceDeployView`) the page reads: the live version and the run reports. */
+export interface StudioInstance {
+  readonly live: {
+    readonly version: string; readonly commitSha: string; readonly liveSinceUtc: string | null; readonly cards: readonly StudioCardText[];
+  } | null;
+  readonly latestRun: {
+    readonly id: string; readonly version: string; readonly targetCommit: string; readonly state: string;
+    readonly startedAtUtc: string; readonly finishedAtUtc: string | null; readonly lastReportAtUtc: string;
+    readonly fromVersionRoute: boolean; readonly message: string | null;
+    readonly steps: readonly {
+      readonly name: string; readonly state: string; readonly startedAtUtc: string | null;
+      readonly finishedAtUtc: string | null; readonly message: string | null;
+    }[];
+  } | null;
+  /** Cards of develop after the live version, oldest first. */
+  readonly notLiveYet: readonly StudioCardText[];
+  readonly developCommit?: string | null;
+}
+
+interface StudioCardText {
+  readonly key: string;
+  readonly title: string | null;
+  readonly landedCommit?: string | null;
 }

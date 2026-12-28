@@ -12,6 +12,7 @@
     "src/app/components/more-options/more-options.component.html",
     "src/app/features/dossier-reader/components/dossier-decision-progress/dossier-decision-progress.html",
     "src/app/features/dossier-reader/components/dossier-decision-rail/dossier-decision-rail.html",
+    "src/app/features/run-area/components/run-studio-version/run-studio-version.html",
     "src/app/features/sub-apps/morning-round/components/round-ask-item/round-ask-item.html",
     "src/app/features/sub-apps/morning-round/components/round-prepared/round-prepared.html",
     "src/app/features/sub-apps/morning-round/components/round-question/round-question.html",
