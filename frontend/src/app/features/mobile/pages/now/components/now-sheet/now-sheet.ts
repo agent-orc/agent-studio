@@ -1,5 +1,6 @@
-import { ChangeDetectionStrategy, Component, computed, input, model, viewChild } from '@angular/core';
-import { MobileSheetComponent } from '../../../../kit/mobile-sheet/mobile-sheet';
+import { ChangeDetectionStrategy, Component, computed, inject, input, model, viewChild } from '@angular/core';
+import { MobileSheetComponent } from '../../../../../../components/mobile-sheet/mobile-sheet';
+import { MobileRouteService } from '../../../../services/mobile-route.service';
 import type { NowRunningCard } from '../../models/now.model';
 import { stepViews } from '../../models/now-text';
 
@@ -17,6 +18,7 @@ export class MobileNowSheetComponent {
   readonly clock = input.required<number>();
   readonly timeZone = input.required<string>();
 
+  private readonly route = inject(MobileRouteService);
   private readonly sheet = viewChild.required(MobileSheetComponent);
 
   protected readonly steps = computed(() => stepViews(this.card(), new Date(this.clock()), this.timeZone()));
@@ -26,8 +28,6 @@ export class MobileNowSheetComponent {
   protected openFullStudio(event: MouseEvent): void {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    const address = this.address();
-    if (this.sheet().release()) window.location.replace(address);
-    else window.location.assign(address);
+    this.route.openStudio(this.address(), this.sheet().release());
   }
 }

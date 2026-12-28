@@ -52,6 +52,8 @@ public static class OperatorDecisionTypes
     public const string ReleasePending = "release.pending";
     /// <summary>AGT-5466: the dated rights of a workspace's team end within three days.</summary>
     public const string TeamRightsEnding = "team-rights.ending";
+    /// <summary>AGT-5391: members of a workspace's team stand still, because their permission ended or their sessions fail.</summary>
+    public const string TeamStandstill = "team-standstill";
     /// <summary>AGT-5480: machines whose provider sign-in is invalid; only the Owner can sign in again.</summary>
     public const string ProviderSignInRequired = "provider.sign-in-required";
     public const string OverlapStarved = "dispatch.overlap-starved";
@@ -65,7 +67,7 @@ public static class OperatorDecisionTypes
         BatchRed, BatchIsolating, BatchRecordUnreadable, BatchRunningWithoutGate, PushPendingOverdue, PushBlocked, QuotaExhausted, QuotaFallbackActive,
         QuotaResetHeadroom, QuotaNearLimit, IntegrationConflictHold, GateHostUnreachable, OperatorApprovalPending, ElevationRateEnded, AuditAlert, HostModelUnavailable, HostDiskPressure, ReviewHostDrift, ReviewRetrySchedulerStalled, EnvironmentIncidentOpen, PostMergeRunsMissing,
         PostMergeRedIncident, ServerCheckoutBehind, ServerCheckoutDamaged,
-        CapacityUnderused, ChainHeadHolding, ReleasePending, ProviderSignInRequired, TeamRightsEnding, OverlapStarved, DeployCompleted, WardenHandoff, WatcherHeartbeat,
+        CapacityUnderused, ChainHeadHolding, ReleasePending, ProviderSignInRequired, TeamRightsEnding, TeamStandstill, OverlapStarved, DeployCompleted, WardenHandoff, WatcherHeartbeat,
     ];
 
     /// <summary>The type a fact key names: every key starts with its type and a <c>|</c>.</summary>
@@ -126,7 +128,7 @@ public static class OperatorOperations
         OperatorDecisionTypes.OperatorApprovalPending => [OwnerDecide],
         OperatorDecisionTypes.ProviderSignInRequired => [OwnerDecide],
         OperatorDecisionTypes.ElevationRateEnded => [OwnerDecide],
-        OperatorDecisionTypes.TeamRightsEnding => [OwnerDecide],
+        OperatorDecisionTypes.TeamRightsEnding or OperatorDecisionTypes.TeamStandstill => [OwnerDecide],
         OperatorDecisionTypes.HostModelUnavailable => [CapacityRead, RoutingChange],
         OperatorDecisionTypes.HostDiskPressure or OperatorDecisionTypes.WardenHandoff => [StallsInspect],
         OperatorDecisionTypes.ReviewHostDrift => [StallsInspect],
@@ -171,6 +173,8 @@ public sealed record OperatorDecisionFact(
     IReadOnlyList<OperatorOwnerOption>? OwnerOptions = null)
 {
     public string? BatchId { get; init; }
+    /// <summary>AGT-5405: a text for the reader that does not come from <see cref="Reason"/>, such as the short version of a finished card.</summary>
+    internal string? PlainReason { get; init; }
     internal string? DecisionId { get; init; }
     internal string? DecisionSource { get; init; }
     internal IReadOnlyList<StudioDecisionOption>? DecisionOptions { get; init; }
@@ -180,6 +184,8 @@ public sealed record OperatorDecisionFact(
     public string? StepCategory { get; init; }
     /// <summary>AGT-5389: the cards a pending release holds back.</summary>
     public PendingRelease? PendingRelease { get; init; }
+    /// <summary>AGT-5391: which members of a team stand still, and why.</summary>
+    public AgentStudio.TeamMembers.TeamStandstill? TeamStandstill { get; init; }
 }
 
 /// <summary>

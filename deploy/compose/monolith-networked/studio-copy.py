@@ -255,12 +255,16 @@ def launch(service, run, image, network, memory, cpus, args):
                    *user, *args, image)
 
 
-def prepare_api(run, service, shadow):
+def write_environment(run, service, shadow):
     envfile = run / "api.env"
     with envfile.open("x") as output:
         for key, value in environment(service, shadow).items():
             print(f"{key}={value}", file=output)
-    return ["--env-file", envfile, *api_mounts(run, service)]
+    return envfile
+
+
+def prepare_api(run, service, shadow):
+    return ["--env-file", write_environment(run, service, shadow), *api_mounts(run, service)]
 
 
 def health(container):
@@ -304,7 +308,35 @@ def diagnostics(container, service, log):
         log("Some container diagnostics are unavailable")
 
 
-def preflight(copies, tag, deadline):
+def trial_start(run, service, image, args, deadline, log):
+    """Start one version on the copy. The environment file must exist and is gone afterwards."""
+    start = time.monotonic()
+    container = launch(service, run, image, "none", "12g", "6", args)
+    (run / "api.env").unlink()
+    while True:
+        result = health(container)
+        elapsed = int(time.monotonic() - start)
+        if result in ("healthy", "exited"):
+            break
+        if elapsed >= deadline:
+            result = "unhealthy"
+            break
+        time.sleep(min(3, deadline - elapsed))
+    diagnostics(container, service, log)
+    return container, result, elapsed
+
+
+def registry_size(container):
+    """Workspaces and projects that a started API read from its data, or None if its log does not say."""
+    result = subprocess.run(["docker", "logs", container], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            timeout=90, check=True, text=True, errors="replace")
+    found = re.findall(r"registry-bootstrap-complete workspaces=(\d+) .*?projectsTotal=(\d+)", result.stdout)
+    return tuple(map(int, found[-1])) if found else None
+
+
+def preflight(copies, tag, deadline, option=None):
+    if option not in (None, "--then-live"):
+        raise Failure("The only option after the deadline is --then-live", 2)
     log_key = tag[7:] if re.fullmatch(r"sha256:[a-f0-9]{64}", tag) else image_tag(tag)
     deadline = 0 if deadline == "0" else positive(deadline, "Deadline")
     with copies.lock(blocking=False), (copies.root / f"preflight-{log_key}.log").open("w") as logfile:
@@ -315,25 +347,32 @@ def preflight(copies, tag, deadline):
         services, api, _ = load_services(copies.stack, False)
         service = services[api]
         image = image_for(copies.stack, api, service, tag)
+        live = image_for(copies.stack, api, service, None) if option else None
         run = copies.begin()
+        problem = None
         try:
             log(f"Preflight of {image}, deadline {deadline}s")
             args = prepare_api(run, service, False)
-            start = time.monotonic()
-            container = launch(service, run, image, "none", "12g", "6", args)
-            (run / "api.env").unlink()
-            while True:
-                result = health(container)
-                elapsed = int(time.monotonic() - start)
-                if result in ("healthy", "exited"):
-                    break
-                if elapsed >= deadline:
-                    result = "unhealthy"
-                    break
-                time.sleep(min(3, deadline - elapsed))
-            diagnostics(container, service, log)
+            container, result, elapsed = trial_start(run, service, image, args, deadline, log)
+            if live and result == "healthy":
+                # A normal stop, as in a real way back, so that the new version writes what it still holds.
+                written = registry_size(container)
+                command("docker", "stop", container)
+                command("docker", "rm", "-fv", container)
+                log(f"Live version {live} on the same copy, deadline {deadline}s")
+                write_environment(run, service, False)
+                container, reverse, seconds = trial_start(run, service, live, args, deadline, log)
+                read = registry_size(container) if reverse == "healthy" else None
+                if reverse != "healthy":
+                    problem = f"the live version is {reverse}"
+                elif written and (not read or any(old < new for old, new in zip(read, written))):
+                    problem = f"the live version reads {read} workspaces and projects instead of {written}"
+                log(f"reverse={'no-way-back' if problem else 'healthy'} seconds={seconds}")
         finally:
             cleanup(run)
+        if problem:
+            result = "no-way-back"
+            print(f"No way back: after the new version ran on the copy, {problem}", file=sys.stderr, flush=True)
         log(f"Preflight {result} after {elapsed}s")
         log(f"result={result} seconds={elapsed}")
         return 0 if result == "healthy" else 1

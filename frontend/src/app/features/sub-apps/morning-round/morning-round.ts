@@ -2,19 +2,26 @@ import { ChangeDetectionStrategy, Component, DestroyRef, TemplateRef, computed, 
 import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/index';
 import { EmptyStateComponent } from '@studio/ui/components/empty-state/empty-state.component';
 import { StudioIconComponent } from '@studio/ui/components/studio-icon/studio-icon.component';
+import { DecideListService, DecideQuestionService } from '../../decide';
 import { SubAppBar } from '../services/sub-app-bar';
+import { SubAppLeaveGuard } from '../services/sub-app-leave-guard';
 import { SubAppRouteService } from '../services/sub-app-route.service';
 import { RoundMemberComponent } from './components/round-member/round-member';
+import { RoundMinutesComponent } from './components/round-minutes/round-minutes';
 import { RoundRailComponent } from './components/round-rail/round-rail';
 import { RoundStartComponent } from './components/round-start/round-start';
 import { findRoundProject } from './models/round-project';
 import { ROUND_ROLES } from './models/round-role';
+import { counted } from './models/round-text';
 import { MorningRoundService } from './services/morning-round.service';
+import { RoundAnswersService } from './services/round-answers.service';
 
 /** Project shown last on this device. */
 export const ROUND_PROJECT_KEY = 'atp.studio.morning-round.project';
 /** Last segment of the page with all six people. */
 const ALL = 'all';
+/** Last segment of the page that sends the answers. */
+const MINUTES = 'minutes';
 
 function readLastProject(): string | null {
   try { return localStorage.getItem(ROUND_PROJECT_KEY); } catch { return null; }
@@ -26,14 +33,16 @@ function writeLastProject(id: string): void {
 
 /**
  * The morning round: six figures and six people on one page
- * (`#/apps/morning-round/<project>/all`), and one page per role
- * (`#/apps/morning-round/<project>/<role>`). It reads; only the Owner's
- * conversation with a member starts something, a lookup.
+ * (`#/apps/morning-round/<project>/all`), one page per role with its open
+ * questions (`/<role>`), and the minutes that send the answers (`/minutes`).
+ * No answer is written before "Send" in the minutes; only the Owner's
+ * conversation with a member starts something earlier, a lookup.
  */
 @Component({
   selector: 'app-morning-round',
-  imports: [EmptyStateComponent, LoadingSurfaceComponent, RoundMemberComponent, RoundRailComponent, RoundStartComponent, StudioIconComponent],
-  providers: [MorningRoundService],
+  imports: [EmptyStateComponent, LoadingSurfaceComponent, RoundMemberComponent, RoundMinutesComponent, RoundRailComponent, RoundStartComponent, StudioIconComponent],
+  // Per visit: chosen answers live as long as the open page.
+  providers: [DecideListService, DecideQuestionService, MorningRoundService, RoundAnswersService],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './morning-round.html',
   styleUrl: './morning-round.scss',
@@ -41,6 +50,8 @@ function writeLastProject(id: string): void {
 export class MorningRoundComponent {
   private readonly route = inject(SubAppRouteService);
   private readonly bar = inject(SubAppBar);
+  private readonly guard = inject(SubAppLeaveGuard);
+  private readonly answers = inject(RoundAnswersService);
   private readonly subject = viewChild.required<TemplateRef<unknown>>('subject');
   private readonly navigation = viewChild.required<TemplateRef<unknown>>('navigation');
   protected readonly round = inject(MorningRoundService);
@@ -56,12 +67,16 @@ export class MorningRoundComponent {
     return projects.find(project => project.id === last) ?? projects[0] ?? null;
   });
   protected readonly unknownProject = computed(() => this.projects().length && !this.project() ? this.address()[0] : null);
-  private readonly page = computed(() => ROUND_ROLES.some(role => role.id === this.address()[1]) ? this.address()[1] : ALL);
+  private readonly page = computed(() => {
+    const page = this.address()[1];
+    return page === MINUTES || ROUND_ROLES.some(role => role.id === page) ? page : ALL;
+  });
 
   protected readonly stops = computed(() => this.round.seats().map(seat => ({
-    seat, href: this.href(seat.role.id), current: seat.role.id === this.page(),
+    seat, href: this.href(seat.role.id), current: seat.role.id === this.page(), open: this.answers.unanswered(seat.role.id),
   })));
   protected readonly start = computed(() => ({ href: this.href(ALL), current: this.page() === ALL }));
+  protected readonly minutes = computed(() => ({ href: this.href(MINUTES), current: this.page() === MINUTES }));
   protected readonly stop = computed(() => this.stops().find(stop => stop.current) ?? null);
   protected readonly next = computed(() => {
     const stops = this.stops();
@@ -74,6 +89,14 @@ export class MorningRoundComponent {
   });
 
   constructor() {
+    effect(() => {
+      const unsent = this.answers.unsent();
+      this.guard.loss.set(unsent === 0 ? null : {
+        title: 'Leave without sending?',
+        message: `You chose ${counted(unsent, 'answer', 'answers')} that ${unsent === 1 ? 'is' : 'are'} not sent. `
+          + `${unsent === 1 ? 'It is' : 'They are'} lost when you leave the morning round.`,
+      });
+    });
     effect(() => {
       this.bar.subject.set(this.subject());
       this.bar.navigation.set(this.navigation());
@@ -91,6 +114,7 @@ export class MorningRoundComponent {
       });
     });
     inject(DestroyRef).onDestroy(() => {
+      this.guard.loss.set(null);
       this.bar.subject.set(null);
       this.bar.navigation.set(null);
     });

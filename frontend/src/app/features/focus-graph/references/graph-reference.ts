@@ -17,6 +17,7 @@ export function referenceKind(node: GraphNode): string {
         case 'plan': return 'Plan';
         case 'guide': return 'Guide';
         case 'story': return 'Story';
+        case 'goal': return 'Goal document';
         default: return 'Document';
       }
     case 'outcome':

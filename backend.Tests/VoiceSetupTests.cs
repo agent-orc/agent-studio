@@ -37,6 +37,7 @@ public sealed class VoiceSetupTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void The_instructions_bind_the_answer_to_the_text_and_to_the_lookup()
     {
         var template = File.ReadAllText(Path.Combine(RepositoryRoot.Find(), "prompts", "runtime", RuntimePromptService.MorningRoundVoice));

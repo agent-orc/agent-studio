@@ -1312,6 +1312,10 @@ public partial class ProjectSettingsService
     public void SetVoiceConversation(string projectName, bool enabled)
         => UpdateStrict(projectName, current => current with { VoiceConversation = enabled });
 
+    /// <summary>Null removes the measure of success.</summary>
+    public void SetSuccessMeasure(string projectName, SuccessMeasure? measure)
+        => UpdateStrict(projectName, current => current with { SuccessMeasure = measure });
+
     /// <summary>Keeps the previous settings when the write fails, and lets the caller see the failure.</summary>
     private void UpdateStrict(string projectName, Func<ProjectSettings, ProjectSettings> update)
     {

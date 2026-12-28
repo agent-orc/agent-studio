@@ -31,6 +31,7 @@ public sealed partial class RuntimePromptService
     public const string ModeFramingResearch = "mode-framing-research.md";
     public const string ModeFramingConcept = "mode-framing-concept.md";
     public const string ModeFramingApproval = "mode-framing-approval.md";
+    public const string ModeFramingPicturePairs = "mode-framing-picture-pairs.md";
     public const string ModeFramingVerificationScope = "mode-framing-verification-scope.md";
     public const string CodeQualityChecklist = "code-quality-checklist.md";
     public const string ModeFramingDossierMaintenance = "mode-framing-dossier-maintenance.md";
@@ -149,7 +150,8 @@ public sealed partial class RuntimePromptService
     /// <c>{{mode_framing}}</c> placeholder. Report-only modes (planning /
     /// research) get the strict read-only block; research also gets its HTML
     /// deliverable contract; concept gets its repository-dossier contract; coding
-    /// gets approval, in-run verification scope and the delivery checklist; web access
+    /// gets approval, in-run verification scope, the delivery checklist and the
+    /// before and after pictures of an interface change; web access
     /// appends the web block.
     /// A non-empty result ends with a blank-line separator so it slots in front
     /// of the following section cleanly.
@@ -176,6 +178,7 @@ public sealed partial class RuntimePromptService
                 ["documentation_impact_severity"] = RenderDocumentationImpactSeverity(context),
             }, context).Trim());
             parts.Add(RenderCodeQualityChecklist(context));
+            parts.Add(Render(ModeFramingPicturePairs, NoValues, context).Trim());
         }
         if (allowWebAccess)
             parts.Add(Render(ModeFramingWeb, NoValues, context).Trim());

@@ -10,7 +10,7 @@ interface SubAppBase {
   readonly owner: string;
   /** Day it was delivered, `YYYY-MM-DD`. */
   readonly since: string;
-  /** Every route the sub-app reads, as `GET /api/...` templates. Empty while it reads nothing. */
+  /** Every route the sub-app reads, as `<METHOD> /api/...` templates; a POST here only reads. Empty while it reads nothing. */
   readonly reads: readonly string[];
   /** Every route that writes, as `<METHOD> /api/...` templates. Empty means read-only. */
   readonly actions: readonly string[];
@@ -74,9 +74,25 @@ export const SUB_APPS: readonly SubAppManifest[] = [
       'GET /api/usage/cockpit',
       'GET /api/projects/{project}/voice-conversation',
       'GET /api/runner/project:{project}/orchestrator-chat/lookups/{id}/events',
+      // One open question; the detail takes its query as a body.
+      'POST /api/operator/attention/detail',
+      'GET /api/auth/iam/operator-approvals',
+      'GET /api/decision-records/{id}',
     ],
-    // The conversation of the Owner with a member; none of these changes work.
     actions: [
+      'POST /api/tasks/{card}/decision',
+      'POST /api/projects/{project}/workbenches/{dossier}/decisions/prepare',
+      'POST /api/projects/{project}/workbenches/{dossier}/decisions/confirm',
+      'POST /api/auth/iam/operator-approvals/{approval}/approve',
+      'POST /api/auth/iam/operator-approvals/{approval}/reject',
+      'POST /api/decision-records/{id}/approve-team-hire',
+      'POST /api/decision-records/{id}/revert',
+      // The second factor; which address answers depends on the server.
+      'POST /api/auth/step-up',
+      'POST /api/auth/passkeys/step-up-options',
+      'POST /api/v1/studio/auth/step-up',
+      'POST /api/v1/studio/auth/passkeys/step-up-options',
+      // The conversation of the Owner with a member; none of these changes work.
       'POST /api/projects/{project}/morning-round/voice-session',
       'POST /api/runner/project:{project}/orchestrator-chat/lookups',
       'POST /api/runner/project:{project}/orchestrator-chat/lookups/{id}/stop',

@@ -8,7 +8,8 @@
     @if (item.reviewAttemptId || item.reviewedAtUtc || item.reportRef) {
       <p class="readiness-note__reason" data-testid="acceptance-review-source">Review {{ item.reviewAttemptId || 'local' }} · <time [attr.datetime]="item.reviewedAtUtc">{{ item.reviewedAtUtc || 'date not recorded' }}</time></p>
     }
-    <p class="readiness-note__reason" data-testid="acceptance-readiness-reason">{{ item.reason }}</p>
+    <p class="readiness-note__reason" data-testid="acceptance-readiness-reason">{{ item.plainReason ?? item.reason }}</p>
+    <app-technical-details [stored]="item.reason" [shown]="item.plainReason" />
     @if (nextStep(); as step) {
       <p class="readiness-note__next" data-testid="acceptance-readiness-next-step">Next step: {{ step }}</p>
     }

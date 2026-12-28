@@ -1,0 +1,7 @@
+@if (pairs().length > 0) {
+  <app-picture-comparison [pairs]="pairs()" />
+} @else if (failed()) {
+  <p class="picture-pairs__failed" role="status" data-testid="picture-pairs-failed">
+    The before and after pictures could not be loaded. Reload the page to try again.
+  </p>
+}

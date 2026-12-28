@@ -1,4 +1,4 @@
-/** Shared by the specs of the morning round: one project with a full team on a mocked backend, and the checks every page has to pass. */
+/** Shared by the specs of the morning round (`#/apps/morning-round/...`): one project with a full team on a mocked backend, and the checks every page has to pass. */
 import { expect, type Page } from '@playwright/test';
 import { SUB_APPS } from '../../src/app/features/sub-apps/sub-app.registry';
 import { PHONES, boardTraffic, json, mockBackend, phoneCapture } from './mobile-phone';
@@ -6,8 +6,8 @@ import { PHONES, boardTraffic, json, mockBackend, phoneCapture } from './mobile-
 export const DESKTOP = { viewport: { width: 1440, height: 900 } };
 export const PHONE = { viewport: PHONES[0], hasTouch: true, isMobile: true };
 const NOW = '2026-12-28T08:10:00Z';
-const START = '/#/apps/morning-round/fixture-project/all';
-const MANIFEST = SUB_APPS.find(app => app.id === 'morning-round')!;
+export const START = '/#/apps/morning-round/fixture-project/all';
+export const MANIFEST = SUB_APPS.find(app => app.id === 'morning-round')!;
 
 export const TEAM = [
   { role: 'chief-of-staff', name: 'Rowan', figure: 'questions', value: '2 questions', status: 'watch', at: '2026-12-28T05:12:00Z',
@@ -37,7 +37,31 @@ export const reports = TEAM.map((member, index) => ({
   publishedAtUtc: member.at, status: member.status, statusReason: member.says, openItems: [],
 }));
 
-function question(key: string, title: string, waitingSince: string, project = 'PROJ-001') {
+/** One waiting item of the attention brief. */
+export interface Question {
+  occurrenceId: string; subjectKind: string; subjectKey: string; group: string; title: string; waitingSince: string;
+  shortText?: string; project?: string; projectName?: string; cardKey?: string; decisionId?: string; heldCards?: number;
+}
+
+const known = <T>(value: T) => ({ state: 'known', value });
+const unavailable = { state: 'unavailable' };
+const link = { label: 'Source', href: '/api/operator/attention' };
+
+/** The detail of a question, as `POST /api/operator/attention/detail` answers; without `options` it cannot be answered in the round. */
+export function detailOf(item: Question, more: { options?: readonly { id: string; label: string; consequences?: string }[]; recommended?: string; revision?: string } = {}) {
+  const { options = [], recommended, revision = 'r1' } = more;
+  return {
+    occurrenceId: item.occurrenceId, subjectKind: item.subjectKind, subjectKey: item.subjectKey, project: item.project ?? null, revision,
+    title: item.title, shortText: item.shortText ?? '', question: item.title, whyNow: 'The decision is open.', decisionId: item.decisionId ?? null,
+    owner: { label: 'Card', href: `/api/tasks/${item.subjectKey}?project=${item.project}` }, requester: known('Release team'), whatWaits: known([]),
+    noAnswerOutcome: known('The work stays where it is.'), noAnswerAt: unavailable, safeChoice: unavailable, recordedChoice: unavailable, evidence: [],
+    options, recommendation: recommended ? known({ optionId: recommended, reason: known('It costs the least time.'), provenance: link }) : unavailable,
+    permittedActions: options.length ? [{ id: item.subjectKind === 'dossier' ? 'decide-in-dossier' : 'decide', owner: link, requiresReason: false }] : [],
+    ...(item.subjectKind === 'card' ? { cardRevision: `card-${revision}`, requiredDecider: 'owner', dueState: 'unscheduled' } : {}),
+  };
+}
+
+function question(key: string, title: string, waitingSince: string, project = 'PROJ-001'): Question {
   return { occurrenceId: `card:${key}`, subjectKind: 'card', subjectKey: key, cardKey: key, group: 'questions', title, waitingSince, project };
 }
 
@@ -82,6 +106,11 @@ export async function mockRound(page: Page, absent: readonly string[] = [], cloc
       question('OTH-1', 'A question of another project', '2026-12-20T07:00:00Z', 'PROJ-009'),
     ],
   }));
+  await page.route('**/api/operator/attention/detail', route => {
+    const query = route.request().postDataJSON() as Question;
+    return json(route, detailOf({ ...query, title: 'A question of the round', waitingSince: NOW },
+      { options: [{ id: 'yes', label: 'Yes', consequences: 'Work goes on today.' }, { id: 'no', label: 'No' }], recommended: 'yes' }));
+  });
   await page.route('**/api/projects/*/deploy/deployments/page**', route => {
     const failed = new URL(route.request().url()).searchParams.get('state') === 'failed';
     return json(route, failed ? { items: [run(1, 'demo', '2026-12-26T14:20:00Z')], offset: 0, limit: 6, total: 1 }
@@ -137,25 +166,28 @@ function template(text: string): RegExp {
   return new RegExp(`^${method} ${path.replace(/[.*+?^$()|[\]\\]/g, '\\$&').replace(/\{[^}]+\}/g, '[^/]+')}$`);
 }
 
+export function unlisted(traffic: Traffic, routes: readonly string[]): string[] {
+  const listed = routes.map(template);
+  return [...new Set(traffic.sent.map(request => `${request.method} ${request.path}`))].filter(sent => !listed.some(route => route.test(sent)));
+}
+
 /** The page asks the server only for what its manifest lists, and nothing on the board. */
 export function expectOnlyListedRequests(traffic: Traffic): void {
   expect(traffic.sent.length).toBeGreaterThan(0);
-  const listed = [...MANIFEST.reads, ...MANIFEST.actions].map(template);
-  const unlisted = [...new Set(traffic.sent.map(request => `${request.method} ${request.path}`))].filter(sent => !listed.some(route => route.test(sent)));
-  expect(unlisted, 'every request is in the manifest').toEqual([]);
+  expect(unlisted(traffic, [...MANIFEST.reads, ...MANIFEST.actions]), 'every request is in the manifest').toEqual([]);
   expect(boardTraffic(traffic), 'board, task list or live board connection').toEqual([]);
   expect(traffic.errors).toEqual([]);
 }
 
-/** Without a conversation the page only reads. */
+/** Without a conversation and without "Send" the page only reads. */
 export function expectOnlyListedReads(traffic: Traffic): void {
-  expect([...new Set(traffic.sent.map(request => request.method))]).toEqual(['GET']);
+  expect(unlisted(traffic, MANIFEST.reads), 'every request is in `reads` of the manifest').toEqual([]);
   expectOnlyListedRequests(traffic);
 }
 
-/** Every control a finger can reach is at least 44 px high. */
+/** Every control a finger can reach is at least 44 px high. The target of a radio button or checkbox is its label. */
 export async function expectTouchTargets(page: Page, label: string): Promise<void> {
-  const low = await page.locator('[data-testid="sub-app-root"]').locator('a, button, select, input').evaluateAll(controls => controls
+  const low = await page.locator('[data-testid="sub-app-root"]').locator('a, button, select, input:not([type="radio"], [type="checkbox"])').evaluateAll(controls => controls
     .map(control => ({ name: control.getAttribute('aria-label') ?? control.textContent?.trim(), box: control.getBoundingClientRect() }))
     .filter(({ box }) => box.width > 0 && box.height > 0 && box.height < 44)
     .map(({ name, box }) => `${name}: ${box.height}`));

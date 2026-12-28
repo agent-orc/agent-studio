@@ -101,6 +101,8 @@ AgentStudio.Deploy.ProdPromotionService | Singleton | AgentStudio.Deploy.ProdPro
 AgentStudio.Deploy.ProdPromotionVerdictRunner | Singleton | AgentStudio.Deploy.ProdPromotionVerdictRunner
 AgentStudio.Deploy.ProductStateService | Singleton | AgentStudio.Deploy.ProductStateService
 AgentStudio.Deploy.ProductionReleaseEvidence | Singleton | AgentStudio.Deploy.ProductionReleaseEvidence
+AgentStudio.Deploy.QuickChangeLiveVersion | Singleton | AgentStudio.Deploy.QuickChangeLiveVersion
+AgentStudio.Deploy.QuickChangeService | Singleton | AgentStudio.Deploy.QuickChangeService
 AgentStudio.Deploy.ReleaseArtifactRegistry | Singleton | AgentStudio.Deploy.ReleaseArtifactRegistry
 AgentStudio.Deploy.ReleaseCandidateEvidence | Singleton | AgentStudio.Deploy.ReleaseCandidateEvidence
 AgentStudio.Deploy.ReleaseCandidateGate | Singleton | AgentStudio.Deploy.ReleaseCandidateGate
@@ -386,6 +388,7 @@ AgentStudio.Operator.FailureRecoveryJournal | Singleton | AgentStudio.Operator.F
 AgentStudio.Operator.GreenDeployReleases | Singleton | AgentStudio.Operator.GreenDeployReleases
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.TeamMembers.InstallationWardenHandoffs
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.TeamMembers.TeamGrantEndFactSource
+AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.TeamMembers.TeamStandstillFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Security.ControlPlaneAuditAlertFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Security.OperatorElevationFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Security.AccessStateRecoveryFactSource
@@ -431,6 +434,9 @@ AgentStudio.Operator.OperatorNowReader | Singleton | AgentStudio.Operator.Operat
 AgentStudio.Operator.OperatorPressureReader | Singleton | AgentStudio.Operator.OperatorPressureReader
 AgentStudio.Operator.OperatorPushDevices | Singleton | AgentStudio.Operator.OperatorPushDevices
 AgentStudio.Operator.OperatorPushService | Singleton | AgentStudio.Operator.OperatorPushService
+AgentStudio.Operator.ProjectBriefCollector | Singleton | AgentStudio.Operator.ProjectBriefCollector
+AgentStudio.Operator.ProjectBriefReader | Singleton | AgentStudio.Operator.ProjectBriefReader
+AgentStudio.Operator.ProjectBriefStore | Singleton | AgentStudio.Operator.ProjectBriefStore
 AgentStudio.Operator.PushDeviceStore | Singleton | AgentStudio.Operator.PushDeviceStore
 AgentStudio.Operator.QuotaChangeAdapter | Singleton | AgentStudio.Operator.QuotaChangeAdapter
 AgentStudio.Operator.VapidKeyStore | Singleton | AgentStudio.Operator.VapidKeyStore
@@ -861,6 +867,7 @@ AgentStudio.Tasks.MergeCandidateFinder | Singleton | AgentStudio.Tasks.MergeCand
 AgentStudio.Tasks.MergeService | Singleton | AgentStudio.Tasks.MergeService
 AgentStudio.Tasks.ParkedCardRecallSweep | Singleton | AgentStudio.Tasks.ParkedCardRecallSweep
 AgentStudio.Tasks.PickupHoldSweep | Singleton | AgentStudio.Tasks.PickupHoldSweep
+AgentStudio.Tasks.PicturePairService | Singleton | AgentStudio.Tasks.PicturePairService
 AgentStudio.Tasks.RemoteCompletionAttributionSweep | Singleton | AgentStudio.Tasks.RemoteCompletionAttributionSweep
 AgentStudio.Tasks.RemoteTokenReceiptService | Singleton | AgentStudio.Tasks.RemoteTokenReceiptService
 AgentStudio.Tasks.RestoredBoard | Singleton | AgentStudio.Tasks.RestoredBoard
@@ -976,6 +983,8 @@ AgentStudio.TeamMembers.TeamMemberReportStore | Singleton | AgentStudio.TeamMemb
 AgentStudio.TeamMembers.TeamMemberSchedulingService | Singleton | AgentStudio.TeamMembers.TeamMemberSchedulingService
 AgentStudio.TeamMembers.TeamMemberSweepCoordinator | Singleton | AgentStudio.TeamMembers.TeamMemberSweepCoordinator
 AgentStudio.TeamMembers.TeamRetirements | Singleton | AgentStudio.TeamMembers.TeamRetirements
+AgentStudio.TeamMembers.TeamStandingReader | Singleton | AgentStudio.TeamMembers.TeamStandingReader
+AgentStudio.TeamMembers.TeamStandstillReader | Singleton | AgentStudio.TeamMembers.TeamStandstillReader
 AgentStudio.TeamMembers.TeamTemplateCatalog | Singleton | AgentStudio.TeamMembers.TeamTemplateCatalog
 AgentStudio.TeamMembers.WorkspaceSkillStore | Singleton | AgentStudio.TeamMembers.WorkspaceSkillStore
 AgentStudio.Telemetry.DeployTelemetryCredentials | Singleton | AgentStudio.Telemetry.DeployTelemetryCredentials
@@ -1157,6 +1166,7 @@ Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Deploy.Stu
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Deploy.InstanceDeployWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Deploy.ProductStateWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Deploy.IntegrationReleaseReconciler
+Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Deploy.QuickChangeWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Deploy.CardPreviewSweep
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Deploy.DeploymentInterventionWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Projects.EnvironmentHealthWorker
@@ -1244,6 +1254,7 @@ Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Magazine.ModelCallUsageReports
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Operator.OperatorDecisionPublisher
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Operator.OperatorPushService
+Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Operator.ProjectBriefWorker
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMembers.FleetOperatorSubscriber
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMembers.SteeringCaseSubscriber
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMembers.TeamMemberRunNowWorker

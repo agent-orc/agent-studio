@@ -167,6 +167,11 @@ internal static class OperatorRegistration
         registrations.AddSingleton<OperatorDecisionPublisher>();
         if (!publicDemoExecutionProfile)
             registrationOrder.Add(1410, () => registrations.AddHostedService(sp => sp.GetRequiredService<OperatorDecisionPublisher>()));
+        registrations.AddSingleton<ProjectBriefStore>();
+        registrations.AddSingleton<ProjectBriefReader>();
+        registrations.AddSingleton<ProjectBriefCollector>();
+        if (!publicDemoExecutionProfile)
+            registrationOrder.Add(1417, () => registrations.AddHostedService<ProjectBriefWorker>());
         registrations.AddOperatorPush(publicDemoExecutionProfile, registrationOrder);
     }
 }

@@ -58,6 +58,10 @@ export interface TeamMemberSheet { experience: number; rank: string; eligibility
   nextWake?: TeamMemberWake | null; sessions?: TeamMemberSheetSession[] }
 export interface TeamMemberSheetSession { key: string; wakeCause: string | null; state: string; reason: string | null;
   createdAtUtc: string; lastNoCallAtUtc: string | null; noCalls: { atUtc: string; reason: string }[];
+  /** The server's sentence for the reason of a waiting session. */
+  reasonText?: string | null;
+  /** Set when the row stands for several sessions in a row that wait for the same reason (AGT-5391). */
+  waitingSinceUtc?: string | null;
   refusedAnswers?: { id: string; atUtc: string; detail: string; url: string | null }[] }
 export const teamMemberWakeLabels = { 'base-rhythm': 'Base rhythm', 'self-set': 'Self-set', alarm: 'Alarm' } as const;
 export interface TeamMemberWake { atUtc: string; cause: keyof typeof teamMemberWakeLabels }

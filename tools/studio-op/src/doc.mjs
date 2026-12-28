@@ -116,7 +116,7 @@ export async function readDossiers(ctx, project) {
   const overview = await ctx.client.request('GET', '/api/workbenches', { query: { project } });
   return (overview?.items ?? []).map(({ projectName, workbench: item }) => ({
     project: projectName, key: item.key ?? null, id: item.id, title: item.title, valid: item.valid !== false,
-    status: item.status, kind: item.kind ?? null, state: item.state ?? null, column: item.valid === false ? null : item.column ?? null,
+    status: item.status, kind: item.kind ?? null, kindLabel: item.kindLabel ?? null, state: item.state ?? null, column: item.valid === false ? null : item.column ?? null,
     tags: item.tags ?? [], entryPath: item.entryPath, entryFormat: item.entryFormat ?? 'html', updatedAtUtc: item.updatedAtUtc,
     cardsDone: item.documentation?.terminalCount ?? 0, cardsTotal: item.documentation?.totalCount ?? 0,
     openDecisions: item.openDecisionCount ?? 0, error: item.error ?? null,
@@ -137,7 +137,7 @@ export function filterDossiers(rows, options) {
 }
 
 function listLine(row) {
-  const where = row.kind ? `${row.kind}/${row.state ?? row.status}` : row.status;
+  const where = row.kind ? `${row.kindLabel ?? row.kind}/${row.state ?? row.status}` : row.status;
   return `${(row.key ?? row.id).padEnd(10)} ${where.padEnd(24)} ${row.title}${row.tags.length ? `  [${row.tags.join(', ')}]` : ''}`
     + `${row.valid ? '' : `  needs attention: ${row.error ?? 'invalid descriptor'}`}`;
 }
@@ -158,7 +158,7 @@ export function boardOf(rows, columns) {
 function boardText(groups) {
   return groups.flatMap(group => [
     `${group.label} (${group.count}): cards ${group.cardsDone}/${group.cardsTotal} done, ${group.openDecisions} open decision${group.openDecisions === 1 ? '' : 's'}`,
-    ...group.items.map(row => `  ${(row.key ?? row.id).padEnd(10)} ${(row.kind ?? '-').padEnd(9)} ${row.title}`
+    ...group.items.map(row => `  ${(row.key ?? row.id).padEnd(10)} ${(row.kindLabel ?? row.kind ?? '-').padEnd(9)} ${row.title}`
       + `  cards ${row.cardsDone}/${row.cardsTotal}${row.openDecisions ? `, ${row.openDecisions} open` : ''}`),
     ...(group.items.length ? [] : ['  -']),
   ]).join('\n');

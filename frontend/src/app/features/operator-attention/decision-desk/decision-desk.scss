@@ -107,6 +107,7 @@ select {
 }
 
 .question-context { margin-block: var(--studio-spacing-2) var(--studio-spacing-3); }
+.question-context--lines { white-space: pre-line; }
 
 .desk-recommendation {
   display: flex;

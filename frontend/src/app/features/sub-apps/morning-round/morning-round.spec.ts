@@ -120,6 +120,25 @@ describe('MorningRoundComponent', () => {
     expect(find('morning-round-rail')).toBeNull();
   });
 
+  it('counts the open questions at the portrait and lists them on the minutes', async () => {
+    await open('#/apps/morning-round/first/all');
+    const question = { occurrenceId: 'environment.incident-open|e-1', subjectKind: 'attention', subjectKey: 'environment.incident-open|e-1',
+      group: 'questions', title: 'Demo does not answer', shortText: '', waitingSince: '2026-12-27T05:00:00Z', project: 'P-1' };
+    http.expectOne('/api/operator/attention/brief').flush({ items: [question, { ...question, occurrenceId: 'x', project: 'P-2' }], unread: 0 });
+    answer();
+    await settle();
+    expect(find('morning-round-open-deployment-hosting')?.textContent?.trim()).toBe('1');
+    expect(find('morning-round-nav-deployment-hosting')?.getAttribute('aria-label')).toMatch(/, 1 open question$/);
+    expect(find('morning-round-open-chief-of-staff')).toBeNull();
+    TestBed.inject(SubAppRouteService).open(['first', 'minutes']);
+    await settle();
+    expect(find('morning-round-nav-minutes')?.getAttribute('aria-current')).toBe('page');
+    expect(document.querySelectorAll('[data-testid="morning-round-minutes-row"]').length).toBe(1);
+    expect(find('morning-round-minutes-row')?.textContent).toContain('No answer yet');
+    expect((find('morning-round-send') as HTMLButtonElement).disabled).toBe(true);
+    expect(pending(), 'a question is read on the page of its member only').toEqual([]);
+  });
+
   it('repeats only the reads that failed', async () => {
     await open('#/apps/morning-round/first/all');
     expect(answer('/bugs')).toBe(10);

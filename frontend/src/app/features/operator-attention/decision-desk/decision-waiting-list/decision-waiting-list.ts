@@ -1,16 +1,19 @@
 import { ChangeDetectionStrategy, Component, inject, input, output, viewChildren, type ElementRef } from '@angular/core';
 import { FirstLoadComponent } from '../../../../components/first-load/first-load';
+import { TeamStandstillComponent } from '../../../../components/team-standstill/team-standstill';
 import { TaskState } from '../../../../models/task.model';
+import { TechnicalDetailsComponent } from '../../../../components/technical-details/technical-details';
 import { ProjectLookupService } from '../../../../services/project-lookup.service';
 import { TaskReferenceNavigationService } from '../../../../services/task-reference-navigation.service';
 import { attentionAge } from '../../models/operator-attention.model';
+import { OperatorAttentionService } from '../../services/operator-attention.service';
 import type { FirstLoadRead } from '../../../../utils/first-load';
 import type { DecisionQueueRow } from '../decision-queue';
 import type { decisionWaitingGroups, WaitingRow } from '../decision-waiting';
 
 @Component({
   selector: 'app-decision-waiting-list',
-  imports: [FirstLoadComponent],
+  imports: [FirstLoadComponent, TeamStandstillComponent, TechnicalDetailsComponent],
   templateUrl: './decision-waiting-list.html',
   styleUrl: './decision-waiting-list.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -26,6 +29,7 @@ export class DecisionWaitingListComponent {
   protected readonly humanReview = TaskState.HumanReview;
   readonly decisions = input.required<readonly DecisionQueueRow[]>();
   private readonly buttons = viewChildren<ElementRef<HTMLButtonElement>>('decisionRow');
+  protected readonly attention = inject(OperatorAttentionService);
   private readonly references = inject(TaskReferenceNavigationService);
   private readonly projects = inject(ProjectLookupService);
 

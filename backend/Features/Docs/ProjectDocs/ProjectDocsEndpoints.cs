@@ -717,7 +717,8 @@ public static class ProjectDocsEndpoints
     internal static IResult DocumentStateHttpResult(DocumentStateResult result) =>
         result.Success ? Results.Ok(result)
         : result.ErrorCode == "not-found" ? Results.NotFound(result)
-        : result.ErrorCode is "stale-revision" or "write-failed" or "unsupported-schema" ? Results.Conflict(result)
+        : result.ErrorCode is "stale-revision" or "write-failed" or "unsupported-schema" or GoalDocumentPolicy.ErrorCode
+            ? Results.Conflict(result)
         : Results.BadRequest(result);
 
     /// <summary>

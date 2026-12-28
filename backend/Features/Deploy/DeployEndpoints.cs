@@ -20,6 +20,10 @@ public static class DeployEndpoints
         project.MapPut("/settings", (HttpContext context, string projectName, DeploySettingsRequest request,
             DeployService deploy) => Respond(deploy.SaveDeploySettings(projectName, request, Actor(context, projectName))));
 
+        // AGT-5565: the quick changes of the project and how far each one came, newest first.
+        project.MapGet("/quick-changes", (string projectName, QuickChangeService quick) =>
+            quick.Records(projectName) is { } value ? Results.Ok(value) : UnknownProject(projectName));
+
         project.MapGet("/environments", (string projectName, DeployService deploy) =>
             deploy.Environments(projectName) is { } value ? Results.Ok(value) : UnknownProject(projectName));
 

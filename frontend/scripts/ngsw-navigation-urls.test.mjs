@@ -41,7 +41,7 @@ for (const url of backendDocuments) {
   });
 }
 
-for (const url of ['/', '/board', '/projects/Demo%20App/settings', '/apiary', '/hubspot']) {
+for (const url of ['/', '/board', '/projects/Demo%20App/settings', '/m', '/m/read', '/apiary', '/hubspot']) {
   test(`an app route ${url} still opens the Studio shell offline`, () => {
     assert.equal(servedAsApp(url), true);
   });

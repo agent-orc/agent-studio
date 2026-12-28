@@ -105,7 +105,7 @@ describe('wiki stewardship filters (AGT-4786)', () => {
   it('offers every kind, owner and state with page counts', () => {
     const options = wikiStewardshipOptions(roots, states);
     expect(options.kinds.map(option => [option.value, option.count])).toEqual([
-      ['plan', 1], ['decision', 0], ['research', 0], ['guide', 1], ['story', 0], [WIKI_FILTER_UNSET, 2],
+      ['plan', 1], ['decision', 0], ['research', 0], ['guide', 1], ['story', 0], ['goal', 0], [WIKI_FILTER_UNSET, 2],
     ]);
     expect(options.owners.map(option => [option.label, option.count])).toEqual([
       ['Operations warden', 2], ['Product manager', 1], ['No owner', 1],

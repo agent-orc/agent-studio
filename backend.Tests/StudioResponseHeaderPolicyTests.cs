@@ -111,6 +111,7 @@ public sealed class StudioResponseHeaderPolicyTests
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData("deploy/compose/monolith-networked/Caddyfile.frontend")]
     [InlineData("deploy/k8s/base/Caddyfile.frontend")]
     public void Frontend_shell_policy_matches_the_named_shell_constant_and_stays_out_of_the_api(string caddyfile)
@@ -137,6 +138,7 @@ public sealed class StudioResponseHeaderPolicyTests
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData("deploy/networked/Caddyfile", "/api/* /hubs/* /healthz")]
     [InlineData("deploy/release/agent-orchestrator/config/Caddyfile.template", "/api/* /healthz /readyz")]
     public void An_edge_that_serves_shell_and_api_opens_the_microphone_for_the_shell_only(string caddyfile, string serverPaths)
@@ -151,6 +153,7 @@ public sealed class StudioResponseHeaderPolicyTests
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData("Caddyfile")]
     [InlineData("Caddyfile.private-ca")]
     public void The_control_plane_serves_no_shell_and_keeps_the_microphone_closed(string caddyfile)
@@ -162,6 +165,7 @@ public sealed class StudioResponseHeaderPolicyTests
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData("Caddyfile.public")]
     [InlineData("Caddyfile.private")]
     [InlineData("Caddyfile.cloudflare")]
@@ -174,6 +178,7 @@ public sealed class StudioResponseHeaderPolicyTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Proxy_trust_chain_matches_the_compose_addresses()
     {
         var compose = File.ReadAllText(Path.Combine(Stack, "compose.yaml"));
@@ -188,6 +193,7 @@ public sealed class StudioResponseHeaderPolicyTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Cloudflare_mode_trusts_only_the_versioned_ranges_and_refuses_other_peers()
     {
         var cloudflare = File.ReadAllText(Path.Combine(Stack, "Caddyfile.cloudflare"));

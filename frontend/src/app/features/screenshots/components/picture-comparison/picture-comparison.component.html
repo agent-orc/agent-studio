@@ -1,0 +1,104 @@
+@if (pair(); as current) {
+  <section class="comparison" aria-label="What changed" data-testid="picture-comparison">
+    <div class="comparison__head">
+      <h4 class="comparison__title">What changed</h4>
+      @if (pairs().length > 1) {
+        <select class="comparison__select" aria-label="View" data-testid="picture-pair-select" (change)="select($event)">
+          @for (option of pairs(); track keyOf(option)) {
+            <option [value]="keyOf(option)" [selected]="option === current">{{ label(option) }}</option>
+          }
+        </select>
+      } @else {
+        <span class="comparison__view" data-testid="picture-pair-label">{{ label(current) }}</span>
+      }
+      <app-segmented-control class="comparison__modes" ariaLabel="How to compare"
+        [options]="modes" [value]="mode()" (valueChange)="mode.set($event)" />
+    </div>
+
+    @switch (mode()) {
+      @case ('slider') {
+        <div class="comparison__overlay" [style.max-width.px]="current.width">
+          <div class="comparison__sides" aria-hidden="true"><span>Before</span><span>After</span></div>
+          <div class="comparison__stage"
+               role="slider"
+               tabindex="0"
+               aria-label="Divider between before and after"
+               aria-valuemin="0"
+               aria-valuemax="100"
+               [attr.aria-valuenow]="position()"
+               [attr.aria-valuetext]="position() + '% before, ' + (100 - position()) + '% after'"
+               data-testid="picture-slider"
+               (pointerdown)="onPointerDown($event)"
+               (pointermove)="onPointerMove($event)"
+               (keydown)="onSliderKey($event)">
+            <div class="comparison__layer" data-testid="picture-layer-after"
+                 [style.clip-path]="'inset(0 0 0 ' + position() + '%)'">
+              <ng-container *ngTemplateOutlet="frame; context: { $implicit: current.after, stage: 'After', pair: current }" />
+            </div>
+            <div class="comparison__layer" data-testid="picture-layer-before"
+                 [style.clip-path]="'inset(0 ' + (100 - position()) + '% 0 0)'">
+              <ng-container *ngTemplateOutlet="frame; context: { $implicit: current.before, stage: 'Before', pair: current }" />
+            </div>
+            <span class="comparison__divider" [style.left.%]="position()" aria-hidden="true"><span class="comparison__handle"></span></span>
+          </div>
+        </div>
+      }
+      @case ('side-by-side') {
+        <div class="comparison__columns" data-testid="picture-side-by-side">
+          <figure class="comparison__figure" [style.max-width.px]="current.width">
+            <figcaption class="comparison__caption">Before</figcaption>
+            <ng-container *ngTemplateOutlet="frame; context: { $implicit: current.before, stage: 'Before', pair: current }" />
+          </figure>
+          <figure class="comparison__figure" [style.max-width.px]="current.width">
+            <figcaption class="comparison__caption">After</figcaption>
+            <ng-container *ngTemplateOutlet="frame; context: { $implicit: current.after, stage: 'After', pair: current }" />
+          </figure>
+        </div>
+      }
+      @case ('one-by-one') {
+        <div class="comparison__single" data-testid="picture-one-by-one" [style.max-width.px]="current.width">
+          <app-segmented-control ariaLabel="Picture" [options]="stages" [value]="stage()" (valueChange)="stage.set($event)" />
+          @if (stage() === 'before') {
+            <ng-container *ngTemplateOutlet="frame; context: { $implicit: current.before, stage: 'Before', pair: current }" />
+          } @else {
+            <ng-container *ngTemplateOutlet="frame; context: { $implicit: current.after, stage: 'After', pair: current }" />
+          }
+        </div>
+      }
+    }
+
+    @if (current.marks.length > 0) {
+      <ol class="comparison__marks" data-testid="picture-marks">
+        @for (mark of current.marks; track mark.number) {
+          <li class="comparison__mark-row" data-testid="picture-mark-text">
+            <span class="comparison__number">{{ mark.number }}</span>
+            <p class="comparison__mark-text"><span class="comparison__mark-stage">Before</span> {{ mark.before }}</p>
+            <p class="comparison__mark-text"><span class="comparison__mark-stage">After</span> {{ mark.after }}</p>
+          </li>
+        }
+      </ol>
+    }
+  </section>
+}
+
+<ng-template #frame let-picture let-stage="stage" let-pair="pair">
+  <div class="comparison__frame">
+    @if (failed(picture)) {
+      <p class="comparison__failed" data-testid="picture-failed">This picture could not be loaded: {{ picture.path }}</p>
+    } @else {
+      <img class="comparison__picture" draggable="false"
+           [src]="picture.url"
+           [alt]="stage + ': ' + label(pair)"
+           [attr.width]="picture.width"
+           [attr.height]="picture.height"
+           (error)="markFailed(picture)" />
+      @for (mark of pair.marks; track mark.number) {
+        <span class="comparison__mark" aria-hidden="true" data-testid="picture-mark"
+              [style.left.%]="mark.rect.x" [style.top.%]="mark.rect.y"
+              [style.width.%]="mark.rect.width" [style.height.%]="mark.rect.height"></span>
+        <span class="comparison__number comparison__number--placed" aria-hidden="true"
+              [style.left]="numberOffset(mark.rect.x)" [style.top]="numberOffset(mark.rect.y)">{{ mark.number }}</span>
+      }
+    }
+  </div>
+</ng-template>

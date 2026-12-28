@@ -190,6 +190,8 @@ public sealed class RoutePermissionInventoryTests : IDisposable
     [InlineData("GET", "/api/tasks/{jobId}", IamPermissions.ProjectRead)]
     [InlineData("PUT", "/api/tasks/{jobId}/short-version", IamPermissions.ProjectCardsWrite)]
     [InlineData("PUT", "/api/tasks/{jobId}/title", IamPermissions.ProjectCardsWrite)]
+    [InlineData("PUT", "/api/tasks/{jobId}/quick", IamPermissions.ProjectCardsWrite)]
+    [InlineData("GET", "/api/projects/{projectName}/deploy/quick-changes", IamPermissions.ProjectRead)]
     [InlineData("POST", "/api/tasks/{jobId}/move", IamPermissions.ProjectCardsWrite)]
     [InlineData("POST", "/api/tasks/{jobId}/preview-comments", IamPermissions.ProjectCardsWrite)]
     [InlineData("POST", "/api/tasks/{jobId}/start", IamPermissions.ProjectRunsOperate)]

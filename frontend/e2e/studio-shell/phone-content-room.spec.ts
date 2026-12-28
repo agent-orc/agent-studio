@@ -167,11 +167,11 @@ test.describe('Phone shell gives the content the screen (AGT-3836)', () => {
       expect(view!.x).toBe(0);
       expect(view!.width).toBe(PHONE.width);
 
-      // The first card is on screen above the status bar, without scrolling.
+      // The first card is on screen without scrolling; the phone has no status bar (AGT-5489).
       const card = await page.getByTestId('task-card').first().boundingBox();
-      const statusbar = await page.getByTestId('studio-statusbar').boundingBox();
+      await expect(page.getByTestId('studio-statusbar')).toBeHidden();
       expect(card!.y, 'first card top').toBeGreaterThan(0);
-      expect(card!.y + Math.min(card!.height, 48), 'first card sits above the status bar').toBeLessThanOrEqual(statusbar!.y);
+      expect(card!.y + Math.min(card!.height, 48), 'first card is on screen').toBeLessThanOrEqual(PHONE.height);
 
       // Area and Tag share a row inside the filters.
       const filters = page.getByTestId('studio-board-filters-toggle');

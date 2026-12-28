@@ -191,9 +191,11 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
                 b.ConfigureTestServices(services =>
                 {
                     // These tests count model calls. A test that wants the short
-                    // version worker passes the clock that paces it.
-                    services.Remove(services.Single(service => service.ServiceType == typeof(IHostedService)
-                        && service.ImplementationType == typeof(AgentStudio.Tasks.CardShortVersionWorker)));
+                    // version worker passes the clock that paces it. A host started
+                    // with Startup:HostedServices=false never registers the worker.
+                    foreach (var worker in services.Where(service => service.ServiceType == typeof(IHostedService)
+                        && service.ImplementationType == typeof(AgentStudio.Tasks.CardShortVersionWorker)).ToArray())
+                        services.Remove(worker);
                     if (shortVersionClock is not null)
                         services.AddSingleton<IHostedService>(sp => ActivatorUtilities
                             .CreateInstance<AgentStudio.Tasks.CardShortVersionWorker>(sp, shortVersionClock));
@@ -482,9 +484,19 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
                 ReviewExecutorCapabilities));
         registration.EnsureSuccessStatusCode();
         var registered = (await registration.Content.ReadFromJsonAsync<Contract.RunnerDto>())!;
+        await AdvertiseCheckoutReadAsync(http, runnerId, instanceId, registered.LastSeenAt);
+    }
+
+    /// <summary>
+    /// AGT-4429: a plan with a Codex step is claimed only by a host that proved
+    /// Codex can read the review checkout there.
+    /// </summary>
+    private static async Task AdvertiseCheckoutReadAsync(
+        HttpClient http, string runnerId, string instanceId, DateTime observedAt)
+    {
         var capability = await http.PutAsJsonAsync($"/api/v1/runners/{runnerId}/capabilities",
             new Contract.CapabilityAdvertisementRequest(runnerId, instanceId,
-                Contract.CapabilityProtocol.CurrentSchemaVersion, registered.LastSeenAt, 300, 1,
+                Contract.CapabilityProtocol.CurrentSchemaVersion, observedAt, 300, 1,
                 [new Contract.AdvertisedCapabilityDto(Contract.ReviewCapabilities.CodexCheckoutRead, "review", "ready")]));
         capability.EnsureSuccessStatusCode();
     }
@@ -519,6 +531,31 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
                 AttemptId: lease.AttemptId,
                 LibraryStep: command.LibraryStep))
             .ToArray();
+    }
+
+    /// <summary>
+    /// One pass verdict per planned aspect. AGT-4691: a report without a verdict
+    /// for a planned content aspect settles as review infrastructure, not as Pass.
+    /// </summary>
+    private static Contract.ReviewVerdictDto[] PassingPlanVerdicts(Contract.ReviewClaimResponse claim)
+        => claim.Subject!.Plan.Commands
+            .Select(command => command.Aspect)
+            .Distinct(StringComparer.Ordinal)
+            .Select(aspect => new Contract.ReviewVerdictDto(aspect, "pass", "Verified", $"{aspect} passed."))
+            .ToArray();
+
+    /// <summary>
+    /// Reports a review and waits for the server's own answer. That answer comes
+    /// after the merge of a passed delivery. The runner client stops waiting
+    /// after ten seconds and replays, so on a loaded host it cannot show the
+    /// lane the first answer names.
+    /// </summary>
+    private static async Task<Contract.ReviewReportDto> ReportReviewUntilSettledAsync(
+        HttpClient http, string attemptId, Contract.ReviewReportRequest report, CancellationToken ct)
+    {
+        using var response = await http.PostAsJsonAsync($"/api/v1/reviews/attempts/{attemptId}/report", report, ct);
+        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync(ct));
+        return (await response.Content.ReadFromJsonAsync<Contract.ReviewReportDto>(ct))!;
     }
 
     private static Contract.ReviewReportRequest InfrastructureReport(
@@ -723,7 +760,7 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         string state, string key, string title, string promptBody,
         string kind = TaskKinds.Task, string? cliType = null, string? model = null,
         string? thinkingLevel = null, string? watchPath = null, int order = 1,
-        DateTime? enteredLaneAt = null, string? publicKey = null)
+        DateTime? enteredLaneAt = null, string? publicKey = null, bool? requiresIntegration = null)
     {
         var dir = Path.Combine(watchPath ?? _watchPath, state, key);
         Directory.CreateDirectory(dir);
@@ -738,6 +775,7 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         task["model"] = model;
         task["thinkingLevel"] = thinkingLevel;
         task["enteredLaneAt"] = enteredLaneAt ?? DateTime.UtcNow;
+        if (requiresIntegration is not null) task["requiresIntegration"] = requiresIntegration;
         File.WriteAllText(Path.Combine(dir, "task.json"), JsonSerializer.Serialize(task));
         File.WriteAllText(Path.Combine(dir, "prompt.md"), promptBody);
         File.WriteAllText(Path.Combine(dir, "status.md"), "Result: pending.");

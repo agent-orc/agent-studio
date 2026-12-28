@@ -479,6 +479,8 @@ A member that records none of these pauses 30 days after the last renewal.
 
 Three days before a dated grant ends, **Needs you** shows one item per workspace,
 "Team rights end on <date>", with a link to **Manage**. A renewal removes it.
+In the last 24 hours the item [Team stands still](../domains/tasks.md#team-stands-still-agt-5391)
+takes its place and offers the renewal itself.
 Grants with `until-ended` raise no item. The header of the team page shows until
 when the rights last, or which members paused. The Owner continues them there on **People**, or in the
 permission row of **Manage**.
@@ -816,3 +818,6 @@ decision in Studio. Repository writes remain with the operator workflow.
 `GET /api/workspaces/{id}/team-members/items` returns the path array for
 these items so the member page can show it in the feed and proposal list.
 Existing Dossier proposals retain their current format and promotion behavior.
+A proposal with a draft card also accepts the optional object `improvement`; its
+fields and refusals are in [improvements](../../operations/improvements.md#the-improvement-scout).
+The item then returns it as `improvement`.

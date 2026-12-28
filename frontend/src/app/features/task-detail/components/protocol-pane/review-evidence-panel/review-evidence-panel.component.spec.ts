@@ -39,11 +39,9 @@ describe('ReviewEvidencePanelComponent', () => {
       ],
     }).compileComponents();
     const fixture = TestBed.createComponent(ReviewEvidencePanelComponent);
-    fixture.componentRef.setInput('entries', undefined);
-    fixture.componentRef.setInput('job', undefined);
-    try { fixture.detectChanges(); } catch (e) {
-      console.warn('[smoke] ReviewEvidencePanelComponent initial render skipped:', (e as Error).message);
-    }
+    fixture.componentRef.setInput('entries', [entry()]);
+    fixture.componentRef.setInput('job', JOB);
+    fixture.detectChanges();
     expect(fixture.componentInstance).toBeTruthy();
   });
 

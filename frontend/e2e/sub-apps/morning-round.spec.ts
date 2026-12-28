@@ -82,7 +82,8 @@ test.describe('desktop at 1440 px', () => {
       }
       await page.getByTestId('morning-round-next').click();
     }
-    await expect(page.getByTestId('morning-round-begin')).toBeVisible();
+    await expect(page.getByTestId('morning-round-minutes')).toBeVisible();
+    await page.getByTestId('morning-round-nav-all').click();
     expectOnlyListedReads(traffic);
 
     // A link into Studio leaves the round, and Back returns to it.

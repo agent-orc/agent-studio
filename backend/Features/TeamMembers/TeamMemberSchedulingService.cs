@@ -76,7 +76,12 @@ internal sealed record FleetDiagnosisPublication(TeamMemberReportRecordV1 Report
 
 public sealed record TeamMemberNoCallAttempt(DateTime AtUtc, string Reason);
 
-internal sealed record TeamMemberReportPublication(TeamMemberActivationV1 Activation, TeamMemberOccurrenceResponseV1 Response);
+internal sealed record TeamMemberReportPublication(TeamMemberActivationV1 Activation, TeamMemberOccurrenceResponseV1 Response)
+{
+    /// <summary>AGT-5424: draft cards the Improvement scout's rules refused; the report names them.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<ImprovementRefusedDraft>? RefusedDrafts { get; init; }
+}
 
 public sealed record TeamMemberBudgetWeek(DateTime StartUtc, DateTime EndUtc, long PoolTokens,
     long UsedTokens, int UsedSessions, IReadOnlyDictionary<string, TeamMemberBudgetTeamMember> TeamMembers)

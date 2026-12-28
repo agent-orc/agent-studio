@@ -340,7 +340,8 @@ public static class RoutePermissionCatalog
             "/api/projects/{}/deploy/release-pages/{}/changelog", "/api/projects/{}/deploy/changelog",
             "/api/projects/{}/deploy/runbooks", "/api/projects/{}/deploy/runbooks/runs",
             "/api/projects/{}/deploy/runbooks/runs/{}", "/api/projects/{}/deploy/runbooks/runs/{}/log",
-            "/api/projects/{}/deploy/release-knowledge", "/api/projects/{}/deploy/settings");
+            "/api/projects/{}/deploy/release-knowledge", "/api/projects/{}/deploy/settings",
+            "/api/projects/{}/deploy/quick-changes");
         Add("PUT", IamPermissions.WorkspaceAdminister, "/api/projects/{}/deploy/settings", "/api/projects/{}/acceptance-rail",
             "/api/projects/{}/green-deploy-release", "/api/projects/{}/voice-conversation");
         // Release notes are product copy, written like project documentation.
@@ -417,6 +418,7 @@ public static class RoutePermissionCatalog
         // operate runs in at least one project.
         Add("R", IamPermissions.ProjectRead,
             "/api/operator/decisions", "/api/operator/decisions/stream", "/api/operator/attention", "/api/operator/attention/brief",
+            "/api/operator/projects/brief",
             "/api/operator/watcher/lease",
             "/api/operator/capacity", "/api/operator/now", "/api/operator/backups", "/api/operator/push");
         // AGT-5446: a person who may read the attention list manages the own phones; the handler
@@ -577,6 +579,8 @@ public static class RoutePermissionCatalog
             "park", "unpark",
             // AGT-5029: the operator mark "run alone in this project".
             "exclusive",
+            // AGT-5565: the quick mark; the handler also requires the deploy right for the target.
+            "quick",
             // AGT-5422: the loss a card should reduce and its target.
             "improvement");
         Under("POST", IamPermissions.ProjectRunsOperate, "/api/tasks/{}",
@@ -634,6 +638,7 @@ public static class RoutePermissionCatalog
         Add("POST", IamPermissions.ProjectSettingsWrite, "/api/projects/{}/incident-webhook/test");
         Add("W", IamPermissions.ProjectSettingsWrite, "/api/projects/{}");
         Add("PUT", IamPermissions.ProjectSettingsWrite, "/api/projects/{}/*");
+        Add("DELETE", IamPermissions.ProjectSettingsWrite, "/api/projects/{}/success-measure");
         Add("PUT", IamPermissions.ProjectSettingsWrite, "/api/projects/{}/model-selection-overrides/{}");
         Under("W", IamPermissions.ProjectSettingsWrite, "/api/projects/{}",
             "areas/{}/glossary", "build-profile", "build-profile/validate", "execution/override", "test-execution",

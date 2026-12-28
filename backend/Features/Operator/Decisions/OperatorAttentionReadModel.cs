@@ -8,7 +8,8 @@ namespace AgentStudio.Operator;
 
 internal sealed class OperatorAttentionReadModel(OperatorDecisionPublisher publisher, ProjectRegistry projects,
     TaskScannerService scanner, AttemptAuthorityService attempts, OperatorAttentionDismissals dismissals,
-    DecisionDeskPersonSteps personSteps, AccessSecurityStore access, OperatorDecisionLog? decisionLog = null)
+    DecisionDeskPersonSteps personSteps, AccessSecurityStore access,
+    AgentStudio.TeamMembers.TeamStandstillReader standstills, OperatorDecisionLog? decisionLog = null)
 {
     public Task<OperatorAttentionResponse> Read(HttpContext context, CancellationToken ct)
         => Read(context, SeesEnrollments(AccessSecurityEndpoints.FindHuman(context, access, touch: false)), installation: false, ct);
@@ -25,29 +26,51 @@ internal sealed class OperatorAttentionReadModel(OperatorDecisionPublisher publi
     {
         if (personSteps.UsesStandalone)
             return WithEnrollments(personSteps.StandaloneAttention(viewer).Items, enrollments);
-        var facts = await publisher.CurrentFactsAsync(ct);
+        // The facts are cached for one sweep; a renewed team must leave the list at once.
+        var facts = (await publisher.CurrentFactsAsync(ct)).Select(fact => fact.TeamStandstill is { } team
+            ? standstills.Fact(team.WorkspaceId) : fact).OfType<OperatorDecisionFact>();
         var registry = projects.List();
         var archived = registry.Where(project => project.Archived)
             .SelectMany(project => new[] { project.Id, project.DisplayName, project.ShortCode })
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var starts = new Lazy<IReadOnlyDictionary<string, DateTime>>(attempts.LatestRunStarts);
-        var board = scanner.TryGetPublishedBoard()?.Live is { } live
+        var live = scanner.TryGetPublishedBoard()?.Live;
+        var board = live is not null
             ? new OperatorAttentionBoard(live,
                 card => starts.Value.TryGetValue(OperatorDecisionFacts.CardKey(card), out var started) ? started : null,
                 card => BatchGateOwnershipStore.Read(card.FolderPath) is { ContainedInSha: null, FallbackIntegrated: false } ownership
                     ? ownership.BatchId : null, registry, scanner.GetCoreReferenceIndex().Resolve) : null;
-        var open = OperatorAttention.Project(facts, OperatorEndpoints.ReaderFor(viewer, projects),
-            project => !archived.Contains(project), board);
+        var reader = OperatorEndpoints.ReaderFor(viewer, projects);
+        // A team belongs to its workspace: who may read the team in one of its projects sees that it stands still.
+        var open = OperatorAttention.Project(facts, reader, project => !archived.Contains(project), board,
+            workspace => registry.Any(project => project.WorkspaceId == workspace && !project.Archived && reader.AllowsProject(project.DisplayName)
+                && viewer.Access?.HoldsInProject(IamPermissions.WorkspaceRead, project.DisplayName) != false));
         var hidden = dismissals.Hidden();
         var visible = open.Items.Where(item => !hidden.Contains(item.Id))
             .Select(item => item with
             {
+                PlainReason = item.Type == OperatorDecisionTypes.HumanReviewReady
+                    ? PlainReason.Join(item.PlainReason, MissingForAcceptance(item, live)) : item.PlainReason,
                 CanDismiss = !item.RequiresPersonalApproval && CanDismiss(viewer, item.Project),
                 DecisionId = decisionLog?.FindDecisionId(item.Id),
+                TeamStandstill = item.TeamStandstill is { } team
+                    ? team with { CanRenew = !installation && standstills.CanRenew(viewer) } : null,
                 PendingRelease = item.PendingRelease is { } release
                     ? release with { CanRelease = !installation && CanRelease(viewer, item.Project) } : null,
             });
         return WithEnrollments(visible, enrollments);
+    }
+
+    // The candidate observer keeps the current completion checks of every Human Review card.
+    private string? MissingForAcceptance(OperatorAttentionItem item, IReadOnlyList<TaskInfo>? live)
+    {
+        var project = item.Project is null ? null
+            : projects.FindByIdOrDisplayName(item.Project) ?? projects.FindByShortCode(item.Project);
+        if (project is null || item.CardKey is null) return null;
+        var card = live?.FirstOrDefault(card => card.State == TaskStates.HumanReview && card.ProjectName == item.Project
+            && OperatorDecisionFacts.CardKey(card) == item.CardKey);
+        return card is null ? null : PlainReason.Missing(card, decisionLog?.FindOpenAcceptanceCandidate(project.Id,
+            AcceptanceReadinessService.CandidateTaskKey(card)));
     }
 
     // Device requests contain machine facts and belong only to the Owner's attention list.
