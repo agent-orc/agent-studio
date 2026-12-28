@@ -42,6 +42,9 @@ internal sealed record DecisionBriefItem(string OccurrenceId, string SubjectKind
     public int HeldCards { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public int Choices { get; init; }
+    /// <summary>AGT-5594: the choices by their labels, as far as the question names them. The daily update reads them out; the answer does not have them.</summary>
+    [JsonIgnore]
+    internal IReadOnlyList<string> ChoiceLabels { get; init; } = [];
     /// <summary>Label of the recommended choice.</summary>
     public string? Recommended { get; init; }
     public DecisionBriefMember? Member { get; init; }
@@ -230,6 +233,8 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
                         || !DecisionDeskReadModel.IsFinished(waiting))),
             Choices = item.OwnerOptions?.Count ?? native?.Options.Count ?? parked?.Options.Count
                 ?? (group == DecisionBriefGroups.Accept || item.RequiresPersonalApproval ? 2 : 0),
+            ChoiceLabels = [.. item.OwnerOptions?.Select(option => option.Label) ?? native?.Options.Select(option => option.Label)
+                ?? parked?.Options.Select(option => option.Label) ?? []],
             Recommended = Label(advised),
             DueAt = due?.AtUtc,
             DueReason = due?.Reason,
@@ -251,6 +256,7 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
             DecisionId = detail.DecisionId,
             HeldCards = detail.WhatWaits.Value?.Count(wait => !wait.Finished) ?? 0,
             Choices = detail.Options.Count,
+            ChoiceLabels = [.. detail.Options.Select(option => option.Label)],
             Recommended = Label(detail.Options.FirstOrDefault(option => option.Id == detail.Recommendation.Value?.OptionId)?.Label),
             DueAt = due?.AtUtc,
             DueReason = due?.Reason,
@@ -269,6 +275,7 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
             Project = project?.Id,
             ProjectName = project?.DisplayName,
             Choices = record.Options.Count,
+            ChoiceLabels = [.. record.Options.Select(option => option.Label)],
             DueAt = due?.AtUtc,
             DueReason = due?.Reason,
         };
@@ -293,6 +300,7 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
             Project = project?.Id ?? item.Project,
             ProjectName = project?.DisplayName ?? item.Project,
             Choices = item.Options?.Count ?? 0,
+            ChoiceLabels = item.Options ?? [],
             DueAt = due?.AtUtc,
             DueReason = due?.Reason,
             Recommended = Label(item.RecommendedOption),

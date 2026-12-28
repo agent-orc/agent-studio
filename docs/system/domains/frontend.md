@@ -414,6 +414,17 @@ lives in `features/mobile/`:
   with `heldCards`, or a permission this person can renew that has ended or ends within
   24 hours. `TodayVisitService` keeps what the last visit saw in `DeviceCopyStore`
   and compares with it; a visit after more than 30 minutes counts as a new one.
+- The podcast (`pages/listen/`, AGT-5594) lists the episodes of the
+  [daily update](../contracts/filesystem.md#daily-update-agt-5594) at `#/m/listen` and shows
+  one with its chapters and text at `#/m/listen/<id>`. Today shows the update of the
+  last 24 hours in `today-listen`. `ListenService` reads the routes. The phone root provides
+  `ListenPlayerService`, so the sound goes on while the person changes pages and
+  ends with the phone view. It starts only on a tap, and the Media Session of the
+  browser puts play, pause, 15 seconds back and next chapter on the lock screen.
+  `mobile-player` is the bar above the navigation bar. After a chapter with a
+  question it shows `listen-question`: the choices that one tap answers completely,
+  sent through `DecideOutboxService` after the usual five seconds of "Undo".
+  Permissions, several choices and answers in own words lead to Decide.
 - Projects (`pages/projects/`) and one project (`pages/project/`), AGT-5590, read
   [`GET /api/operator/projects/brief`](../../operations/operator-api.md#read-how-every-project-is-doing)
   through `ProjectBriefService`, which Today shares for "Your studio in numbers".
@@ -529,7 +540,8 @@ lives in `features/mobile/`:
 #### Copy on the device, connection and updates (AGT-5399)
 
 - `DeviceCopyStore` keeps the last answers of `attention/brief`,
-  `workbenches?view=brief`, `operator/now`, `team-members/brief`, `operator/projects/brief` and `operator/servers/brief`, the
+  `workbenches?view=brief`, `operator/now`, `team-members/brief`, `operator/projects/brief`, `operator/servers/brief` and
+  `operator/daily-update/episodes` with the opened episodes, the
   titles of the goals per opened project, the last ten
   opened documents, the last ten opened cards, the last visit of Today and the answers that were not sent, in the IndexedDB database
   `atp.studio.mobile.copy`. A page asks the server and reads its copy at the

@@ -21,7 +21,7 @@ const topics = [
   ['deploy', ['url-preview-quick-setup']],
 ] as const;
 const blocks = {
-  general: ['app-project-basics-card', 'app-morning-round-speech-settings', 'app-project-detail'],
+  general: ['app-project-basics-card', 'app-morning-round-speech-settings', 'app-daily-update-settings', 'app-project-detail'],
   repository: ['app-project-basics-card', 'app-project-repository-card'],
   agents: ['app-project-basics-card', 'app-project-cli-environment-section', 'app-autonomy-slider', 'app-project-detail', 'app-voice-conversation-settings'],
   execution: ['app-project-execution-definition', 'app-execution-assignment-card', 'app-parallel-execution-card', 'app-project-detail'],
@@ -509,6 +509,56 @@ test('Owner switches the spoken morning round on and changes the monthly limit',
   await expect(toggle).toBeDisabled();
   await expect(section.getByRole('button')).toHaveCount(0);
   await expect(section.getByRole('spinbutton')).toHaveCount(0);
+  expect(pageErrors).toEqual([]);
+});
+
+test('the daily update to listen to: the switch, where the script goes, and the time', async ({ page }) => {
+  const pageErrors: string[] = [];
+  page.on('pageerror', error => pageErrors.push(error.message));
+  let setting = { enabled: false, canEdit: true };
+  let schedule = { time: '06:45', timeZone: 'Europe/Berlin', canEdit: true };
+  const writes: unknown[] = [];
+  await page.route('**/api/projects/*/daily-update/setting', route => {
+    if (route.request().method() === 'PUT') {
+      writes.push(route.request().postDataJSON());
+      setting = { ...setting, ...route.request().postDataJSON() };
+    }
+    return route.fulfill({ json: setting });
+  });
+  await page.route('**/api/operator/daily-update/settings', route => {
+    if (route.request().method() === 'PUT') {
+      writes.push(route.request().postDataJSON());
+      schedule = { ...schedule, ...route.request().postDataJSON() };
+    }
+    return route.fulfill({ json: schedule });
+  });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`/#/projects/${slug}/settings/general`);
+  const section = page.getByTestId('daily-update-settings');
+  const toggle = section.getByRole('switch', { name: 'Daily update to listen to' });
+  await expect(toggle).not.toBeChecked();
+  await expect(section).toContainText('its script goes to Google');
+  await expect(section).toContainText('In the free tier Google may use the script');
+  await toggle.check();
+  await section.getByRole('button', { name: 'Save setting' }).click();
+  await expect(section.getByRole('status')).toHaveText('Setting saved.');
+  await section.getByLabel('Time of the daily update').fill('07:15');
+  await section.getByRole('button', { name: 'Save time' }).click();
+  await expect(section.getByRole('status')).toHaveText(['Setting saved.', 'Time saved.']);
+  expect(writes).toEqual([{ enabled: true }, { time: '07:15' }]);
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      expect(await section.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+      await section.evaluate(element => element.scrollIntoView({ block: 'center' }));
+      await page.screenshot({ path: path.join(results, `daily-update-settings-${width}-${theme}.png`), animations: 'disabled' });
+    }
+  }
+  setting = { ...setting, canEdit: false };
+  await page.reload();
+  await expect(toggle).toBeDisabled();
+  await expect(section.getByRole('button')).toHaveCount(0);
   expect(pageErrors).toEqual([]);
 });
 
