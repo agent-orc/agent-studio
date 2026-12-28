@@ -1309,6 +1309,9 @@ public partial class ProjectSettingsService
     public void SetReleaseAfterGreenDeploy(string projectName, bool enabled)
         => UpdateStrict(projectName, current => current with { ReleaseAfterGreenDeploy = enabled });
 
+    public void SetReadMorningRoundAloud(string projectName, bool enabled)
+        => UpdateStrict(projectName, current => current with { ReadMorningRoundAloud = enabled });
+
     /// <summary>Null removes the measure of success.</summary>
     public void SetSuccessMeasure(string projectName, SuccessMeasure? measure)
         => UpdateStrict(projectName, current => current with { SuccessMeasure = measure });

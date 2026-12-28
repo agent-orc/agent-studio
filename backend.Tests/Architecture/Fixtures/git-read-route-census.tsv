@@ -375,6 +375,8 @@
 /api/projects/{projectName}/lane-sort-strategies	free	-	-	-
 /api/projects/{projectName}/milestones	free	-	-	-
 /api/projects/{projectName}/morning-round	free	-	-	-
+/api/projects/{projectName}/morning-round/speech	free	-	-	-
+/api/projects/{projectName}/morning-round/speech/setting	free	-	-	-
 /api/projects/{projectName}/operator-sweeps	free	-	-	-
 /api/projects/{projectName}/post-work/shadow	free	-	-	-
 /api/projects/{projectName}/pipeline-definition	reachable	gap	Pipeline	Pipeline reads from the Git fact store
@@ -660,6 +662,8 @@
 /api/workbenches	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
 /api/workspace/model-calls/reports	free	-	-	-
 /api/workspace/screenshots	free	-	-	-
+/api/workspace/speech/	free	-	-	-
+/api/workspace/speech/sounds/{id}	free	-	-	-
 /api/workspace/summary	reachable	gap	Registry and diagnostics	Repository facts from the Git fact store
 /api/workspace/tokens/analysis	free	-	-	-
 /api/workspace/tokens/cli-window	free	-	-	-
