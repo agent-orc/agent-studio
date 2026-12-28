@@ -1,9 +1,9 @@
 import { provideHttpClient } from '@angular/common/http';
-import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting, type TestRequest } from '@angular/common/http/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { of } from 'rxjs';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TaskService } from '../../../../services/task.service';
 import { DECISION_RULE_TRIGGERS, DecisionRulesPanelComponent } from './decision-rules-panel.component';
 
@@ -23,9 +23,7 @@ class TaskServiceStub {
   }
 }
 
-async function settle(): Promise<void> {
-  for (let index = 0; index < 5; index++) await new Promise(resolve => setTimeout(resolve, 0));
-}
+const WAIT = { timeout: 15_000, interval: 5 };
 
 describe('DecisionRulesPanelComponent', () => {
   let http: HttpTestingController;
@@ -47,20 +45,22 @@ describe('DecisionRulesPanelComponent', () => {
 
   afterEach(() => http.verify());
 
+  function nextRequest(url: string): Promise<TestRequest> {
+    return vi.waitFor(() => http.expectOne(url), WAIT);
+  }
+
   async function render(view: object) {
     const fixture = TestBed.createComponent(DecisionRulesPanelComponent);
     fixture.detectChanges();
-    await settle();
-    http.expectOne(rulesUrl).flush(view);
-    await settle();
-    http.expectOne(receiptsUrl).flush([
+    (await nextRequest(rulesUrl)).flush(view);
+    (await nextRequest(receiptsUrl)).flush([
       { receiptId: 'odr_host', taskId: null, hostId: 'runner_1', profile: 'capacity-check', chosenAction: 'observe',
         model: 'gpt-6-sol', inputTokens: 100, outputTokens: 20, estimatedUsd: 0.01, evidenceRef: '/r/odr_host' },
       { receiptId: 'odr_card', taskId: 'AGT-1', hostId: null, profile: 'CodingCompletion', chosenAction: 'prepare',
         model: 'gpt-6-sol', inputTokens: 100, outputTokens: 20, estimatedUsd: 0.01, evidenceRef: '/r/odr_card' },
     ]);
     http.expectOne(spendUrl).flush({ occurrences: 2, inputTokens: 200, outputTokens: 40, pricedUsd: 0.02, unknownPriceCalls: 0 });
-    await settle();
+    await vi.waitFor(() => expect(fixture.componentInstance.view()).not.toBeNull(), WAIT);
     fixture.detectChanges();
     return fixture;
   }
@@ -84,24 +84,21 @@ describe('DecisionRulesPanelComponent', () => {
   it('shows the typed proxy-profile refusal', async () => {
     const fixture = TestBed.createComponent(DecisionRulesPanelComponent);
     fixture.detectChanges();
-    await settle();
-    http.expectOne(rulesUrl).flush(
+    (await nextRequest(rulesUrl)).flush(
       { code: 'decision-rules-not-on-proxy-profile', message: 'The standalone Task Server owns workspaces.' },
       { status: 409, statusText: 'Conflict' });
-    await settle();
-    expect(fixture.componentInstance.error()).toBe('The standalone Task Server owns workspaces.');
+    await vi.waitFor(() => expect(fixture.componentInstance.error())
+      .toBe('The standalone Task Server owns workspaces.'), WAIT);
   });
 
   it('shows an error when host history or spend cannot load', async () => {
     const fixture = TestBed.createComponent(DecisionRulesPanelComponent);
     fixture.detectChanges();
-    await settle();
-    http.expectOne(rulesUrl).flush({ activeVersionId: null, versions: [], hardFloors: [] });
-    await settle();
-    http.expectOne(receiptsUrl).flush({ message: 'Receipt store unavailable.' },
+    (await nextRequest(rulesUrl)).flush({ activeVersionId: null, versions: [], hardFloors: [] });
+    (await nextRequest(receiptsUrl)).flush({ message: 'Receipt store unavailable.' },
       { status: 503, statusText: 'Service Unavailable' });
     http.expectOne(spendUrl).flush({}, { status: 500, statusText: 'Server Error' });
-    await settle();
+    await vi.waitFor(() => expect(fixture.componentInstance.view()).not.toBeNull(), WAIT);
     fixture.detectChanges();
     const alert = fixture.nativeElement.querySelector('[data-testid="decision-rules-history-error"]');
     expect(alert?.textContent).toContain('Receipt store unavailable.');
@@ -121,8 +118,7 @@ describe('DecisionRulesPanelComponent', () => {
     component.updateRule(0, 'factId', 'host.queue');
     component.reason.set('Watch queue pressure');
     const draft = component.draft();
-    await settle();
-    const request = http.expectOne(`${rulesUrl}/versions`);
+    const request = await nextRequest(`${rulesUrl}/versions`);
     expect(request.request.method).toBe('POST');
     expect(request.request.body.rules).toEqual([expect.objectContaining({
       id: 'queue-pressure', trigger: 'capacity-check', factId: 'host.queue', model: null,

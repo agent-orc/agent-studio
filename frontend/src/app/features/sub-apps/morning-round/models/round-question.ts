@@ -1,4 +1,5 @@
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
+import type { RoundRoleId } from '../../../../domain/morning-round/round-roles';
 import type { DecideItem, DecideOption, DecideQuestion } from '../../../decide';
 import type { RoundProject } from './round-project';
 import { counted } from './round-text';
@@ -13,7 +14,7 @@ export interface RoundRow {
   readonly id: string;
   readonly item: DecideItem;
   /** Id of the role on whose page the question stands. */
-  readonly role: string;
+  readonly role: RoundRoleId;
   /** The question as the person read it; null before it was read. */
   readonly question: DecideQuestion | null;
   readonly read: 'loading' | 'ready' | 'failed';
@@ -40,7 +41,7 @@ const RELEASE = /\b(?:releas(?:e|es|ed|ing)|(?:re)?deploy(?:s|ed|ing|ment|ments)
  * else to the chief of staff. The occurrence ID starts with the type of the
  * question; approvals, cards and documents say what they are about in the title.
  */
-export function roleOfQuestion(item: DecideItem): string {
+export function roleOfQuestion(item: DecideItem): RoundRoleId {
   const [type] = item.occurrenceId.split('|');
   if (type === 'environment.incident-open') return 'deployment-hosting';
   return type === 'release.pending' || RELEASE.test(item.title) ? 'release-manager' : 'chief-of-staff';

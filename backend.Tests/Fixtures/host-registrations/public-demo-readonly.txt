@@ -367,6 +367,15 @@ AgentStudio.ModelRouting.ModelRoutingPolicyRegistry | Singleton | AgentStudio.Mo
 AgentStudio.ModelRouting.ModelRoutingPolicyStateStore | Singleton | AgentStudio.ModelRouting.ModelRoutingPolicyStateStore
 AgentStudio.MorningRound.MorningRoundService | Singleton | AgentStudio.MorningRound.MorningRoundService
 AgentStudio.MorningRound.MorningRoundStore | Singleton | AgentStudio.MorningRound.MorningRoundStore
+AgentStudio.MorningRound.RoundBoardService | Singleton | AgentStudio.MorningRound.RoundBoardService
+AgentStudio.MorningRound.RoundChoiceStore | Singleton | AgentStudio.MorningRound.RoundChoiceStore
+AgentStudio.MorningRound.RoundDeploySource | Singleton | AgentStudio.MorningRound.RoundDeploySource
+AgentStudio.MorningRound.RoundFigureStore | Singleton | AgentStudio.MorningRound.RoundFigureStore
+AgentStudio.MorningRound.RoundQualitySource | Singleton | AgentStudio.MorningRound.RoundQualitySource
+AgentStudio.MorningRound.RoundQuotaSource | Singleton | AgentStudio.MorningRound.RoundQuotaSource
+AgentStudio.MorningRound.RoundReadingCache | Singleton | AgentStudio.MorningRound.RoundReadingCache
+AgentStudio.MorningRound.RoundTeamSource | Singleton | AgentStudio.MorningRound.RoundTeamSource
+AgentStudio.MorningRound.RoundWorkSource | Singleton | AgentStudio.MorningRound.RoundWorkSource
 AgentStudio.Operator.BatchTriageReader | Singleton | AgentStudio.Operator.BatchTriageReader
 AgentStudio.Operator.CapacityIdleTracker | Singleton | AgentStudio.Operator.CapacityIdleTracker
 AgentStudio.Operator.CapacityTrialAdapter | Singleton | AgentStudio.Operator.CapacityTrialAdapter

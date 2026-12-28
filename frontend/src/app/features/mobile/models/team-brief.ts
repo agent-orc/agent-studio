@@ -1,5 +1,6 @@
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { dateText, momentText, type TeamBrief, type TeamFacts, type TeamGoal, type TeamMember, type TeamPermissionDuration, type TeamResult, type TeamTarget } from '../../../domain/team/team-brief';
+import type { GoalResponsible } from '../../../models/project-goals.model';
 import { countText, sentenceStart } from '../../decide';
 export { initial, momentText, readTeamBrief } from '../../../domain/team/team-brief';
 export type { TeamBrief, TeamFacts, TeamGoal, TeamMember, TeamResult, TeamTarget } from '../../../domain/team/team-brief';
@@ -13,6 +14,8 @@ export interface TeamStep {
 
 export interface TeamGoalDetail {
   readonly goal: TeamGoal;
+  /** The member that answers for the goal (AGT-5559). */
+  readonly responsible: GoalResponsible;
   /** Who takes the next step. */
   readonly who?: string;
   readonly steps: readonly TeamStep[];
