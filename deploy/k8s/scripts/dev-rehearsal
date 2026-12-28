@@ -632,7 +632,8 @@ def preflight(args, record):
     started = proof.now()
     image = record["images"]["api"]
     # Give the existing copy tool time to handle SIGTERM and release the overlays.
-    command = ["timeout", "--signal=TERM", "--kill-after=300s", str(args.deadline + 300),
+    # The tool also starts the live version on the same copy, with the same deadline.
+    command = ["timeout", "--signal=TERM", "--kill-after=300s", str(2 * args.deadline + 420),
                str(deploy_tools.REPOSITORY / "deploy/compose/monolith-networked/preflight-start.sh"), image["digest"], str(args.deadline)]
     proof.require(not args.output.exists(), "preflight receipt already exists")
     try:
