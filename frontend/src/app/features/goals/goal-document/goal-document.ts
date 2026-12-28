@@ -9,6 +9,7 @@ import { PublicDemoModeService } from '../../../services/public-demo-mode.servic
 import { ShellAccessService } from '../../../services/shell-access.service';
 import {
   DECISION_OWNER, DossierDecisionRailComponent, DossierReportFrameComponent, documentSettled, dossierDecisionSession,
+  progressSummary,
 } from '../../dossier-reader';
 import { resolveProject } from '../goal-page.model';
 
@@ -30,6 +31,8 @@ export class GoalDocumentComponent {
   readonly projectId = input.required<string>();
   readonly documentId = input.required<string>();
   readonly documentTitle = input.required<string>();
+  /** The responsible member of the goal, who plans the cards of an answer without any. */
+  readonly planner = input<string | null>(null);
   /** The document has a new answer or comment. */
   readonly answered = output<void>();
 
@@ -61,6 +64,8 @@ export class GoalDocumentComponent {
     restore: () => this.frame()?.restore(),
     saved: () => this.refresh(),
   });
+  /** What became of the answers, above the decisions (AGT-5557). */
+  protected readonly counts = computed(() => progressSummary(this.session.states()));
   private request = 0;
 
   constructor() {

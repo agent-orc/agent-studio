@@ -46,6 +46,19 @@ describe('RoundPlayerService', () => {
     vi.useRealTimers();
   });
 
+  it('changes the speed of what plays, and of nothing another player started', () => {
+    player.playMember(owner, ROUND[0], 2);
+    player.setRate({}, 0.9);
+    expect(FakeAudio.last.playbackRate).toBe(1);
+    player.setRate(owner, 1.3);
+    expect(FakeAudio.last).toMatchObject({ playbackRate: 1.3, defaultPlaybackRate: 1.3, src: '/a/1' });
+    expect(player.speaker()?.member.rate).toBe(1.3);
+    expect(player.clock()?.total).toBeCloseTo(10 / 1.3 + 0.35);
+    FakeAudio.last.finish();
+    vi.advanceTimersByTime(350);
+    expect(FakeAudio.last).toMatchObject({ playbackRate: 1.3, src: '/a/2' });
+  });
+
   it('plays members and parts in order with the pauses between them', () => {
     player.playMember(owner, ROUND[0], 2);
     expect(where()).toBe('a1');

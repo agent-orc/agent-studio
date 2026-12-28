@@ -10,8 +10,13 @@ public sealed partial class AccessSecurityStore
     private const string DeployReporterTokenPrefix = "dpr";
 
     public (DeployReporterToken Token, string Secret) CreateDeployReporterToken(string? name, DateTime? expiresAt,
-        string? createdBy)
+        string? createdBy, IReadOnlyList<string>? scopes = null)
     {
+        // One token, one use: a token that puts quick changes live cannot report a normal deploy.
+        var scope = scopes is { Count: > 0 } ? scopes[0] : DeployReporterScopes.Report;
+        if (scopes?.Count > 1 || scope is not (DeployReporterScopes.Report or DeployReporterScopes.Quick))
+            throw new SecurityOperationException(400, "invalid-scope",
+                $"A token has one scope, {DeployReporterScopes.Report} or {DeployReporterScopes.Quick}.");
         var label = string.IsNullOrWhiteSpace(name) ? "deploy-scripts" : name.Trim();
         if (label.Length > 80) throw new SecurityOperationException(400, "invalid-name", "Token name must be at most 80 characters.");
         var now = Now;
@@ -22,7 +27,7 @@ public sealed partial class AccessSecurityStore
         var token = new DeployReporterToken
         {
             Id = id, Name = label, SecretHash = PasswordSecretHasher.HashSecret(secret), CreatedAt = now,
-            CreatedBy = createdBy, ExpiresAt = expiresAt?.ToUniversalTime(),
+            CreatedBy = createdBy, ExpiresAt = expiresAt?.ToUniversalTime(), Scope = scope,
         };
         lock (_gate)
         {
@@ -70,7 +75,7 @@ public sealed partial class AccessSecurityStore
                 state.DeployReporterTokens[state.DeployReporterTokens.IndexOf(token)] = token with { LastUsedAt = now };
                 SaveLocked(state);
             }
-            return new DeployReporterPrincipal(token.Id, token.Name);
+            return new DeployReporterPrincipal(token.Id, token.Name, DeployReporterScopes.Of(token));
         }
     }
 }

@@ -125,7 +125,7 @@ export class LookService {
       [member]: { ...draft.members[member], pictures: { ...draft.members[member].pictures, [draft.set]: picture } } } }));
   }
 
-  changeMember(member: string, change: Partial<Pick<MemberDraft, 'line' | 'tone' | 'habit' | 'answerLength'>>): void {
+  changeMember(member: string, change: Partial<Pick<MemberDraft, 'line' | 'tone' | 'habit' | 'answerLength' | 'speech'>>): void {
     this.edit(draft => ({ ...draft, members: { ...draft.members, [member]: { ...draft.members[member], ...change } } }));
   }
 
@@ -139,9 +139,10 @@ export class LookService {
 
   /** Puts an earlier version into the draft; it applies after "Save" only. */
   async useVersion(version: LookVersion): Promise<boolean> {
-    const set = version.style ? setOf({ presentationStyle: version.style }, PICTURE_SETS) : this.draft()?.set ?? '';
+    const team = this.state()!.definition;
+    const set = setOf({ presentationStyle: version.style ?? team.presentationStyle }, PICTURE_SETS);
     if (!await this.tryOpen(set)) return false;
-    this.edit(draft => withVersion(draft, version, this.members(), set, this.people()));
+    this.edit(draft => withVersion(draft, version, team, this.members(), set, this.people()));
     this.replaced.update(count => count + 1);
     return true;
   }

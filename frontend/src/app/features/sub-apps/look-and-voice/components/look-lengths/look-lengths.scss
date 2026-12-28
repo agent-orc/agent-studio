@@ -1,0 +1,53 @@
+@use '../look-card' as look;
+
+:host {
+  display: grid;
+  gap: var(--studio-spacing-2);
+}
+
+.place {
+  display: grid;
+  grid-template-columns: 7rem repeat(4, minmax(0, 1fr)) minmax(0, 1.6fr);
+  align-items: stretch;
+  gap: var(--studio-spacing-2);
+}
+
+.place__name {
+  align-self: center;
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-font-size-md);
+}
+
+.option {
+  @include look.tile;
+
+  min-height: 48px;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  padding: var(--studio-spacing-1);
+  text-align: center;
+
+  b {
+    color: var(--studio-fg-strong);
+    font-size: var(--studio-font-size-md);
+    font-weight: 600;
+    line-height: 1.3;
+  }
+
+  small {
+    color: var(--studio-fg-muted);
+    font-size: var(--studio-font-size-md);
+    font-variant-numeric: tabular-nums;
+    line-height: 1.3;
+  }
+}
+
+@media (width < 768px) {
+  :host { gap: var(--studio-spacing-4); }
+
+  .place { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+
+  .place__name,
+  .option--wide { grid-column: 1 / -1; }
+}

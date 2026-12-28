@@ -93,8 +93,8 @@ test.describe('desktop at 1440 px', () => {
     await setSlider(page, 'humour', 50);
     await page.getByTestId('look-habit').fill('Names the owner of every step');
     await page.getByTestId('look-line').fill('Keeps the day short.');
-    await page.getByTestId('look-length-chat').selectOption('Short');
-    await page.getByTestId('look-length-round').selectOption('One line');
+    await page.getByTestId('look-length-chat-3').check();
+    await page.getByTestId('look-length-round-1').check();
     await expect(page.getByTestId('look-style-text')).toHaveText('Tone: warm, brief. Habit: Names the owner of every step.');
     await expect(page.getByTestId('look-state')).toHaveText('Not saved yet.');
     expect(backend.writes, 'nothing is written before Save').toEqual([]);
@@ -114,7 +114,7 @@ test.describe('desktop at 1440 px', () => {
     expect(memberSettings!['TMI-2']).toMatchObject(settingsBefore!['TMI-2']);
     expect(memberSettings!['TMI-1'].presentation).toMatchObject({
       line: 'Keeps the day short.', habit: 'Names the owner of every step', voice: 'Tone: warm, brief. Habit: Names the owner of every step.',
-      tone: { warmth: 90, directness: 50, scepticism: 50, humour: 50, length: 15, formality: 50 }, answerLength: { chat: 2, alert: 2, round: 1 }, recipe: { set: 'toys' },
+      tone: { warmth: 90, directness: 50, scepticism: 50, humour: 50, length: 15, formality: 50 }, answerLength: { chat: 3, alert: 1, round: 1, report: 4 }, speech: { voice: 'Gacrux', rate: 1 }, recipe: { set: 'toys' },
     });
     expect(backend.pictures.has(memberSettings!['TMI-1'].presentation!.portrait!)).toBe(true);
 
@@ -140,7 +140,7 @@ test.describe('desktop at 1440 px', () => {
     await expect(page.getByTestId('look-picture-name')).toHaveText('Owl, blue');
     await expect(page.getByTestId('look-line')).toHaveValue('Asks for the proof.');
     await expect(page.getByTestId('look-tone-scepticism')).toHaveValue('90');
-    await expect(page.getByTestId('look-length-round')).toHaveValue('3');
+    await expect(page.getByTestId('look-length-round-3')).toBeChecked();
     const discard = page.getByTestId('look-discard');
     await expect(discard).toBeDisabled();
     const pictures = await faces(page);

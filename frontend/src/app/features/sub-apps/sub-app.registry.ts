@@ -159,10 +159,16 @@ export const SUB_APPS: readonly SubAppManifest[] = [
       'POST /api/projects/{project}/team/presentation/versions',
       'POST /api/workspaces/{workspaceId}/team/presentation/versions',
       'GET /api/workspaces/{workspaceId}/portraits/{sha256}',
+      // The spoken text of today, whether voices can be heard, and the sound files.
+      'GET /api/projects/{project}/morning-round/speech',
+      'GET /api/workspace/speech',
+      'GET /api/workspace/speech/sounds/{id}',
     ],
     actions: [
       // "Try it": the model of the member answers. It stores its token usage only.
       'POST /api/workspaces/{workspaceId}/team-members/{memberId}/presentation/samples',
+      // The sample of a voice, after a click on its play button.
+      'POST /api/workspace/speech/sample',
       // Both only after "Save": the new pictures, then the team file once.
       'PUT /api/workspaces/{workspaceId}/portraits/{sha256}',
       'POST /api/projects/{project}/team/publish',

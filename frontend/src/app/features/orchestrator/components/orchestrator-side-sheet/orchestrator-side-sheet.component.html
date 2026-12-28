@@ -199,6 +199,7 @@
             (attachmentAdded)="addContextAttachment($event)" />
 
           <app-orchestrator-jump-latest [conversationHost]="conversationHost" />
+          <app-chat-member-menu [conversationHost]="conversationHost" [project]="effectiveProject()" />
 
           <!-- `cac-chat` is deliberately composer-only here. With no
                messages/events and an empty state, the library suppresses

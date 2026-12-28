@@ -1,0 +1,19 @@
+@for (place of places; track place.key) {
+  <div class="place" role="radiogroup" [attr.aria-label]="'Length: ' + place.label">
+    <span class="place__name" aria-hidden="true">{{ place.label }}</span>
+    @for (option of options(); track option.value) {
+      <label class="option">
+        <input type="radio" [name]="'look-length-' + place.key" [attr.data-testid]="'look-length-' + place.key + '-' + option.value"
+               [checked]="chosen()[place.key] === option.value" (change)="choose(place.key, option.value)" />
+        <b>{{ option.label }}</b>
+        @if (option.time) { <small>{{ option.time }}</small> } @else { <small aria-label="no sound today">–</small> }
+      </label>
+    }
+    @if (place.key === 'round') {
+      <label class="option option--wide">
+        <input type="radio" name="look-length-round" data-testid="look-length-round-auto" [checked]="!chosen().round" (change)="choose('round', undefined)" />
+        <b>Let the round decide</b>
+      </label>
+    }
+  </div>
+}

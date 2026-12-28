@@ -101,6 +101,8 @@ describe('App boot board reads (AGT-3088)', () => {
 
   function configure(): { app: App; taskService: TaskService; http: HttpTestingController } {
     localStorage.removeItem('atp.studio.tabs.v1');
+    // The address decides the first board read, and spec files in a worker share it.
+    history.replaceState(null, '', '/');
     TestBed.configureTestingModule({
       providers: [WORKSPACE_DIRECTORY_PROVIDER, App, provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
     });

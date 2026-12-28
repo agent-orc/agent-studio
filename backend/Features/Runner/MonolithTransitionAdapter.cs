@@ -131,6 +131,10 @@ public static class MonolithTransitionAdapter
         => PostMergeCustodyPolicy.MayWrite(owner, fence, currentOwner, currentFence, expires, now, acquiring, settling);
     public static bool PostMergeCustodyMayRecover(string owner, long fence, string currentOwner, long currentFence)
         => PostMergeCustodyPolicy.MayRecover(owner, fence, currentOwner, currentFence);
+    public static bool PostMergeCustodyMaySettleWithoutExecution(PostMergeRunRecord receipt, PostMergeRunRecord? active,
+        string grantHostId, string? owner, long fence, string? custodyRunId, string? currentOwner, long currentFence)
+        => PostMergeCustodyPolicy.MaySettleWithoutExecution(receipt, active, grantHostId, owner, fence,
+            custodyRunId, currentOwner, currentFence);
     public static bool PostMergeCustodyMayReplace(DateTimeOffset started, string kind,
         DateTimeOffset? expires, DateTimeOffset now)
         => PostMergeCustodyPolicy.MayReplace(started, kind, expires, now);

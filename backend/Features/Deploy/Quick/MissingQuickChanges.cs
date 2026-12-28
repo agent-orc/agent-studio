@@ -153,6 +153,10 @@ public sealed class MissingQuickChanges(DeployStore store, GitService git, Relea
     {
         var green = records.Where(record => record.State == QuickChangeStates.CheckGreen).ToArray();
         if (green.Length == 0) return [];
+        // In the Master of the running Studio the program studio-quick switches, not a deploy.
+        if (green[0].Target == QuickMarkTargets.Master && live.IsStudio(project))
+            return green.Where(record => record.Job?.State == QuickMasterJobStates.Switching)
+                .Select(record => record.CardKey).ToHashSet();
         var releases = store.ReadReleases(project).Where(release => release.Quick is not null).ToArray();
         var active = store.ReadDeployments(project)
             .Where(run => run.State is DeploymentStates.Queued or DeploymentStates.Running or DeploymentStates.Succeeded)

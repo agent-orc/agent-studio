@@ -46,6 +46,13 @@ public sealed class TeamMemberPresentationLookup
     internal string? StyleNoteWith(string instanceId, string? voice, TeamMemberPlaceOfAnswer place) =>
         TeamMemberStyleNote.For((Find(instanceId) ?? new()) with { Voice = voice }, place);
 
+    /// <summary>The voice, the speed and the length a member has in the spoken round; null for what the team file leaves open.</summary>
+    internal (string? Voice, decimal? Rate, int? Parts) Speech(string instanceId)
+    {
+        var presentation = Find(instanceId);
+        return (presentation?.Speech?.Voice, presentation?.Speech?.Rate, presentation?.AnswerLength?.Round);
+    }
+
     private TeamMemberPresentation? Find(string instanceId) => _settings.Find(instanceId, settings => settings.Presentation);
 }
 

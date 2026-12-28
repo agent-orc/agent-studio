@@ -246,7 +246,7 @@ public sealed class QuickChangeService(DeployService deploy, DeployStore store, 
 /// what is open.
 /// </summary>
 public sealed class QuickChangeWorker(QuickChangeService quick, QuickCheckService checks, QuickChangeLiveService live,
-    TaskScannerService scanner, ILogger<QuickChangeWorker> logger) : BackgroundService
+    QuickMasterService master, TaskScannerService scanner, ILogger<QuickChangeWorker> logger) : BackgroundService
 {
     private static readonly TimeSpan Interval = TimeSpan.FromSeconds(10);
 
@@ -261,6 +261,7 @@ public sealed class QuickChangeWorker(QuickChangeService quick, QuickCheckServic
                 quick.PrepareDelivered(stoppingToken);
                 checks.StartOpen(stoppingToken);
                 live.Advance(stoppingToken);
+                master.Advance();
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
