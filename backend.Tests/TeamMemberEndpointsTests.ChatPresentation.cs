@@ -47,6 +47,7 @@ public sealed partial class TeamMemberEndpointsOccurrenceTests : TeamMemberEndpo
         var scope = new TeamScope(project.WorkspaceId, project.Id);
         var data = factory.Services.GetRequiredService<StudioDataRepository>();
         data.Read(scope.Path);
+        // With a right the member has a kind of action to propose.
         var team = new TeamDefinition(1, [member.InstanceId!], [],
             [new(OperatorOperationIds.TeamMemberProposalDraft, TeamDecisionRight.Alone, member.Handle!, scope)]);
         WriteDataByHand(data.Root, scope.Path, JsonSerializer.Serialize(team, TeamDefinition.Json));
