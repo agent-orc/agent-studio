@@ -1,0 +1,134 @@
+<section class="run-page" data-testid="run-studio-version" [attr.data-state]="subject()?.state">
+  <header class="version-head">
+    <div class="version-head__text">
+      <h2 class="run-head__title">Studio version</h2>
+      @if (live(); as current) {
+        <p class="run-head__meta" data-testid="studio-version-live">Live: <span class="run-mono">{{ current.version }} · {{ sha(current.commit) }}</span>@if (current.since) { since {{ at(current.since) }}}. Times in {{ zone() }}.</p>
+      }
+    </div>
+    @if (snapshot(); as stored) {
+      @if (stored.canWrite) {
+        <label class="hold" data-testid="studio-version-hold">
+          <span>Hold new versions</span>
+          <input #hold type="checkbox" role="switch" class="hold__switch" data-testid="studio-version-hold-switch"
+                 [checked]="held()" [attr.aria-busy]="busy() === 'hold'" (click)="busy() && $event.preventDefault()" (change)="setHold(hold.checked)" />
+        </label>
+      } @else {
+        <p class="run-head__meta" data-testid="studio-version-rights">{{ stored.settings.hold.on ? 'New versions are on hold.' : 'New versions are not on hold.' }} The installation Owner can hold, refuse and start versions.</p>
+      }
+    }
+  </header>
+
+  <p #outcomeMessage class="version-outcome" role="status" tabindex="-1" data-testid="studio-version-message">{{ message() }}</p>
+  @if (error()) { <p class="notice notice--danger" role="alert" data-testid="studio-version-error">{{ error() }}</p> }
+
+  @if (versionRead.state() === 'failed') {
+    <section class="notice notice--warn" role="alert" data-testid="studio-version-unreadable">
+      <h3 class="notice__title">Studio could not be read</h3>
+      <p class="notice__text">
+        @if (versionRead.loadedAt() === null) { The next version and the hold are not known. } @else { This page shows the last answer. }
+        No prepared version is switched while Studio does not answer.
+      </p>
+      @if (versionRead.loadedAt() === null) {
+        <button type="button" class="btn" data-testid="studio-version-retry" (click)="versionRead.retry()">Try again</button>
+      }
+    </section>
+  }
+
+  @if (snapshot() !== null || versionRead.state() !== 'failed') {
+    <app-first-load [read]="pageRead" kind="list" label="the next version of Studio">
+      @if (subject(); as shown) {
+        <div class="version-body">
+          @for (notice of notices(); track notice.id) {
+            <section class="notice" [class.notice--warn]="notice.tone === 'warn'" [class.notice--danger]="notice.tone === 'danger'" data-testid="studio-version-notice">
+              <h3 class="notice__title">{{ notice.title }}</h3>
+              <p class="notice__text">{{ notice.text }}</p>
+              @if (heldByWaysBack() && notice.id === 'hold' && snapshot()!.canWrite) {
+                <button type="button" class="btn" data-testid="studio-version-release" [appPendingButton]="busy() === 'hold'" pendingLabel="Saving…" (click)="setHold(false)">Allow new versions again</button>
+              }
+            </section>
+          }
+
+          @if (shown.commit) {
+            <div class="version-grid">
+              <section class="run-panel" data-testid="studio-version-next">
+                <header class="version-title">
+                  <h3 class="run-panel__title">{{ shown.attempt && shown.state !== 'running' ? 'Last try' : 'Next version' }}</h3>
+                  <span class="run-mono" data-testid="studio-version-commit" [attr.title]="shown.commit">{{ shown.version ? shown.version + ' · ' : '' }}{{ sha(shown.commit) }}</span>
+                  <app-status-indicator [tone]="state().tone" [label]="state().label" testId="studio-version-state" />
+                </header>
+                @if (cards(); as list) {
+                  <h4 class="version-cards__title">{{ shown.attempt && shown.state !== 'running' ? 'What was in it' : 'What changes for you' }}<span class="run-count" data-testid="studio-version-card-count">{{ list.length }} {{ list.length === 1 ? 'card' : 'cards' }}</span></h4>
+                  <ul class="version-cards">
+                    @for (card of shownCards(); track card.key) {
+                      <li class="version-cards__row" data-testid="studio-version-card">
+                        <a class="run-key" [href]="'#/tasks/' + card.key">{{ card.key }}</a>
+                        <span [class.run-dim]="!card.text">{{ card.text ?? 'The card has the text.' }}</span>
+                      </li>
+                    }
+                  </ul>
+                } @else {
+                  <p class="run-empty">The cards of this version are not known.</p>
+                }
+                @if (cardsDetail(); as detail) { <p class="run-panel__sub" data-testid="studio-version-cards-detail">The list of cards can be incomplete. {{ detail }}.</p> }
+
+                @if (moreCards() > 0 || canRefuse() || canStart()) {
+                  <div class="version-actions">
+                    @if (canStart()) {
+                      <button type="button" class="btn btn--primary" data-testid="studio-version-start" [disabled]="busy() !== null"
+                              [appPendingButton]="busy() === 'start'" pendingLabel="Saving the start…" (click)="start()">Start this version</button>
+                    }
+                    @if (canRefuse()) {
+                      <button type="button" class="btn" data-testid="studio-version-refuse" aria-describedby="studio-version-consequence" [disabled]="busy() !== null"
+                              [appPendingButton]="busy() === 'refuse'" pendingLabel="Saving…" (click)="toggleRefusal()">{{ refusal() ? 'Take the refusal back' : 'Not this version' }}</button>
+                    }
+                    @if (moreCards() > 0) {
+                      <button type="button" class="btn btn--ghost" data-testid="studio-version-all-cards" [attr.aria-expanded]="allCards()" (click)="allCards.set(!allCards())">
+                        <app-disclosure-marker [open]="allCards()" />
+                        <span>{{ allCards() ? 'Show fewer cards' : 'Show all ' + cards()!.length + ' cards' }}</span>
+                      </button>
+                    }
+                  </div>
+                }
+                @if (refusal(); as entry) {
+                  <p class="run-panel__sub" data-testid="studio-version-refusal">Refused by {{ entry.byName || entry.by }}, {{ at(entry.atUtc) }}.@if (entry.reason) { Reason: {{ entry.reason }}}</p>
+                }
+                @if (canRefuse() || refusal()) { <p id="studio-version-consequence" class="run-panel__sub">{{ consequence }}</p> }
+              </section>
+
+              <section class="run-panel" data-testid="studio-version-part">
+                <h3 class="run-panel__title">Your part</h3>
+                <dl class="run-meta">
+                  @for (row of part(); track row.label) { <dt>{{ row.label }}</dt><dd>{{ row.value }}</dd> }
+                </dl>
+              </section>
+            </div>
+
+            <section class="run-panel" data-testid="studio-version-progress">
+              <h3 class="run-panel__title">Progress</h3>
+              <app-run-studio-steps [steps]="steps()" [timeZone]="zone()" />
+              @for (entry of stepNotes(); track entry.name) { <p class="version-note" data-testid="studio-version-step-note">{{ entry.name }}: {{ entry.note }}</p> }
+            </section>
+          }
+        </div>
+      }
+    </app-first-load>
+
+    @if (instanceRead.state() === 'failed' && recordsRead.state() !== 'failed') {
+      <p class="run-empty" role="status" data-testid="studio-version-reports-failed">The run reports could not be read. A running version may be missing here. <button type="button" class="btn" (click)="reportsRead.retry()">Try again</button></p>
+    }
+    <section class="run-panel run-panel--flush" data-testid="studio-version-history">
+      <header class="run-panel__head">
+        <h3 class="run-panel__title">History</h3>
+        <a class="run-link" href="#/delivery/history">Deploy history →</a>
+      </header>
+      <app-first-load [read]="recordsRead" kind="list" label="earlier versions">
+        @if (history().length) {
+          <app-run-studio-history [rows]="history()" />
+        } @else {
+          <p class="run-empty">No version is recorded yet.</p>
+        }
+      </app-first-load>
+    </section>
+  }
+</section>

@@ -1,0 +1,69 @@
+<section class="journal" [class.journal--open]="opened()" data-testid="journal" aria-labelledby="journal-title">
+  <header class="journal__head">
+    <div>
+      <h1 class="journal__title" id="journal-title">Journal</h1>
+      <p class="journal__meta">What changed, what the team learned and what waits for a decision, newest first.</p>
+    </div>
+    @if (allowed()) { <ng-content select="[journalFilter]" /> }
+  </header>
+
+  @if (!allowed()) {
+    <p class="journal__empty" data-testid="journal-not-allowed">The journal is for owner and operator sessions.</p>
+  } @else {
+    @if (store.steps(); as steps) { <app-journal-steps class="journal__steps" [steps]="steps" /> }
+    <div class="journal__toolbar">
+      <app-segmented-control ariaLabel="Kind of entry" [options]="filters" [value]="store.filter()" (valueChange)="filter($event)" />
+      @if (store.loading()) { <span class="journal__meta" role="status">Loading…</span> }
+    </div>
+    @if (store.unread().length) {
+      <p class="journal__error" role="status" data-testid="journal-unread">Not everything could be read, so entries may be missing: {{ store.unread().join(', ') }}.</p>
+    }
+    @if (store.failure(); as failure) {
+      <div class="journal__failure" role="alert" data-testid="journal-error">
+        <p class="journal__error">{{ failure === 'denied' ? 'You may not read this journal.' : failure === 'offline' ? 'There is no connection to the server.' : 'The journal could not be loaded.' }}</p>
+        @if (failure !== 'denied') { <button type="button" class="journal__button" data-testid="journal-retry" (click)="store.load()">Try again</button> }
+      </div>
+    }
+
+    @if (store.entries(); as entries) {
+      @if (entries.length) {
+        <div class="journal__body">
+          <div class="journal__list" data-testid="journal-list">
+            @for (section of store.sections(); track section.id) {
+              @if (section.title; as title) { <h2 class="journal__line" [attr.data-testid]="'journal-line-' + section.id">{{ title }}</h2> }
+              <ul class="journal__rows">
+                @for (entry of section.entries; track entry.id) {
+                  <li>
+                    <button type="button" class="row" data-testid="journal-row" [attr.data-entry]="entry.id" [attr.data-kind]="entry.kind"
+                            [attr.aria-current]="entry === shown() ? 'true' : null" [appTooltip]="tooltip(entry)" (click)="open(entry)">
+                      <app-journal-thumb class="row__picture" [entry]="entry" />
+                      <span class="row__text">
+                        <span class="row__title">{{ entry.title }}</span>
+                        @if (entry.sentence; as sentence) { <span class="row__sentence">{{ sentence }}</span> }
+                        <span class="row__meta">{{ meta(entry) }}</span>
+                      </span>
+                    </button>
+                  </li>
+                }
+              </ul>
+            }
+            @if (store.moreFailed()) { <p class="journal__error" role="alert">Older entries could not be loaded.</p> }
+            @if (store.hasMore()) {
+              <button type="button" class="journal__button" data-testid="journal-more" [disabled]="store.loadingMore()" (click)="store.more()">
+                {{ store.loadingMore() ? 'Loading…' : 'Show older entries' }}
+              </button>
+            }
+          </div>
+          @if (shown(); as entry) {
+            <div class="journal__entry">
+              <button type="button" class="journal__button journal__back" data-testid="journal-back" (click)="close()">Back to the list</button>
+              <app-journal-entry [entry]="entry" [now]="store.clock()" />
+            </div>
+          }
+        </div>
+      } @else {
+        <p class="journal__empty" data-testid="journal-empty">{{ empty() }}</p>
+      }
+    }
+  }
+</section>

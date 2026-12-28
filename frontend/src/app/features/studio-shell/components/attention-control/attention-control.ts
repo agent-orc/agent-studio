@@ -248,6 +248,10 @@ export class AttentionControlComponent {
           if (href?.startsWith('/workspace/settings/environment?host=')) window.location.hash = withRouteSegment(window.location.hash, href);
         }
         return;
+      case 'page-speed':
+        this.tabs.open({ kind: 'welcome', page: 'insights' });
+        this.revealPageSpeed();
+        return;
       case 'activity':
         this.openActivity();
         return;
@@ -297,7 +301,17 @@ export class AttentionControlComponent {
     });
   }
 
-  /** Settings sections can render after their tab opens. */
+  private revealPageSpeed(): void {
+    this.revealDestination(() => {
+      const table = document.querySelector<HTMLElement>('[data-testid="page-speed"]');
+      if (!table) return false;
+      table.scrollIntoView({ block: 'start' });
+      // The journeys load above the table; reveal it again after that layout settles.
+      return !table.closest('[data-testid="workspace-journeys"]')?.querySelector('[role="status"]');
+    });
+  }
+
+  /** A destination can render after its tab opens. */
   private revealDestination(reveal: () => boolean): void {
     this.cancelHandoff?.();
     if (reveal()) return;

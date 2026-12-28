@@ -61,6 +61,9 @@ $six: calc(var(--studio-spacing-1) * 1.5);
     color: var(--studio-fg-strong);
   }
 
+  // What stands above the title of one thing: its face or its state.
+  .m-above-title { margin-bottom: var(--studio-spacing-2); }
+
   .m-lead {
     margin-top: var(--studio-spacing-1);
     color: var(--studio-fg-muted);
@@ -142,7 +145,7 @@ $six: calc(var(--studio-spacing-1) * 1.5);
   }
 
   .m-segments .segmented.segmented .segmented__option {
-    min-height: 42px;
+    min-height: var(--studio-mobile-tap);
     justify-content: center;
     border-radius: 8px;
     font-size: var(--studio-mobile-small);
@@ -358,19 +361,6 @@ $six: calc(var(--studio-spacing-1) * 1.5);
   .m-card.m-open:active,
   button.m-row:active,
   .m-option:active:not(:disabled) { background: var(--studio-bg-elevated); }
-
-  .m-avatar {
-    width: 40px;
-    height: 40px;
-    flex: none;
-    display: grid;
-    place-items: center;
-    border-radius: 50%;
-    background: var(--studio-bg-elevated);
-    color: var(--studio-fg-strong);
-    font-size: var(--studio-mobile-small);
-    font-weight: 600;
-  }
 
   .m-bar {
     height: 6px;
@@ -647,6 +637,13 @@ $six: calc(var(--studio-spacing-1) * 1.5);
   // ---------------------------------------------- Today, faces and usage
   .m-row--slim { min-height: 52px; }
 
+  .m-row--face {
+    padding-block: calc(var(--studio-spacing-3) + #{$half});
+
+    // The role beside the name.
+    h3 span { margin-left: $six; font-weight: 400; color: var(--studio-fg-muted); }
+  }
+
   .m-note {
     font-size: var(--studio-mobile-small);
     color: var(--studio-fg-muted);
@@ -675,7 +672,8 @@ $six: calc(var(--studio-spacing-1) * 1.5);
 
   .m-face--small { width: 20px; height: 20px; font-size: var(--studio-mobile-micro); }
   .m-face--chat { width: 32px; height: 32px; font-size: var(--studio-mobile-small); }
-  .m-face--big { width: 88px; height: 88px; font-size: var(--studio-mobile-title); }
+  .m-face--mid { width: 56px; height: 56px; font-size: var(--studio-mobile-heading); }
+  .m-face--big { width: 96px; height: 96px; font-size: var(--studio-mobile-title); }
 
   .m-end-cell {
     display: flex;

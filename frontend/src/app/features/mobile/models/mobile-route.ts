@@ -1,8 +1,11 @@
 import { decodeRoutePart, routePathOf, withRouteSegment } from '../../../core/navigation/url-hash.util';
 import { isBriefStage } from './brief-stage';
 
-/** The pages of the phone view. `project` (one project) and `server` (one server) stand below Projects and `now` (Operations) below Today; they have no tab. */
-const MOBILE_PAGE_IDS = ['today', 'decide', 'projects', 'project', 'server', 'read', 'team', 'now'] as const;
+/**
+ * The pages of the phone view. `project` (one project) and `server` (one server) stand below Projects,
+ * `now` (Operations) and `journal` below Today; they have no tab.
+ */
+const MOBILE_PAGE_IDS = ['today', 'decide', 'projects', 'project', 'server', 'read', 'team', 'now', 'journal'] as const;
 export type MobilePageId = typeof MOBILE_PAGE_IDS[number];
 
 /** The page `#/m` leads to. */
@@ -19,6 +22,15 @@ export interface MobileRoute {
 
 /** The list of all servers, `#/m/projects/servers`. */
 export const SERVERS_ROUTE: MobileRoute = { page: 'projects', subPath: ['servers'] };
+
+/** The second tab of the Team page, `#/m/team/goals`. */
+export const TEAM_GOALS_TAB = 'goals';
+
+/** Whether the route shows a page below another one. A tab of a page has its own address, but is no sub-page. */
+export function isSubPath({ page, subPath }: MobileRoute): boolean {
+  if (page === 'projects' && subPath[0] === SERVERS_ROUTE.subPath[0]) return false;
+  return subPath.length > 0 && !(page === 'team' && subPath.length === 1 && subPath[0] === TEAM_GOALS_TAB);
+}
 
 function isMobilePage(value: string | undefined): value is MobilePageId {
   return (MOBILE_PAGE_IDS as readonly string[]).includes(value ?? '');
@@ -62,11 +74,10 @@ export function mobileRoutePath(route: MobileRoute): string {
  * middle has no page. Null for a page of the navigation bar, also for its half with the servers.
  */
 export function parentRoute(route: MobileRoute, target?: readonly string[]): MobileRoute | null {
-  if (route.page === 'projects' && route.subPath[0] === SERVERS_ROUTE.subPath[0]) return null;
   if (route.page === 'server') return SERVERS_ROUTE;
   if (route.page === 'project' && route.subPath.length === 1) return { page: 'projects', subPath: [] };
-  if (route.subPath.length > 0) return { page: route.page, subPath: target ?? route.subPath.slice(0, -1) };
-  return route.page === 'now' ? { page: 'today', subPath: [] } : null;
+  if (isSubPath(route)) return { page: route.page, subPath: target ?? route.subPath.slice(0, -1) };
+  return route.page === 'now' || route.page === 'journal' ? { page: 'today', subPath: [] } : null;
 }
 
 /** True when the hash's route path differs from the canonical path of the route it names. */

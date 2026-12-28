@@ -149,7 +149,7 @@ sidebar item opens.
 The Run items Development, Delivery and Operations open the Increment 3 Run
 pages of `features/run-area` (AGT-5023): one view per area with a tab per hash
 route, `#/development[/completed|/hosts|/usage|/security]`,
-`#/delivery[/flow|/history|/runbooks]` and
+`#/delivery[/flow|/history|/runbooks|/studio-version]` and
 `#/operations[/infrastructure|/monitoring|/security|/incidents|/recovery]`.
 `#/operations/backups` still opens Recovery and selects its tab. The
 views these items opened before (project Integration, Git and URLs, Releases,
@@ -158,6 +158,10 @@ Topology, Remote hosts and Environment) follow as further view tabs and keep
 their routes. Both Security tabs open the installation posture under the
 existing security read permission. The Runbooks tab reads definitions for the
 selected project and links to the existing project Deploy Runbooks view.
+Studio version (AGT-5538) is the first Delivery tab, while `#/delivery` and the
+sidebar item still open Environments. It shows the next version of Studio, its
+cards, eight steps, the hold and the earlier versions. Only the installation
+Owner sees the controls; see [the page](../../operations/studio-versions.md#the-page-studio-version).
 See [Run area data sources](../../design/README.md#run-area).
 
 The header's workspace select scopes the views (AGT-5115).
@@ -355,14 +359,14 @@ other controls, and Shift+F10 opens its task actions menu.
 ### Phone view (AGT-5394)
 
 `#/m/<page>` is a separate phone view with the pages Today, Decide, Projects, Read and
-Team, Operations at `#/m/now` below Today, and one project at `#/m/project/<id>` below Projects; the design is the [phone Dossier](../../mobile-app/index.html). The code
+Team, Operations at `#/m/now` and the journal at `#/m/journal` below Today, and one project at `#/m/project/<id>` below Projects; the design is the [phone Dossier](../../mobile-app/index.html). The code
 lives in `features/mobile/`:
 
 - `MobileRouteService` (`index.ts`) reads the hash: `active`, `page` and
   `subPath`. `#/m` and an unknown page rewrite to `#/m/today`; `open()` pushes
   a history entry and notes the page it came from. `up()` goes back to that
   page, or to `parentRoute()` when the browser opened the address directly:
-  one segment up, Today for Operations, and Projects for one project. It is created before the app
+  one segment up, Today for Operations and the journal, and Projects for one project. It is created before the app
   root, after `SubAppRouteService`, so what the Studio opens is decided before
   any desktop service reads the hash or sends a request.
 - What the Studio opens (AGT-5586) is in `models/mobile-entry.ts`. The path `/m`
@@ -474,16 +478,21 @@ lives in `features/mobile/`:
   confirms the document decision again; a new comment on an option is then added
   below the recorded one. `DecideOutboxService` keeps unsent
   answers and, until the app closes, what the person entered.
-- The Team page (AGT-5397) lives in `pages/team/`: `team.ts` chooses between the
-  list, `#/m/team/archive` (the ended goals, AGT-5558),
-  `#/m/team/goal/<project>/<key>` and `#/m/team/member/<instance>`.
+- The Team page (AGT-5397, AGT-5593) lives in `pages/team/`: `team.ts` chooses between
+  `team-list` with its tabs People (`#/m/team`, `team-people`) and Goals
+  (`#/m/team/goals`, `team-goals`), `#/m/team/archive` (the ended goals, AGT-5558,
+  linked from Goals), `#/m/team/goal/<project>/<key>` and `#/m/team/member/<instance>`.
+  The notice about the permission stands above both tabs. `isSubPath()` in `mobile-route.ts` says that the address of a tab is no
+  sub-page, so the navigation bar stays; a tab replaces the history entry of the
+  other one. `team-goal-question` finds the question a goal waits for in
+  `DecideListService` by `waitsForKeys` and opens it under `#/m/decide`.
   `TeamBriefService` reads `GET /api/workspaces/{id}/team-members/brief` and its
   three details for the workspace selected on this device, else the first one with
   members, and sends `POST .../renew-grants` after `app-owner-step-up`. The words
-  for every state are in `models/team-brief.ts`, and those of the renewal follow
-  `team.permissionDuration`. A goal names the decisions of its document that wait
-  for the person; `DecideListService.startDocumentWalk()` opens Decide with these
-  only (AGT-5555). "Write to" hands `@handle` to
+  for every state are in `models/team-brief.ts` and `models/goal-text.ts`,
+  and those of the renewal follow `team.permissionDuration`. A goal names the decisions of
+  its document that wait for the person; `DecideListService.startDocumentWalk()` opens
+  Decide with these only (AGT-5555). "Write to" hands `@handle` to
   `ChatComposerHandoffService.address()` and opens the member's project in the
   full Studio; `OrchestratorPanelStateService.closeOnNavigation()` keeps the chat
   dock open until its composer took the text.
@@ -626,8 +635,9 @@ session and the routes of Studio. The design is the
 - `frontend/e2e/sub-apps/sub-apps.spec.ts` covers the frame.
 
 The morning round (`features/sub-apps/morning-round/`) is the first sub-app. Its
-round pages write no decision before "Send" on the last one. A question typed to a
-member goes to the project chat at once, and "Schedule and skills" saves at once.
+round pages write no decision before "Send" on the last one. Two things start earlier:
+a question typed to a member goes to the project chat at once, and the Owner's voice
+conversation (below) starts lookups. "Schedule and skills" saves at once.
 
 - Addresses: `#/apps/morning-round/<project>/all`, `/<role>` and `/minutes`. An incomplete
   address is completed with the project shown last on this device
@@ -711,8 +721,17 @@ member goes to the project chat at once, and "Schedule and skills" saves at once
   `POST .../morning-round/runs/plan` and
   `POST /api/runner/{chat}/orchestrator-chat/recipient` only read.
   `frontend/e2e/sub-apps/morning-round.spec.ts`, `morning-round-report.spec.ts`,
-  `morning-round-board.spec.ts`, `morning-round-objections.spec.ts`, `morning-round-decisions.spec.ts`
-  and `morning-round-ask.spec.ts` fail for a request that is not listed.
+  `morning-round-board.spec.ts`, `morning-round-objections.spec.ts`, `morning-round-decisions.spec.ts`,
+  `morning-round-ask.spec.ts` and `morning-round-voice.spec.ts` fail for a request that is not listed.
+- Voice conversation (AGT-5520, `components/round-talk/`): `VoiceConversation` holds one
+  conversation with its limits, `VoiceAudio` microphone and playback, `VoiceLookups` the
+  lookups; `models/voice-wire.ts` and `models/voice-pcm.ts` are the pure message and sample
+  formats. The page connects to Google only after the click on Talk, with a token that
+  works once. Its start stops the player, and a player that starts ends it, so only one of them
+  plays sound or listens. `VoiceLookups` polls the events, because a sub-app opens no hub. The
+  microphone's worklet is the static file `public/voice/microphone-worklet.js`, because the
+  shell's CSP allows no blob script. Setup, data flow and routes:
+  [voice conversation](../../operations/setup/voice-conversation.md).
 - "Schedule and skills" (AGT-5610, `round-setup/`) has the address
   `#/apps/morning-round/setup`, or `/setup/<role>` with the skill of that role open.
   `/<project>/setup[/<role>]` chooses the project first and is then shortened.
@@ -1724,6 +1743,14 @@ occur. It is not a claim about tunnel transfer time.
   Each request fails and retries on its own. The sidebar item Insights still
   opens Cycle time (`startView` in `studio-nav.model.ts`). See
   [improvements](../../operations/improvements.md#page).
+- `frontend/src/app/features/journal/`: the page Journal of the Work group
+  (AGT-5599), `#/journal` and `#/journal/<project>`. `JournalStore` reads
+  `GET /api/journal` page by page and records the visit; the page and the phone
+  page `pages/journal/` each provide their own instance and share
+  `app-journal-steps`, `app-journal-thumb` and `app-journal-entry`. The pure
+  `journal-text.ts` holds the wording, the addresses of the sources and the split
+  at the last visit. An opened check uses `app-result-bars` of
+  `features/improvements`. See [the journal](../../operations/journal.md).
 - `frontend/src/app/features/flow-health/`: the Flow health view of the project
   Deploy area (tab next to Pipeline, also linked from Pipeline health on Run
   steps). It joins existing read models only: `GET /api/gate-economics` (7 and

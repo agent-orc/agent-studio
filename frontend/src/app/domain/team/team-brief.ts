@@ -36,6 +36,13 @@ export interface TeamGoal {
   readonly stepsDone?: number;
   readonly next?: string;
   readonly waitsFor?: string;
+  /** Ids of `waitsFor` in the list of open decisions: the decision record, then its cards. */
+  readonly waitsForKeys?: readonly string[];
+  /** The member that answers for a goal; an older server and a limit leave it out. */
+  readonly responsible?: {
+    readonly handle?: string | null; readonly name?: string | null; readonly role?: string | null;
+    readonly filled: boolean; readonly instanceId?: string | null;
+  };
   readonly since?: string;
   readonly check?: string;
   readonly threshold?: string;
@@ -49,6 +56,8 @@ export interface TeamMember {
   readonly department: string;
   readonly state: 'working' | TeamStopReason;
   readonly lastRun?: { readonly at: string; readonly text: string };
+  /** The session that runs now. */
+  readonly session?: { readonly at: string; readonly kind: string; readonly target?: string };
   readonly nextRunAt?: string;
 }
 

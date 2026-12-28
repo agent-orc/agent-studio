@@ -89,6 +89,9 @@ internal sealed class CardShortVersionWorker(
         if (hash == card.ShortVersionHash) return;
         var answer = await generate(card, input, ct);
         ct.ThrowIfCancellationRequested();
+        // A refused reply says nothing about the card, so an earlier text stays. The old hash stays
+        // with it, and a later round tries again.
+        if (answer.Refused) return;
         // An unavailable model only needs a write to clear stale text.
         if (answer.Text is not null || card.ShortVersion is not null)
             publish(card, language, hash, answer.Text);

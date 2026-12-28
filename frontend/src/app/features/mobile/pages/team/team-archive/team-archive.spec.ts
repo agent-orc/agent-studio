@@ -34,7 +34,7 @@ describe('TeamArchiveComponent (AGT-5558)', () => {
     expect(rows.map(row => row.querySelector('app-status-indicator')!.textContent!.trim())).toEqual(['Closed', 'Reached', 'Given up']);
     expect(rows[0].querySelector('a')!.getAttribute('href')).toBe('#/m/team/goal/PROJ-001/FIX-G7');
     host.querySelector<HTMLButtonElement>('[data-testid="mobile-page-back"]')!.click();
-    expect(up).toHaveBeenCalledWith([]);
+    expect(up).toHaveBeenCalledWith(['goals']);
   });
 
   it('says that the archive is empty, and that it could not be read', async () => {
