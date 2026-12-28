@@ -7,7 +7,7 @@ import type { RoundMember } from '../../models/round-seat';
 import { RoundTalkComponent } from './round-talk';
 
 const PROJECT = { id: 'P-1', name: 'Website', shortCode: 'WEB', workspaceId: 'ws', workspaceName: 'W', segment: 'website' };
-const member = (id: string, name: string): RoundMember => ({ id, name, report: { state: 'loading' } });
+const member = (id: string, name: string): RoundMember => ({ id, name, line: null, portraitUrl: null, report: { state: 'loading' } });
 
 describe('RoundTalkComponent', () => {
   async function setup(answer: object | null) {

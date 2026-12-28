@@ -13,7 +13,7 @@ const seat: RoundSeat = {
     rows: [{ id: '1', label: 'WEB-31', route: '/tasks/WEB-31', text: 'Sign-in fails', meta: '3 days', state: { label: 'New', tone: 'danger' } }],
   } },
   member: { state: 'ready', value: {
-    id: 'TMI-4', name: 'Jordan',
+    id: 'TMI-4', name: 'Jordan', line: null, portraitUrl: null,
     report: { state: 'ready', value: { id: 'R', sentence: 'Two new bugs.', date: 'Today, 07:45', publishedAtUtc: '2026-12-28T06:45:00Z', age: null, status: { label: 'Bad', tone: 'danger' } } },
   } },
 };
