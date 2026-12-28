@@ -17,6 +17,8 @@ export class TeamMemberRunLineComponent {
   readonly memberId = input.required<string | null>();
   /** The member as last loaded; a change of it reads the run again. */
   readonly refresh = input<unknown>();
+  /** Replaces the latest run for a member that is switched off. */
+  readonly idle = input<string | null>(null);
   /** A request that failed without a reason from the server. */
   readonly failed = output<unknown>();
 
@@ -27,7 +29,11 @@ export class TeamMemberRunLineComponent {
   readonly requesting = signal(false);
   /** A role without sessions of its own never runs on request here. */
   readonly blocked = computed(() => this.latest()?.refusal?.reason === 'role-without-sessions');
-  readonly line = computed(() => runLine(this.latest(), this.refused(), at => formatDate(at, 'HH:mm', this.locale)));
+  readonly line = computed(() => {
+    const idle = this.idle();
+    return idle ? { tone: 'neutral' as const, label: idle }
+      : runLine(this.latest(), this.refused(), at => formatDate(at, 'HH:mm', this.locale));
+  });
 
   private readonly root = computed(() => {
     const member = this.memberId();

@@ -151,7 +151,7 @@ Step 7 starts two versions one after the other on the same copy of the live data
 | `not-started` | There is no running live container or no access state, the new version did not stop, or Docker did not start the live image. |
 | `not-reported` | The installed preflight is older than this check. Do the Owner step below. |
 
-`seconds` is the time until the live version was healthy, had stopped or reached its limit. It is 0 when the live version was not started. Every result except `healthy` adds the Owner fact `no-way-back`. The preparation still ends as `prepared`, because the new version itself is fine. The reason is in `preflight.log`. This service only records the fact. A person who starts the switch by hand must read `ownerFacts` first. The check covers one card and the start with all existing data. It does not try every kind of record.
+`seconds` is the time until the live version was healthy, had stopped or reached its limit. It is 0 when the live version was not started. Every result except `healthy` adds the Owner fact `no-way-back`. The preparation still ends as `prepared`, because the new version itself is fine. The reason is in `preflight.log`. The preparation only records the fact. Studio lets this version start only [after the Owner has started it](../studio-versions.md#what-needs-the-owner). The check covers one card and the start with all existing data. It does not try every kind of record.
 
 **Owner step.** Install both files of the preflight beside the Compose files, in the directory of `studio.preflight`. First [update the scripts of the unit](#install-or-update-the-unit). Older scripts end the preflight step after 300 seconds, which is too short for two starts. Run this from the same trusted checkout:
 
@@ -174,7 +174,7 @@ The two lines are `reverse-start=healthy seconds=<n>` and `result=healthy second
 
 ### Owner facts
 
-Starting the old version does not undo a change of stored data, rights, sign-in or server setup. Step 7 of a preparation therefore compares the live version with the new one and lists such changes in `ownerFacts`. After the comparison it starts the live version on the copy and adds `no-way-back` to the same list if that [way back](#way-back-on-the-copy) is not proven. The result is information for the operator. It stops nothing. The list applies to the `liveCommit` of the same file. The switch does not compare again. If another version became live after the preparation, [`--switch`](#switch-a-prepared-version) refuses the attempt. The whole chain by hand with `--prepared` accepts it, but the list is then out of date. Prepare the version again to get a current list.
+Starting the old version does not undo a change of stored data, rights, sign-in or server setup. Step 7 of a preparation therefore compares the live version with the new one and lists such changes in `ownerFacts`. After the comparison it starts the live version on the copy and adds `no-way-back` to the same list if that [way back](#way-back-on-the-copy) is not proven. Studio starts a version with such changes or without a proven way back only [after the Owner has started it](../studio-versions.md#what-needs-the-owner). The list applies to the `liveCommit` of the same file. The switch does not compare again. If another version became live after the preparation, [`--switch`](#switch-a-prepared-version) refuses the attempt. The whole chain by hand with `--prepared` accepts it, but the list is then out of date. Prepare the version again to get a current list.
 
 The log, the note of step 7 and the note of the attempt carry the result of the comparison as one line, or `Owner facts: none`. The line is written before the second start. A way back that is not proven therefore has its own line, `Way back not proven: <result>. Owner fact no-way-back`:
 
@@ -214,14 +214,14 @@ A missing file, a missing field or a value of another type counts as not readabl
 
 ### Switch a prepared version
 
-After the owner's approval, a person starts the switch. Set `attempt` to the `id` in `prepared.json`.
+A person starts the switch. Studio decides [whether the version may be switched now](../studio-versions.md#when-a-version-may-start). If the version needs the Owner, start the unit once, so that Studio knows the version. After the Owner has started its commit with `POST /api/operations/studio-version/start`, start the unit again. Set `attempt` to the `id` in `prepared.json`.
 
 ```sh
 sudo systemctl start --no-block "studio-deploy-switch@$attempt.service"
 sudo journalctl -fu "studio-deploy-switch@$attempt.service"
 ```
 
-The unit runs `studio-deploy --switch <attempt>`. It has no timer and needs no laptop. It accepts only an attempt with the outcome `prepared`, and does this:
+The unit runs `studio-deploy --switch <attempt>`. It has no timer and needs no laptop. It accepts only an attempt with the outcome `prepared`. It asks Studio before step 1 and again after step 3, and ends without closing admission unless the answer is `may-start`. Two minutes without an answer end it as well. Then it does this:
 
 1. It compares the commit, the image IDs, the agent-host release and the gate worker again (step 1 of the [chain](#chain), without a build). It stops if one of them changed, or if another version became live after the preparation. Then prepare the commit again. It also adds the [files for open tabs](#files-for-open-tabs) again.
 2. It reserves the way back: the images that the current settings name are the running ones and are on the disk, and the Docker disk and the journal disk have 5 GB free each.
@@ -241,7 +241,7 @@ sudo -H --preserve-env=STUDIO_DEPLOY_TOKEN -u studio-deploy \
   /opt/agent-studio-deploy/current/deploy/compose/scripts/studio-deploy --commit "$commit" --prepared "$attempt"
 ```
 
-`--prepared` then reuses the passed verification and the review image (steps 2 and 3) and runs all other steps, including the catalog and the preflight. After a successful switch the same process updates the hosts. If another version became live after the preparation, it compares the repeated tests with that version again. `--prepared` cannot be combined with `--accept-red-verification` or `--dry-run`.
+`--prepared` then reuses the passed verification and the review image (steps 2 and 3) and runs all other steps, including the catalog and the preflight. It asks Studio in the same way as the switch unit. After a successful switch the same process updates the hosts. If another version became live after the preparation, it compares the repeated tests with that version again. `--prepared` cannot be combined with `--accept-red-verification` or `--dry-run`.
 
 Use the same account for the preparation, the switch and the hosts. Files that root creates in the journal or the catalog directory can block the next preparation. Run reporting needs root to read its token file. A switch under this account therefore prints a warning and continues without run reports.
 
@@ -385,6 +385,10 @@ sudo systemctl enable --now studio-deploy-hosts.timer
 
 If an existing stack operator account already has these rights, use its name in the sudo rule and in a drop-in with `User=` for all five services (`sudo systemctl edit studio-deploy-prepare@.service`, and the same for `studio-deploy-switch@.service`, `studio-deploy-resume.service`, `studio-deploy-load.service` and `studio-deploy-hosts.service`).
 
+#### Install the scripts that ask Studio
+
+Install scripts that ask Studio only when the live version already has the route `/api/operations/studio-version`. An older version cannot answer, so no prepared version would start. If newer scripts are already installed, switch once by hand with `--commit` and without `--prepared`. A version that was prepared with older scripts and has no `ownerFacts` must be prepared again.
+
 #### Add the checks to an existing installation
 
 Do this once, after the first block has installed the scripts and units with the checks. Do not repeat the second block.
@@ -437,6 +441,7 @@ Every refusal comes before a build and changes nothing on the server.
 
 | Refusal | What to do |
 | --- | --- |
+| `Studio does not allow a switch now`, `waits for the Owner`, `Studio gave no answer`, `has no Owner facts` | Only for a prepared version. See [When a version may start](../studio-versions.md#when-a-version-may-start). For the last one, prepare the commit again. |
 | `the hold is set`, `went back before and is not tried again` | See [Clear a hold or an exclusion](#clear-a-hold-or-an-exclusion). |
 | `does not contain the live server commit`: the live commit is not in the first-parent history of the commit. | Choose a commit that was integrated after the live one. |
 | `is already the live server commit` | Nothing to switch. |
@@ -548,7 +553,11 @@ For the way back the script closes integration admission, waits at most 5 minute
 | Passes | The new version caused the failure. The file `<journalDirectory>/excluded/<sha40>` excludes it. `--switch` and a deploy with `--commit`, also with `--server-only`, refuse this commit until an operator [removes the file](#clear-a-hold-or-an-exclusion). `--prepare-only` and `--hosts` do not read it. |
 | Does not pass within 15 minutes | The record says `Cause outside of the version`. The version is not excluded. The script creates the hold. |
 
-**The hold** is the empty file `<journalDirectory>/hold`. While it exists, no further switch and no host update starts. A running switch or way back is finished, and a preparation is still possible. An operator can also create the file by hand.
+**The hold** is the file `<journalDirectory>/hold`. While it exists, no further switch and no host update starts. A running switch or way back is finished, and a preparation is still possible. An operator can also create the file by hand. It works while Studio is down.
+
+The Owner can also turn on a [hold in Studio](../studio-versions.md#routes). It stops only prepared versions. A deploy with `--commit` but without `--prepared`, `--server-only` and `--hosts` do not ask Studio and read only the file.
+
+After two ways back within 24 hours, the next start of a prepared version sets both: the file and the hold in Studio, with the reason `two ways back within 24 h`. If Studio does not store its hold, the file stays and the next start tries again.
 
 ### Clear a hold or an exclusion
 
@@ -561,7 +570,9 @@ journal=$(python3 -c 'import json; print(json.load(open("/etc/agent-studio/studi
 sudo touch "$journal/hold"
 ```
 
-Remove the hold after you have found and repaired the cause:
+After two ways back, the file contains `"reason": "two-ways-back"`. Do not remove it by hand. The Owner turns the hold off in Studio with `PUT /api/operations/studio-version/hold` and `{"on": false}`. The next start of a prepared version then removes the file. If the hold in Studio is already off, because Studio never stored it, the Owner turns it off all the same.
+
+Remove any other hold after you have found and repaired the cause:
 
 ```sh
 journal=$(python3 -c 'import json; print(json.load(open("/etc/agent-studio/studio-deploy.json"))["journalDirectory"])')
@@ -582,7 +593,7 @@ sudo rm "$journal/excluded/$commit"
 
 **Records.** The deploy record gets one step per check and stage, for example `Watch: Board and one card`, with first start, last end, last result, the number of runs and failures, and the last failure. `checks.jsonl` in the attempt directory holds every run with its times.
 
-**Rights of the token.** `workspace.read` for the version and live updates, `workspace.operate` for hosts and catalog, `project.read` for the board, the cards and the claim decisions of all projects, and `project.cards.write` in the test project. The script creates and archives the test cards as the registered client `local-default`.
+**Rights of the token.** `workspace.read` for the version and live updates, `workspace.operate` for hosts, catalog, the question before a switch and the hold, `project.read` for the board, the cards and the claim decisions of all projects, and `project.cards.write` in the test project. The script creates and archives the test cards as the registered client `local-default`.
 
 **Owner step: test project.** Without a test project the check reports `not configured` and never leads to a way back. The script never creates a project. To turn the check on:
 

@@ -1,0 +1,58 @@
+<app-mobile-page title="Projects" [lead]="lead()" data-testid="mobile-page-projects">
+  @if (page.age(); as age) { <p mobileLead class="m-meta" role="status" data-testid="projects-age">{{ age }}</p> }
+  @if (projects.brief(); as brief) {
+    @for (project of misses(); track project.id) { <app-project-miss [project]="project" /> }
+    @if (brief.projects.length > 0) {
+      <nav class="m-list m-cycle" aria-label="All projects together" data-testid="projects-cycle">
+        @for (stage of totals(); track stage.id) {
+          <a appMobileLink="projects" [subPath]="[stage.id]" [attr.data-testid]="'projects-stage-' + stage.id">
+            <span>{{ stage.name }}</span> <b>{{ stage.total.value ?? '–' }}</b> <small>{{ stage.total.short }}</small>
+          </a>
+        }
+      </nav>
+      <button type="button" class="m-link m-link--left" aria-haspopup="dialog" data-testid="projects-signs" (click)="signsOpen.set(true)">What the signs mean</button>
+    } @else {
+      <app-mobile-state kind="empty" message="There is no project yet." />
+    }
+    @if (shortened(); as text) { <p class="m-meta" data-testid="projects-shortened">{{ text }}</p> }
+    @for (group of groups(); track group.id) {
+      <h2 class="m-section" data-testid="projects-workspace">{{ group.name }}</h2>
+      <div class="m-list">
+        @for (row of group.rows; track row.id) {
+          <div class="m-row m-open" data-testid="projects-row">
+            <app-mobile-loop [loop]="row.loop" />
+            <div>
+              <h3><a appMobileLink="project" [subPath]="[row.id]">{{ row.name }}</a></h3>
+              @if (row.measure; as measure) { <p>{{ measure.name }}: <b>{{ measure.value }}</b></p> } @else { <p>No measure for success yet</p> }
+              @if (row.look; as look) { <p class="m-look">{{ look }}</p> }
+              <app-mobile-loop-track [loop]="row.loop" />
+            </div>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+          </div>
+        }
+      </div>
+    }
+  } @else {
+    <app-mobile-state [kind]="page.stateKind()" [message]="page.stateMessage()" (retry)="projects.load()" />
+  }
+</app-mobile-page>
+
+<app-mobile-sheet label="What the signs mean" [(open)]="signsOpen">
+  <div class="m-signs" data-testid="projects-signs-sheet">
+    <h2>What the signs mean</h2>
+    <p>The ring shows the five stages of a project. This is an example.</p>
+    <div class="m-legend">
+      <app-mobile-loop size="big" [loop]="example" [always]="true" />
+      @for (name of stageNames; track name) { <span [class]="'at' + $index" aria-hidden="true">{{ name }}</span> }
+    </div>
+    <dl class="m-facts">
+      <div><dt><svg class="m-loop m-loop--key" viewBox="0 0 44 14" aria-hidden="true"><path class="ok" d="M2 7h40" /></svg></dt><dd>Fine</dd></div>
+      <div><dt><svg class="m-loop m-loop--key" viewBox="0 0 44 14" aria-hidden="true"><path class="warning" d="M2 7h40" /></svg></dt><dd>Needs a look</dd></div>
+      <div><dt><svg class="m-loop m-loop--key" viewBox="0 0 44 14" aria-hidden="true"><path class="none" d="M2 7h40" /></svg></dt><dd>Not measured</dd></div>
+      <div><dt><svg class="m-loop m-loop--in" viewBox="11 11 22 22" aria-hidden="true"><path class="in in--ok" d="M16.5 22.5l4 4 7.5-8.5" /></svg></dt><dd>The project reaches its measure of success</dd></div>
+      <div><dt><svg class="m-loop m-loop--in" viewBox="11 11 22 22" aria-hidden="true"><path class="in in--warning" d="M22 15v8.5M22 28.6v.1" /></svg></dt><dd>The project misses it</dd></div>
+      <div><dt><svg class="m-loop m-loop--in" viewBox="11 11 22 22" aria-hidden="true"><path class="in in--none" d="M18.5 18.7a3.6 3.6 0 1 1 5.6 3c-1.5 1-2.1 1.7-2.1 3M22 29v.1" /></svg></dt><dd>Nobody chose a measure, or it has no value yet</dd></div>
+    </dl>
+    <p>The menu can show a line with the names instead of the ring.</p>
+  </div>
+</app-mobile-sheet>

@@ -88,6 +88,11 @@ SERVICE_PATHS = ("deploy/compose/scripts", "deploy/networked/remote_host.py", "s
                  ":(exclude)deploy/compose/scripts/tests")
 RETRY_SECONDS = 600
 SWITCH_WINDOW = "/api/operator/deploy/integration-switch-window"
+STUDIO_VERSION = "/api/operations/studio-version"
+ANSWER_SECONDS = 120
+TWO_WAYS_BACK = "two-ways-back"
+# Studio looks at the last 24 hours and the local day, which can have 25.
+RECENT_SECONDS = 48 * 3600
 # Each look during the wait closes admission for this time. It opens by itself if nobody can open it.
 HOLD_SECONDS = 15 * 60
 QUIET_SECONDS = 45 * 60
@@ -584,6 +589,17 @@ def owner_facts(live, candidate, introduced):
     return facts
 
 
+def switch_of(record):
+    """What a deploy record says about the server: a new version, a way back, or None for neither."""
+    if record.get("outcome") == "rolled-back":
+        return {"id": record["id"], "atUtc": record["endedAtUtc"], "wentBack": True}
+    # The hosts follow a version that is live. That is no new version.
+    if record.get("fromCommit") == record["toCommit"]:
+        return None
+    return next(({"id": record["id"], "atUtc": step["startedAtUtc"], "wentBack": False} for step in record["steps"]
+                 if step["name"] == "Server switch" and step["outcome"] == "succeeded"), None)
+
+
 def owner_report(facts):
     def text(value):
         if isinstance(value, list):
@@ -1026,13 +1042,86 @@ class Installation:
         return self.journal_root / "excluded" / self.commit
 
     def require_no_hold(self):
+        if self.own_hold():
+            raise Refusal(f"the hold is set after two ways back within 24 h: {self.hold}. Find the cause. Then the Owner "
+                          "turns the hold off in Studio, and the next switch of a prepared version removes this file")
         if self.hold.exists():
             raise Refusal(f"the hold is set: {self.hold}. Find the cause, then remove this file")
 
     def require_permission(self):
-        self.require_no_hold()
+        if self.prepared and "switch" in self.actions:
+            self.require_start()
+        else:
+            self.require_no_hold()
         if "switch" in self.actions and self.excluded.exists():
             raise Refusal(f"{self.commit} went back before and is not tried again: {self.excluded}")
+
+    def require_start(self):
+        """Ask Studio whether this prepared version may be switched now. Without an answer it may not."""
+        answer = self.ask_studio()
+        hold, own = answer["settings"]["hold"], self.own_hold()
+        if own and not hold["on"]:
+            # Both are UTC. Studio adds decimals.
+            if hold["offAtUtc"] and hold["offAtUtc"][:19] > own[:19]:
+                self.hold.unlink()
+                sync(self.journal_root)
+                print("The Owner turned the hold off. The file hold is removed", flush=True)
+                answer = self.ask_studio()
+            else:
+                # Studio did not get the hold when the file was written.
+                self.store_hold()
+        decision = answer["decision"]
+        if decision["result"] == "may-start":
+            return
+        if decision["result"] == "needs-owner":
+            raise Refusal(f"{self.commit} waits for the Owner. {owner_report(decision['facts'])}")
+        if decision["reason"] == TWO_WAYS_BACK:
+            self.set_hold()
+        self.require_no_hold()
+        raise Refusal(f"Studio does not allow a switch now: {decision['reason']}"
+                      + (f", at the earliest at {decision['earliestUtc']}" if decision["earliestUtc"] else ""))
+
+    def ask_studio(self):
+        if self.prepared.get("ownerFacts") is None:
+            raise Refusal(f"{self.prepared['id']} has no Owner facts; prepare the commit again")
+        # Asking twice is safe.
+        answer = self.api(STUDIO_VERSION + "/question", post=True, again=True, seconds=ANSWER_SECONDS, body={
+            "commit": self.commit, "liveCommit": self.prepared["liveCommit"], "version": self.version,
+            "attempt": self.prepared["id"], "holdFile": self.hold.exists(),
+            "ownerFacts": self.prepared["ownerFacts"], "switches": self.recent_switches()})
+        if (answer.get("next") or {}).get("commit") != self.commit or not answer.get("decision"):
+            raise Refusal(f"Studio gave no answer for {self.commit}")
+        return answer
+
+    def recent_switches(self):
+        """The switches of the journal. Studio may have missed the record of an attempt."""
+        recent = [json.loads(path.read_text()) for path in self.journal_root.glob("deploy-*/deploy-record.json")
+                  if time.time() - path.stat().st_mtime < RECENT_SECONDS]
+        return [switch for switch in map(switch_of, recent) if switch]
+
+    def own_hold(self):
+        """When this service set the file hold after two ways back, or None for no file or a file of an operator."""
+        try:
+            content = json.loads(self.hold.read_text())
+        except (OSError, ValueError):
+            return None
+        return content["atUtc"] if isinstance(content, dict) and content.get("reason") == TWO_WAYS_BACK else None
+
+    def set_hold(self):
+        """The file comes first, because it also holds while Studio is down."""
+        write_catalog_file(self.hold, {"reason": TWO_WAYS_BACK, "atUtc": timestamp()})
+        sync(self.journal_root)
+        self.store_hold()
+
+    def store_hold(self):
+        try:
+            self.api(STUDIO_VERSION + "/hold", method="PUT", again=True, seconds=ANSWER_SECONDS,
+                     body={"on": True, "reason": "two ways back within 24 h"})
+        except (*ERRORS, HTTPException) as error:
+            if isinstance(error, Abort) and not isinstance(error, Unreachable):
+                raise
+            print(f"Studio did not store the hold. The file {self.hold} holds, and the next switch tries again: {error}",
+                  file=sys.stderr, flush=True)
 
     def enter(self, phase, cause=None, detail=None):
         """Write the phase before its first action. --resume reads it after a stop at any point."""
@@ -1127,10 +1216,10 @@ class Installation:
                 print(f"Integration admission opens by itself within {HOLD_SECONDS // 60} minutes. "
                       f"Opening it now failed: {error}", file=sys.stderr, flush=True)
 
-    def api(self, path, *, post=False, body=None, again=False, once=False, seconds=RETRY_SECONDS, headers=()):
+    def api(self, path, *, post=False, method=None, body=None, again=False, once=False, seconds=RETRY_SECONDS, headers=()):
         headers = {"Authorization": f"Bearer {self.token}", "Content-Type": "application/json", **dict(headers)}
         data = json.dumps(body).encode() if body is not None else None
-        request = Request(self.origin + path, data, headers, method="POST" if post else "GET")
+        request = Request(self.origin + path, data, headers, method=method or ("POST" if post else "GET"))
 
         def send():
             with self.http.open(request, timeout=20) as response:
@@ -1685,6 +1774,9 @@ class Installation:
         self.require_hosts_follow()
         self.check_before()
         self.host_release = self.release_for_hosts()
+        if self.prepared:
+            # The checks can take minutes, and the Owner may have set the hold meanwhile.
+            self.require_start()
         # No host can open between the last look and the marker.
         with self.host_lock():
             self.require_hosts_follow(close=True)
