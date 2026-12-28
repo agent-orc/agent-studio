@@ -582,8 +582,8 @@ session and the routes of Studio. The design is the
 - `frontend/e2e/sub-apps/sub-apps.spec.ts` covers the frame.
 
 The morning round (`features/sub-apps/morning-round/`) is the first sub-app. Its
-round pages write nothing before "Send" on the last one; "Schedule and skills"
-saves at once.
+round pages write no decision before "Send" on the last one. A question typed to a
+member goes to the project chat at once, and "Schedule and skills" saves at once.
 
 - Addresses: `#/apps/morning-round/<project>/all`, `/<role>` and `/minutes`. An incomplete
   address is completed with the project shown last on this device
@@ -642,14 +642,27 @@ saves at once.
   question loses its answer and is read again; a failed answer stays and can be
   sent again. An answer in a document gives the document a new revision, so the next question
   of the same document is read again, and sent only when it still says the same.
+- `components/round-ask/` takes a question to the member (AGT-5546). `RoundAskService`
+  sends it through `TaskService` as a turn of the project chat, or into the chat's queue
+  while another answer runs, and follows it in the chat's own
+  `OrchestratorChatTurnStreamStore`, so the side sheet goes on with the same turn. It
+  keeps the list of asked questions for the visit only; the chat keeps the questions
+  and answers. `models/round-ask.ts` holds the page context, the refusal and the search for
+  a queued question as pure functions. The mark comes from the stored reply, see
+  [Marked answers](../../concepts/orchestrator-chat.md#marked-answers-in-the-morning-round-agt-5546).
+- `data-reference-chips="off"` on an element keeps `RenderedReferenceHydrator` from turning card
+  keys in it into chips. The answers of the round use it, because a chip opens its card
+  on the board, which a sub-app does not load.
 - While no Google Gemini key is stored, the first page shows the Owner one line with a
   link to Settings > Google Gemini (AGT-5605). Every page with speech uses the same
   `GeminiKeyLinkComponent` from `features/secrets`.
 - `reads` and `actions` in `sub-app.registry.ts` list every route the page requests;
-  `POST /api/operator/attention/detail`, `POST /api/tasks/reference-status` and
-  `POST .../morning-round/runs/plan` only read.
+  `POST /api/operator/attention/detail`, `POST /api/tasks/reference-status`,
+  `POST .../morning-round/runs/plan` and
+  `POST /api/runner/{chat}/orchestrator-chat/recipient` only read.
   `frontend/e2e/sub-apps/morning-round.spec.ts`, `morning-round-report.spec.ts`,
-  `morning-round-board.spec.ts` and `morning-round-decisions.spec.ts` fail for a request that is not listed.
+  `morning-round-board.spec.ts`, `morning-round-decisions.spec.ts` and `morning-round-ask.spec.ts`
+  fail for a request that is not listed.
 - "Schedule and skills" (AGT-5610, `round-setup/`) has the address
   `#/apps/morning-round/setup`, or `/setup/<role>` with the skill of that role open.
   `/<project>/setup[/<role>]` chooses the project first and is then shortened.

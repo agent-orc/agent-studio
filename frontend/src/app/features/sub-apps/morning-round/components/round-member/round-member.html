@@ -88,7 +88,10 @@
             <app-member-player [project]="project().name" [instanceId]="member()!.id" [name]="member()!.name" />
           </section>
         }
-        @if (shown.questions.length) { <app-round-prepared [name]="member()!.name" [text]="shown" [context]="sources()" /> }
+        @if (shown.questions.length) { <app-round-prepared [name]="member()!.name" [text]="shown" [context]="sources()" (opened)="noteOpened($event)" /> }
+      }
+      @if (asked(); as person) {
+        <app-round-ask [member]="person" [project]="project()" [sentence]="text()?.headline ?? report()?.sentence ?? ''" [opened]="openedAnswers()" />
       }
       <section class="decisions" aria-labelledby="round-decisions-title" data-testid="morning-round-decisions">
         <h2 id="round-decisions-title">{{ questions().length > 1 ? 'Your decisions' : 'Your decision' }}</h2>
