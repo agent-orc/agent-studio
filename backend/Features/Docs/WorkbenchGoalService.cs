@@ -94,6 +94,8 @@ public sealed class WorkbenchGoalService
 
             if (keys.Count == 0) snapshot.Descriptor.Remove("goals");
             else snapshot.Descriptor["goals"] = new JsonArray(keys.Select(key => (JsonNode)key).ToArray());
+            if (GoalDocumentPolicy.Refusal(_catalogue, snapshot) is { } refusal)
+                return Failure(id, refusal, GoalDocumentPolicy.ErrorCode);
             _afterSnapshot?.Invoke();
             var mutation = _mutations.Execute(
                 projectName,
@@ -104,7 +106,7 @@ public sealed class WorkbenchGoalService
                 () => _writer.Write(snapshot.DescriptorPath, RepositoryTextLayout.IndentedJsonFor(
                     snapshot.DescriptorPath, snapshot.Descriptor)),
                 precondition: () => DescriptorUnchanged(snapshot)
-                    ? null
+                    ? GoalDocumentPolicy.Refusal(_catalogue, snapshot)
                     : "The Dossier changed while its goals were being written.");
             if (mutation.PreconditionFailed)
                 return Failure(id, mutation.Error ?? "The Dossier changed before its goals could be written.", "stale-revision");

@@ -14,6 +14,7 @@ import { DecideOutboxService } from '../../services/decide-outbox.service';
 import { DecideQuestionService } from '../../services/decide-question.service';
 import { MobileConnectionService } from '../../services/mobile-connection.service';
 import { MobileInstallService } from '../../services/mobile-install.service';
+import { MobileMessagesService } from '../../services/mobile-messages.service';
 import { MobileRouteService } from '../../services/mobile-route.service';
 import { MobileScrollService } from '../../services/mobile-scroll.service';
 import { MobileUpdateService } from '../../services/mobile-update.service';
@@ -36,7 +37,7 @@ import { MobileStateLineComponent } from '../mobile-state-line/mobile-state-line
   styleUrl: './mobile-root.scss',
   providers: [
     { provide: MOBILE_MENU, useExisting: MobileRootComponent },
-    MobileBadgesService, MobileConnectionService, MobileUpdateService, DecideListService, DecideQuestionService, DecideOutboxService,
+    MobileBadgesService, MobileConnectionService, MobileMessagesService, MobileUpdateService, DecideListService, DecideQuestionService, DecideOutboxService,
   ],
 })
 export class MobileRootComponent implements MobileMenu {

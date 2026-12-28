@@ -163,6 +163,7 @@ public sealed partial class TaskServerStore
                 ON model_route_assignments(attempt_id) WHERE provider_failure IS NOT NULL;
             """, ct);
         await EnsureColumnAsync(connection, "model_route_assignments", "publish_after", "TEXT", ct);
+        await EnsureColumnAsync(connection, "model_route_assignments", "cause", "TEXT", ct);
     }
 
     private static async Task StoreModelRouteAssignmentsAsync(SqliteConnection connection, SqliteTransaction transaction,
@@ -194,9 +195,9 @@ public sealed partial class TaskServerStore
     }
 
     private static async Task CompleteModelRouteAssignmentsAsync(SqliteConnection connection, SqliteTransaction transaction,
-        string attemptId, Func<ModelRouteAssignment, string?, bool?> classify, CancellationToken ct)
+        string attemptId, Func<ModelRouteAssignment, string?, string?> classifyCause, CancellationToken ct)
     {
-        var reports = new List<(string SelectionId, bool? ProviderFailure)>();
+        var reports = new List<(string SelectionId, string? Cause)>();
         await using (var command = Command(connection, """
             SELECT selection_id, assignment_json, review_aspect FROM model_route_assignments
              WHERE attempt_id = $attempt AND provider_failure IS NULL;
@@ -205,18 +206,18 @@ public sealed partial class TaskServerStore
             while (await reader.ReadAsync(ct))
             {
                 var assignment = JsonSerializer.Deserialize<ModelRouteAssignment>(reader.GetString(1))!;
-                reports.Add((reader.GetString(0), classify(assignment, reader.IsDBNull(2) ? null : reader.GetString(2))));
+                reports.Add((reader.GetString(0), classifyCause(assignment, reader.IsDBNull(2) ? null : reader.GetString(2))));
             }
 
-        foreach (var (selection, failure) in reports)
+        foreach (var (selection, cause) in reports)
         {
-            if (failure is null)
+            if (cause is null)
                 await RemoveModelRouteAssignmentAsync(connection, transaction, attemptId, selection, ct);
             else
                 await ExecuteAsync(connection, """
-                    UPDATE model_route_assignments SET provider_failure = $failure
+                    UPDATE model_route_assignments SET provider_failure = $failure, cause = $cause
                      WHERE attempt_id = $attempt AND selection_id = $selection;
-                    """, ct, transaction, ("$attempt", attemptId), ("$selection", selection), ("$failure", failure.Value));
+                    """, ct, transaction, ("$attempt", attemptId), ("$selection", selection), ("$failure", ProviderOutagePolicy.IsOutage(cause)), ("$cause", cause));
         }
     }
 
@@ -236,14 +237,15 @@ public sealed partial class TaskServerStore
             var reports = new List<ModelRouteExecutionReport>();
             await using (var connection = await OpenReadyAsync(ct))
             await using (var command = Command(connection, """
-                SELECT assignment_json, provider_failure FROM model_route_assignments
+                SELECT assignment_json, provider_failure, cause FROM model_route_assignments
                  WHERE provider_failure IS NOT NULL AND ($attempt IS NULL OR attempt_id = $attempt)
                    AND (publish_after IS NULL OR publish_after <= $now)
                  ORDER BY rowid LIMIT 16;
                 """, ("$attempt", attemptId), ("$now", Iso(UtcNow))))
             await using (var reader = await command.ExecuteReaderAsync(ct))
                 while (await reader.ReadAsync(ct))
-                    reports.Add(new(JsonSerializer.Deserialize<ModelRouteAssignment>(reader.GetString(0))!, reader.GetBoolean(1)));
+                    reports.Add(new(JsonSerializer.Deserialize<ModelRouteAssignment>(reader.GetString(0))!, reader.GetBoolean(1),
+                        reader.IsDBNull(2) ? null : reader.GetString(2)));
 
             foreach (var report in reports)
             {

@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Threading.Channels;
 using AgentStudio.Security;
+using AgentStudio.TestSupport;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -136,7 +137,7 @@ public sealed class RunnerCredentialRenewalEndToEndTests
 
     private static Process StartAgent(string root, string address, string fingerprint, string runnerId, string tokenFile)
     {
-        var runnerAssembly = typeof(Runner::AgentRunner.RunnerOptions).Assembly.Location;
+        var runnerAssembly = BuiltProcessLauncher.FindBuilt(RepositoryRoot.Find(), "runner", "agent-host.dll");
         var start = new ProcessStartInfo("dotnet")
         {
             WorkingDirectory = root,

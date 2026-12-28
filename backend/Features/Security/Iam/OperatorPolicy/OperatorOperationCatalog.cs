@@ -52,6 +52,8 @@ public static class OperatorOperationIds
     public const string CardPlan = "card.plan";
     /// <summary>AGT-5029: mark a card to run alone in its project with a reason, or clear the mark.</summary>
     public const string CardExclusive = "card.exclusive";
+    /// <summary>AGT-5509: name the loss a card should reduce and its target, or remove both.</summary>
+    public const string CardImprovement = "card.improvement";
     /// <summary>AGT-4746: append a section to the prompt of a card that is not running.</summary>
     public const string CardPromptAppend = "card.prompt-append";
     /// <summary>AGT-4746: set or undo the model of review steps of one project.</summary>
@@ -247,6 +249,8 @@ public static class OperatorOperationCatalog
             "Set the route of a card that is not running"),
         new(OperatorOperationIds.CardExclusive, OperatorTier.T1, OperatorScopeKinds.Project,
             "Mark a card to run alone in its project with a reason, or clear the mark"),
+        new(OperatorOperationIds.CardImprovement, OperatorTier.T1, OperatorScopeKinds.Project,
+            "Name the loss a card should reduce and its target, or remove both"),
         new(OperatorOperationIds.CardPromptAppend, OperatorTier.T1, OperatorScopeKinds.Project,
             "Append a section to the prompt of a card that is not running"),
         new(OperatorOperationIds.StepRouteSet, OperatorTier.T1, OperatorScopeKinds.Project,
@@ -379,6 +383,8 @@ public static class OperatorOperationCatalog
         new("POST", "/api/tasks/{}/attention", OperatorOperationIds.CardAttention),
         new("PUT", "/api/tasks/{}/route", OperatorOperationIds.CardRoute),
         new("PUT", "/api/tasks/{}/exclusive", OperatorOperationIds.CardExclusive),
+        new("PUT", "/api/tasks/{}/improvement", OperatorOperationIds.CardImprovement),
+        new("DELETE", "/api/tasks/{}/improvement", OperatorOperationIds.CardImprovement),
         new("POST", "/api/tasks/{}/prompt/append", OperatorOperationIds.CardPromptAppend),
         new("POST", "/api/projects/{}/step-routes", OperatorOperationIds.StepRouteSet),
         new("POST", "/api/projects/{}/step-routes/{}/undo", OperatorOperationIds.StepRouteSet),

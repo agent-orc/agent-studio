@@ -4,7 +4,7 @@
 import argparse
 from collections import Counter
 from contextlib import contextmanager, suppress
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import fcntl
 from http.client import HTTPException
 import json
@@ -71,6 +71,20 @@ PREFLIGHT_SECONDS = 900
 NO_WAY_BACK = "no-way-back"
 APPROVER = "/usr/local/sbin/studio-deploy-approve"
 RETRY_SECONDS = 600
+SWITCH_WINDOW = "/api/operator/deploy/integration-switch-window"
+# Each look during the wait closes admission for this time. It opens by itself if nobody can open it.
+HOLD_SECONDS = 15 * 60
+QUIET_SECONDS = 45 * 60
+QUIET_SILENCE_SECONDS = 180
+OPEN_SECONDS = 120
+PHASES = ("prepared", "closing", "switching", "live", "went-back", "needs-operator")
+# Causes of needs-operator. Only a failed way back is tried again.
+REPLACED = "replaced"
+WAY_BACK_FAILED = "way-back-failed"
+# Exit code of --resume that studio-deploy-resume.service does not repeat.
+OPERATOR_EXIT = 3
+WAY_BACK_BYTES = 5 * 10**9
+STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
 FREE_BYTES = 20 * 10**9
 FREE_PERCENT = 15
 # Keepalives turn a silently dead connection into exit 255 after two minutes.
@@ -96,6 +110,15 @@ def utc():
 
 def timestamp():
     return utc().isoformat(timespec="seconds")
+
+
+def sync(path):
+    """Flush a file, or the names in a directory, so that they survive a power cut."""
+    descriptor = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
 
 
 def revision(value):
@@ -135,11 +158,11 @@ def ssh_lost(error):
 def http_lost(error):
     if isinstance(error, HTTPError):
         return error.code in (408, 429) or error.code >= 500
-    return isinstance(error, (OSError, HTTPException))
+    return isinstance(error, (OSError, HTTPException, json.JSONDecodeError))
 
 
-def repeat(host, operation, lost=ssh_lost):
-    """Repeat an operation that is safe to run twice while its connection fails, for up to ten minutes."""
+def repeat(host, operation, lost=ssh_lost, seconds=RETRY_SECONDS):
+    """Repeat an operation that is safe to run twice while its connection fails, for a limited time."""
     deadline, pause = None, 2
     while True:
         try:
@@ -149,9 +172,9 @@ def repeat(host, operation, lost=ssh_lost):
                 raise
             now = time.monotonic()
             if deadline is None:
-                deadline = now + RETRY_SECONDS
+                deadline = now + seconds
             if now >= deadline:
-                raise Unreachable(f"{host} did not answer for {RETRY_SECONDS // 60} minutes: {error}") from error
+                raise Unreachable(f"{host} did not answer for {seconds // 60} minutes: {error}") from error
             print(f"{host} did not answer, trying again: {error}", file=sys.stderr, flush=True)
             time.sleep(min(pause, deadline - now))
             pause = min(pause * 2, 60)
@@ -435,6 +458,23 @@ def prune_web_assets(config):
         print(f"Retained web files pruned in {root}")
 
 
+@contextmanager
+def deploy_lock(root):
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (root / "lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise Refusal("another deploy or preparation is running") from error
+        yield
+
+
+def read_prepared(journal_root, attempt):
+    if not re.fullmatch(r"prepare-[0-9TZ]+-[0-9a-f]{9}-[0-9a-f]{8}", attempt):
+        raise Refusal("expected the name of a preparation attempt")
+    return json.loads((journal_root / attempt / "prepared.json").read_text())
+
+
 def check_stack(stack, live, target, compose_call):
     try:
         argv, options = compose_call(stack, "--profile", "*", "config", "--format", "json")
@@ -569,8 +609,10 @@ class RunReporter:
         commit = record["toCommit"]
         tag = f"v{record['version']}-{commit[:9]}"
         components = {"server": tag, "frontend": tag, "orchestrator-engine": commit[:9],
-                      "agent-host": tag, "gate-worker": commit}
-        if isinstance(driver, Installation):
+                      "gate-worker": commit}
+        if "install" in driver.actions:
+            components["agent-host"] = tag
+        if "install" in driver.actions and isinstance(driver, Installation):
             # The build may still be pending at start. Use the target tag when
             # the producer has not yet published its timestamped release ID.
             with suppress(OSError, Refusal, ValueError):
@@ -602,11 +644,11 @@ class Installation:
     prepared = None
     check = None
     reverse_start = None
+    # Null until the attempt closes admission.
+    phase = cause = None
 
     def __init__(self, config, commit, skip_review):
-        self.config = config
-        self.studio = config["studio"]
-        self.gate = config["gate"]
+        self.read_config(config)
         self.review = None if skip_review else config["review"]
         self.commit = commit
         for path in CHECK_FILES:
@@ -616,14 +658,6 @@ class Installation:
             fetch_commit(SOURCE, commit)
         self.version = safe_version(run(["git", "-C", SOURCE, "show", f"{commit}:VERSION"]))
         self.tag = f"v{self.version}-{commit[:9]}"
-        self.stack = self.absolute(self.studio["stack"])
-        self.engine = self.absolute(self.studio["engineStack"])
-        self.env = self.stack / ".env"
-        self.engine_env = self.absolute(self.studio.get("engineEnvFile", self.engine / ".env"))
-        self.override_path = self.stack / "compose.override.yaml"
-        self.journal_root = self.absolute(config["journalDirectory"])
-        if self.studio["hostname"] != os.uname().nodename:
-            raise Refusal("run studio-deploy on the configured Studio host")
         self.publish = self.absolute(self.studio["runnerBuildRoot"]) / commit
         self.worker = self.absolute(self.gate["releases"]) / commit / "backend"
         self.catalog_root = self.absolute(self.studio["catalogDirectory"])
@@ -632,14 +666,6 @@ class Installation:
                             != len(self.review["services"])
                             or not re.fullmatch(r"[a-z0-9./:_-]+@sha256:[0-9a-f]{64}", self.review["baseImage"])):
             raise Refusal("review needs a pinned base image and distinct registered clients")
-        self.token = os.environ.pop("STUDIO_DEPLOY_TOKEN", "")
-        url = urlsplit(config["studioUrl"])
-        if url.scheme != "https" or not url.hostname or url.username or url.query or url.fragment:
-            raise Refusal("studioUrl must be the installation HTTPS URL")
-        if self.needs_token and not self.token or any(char.isspace() for char in self.token):
-            raise Refusal("set STUDIO_DEPLOY_TOKEN to the installation API token")
-        self.origin = config["studioUrl"].rstrip("/")
-        self.http = build_opener(NoRedirect)
         self.refs = {role: self.studio["images"][role] + ":" + tag
                      for role, tag in (("api", self.tag), ("web", self.tag), ("engine", commit[:9]))}
         self.ids = {}
@@ -648,6 +674,37 @@ class Installation:
         self.previous = None
         self.outage = None
         self.outcome = "stopped-before-switch"
+
+    def read_config(self, config):
+        """The parts that a way back needs too. No Git, no host and no network."""
+        self.config = config
+        self.studio = config["studio"]
+        self.gate = config["gate"]
+        self.stack = self.absolute(self.studio["stack"])
+        self.engine = self.absolute(self.studio["engineStack"])
+        self.env = self.stack / ".env"
+        self.engine_env = self.absolute(self.studio.get("engineEnvFile", self.engine / ".env"))
+        self.override_path = self.stack / "compose.override.yaml"
+        self.journal_root = self.absolute(config["journalDirectory"])
+        self.pending = self.journal_root / "switch-pending"
+        if self.studio["hostname"] != os.uname().nodename:
+            raise Refusal("run studio-deploy on the configured Studio host")
+        if any(service.startswith("studio-deploy") for service in self.studio.get("runnerServices", ())):
+            raise Refusal("studio.runnerServices names a studio-deploy unit; the chain must not restart itself")
+        self.token = os.environ.pop("STUDIO_DEPLOY_TOKEN", "")
+        url = urlsplit(config["studioUrl"])
+        if url.scheme != "https" or not url.hostname or url.username or url.query or url.fragment:
+            raise Refusal("studioUrl must be the installation HTTPS URL")
+        if self.needs_token and not self.token or any(char.isspace() for char in self.token):
+            raise Refusal("set STUDIO_DEPLOY_TOKEN to the installation API token")
+        self.origin = config["studioUrl"].rstrip("/")
+        self.http = build_opener(NoRedirect)
+
+    @property
+    def parts(self):
+        """Compose project, service and image role of each part that a switch replaces."""
+        return ((self.stack, "api", "api"), (self.stack, "frontend", "web"),
+                (self.engine, "orchestrator-engine", "engine"))
 
     @staticmethod
     def absolute(value):
@@ -659,20 +716,103 @@ class Installation:
     @contextmanager
     def attempt(self, record_id):
         # One chain at a time, including the final report and rollback.
-        self.journal_root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with (self.journal_root / "lock").open("a") as lock:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError as error:
-                raise Refusal("another deploy or preparation is running") from error
-            self.pending = self.journal_root / "switch-pending"
-            if self.pending.exists():
-                raise Refusal(f"unfinished server transaction: {self.pending.read_text().strip()}")
+        with deploy_lock(self.journal_root):
+            pending = self.journal_root / "switch-pending"
+            if pending.exists():
+                raise Refusal(f"unfinished server transaction: {pending.read_text().strip()}; "
+                              "start studio-deploy-resume.service")
             self.journal = self.journal_root / record_id
             self.journal.mkdir(mode=0o700)
-            yield
+            try:
+                yield
+            finally:
+                if self.phase not in (None, "needs-operator"):
+                    self.settle()
 
-    def api(self, path, *, post=False, body=None):
+    def enter(self, phase, cause=None, detail=None):
+        """Write the phase before its first action. --resume reads it after a stop at any point."""
+        self.phase, self.cause = phase, cause
+        write_catalog_file(self.journal / "phase.json", {
+            "schemaVersion": 1, "phase": phase, "cause": cause, "detail": detail, "atUtc": timestamp(),
+            "commit": self.commit, "fromCommit": self.previous, "serverOnly": self.actions[-1] == "switch",
+            "images": self.ids, "oldImages": self.base_images,
+        })
+        sync(self.journal)
+        with suppress(OSError):
+            print(f"Phase {phase}" + (f" ({cause})" if cause else ""), flush=True)
+
+    def open_transaction(self):
+        """From here on only this attempt or --resume may continue."""
+        self.enter("prepared")
+        staged = self.pending.with_name(".switch-pending")
+        staged.write_text(str(self.journal) + "\n")
+        sync(staged)
+        staged.replace(self.pending)
+        sync(self.pending.parent)
+
+    def close_transaction(self):
+        self.pending.unlink(missing_ok=True)
+        sync(self.pending.parent)
+
+    def settle(self):
+        """Finish what an attempt left in its phase. Safe to repeat."""
+        ignore_signals()
+        if self.phase == "closing":
+            self.open_admission()
+            self.enter("prepared")
+        elif self.phase in ("switching", "needs-operator"):
+            self.take_back()
+        self.close_transaction()
+
+    def take_back(self, engine=True):
+        """Put the saved settings back, start the old images and check them. Returns when the server was healthy."""
+        ignore_signals()
+        try:
+            self.check_rollback_owner()
+            self.restore_settings()
+            self.up(self.stack, "api", "frontend")
+            for service in ("api", "frontend"):
+                wait_until(180, 3, lambda: self.healthy(self.stack, service, self.base_images[service]),
+                           f"restored {service} health timed out")
+            recovered = time.monotonic()
+            if engine:
+                self.up(self.engine, "orchestrator-engine")
+                wait_until(180, 3, lambda: self.healthy(self.engine, "orchestrator-engine",
+                                                        self.base_images["orchestrator-engine"]),
+                           "restored engine health timed out")
+        except ERRORS as error:
+            self.need_operator(error)
+            raise
+        self.open_admission()
+        self.enter("went-back")
+        return recovered
+
+    def undo_settings(self):
+        """The way back before any container was replaced."""
+        ignore_signals()
+        try:
+            self.restore_settings()
+        except ERRORS as error:
+            self.need_operator(error)
+            raise
+        self.enter("closing")
+
+    def need_operator(self, error):
+        self.open_admission()
+        self.enter("needs-operator", REPLACED if str(error).startswith("replaced:") else WAY_BACK_FAILED, str(error))
+
+    def open_admission(self):
+        """Never stops a way back: without an answer admission opens by itself."""
+        try:
+            self.api(SWITCH_WINDOW, post=True, again=True, seconds=OPEN_SECONDS, body={"open": True})
+        except (*ERRORS, HTTPException) as error:
+            if isinstance(error, Abort) and not isinstance(error, Unreachable):
+                raise
+            with suppress(OSError):
+                print(f"Integration admission opens by itself within {HOLD_SECONDS // 60} minutes. "
+                      f"Opening it now failed: {error}", file=sys.stderr, flush=True)
+
+    def api(self, path, *, post=False, body=None, again=False, seconds=RETRY_SECONDS):
         headers = {"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"}
         data = json.dumps(body).encode() if body is not None else None
         request = Request(self.origin + path, data, headers, method="POST" if post else "GET")
@@ -681,8 +821,9 @@ class Installation:
             with self.http.open(request, timeout=20) as response:
                 return json.load(response)
 
-        # A lost answer to a POST does not say whether the change happened.
-        return send() if post else repeat(urlsplit(self.origin).hostname, send, http_lost)
+        # A lost answer to a POST does not say whether the change happened. "again" marks one that is safe to repeat.
+        return (send() if post and not again
+                else repeat(urlsplit(self.origin).hostname, send, http_lost, seconds))
 
     def save(self, record):
         write_catalog_file(self.journal / "deploy-record.json", record)
@@ -714,9 +855,14 @@ class Installation:
         return check_stack(self.stack, self.previous, self.commit, self.compose_call)
 
     def perform(self, action, reason):
-        if action == "verification":
-            return self.verification(reason)
-        return getattr(self, action)()
+        try:
+            return self.verification(reason) if action == "verification" else getattr(self, action)()
+        except ERRORS as error:
+            # The container belongs to another hand now. Neither this attempt nor --resume goes over it.
+            if self.phase in ("closing", "switching") and str(error).startswith("replaced:"):
+                ignore_signals()
+                self.need_operator(error)
+            raise
 
     def gate_command(self, *args):
         return ssh(self.gate["ssh"], *args)
@@ -733,9 +879,7 @@ class Installation:
 
     def use_prepared(self, attempt):
         """Reuse the full verification and the review image of a finished preparation."""
-        if not re.fullmatch(r"prepare-[0-9TZ]+-[0-9a-f]{9}-[0-9a-f]{8}", attempt):
-            raise Refusal("--prepared needs the name of a preparation attempt")
-        prepared = json.loads((self.journal_root / attempt / "prepared.json").read_text())
+        prepared = read_prepared(self.journal_root, attempt)
         if prepared["outcome"] != "prepared" or prepared["commit"] != self.commit:
             raise Refusal(f"{attempt} is not a finished preparation of {self.commit}")
         if self.review and not prepared["reviewImage"]:
@@ -743,8 +887,7 @@ class Installation:
         self.prepared = prepared
 
     def observe_live(self):
-        self.base = {service: self.container(stack, service) for stack, service in
-                     ((self.stack, "api"), (self.stack, "frontend"), (self.engine, "orchestrator-engine"))}
+        self.base = {service: self.container(stack, service) for stack, service, _ in self.parts}
         self.base_images = {service: docker("inspect", "-f", "{{.Image}}", container)
                             for service, container in self.base.items()}
         self.previous = revision(docker("image", "inspect", "-f", IMAGE_REVISION, self.base_images["api"]))
@@ -1149,27 +1292,65 @@ class Installation:
     def catalog_final(self):
         self.catalog_after_install()
 
+    def reserve_way_back(self):
+        """Going back must need neither a download nor more space than there is."""
+        for stack, service, _ in self.parts:
+            image = self.stack_services(stack)[service]["image"]
+            if docker("image", "inspect", "-f", "{{.Id}}", image) != self.base_images[service]:
+                raise Refusal(f"no way back: {image} in the settings is not the running image of {service}")
+        for name, path in self.disks():
+            free = shutil.disk_usage(path).free
+            if free < WAY_BACK_BYTES:
+                raise Refusal(f"no way back: {name} {path} has {free / 10**9:.1f} GB free; "
+                              f"it needs {WAY_BACK_BYTES // 10**9} GB")
+
+    def disks(self):
+        yield "Docker disk", Path(docker("info", "-f", "{{.DockerRootDir}}"))
+        yield "journal disk", self.journal_root
+        containerd = Path("/var/lib/containerd")
+        if containerd.is_dir():
+            # Docker's containerd image store keeps the layers here.
+            yield "Docker disk", containerd
+
     def gate_is_quiet(self):
+        """Keep admission closed for the next minutes and look whether integration has ended."""
+        until = (utc() + timedelta(seconds=HOLD_SECONDS)).isoformat(timespec="seconds")
+        held = self.api(SWITCH_WINDOW, post=True, again=True, seconds=QUIET_SILENCE_SECONDS, body={"untilUtc": until})
+        if not isinstance(held.get("gateBusy"), bool):
+            raise Refusal("switch window: invalid admission response")
         project = quote(self.config["project"], safe="")
-        return quiet_gate(self.api(f"/api/projects/{project}/batch-gate/state?history=0"))
+        state = self.api(f"/api/projects/{project}/batch-gate/state?history=0", seconds=QUIET_SILENCE_SECONDS)
+        return quiet_gate(state) and not held["gateBusy"]
 
     def lane_is_idle(self):
-        output = subprocess.run(["docker", "logs", "--since", "30m", self.container(self.stack, "api")],
-                                text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                check=True, timeout=30)
-        return idle_lane(output.stdout)
+        def read():
+            return subprocess.run(["docker", "logs", "--since", "30m", self.container(self.stack, "api")],
+                                  text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                  check=True, timeout=30).stdout
+
+        return idle_lane(repeat("the API log", read, lambda error: isinstance(error, subprocess.SubprocessError),
+                                QUIET_SILENCE_SECONDS))
 
     def switch_window(self):
-        wait_until(7200, 20, self.gate_is_quiet, "no switch window")
+        self.reserve_way_back()
+        self.open_transaction()
+        self.enter("closing")
+        # Steps 5 and 6 share this time.
+        self.quiet_deadline = time.monotonic() + QUIET_SECONDS
+        wait_until(QUIET_SECONDS, 20, self.gate_is_quiet, "no switch window")
 
     def idle_lane(self):
-        wait_until(1200, 20, self.lane_is_idle, "integration lane busy")
+        wait_until(max(0, self.quiet_deadline - time.monotonic()), 20,
+                   lambda: self.gate_is_quiet() and self.lane_is_idle(), "integration lane busy")
+
+    def stack_services(self, stack):
+        return json.loads(self.compose(stack, "config", "--format", "json"))["services"]
 
     def preflight(self):
         try:
             # The installed wrapper resolves the tag under the API repository
             # used by this stack and isolates the three writable data binds.
-            services = json.loads(self.compose(self.stack, "config", "--format", "json"))["services"]
+            services = self.stack_services(self.stack)
             configured = services["api"]["image"].split("@")[0]
             repository = re.sub(r":[^/:]+$", "", configured)
             if repository != self.studio["images"]["api"]:
@@ -1219,8 +1400,7 @@ class Installation:
                 raise Refusal("image build not green: candidate image changed")
 
     def assert_original(self):
-        for stack, service in ((self.stack, "api"), (self.stack, "frontend"),
-                               (self.engine, "orchestrator-engine")):
+        for stack, service, _ in self.parts:
             if self.container(stack, service) != self.base[service]:
                 raise Refusal(f"replaced: {service} changed before the switch")
 
@@ -1231,22 +1411,30 @@ class Installation:
                 raise Refusal(f"expected a regular Compose configuration file: {source}")
             if source.exists():
                 shutil.copy2(source, self.journal / name)
+                sync(self.journal / name)
             elif source != self.override_path:
                 raise Refusal(f"Compose environment missing: {source}")
-        with self.pending.open("x") as marker:
-            marker.write(str(self.journal) + "\n")
-            marker.flush()
-            os.fsync(marker.fileno())
+        sync(self.journal)
+
+    def restore_settings(self):
+        self.restore(self.env, "studio.env")
+        self.restore(self.engine_env, "engine.env")
+        self.restore(self.override_path, "compose.override.yaml")
 
     def restore(self, target, name):
         backup = self.journal / name
         if not backup.exists():
+            if target != self.override_path:
+                raise Refusal(f"the saved settings are missing: {backup}")
             target.unlink(missing_ok=True)
+            sync(target.parent)
             return
         with tempfile.TemporaryDirectory(dir=target.parent) as scratch:
             staged = Path(scratch) / target.name
             shutil.copy2(backup, staged)
+            sync(staged)
             staged.replace(target)
+            sync(target.parent)
 
     def override(self):
         import yaml
@@ -1277,14 +1465,14 @@ class Installation:
                         "target": "/run/runtime-compatibility", "read_only": True})
         self.take_backups()
         try:
+            self.enter("switching")
             # JSON is a valid Compose YAML document. Existing unrelated keys
             # remain in the override, including profiles and other services.
             self.write_override(document)
             self.compose(self.stack, "config", "-q")
         except ERRORS:
             try:
-                self.restore(self.override_path, "compose.override.yaml")
-                self.pending.unlink()
+                self.undo_settings()
             except ERRORS as rollback:
                 self.outcome = "partial"
                 raise Refusal(f"Compose override requires recovery from {self.journal}: {rollback}") from rollback
@@ -1392,39 +1580,32 @@ class Installation:
             self.up(self.engine, "orchestrator-engine")
             wait_until(180, 3, lambda: self.healthy(self.engine, "orchestrator-engine", self.ids["engine"]),
                        "engine health timed out")
+            for path in (self.env, self.stack, self.engine_env, self.engine_env.parent):
+                sync(path)
+            self.enter("live")
         except ERRORS as error:
+            ignore_signals()
             if str(error).startswith("replaced:"):
                 self.outcome = "partial"
                 raise
             try:
                 if switched:
                     self.capture_start_log()
-                self.check_rollback_owner()
-                self.restore(self.env, "studio.env")
-                self.restore(self.engine_env, "engine.env")
-                self.restore(self.override_path, "compose.override.yaml")
-                if switched:
-                    self.up(self.stack, "api", "frontend")
-                    wait_until(180, 3, lambda: self.healthy(self.stack, "api", self.base_images["api"]),
-                               "restored API health timed out")
-                    wait_until(180, 3, lambda: self.healthy(self.stack, "frontend", self.base_images["frontend"]),
-                               "restored frontend health timed out")
+                    recovered = self.take_back(engine_attempted)
                     if first_unhealthy is not None:
-                        self.outage = round((api_recovered or time.monotonic()) - first_unhealthy)
-                    if engine_attempted:
-                        self.up(self.engine, "orchestrator-engine")
-                        wait_until(180, 3, lambda: self.healthy(self.engine, "orchestrator-engine",
-                                                               self.base_images["orchestrator-engine"]),
-                                   "restored engine health timed out")
+                        self.outage = round((api_recovered or recovered) - first_unhealthy)
                     self.outcome = "rolled-back"
-                self.pending.unlink()
+                    self.close_transaction()
+                else:
+                    self.undo_settings()
             except ERRORS as rollback:
                 self.outcome = "partial"
                 raise Refusal(f"{error}. Rollback requires recovery from {self.journal}: {rollback}") from rollback
             if switched:
                 self.prune_after_switch()
             raise
-        self.pending.unlink()
+        self.open_admission()
+        self.close_transaction()
         return self.prune_after_switch()
 
     def observe_switch(self, observe):
@@ -1464,8 +1645,7 @@ class Installation:
                            stdout=log, stderr=subprocess.STDOUT, timeout=20)
 
     def check_rollback_owner(self):
-        for stack, service, role in ((self.stack, "api", "api"), (self.stack, "frontend", "web"),
-                                     (self.engine, "orchestrator-engine", "engine")):
+        for stack, service, role in self.parts:
             containers = self.compose(stack, "ps", "-aq", service).split()
             for container in containers:
                 image = docker("inspect", "-f", "{{.Image}}", container)
@@ -1578,11 +1758,103 @@ class Installation:
                                 Path(self.review["stack"]) / ".env", self.review_ref))
 
 
+class PreparedSwitch(Installation):
+    """The server part of the chain: compare a prepared attempt again, then run steps 5, 6, 8 and 9."""
+    actions = ("builds", "switch_window", "idle_lane", "override", "switch")
+
+    def builds(self):
+        super().builds()
+        if self.previous != self.prepared["liveCommit"]:
+            raise Refusal(f"another version became live after {self.prepared['id']}; prepare the commit again")
+        return self.retain_web_assets(self.stack_services(self.stack))
+
+
+class Hosts(Installation):
+    """Steps 10 to 13 of a version that is live on the server."""
+    actions = ("builds", "install", "catalog_after_install", "review_rollout", "catalog_final")
+
+    def builds(self):
+        super().builds()
+        if self.previous != self.commit:
+            raise Refusal(f"{self.commit} is not live; the hosts follow the server")
+        self.review_image()
+        self.outcome = "partial"
+
+
+class Recovery(Installation):
+    """An interrupted attempt, read from its own journal."""
+    needs_token = False
+    OUTCOMES = {"prepared": "stopped-before-switch", "went-back": "rolled-back", "live": "partial"}
+
+    def __init__(self, config, state, journal):
+        self.read_config(config)
+        self.journal = journal
+        self.phase, self.cause = self.found, _ = state["phase"], state["cause"]
+        self.commit, self.previous = state["commit"], state["fromCommit"]
+        self.ids, self.base_images = state["images"], state["oldImages"]
+        if state["serverOnly"]:
+            self.actions, self.OUTCOMES = PreparedSwitch.actions, {**self.OUTCOMES, "live": "succeeded"}
+
+    def close_transaction(self):
+        # The marker goes last, so that a stop in between repeats this too. A lost record must not block the next switch.
+        try:
+            self.close_record()
+        except ERRORS as error:
+            print(f"Deploy record not closed or not uploaded. Replay {self.journal / 'deploy-record.json'}: {error}",
+                  file=sys.stderr, flush=True)
+        super().close_transaction()
+
+    def close_record(self):
+        """Give the interrupted attempt its real result. The saved record of a finished attempt stays."""
+        record = json.loads((self.journal / "deploy-record.json").read_text())
+        if record.get("endedAtUtc") and self.OUTCOMES[self.phase] == record["outcome"]:
+            return
+        now = timestamp()
+        if self.phase != "prepared" and not any(step["name"] == "Server switch" for step in record["steps"]):
+            record["steps"].append({"name": "Server switch", "startedAtUtc": now, "endedAtUtc": now,
+                                    "outcome": "succeeded" if self.phase == "live" else "failed"})
+        note = f"Stopped in phase {self.found}. studio-deploy --resume ended it in phase {self.phase}."
+        record.update(endedAtUtc=now, outcome=self.OUTCOMES[self.phase], outageSeconds=record.get("outageSeconds"),
+                      note="\n".join(filter(None, (record.get("note"), note))))
+        self.save(record)
+        self.report(record)
+
+
+def resume(config):
+    """Finish an interrupted switch. The exit code tells the unit whether a later try can help."""
+    root = Installation.absolute(config["journalDirectory"])
+    with deploy_lock(root):
+        pending = root / "switch-pending"
+        if not pending.exists():
+            print("No interrupted switch")
+            return 0
+        journal = Path(pending.read_text().strip())
+        try:
+            state = json.loads((journal / "phase.json").read_text())
+            if state["phase"] not in PHASES:
+                raise ValueError(f"unknown phase {state['phase']}")
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            print(f"needs-operator: {journal} has no readable phase, nothing was changed: {error}", file=sys.stderr)
+            return OPERATOR_EXIT
+        if state["phase"] == "needs-operator" and state["cause"] != WAY_BACK_FAILED:
+            print(f"needs-operator: {journal}: {state['detail']}", file=sys.stderr)
+            return OPERATOR_EXIT
+        driver = Recovery(config, state, journal)
+        try:
+            driver.settle()
+        except ERRORS as error:
+            print(f"{journal} ends in phase {driver.phase}: {error}", file=sys.stderr)
+            return OPERATOR_EXIT if driver.cause == REPLACED else 1
+        print(f"{journal}: found {driver.found}, now {driver.phase}")
+        return 0
+
+
 class PreparedResult:
     """The five steps before the switch. Their result is prepared.json instead of a deploy record."""
     actions = PREPARE_ACTIONS
     completed = "prepared"
     outcome = "failed"
+    phase = None
 
     def save(self, record):
         write_catalog_file(self.journal / "prepared.json", {
@@ -1667,12 +1939,7 @@ class Preparation(PreparedResult, Installation):
         self.release_id, self.worker_commit = self.runner_release_id(), self.commit
 
     def require_space(self):
-        disks = [("Docker disk", Path(docker("info", "-f", "{{.DockerRootDir}}"))), ("journal disk", self.journal_root)]
-        containerd = Path("/var/lib/containerd")
-        if containerd.is_dir():
-            # Docker's containerd image store keeps the layers here.
-            disks.append(("Docker disk", containerd))
-        for name, path in disks:
+        for name, path in self.disks():
             usage = shutil.disk_usage(path)
             percent = 100 * usage.free / usage.total
             if usage.free < FREE_BYTES or percent < FREE_PERCENT:
@@ -1936,8 +2203,35 @@ def execute(driver, record, args, reporter):
     return int(error is not None)
 
 
+def detach_output(signum):
+    if signum != signal.SIGHUP:
+        return
+    # Each write to a lost terminal fails, and that would stop the way back.
+    with open(os.devnull, "w") as sink:
+        for stream in (sys.stdout, sys.stderr):
+            with suppress(OSError, ValueError):
+                if stat.S_ISCHR(os.fstat(stream.fileno()).st_mode):
+                    os.dup2(sink.fileno(), stream.fileno())
+
+
 def interrupted(signum, _frame):
+    detach_output(signum)
+    ignore_signals()
     raise Abort(f"deploy interrupted by signal {signum}")
+
+
+def handle_signals():
+    for signum in STOP_SIGNALS:
+        # nohup makes the script start with an ignored hangup. Keep that choice.
+        if signum != signal.SIGHUP or signal.getsignal(signum) != signal.SIG_IGN:
+            signal.signal(signum, interrupted)
+
+
+def ignore_signals():
+    """The first signal ends the attempt. No later one may stop its way back."""
+    for signum in STOP_SIGNALS:
+        if signal.getsignal(signum) is interrupted:
+            signal.signal(signum, lambda later, _frame: detach_output(later))
 
 
 def main():
@@ -1954,14 +2248,24 @@ def main():
                         help="build the commit, run steps 1 to 4 and 7, write prepared.json and end")
     parser.add_argument("--prepared", metavar="ATTEMPT",
                         help="reuse the verification and review image of a finished --prepare-only attempt")
+    parser.add_argument("--switch", metavar="ATTEMPT",
+                        help="switch the server to a finished --prepare-only attempt: steps 5, 6, 8 and 9")
+    parser.add_argument("--hosts", action="store_true",
+                        help="run steps 10 to 13 for a --prepared attempt that is live on the server")
+    parser.add_argument("--resume", action="store_true",
+                        help="finish or take back an interrupted switch, according to its phase")
     parser.add_argument("--config", type=Path, default=Path(os.environ.get(
         "STUDIO_DEPLOY_CONFIG", "/etc/agent-studio/studio-deploy.json")))
     args = parser.parse_args()
     if args.accept_red_verification is not None and not args.accept_red_verification.strip():
         parser.error("--accept-red-verification requires a nonempty reason")
-    if args.prune_web_assets == bool(args.commit) or (args.prune_web_assets and (
-            args.check_stack or args.dry_run or args.prepare_only or args.prepared)):
-        parser.error("use either --commit or --prune-web-assets")
+    if sum(map(bool, (args.commit, args.prune_web_assets, args.switch, args.resume))) != 1 or (not args.commit and (
+            args.check_stack or args.dry_run or args.prepare_only or args.prepared or args.hosts or args.skip_kori
+            or args.accept_red_verification)):
+        parser.error("use one of --commit, --prune-web-assets, --switch and --resume; "
+                     "the other options need --commit")
+    if args.hosts and not args.prepared:
+        parser.error("--hosts requires --prepared")
     if args.check_stack != bool(args.live_commit) or (args.check_stack and args.dry_run):
         parser.error("--check-stack requires --live-commit and cannot be combined with --dry-run")
     if args.prepare_only and (args.check_stack or args.accept_red_verification or args.prepared):
@@ -1972,10 +2276,14 @@ def main():
         if args.prune_web_assets:
             prune_web_assets(json.loads(args.config.read_text()))
             return 0
-        commit = revision(args.commit)
         started = timestamp()
-        record_id = f"{'prepare' if args.prepare_only else 'deploy'}-{utc():%Y%m%dT%H%M%SZ}-{commit[:9]}-{uuid.uuid4().hex[:8]}"
         config = json.loads(args.config.read_text())
+        if args.resume:
+            handle_signals()
+            return resume(config)
+        commit = revision(args.commit or read_prepared(
+            Installation.absolute(config["journalDirectory"]), args.switch)["commit"])
+        record_id = f"{'prepare' if args.prepare_only else 'deploy'}-{utc():%Y%m%dT%H%M%SZ}-{commit[:9]}-{uuid.uuid4().hex[:8]}"
         global SOURCE
         if not (ROOT / ".git").exists() and config.get("studio", {}).get("sourceRepository"):
             SOURCE = Installation.absolute(config["studio"]["sourceRepository"])
@@ -1993,16 +2301,18 @@ def main():
             return execute(driver, record, args, RunReporter(config, args))
         if "fixture" in config and not args.prepare_only:
             raise Refusal("fixture configuration requires --dry-run")
+        handle_signals()
         if args.prepare_only:
             # Images and releases take their file modes from here. The journal stays private by its directory.
             os.umask(0o022)
             driver = Rehearsal(config, commit) if "fixture" in config else Preparation(config, commit, args.skip_kori)
         else:
-            driver = Installation(config, commit, args.skip_kori)
-            if args.prepared:
-                driver.use_prepared(args.prepared)
-        signal.signal(signal.SIGTERM, interrupted)
-        signal.signal(signal.SIGINT, interrupted)
+            # The server switch leaves the review host alone.
+            args.skip_kori = args.skip_kori or bool(args.switch)
+            driver = (PreparedSwitch if args.switch else Hosts if args.hosts else Installation)(
+                config, commit, args.skip_kori)
+            if args.switch or args.prepared:
+                driver.use_prepared(args.switch or args.prepared)
         with driver.attempt(record_id):
             record.update(version=driver.version, fromCommit=driver.previous)
             driver.save(record)

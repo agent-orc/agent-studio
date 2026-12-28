@@ -321,9 +321,11 @@ A card can name one loss it should reduce and a target in minutes per finished
 card (AGT-5422). `PUT /api/tasks/{id}/improvement` stores
 `task.json.improvement`, `DELETE` removes it, and the create request accepts
 the same object as `improvement`. The rights are those of `PUT
-/api/tasks/{id}/tags`. After the deploy the server measures the loss again,
-stores the result in the field and writes one `improvement_measured` timeline
-row; the card stays in its lane. Fields, refusals and rules:
+/api/tasks/{id}/tags`; an operator session uses both routes as
+`card.improvement` (T1, like `card.route`). After the deploy the server
+measures the loss again, stores the result in the field and writes one
+`improvement_measured` timeline row; the card stays in its lane. Fields,
+refusals and rules:
 [improvements](../../operations/improvements.md#improvement-of-a-card).
 
 ### Moving a batch member out of Auto Review
@@ -454,6 +456,9 @@ title of a fulfilled edge. The client restores them on the parsed grouped cards
 (`restoreBoardCardDefaults` in `task.service.ts`). The production-shaped Human
 Review fixture in `BoardCardSummaryTests` holds the card to 2 KB on average. ETag
 validation remains a separate HTTP optimization from the card contract.
+Escalated and Ready cards carry `plainReason` when the stored reason
+(`parkedBlocker.reason` or `waitingReason`) is not already plain text; see
+[Plain reasons](../../operations/operator-api.md#plain-reasons).
 Ready cards also carry `waitingReason`, a short server-computed line selected
 from unresolved dependencies, pickup or dispatch holds, then recorded runner
 waits (slot capacity or quota). With no recorded hold it is absent. This is a

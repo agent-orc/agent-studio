@@ -114,6 +114,7 @@ public sealed class TaskWatcherServiceTests : IDisposable
     // MachineBound 19.07.: Quiet-Window-Timing (Delay/Stopwatch) flakt unter Parallellast im Karten-Gate.
     [Trait("Category", "MachineBound")]
     [Fact]
+    [Trait("Measurement", "true")]
     public async Task RelevantBurst_DispatchesOnceAfterTheQuietWindow()
     {
         var fired = 0;

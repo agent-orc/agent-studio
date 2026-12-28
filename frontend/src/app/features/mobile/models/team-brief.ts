@@ -1,70 +1,8 @@
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { dateText, momentText, type TeamBrief, type TeamFacts, type TeamGoal, type TeamMember, type TeamPermissionDuration, type TeamResult, type TeamTarget } from '../../../domain/team/team-brief';
 import { countText, sentenceStart } from './decide-item';
-
-/** Why a member or the team does not work; the server names the reason as a code. */
-type TeamStopReason = 'permission-ended' | 'permission-missing' | 'paused' | 'not-onboarded' | 'operator-stop' | 'no-members';
-
-export interface TeamFacts {
-  readonly state: 'working' | 'partly-working' | 'standing-still';
-  readonly since?: string;
-  readonly reason?: TeamStopReason;
-  readonly permissionEndsAt?: string;
-  /** Absent when no member needs a permission. */
-  readonly permission?: 'valid' | 'ending' | 'ended';
-  readonly canRenew: boolean;
-  readonly members: number;
-  readonly workingMembers: number;
-}
-
-export interface TeamGoal {
-  readonly project: string;
-  readonly projectName: string;
-  readonly key: string;
-  readonly title: string;
-  readonly kind: 'goal' | 'limit';
-  readonly state: string;
-  readonly steps?: number;
-  readonly stepsDone?: number;
-  readonly next?: string;
-  readonly waitsFor?: string;
-  readonly since?: string;
-  readonly check?: string;
-  readonly threshold?: string;
-  readonly trend?: string;
-}
-
-export interface TeamMember {
-  readonly id: string;
-  readonly name: string;
-  readonly role: string;
-  readonly department: string;
-  readonly state: 'working' | TeamStopReason;
-  readonly lastRun?: { readonly at: string; readonly text: string };
-  readonly nextRunAt?: string;
-}
-
-export interface TeamTarget {
-  readonly kind: 'card' | 'document' | 'goal';
-  readonly title: string;
-  readonly project: string;
-  readonly key: string;
-}
-
-export interface TeamResult {
-  readonly at: string;
-  /** Id of the member. */
-  readonly member: string;
-  readonly text: string;
-  readonly target?: TeamTarget;
-}
-
-/** `GET /api/workspaces/{id}/team-members/brief`. */
-export interface TeamBrief {
-  readonly team: TeamFacts;
-  readonly goals: readonly TeamGoal[];
-  readonly members: readonly TeamMember[];
-  readonly activity: readonly TeamResult[];
-}
+export { initial, momentText, readTeamBrief } from '../../../domain/team/team-brief';
+export type { TeamBrief, TeamFacts, TeamGoal, TeamMember, TeamResult, TeamTarget } from '../../../domain/team/team-brief';
 
 export interface TeamStep {
   readonly title: string;
@@ -80,6 +18,8 @@ export interface TeamGoalDetail {
   readonly steps: readonly TeamStep[];
   readonly journal: readonly { readonly at: string; readonly by: string; readonly text: string }[];
   readonly documents: readonly { readonly project: string; readonly key: string; readonly title: string }[];
+  /** The goal's own document (AGT-5554); absent without one. */
+  readonly page?: { readonly project: string; readonly key: string; readonly title: string };
 }
 
 export interface TeamMemberDetail {
@@ -104,29 +44,36 @@ export interface TeamNotice {
   readonly renew: boolean;
 }
 
-/** The answer of the server, or null when it is not a team. */
-export function readTeamBrief(value: unknown): TeamBrief | null {
-  const brief = value as Partial<TeamBrief> | null;
-  return brief?.team && Array.isArray(brief.goals) && Array.isArray(brief.members) && Array.isArray(brief.activity)
-    ? brief as TeamBrief : null;
+interface RenewalTexts {
+  readonly button: string;
+  readonly renewed: string;
+  readonly sheet: string;
 }
 
-/** "23 December", with the year when it is not this one. A calendar date without a time stays that date everywhere. */
-function dateText(iso: string, now: Date): string {
-  const date = new Date(/^\d{4}-\d{2}-\d{2}$/.test(iso) ? `${iso}T00:00` : iso);
-  if (Number.isNaN(date.getTime())) return '';
-  const year = date.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' as const };
-  return date.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', ...year });
-}
+const datedRenewal = (days: number): RenewalTexts => ({
+  button: `Renew for ${days} days`,
+  renewed: `The permission is renewed for ${days} days.`,
+  sheet: `The members get their permission for ${days} more days. This needs your second factor.`,
+});
 
-/** "today 07:00", "yesterday 18:30", "tomorrow 07:00" or "23 December". */
-export function momentText(iso: string, now: Date): string {
-  const at = new Date(iso);
-  if (Number.isNaN(at.getTime())) return '';
-  const midnight = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
-  const days = Math.round((midnight(at) - midnight(now)) / 86_400_000);
-  const day = days === 0 ? 'today' : days === -1 ? 'yesterday' : days === 1 ? 'tomorrow' : null;
-  return day ? `${day} ${at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}` : dateText(iso, now);
+const RENEWALS: Readonly<Record<TeamPermissionDuration, RenewalTexts>> = {
+  '7-days': datedRenewal(7),
+  '30-days': datedRenewal(30),
+  '90-days': datedRenewal(90),
+  'until-ended': {
+    button: 'Continue the team',
+    renewed: 'The team works until you end it.',
+    sheet: 'The members may work until you end it. This needs your second factor.',
+  },
+};
+
+/** The words around a renewal, by the duration the Owner chose; without a known one they name no number. */
+export function renewalTexts(duration: TeamPermissionDuration | undefined): RenewalTexts {
+  return (duration && RENEWALS[duration]) ?? {
+    button: 'Renew the permission',
+    renewed: 'The permission is renewed.',
+    sheet: 'The members get their permission again. This needs your second factor.',
+  };
 }
 
 function sinceText(iso: string | undefined, now: Date): string {
@@ -144,17 +91,20 @@ export function teamLead(brief: TeamBrief): string {
   return team.members === 1 ? `1 member works${target}.` : `${team.members} members work${target}.`;
 }
 
-/** What a person must know before anything else: the team stands still, or its permission ends or ended. */
+/** What a person must know before anything else: the team stands still, members paused, or the permission ends or ended. */
 export function teamNotice(team: TeamFacts, now: Date): TeamNotice | null {
   const again = team.canRenew ? 'after you renew it' : 'after the owner renews it';
   const renew = team.canRenew && (team.permission === 'ending' || team.permission === 'ended');
+  const paused = 'The members completed no run for 30 days, so they paused. '
+    + `They start again ${team.canRenew ? 'after you continue them' : 'after the owner continues them'}.`;
   if (team.state === 'standing-still') {
     const title = 'The team stands still' + sinceText(team.since, now);
     switch (team.reason) {
       // The empty member list says it.
       case 'no-members': return null;
       case 'permission-ended':
-        return { title, text: `The permission of the members ended after seven days. They start again ${again}.`, renew };
+        return { title, text: `The permission of the members ended. They start again ${again}.`, renew };
+      case 'permission-paused': return { title, text: paused, renew: team.canRenew };
       case 'paused': return { title, text: 'All members are paused. The owner starts them again on the desktop.', renew: false };
       case 'not-onboarded': return { title, text: 'The members are still being prepared. The owner starts them on the desktop.', renew: false };
       case 'operator-stop': return { title, text: 'Someone stopped all agents. The owner starts them again on the desktop.', renew: false };
@@ -163,6 +113,7 @@ export function teamNotice(team: TeamFacts, now: Date): TeamNotice | null {
   }
   if (team.permission === 'ended')
     return { title: 'Some members stand still' + sinceText(team.since, now), text: `Their permission ended. They start again ${again}.`, renew };
+  if (team.reason === 'permission-paused') return { title: 'Some members paused', text: paused, renew: team.canRenew };
   if (team.permission === 'ending')
     return { title: `The permission ends ${momentText(team.permissionEndsAt ?? '', now)}`,
       text: `Then the team stands still. ${team.canRenew ? 'Renew it now' : 'The owner can renew it now'}, and the work goes on.`, renew };
@@ -232,6 +183,7 @@ export function memberState(member: TeamMember): StateText {
   switch (member.state) {
     case 'working': return { tone: 'success', label: 'Works' };
     case 'paused': return { tone: 'neutral', label: 'Paused' };
+    case 'permission-paused': return { tone: 'warning', label: 'Paused' };
     case 'not-onboarded': return { tone: 'neutral', label: 'Starts soon' };
     default: return { tone: 'warning', label: 'Stopped' };
   }
@@ -241,10 +193,6 @@ export function memberState(member: TeamMember): StateText {
 export function memberTitle(member: TeamMember): string {
   const role = member.role.toLowerCase();
   return member.name.toLowerCase().includes(role) ? member.name : `${member.name}, ${role}`;
-}
-
-export function initial(name: string): string {
-  return (Array.from(name.trim())[0] ?? '?').toUpperCase();
 }
 
 export function lastRunText(member: TeamMember, now: Date): string {

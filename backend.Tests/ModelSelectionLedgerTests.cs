@@ -35,8 +35,8 @@ public sealed class ModelSelectionLedgerTests : IDisposable
         var selected = Sample(_now);
         Assert.True(ledger.Append(selected));
         Assert.Empty(ledger.ExecutionUsage(_now.AddMinutes(-1), new HashSet<string> { "demo" }));
-        Assert.True(ledger.RecordExecution(selected.Id));
-        Assert.False(ledger.RecordExecution(selected.Id));
+        Assert.True(ledger.RecordExecution(selected.Id, ProviderCallCauses.Completed));
+        Assert.False(ledger.RecordExecution(selected.Id, ProviderCallCauses.Completed));
         var usage = Assert.Single(ledger.ExecutionUsage(_now.AddMinutes(-1), new HashSet<string> { "demo" }));
         Assert.Equal("codex", usage.Provider);
         Assert.Equal(1, usage.Executions);
@@ -50,7 +50,7 @@ public sealed class ModelSelectionLedgerTests : IDisposable
         var ledger = Create(_now);
         var returned = Sample(_now) with { Kind = "returned" };
         ledger.Append(returned);
-        Assert.True(ledger.RecordExecution(returned.Id));
+        Assert.True(ledger.RecordExecution(returned.Id, ProviderCallCauses.Completed));
         var usage = Assert.Single(ledger.ExecutionUsage(_now.AddMinutes(-1), new HashSet<string> { "demo" }));
         Assert.Equal(0, usage.SwitchExecutions);
     }
@@ -65,8 +65,8 @@ public sealed class ModelSelectionLedgerTests : IDisposable
         Assert.True(ledger.Append(unscoped));
         var assignment = new ModelRouteAssignment(selected.Id, "decision", "issued-run", "assigned-executor",
             "assigned-host", "demo", "DEMO-1", null, new("codex", "gpt-6-sol", "high"));
-        var report = new ModelRouteExecutionReport(assignment, true);
-        Assert.False(ledger.RecordExecution(selected.Id));
+        var report = new ModelRouteExecutionReport(assignment, true, ProviderCallCauses.LimitReached);
+        Assert.False(ledger.RecordExecution(selected.Id, ProviderCallCauses.Completed));
 
         foreach (var unbound in new[]
         {
@@ -93,10 +93,31 @@ public sealed class ModelSelectionLedgerTests : IDisposable
         Assert.Equal(assignment.AttemptId, executed.AttemptId);
         Assert.Equal(assignment.ExecutorId, executed.ExecutorId);
         Assert.Equal(selected.To.CliType, executed.ExecutionProvider);
+        Assert.Equal((true, ProviderCallCauses.LimitReached), (executed.ProviderFailure, executed.Cause));
         Assert.Equal(ModelSelectionExecutionStatus.Duplicate, restored.RecordTaskServerExecution(report, out var replayedProvider));
         Assert.Null(replayedProvider);
         Assert.Equal(ModelSelectionExecutionStatus.Rejected, restored.RecordTaskServerExecution(
             report with { Assignment = assignment with { AttemptId = "another-run" } }, out _));
+    }
+
+    [Fact]
+    public void An_entry_without_a_cause_can_still_be_read_and_replayed()
+    {
+        var selected = Sample(_now) with { Host = "assigned-host", ExecutorId = "assigned-executor", AttemptId = "decision" };
+        Assert.True(Create(_now).Append(selected));
+        var report = new ModelRouteExecutionReport(new(selected.Id, "decision", "issued-run", "assigned-executor",
+            "assigned-host", "demo", "DEMO-1", null, new("codex", "gpt-6-sol", "high")), true, ProviderCallCauses.TimedOut);
+        Assert.Equal(ModelSelectionExecutionStatus.Recorded, Create(_now).RecordTaskServerExecution(report, out _));
+        var file = Directory.GetFiles(_root, "*.jsonl", SearchOption.AllDirectories).Single();
+        var text = File.ReadAllText(file);
+        Assert.Contains("\"cause\":\"timed-out\"", text);
+        File.WriteAllText(file, text.Replace(",\"cause\":\"timed-out\"", ""));
+
+        var restored = Create(_now);
+        var executed = Assert.Single(restored.Query().Events, entry => entry.Kind == "executed");
+        Assert.Null(executed.Cause);
+        Assert.True(executed.ProviderFailure);
+        Assert.Equal(ModelSelectionExecutionStatus.Duplicate, restored.RecordTaskServerExecution(report, out _));
     }
 
     [Fact]

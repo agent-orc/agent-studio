@@ -1,6 +1,7 @@
 using AgentStudio.DecisionRecords;
 using System.Text.Json;
 using AgentStudio.Git;
+using AgentStudio.Improvements;
 using AgentStudio.TeamMembers;
 using AgentStudio.Watcher;
 using Microsoft.Extensions.Configuration;
@@ -8,6 +9,8 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
 namespace AgentStudio.Tests;
+
+// clock-independent: every decision gets the fixed Now, and the day of the list is only copied.
 
 /// <summary>
 /// Team member proposal decisions (team member team PT-6) go through the scout
@@ -64,6 +67,35 @@ public sealed class TeamMemberProposalLifecycleTests : IDisposable
         Assert.Equal(TaskStates.Preparation, card.State);
         using var task = JsonDocument.Parse(File.ReadAllText(Path.Combine(card.FolderPath, "task.json")));
         Assert.Equal(walkId, task.RootElement.GetProperty("triggeredBy").GetString());
+    }
+
+    [Theory]
+    [InlineData(29.4)]
+    [InlineData(12.0)]
+    public void An_accepted_scout_draft_creates_a_card_with_its_improvement(double newest)
+    {
+        var fixture = Build(TaskStates.HumanReview);
+        var item = fixture.Items.Upsert("main", "scout-1", ImprovementScoutRole.Id, "occ-1", Draft() with
+        {
+            Kind = TeamMemberItemKinds.Proposal, DossierKey = fixture.Source.Key ?? fixture.Source.Id, DraftCard = true,
+            Improvement = new("coding.build", 20),
+        }, 0, Now);
+        // The value can fall below the target while the draft waits; the release still works.
+        fixture.Losses.Write(fixture.ProjectId, ImprovementLossList.Empty with
+        {
+            Day = new DateOnly(2026, 11, 13), Losses = [new("coding.build", "Builds in coding runs", "run", 5, newest, null, null, [])],
+        });
+
+        var accepted = fixture.Lifecycle.Decide("main", item.Id, new("accepted"), Now);
+
+        var card = fixture.Scanner.FindJob(accepted.PromotedTaskKey!, fixture.TaskStore)!;
+        Assert.Equal(TaskStates.Preparation, card.State);
+        Assert.Equal(new TaskImprovement
+        {
+            LossKey = "coding.build", TargetMinutesPerCard = 20, StartMinutesPerCard = newest, StartDay = new DateOnly(2026, 11, 13),
+        }, card.Improvement);
+        var plain = fixture.Lifecycle.Decide("main", fixture.Proposal().Id, new("accepted"), Now);
+        Assert.Null(fixture.Scanner.FindJob(plain.PromotedTaskKey!, fixture.TaskStore)!.Improvement);
     }
 
     [Fact]
@@ -194,7 +226,7 @@ public sealed class TeamMemberProposalLifecycleTests : IDisposable
 
     private sealed record Fixture(TeamMemberProposalLifecycle Lifecycle, TeamMemberItemStore Items,
         WatcherSuppressionStore Suppressions, TaskScannerService Scanner, TaskInfo Source, string TaskStore,
-        ConceptPromotionService Promotion, StudioDecisionStore Records)
+        ConceptPromotionService Promotion, StudioDecisionStore Records, ImprovementLossStore Losses, string ProjectId)
     {
         public TeamMemberItemV1 Proposal() => Items.Upsert("main", "warden-1", "operations-warden", "occ-1",
             Draft() with { Kind = TeamMemberItemKinds.Proposal, DossierKey = Source.Key ?? Source.Id, DraftCard = true }, 0, Now);
@@ -254,8 +286,13 @@ public sealed class TeamMemberProposalLifecycleTests : IDisposable
         var records = new StudioDecisionStore(config, new ProjectRegistry(config, NullLogger<ProjectRegistry>.Instance));
         var items = new TeamMemberItemStore(config, records);
         var suppressions = new WatcherSuppressionStore(NullLogger<WatcherSuppressionStore>.Instance);
-        return new Fixture(new TeamMemberProposalLifecycle(items, suppressions, scanner, promotion, config),
-            items, suppressions, scanner, source, taskStore, promotion, records);
+        var projects = new ProjectRegistry(config, NullLogger<ProjectRegistry>.Instance);
+        var project = projects.EnsureProjectForStorage(taskStore, "Concept project", DefaultWorkspace.Id);
+        var losses = new ImprovementLossStore(Path.Combine(_root, "losses"), NullLogger<ImprovementLossStore>.Instance);
+        var improvements = new ImprovementEffectService(losses, new ImprovementLiveTimes(null!), scanner, mutations, null!,
+            NullLogger<ImprovementEffectService>.Instance);
+        return new Fixture(new TeamMemberProposalLifecycle(items, suppressions, scanner, promotion, config, null, improvements, projects),
+            items, suppressions, scanner, source, taskStore, promotion, records, losses, project.Id);
     }
 
     public void Dispose()

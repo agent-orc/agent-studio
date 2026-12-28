@@ -145,9 +145,11 @@ public static class OrchestratorDecisionEndpoints
             if (!projection.Accepted)
                 return Results.Conflict(new { accepted = false, error = "stale decision-job claim" });
             if (projection.Admission?.LedgerId is { } selectionId && projection.Result is { } result
-                && (result.Success || result.TransportFailure || result.Tokens.Total > 0))
+                && result.ProviderCause() is var cause
+                && (result.Success || result.TransportFailure || result.Tokens.Total > 0
+                    || ProviderOutagePolicy.IsOutage(cause)))
             {
-                try { selection.RecordExecution(selectionId, result.Provider, result.TransportFailure); }
+                try { selection.RecordExecution(selectionId, result.Provider, cause); }
                 catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
                 {
                     SilentCatch.Warn(exception, "Decision job execution receipt write failed");

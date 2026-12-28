@@ -38,6 +38,8 @@ public sealed partial class RemoteReviewWorkspace
                 UsesDossierCheckout = string.Equals(command.Aspect, "concept-fit", StringComparison.OrdinalIgnoreCase),
                 PreviousEvidenceChecked = marker.PreviousEvidenceChecked,
                 PreviousRecheck = marker.PreviousRecheck,
+                Expected = marker.Expected,
+                ExpectedIn = marker.ExpectedIn,
             }, result.StdOut);
         }
         if (marker is null && !result.Success)

@@ -795,6 +795,7 @@ public class TaskIndexCacheTests : IDisposable
 
     [Fact]
     [Trait("Category", "MachineBound")]
+    [Trait("Measurement", "true")]
     public void WarmArchiveInclusiveScan_Over1000Folders_FinishesUnderOneSecond()
     {
         for (var i = 0; i < 1_000; i++)

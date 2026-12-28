@@ -5,7 +5,7 @@ import { ServerCheckoutStore } from '../server-checkout.store';
 
 /**
  * AGT-3809 - the one actionable notice for a URL project without a server
- * checkout. The full variant (Settings, create flow, board) shows progress
+ * checkout. The full variant (Settings, first-run checklist) shows progress
  * and the resulting path; the compact variant on a Ready card only offers
  * the action and its progress.
  */

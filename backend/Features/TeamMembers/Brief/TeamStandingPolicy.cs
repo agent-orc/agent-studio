@@ -5,11 +5,21 @@ namespace AgentStudio.TeamMembers;
 /// <summary>The permission a member runs on: its standing grant.</summary>
 internal sealed record TeamMemberPermission(DateTime IssuedAtUtc, DateTime ExpiresAtUtc, DateTime? RevokedAtUtc, bool Live)
 {
+    /// <summary>The permission has no end date; <see cref="ExpiresAtUtc"/> is then only its idle deadline.</summary>
+    internal bool UntilEnded { get; init; }
+    /// <summary>When a permission without an end date paused because the member completed no run for 30 days.</summary>
+    internal DateTime? PausedAtUtc { get; init; }
+
     /// <summary>Prefer the latest live grant. If none is live, explain the most recent grant already issued.</summary>
     internal static TeamMemberPermission? FromGrants(IEnumerable<StandingGrant> grants, DateTime now)
     {
         var current = grants.Where(grant => grant.IssuedAt <= now)
-            .Select(grant => new TeamMemberPermission(grant.IssuedAt, grant.ExpiresAt, grant.RevokedAt, OperatorPolicy.IsLive(grant, now)));
+            .Select(grant => new TeamMemberPermission(grant.IssuedAt, grant.ExpiresAt, grant.RevokedAt, OperatorPolicy.IsLive(grant, now))
+            {
+                UntilEnded = grant.UntilEnded,
+                // The deadline stops the member even before the review records the pause.
+                PausedAtUtc = OperatorPolicy.State(grant, now) == StandingGrantStates.Paused ? grant.PausedAt ?? grant.ExpiresAt : null,
+            });
         return current.OrderByDescending(permission => permission.Live).ThenByDescending(permission => permission.IssuedAtUtc)
             .FirstOrDefault();
     }
@@ -27,6 +37,8 @@ internal static class TeamStopReasons
 {
     /// <summary>The permission ran out. Renewing it starts the member again.</summary>
     internal const string PermissionEnded = "permission-ended";
+    /// <summary>The permission has no end date and paused after 30 days without a completed run. Renewing it continues the member.</summary>
+    internal const string PermissionPaused = "permission-paused";
     /// <summary>The permission was withdrawn or never given. Renewing does not bring it back.</summary>
     internal const string PermissionMissing = "permission-missing";
     internal const string Paused = "paused";
@@ -55,7 +67,8 @@ internal sealed record TeamMemberStanding(string InstanceId, string? StopReason,
 
 /// <summary>
 /// The team's state. <see cref="PermissionEndsAtUtc"/> gives the latest expiry that stopped a member,
-/// or the next expiry among working members when nobody has an expired permission.
+/// or the next expiry among working members when nobody has an expired permission. A permission without
+/// an end date has no expiry here.
 /// </summary>
 internal sealed record TeamStanding(string State, DateTime? SinceUtc, string? Reason, DateTime? PermissionEndsAtUtc,
     string? Permission, IReadOnlyList<TeamMemberStanding> Members);
@@ -78,13 +91,13 @@ internal static class TeamStandingPolicy
         var stopped = counted.Where(member => !member.Works).ToArray();
 
         var facts = members.ToDictionary(member => member.InstanceId, StringComparer.Ordinal);
-        DateTime? End(TeamMemberStanding member) => facts[member.InstanceId] is { NeedsPermission: true, Permission: { } permission }
+        DateTime? End(TeamMemberStanding member) => facts[member.InstanceId] is { NeedsPermission: true, Permission: { UntilEnded: false } permission }
             ? permission.ExpiresAtUtc : null;
         var ended = stopped.Where(member => member.StopReason == TeamStopReasons.PermissionEnded).ToArray();
         var endsAt = ended.Max(End) ?? working.Min(End);
         var permission = ended.Length > 0 ? TeamPermissionStates.Ended
-            : endsAt is not { } end ? null
-            : end <= now + EndingWithin ? TeamPermissionStates.Ending : TeamPermissionStates.Valid;
+            : endsAt <= now + EndingWithin ? TeamPermissionStates.Ending
+            : working.Any(member => facts[member.InstanceId].NeedsPermission) ? TeamPermissionStates.Valid : null;
 
         if (counted.Length == 0)
             return new(TeamStandings.StandingStill, null,
@@ -110,6 +123,7 @@ internal static class TeamStandingPolicy
             null => new(member.InstanceId, TeamStopReasons.PermissionMissing, null),
             { Live: true } live => new(member.InstanceId, null, live.IssuedAtUtc > member.SinceUtc ? live.IssuedAtUtc : member.SinceUtc),
             { RevokedAtUtc: { } revoked } => new(member.InstanceId, TeamStopReasons.PermissionMissing, revoked),
+            { PausedAtUtc: { } paused } => new(member.InstanceId, TeamStopReasons.PermissionPaused, paused),
             var over => new(member.InstanceId, TeamStopReasons.PermissionEnded, over.ExpiresAtUtc),
         };
     }
@@ -117,6 +131,12 @@ internal static class TeamStandingPolicy
     /// <summary>The reason a person can act on first; among equals the one of the most members.</summary>
     private static string MainReason(IReadOnlyList<TeamMemberStanding> stopped)
         => stopped.GroupBy(member => member.StopReason!)
-            .OrderByDescending(group => group.Key is TeamStopReasons.PermissionEnded or TeamStopReasons.OperatorStop)
+            .OrderBy(group => group.Key switch
+            {
+                TeamStopReasons.PermissionEnded => 0,
+                TeamStopReasons.PermissionPaused => 1,
+                TeamStopReasons.OperatorStop => 2,
+                _ => 3,
+            })
             .ThenByDescending(group => group.Count()).ThenBy(group => group.Key, StringComparer.Ordinal).First().Key;
 }

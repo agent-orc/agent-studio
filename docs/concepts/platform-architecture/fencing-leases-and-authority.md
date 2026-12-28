@@ -224,7 +224,8 @@ receipt. A revoked claim without a result envelope, or a request that does not
 match the original authority, still receives the fencing refusal. The result
 envelope is retained on the attempt for reference.
 
-Each new claim stores the authored brief version. Direct prompt edits change
+Each new claim and each direct lease store the authored brief version, which the
+server reads from the card. Direct prompt edits change
 that version; queued follow-up notes do not. A result for an older version is
 settled as an attempt fact but parked outside Auto Review, with its immutable
 result and salvage refs recorded in the Task Server offer table or the legacy

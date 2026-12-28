@@ -1702,7 +1702,7 @@ export function buildCompactReason(job: TaskInfo, stalled: StalledTaskState | nu
   if (dependency) {
     return { tone: dependencyTone(dependency.tone), label: dependency.label, detail: dependency.tooltip };
   }
-  const label = job.waitingReason?.trim();
+  const label = (job.plainReason ?? job.waitingReason)?.trim();
   if (label) return { tone: 'neutral' as const, label, detail: label };
   return running ? { tone: 'running' as const, label: resultUploadHeadline(job) ?? 'Running', detail: null } : null;
 }

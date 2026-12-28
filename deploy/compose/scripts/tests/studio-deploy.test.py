@@ -464,7 +464,7 @@ class ServerTransactionFixture(unittest.TestCase):
                          for path in (driver.env, driver.engine_env, driver.override_path)}
         driver.gate = {"studioSshHost": "gate"}
         driver.worker = root / "worker"
-        driver.commit = "a" * 40
+        driver.commit, driver.previous = "a" * 40, "b" * 40
         driver.tag = "v0.9.5-aaaaaaaaa"
         driver.refs = {"api": "api:new", "web": "web:new", "engine": "engine:new"}
         driver.ids = {"api": "api-new", "web": "web-new", "engine": "engine-new"}
@@ -480,6 +480,10 @@ class ServerTransactionFixture(unittest.TestCase):
         driver.up = Mock()
         driver.capture_start_log = Mock()
         driver.check_rollback_owner = Mock()
+        driver.open_admission = Mock()
+        with redirect_stdout(io.StringIO()):
+            driver.open_transaction()
+            driver.enter("closing")
 
 
 class ServerTransactionTests(ServerTransactionFixture):
@@ -492,7 +496,10 @@ class ServerTransactionTests(ServerTransactionFixture):
         self.driver.compose.side_effect = self.refusal("invalid Compose configuration")
         with self.assertRaisesRegex(self.refusal, "invalid Compose configuration"):
             self.driver.override()
+        self.driver.settle()
         self.assert_restored()
+        self.assertEqual(self.driver.phase, "prepared")
+        self.driver.open_admission.assert_called_once()
         self.driver.up.assert_not_called()
 
     def test_server_health_failure_restores_and_restarts_prior_release(self):
@@ -505,13 +512,14 @@ class ServerTransactionTests(ServerTransactionFixture):
         self.assert_restored()
         self.driver.check_rollback_owner.assert_called_once()
         self.driver.up.assert_called_once_with(self.driver.stack, "api", "frontend")
-        self.assertEqual(self.driver.outcome, "rolled-back")
+        self.assertEqual((self.driver.outcome, self.driver.phase), ("rolled-back", "went-back"))
 
     def test_replaced_api_preserves_recovery_marker(self):
         self.driver.override()
         self.driver.observe_switch = Mock(side_effect=self.refusal("replaced: API is running another image"))
         with self.assertRaisesRegex(self.refusal, "replaced"):
-            self.driver.switch()
+            self.driver.perform("switch", None)
+        self.assertEqual((self.driver.phase, self.driver.cause), ("needs-operator", "replaced"))
         self.driver.up.assert_not_called()
         self.assertTrue(self.driver.pending.exists())
         self.assertEqual(self.driver.outcome, "partial")
@@ -858,7 +866,7 @@ class HostFixture(unittest.TestCase):
             replaced.start()
             self.addCleanup(replaced.stop)
         self.addCleanup(os.umask, os.umask(0o077))
-        for signum in (signal.SIGTERM, signal.SIGINT):
+        for signum in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             self.addCleanup(signal.signal, signum, signal.getsignal(signum))
 
     def while_waiting(self):
@@ -1030,7 +1038,7 @@ class PreparationTests(HostFixture):
         (self.root / "images" / f"web_v0.9.5-{self.commit[:9]}").write_text(f"other {self.commit}\n")
         with self.assertRaisesRegex(namespace["Refusal"], "the builds changed after"):
             driver.builds()
-        with self.assertRaisesRegex(namespace["Refusal"], "needs the name"):
+        with self.assertRaisesRegex(namespace["Refusal"], "expected the name"):
             driver.use_prepared("../" + prepared["id"])
 
     def test_missing_commit_is_fetched_after_a_lost_connection(self):
@@ -1054,6 +1062,402 @@ class PreparationTests(HostFixture):
         driver.gate_repeat = Mock(side_effect=namespace["Abort"]("deploy interrupted by signal 15"))
         with self.assertRaisesRegex(namespace["Abort"], "signal 15"):
             driver.check_builds()
+
+
+# Containers, images and Compose settings with a state, so that a stopped switch leaves a real mixture.
+CONTAINER_STUB = """#!/usr/bin/env -S python3 -I -S
+import json, os, signal, sys
+from pathlib import Path
+stub, args = Path(os.environ["STUB"]), sys.argv[1:]
+with (stub / "calls").open("a") as calls: calls.write("docker " + " ".join(args) + "\\n")
+state = json.loads((stub / "containers.json").read_text())
+def image(ref): return (stub / "images" / ref.removeprefix("id-").replace("/", "_").replace(":", "_")).read_text().split()
+def settings():
+    env = dict(line.split("=", 1) for line in Path(".env").read_text().splitlines())
+    if "ENGINE_VERSION" in env:
+        return {"orchestrator-engine": env.get("ORCHESTRATOR_ENGINE_IMAGE_REF", "engine:" + env["ENGINE_VERSION"])}
+    images = {"api": "api:" + env["STUDIO_VERSION"], "frontend": "web:" + env["STUDIO_VERSION"]}
+    override = Path("compose.override.yaml")
+    services = json.loads(override.read_text())["services"] if override.exists() else {}
+    return images | {name: service["image"] for name, service in services.items() if "image" in service}
+if args[0] == "compose":
+    if "config" in args: print(json.dumps({"services": {name: {"image": ref} for name, ref in settings().items()}}))
+    elif "ps" in args: print(state[args[-1]]["id"])
+    elif "up" in args:
+        for service in args[args.index("never") + 1:]:
+            wanted = image(settings()[service])[0]
+            if state[service]["image"] != wanted:
+                state[service] = {"id": state[service]["id"] + "+", "image": wanted}
+                (stub / "containers.json").write_text(json.dumps(state))
+            kill = stub / "kill-up"
+            if kill.exists() and kill.read_text() == service:
+                kill.unlink()
+                os.kill(int((stub / "pid").read_text()), signal.SIGKILL)
+                sys.exit(1)
+    else: sys.exit("unexpected " + " ".join(args))
+elif args[0] == "inspect":
+    found = next((entry["image"] for entry in state.values() if entry["id"] == args[-1]), None)
+    if found is None: sys.exit("Error: No such object: " + args[-1])
+    sick = (stub / "unhealthy").read_text().split() if (stub / "unhealthy").exists() else []
+    print(found if "Running" not in args[2] else found + (" true unhealthy" if {found, args[-1]} & set(sick) else " true healthy"))
+elif args[:2] == ["image", "inspect"]:
+    found = image(args[-1])
+    print(" ".join(part for part, name in zip(found, (".Id", "revision")) if name in args[3]))
+elif args[0] == "info": print(stub)
+elif args[0] == "images": print("id-" + args[-1].removeprefix("reference="))
+elif args[0] != "logs": sys.exit("unexpected " + " ".join(args))
+"""
+# Runs the real command line in its own process, with a fast clock and a Studio that answers from files.
+SWITCH_RUNNER = """
+import io, json, os, runpy, shutil, sys, time
+from pathlib import Path
+from types import SimpleNamespace
+from urllib.error import HTTPError, URLError
+stub, options = Path(os.environ["STUB"]), json.loads(os.environ["OPTIONS"])
+(stub / "pid").write_text(str(os.getpid()))
+script = runpy.run_path(sys.argv[1])["main"].__globals__
+Installation, enter = script["Installation"], script["Installation"].enter
+passed, sleep, monotonic = 0, time.sleep, time.monotonic
+def fast_sleep(seconds):
+    global passed
+    passed += seconds * options.get("speed", 1) if seconds >= 1 else 0
+    sleep(min(seconds, 0.01))
+    while seconds >= 1 and (stub / "hold").exists(): sleep(0.01)
+time.sleep, time.monotonic = fast_sleep, lambda: monotonic() + passed
+shutil.disk_usage = lambda path: SimpleNamespace(total=10**12, free=options.get("free", 10**11))
+def entered(driver, phase, *args):
+    enter(driver, phase, *args)
+    if options.get("swap") == phase:
+        state = json.loads((stub / "containers.json").read_text())
+        state["api"] = {"id": "c-foreign", "image": "foreign"}
+        (stub / "containers.json").write_text(json.dumps(state))
+    if options.get("stop") == phase: os.kill(os.getpid(), options.get("signal", 9))
+Installation.enter = entered
+class Studio:
+    def open(self, request, timeout):
+        body = json.loads(request.data) if request.data else None
+        with (stub / "api").open("a") as log: log.write(json.dumps([request.selector, body, monotonic() + passed]) + "\\n")
+        if options.get("down") or options.get("lost") and options["lost"].pop(0): raise URLError("reset")
+        answer = {}
+        if request.selector.endswith("integration-switch-window"):
+            if "open" in body and options.get("old"): raise HTTPError(request.full_url, 400, "invalid", {}, io.BytesIO())
+            (stub / "held").unlink(missing_ok=True) if "open" in body else (stub / "held").touch()
+            answer = {"gateBusy": bool(options.get("busy"))}
+        elif "batch-gate/state" in request.selector: answer = {"pushWait": None, "batches": []}
+        return io.BytesIO(json.dumps(answer).encode())
+script["build_opener"] = lambda *_: Studio()
+for name in ("install", "runtime_catalog", "review_rollout"): setattr(Installation, name, lambda *_: None)
+sys.argv = sys.argv[1:]
+sys.exit(script["main"]())
+"""
+
+
+class SwitchFixture(HostFixture):
+    """A real preparation, then the switch as its own process."""
+
+    def setUp(self):
+        super().setUp()
+        code, self.prepared, stderr = self.prepare()
+        self.assertEqual(code, 0, stderr)
+        (self.root / "bin/docker").write_text(CONTAINER_STUB)
+        (self.root / "run.py").write_text(SWITCH_RUNNER)
+        for name in ("api", "web", "engine"):
+            (self.root / f"images/{name}_old").write_text(f"id-{name}:old {LIVE}\n")
+        (self.root / ".env").write_text("STUDIO_VERSION=old\n")
+        (self.root / "home/.env").write_text("ENGINE_VERSION=old\n")
+        self.containers = self.root / "containers.json"
+        self.containers.write_text(json.dumps({
+            "api": {"id": "c-api", "image": "id-api:old"}, "frontend": {"id": "c-web", "image": "id-web:old"},
+            "orchestrator-engine": {"id": "c-engine", "image": "id-engine:old"}}))
+        self.environment = {**os.environ, "STUDIO_DEPLOY_TOKEN": "fixture"}
+        (self.root / "calls").unlink()
+
+    def start(self, *args, **options):
+        return subprocess.Popen(
+            [sys.executable, "-B", self.root / "run.py", self.script, *args, "--config", self.config],
+            env={**self.environment, "OPTIONS": json.dumps(options)}, text=True,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True,
+            # A test host started with nohup would pass its ignored hangup on.
+            preexec_fn=lambda: signal.signal(signal.SIGHUP, signal.SIG_DFL))
+
+    def finish(self, process):
+        output, _ = process.communicate(timeout=60)
+        self.output = output
+        return process.returncode
+
+    def switch(self, **options):
+        return self.finish(self.start("--switch", self.prepared["id"], **options))
+
+    def resume(self, **options):
+        return self.finish(self.start("--resume", **options))
+
+    def attempt(self):
+        return max(self.journal.glob("deploy-*/phase.json"), key=lambda path: path.stat().st_mtime_ns).parent
+
+    def phase(self):
+        state = json.loads((self.attempt() / "phase.json").read_text())
+        return state["phase"], state["cause"]
+
+    def record(self):
+        return json.loads((self.attempt() / "deploy-record.json").read_text())
+
+    def images(self):
+        return [entry["image"] for entry in json.loads(self.containers.read_text()).values()]
+
+    def assert_version(self, expected):
+        """All three containers and all settings belong to one version, and nothing blocks the next switch."""
+        tag = f"v0.9.5-{self.commit[:9]}"
+        self.assertEqual(self.images(), ["id-api:old", "id-web:old", "id-engine:old"] if expected == "old" else [
+            f"id-api:{tag}", f"id-web:{tag}", f"id-engine:{self.commit[:9]}"], self.output)
+        self.assertEqual((self.root / ".env").read_text(), f"STUDIO_VERSION={'old' if expected == 'old' else tag}\n")
+        self.assertEqual("ENGINE_VERSION=old\n" == (self.root / "home/.env").read_text(), expected == "old")
+        self.assertEqual((self.root / "compose.override.yaml").exists(), expected == "new")
+        self.assertFalse((self.journal / "switch-pending").exists())
+        self.assertFalse((self.root / "held").exists(), "admission is still closed")
+
+    def ups(self):
+        return [call for call in self.calls() if " up " in call]
+
+
+class SwitchTests(SwitchFixture):
+    def test_switches_a_prepared_attempt(self):
+        self.assertEqual(self.switch(), 0, self.output)
+        self.assert_version("new")
+        self.assertEqual(self.phase(), ("live", None))
+        record = self.record()
+        self.assertEqual([step["name"] for step in record["steps"]], [STEPS[index] for index in (0, 4, 5, 7, 8)])
+        self.assertEqual((record["outcome"], record["fromCommit"], record["toCommit"]), ("succeeded", LIVE, self.commit))
+        # A second switch needs a preparation against the version that is live now.
+        self.assertEqual(self.switch(), 1)
+        self.assertIn("prepare the commit again", self.output)
+        self.assertEqual(self.finish(self.start("--hosts", "--commit", self.commit, "--prepared", self.prepared["id"])),
+                         0, self.output)
+        self.assertEqual([step["name"] for step in self.record_of_last_deploy()["steps"]],
+                         [STEPS[index] for index in (0, 9, 10, 11, 12)])
+
+    def record_of_last_deploy(self):
+        paths = self.journal.glob("deploy-*/deploy-record.json")
+        return json.loads(max(paths, key=lambda path: path.stat().st_mtime_ns).read_text())
+
+    def test_hosts_wait_for_the_server(self):
+        self.assertEqual(self.finish(self.start("--hosts", "--commit", self.commit, "--prepared", self.prepared["id"])), 1)
+        self.assertIn("is not live", self.output)
+
+    def test_unhealthy_version_goes_back(self):
+        (self.root / "unhealthy").write_text(f"id-engine:{self.commit[:9]}")
+        self.assertEqual(self.switch(speed=10), 1)
+        self.assertEqual(self.phase(), ("went-back", None))
+        self.assert_version("old")
+        self.assertEqual(self.record()["outcome"], "rolled-back")
+
+    def test_changed_image_stops_before_admission_closes(self):
+        (self.root / "images" / f"web_v0.9.5-{self.commit[:9]}").write_text(f"other {self.commit}\n")
+        self.assertEqual(self.switch(), 1)
+        self.assertIn("the builds changed after", self.output)
+        self.assert_untouched()
+
+    def assert_untouched(self):
+        self.assertEqual(self.ups(), [])
+        self.assertFalse(any("switch-window" in path for path, *_ in self.requests()))
+        self.assert_version("old")
+
+    def requests(self):
+        log = self.root / "api"
+        return [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+
+    def test_way_back_is_reserved_before_admission_closes(self):
+        self.assertEqual(self.switch(free=4 * 10**9), 1)
+        self.assertIn("no way back", self.output)
+        (self.root / "images/engine_old").write_text(f"other {LIVE}\n")
+        self.assertEqual(self.switch(), 1)
+        self.assertIn("not the running image of orchestrator-engine", self.output)
+        self.assert_untouched()
+
+    def test_one_failed_read_does_not_end_the_wait(self):
+        for lost in ([True], [False, True]):
+            with self.subTest(lost=lost):
+                self.assertEqual(self.switch(lost=lost, stop="switching"), -signal.SIGKILL, self.output)
+                self.assertIn("did not answer, trying again", self.output)
+                self.assertEqual(self.resume(), 0, self.output)
+                self.assert_version("old")
+
+    def test_three_minutes_without_an_answer_end_before_the_switch(self):
+        self.assertEqual(self.switch(down=True), 1)
+        self.assertIn("did not answer for 3 minutes", self.output)
+        self.assertEqual((self.phase(), self.ups()), (("prepared", None), []))
+        self.assert_version("old")
+        times = [at for path, body, at in self.requests() if body and "untilUtc" in body]
+        self.assertAlmostEqual(times[-1] - times[0], 180, delta=5)
+        self.assertEqual(self.record()["outcome"], "stopped-before-switch")
+
+    def test_no_quiet_moment_opens_admission_after_45_minutes(self):
+        self.assertEqual(self.switch(busy=True), 1)
+        self.assertIn("no switch window", self.output)
+        requests = [(body, at) for path, body, at in self.requests() if "switch-window" in path]
+        self.assertEqual(requests[-1][0], {"open": True})
+        self.assertAlmostEqual(requests[-2][1] - requests[0][1], 2700, delta=25)
+        self.assertEqual((self.phase(), self.ups()), (("prepared", None), []))
+        self.assert_version("old")
+
+    def test_live_version_without_the_open_request_does_not_stop_the_attempt(self):
+        self.assertEqual(self.switch(old=True), 0, self.output)
+        self.assertIn("opens by itself within 15 minutes", self.output)
+        (self.root / "held").unlink()
+        self.assert_version("new")
+
+    def test_signals_end_the_attempt_with_a_way_back(self):
+        # SIGHUP is a lost terminal.
+        for signum in (signal.SIGHUP, signal.SIGTERM):
+            for phase in ("closing", "switching"):
+                with self.subTest(signum=signum, phase=phase):
+                    self.assertEqual(self.switch(stop=phase, signal=signum), 1, self.output)
+                    self.assertIn(f"signal {signum}", self.record()["note"])
+                    self.assertEqual(self.phase(), ("prepared", None))
+                    self.assert_version("old")
+
+    def test_second_start_is_refused_by_the_lock(self):
+        (self.root / "hold").touch()
+        first = self.start("--switch", self.prepared["id"], lost=[True])
+        self.addCleanup(first.kill)
+        deadline = time.time() + 30
+        while not (self.journal / "switch-pending").exists() and time.time() < deadline:
+            threading.Event().wait(0.02)
+        for args in (("--switch", self.prepared["id"]), ("--resume",)):
+            self.assertEqual(self.finish(self.start(*args)), 1)
+            self.assertIn("another deploy or preparation is running", self.output)
+        self.assertEqual(len(list(self.journal.glob("deploy-*"))), 1)
+        (self.root / "hold").unlink()
+        self.assertEqual(self.finish(first), 0, self.output)
+        self.assert_version("new")
+
+
+class ResumeTests(SwitchFixture):
+    """The process dies without a chance to clean up, then --resume runs as after a start of the server."""
+
+    def killed(self, **options):
+        self.assertEqual(self.switch(**options), -signal.SIGKILL, self.output)
+        self.assertTrue((self.journal / "switch-pending").exists())
+
+    def test_stop_after_each_phase_before_the_health_check(self):
+        for phase, after, outcome in (("prepared", "prepared", "stopped-before-switch"),
+                                      ("closing", "prepared", "stopped-before-switch"),
+                                      ("switching", "went-back", "rolled-back")):
+            with self.subTest(phase=phase):
+                if phase == "prepared":
+                    # The marker follows this first write. Add it, for a stop between it and the next phase.
+                    self.assertEqual(self.switch(stop=phase), -signal.SIGKILL, self.output)
+                    self.assertFalse((self.journal / "switch-pending").exists())
+                    (self.journal / "switch-pending").write_text(f"{self.attempt()}\n")
+                else:
+                    self.killed(stop=phase)
+                self.assertEqual(self.switch(), 1)
+                self.assertIn("unfinished server transaction", self.output)
+                self.assertEqual(self.resume(), 0, self.output)
+                self.assertEqual(self.record()["outcome"], outcome)
+                self.assertEqual(self.phase(), (after, None))
+                self.assert_version("old")
+                self.assertEqual(self.resume(), 0)
+                self.assertIn("No interrupted switch", self.output)
+        self.assertEqual(self.switch(), 0, self.output)
+        self.assert_version("new")
+
+    def test_stop_with_a_mixture_of_containers(self):
+        for service, mixed in (("api", 1), ("frontend", 2), ("orchestrator-engine", 3)):
+            with self.subTest(service=service):
+                (self.root / "kill-up").write_text(service)
+                self.killed()
+                self.assertEqual(sum(not image.endswith(":old") for image in self.images()), mixed)
+                self.assertEqual(self.resume(), 0, self.output)
+                self.assertEqual(self.phase(), ("went-back", None))
+                self.assert_version("old")
+
+    def test_stop_after_live_keeps_the_new_version(self):
+        self.killed(stop="live")
+        ups = len(self.ups())
+        self.assertEqual(self.resume(), 0, self.output)
+        self.assertEqual((self.phase(), len(self.ups())), (("live", None), ups))
+        self.assertEqual(self.record()["outcome"], "succeeded")
+        self.assertEqual(self.record()["steps"][-1]["name"], "Server switch")
+        (self.root / "held").unlink()  # Admission was held by the API process that is gone.
+        self.assert_version("new")
+
+    def test_stop_after_the_way_back(self):
+        (self.root / "unhealthy").write_text(f"id-api:v0.9.5-{self.commit[:9]}")
+        self.killed(stop="went-back", speed=10)
+        ups = len(self.ups())
+        self.assertEqual(self.resume(), 0, self.output)
+        self.assertEqual((self.phase(), len(self.ups())), (("went-back", None), ups))
+        self.assert_version("old")
+
+    def test_way_back_needs_no_studio_and_no_token(self):
+        self.killed(stop="switching")
+        del self.environment["STUDIO_DEPLOY_TOKEN"]
+        (self.root / "held").unlink()
+        self.assertEqual(self.resume(down=True), 0, self.output)
+        self.assert_version("old")
+        self.assertIn("Replay", self.output)
+
+    def test_failed_way_back_is_tried_again(self):
+        # The old image is healthy until the way back starts it again.
+        (self.root / "unhealthy").write_text(f"id-api:v0.9.5-{self.commit[:9]} c-api++")
+        self.killed(stop="needs-operator", speed=10)
+        self.assertEqual(self.phase(), ("needs-operator", "way-back-failed"))
+        self.assertEqual(self.resume(speed=10), 1)
+        self.assertEqual(self.phase(), ("needs-operator", "way-back-failed"))
+        (self.root / "unhealthy").unlink()
+        self.assertEqual(self.resume(), 0, self.output)
+        self.assertEqual(self.phase(), ("went-back", None))
+        self.assertEqual(self.record()["outcome"], "rolled-back")
+        self.assert_version("old")
+
+    def assert_operator(self):
+        self.assertEqual(self.phase(), ("needs-operator", "replaced"))
+        self.assertFalse((self.root / "held").exists())
+        state, ups = self.containers.read_text(), self.ups()
+        self.assertIn("foreign", state)
+        for _ in range(2):
+            self.assertEqual(self.resume(), 3, self.output)
+        self.assertEqual((self.containers.read_text(), self.ups()), (state, ups))
+        self.assertTrue((self.journal / "switch-pending").exists())
+
+    def test_replaced_container_waits_for_the_operator(self):
+        for phase in ("closing", "switching"):
+            with self.subTest(phase=phase):
+                self.setUp()
+                self.assertEqual(self.switch(swap=phase), 1)
+                self.assertEqual(self.ups(), [])
+                self.assert_operator()
+
+    def test_container_replaced_after_the_stop_waits_for_the_operator(self):
+        self.killed(stop="switching", swap="switching")
+        self.assertEqual(self.resume(), 3, self.output)
+        self.assertEqual(self.ups(), [])
+        self.assert_operator()
+
+    def test_marker_without_a_phase_is_left_alone(self):
+        self.killed(stop="switching")
+        (self.attempt() / "phase.json").unlink()
+        self.assertEqual(self.resume(), 3)
+        self.assertIn("no readable phase", self.output)
+        self.assertTrue((self.journal / "switch-pending").exists())
+        self.assertEqual(self.ups(), [])
+
+    def test_units_stay_out_of_what_the_chain_restarts(self):
+        script = runpy.run_path(str(self.script))["main"].__globals__
+        units = {name: (SCRIPTS.parents[1] / "systemd" / name).read_text()
+                 for name in ("studio-deploy-switch@.service", "studio-deploy-resume.service")}
+        for name, unit in units.items():
+            for line in unit.splitlines():
+                self.assertNotRegex(line, r"^(Requires|BindsTo|PartOf|Requisite)=", name)
+            self.assertIn("After=" if "resume" in name else "OnFailure=studio-deploy-resume.service", unit)
+            self.assertRegex(unit, r"(?m)^After=.*docker\.service$")
+        self.assertIn(f"RestartPreventExitStatus={script['OPERATOR_EXIT']}\n", units["studio-deploy-resume.service"])
+        self.assertIn("RestartSec=5min\n", units["studio-deploy-resume.service"])
+        config = json.loads(self.config.read_text())
+        config["studio"]["runnerServices"] = ["agent-runner.service", "studio-deploy-switch@x.service"]
+        self.config.write_text(json.dumps(config))
+        self.assertEqual(self.switch(), 1)
+        self.assertIn("must not restart itself", self.output)
 
 
 # Stands in for .NET and for the frontend scripts of the commit. STUB/plan.json maps a test to
@@ -1412,10 +1816,13 @@ class HttpRepeatTests(unittest.TestCase):
     def test_one_failed_read_is_repeated(self):
         for failure in (URLError("reset"), TimeoutError("timed out"), self.http_error(502)):
             with self.subTest(failure=failure):
-                self.driver.http.open = Mock(side_effect=[failure, io.StringIO('{"pushWait": null, "batches": []}')])
+                held, state = '{"gateBusy": false}', '{"pushWait": null, "batches": []}'
                 self.driver.config = {"project": "Studio"}
-                self.assertTrue(self.driver.gate_is_quiet())
-                self.assertEqual(self.driver.http.open.call_count, 2)
+                for answers in ([failure, held, state], [held, failure, state]):
+                    answers = [io.StringIO(answer) if isinstance(answer, str) else answer for answer in answers]
+                    self.driver.http.open = Mock(side_effect=answers)
+                    self.assertTrue(self.driver.gate_is_quiet())
+                    self.assertEqual(self.driver.http.open.call_count, 3)
 
     def test_refusal_and_change_are_not_repeated(self):
         for failure, post in ((self.http_error(403), False), (URLError("reset"), True)):

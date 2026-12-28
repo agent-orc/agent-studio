@@ -2059,7 +2059,9 @@ public sealed class AccessSecurityMiddleware
         if (segments[chatIndex + 1].Equals("follow-ups", StringComparison.OrdinalIgnoreCase))
             return tail is 1 or 2
                 || tail == 3 && segments[chatIndex + 3].Equals("send-now", StringComparison.OrdinalIgnoreCase);
-        if (!segments[chatIndex + 1].Equals("turns", StringComparison.OrdinalIgnoreCase)) return false;
+        // CH-1 turns and AGT-5519 lookups share the form `/x`, `/x/{id}/events` and `/x/{id}/stop`.
+        if (!segments[chatIndex + 1].Equals("turns", StringComparison.OrdinalIgnoreCase)
+            && !segments[chatIndex + 1].Equals("lookups", StringComparison.OrdinalIgnoreCase)) return false;
         return tail == 1
             || tail == 3 && (segments[chatIndex + 3].Equals("events", StringComparison.OrdinalIgnoreCase)
                 || segments[chatIndex + 3].Equals("stop", StringComparison.OrdinalIgnoreCase));

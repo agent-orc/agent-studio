@@ -15,6 +15,14 @@ public sealed class TeamStandingPolicyTests
         new(id, state, since ?? Start, onboarded, needs, ends is not { } end ? null
             : new(end.AddDays(-7), end, revoked, revoked is null && end > Now));
 
+    /// <summary>A grant without an end date; a deadline in the past paused it, whether or not a review recorded that.</summary>
+    private static TeamMemberStandingFacts UntilEnded(string id, DateTime deadline, DateTime? paused = null, DateTime? revoked = null) =>
+        new(id, TeamMemberStates.Active, Start, true, true, TeamMemberPermission.FromGrants([new StandingGrant
+        {
+            Id = "grant-" + id, PrincipalId = id, Scope = new(OperatorScopeKinds.Workspace), IssuedBy = "owner", Reason = "Team membership",
+            IssuedAt = deadline.AddDays(-30), ExpiresAt = deadline, UntilEnded = true, PausedAt = paused, RevokedAt = revoked,
+        }], Now));
+
     private static TeamStanding Evaluate(params TeamMemberStandingFacts[] members) => TeamStandingPolicy.Evaluate(members, false, Now);
 
     [Fact]
@@ -72,6 +80,53 @@ public sealed class TeamStandingPolicyTests
             (team.State, team.SinceUtc, team.Reason, team.Permission));
         Assert.Equal(Now.AddDays(-1), team.PermissionEndsAtUtc);
         Assert.Equal(2, team.Members.Count(member => member.Works));
+    }
+
+    [Fact]
+    public void A_permission_without_an_end_date_is_never_announced()
+    {
+        var team = Evaluate(UntilEnded("a", Now.AddHours(5)), UntilEnded("b", Now.AddDays(20)));
+        Assert.Equal((TeamStandings.Working, null, null, TeamPermissionStates.Valid),
+            (team.State, team.Reason, team.PermissionEndsAtUtc, team.Permission));
+    }
+
+    [Theory]
+    [InlineData(5 * 24, TeamPermissionStates.Valid)]
+    [InlineData(10, TeamPermissionStates.Ending)]
+    public void Only_the_dated_permission_gives_the_end(int hours, string expected)
+    {
+        var team = Evaluate(Member("a", Now.AddHours(hours)), UntilEnded("b", Now.AddHours(5)));
+        Assert.Equal((Now.AddHours(hours), expected), (team.PermissionEndsAtUtc, team.Permission));
+    }
+
+    [Fact]
+    public void A_paused_permission_has_its_own_reason_since_the_pause()
+    {
+        var recorded = UntilEnded("a", Now.AddDays(-3), paused: Now.AddDays(-2));
+        var team = Evaluate(recorded, UntilEnded("b", Now.AddDays(-4)));
+        Assert.Equal((TeamStandings.StandingStill, TeamStopReasons.PermissionPaused, Now.AddDays(-2)), Facts(team));
+        Assert.Equal((null, null), (team.PermissionEndsAtUtc, team.Permission));
+        // Without a recorded pause the deadline stopped the member.
+        Assert.Equal([(TeamStopReasons.PermissionPaused, Now.AddDays(-2)), (TeamStopReasons.PermissionPaused, Now.AddDays(-4))],
+            team.Members.Select(member => (member.StopReason, member.SinceUtc!.Value)));
+
+        var partly = Evaluate(recorded, UntilEnded("b", Now.AddHours(5)));
+        Assert.Equal((TeamStandings.PartlyWorking, TeamStopReasons.PermissionPaused, Now.AddDays(-2)), Facts(partly));
+        Assert.Equal((null, TeamPermissionStates.Valid), (partly.PermissionEndsAtUtc, partly.Permission));
+        // A withdrawn grant does not come back with a renewal, even when it had paused before.
+        Assert.Equal(TeamStopReasons.PermissionMissing,
+            Evaluate(UntilEnded("a", Now.AddDays(-3), Now.AddDays(-2), Now.AddDays(-1))).Reason);
+    }
+
+    [Fact]
+    public void A_paused_permission_ranks_directly_after_an_ended_one()
+    {
+        TeamMemberStandingFacts[] idle = [UntilEnded("a", Now.AddDays(-3)),
+            Member("b", null, TeamMemberStates.Paused), Member("c", null, TeamMemberStates.Paused)];
+        Assert.Equal(TeamStopReasons.PermissionPaused, Evaluate(idle).Reason);
+        var ended = Evaluate([.. idle, UntilEnded("d", Now.AddDays(-1)), Member("e", Now.AddDays(-4))]);
+        Assert.Equal((TeamStopReasons.PermissionEnded, Now.AddDays(-4), TeamPermissionStates.Ended),
+            (ended.Reason, ended.PermissionEndsAtUtc, ended.Permission));
     }
 
     [Fact]
