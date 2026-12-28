@@ -9,6 +9,7 @@
     "(covered by the rule, not yet migrated). A template in neither list fails the check."
   ],
   "enforced": [
+    "src/app/features/sub-apps/morning-round/components/round-prepared/round-prepared.html",
     "src/app/features/sub-apps/morning-round/components/round-question/round-question.html",
     "src/app/components/technical-details/technical-details.html",
     "src/app/features/board/components/server-checkout-board-notice/server-checkout-board-notice.component.html",
@@ -17,6 +18,7 @@
     "src/app/features/task-detail/components/concept-preview-workbench/concept-preview-workbench.component.html",
     "src/app/features/task-detail/components/command-deck/command-deck.component.html",
     "src/app/features/progress-story/milestone-card/milestone-card.html",
+    "src/app/features/goals/goal-choose/goal-choose.html",
     "src/app/features/goals/goal-milestones/goal-milestones.html",
     "src/app/features/goals/goal-pause/goal-pause.html",
     "src/app/features/team-member-team/departments-view/departments-view.html",

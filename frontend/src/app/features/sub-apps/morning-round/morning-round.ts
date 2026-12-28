@@ -35,7 +35,7 @@ function writeLastProject(id: string): void {
 
 /**
  * The morning round: six figures and six people on one page
- * (`#/apps/morning-round/<project>/all`), one page per role with its open
+ * (`#/apps/morning-round/<project>/all`), one page per role with its report and open
  * questions (`/<role>`), and the minutes that send the answers (`/minutes`).
  * Nothing is written before "Send" in the minutes.
  */
@@ -85,10 +85,6 @@ export class MorningRoundComponent {
   protected readonly start = computed(() => ({ href: this.href(ALL), current: this.page() === ALL }));
   protected readonly minutes = computed(() => ({ href: this.href(MINUTES), current: this.page() === MINUTES }));
   protected readonly stop = computed(() => this.stops().find(stop => stop.current) ?? null);
-  protected readonly next = computed(() => {
-    const stops = this.stops();
-    return stops[stops.findIndex(stop => stop.current) + 1] ?? null;
-  });
   /** The project to offer when the address names one that does not exist. */
   protected readonly fallback = computed(() => {
     const [first] = this.projects();

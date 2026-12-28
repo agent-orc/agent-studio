@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { portraitOf } from '../../../../../domain/morning-round/round-roles';
 import { ReportWidgetTileComponent } from '../../../../report-widgets';
-import { portraitOf } from '../../models/round-role';
 import type { RoundTile } from '../../models/round-tile';
 
 /** One member of the round: a sentence, a number and a small chart. */

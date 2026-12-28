@@ -30,7 +30,10 @@ type RunState = 'waiting' | 'running' | 'written' | 'failed';
 function written(index: number, change: object = {}): Member {
   return {
     roleId: TEAM[index].role, instanceId: `TMI-${index + 1}`, state: 'written',
-    text: { writtenAtUtc: `2026-12-28T06:${18 + index}:00Z`, say: 'The spoken sentence.', facts: [], report: { title: TITLES[index] }, ...change },
+    text: {
+      writtenAtUtc: `2026-12-28T06:${18 + index}:00Z`, say: 'The spoken sentence.', mark: 'proven', details: [], sources: [], questions: [], decisionNotes: [], facts: [],
+      report: { title: TITLES[index], parts: { happened: 'What happened.', reason: 'Why.', next: 'What comes next.', unknown: 'What is not known.' } }, ...change,
+    },
   };
 }
 

@@ -55,6 +55,7 @@ export default defineConfig({
       '**/team-member-team/team-page.spec.ts',
       '**/team-member-team/goals-page.spec.ts',
       '**/goals/goal-page.spec.ts',
+      '**/goals/goal-responsible.spec.ts',
       '**/project/project-deploy-area.spec.ts',
       '**/studio-shell/activity-bar-single-active.spec.ts',
       '**/visual-evidence/status-indicator-surfaces.spec.ts',

@@ -1,0 +1,141 @@
+{
+  "about": "Answers of the Studio routes and the six figures the morning round shows for them. round-figures.ts and the board route must both give these words. The times have no offset: the page reads them as local time, the server as UTC in a workspace of the time zone UTC.",
+  "now": "2026-12-28T09:00:00",
+  "projectId": "PROJ-1",
+  "questions": [
+    {
+      "answer": {
+        "unread": 0,
+        "items": [
+          { "occurrenceId": "a", "subjectKind": "card", "subjectKey": "ONE-1", "cardKey": "ONE-1", "group": "questions", "title": "Which port?", "shortText": "", "waitingSince": "2026-12-28T07:00:00", "project": "PROJ-1" },
+          { "occurrenceId": "b", "subjectKind": "record", "subjectKey": "DEC-7", "group": "questions", "title": "Which name?", "shortText": "", "waitingSince": "2026-12-26T07:00:00" },
+          { "occurrenceId": "c", "subjectKind": "card", "subjectKey": "TWO-1", "cardKey": "TWO-1", "group": "questions", "title": "Another project", "shortText": "", "waitingSince": "2026-12-20T07:00:00", "project": "PROJ-2" },
+          { "occurrenceId": "d", "subjectKind": "card", "subjectKey": "ONE-2", "cardKey": "ONE-2", "group": "stuck", "title": "No question", "shortText": "", "waitingSince": "2026-12-20T07:00:00", "project": "PROJ-1" }
+        ]
+      },
+      "value": "2", "note": "oldest 2 days"
+    },
+    {
+      "answer": {
+        "unread": 1,
+        "items": [
+          { "occurrenceId": "a", "subjectKind": "card", "subjectKey": "ONE-1", "cardKey": "ONE-1", "group": "questions", "title": "Which port?", "shortText": "", "waitingSince": "2026-12-28T08:30:00", "project": "PROJ-1" }
+        ]
+      },
+      "value": "1", "note": "1 source could not be read"
+    },
+    { "answer": { "unread": 0, "items": [] }, "value": "0", "note": "nothing waits" }
+  ],
+  "deploys": [
+    {
+      "answer": {
+        "succeeded": { "total": 2, "items": [
+          { "id": "r1", "environmentId": "production", "trigger": "deploy", "createdAtUtc": "2026-12-27T10:00:00", "finishedAtUtc": "2026-12-27T10:04:00" },
+          { "id": "r2", "environmentId": "staging", "trigger": "deploy", "createdAtUtc": "2026-12-22T10:00:00", "finishedAtUtc": "2026-12-22T10:04:00" }
+        ] },
+        "failed": { "total": 1, "items": [
+          { "id": "r3", "environmentId": "production", "trigger": "redeploy", "createdAtUtc": "2026-12-26T10:00:00", "finishedAtUtc": null }
+        ] }
+      },
+      "value": "3", "note": "1 failed"
+    },
+    {
+      "answer": {
+        "succeeded": { "total": 1, "items": [
+          { "id": "r1", "environmentId": "production", "trigger": "rollback", "createdAtUtc": "2026-12-27T10:00:00", "finishedAtUtc": "2026-12-27T10:04:00" }
+        ] },
+        "failed": { "total": 0, "items": [] }
+      },
+      "value": "1", "note": "none failed"
+    },
+    { "answer": { "succeeded": { "total": 0, "items": [] }, "failed": { "total": 0, "items": [] } }, "value": "0", "note": "no deploy finished" }
+  ],
+  "environments": [
+    {
+      "answer": { "environments": [
+        { "environment": { "id": "live", "name": "Live" }, "observed": { "state": "running" }, "runtimeIncident": { "kind": "crash-loop", "endedAt": "2026-12-27T10:00:00" } },
+        { "environment": { "id": "demo", "name": "Demo" }, "observed": { "state": "running" }, "runtimeIncident": { "kind": "crash-loop", "endedAt": null } },
+        { "environment": { "id": "beta", "name": "Beta" }, "observed": { "state": "starting" }, "runtimeIncident": null }
+      ] },
+      "value": "1 of 3", "note": "Demo: crash loop"
+    },
+    {
+      "answer": { "environments": [
+        { "environment": { "id": "live", "name": "Live" }, "observed": { "state": "running" }, "runtimeIncident": null },
+        { "environment": { "id": "demo", "name": "Demo" }, "observed": null, "runtimeIncident": null }
+      ] },
+      "value": "1 of 2", "note": "1 not observed"
+    },
+    {
+      "answer": { "environments": [
+        { "environment": { "id": "live", "name": "Live" }, "observed": { "state": "running" }, "runtimeIncident": null }
+      ] },
+      "value": "1 of 1", "note": "all running"
+    },
+    {
+      "answer": { "environments": [
+        { "environment": { "id": "live", "name": "Live" }, "observed": null, "runtimeIncident": null },
+        { "environment": { "id": "demo", "name": "Demo" }, "observed": null, "runtimeIncident": null }
+      ] },
+      "value": "Not observed", "note": "2 environments"
+    },
+    { "answer": { "environments": [] }, "value": "0", "note": "no environment declared" }
+  ],
+  "bugs": [
+    {
+      "answer": { "days": [
+        { "date": "2026-12-21", "openBugCards": { "count": 2, "references": ["ONE-1", "ONE-2"] }, "bugCardsOpened": { "count": 0, "references": [] } },
+        { "date": "2026-12-28", "openBugCards": { "count": 5, "references": ["ONE-1", "ONE-2", "ONE-3", "ONE-4", "ONE-5"] }, "bugCardsOpened": { "count": 1, "references": ["ONE-5"] } }
+      ] },
+      "value": "5", "note": "3 more than a week ago"
+    },
+    {
+      "answer": { "days": [
+        { "date": "2026-12-21", "openBugCards": { "count": 2, "references": ["ONE-1", "ONE-2"] }, "bugCardsOpened": { "count": 0, "references": [] } },
+        { "date": "2026-12-28", "openBugCards": { "count": 1, "references": ["ONE-1"] }, "bugCardsOpened": { "count": 0, "references": [] } }
+      ] },
+      "value": "1", "note": "1 fewer than a week ago"
+    },
+    {
+      "answer": { "days": [
+        { "date": "2026-12-21", "openBugCards": { "count": 0, "references": [] }, "bugCardsOpened": { "count": 0, "references": [] } },
+        { "date": "2026-12-28", "openBugCards": { "count": 0, "references": [] }, "bugCardsOpened": { "count": 0, "references": [] } }
+      ] },
+      "value": "0", "note": "as many as a week ago"
+    }
+  ],
+  "review": [
+    { "answer": { "aggregates": [{ "stage": "coding", "count": 9, "p50": 60 }, { "stage": "reviewWait", "count": 4, "p50": 25560 }], "tasks": [] }, "value": "7.1 h", "note": "median of 4 cards, 7 days" },
+    { "answer": { "aggregates": [{ "stage": "reviewWait", "count": 1, "p50": 3569 }], "tasks": [] }, "value": "59 min", "note": "median of 1 card, 7 days" },
+    { "answer": { "aggregates": [{ "stage": "reviewWait", "count": 2, "p50": 3570 }], "tasks": [] }, "value": "1 h", "note": "median of 2 cards, 7 days" },
+    { "answer": { "aggregates": [{ "stage": "reviewWait", "count": 2, "p50": 216000 }], "tasks": [] }, "value": "2.5 days", "note": "median of 2 cards, 7 days" },
+    { "answer": { "aggregates": [{ "stage": "reviewWait", "count": 0, "p50": null }], "tasks": [] }, "value": "None", "note": "no card waited in 7 days" }
+  ],
+  "quota": [
+    {
+      "answer": { "clis": [
+        { "cliId": "claude", "subscriptionKey": null, "fetchedAt": "2026-12-28T08:55:00", "ttlSeconds": 600, "suspicious": false, "probeFailedAt": null, "windows": [
+          { "label": "5-hour", "usedPct": 91, "resetAtUtc": "2026-12-28T11:00:00", "suspiciousReason": null },
+          { "label": "Weekly (Fable)", "usedPct": 88, "resetAtUtc": "2026-12-31T09:00:00", "suspiciousReason": null },
+          { "label": "Weekly", "usedPct": 70, "resetAtUtc": "2026-12-31T09:00:00", "suspiciousReason": null },
+          { "label": "Weekly (all models)", "usedPct": 61.5, "resetAtUtc": "2026-12-31T09:00:00", "suspiciousReason": null }
+        ] },
+        { "cliId": "codex", "subscriptionKey": null, "fetchedAt": "2026-12-28T08:55:00", "ttlSeconds": 600, "suspicious": false, "probeFailedAt": null, "windows": [
+          { "label": "Weekly", "usedPct": 40, "resetAtUtc": "2026-12-30T09:00:00", "suspiciousReason": null }
+        ] }
+      ] },
+      "value": "62 %", "note": "Claude, resets Thursday 09:00"
+    },
+    {
+      "answer": { "clis": [
+        { "cliId": "claude", "subscriptionKey": null, "fetchedAt": "2026-12-28T08:55:00", "ttlSeconds": 600, "suspicious": true, "probeFailedAt": null, "windows": [
+          { "label": "Weekly", "usedPct": 95, "resetAtUtc": "2026-12-31T09:00:00", "suspiciousReason": null }
+        ] },
+        { "cliId": "codex", "subscriptionKey": null, "fetchedAt": "2026-12-27T18:30:00", "ttlSeconds": 600, "suspicious": false, "probeFailedAt": null, "windows": [
+          { "label": "Weekly", "usedPct": 40.4, "resetAtUtc": "2026-12-30T09:00:00", "suspiciousReason": null }
+        ] }
+      ] },
+      "value": "40 %", "note": "as of yesterday, 18:30"
+    }
+  ]
+}

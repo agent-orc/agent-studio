@@ -42,7 +42,7 @@ describe('MorningRoundComponent', () => {
   /** Answer every open read for a project without members or events; `failing` marks one that fails. Returns their number. */
   function answer(failing = 'none'): number {
     const answers: readonly [string, object][] = [
-      ['/instances', []], ['/reports', []], ['/goals', { items: [] }], ['/brief', { items: [], unread: 0 }],
+      ['/instances', []], ['/reports', []], ['/brief', { items: [], unread: 0 }],
       ['/page', { items: [], total: 0 }], ['/operations', { environments: [] }],
       ['/bugs', { days: [{ openBugCards: { count: 0, references: [] }, bugCardsOpened: { references: [] } }] }],
       ['/cycle-time', { aggregates: [{ stage: 'reviewWait', count: 0, p50: null }], tasks: [] }],
@@ -148,7 +148,7 @@ describe('MorningRoundComponent', () => {
 
   it('repeats only the reads that failed', async () => {
     await open('#/apps/morning-round/first/all');
-    expect(answer('/bugs')).toBe(14);
+    expect(answer('/bugs')).toBe(13);
     await settle();
     expect(find('round-tile-quality-lead')?.textContent).toContain('Not available');
     expect(find('round-tile-release-manager')?.textContent).toContain('no deploy finished');
@@ -159,9 +159,30 @@ describe('MorningRoundComponent', () => {
     expect(pending().map(read => read.request.url)).toEqual(['/api/projects/First/bugs']);
   });
 
+  it('reads the texts, the board and the runs once a report is open, and hides how it was made without that route', async () => {
+    await open('#/apps/morning-round/first/all');
+    answer();
+    await settle();
+    TestBed.inject(SubAppRouteService).open(['first', 'quality-lead']);
+    await settle();
+    const reads = pending();
+    expect(reads.map(read => read.request.url)).toEqual(['', '/board', '/runs'].map(end => `/api/projects/First/morning-round${end}`));
+    reads[0].flush({ projectId: 'P-1', date: null, members: [] });
+    reads[1].flush('', { status: 500, statusText: 'Error' });
+    reads[2].flush('', { status: 404, statusText: 'Not found' });
+    await settle();
+    expect(find('morning-round-name')?.textContent).toBe('Not staffed');
+    expect(find('morning-round-board-failed')).not.toBeNull();
+    expect(find('morning-round-own-figure')?.textContent).toContain('Open bugs');
+    expect(find('morning-round-runs-failed')).toBeNull();
+    find('morning-round-board-failed')!.querySelector('button')!.click();
+    await settle();
+    expect(pending().map(read => read.request.url), 'only the part that failed').toEqual(['/api/projects/First/morning-round/board']);
+  });
+
   it('reads again when the person returns after a while', async () => {
     await open('#/apps/morning-round/first/all');
-    expect(answer()).toBe(14);
+    expect(answer()).toBe(13);
     await settle();
     vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
     document.dispatchEvent(new Event('visibilitychange'));
@@ -171,6 +192,6 @@ describe('MorningRoundComponent', () => {
     vi.spyOn(Date, 'now').mockReturnValue(now + 61_000);
     document.dispatchEvent(new Event('visibilitychange'));
     await settle();
-    expect(pending().length).toBe(14);
+    expect(pending().length).toBe(13);
   });
 });

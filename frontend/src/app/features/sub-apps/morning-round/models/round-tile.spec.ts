@@ -13,8 +13,8 @@ const report = (daysAgo: number): RoundReport => ({
 });
 const seat = (latest: RoundReport | null = report(0), staffed = true): RoundSeat => ({
   role: ROLE,
-  figure: { state: 'ready', value: { value: '4', unit: '', note: '2 new', tone: 'danger', rowsTitle: '', rows: [], more: { label: '', route: '' } } },
-  member: { state: 'ready', value: staffed ? { id: 'I1', name: 'Jordan', report: { state: 'ready', value: latest }, goals: { state: 'loading' } } : null },
+  figure: { state: 'ready', value: { value: '4', unit: '', note: '2 new', tone: 'danger', rowsTitle: '', rows: [], more: { label: '', route: '' }, facts: {}, readAt: NOW.getTime() } },
+  member: { state: 'ready', value: staffed ? { id: 'I1', name: 'Jordan', report: { state: 'ready', value: latest } } : null },
 });
 const day = (change: Partial<RoundDayMember>, date = '2026-12-28'): RoundDay => ({ date, members: [{ roleId: ROLE.id, instanceId: 'I1', state: 'written', ...change }] });
 const text = { writtenAtUtc: '2026-12-28T06:00:00Z', say: 'Now {f:bugs} bugs are open', facts: [{ id: 'bugs', value: '4', form: 'number' }] };

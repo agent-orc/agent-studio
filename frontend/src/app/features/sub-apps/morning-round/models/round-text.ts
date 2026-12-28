@@ -61,6 +61,11 @@ export function deadlineText(dueAt: string, now: Date): string {
   return `Answer by ${days === 1 ? 'tomorrow' : dayText(day, now)}`;
 }
 
+/** A moment with its time, also when it is some days ago: "Friday, 25 December, 07:40". */
+export function stampText(at: Date, now: Date): string {
+  return [0, 1].includes(daysBetween(at, now)) ? inSentence(momentText(at, now)) : `${dayText(at, now)}, ${clock(at)}`;
+}
+
 /** A moment inside a sentence: "today, 07:12". */
 export function inSentence(moment: string): string {
   return moment.replace(/^(?:Today|Yesterday)/, word => word.toLowerCase());

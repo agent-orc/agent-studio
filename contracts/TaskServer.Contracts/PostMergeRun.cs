@@ -274,6 +274,9 @@ public sealed record PostMergeIncident(string Fingerprint, string RepairCardId, 
     public string? LineStopReason { get; init; }
     public string? LatestEvidenceRunId { get; init; }
     public IReadOnlyList<PostMergeOwnerQuestion> OwnerQuestions { get; init; } = [];
+    /// <summary>AGT-5584: why the causing card's tests did not find this regression. Null for any other incident.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public PostMergeMissedFault? MissedFault { get; init; }
     public double? RedMinutes => ResolvedAtUtc is { } resolved
         ? Math.Max(0, (resolved - FirstRedAtUtc).TotalMinutes) : null;
 }

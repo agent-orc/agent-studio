@@ -221,5 +221,5 @@ internal sealed partial class RoundTextPass
         is UnicodeCategory.DecimalDigitNumber or UnicodeCategory.LetterNumber or UnicodeCategory.OtherNumber;
 
     [GeneratedRegex(@"\{f:([A-Za-z0-9][A-Za-z0-9._-]*)\}", RegexOptions.CultureInvariant)]
-    private static partial Regex Placeholder();
+    internal static partial Regex Placeholder();
 }
