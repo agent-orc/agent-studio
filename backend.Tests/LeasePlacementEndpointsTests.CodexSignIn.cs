@@ -199,6 +199,61 @@ public sealed partial class LeasePlacementEndpointsTests
         Assert.Equal("session-lost", again.FreshRunReason);
     }
 
+    /// <summary>AGT-5633: the route set on a waiting card counts, also after a session of another provider.</summary>
+    [Fact]
+    public async Task A_card_moved_from_codex_to_claude_starts_fresh_on_claude_while_all_sign_ins_are_busy()
+    {
+        SeedCodexTask("LP-X-1", 1);
+        SeedCodexTask("LP-MOVED", 2);
+        SeedCodexSession("LP-MOVED");
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId);
+        await PrepareSignInHostAsync(client, http, factory);
+        await AdvertiseSignInsAsync(http, client, RunnerId, "ok");
+        Assert.Equal("LP-X-1", KeyOf(await ClaimWithSuccessfulPreflightAsync(client, Claim("x1"))));
+        Assert.Equal(RClaimStatus.Empty, (await client.ClaimAsync(Claim("held"), CancellationToken.None)).Status);
+        Assert.Equal(AllInUse, (string?)(await TaskAsync(http, "LP-MOVED"))["waitingReason"]);
+
+        using var response = await http.PutAsJsonAsync($"/api/tasks/LP-MOVED/route?project={ProjectName}", new
+        {
+            cliType = CliTypes.Claude, model = ModelIds.ClaudeSonnet5, thinkingLevel = "high", pinMode = "preference",
+        });
+        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+
+        var moved = await client.ClaimAsync(Claim("moved"), CancellationToken.None);
+        // An empty claim names no refusal; the card does.
+        if (KeyOf(moved) != "LP-MOVED")
+            Assert.Fail($"The moved card was not claimed: {moved}; card: {(await TaskAsync(http, "LP-MOVED")).ToJsonString()}");
+        Assert.Equal((CliTypes.Claude, ModelIds.ClaudeSonnet5), (moved.RunSpec!.CliType, moved.RunSpec.Model));
+        Assert.Equal("route-provider-changed", moved.FreshRunReason);
+    }
+
+    [Fact]
+    public async Task A_card_without_a_route_change_continues_on_the_provider_of_its_session()
+    {
+        // The card names Claude, so only the continued session can bring Codex.
+        SeedTask(TaskStates.Ready, "LP-KEPT", 1);
+        SeedCodexSession("LP-KEPT");
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId);
+        await PrepareSignInHostAsync(client, http, factory);
+        await AdvertiseSignInsAsync(http, client, RunnerId, "ok");
+
+        var kept = await ClaimWithSuccessfulPreflightAsync(client, Claim("kept"));
+        Assert.Equal("LP-KEPT", KeyOf(kept));
+        Assert.Equal((CliTypes.Codex, ModelIds.Gpt6Sol), (kept.RunSpec!.CliType, kept.RunSpec.Model));
+        Assert.Equal("fixture-session", kept.PreviousSession?.CapturedSessionId);
+        Assert.Null(kept.FreshRunReason);
+    }
+
+    private void SeedCodexSession(string key) => SessionContinuationLedgerStore.Append(
+        Path.Combine(_watchPath, TaskStates.Ready, key),
+        new Contract.SessionContinuationLedgerEntry("run_earlier", key, CliTypes.Codex, "repo", "/worktree", "branch",
+            null, null, null, null, "fixture-session", "fresh-run", null, false, 0, null, null, null, null, null,
+            new DateTime(2026, 12, 28, 3, 0, 0, DateTimeKind.Utc), Model: ModelIds.Gpt6Sol, ThinkingLevel: "medium"));
+
     private static string? KeyOf(RClaimResponse claim) => claim.TaskKey?.Split("::")[^1];
 
     private async Task PrepareSignInHostAsync(RClient client, HttpClient http, WebApplicationFactory<Program> factory)

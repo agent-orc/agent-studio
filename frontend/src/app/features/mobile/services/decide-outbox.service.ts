@@ -2,6 +2,7 @@ import { Injectable, computed, effect, inject, signal, untracked } from '@angula
 import {
   DecideListService, DecideQuestionService, type DecideItem, type DecideOutcome, type DecideQuestion, type DecideReply,
 } from '../../decide';
+import type { DecideDraft } from '../models/decide-draft';
 import { DeviceCopyStore } from './device-copy.store';
 import { MobileUpdateService } from './mobile-update.service';
 
@@ -34,6 +35,8 @@ export class DecideOutboxService {
   private readonly entries = signal<readonly UnsentAnswer[]>([]);
   private readonly sending = signal<ReadonlySet<string>>(new Set());
   private readonly loaded = this.load();
+  /** What the person entered for a question and did not send, so a look at its document does not lose it. */
+  private readonly drafts = new Map<string, { readonly revision: string | undefined; readonly draft: DecideDraft }>();
 
   /** The answers that wait for "Try again". */
   readonly unsent = computed(() => this.entries().filter(entry => !this.sending().has(entry.question.item.occurrenceId)));
@@ -41,7 +44,7 @@ export class DecideOutboxService {
   constructor() {
     // The server's list no longer has the question: it took the answer after all, or somebody else answered.
     effect(() => {
-      const gone = this.unsent().filter(entry => this.list.answeredElsewhere(entry.question.item));
+      const gone = this.unsent().filter(entry => !entry.question.again && this.list.answeredElsewhere(entry.question.item));
       if (gone.length > 0) untracked(() => gone.forEach(entry => this.drop(entry.question.item)));
     });
   }
@@ -83,6 +86,20 @@ export class DecideOutboxService {
 
   drop(item: DecideItem): void {
     this.change(entries => entries.filter(entry => entry.question.item.occurrenceId !== item.occurrenceId));
+  }
+
+  keepDraft(question: DecideQuestion, draft: DecideDraft): void {
+    this.drafts.set(question.item.occurrenceId, { revision: question.detail?.revision, draft });
+  }
+
+  /** The entered answer, unless the question has changed since. */
+  draftOf(question: DecideQuestion): DecideDraft | null {
+    const kept = this.drafts.get(question.item.occurrenceId);
+    return kept && kept.revision === question.detail?.revision ? kept.draft : null;
+  }
+
+  forgetDraft(question: DecideQuestion): void {
+    this.drafts.delete(question.item.occurrenceId);
   }
 
   private put(entry: UnsentAnswer): void {

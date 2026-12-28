@@ -285,6 +285,8 @@ that is already allowed to edit that project's checkout.
   permission and appropriate project or workspace scope. Browser sessions
   still require a valid CSRF token and trusted origin for these helpers.
   Declaring a read permission on another POST does not admit Viewer mutations.
+  A viewer may also send `POST /api/journal/visit`, which stores only when that
+  person last opened the [journal](../journal.md).
   Existing acceptance-readiness admission, Owner requirements and API token
   mutation floors remain unchanged.
 - Roles are intentionally small: owner manages identities and all projects,
@@ -1980,6 +1982,12 @@ keeps `'unsafe-inline'` in `script-src`: sandboxed `srcdoc` frames inherit the
 shell policy and run the inline scripts of repository HTML on their opaque
 origin. Serving that HTML from a separate origin would allow a stricter shell
 script policy.
+
+Only the shell may use the microphone (`FrontendShellPermissionsPolicy`,
+`microphone=(self)`) and connect to `wss://generativelanguage.googleapis.com`, for
+the [voice conversation](../setup/voice-conversation.md) (AGT-5520). API
+responses, the control plane and the public demo keep `microphone=()` and no
+foreign connection. An edge that serves shell and API sets the policy per path.
 
 The first-owner bootstrap skips the installer code only for a direct loopback
 connection. The decision uses the connection peer captured before forwarded

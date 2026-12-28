@@ -15,6 +15,7 @@ import type { DocumentHeading } from '../../../../../../services/sandboxed-html-
 import {
   DECISION_OWNER, DossierDecisionStateStore, DossierReportFrameComponent, changedQuestion, reportResponses, type ReportReading,
 } from '../../../../../dossier-reader';
+import { DecideListService } from '../../../../../decide';
 import { ReleasePagesService } from '../../../../../release-pages';
 import { MobileSheetComponent } from '../../../../../../components/mobile-sheet/mobile-sheet';
 import { MobileStateComponent } from '../../../../kit/mobile-state/mobile-state';
@@ -71,6 +72,7 @@ export class ReadDocumentComponent {
   private readonly docs = inject(ProjectDocsService);
   private readonly releasePages = inject(ReleasePagesService);
   private readonly decisions = inject(DossierDecisionStateStore);
+  private readonly waiting = inject(DecideListService);
   private readonly session = inject(AuthSessionState);
   private readonly copy = inject(DeviceCopyStore);
   private readonly connection = inject(MobileConnectionService);
@@ -131,6 +133,12 @@ export class ReadDocumentComponent {
   protected readonly questions = computed(() => {
     const content = this.content();
     return content ? readingQuestions(content.document, this.decisionStates(), this.answered()) : [];
+  });
+  /** The page of each question in Decide, so Back leads from there to this document. */
+  protected readonly questionPages = computed((): ReadonlyMap<string, string> => {
+    const id = this.content()?.document.workbench.id;
+    return new Map(this.waiting.items().filter(item => item.subjectKind === 'dossier' && item.subjectKey === id && item.decisionId)
+      .map(item => [item.decisionId!, item.occurrenceId]));
   });
   protected readonly answerable = computed(() => this.questions().filter(question => question.options.length > 0).length);
   protected readonly toSend = computed(() => this.questions().filter(question => question.choice.length > 0).map(question => question.id));

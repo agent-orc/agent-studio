@@ -194,6 +194,12 @@ public sealed partial class OperatorApprovalFlowTests : IDisposable
             (pending.GetProperty("instructionSource").GetString(), pending.GetProperty("reason").GetString()));
         Assert.Equal(pending.GetProperty("requestedAt").GetDateTime().AddMinutes(15), pending.GetProperty("expiresAt").GetDateTime());
 
+        // The brief list states the expiry as the date of the answer (AGT-5592).
+        var waiting = Assert.Single((await owner.GetFromJsonAsync<JsonElement>("/api/operator/attention/brief")).GetProperty("items")
+            .EnumerateArray(), item => item.GetProperty("occurrenceId").GetString() == $"operator-approval.pending|{approvalId}");
+        Assert.Equal(pending.GetProperty("expiresAt").GetDateTime(), waiting.GetProperty("dueAt").GetDateTime());
+        Assert.Equal("Then the request expires.", waiting.GetProperty("dueReason").GetString());
+
         var explanation = pending.GetProperty("explanation");
         Assert.Equal("Delete card alpha-card", explanation.GetProperty("sentence").GetString());
         Assert.Equal("Can be undone: no.", explanation.GetProperty("undo").GetString());

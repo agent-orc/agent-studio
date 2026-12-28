@@ -113,12 +113,12 @@ internal sealed class MorningRoundRuns(RoundRunStore store, MorningRoundService 
     private async Task AdvanceAsync(ProjectRecord project, StoredRoundRun stored, StoredRoundSettings settings, CancellationToken ct)
     {
         var run = WithSessions(project, stored);
-        if (!settings.Enabled)
+        if (RoundRunPolicy.StopReason(run, settings.Enabled, Now) is { } stop)
         {
-            scheduling.EndUnstartedRounds(project.WorkspaceId, project.Id, Now);
+            scheduling.EndUnstartedRounds(project.WorkspaceId, project.Id, stop, Now);
             run = WithSessions(project, run);
-            foreach (var member in run.Members.Where(member => member.State == RoundRunMemberStates.Waiting))
-                run = RoundRunPolicy.Replace(run, member.Fail(RoundOccurrence.SwitchedOff, Now));
+            foreach (var member in run.Sessions.Where(member => member.State == RoundRunMemberStates.Waiting).ToArray())
+                run = RoundRunPolicy.Replace(run, member.Fail(stop, Now));
         }
         run = RoundRunPolicy.WithChiefDue(run, Now);
         // Before the chief of staff reads the round of the day: a failure of another member belongs to it.
@@ -126,25 +126,29 @@ internal sealed class MorningRoundRuns(RoundRunStore store, MorningRoundService 
         stored = run;
 
         var triggers = new Dictionary<string, IReadOnlyList<TeamMemberTrigger>>(StringComparer.Ordinal);
-        foreach (var member in run.Members.Where(member => RoundRunPolicy.MayStart(member, Now)))
+        foreach (var member in run.Sessions.Where(member => RoundRunPolicy.MayStart(member, Now)).ToArray())
         {
             var (prepared, ready) = await PrepareAsync(project, run, member, ct);
             run = RoundRunPolicy.Replace(run, prepared);
             if (ready && Session(project, run, prepared) is null or { State: TeamMemberOccurrenceStates.Waiting })
-                triggers[member.InstanceId] = [new(member.DueAtUtc!.Value, Cause(run), Reference(project, run).ToString())];
+                triggers[member.InstanceId] = [new(member.DueAtUtc!.Value, Cause(run), Reference(project, run, prepared.Step).ToString())];
         }
         // Stored before a session can start, so the values and skills of a started session are known after a restart.
         Save(project, stored, run);
         stored = run;
-        if (triggers.Count > 0 || run.Members.Any(member => Session(project, run, member) is { } session && IsOver(session)))
+        if (triggers.Count > 0 || run.Sessions.Any(member => Session(project, run, member) is { } session && IsOver(session)))
             await sweeps.SweepRoundsAsync(project.WorkspaceId, Now, triggers, ct);
-        if (run.Members.Any(member => Session(project, run, member) is { State: TeamMemberOccurrenceStates.Completed } session && IsPublishing(session)))
+        if (run.Sessions.Any(member => Session(project, run, member) is { State: TeamMemberOccurrenceStates.Completed } session && IsPublishing(session)))
             await occurrences.ResumeReportPublicationsAsync(ct);
 
         run = WithSessions(project, run);
-        if (run.Members.All(member => !member.IsOpen))
+        if (!run.Sessions.Any(member => member.IsOpen))
+            run = RoundRunPolicy.WithObjections(run, new(settings.Enabled,
+                Texts(project, run.Date).Select(member => member.InstanceId!).ToArray(), UsedOn(project, run.Date)), Now);
+        if (RoundRunPolicy.IsDone(run))
         {
-            run = run with { FinishedAtUtc = run.Members.Select(member => member.FinishedAtUtc).Append(run.StartedAtUtc).Max() };
+            if (run.Objections is { } objections) rounds.WriteObjections(project, run.Date, objections);
+            run = run with { FinishedAtUtc = run.Sessions.Select(member => member.FinishedAtUtc).Append(run.StartedAtUtc).Max() };
             sessions.Drop(run.Id);
         }
         Save(project, stored, run);
@@ -157,19 +161,36 @@ internal sealed class MorningRoundRuns(RoundRunStore store, MorningRoundService 
         if (activation is null || !RoundTeam.Works(activation)) return (member.Fail(TeamMemberRunReasons.MemberNotRunning, Now), false);
         if (!TeamMemberGroundsPolicy.AllowsProject(activation, project.Id, project.DisplayName))
             return (member.Fail(TeamMemberClaimSkip.NoProjectInScope, Now), false);
-        var reference = Reference(project, run);
+        var reference = Reference(project, run, member.Step);
         if (sessions.Has(member.InstanceId, reference)) return (member, true);
+        if (member.Step is { } step)
+        {
+            var others = Texts(project, run.Date).Where(other => other.InstanceId != member.InstanceId).ToArray();
+            if (await grounds.CollectForObjectionAsync(project, activation, others, ct) is not { } read) return (member, false);
+            sessions.Offer(member.InstanceId, reference, new(project.Id, project.DisplayName, run.Date, read.Facts, read.Material)
+            {
+                Prompt = RoundSessions.ObjectionPrompt(step, read.Material.Language),
+            });
+            return (member, true);
+        }
 
         var runs = store.Runs(project, run.Date);
         if (await grounds.CollectAsync(project, activation, run.Date,
                 RoundRunPolicy.LastText(runs, member.InstanceId, day => day < run.Date),
                 RoundRunPolicy.LastText(runs, member.InstanceId, day => day == run.Date.AddDays(-7)), ct) is not { } collected) return (member, false);
-        var read = skills.For(project, member.RoleId);
+        var own = skills.For(project, member.RoleId);
         sessions.Offer(member.InstanceId, reference, new(project.Id, project.DisplayName, run.Date, collected.Facts, collected.Material)
         {
-            Prompt = RoundSessions.Prompt(read, collected.Material.Language),
+            Prompt = RoundSessions.Prompt(own, collected.Material.Language),
         });
-        return (member with { Skills = read.Select(skill => skill.Name).ToArray(), Values = collected.Values }, true);
+        return (member with { Skills = own.Select(skill => skill.Name).ToArray(), Values = collected.Values }, true);
+    }
+
+    /// <summary>The texts of a day by members who still belong to the round; only these can be objected to.</summary>
+    private IReadOnlyList<RoundMember> Texts(ProjectRecord project, DateOnly date)
+    {
+        var team = RoundTeam.Members(project.Id, activations.Instances(project.WorkspaceId)).Select(RoundTeam.InstanceOf).ToHashSet(StringComparer.Ordinal);
+        return (rounds.Read(project, date)?.Members ?? []).Where(member => member.Text is not null && team.Contains(member.InstanceId!)).ToArray();
     }
 
     private async Task<(IReadOnlyList<TeamMemberActivationV1> Members, string? Refusal)> SelectAsync(ProjectRecord project,
@@ -200,23 +221,38 @@ internal sealed class MorningRoundRuns(RoundRunStore store, MorningRoundService 
     }
 
     private RoundRunPlan Plan(ProjectRecord project, IReadOnlyList<TeamMemberActivationV1> members)
-        => new(members.Select(RoundTeam.InstanceOf).ToArray(), RoundRunPolicy.Estimate(members.Count, store.Runs(project, rounds.Today(project))),
+        => new(members.Select(RoundTeam.InstanceOf).ToArray(), RoundRunPolicy.Estimate(members.Count,
+                members.Any(member => RoundTeam.RoleOf(member) == RoundTeam.ChiefOfStaff), store.Runs(project, rounds.Today(project))),
             Math.Max(0, RoundOccurrence.TokensPerDay - UsedToday(project)));
 
-    private long UsedToday(ProjectRecord project)
-        => RoundOccurrence.TokensUsed(project.Id, rounds.Today(project), scheduling.Receipts(project.WorkspaceId));
+    private long UsedToday(ProjectRecord project) => UsedOn(project, rounds.Today(project));
+
+    private long UsedOn(ProjectRecord project, DateOnly date)
+        => RoundOccurrence.TokensUsed(project.Id, date, scheduling.Receipts(project.WorkspaceId));
 
     private RoundSettings View(ProjectRecord project, StoredRoundSettings settings) => new(settings.Enabled, settings.Days, settings.Start,
         RoundOccurrence.TokensPerDay, UsedToday(project), RoundRunPolicy.NextStart(settings, Now, rounds.Zone(project)));
 
     private StoredRoundRun WithSessions(ProjectRecord project, StoredRoundRun run) => !run.IsOpen ? run : run with
     {
-        Members = run.Members.Select(member =>
+        Members = run.Members.Select(member => WithSession(project, run, member)).ToArray(),
+        ObjectionSessions = run.ObjectionSessions?.Select(member =>
         {
-            var session = Session(project, run, member);
-            return RoundRunPolicy.Read(member, session, session is not null && IsPublishing(session), Now);
+            var read = WithSession(project, run, member);
+            return read.State != RoundRunMemberStates.Written ? read
+                : read with { State = Objects(project, run, member) ? RoundRunMemberStates.Objected : RoundRunMemberStates.None };
         }).ToArray(),
     };
+
+    private StoredRoundMember WithSession(ProjectRecord project, StoredRoundRun run, StoredRoundMember member)
+    {
+        var session = Session(project, run, member);
+        return RoundRunPolicy.Read(member, session, session is not null && IsPublishing(session), Now);
+    }
+
+    /// <summary>The answer of an objection session is stored in the text of its member before the session counts as completed.</summary>
+    private bool Objects(ProjectRecord project, StoredRoundRun run, StoredRoundMember member)
+        => rounds.Read(project, run.Date)?.Members.FirstOrDefault(row => row.InstanceId == member.InstanceId)?.Text?.Objection is not null;
 
     private void WriteState(ProjectRecord project, StoredRoundRun run, StoredRoundMember member)
     {
@@ -231,16 +267,18 @@ internal sealed class MorningRoundRuns(RoundRunStore store, MorningRoundService 
     private void Save(ProjectRecord project, StoredRoundRun before, StoredRoundRun after)
     {
         foreach (var (member, _) in after.Members.Zip(before.Members).Where(pair => pair.First.State != pair.Second.State)) WriteState(project, after, member);
-        if (before.FinishedAtUtc != after.FinishedAtUtc || !before.Members.SequenceEqual(after.Members)) store.Save(project, after, rounds.Today(project));
+        if (before.FinishedAtUtc != after.FinishedAtUtc || before.Objections != after.Objections || !before.Sessions.SequenceEqual(after.Sessions))
+            store.Save(project, after, rounds.Today(project));
     }
 
     private static string Cause(StoredRoundRun run) => run.StartedBy == RoundStartedBy.Schedule ? RoundOccurrence.Daily : RoundOccurrence.Manual;
 
-    private static RoundReference Reference(ProjectRecord project, StoredRoundRun run) => new(project.Id, run.Date, run.Id, run.OverLimit);
+    private static RoundReference Reference(ProjectRecord project, StoredRoundRun run, string? step)
+        => new(project.Id, run.Date, run.Id, run.OverLimit, step);
 
     private TeamMemberOccurrenceReceipt? Session(ProjectRecord project, StoredRoundRun run, StoredRoundMember member)
     {
-        var key = RoundOccurrence.Key(project.WorkspaceId, member.InstanceId, Cause(run), Reference(project, run).ToString());
+        var key = RoundOccurrence.Key(project.WorkspaceId, member.InstanceId, Cause(run), Reference(project, run, member.Step).ToString());
         return scheduling.Receipts(project.WorkspaceId).FirstOrDefault(row => row.Key == key);
     }
 

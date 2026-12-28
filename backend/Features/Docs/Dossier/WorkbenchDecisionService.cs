@@ -187,9 +187,18 @@ public sealed class WorkbenchDecisionService
                 is not { Status: "decided", SelectedOption: { } selected } || !response.SelectedOptionIds.SequenceEqual([selected]);
         }).Select(response => response.DecisionId).ToArray();
 
-    private static bool SameAnswer(WorkbenchDecisionResponse left, WorkbenchDecisionResponse right) =>
-        left.SelectedOptionIds.ToHashSet(StringComparer.Ordinal).SetEquals(right.SelectedOptionIds)
-        && (left.Comment ?? "").Trim() == (right.Comment ?? "").Trim();
+    private static bool SameAnswer(WorkbenchDecisionResponse saved, WorkbenchDecisionResponse sent) =>
+        saved.SelectedOptionIds.ToHashSet(StringComparer.Ordinal).SetEquals(sent.SelectedOptionIds)
+        && (saved.Comment ?? "").Trim() == (sent.Comment ?? "").Trim()
+        // A client without own answers sends the saved text back as a plain comment.
+        && (saved.OwnAnswer || !sent.OwnAnswer);
+
+    /// <summary>A saved own answer that comes back unchanged stays one, also from a client that does not know the mark.</summary>
+    private static List<WorkbenchDecisionResponse> KeepOwnAnswers(
+        IReadOnlyList<WorkbenchDecisionResponse> saved, IReadOnlyList<WorkbenchDecisionResponse> sent) =>
+        sent.Select(response => !response.OwnAnswer && saved.Any(old => old.OwnAnswer
+            && old.DecisionId == response.DecisionId && SameAnswer(old, response))
+            ? response with { OwnAnswer = true } : response).ToList();
 
     private static string[] Words(string? text) =>
         (text ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
@@ -206,7 +215,7 @@ public sealed class WorkbenchDecisionService
         // paragraph, so the repeat is compared the same way.
         var sent = responses.Select(response => saved.FirstOrDefault(item => item.DecisionId == response.DecisionId) is { } stored
             && Words(stored.Comment).SequenceEqual(Words(response.Comment)) ? response with { Comment = stored.Comment } : response).ToArray();
-        var repeated = WorkbenchDecisionContracts.KeepComments(saved, sent, "", "", keepOmitted: true).Responses;
+        var repeated = WorkbenchDecisionContracts.KeepComments(saved, KeepOwnAnswers(saved, sent), "", "", keepOmitted: true).Responses;
         if (saved.Count != repeated.Count || repeated.Any(response =>
                 saved.FirstOrDefault(item => item.DecisionId == response.DecisionId) is not { } stored
                 || !SameAnswer(stored, response)))
@@ -708,7 +717,7 @@ public sealed class WorkbenchDecisionService
 
         var at = _time.GetUtcNow().UtcDateTime;
         var (written, commentError) = WorkbenchDecisionContracts.KeepComments(snapshot.Item.RecordedResponses,
-            responses, actor.Trim(), UtcText(at), keepOmitted: outcome == "record-only");
+            KeepOwnAnswers(snapshot.Item.RecordedResponses, responses), actor.Trim(), UtcText(at), keepOmitted: outcome == "record-only");
         // The added paragraph may pass the length limit only together with the earlier text.
         commentError ??= WorkbenchDecisionContracts.ValidateResponses(written, allowPartial: true);
         if (commentError != null)

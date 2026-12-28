@@ -41,10 +41,12 @@ describe('phone view route', () => {
     expect(parentRoute({ page: 'projects', subPath: [] })).toBeNull();
   });
 
-  it('names the page above a sub-page, and Today above Operations', () => {
+  it('names the page above a sub-page, and Today above Operations and the journal', () => {
     expect(parentRoute({ page: 'read', subPath: ['p', 'd'] })).toEqual({ page: 'read', subPath: ['p'] });
     expect(parentRoute({ page: 'team', subPath: ['goal', 'p', 'k'] }, [])).toEqual({ page: 'team', subPath: [] });
     expect(parentRoute({ page: 'now', subPath: [] })).toEqual({ page: 'today', subPath: [] });
+    expect(parentRoute({ page: 'journal', subPath: [] })).toEqual({ page: 'today', subPath: [] });
+    expect(parentRoute({ page: 'journal', subPath: ['deploy:d-1'] })).toEqual({ page: 'journal', subPath: [] });
     expect(parentRoute({ page: 'team', subPath: [] })).toBeNull();
   });
 });

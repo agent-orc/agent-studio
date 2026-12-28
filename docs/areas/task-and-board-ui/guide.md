@@ -58,12 +58,12 @@ This area covers the surfaces an operator works in every day: the board with its
 
 ### Phone view
 
-On a phone the Studio opens as an app. It starts with Today, which says whether anything needs you; Decide, Projects, Read and Team are the other tabs. The page Operations lies below Today. The design is in the [phone Dossier](../../mobile-app/index.html).
+On a phone the Studio opens as an app. It starts with Today, which says whether anything needs you; Decide, Projects, Read and Team are the other tabs. The pages Operations and Journal lie below Today. The design is in the [phone Dossier](../../mobile-app/index.html).
 
 | Element | Behaviour |
 |---|---|
 | Short address | `https://<studio>/m` opens the phone view on every device, also on a computer, and `/m/decide`, `/m/projects`, `/m/read`, `/m/team` or `/m/now` opens that page. The address becomes `/#/m/<page>`; an unknown page opens the start page |
-| Address | `#/m/today`, `#/m/decide`, `#/m/projects`, `#/m/read`, `#/m/team`, `#/m/now` for Operations, `#/m/project/<id>` for one project, and paths below them such as `#/m/read/<project>/<document>`; `#/m` opens Today. Browser Back moves between pages and sub-pages |
+| Address | `#/m/today`, `#/m/decide`, `#/m/projects`, `#/m/read`, `#/m/team`, `#/m/now` for Operations, `#/m/journal` for the [journal](../../operations/journal.md), `#/m/project/<id>` for one project, and paths below them such as `#/m/read/<project>/<document>`; `#/m` opens Today. Browser Back moves between pages and sub-pages |
 | Opening on a phone | The normal address of the Studio opens the phone view by itself. A phone is a touch device whose shorter screen side is below 600 px, upright or turned; a tablet and a narrow window on a computer open the desktop. A goal and a Dossier open their phone page. A link to one card, one decision, one Magazine article, a sub-app, or a sign-in or approval step opens that. Every other address, such as a saved board or settings page, opens the start page |
 | On the home screen | The installed app starts in the phone view on a phone and in the desktop on a computer |
 | Navigation | A bar at the bottom with icon and label for each page and a count on Decide; a sub-page and Operations hide it and show a back button, which leads to the page you came from. Each page keeps its scroll position |
@@ -86,6 +86,7 @@ On a phone the Studio opens as an app. It starts with Today, which says whether 
 | Team, list | Says first when the team stands still, since when and why, or that its permission ends within 24 hours. "Renew for 7 days" asks for the second factor in a panel; a person without the right sees the notice without the button. Below it: open goals with their steps, the link "Archive" to the goals that ended, limits with state and threshold, the members, and the last results |
 | Team, one goal or member | A goal shows its state, the next step and who takes it, all steps with dates, the latest entries and its documents. A member shows its purpose, next run, weekly budget and last five results; "Write to" opens the chat in the full Studio with the message addressed to it. Roles, budgets and new goals stay on the desktop |
 | Full Studio | "Open the full Studio" starts the desktop in this browser tab. Opening the Studio again shows the phone view. A link of the phone view to a page of the full Studio opens it in the same way. On the desktop below 768 px, the header's More menu offers "Phone view" to return |
+| Journal | "Open the journal" on Today shows what changed, what the team learned and what waits for you, newest first, with a line above the entries that are new since your last visit. A tap opens one entry on its own screen; a question leads on to Decide |
 | Operations | Says first whether the technology works, with at most three problems that each open the page that helps, and one row each for the websites, the Studio with its version, the test server and the connection to the AI providers. A row that nobody measures yet says "Not measured". Then the work: cards in work, in line and finished today, how many of the line wait for a decision from you, and the running work. Last the finished cards of the last seven days, with the number on a tap. A tap on running work opens its short version, its steps with times and a link to the card in the full Studio. The page refreshes every 20 seconds while visible and says how old the data is when that fails |
 | Loading | The phone view requests no board, no task list and no live board connection; signing in at 390 px returns to the phone address |
 
@@ -113,6 +114,7 @@ The morning round shows where one project stands, through the six people who ans
 | One person | The report of one member: all six people at the top, the headline with a button to the matching Studio page, three key figures, the charts the member chose, the text in four parts ("What happened", "Why", "What I do next", "What I do not know"), the comparison, and "How this report was made". "Previous" and "Next" lead through all six |
 | Listen | "Listen" in the head, with the length of the report, or "Play" in the card "Listen to" below the text reads the report of today aloud and marks the spoken word. "Shorter" ends after the current part, "Tell me more" adds one. The sound stops when you open another member or leave the page. When nothing can be played, the card says why. A member without a text today has neither |
 | Marks and sources | The text and each prepared answer say "Proven", "Derived" or "Unknown" and link their sources. A card shows the lane it is in now |
+| Objection | After the texts, each member may object once to a colleague: something is missing, not proven, or has a cost nobody named. The objection stands with its sources on the page of the member it is about. Without any, the start page says "Nobody objected today", or why nobody was asked |
 | Prepared questions | A tap opens the answer the member wrote with the report. It asks no model and saves nothing |
 | Ask a member | Type a question on the page of a member. The question and the answer are messages in the chat of the project, so "Open in the chat" shows them there later. The steps and the text appear as they arrive, "Stop" ends the answer. While another answer runs in that chat, the question "waits for the answer before it" and can be taken back. The answer says "Proven", "Derived" or "Unknown" with its sources, or "Not marked" when the member gave no valid mark. A member can propose a colleague with "Continue with". The page lists the questions of this visit only. When the member cannot answer, for example because it is paused, the page gives the reason instead of the input |
 | Older figure | Figures and decisions are always live. When a figure changed after the text was written, the page says "The text is older than the figure" with both values and times |
@@ -125,6 +127,7 @@ The morning round shows where one project stands, through the six people who ans
 | Old report | On the page of a member, a report older than one day is shown as "Last report" with its date and age, not as the text of today |
 | Not staffed | Nobody holds this role in the project or its workspace. The figures stay, without a text |
 | Not available | Studio could not read this part. The other parts stay; "Load missing parts again" repeats only what failed |
+| Talk | Only for the Owner, and only when the project setting "Voice conversation in the morning round" is on: speak or type with the member of the page, with transcript, looked-up answers and notes. It decides nothing. See [voice conversation](../../operations/setup/voice-conversation.md) |
 | Schedule and skills | For the Owner, at `#/apps/morning-round/setup` or through project settings, General, Team, "Morning round". Everybody else reads "Only the Owner can open this page" |
 | Schedule | Switches the automatic start on or off, for working days or every day, at 06:00, 07:00 or 08:00. A change is saved at once. The bar shows the tokens used today against the limit |
 | Run of today | Who wrote when, with which skills and tokens, and why a report is missing. "Write again" lets one member write again; when the tokens of the day are not enough, Studio asks first. "Earlier runs" lists every run with its cost |
@@ -162,6 +165,7 @@ The board is the single owner of the grouped store and refreshes on mutations, h
 | Project board | `#/projects/<project>/board`, project row in the Explorer | One project's lanes; filters as `#filters=...` |
 | Task detail | `#/tasks/<KEY>` or `#/tasks/<KEY>/<pane>` with the panes `brief`, `concept`, `runs`, `review`, `changes`, `relations`, `result`; an old `?view=<tab>:<inspector>` opens its pane (AGT-5021) | Increment 3 header, deck, summary tiles, one pane at a time |
 | Decision Desk | `#/decision-desk`, bell control in the header | Open and Answered decisions with detail |
+| Journal | `#/journal`, `#/journal/<project>`, item of the group Work | Changes, results of improvements and open decisions with the opened entry; see [the journal](../../operations/journal.md) |
 | Activity Feed | `#/feed`, Activity icon in the left rail | Owner actions and task events across projects |
 | Phone view | `/m`, `#/m/<page>`, the normal address on a phone, "Phone view" in the narrow header's More menu | Today, Decide, Projects, Read and Team behind a bottom navigation bar |
 
@@ -185,6 +189,7 @@ Routes are parsed in [studio-route.ts](../../../frontend/src/app/core/navigation
 | `GET /api/tasks/{id}/timeline` | Task timeline events |
 | `POST /api/tasks/{id}/move`, `POST /api/tasks/reorder`, `POST /api/tasks/{id}/move-to-top`, `POST /api/tasks/batch-move` | Lane moves and ordering |
 | `GET /api/tasks/ready-queue` | Ready in dispatch order |
+| `GET /api/journal` | What changed, what the team learned and what waits, for the page Journal |
 | `GET /api/operator/projects/brief` | How every project is doing, for the phone's Projects page and Today |
 | `GET /api/workbenches?view=brief` | The small document list of the phone's Read page |
 

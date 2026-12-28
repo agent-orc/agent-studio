@@ -744,7 +744,9 @@ public sealed class AccessSecurityMiddleware
             && !(required.Permission == IamPermissions.MagazineRead
                 && endpoint.Metadata.GetMetadata<AgentStudio.Magazine.MagazineReadRoute>() is not null)
             // AGT-5446: a viewer registers the own phone; the route changes nothing else.
-            && endpoint.Metadata.GetMetadata<AgentStudio.Operator.OwnPhoneRoute>() is null)
+            && endpoint.Metadata.GetMetadata<AgentStudio.Operator.OwnPhoneRoute>() is null
+            // AGT-5599: the own last visit of the journal.
+            && endpoint.Metadata.GetMetadata<AgentStudio.Journal.OwnJournalVisitRoute>() is null)
         {
             await Reject(context, 403, "role-denied", "Viewer role is read-only.");
             return;

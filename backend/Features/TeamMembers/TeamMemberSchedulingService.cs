@@ -85,6 +85,10 @@ internal sealed record TeamMemberReportPublication(TeamMemberActivationV1 Activa
     /// <summary>AGT-5544: the checked text of a morning round session.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public AgentStudio.MorningRound.RoundTextV1? Round { get; init; }
+
+    /// <summary>AGT-5547: the checked objection of a morning round session; null when the member has none.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AgentStudio.MorningRound.RoundObjection? RoundObjection { get; init; }
 }
 
 public sealed record TeamMemberBudgetWeek(DateTime StartUtc, DateTime EndUtc, long PoolTokens,

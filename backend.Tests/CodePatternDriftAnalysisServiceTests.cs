@@ -340,6 +340,8 @@ public class CodePatternDriftAnalysisServiceTests : IDisposable
         WriteFile("frontend/src/app/features/demo/clean.component.html", """
             <app-dialog title="Visible dialog title"></app-dialog>
             <app-section-header [title]="heading()"></app-section-header>
+            <sui-dialog widthTier="lg"
+              [title]="heading()"></sui-dialog>
             <button type="button" [appTooltip]="'Instant app tooltip'">Run</button>
             """);
 
@@ -352,7 +354,7 @@ public class CodePatternDriftAnalysisServiceTests : IDisposable
             CandidateMarker: new System.Text.RegularExpressions.Regex(
                 @"title=|\[title\]|\[attr\.title\]|appTip|titleAttr|selector:\s*['""][^'""]*tooltip|class\s+\w*Tooltip"),
             BadVariant: new System.Text.RegularExpressions.Regex(
-                @"(?i)<(?!app-|ng-|mat-|cdk-)[a-z][\w-]*(?=[^>]*(?:\s(?:title|\[title\]|\[attr\.title\])\s*=))|` title=""|titleAttr\s*=|\[appTip\]|selector:\s*['""][^'""]*tooltip|class\s+\w*Tooltip"),
+                @"(?i)<(?!app-|sui-|ng-|mat-|cdk-)[a-z][\w-]*(?=[^>]*(?:\s(?:title|\[title\]|\[attr\.title\])\s*=))|` title=""|titleAttr\s*=|\[appTip\]|selector:\s*['""][^'""]*tooltip|class\s+\w*Tooltip"),
             GoodVariant: null,
             SeverityIfBad: ReportSeverity.Warn);
 
@@ -389,9 +391,9 @@ public class CodePatternDriftAnalysisServiceTests : IDisposable
             _out.WriteLine($"  drift: {drift.FilePath}:{drift.LineNumber} ({drift.Evidence})");
         }
         // A ratchet instead of zero: replacing the existing native title attributes
-        // is not planned, but every new one must fail here. Measured 2026-12-27.
+        // is not planned, but every new one must fail here. Measured 2026-12-28.
         // Lower the baseline when a change removes some; never raise it.
-        const int baseline = 122;
+        const int baseline = 119;
         Assert.True(finding.DriftSites <= baseline,
             $"Tooltip drift ratchet exceeded: {finding.DriftSites} sites (baseline {baseline}). " +
             "New native title= tooltips are not allowed; use [appTooltip] (AGT-2156).");

@@ -5,7 +5,7 @@ import type { TaskReferenceStatus } from '../../../../components/task-reference-
 import { laneName, laneTone, type LaneTone } from '../../../../models/lane-presentation';
 import type { LiveFigure } from './round-figures';
 import type { RoundProject } from './round-project';
-import type { RoundAnswer, RoundEntry, RoundMark, RoundRun, RoundSource, RoundStoredText } from './round-record';
+import type { RoundAnswer, RoundEntry, RoundMark, RoundObjection, RoundRun, RoundSource, RoundStoredText } from './round-record';
 import { DAY_MS, dayText, stampText } from './round-text';
 
 /** The words of a stored text: its placeholders carry the values of the time of writing. */
@@ -54,6 +54,8 @@ const REASONS: Readonly<Record<string, string>> = {
   'no-host': 'No host could take the session in time.',
   'round-switched-off': 'The morning round was switched off.',
   'round-text-refused': 'The text did not pass the check.',
+  'round-objection-refused': 'The objection did not pass the check.',
+  'round-time-over': 'The round had to be ready.',
   'response-schema-invalid': 'The answer had the wrong format.',
   'model-call-failed': 'The call to the model failed.',
   'team-member-call-failed': 'The call to the model failed.',
@@ -131,6 +133,18 @@ export function pageText(text: RoundStoredText): RoundPageText {
   };
 }
 
+/** An objection to the text on the page, with the role and member who wrote it. */
+export interface RoundPageObjection { readonly roleId: string; readonly instanceId: string; readonly text: string; readonly sources: readonly RoundSource[] }
+
+/** What the others object to in the text of a member. */
+export function objectionsTo(answer: RoundAnswer | null, instanceId: string): readonly RoundPageObjection[] {
+  return (answer?.members ?? []).flatMap(({ roleId, instanceId: from, text }) => {
+    const objection: RoundObjection | null | undefined = text?.objection;
+    return from && objection?.toInstanceId === instanceId
+      ? [{ roleId, instanceId: from, text: filled(objection.text, objection.facts ?? []), sources: objection.sources }] : [];
+  });
+}
+
 /** The words of the facts that are also a live figure; the others are not compared. */
 const FACT_WORDS: Readonly<Record<string, string>> = {
   'questions.open': 'Open questions', 'deploys.week': 'Deploys in 7 days', 'deploys.week-failed': 'Failed deploys in 7 days',
@@ -202,7 +216,7 @@ export function sourceLinks(sources: readonly RoundSource[], { project, memberId
 }
 
 /** The cards a text names anywhere, so one read fetches all lanes before a question is opened. */
-export function cardKeys(text: RoundPageText | null): readonly string[] {
-  const sources = [text, ...text?.questions ?? []].flatMap(part => part?.sources ?? []);
+export function cardKeys(text: RoundPageText | null, objections: readonly RoundPageObjection[] = []): readonly string[] {
+  const sources = [text, ...text?.questions ?? [], ...objections].flatMap(part => part?.sources ?? []);
   return [...new Set(sources.filter(source => source.kind === 'card').map(source => source.ref))].sort();
 }

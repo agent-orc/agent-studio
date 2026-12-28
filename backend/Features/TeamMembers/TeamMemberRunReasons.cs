@@ -49,6 +49,8 @@ public static class TeamMemberRunReasons
         [RoundOccurrence.NoHost] = "No host could take the session within 20 minutes.",
         [RoundOccurrence.SwitchedOff] = "The morning round was switched off.",
         [RoundOccurrence.TextRefused] = "The text for the morning round did not pass the check.",
+        [RoundOccurrence.ObjectionRefused] = "The objection in the morning round did not pass the check.",
+        [RoundOccurrence.TimeOver] = "The morning round had to be ready before this session could start.",
         ["fleet-session-limit"] = "This member has used its sessions for today or for this week.",
         ["no-current-unresolved-cases"] = "There is no open case to look at.",
         ["team-member-grant-or-activation-changed"] = "The permission or the settings of this member changed.",
