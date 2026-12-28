@@ -115,6 +115,9 @@ public sealed partial class TeamMemberSchedulingService
     {
         public IReadOnlyDictionary<string, IReadOnlyList<TeamMemberTrigger>> Unread { get; init; }
             = new Dictionary<string, IReadOnlyList<TeamMemberTrigger>>();
+        /// <summary>Accepted "Run now" requests by instance id, kept until a sweep plans them (AGT-5409).</summary>
+        public IReadOnlyDictionary<string, TeamMemberTrigger> RunRequests { get; init; }
+            = new Dictionary<string, TeamMemberTrigger>();
         public IReadOnlyDictionary<string, LogChain> Logs { get; init; } = new Dictionary<string, LogChain>();
         public IReadOnlyList<InstallationAssignment> Assignments { get; init; } = [];
         public IReadOnlyList<PendingAssignment> AssignmentDrafts { get; init; } = [];
@@ -319,6 +322,7 @@ public sealed partial class TeamMemberSchedulingService
             var receipts = state.Receipts.ToList();
             var original = state;
             var changed = new List<TeamMemberOccurrenceReceipt>();
+            var requests = retryWaitingOnly ? [] : DueRunRequests(state, now);
             for (var n = 0; !retryWaitingOnly && n < receipts.Count; n++)
             {
                 var claimed = receipts[n];
@@ -354,6 +358,8 @@ public sealed partial class TeamMemberSchedulingService
                 if (CardStewardRole.Is(activation) || ChroniclerRole.Is(activation) || activation.Hiring is { Onboarded: false }) continue;
                 var instanceTriggers = triggers.GetValueOrDefault(activation.InstanceId ?? activation.TeamMemberId)
                     ?? triggers.GetValueOrDefault(activation.TeamMemberId) ?? [];
+                if (requests.TryGetValue(activation.InstanceId ?? activation.TeamMemberId, out var request))
+                    instanceTriggers = [.. instanceTriggers, request];
                 if (FleetOperatorPolicy.Is(activation))
                 {
                     SweepFleet(activation, workspaceId, now, workspaceLimit, activations,
@@ -440,6 +446,7 @@ public sealed partial class TeamMemberSchedulingService
                     changed.Add(receipt);
                 }
             }
+            state = SettleRunRequests(state, workspaceId, now, requests, activations, triggers, receipts, changed);
             if (changed.Count > 0 || state != original) Save(workspaceId, state with { Receipts = receipts });
             return changed;
         }

@@ -77,7 +77,7 @@ internal sealed partial class DecisionDeskReadModel
         };
     }
 
-    private DecisionDeskDetail? ReadDossier(HttpContext context, DecisionDeskQuery query, ProjectRecord project,
+    private DecisionDeskDetail? ReadDossier(AccessViewer viewer, DecisionDeskQuery query, ProjectRecord project,
         WorkbenchDocument? document = null)
     {
         document ??= docs.ReadDecisionWorkbench(project, query.SubjectKey);
@@ -118,9 +118,9 @@ internal sealed partial class DecisionDeskReadModel
                 EffectReason = receipt?.Failure,
             } : null;
         var pending = workbench.OpenDecisionCount > 0 && point?.Decided != true && choice is null;
-        IReadOnlyList<DeskAction> actions = pending && receipt?.State is not ("pending" or "failed") && Allows(context, project.Id, IamPermissions.ProjectDocsWrite)
+        IReadOnlyList<DeskAction> actions = pending && receipt?.State is not ("pending" or "failed") && Allows(viewer, project.Id, IamPermissions.ProjectDocsWrite)
             ? [new("decide-in-dossier", owner)] : [];
-        var waits = VisibleWaits(context, project, workbench.LinkedTaskKeys.Concat(workbench.RelatedTaskKeys)
+        var waits = VisibleWaits(viewer, project, workbench.LinkedTaskKeys.Concat(workbench.RelatedTaskKeys)
             .Concat(workbench.ImplementationTaskKeys));
         return new(query.OccurrenceId, "dossier", workbench.Id, project.Id, revision, workbench.Title, owner,
             question, Text(workbench.EditedBy), pending ? "The Dossier is waiting for a decision." : "The Dossier records this decision.",
@@ -148,7 +148,7 @@ internal sealed partial class DecisionDeskReadModel
     /// <paramref name="published"/> to read the published Wiki snapshot without Git.
     /// </summary>
     internal IReadOnlyList<(WorkbenchListItem Workbench, DecisionDeskDetail Detail)>? OpenDossierQuestions(
-        HttpContext context, ProjectRecord project, ICollection<string> unreadable, CancellationToken ct,
+        AccessViewer viewer, ProjectRecord project, ICollection<string> unreadable, CancellationToken ct,
         bool published = false)
     {
         Func<string, WorkbenchDocument?> read = id => docs.ReadDecisionWorkbench(project, id);
@@ -177,7 +177,7 @@ internal sealed partial class DecisionDeskReadModel
             IEnumerable<string?> pointIds = points.Count == 0 ? [null] : points.Select(point => point.Id);
             foreach (var pointId in pointIds)
             {
-                var detail = ReadDossier(context, new(DossierOccurrence(workbench.Id, pointId), "dossier", workbench.Id,
+                var detail = ReadDossier(viewer, new(DossierOccurrence(workbench.Id, pointId), "dossier", workbench.Id,
                     project.Id, DecisionId: pointId), project, document);
                 if (detail is { DueState: "pending" or "review-due", PermittedActions.Count: > 0 })
                     questions.Add((workbench, detail));

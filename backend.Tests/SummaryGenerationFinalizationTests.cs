@@ -233,7 +233,7 @@ public sealed class SummaryGenerationFinalizationTests
             var card = new TaskInfo { Id = "reader", TaskKey = "demo::reader", Title = "Reader card",
                 FolderPath = root, ProjectName = "demo", State = TaskStates.HumanReview };
             await File.WriteAllTextAsync(Path.Combine(root, "status.md"), "Build receipts are visible.");
-            var text = await service.GenerateShortVersionAsync(card,
+            var answer = await service.GenerateShortVersionAsync(card,
                 AgentStudio.Tasks.CardShortVersion.Input(card, "Italian"), CancellationToken.None);
             Assert.Equal(1, model.Calls);
             Assert.Equal("low", model.Request!.ThinkingLevel);
@@ -242,7 +242,8 @@ public sealed class SummaryGenerationFinalizationTests
             Assert.Contains("Build receipts are visible.", model.Request.Prompt);
             Assert.Contains("Review the result", model.Request.Prompt);
             Assert.Contains(TaskStates.HumanReview, model.Request.Prompt);
-            Assert.Equal("Controlla la ricevuta.", text);
+            Assert.Equal(AgentStudio.Tasks.ShortVersionOutcome.Generated, answer.Outcome);
+            Assert.Equal("Controlla la ricevuta.", answer.Text);
         }
         finally
         {

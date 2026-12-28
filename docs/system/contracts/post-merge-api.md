@@ -98,6 +98,16 @@ project read access. It returns `200` with newest-first summaries
 run when present. Older receipts can have null `executionHost`. An
 unavailable, archived or inaccessible project returns `404`.
 
+### Evidence of several red suites
+
+`POST /{project}/runs` accepts an optional `suiteId` in `failure` and an
+optional `furtherFailures` array of at most 64 entries with the same shape and
+bounds as `failure`. A nightly run sends one entry for each red suite after
+the first. `furtherFailures` without `failure`, or an entry outside the
+bounds, returns `400`. Studio attributes and repairs each test with the entry
+of its suite, and with `failure` when no entry matches. Receipts of older
+runners omit both fields.
+
 ### Command memory evidence
 
 `POST /{project}/runs` accepts optional `commandMemory` in launch order. Each
@@ -132,6 +142,24 @@ historical stop recovery.
 `inconclusiveReason` value `Run had no reference envelope.` when it is the
 recorded reason. A planning tick clears a stored stop whose supporting
 incidents have only this evidence, so the tip can be measured again.
+
+`GET /api/develop-states` returns `lastRed` for each project. It is an object
+while `lineStop` is set and the project has a run with status `red`, and null
+otherwise. It describes the latest such run:
+
+| Field | Value |
+|---|---|
+| `runId` | ID of the run. |
+| `tipSha` | Full commit the run measured. |
+| `finishedAtUtc` | End of the run, or null when the receipt has none. |
+| `failedCommands` | Commands whose verdict has an exit code other than 0, in verdict order, at most three. |
+| `failedCommandCount` | Number of all such commands, also above three. |
+
+A run reported as `inconclusive`, including one without a reference envelope,
+is never `lastRed`. The field is informational and changes no stop or release
+rule. The live state panel shows the first failed command, the run time and
+the commit. Servers before AGT-5562 omit the field, and the panel then shows
+only the label and the effect on releases.
 
 ## Bounded coding execution
 
@@ -189,13 +217,25 @@ hold `post-merge-reservation` (AGT-5237) with the reason
 A run releases its reservation when it starts executing and when it ends. An
 interrupted, failed or timed-out run always releases it. Each poll of a
 waiting window that can reserve confirms the reservation and updates its
-condition. A reservation keeps coding slots closed for at most 50 minutes
-without its window starting (`PostMergeSchedulingPolicy.CodingReservationBound`: the
-p90 of 437 measured coding runs was 49 minutes). The runner then releases it,
-also while a poll does not return, and logs
-`post-merge project=<id>: coding reservation yielded after 50 minutes without a start (bound 50 minutes), waiting for: <condition>; coding work resumes until <time>, the window keeps its place`.
-For the next 50 minutes the host takes coding work again and does not start a
-nightly run. The window stays pending, is polled first and starts in that
+condition. Two bounds limit how long a reservation keeps coding slots closed
+without its window starting. The one reached first ends it:
+
+- 50 minutes in total (`PostMergeSchedulingPolicy.CodingReservationBound`), which
+  applies while occupied slots have to become free: the p90 of 437 measured
+  coding runs was 49 minutes.
+- 10 minutes of waiting for the load alone
+  (`PostMergeSchedulingPolicy.LoadReservationBound`, AGT-5532), which applies when
+  the coding share and the slot ceiling no longer refuse and the load does. The
+  reservation then has nothing left to free. The time starts at that change and
+  starts again from zero when a slot condition or the memory admission refuses.
+  A poll in which no condition refuses does not restart it.
+
+The runner then releases the reservation, also while a poll does not return, and
+logs the whole time the reservation was held and the bound that ended it,
+`(bound 10 minutes)` or `(bound 50 minutes)`:
+`post-merge project=<id>: coding reservation yielded after 10 minutes without a start (bound 10 minutes), waiting for: <condition>; coding work resumes until <time>, the window keeps its place`.
+After either bound the host takes coding work again for 50 minutes and does not
+start a nightly run. The window stays pending, is polled first and starts in that
 time when its conditions allow. After that time it reserves again.
 
 The existing project coverage attention fact includes elapsed age and the latest

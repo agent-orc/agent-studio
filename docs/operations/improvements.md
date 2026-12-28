@@ -18,14 +18,19 @@ stored file and computes nothing.
 
 | Answer | When |
 |---|---|
-| `200` with the list | The day, or without `day` any day, has a stored list. |
-| `200` with `day: null` and `losses: []` | The project has no list, or none for the selected day. |
+| `200` with the list | The day, or without `day` any day, has a readable stored list. |
+| `200` with `day: null` and `losses: []` | The project has no readable list, or none for the selected day. |
 | `400` with `{ "error": "Invalid day '<value>'. Use YYYY-MM-DD." }` | `day` is not a calendar date in this format. |
 | `404` with `{ "error": "Unknown project '<value>'" }` | The project is unknown. |
+
+A list file that is locked, not accessible or broken counts as missing: without
+`day` the route returns the next older readable list. The server logs each such
+file once per process as `improvement-losses-unreadable` with path and reason.
 
 ```json
 {
   "day": "2026-12-27",
+  "finishedCards": 10,
   "losses": [
     {
       "key": "wait.coding-slot",
@@ -46,6 +51,7 @@ stored file and computes nothing.
 | Field | Meaning |
 |---|---|
 | `day` | The day of the list; its window ends at 00:00 UTC of this day. |
+| `finishedCards` | Cards that finished in the window (`coverage.tasksInWindow`). `null` in lists stored before AGT-5423. |
 | `losses[]` | One row per key of the [table of losses](#table-of-losses), largest hours first. |
 | `overlapNote` | Always the text above. |
 | `excludedHours` | `human` and `dependency`: hours spent waiting for a person or for another card. They are not losses of the studio. |
@@ -58,8 +64,20 @@ stored file and computes nothing.
 | `changePercent` | Change of the minutes per card against the week before, or `null`. |
 | `examples` | Up to three card keys with the largest share in the window, largest first. Empty for the group `run`, because the run-time report has no value per card. |
 
-Without a list, `day` is `null`, `losses` is `[]`, `overlapNote` keeps its
+Without a list, `day` and `finishedCards` are `null`, `losses` is `[]`, `overlapNote` keeps its
 text and `excludedHours` is `{ "human": null, "dependency": null }`.
+
+## Page
+
+Insights shows both routes of a project on the view **Improvements**,
+`#/projects/<project>/improvements` (AGT-5423). It reads each route once when
+it opens and changes nothing.
+
+| Section | Content |
+|---|---|
+| Where the time goes | The eight rows with the most hours, "Show all" for the rest. A row opens its example cards. |
+| In work | The cards in state `planned` or `measuring`, with start and target. The result date is day L + 8. |
+| What helped | The ten newest closed checks with the values before and after, the outcome and the reason. |
 
 ## Table of losses
 
@@ -127,7 +145,10 @@ none is set). Its `day` is the UTC date at that moment, so the window has
 always ended; in time zones east of UTC+4 that is the day before the local
 date.
 
-A stored list is never computed again. After a restart the recorder stores the
+A stored list is never computed again. The recorder does not overwrite a file
+of the due day that is locked or not accessible, because it can hold a good
+list; it looks again five minutes later. A file with broken content is computed
+again and replaced. After a restart the recorder stores the
 list that is due if it is missing, but no list of earlier days. A project that
 fails is logged as `improvement-losses-failed` and tried again five minutes
 later. The recorder does not run in the public demo profile.
@@ -138,7 +159,8 @@ written one.
 
 After the list of a day is stored, or once after a restart, the recorder closes
 the [improvement checks](#improvement-of-a-card) that are complete. A check that
-could not be written is tried again five minutes later.
+could not be written, or that needs a list file that is locked or not
+accessible, is tried again five minutes later.
 
 ## Improvement of a card
 
@@ -152,6 +174,7 @@ stores the loss the card should reduce. `POST /api/tasks/` accepts the same
 object as `improvement`. `DELETE /api/tasks/{jobId}/improvement` removes it.
 Both routes accept `project` as a query, need the rights of
 `PUT /api/tasks/{jobId}/tags` and answer `{ "improvement": <the stored field or null> }`.
+An operator session uses them as `card.improvement` (T1, level `free`).
 From the terminal: [`studio-op improvement`](setup/studio-op.md#commands).
 
 The server adds `startMinutesPerCard` and `startDay` from the newest list. A
@@ -215,7 +238,7 @@ included: first `measuring`, then `planned`, then `closed` with the newest first
 | `startMinutesPerCard`, `startDay`, `targetMinutesPerCard` | The stored field. |
 | `liveSince` | When the card went live, or `null`. |
 | `state` | `planned`, `measuring` or `closed`. |
-| `outcome`, `afterMinutesPerCard`, `targetReached`, `reason` | The result; `null` until the check is closed. `afterMinutesPerCard` stays `null` when no card finished in the week after. |
+| `outcome`, `beforeMinutesPerCard`, `afterMinutesPerCard`, `targetReached`, `reason` | The result; `null` until the check is closed. `beforeMinutesPerCard` is the value of day L that the outcome compares with and can differ from `startMinutesPerCard`; it stays `null` when that week has no value. `afterMinutesPerCard` stays `null` when no card finished in the week after. |
 
 ## The improvement scout
 

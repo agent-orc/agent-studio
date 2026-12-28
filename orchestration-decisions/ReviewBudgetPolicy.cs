@@ -35,7 +35,7 @@ public static class ReviewBudgetPolicy
         var repeatedDeepBlock = previous.Length == 2 && findings.Where(item =>
                 item.Aspect.Equals("deep-review", StringComparison.OrdinalIgnoreCase)
                 && ReviewGradingPolicy.IsBlockingToken(item.Status)
-                && !ReviewRoundBudgetPolicy.IsUncitedBlock(item.Classification))
+                && !ReviewRoundBudgetPolicy.IsUnsupportedBlock(item.Classification))
             .Select(ReviewFindingMergePolicy.Fingerprint)
             .Any(key => previous.All(round => round.BlockingFindingKeys?.Contains(
                 key, StringComparer.Ordinal) == true));
@@ -62,7 +62,8 @@ public static class ReviewBudgetPolicy
             round = round with
             {
                 DegradedAspects = concern
-                    ? findings.Where(item => !string.Equals(item.Status, "pass", StringComparison.OrdinalIgnoreCase))
+                    ? findings.Where(item => !string.Equals(item.Status, "pass", StringComparison.OrdinalIgnoreCase)
+                            && !ReviewContentClaimPolicy.IsRefuted(item.Classification))
                         .Select(item => item.Aspect).Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
                     : blocked,
                 SpentBy = "card-round-budget",

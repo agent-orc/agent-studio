@@ -70,6 +70,11 @@
     "reason": "Drift finding status (New / Tracked / Accepted / Ignored / Resolved). Not the 6-completed lane."
   },
   {
+    "file": "src/app/features/team-member-team/team-work/activity-list/activity-list.ts",
+    "literal": "Accepted",
+    "reason": "Outcome of a member's proposal (Waits for you / Accepted / Rejected). Not the 6-completed lane."
+  },
+  {
     "file": "src/app/models/drift.model.ts",
     "literal": "Accepted",
     "reason": "Drift finding status union member from the backend contract. Not the 6-completed lane."

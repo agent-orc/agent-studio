@@ -435,6 +435,7 @@ public sealed class WorkspaceExportTests
     /// </summary>
     [Fact]
     [Trait("Category", "MachineBound")]
+    [Trait("Measurement", "true")]
     public async Task Push_backlog_of_the_export_does_not_change_board_latency()
     {
         using var temp = new TempDirectory();

@@ -385,7 +385,12 @@ public sealed class AutoReviewDeliveryResumeService
                 // fence refused the delivery, and the card is not owed this park.
                 if (Superseded(task, review!) is { } supersededDuringGate)
                     return supersededDuringGate;
-                if (CurrentAutoReviewCard(task) is null)
+                // AGT-5487: a delivery whose card was taken out keeps its pending
+                // settlement and spends no resume attempt, so it joins the queue
+                // again when the card returns, even within this pass.
+                var withdrawn = result.FailureCode == AcceptedIntegrationFailureCodes.CardLeftLane;
+                if (withdrawn) ClearResumeFailure(task, review!.AttemptId);
+                if (withdrawn || CurrentAutoReviewCard(task) is null)
                     return new AutoReviewResumeOutcome(AutoReviewResumeAction.None,
                         AutoReviewResumePolicy.Reasons.OutsideAutoReview, Resumed: false);
                 integrationOutcome = result.Outcome.ToString();

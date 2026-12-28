@@ -16,12 +16,12 @@ projected from `app.html` before `app-task-detail`. Navigation is the sidebar
 | Level and order | Slot | Owned fact or action | Render condition | Treatment and origin |
 |---|---|---|---|---|
 | App 1 | Menu | Opens the sidebar drawer | Below 820 px | Icon button; the sidebar is the navigation (AGT-5019). |
-| App 2 | Workspace and project pickers | Project picker scope, active project, auto mode, open task count | Workspace list available on desktop; project access available | Two shared menus separated by a slash. The place takes at most a third of the row; neither name wraps. A long workspace name ellipsizes first, the project label keeps a nine-character stem, and each trigger's tooltip carries the full name (AGT-5402). |
+| App 2 | Workspace and project pickers | Project picker scope, active project, auto mode, open task count | Workspace list available on desktop; project access available | The workspace name opens the Workspaces page and the arrow beside it, its own button, opens the workspace menu, whose last entry opens the same page (AGT-5561). The project picker follows after a slash and is one menu button. The place takes at most a third of the row; neither name wraps. A long workspace name ellipsizes first, the project label keeps a nine-character stem, and the tooltips of the workspace name and of the project picker carry the full name (AGT-5402). |
 | App 3 | Search | Global search action | Studio shell open | Bordered search field; from 1280 px it keeps its label and takes the free space up to 420 px, from 1440 px it adds the Ctrl K hint; `5962926653`, AGT-5019, AGT-5402. |
-| App 4 | Live state (`app-live-state-control`) | Running Studio version and commit, time of the last switch, develop usability with its reason and the active quarantine count | Operator session; the running build has a commit or develop has a known state | One frameless button with the shared status indicator, for example "Live 0.9.5". It adds "Develop stopped" for a line stop or "Version differs" when the running version is not the Update Center's stable version (else the release tag). Its panel lists version, commit, last switch and develop with the reason the next full run waits, opens Delivery, and holds the Update Center badge when configured. Test, kind and end time belong in the Develop tooltip (RT-7). AGT-5402, AGT-5450. |
+| App 4 | Live state (`app-live-state-control`) | Running Studio version and commit, time of the last switch, develop usability with its reason and the active quarantine count | Operator session; the running build has a commit or develop has a known state | One frameless button with the shared status indicator, for example "Live 0.9.5". It adds "Last full run failed" for a line stop or "Version differs" when the running version is not the Update Center's stable version (else the release tag). Its panel lists version, commit, last switch and develop with the reason the next full run waits, opens Delivery, and holds the Update Center badge when configured. Test, kind and end time belong in the Develop tooltip (RT-7). AGT-5402, AGT-5450. |
 | App 5 | Needs you | The scoped Escalated plus Human review count | Operator; its count takes the warning tint only when nonzero | The button shows only Needs you and its count. Other decisions, notices, the review host drift and the incomplete-data note live in its Attention shortcuts panel. Incomplete data adds a warning icon whose tooltip names the missing source. AGT-3576, AGT-5402. |
 | App 6 | Task defaults | New-task CLI and model defaults | Operator | Header shortcut to the default coding agent in Workspace settings. |
-| App 7 | Account | Theme (light, dark, system), Sessions and sign-out | Always on desktop; Sessions and sign-out for a networked account | Text-only account menu. The trigger shows the initials and, from 1440 px, the name; without an account it is an icon button that keeps the theme. Theme `d6b11df5d`, account `7fb0177069`, AGT-3356 moved usage to footer, AGT-5402 moved theme and Sessions into the menu. |
+| App 7 | Account | Theme (light, dark, system), sub-apps, Sessions and sign-out | Always on desktop; Sessions and sign-out for a networked account | Text-only account menu. The trigger shows the initials and, from 1440 px, the name; without an account it is an icon button that keeps the theme. Theme `d6b11df5d`, account `7fb0177069`, AGT-3356 moved usage to footer, AGT-5402 moved theme and Sessions into the menu, AGT-5495 added a row per sub-app with the hint Experiment. |
 | Board 0 | Taskboard view actions | Board totals, Board/List, free-text filter, grouping and New card | Taskboard view active | The view bar carries the summaries and controls. The Filters panel contains the area and tag selections. New card opens the shared create dialog with the selected project scope and respects the mutation guard. The global project picker owns project selection. |
 | Board 1 | Coding capacity | Used and total coding slots, claimable cards, dependency width | Operator on a board tab, published capacity available | One quiet line below the view bar on the board, scoped to the selected project or fleet; wraps on phones, tabular numbers. `app-capacity-line` owns this fact; dependency width is the minimum chain cover, including forks and joins (AGT-4053). |
 | Task 1 | View bar | Open view and the area's view tabs | Studio shell open on a view other than a task | One row with the view title and the view actions; AGT-5019 replaced the tab strip. A task view omits it (AGT-5021). The Decisions lane sum and the active Documents count live here. The Decisions and Documents bodies begin with their controls. |
@@ -53,7 +53,7 @@ incident record and operator links. The task toolbar and phone lane primary are
 omitted for those cards because coding and lane actions do not apply. This is a
 conditional rendering of the existing task header slots, not a new slot.
 
-The global top row's child order is menu (phone), workspace picker, project
+The global top row's child order is menu (phone), workspace name, workspace menu arrow, project
 picker, elevation, search, live state, Needs you, defaults, and account. From
 1280 px these six groups stay on one 48 px row and never overlap (AGT-5402). Workspace Settings, Team, Magazine and Environment moved to the
 sidebar and its area view tabs (AGT-5019). The sidebar Chat item opens the full
@@ -64,15 +64,19 @@ preview action beside the page title and uses the same theme preference.
 The workspace picker uses the registry's workspace IDs and membership. A
 project URL selects its workspace. The current workspace filters the project
 choices and stays selected across unscoped views. The All workspaces option
-exposes legacy projects and projects without a registry workspace. The project
+exposes legacy projects and projects without a registry workspace. Below 768 px
+the sidebar drawer lists Workspaces instead of the workspace name. The project
 picker is available across Studio views when the user has project access. All
 projects opens the installation-wide board. Search and the account control are
 buttons. On the phone More panel theme is an icon button.
 The live state reads the running build's version, commit, tag and
 `deployedAt` from `GET /api/system/version`, as defined by the
 [Stable release contract](../../../operations/stable-release-contract.md#release-identity),
-and develop from `GET /api/develop-states`. A line stop reads "Develop stopped"
-with its reason (danger) and a running check reads "Develop running" (running).
+and develop from `GET /api/develop-states`. A line stop reads "Last
+full run failed" (danger). The panel names the first failed command, the run
+and its commit from `lastRed`, and says that the stop blocks new releases; the
+text of `lineStop` stays in the tooltip (AGT-5562).
+A running check reads "Develop running" (running).
 Only `green` reads "Develop green" (success, warning with quarantined tests).
 Without a line stop, `inconclusive` (neutral) and `red` (warning) read "Develop
 not verified". The green and not verified labels add the quarantined count.
@@ -93,7 +97,7 @@ reads its evidence separately from queue membership. Notices open on demand.
 Attention shortcuts retains the grouped list and its guarded actions. Below
 768 px the Agent Studio mark opens the sidebar drawer, and the project picker and Needs you remain in the header. More exposes auto-pickup for a
 selected project, session elevation when active, search, deploy identity and
-develop state, task defaults, theme, Sessions and account controls under the
+develop state, task defaults, theme, the phone view, sub-apps (AGT-5495), Sessions and account controls under the
 same access conditions as desktop; the compact header keeps its separate Live,
 Develop, theme and Sessions buttons. From 768 to 1280 px the search button
 uses its icon and accessible name. Search retains its keyboard shortcut at

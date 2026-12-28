@@ -554,7 +554,9 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
         try
         {
             var result = await replay.WaitAsync(ct).ConfigureAwait(false);
-            if (!owned && _transitions is not null && _authority.GetReview(reviewId) is { } review
+            // AGT-5487: a delivery whose card left its lane has no result to record.
+            if (!owned && result.FailureCode != AcceptedIntegrationFailureCodes.CardLeftLane
+                && _transitions is not null && _authority.GetReview(reviewId) is { } review
                 && _authority.IsReviewedDeliveryCurrent(reviewId)
                 && _scanner.FindJob(job.Id, job.WatchPath) is { } current && current.State == job.State)
             {

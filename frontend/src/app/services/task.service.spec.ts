@@ -7,6 +7,7 @@ import { TaskService, orchestratorContextChatSegment } from './task.service';
 import { ErrorDialogService } from './error-dialog.service';
 import { JobsHubClient, type JobsHubHandlers } from './jobs-hub-client.service';
 import { AuthSessionState } from './auth.service';
+import { NotificationService } from '@studio/ui/services/notification.service';
 import type { TaskDetail, TaskInfo } from '../models/task.model';
 
 class ErrorDialogServiceStub {
@@ -982,6 +983,24 @@ describe('TaskService', () => {
     const req = http.expectOne('/api/v1/projects/-/tasks/AGT-3021/move');
     expect(req.request.body).toEqual({ targetState: '2-ready', runIntent: 'steer' });
     req.flush({});
+  });
+
+  it('shows the server sentence when a move cannot stop a started merge, and nothing otherwise', () => {
+    const sentence = 'This delivery is already being merged into develop. Moving the card does not stop it.';
+    const shown = TestBed.inject(NotificationService).notifications;
+
+    service.moveJob('AGT-5487', '5e-escalated').subscribe();
+    http.expectOne('/api/v1/projects/-/tasks/AGT-5487/move').flush(null);
+    expect(shown()).toEqual([]);
+
+    service.moveJob('AGT-5487', '5e-escalated').subscribe();
+    http.expectOne('/api/v1/projects/-/tasks/AGT-5487/move').flush({ message: sentence });
+    expect(shown()).toHaveLength(1);
+    expect(shown()[0]).toMatchObject({ kind: 'warning', title: 'AGT-5487', message: sentence, durationMs: 0 });
+
+    service.archiveWithOverride('AGT-5488', 'Superseded.').subscribe();
+    http.expectOne('/api/v1/projects/-/tasks/AGT-5488/move').flush({ message: sentence });
+    expect(shown().map(item => item.title)).toEqual(['AGT-5487', 'AGT-5488']);
   });
 
   it('queues a batch move and reads its progress by handle', () => {

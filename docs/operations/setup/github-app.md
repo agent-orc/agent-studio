@@ -13,7 +13,8 @@ renews personal access tokens. Connect it under **Settings > GitHub**.
 | Review hosts | A read token per registered repository | One hour |
 
 A host asks again every five minutes and receives a token with at least 25
-minutes left. Tokens are limited to one repository, with Metadata read and the
+minutes left. The Studio host also asks at once when a project registers a
+repository URL, and clones that repository with a read token of its own. Tokens are limited to one repository, with Metadata read and the
 Contents access requested by the caller. Workflow permission is
 reserved for the [per-attempt publication path](#protected-repository-publication-sm-10).
 

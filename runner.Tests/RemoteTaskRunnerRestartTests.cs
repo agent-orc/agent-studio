@@ -445,11 +445,16 @@ public sealed partial class RemoteTaskRunnerRestartTests : IDisposable
         using var client = new TaskServerClient(http, options.RunnerId);
         var runner = new RemoteTaskRunner(options, client, _ => { }, store);
 
-        await Assert.ThrowsAsync<UnauthorizedAccessException>(() =>
-            runner.ReattachAsync(slot, _deadline.Token));
+        // A reattached attempt whose handoff fails stays deliverable (AGT-4545): the
+        // failure is scheduled for retry instead of leaving the runner.
+        Assert.Equal(5, await runner.ReattachAsync(slot, _deadline.Token));
 
         Assert.Contains("/api/runner/completion", server.Paths);
         Assert.DoesNotContain("runner-results-handling-failed", server.ReleaseBodies.ToString());
+        Assert.DoesNotContain("/api/runner/lease/release", server.Paths);
+        var deferred = Assert.Single(store.LoadAll());
+        Assert.Equal(FinalizationRetryPolicy.Phase, deferred.Phase);
+        Assert.Contains("state journal denied after worker start", deferred.Finalization!.LastReason);
     }
 
     [Fact]
@@ -760,7 +765,7 @@ public sealed partial class RemoteTaskRunnerRestartTests : IDisposable
         string? renewRefusal = null) : HttpMessageHandler
     {
         private readonly object _gate = new();
-        public List<string> Paths { get; } = [];
+        public System.Collections.Concurrent.ConcurrentQueue<string> Paths { get; } = new();
         public StringBuilder LogBodies { get; } = new();
         public List<CliOutputLine> OutputLines { get; } = [];
         public string? ReleaseOutcome { get; private set; }
@@ -781,7 +786,7 @@ public sealed partial class RemoteTaskRunnerRestartTests : IDisposable
                 : await request.Content.ReadAsStringAsync(cancellationToken);
             lock (_gate)
             {
-                Paths.Add(path);
+                Paths.Enqueue(path);
                 if (path == "/api/runner/logs")
                 {
                     LogBodies.Append(body);

@@ -47,9 +47,53 @@ public sealed class PostMergeRunTests
     public void ReservationYieldsAfterTheBoundAndReservesAgainOneBoundLater(int heldMinutes, bool overdue)
     {
         Assert.Equal(TimeSpan.FromMinutes(50), AgentStudio.OrchestrationDecisions.PostMergeSchedulingPolicy.CodingReservationBound);
-        Assert.Equal(overdue, AgentStudio.OrchestrationDecisions.PostMergeSchedulingPolicy.ReservationOverdue(
-            Now.AddMinutes(-heldMinutes), Now));
+        Assert.Equal(overdue ? TimeSpan.FromMinutes(50) : (TimeSpan?)null,
+            AgentStudio.OrchestrationDecisions.PostMergeSchedulingPolicy.ReservationBoundReached(Now.AddMinutes(-heldMinutes), null, Now));
         Assert.Equal(Now.AddMinutes(50), AgentStudio.OrchestrationDecisions.PostMergeSchedulingPolicy.YieldEnds(Now));
+    }
+
+    /// <summary>AGT-5532: the bound that is reached first ends the reservation.</summary>
+    [Theory]
+    [InlineData(9, 9, null)]
+    [InlineData(10, 10, 10)]
+    [InlineData(39, 9, null)]
+    [InlineData(40, 10, 10)]
+    [InlineData(50, 5, 50)]
+    [InlineData(50, 10, 50)]
+    public void ReservationWaitingForTheLoadAloneEndsAtTheFirstBound(int heldMinutes, int loadMinutes, int? boundMinutes)
+    {
+        Assert.Equal(TimeSpan.FromMinutes(10), AgentStudio.OrchestrationDecisions.PostMergeSchedulingPolicy.LoadReservationBound);
+        Assert.Equal(boundMinutes is { } minutes ? TimeSpan.FromMinutes(minutes) : (TimeSpan?)null,
+            AgentStudio.OrchestrationDecisions.PostMergeSchedulingPolicy.ReservationBoundReached(
+                Now.AddMinutes(-heldMinutes), Now.AddMinutes(-loadMinutes), Now));
+    }
+
+    /// <summary>AGT-5532: which condition refuses, also for a count or load that cannot be trusted.</summary>
+    [Theory]
+    [InlineData(2, 0.72, false, false, true)]
+    [InlineData(2, 0.5, false, false, false)]
+    [InlineData(2, null, false, false, false)]
+    [InlineData(2, double.NaN, false, false, true)]
+    [InlineData(3, 0.72, false, true, true)]
+    [InlineData(5, 0.1, false, true, false)]
+    [InlineData(-1, 0.72, false, true, true)]
+    [InlineData(2, 0.72, true, true, true)]
+    public void CapacityWaitSeparatesTheLoadFromTheOtherConditions(
+        int occupied, double? load, bool memoryRefuses, bool otherRefuses, bool loadRefuses)
+        => Assert.Equal(new PostMergeCapacityWait("condition", otherRefuses, loadRefuses),
+            PostMergeCodingAdmission.Wait("condition", new(load, 9) { CodingSlots = occupied }, 5, memoryRefuses));
+
+    [Fact]
+    public void LoadWaitStartsWithTheLoadAloneAndOnlyAnotherConditionClearsIt()
+    {
+        var since = Now.AddMinutes(-4);
+        DateTimeOffset? Next(DateTimeOffset? current, bool other, bool load)
+            => AgentStudio.OrchestrationDecisions.PostMergeSchedulingPolicy.LoadWaitSince(current, other, load, Now);
+        Assert.Equal(Now, Next(null, other: false, load: true));
+        Assert.Equal(since, Next(since, other: false, load: true));
+        Assert.Equal(since, Next(since, other: false, load: false));
+        Assert.Null(Next(null, other: false, load: false));
+        Assert.Null(Next(since, other: true, load: true));
     }
 
     [Fact]
@@ -300,6 +344,84 @@ public sealed class PostMergeRunTests
         {
             Directory.Delete(root, recursive: true);
         }
+    }
+
+    private static ProjectExecutionDefinition NightlyDefinition()
+    {
+        var definition = EnabledDefinition();
+        return definition with { TestSuites = [new("processes", "nightly", 900, "run processes"),
+            .. definition.TestSuites, new("network", "nightly", 60, "run network")] };
+    }
+
+    [Fact]
+    public void NightlyRunAddsTheNightlySuitesAfterEveryRoutineSuite()
+    {
+        var definition = NightlyDefinition();
+        var plan = PostMergeRunPlan.Plan(definition, "nightly", [], null, []);
+        Assert.Equal([.. PostMergeRunPlan.Build(EnabledDefinition(), "nightly", []), "run processes", "run network"], plan.Commands);
+        Assert.Equal(["processes", "network"], plan.Selection.SelectedSuites.TakeLast(2));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(PostMergeWindowSuiteModes.Affected)]
+    [InlineData(PostMergeWindowSuiteModes.Routine)]
+    public void MergeWindowNeverContainsANightlySuite(string? mode)
+    {
+        foreach (var path in new[] { "docs/a.md", "global.json" })
+        {
+            var plan = PostMergeRunPlan.Plan(NightlyDefinition(), "window", [path], mode, []);
+            Assert.Equal(PostMergeRunPlan.Build(EnabledDefinition(), "window", [path], mode), plan.Commands);
+            Assert.DoesNotContain("processes", plan.Selection.SelectedSuites.Concat(plan.Selection.OmittedSuites));
+        }
+    }
+
+    [Fact]
+    public void OnlyARedTestLetsTheNightlySuitesContinue()
+    {
+        var definition = NightlyDefinition();
+        var routine = definition.TestSuites.First(suite => suite.Category == "routine").Command;
+        Assert.True(PostMergeRunPlan.RunsAfter(definition, [], routine));
+        Assert.True(PostMergeRunPlan.RunsAfter(definition, [routine], "run processes"));
+        Assert.True(PostMergeRunPlan.RunsAfter(definition, [routine, "run processes"], "run network"));
+        Assert.False(PostMergeRunPlan.RunsAfter(definition, [routine], definition.Commands.Test[^1]));
+        foreach (var command in new[] { definition.Commands.Prepare, definition.Commands.Build[^1], definition.Commands.Lint[0] })
+            Assert.False(PostMergeRunPlan.RunsAfter(definition, [command], "run processes"));
+    }
+
+    [Fact]
+    public void NightlySuitesShardOnlyWhenDeclared()
+    {
+        const string command = "dotnet test a.csproj --no-build";
+        var suite = new ProjectTestSuite("processes", "nightly", 900, command);
+        Assert.False(PostMergeRunPlan.MayShard("nightly", suite, command, 4));
+        Assert.True(PostMergeRunPlan.MayShard("nightly", suite with { Shards = 2 }, command, 4));
+        Assert.True(PostMergeRunPlan.MayShard("nightly", suite with { Category = "routine" }, command, 4));
+        Assert.False(PostMergeRunPlan.MayShard("window", suite with { Category = "routine" }, command, 4));
+    }
+
+    [Fact]
+    public void NightlyFailuresCompareWithTheLastGreenRunOfTheirSuite()
+    {
+        PostMergeRunRecord Run(string id, string status, string tip, params string[] attempted) => new(id, "demo", "nightly", tip,
+            null, null, null, 0, [], [], status, Now, Now)
+        { SuiteSelection = new(attempted, [], []) { AttemptedSuites = attempted } };
+        var state = PostMergeProjectState.Empty("demo") with { LastGreenSha = "window",
+            Runs = [Run("1", "green", "older", "processes"), Run("2", "red", "red", "processes"), Run("3", "green", "window", "backend-routine")] };
+        var definition = NightlyDefinition();
+        Assert.Equal("older", PostMergeRunPlan.LastGreen(state, definition, "processes"));
+        Assert.Null(PostMergeRunPlan.LastGreen(state, definition, "network"));
+        Assert.Equal("window", PostMergeRunPlan.LastGreen(state, definition, "backend-routine"));
+        Assert.Equal("window", PostMergeRunPlan.LastGreen(state, definition, null));
+    }
+
+    [Fact]
+    public void AnUnmappedNightlyFailureKeepsItsSuspects()
+    {
+        var definition = NightlyDefinition();
+        Assert.True(PostMergeAttributor.SuiteCouldAffect(definition, ["frontend/src/app/app.ts"], "run processes"));
+        var routine = definition.TestSuites.Single(suite => suite.Id == "backend-routine").Command;
+        Assert.False(PostMergeAttributor.SuiteCouldAffect(definition, ["frontend/src/app/app.ts"], routine));
     }
 
     private static ProjectExecutionDefinition EnabledDefinition()

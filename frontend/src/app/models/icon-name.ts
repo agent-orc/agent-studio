@@ -23,4 +23,24 @@ export type IconName =
   | 'hourglass'
   | 'bug'
   | 'sparkles'
-  | 'file-text';
+  | 'file-text'
+  | 'key'
+  | 'users'
+  | 'save'
+  | 'palette'
+  | 'clock'
+  | 'coins'
+  | 'bar-chart'
+  | 'wrench'
+  | 'network'
+  | 'ban'
+  | 'code'
+  | 'asterisk'
+  | 'arrow-up'
+  | 'arrow-down';
+
+/** An icon and the words beside it, kept apart so a template renders both. */
+export interface IconText {
+  readonly icon: IconName | null;
+  readonly text: string;
+}

@@ -57,6 +57,9 @@
     "operator-attention": [
       "features/operator-attention/index.ts"
     ],
+    "improvements": [
+      "features/improvements/index.ts"
+    ],
     "orchestrator": [
       "features/orchestrator/index.ts"
     ],
@@ -120,6 +123,10 @@
     "mobile": [
       "features/mobile/index.ts",
       "features/mobile/lazy.ts"
+    ],
+    "sub-apps": [
+      "features/sub-apps/index.ts",
+      "features/sub-apps/lazy.ts"
     ],
     "studio-shell": [
       "features/studio-shell/index.ts"

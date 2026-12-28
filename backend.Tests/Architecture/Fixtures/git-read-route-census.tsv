@@ -196,6 +196,7 @@
 /api/operator/now	free	-	-	-
 /api/operator/preflight/deploy	free	-	-	-
 /api/operator/preflight/restart	free	-	-	-
+/api/operator/push/	free	-	-	-
 /api/operator/runtime-compatibility/readers	free	-	-	-
 /api/operator/task-server-cpu	free	-	-	-
 /api/operator/watcher/lease/	free	-	-	-
@@ -365,11 +366,13 @@
 /api/projects/{projectName}/goals/{key}/journal	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
 /api/projects/{projectName}/goals/{key}/status	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
 /api/projects/{projectName}/graph	free	-	-	-
+/api/projects/{projectName}/green-deploy-release	free	-	-	-
 /api/projects/{projectName}/improvements	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/improvements/losses	free	-	-	-
 /api/projects/{projectName}/incident-webhook	free	-	-	-
 /api/projects/{projectName}/lane-sort-strategies	free	-	-	-
 /api/projects/{projectName}/milestones	free	-	-	-
+/api/projects/{projectName}/morning-round	free	-	-	-
 /api/projects/{projectName}/operator-sweeps	free	-	-	-
 /api/projects/{projectName}/post-work/shadow	free	-	-	-
 /api/projects/{projectName}/pipeline-definition	reachable	gap	Pipeline	Pipeline reads from the Git fact store
@@ -488,6 +491,7 @@
 /api/runner/project-chat/usage	free	-	-	-
 /api/runner/project:{projectId}/orchestrator-chat	reachable	frozen	Orchestrator chat	Context from published Git facts
 /api/runner/project:{projectId}/orchestrator-chat/follow-ups	free	-	-	-
+/api/runner/project:{projectId}/orchestrator-chat/lookups/{id}/events	free	-	-	-
 /api/runner/project:{projectId}/orchestrator-chat/turns/{turnId}/events	free	-	-	-
 /api/runner/queue-starvation	free	-	-	-
 /api/runner/status	free	-	-	-
@@ -696,6 +700,7 @@
 /api/workspaces/{id}/team-members/issues/{issueId}/export	free	-	-	-
 /api/workspaces/{id}/team-members/{teamMemberId}/refused-answers/{answerId}	free	-	-	-
 /api/workspaces/{id}/team-members/{teamMemberId}/sheet	free	-	-	-
+/api/workspaces/{id}/team-members/{teamMemberId}/latest-run	free	-	-	-
 /api/workspaces/{id}/settings	free	-	-	-
 /api/workspaces/{workspaceId}/decision-rules/	free	-	-	-
 /api/workspaces/{workspaceId}/decision-rules/versions/{versionId}/dry-run	free	-	-	-

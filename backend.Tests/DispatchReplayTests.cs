@@ -115,6 +115,7 @@ public sealed class DispatchReplayTests(ITestOutputHelper output)
 
     [Fact]
     [Trait("Category", "MachineBound")]
+    [Trait("Measurement", "true")]
     public void EveryWaveCardComputesUnderFiftyMillisecondsWithWarmIndex()
     {
         using var source = Sources();

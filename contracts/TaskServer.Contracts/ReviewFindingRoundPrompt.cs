@@ -26,6 +26,24 @@ public static class ReviewFindingRoundPrompt
     public const string Directive =
         "Fix exactly the blocking findings below and nothing else. Preserve unrelated behavior. Run the relevant deterministic verification, then end with [[TASK_DONE]].";
 
+    /// <summary>Starts every round that the platform appends to an authored brief.</summary>
+    public const string ContinuationNoteHeading = "## Continuous Session Note - ";
+
+    private static readonly System.Text.RegularExpressions.Regex Fence = new(
+        $@"<<<BEGIN {TagPrefix}(?<nonce>[0-9A-Za-z]+)>>>.*?<<<END {TagPrefix}\k<nonce>>>>",
+        System.Text.RegularExpressions.RegexOptions.Compiled | System.Text.RegularExpressions.RegexOptions.CultureInvariant
+        | System.Text.RegularExpressions.RegexOptions.Singleline);
+
+    /// <summary>
+    /// The brief without the reviewer findings that earlier rounds appended to it.
+    /// Findings inside the authored part stay, because a follow-up card has them as its task.
+    /// </summary>
+    public static string WithoutAppendedFindings(string brief)
+    {
+        var appended = brief.IndexOf(ContinuationNoteHeading, StringComparison.Ordinal);
+        return appended < 0 ? brief : brief[..appended] + Fence.Replace(brief[appended..], string.Empty);
+    }
+
     public static string NewNonce()
         => Convert.ToHexString(RandomNumberGenerator.GetBytes(12)).ToLowerInvariant();
 

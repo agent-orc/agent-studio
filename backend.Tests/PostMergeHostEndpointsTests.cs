@@ -281,6 +281,69 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
     }
 
     [Fact]
+    public async Task DevelopStatesNameTheLatestRedRunOnlyWhileTheLineIsStopped()
+    {
+        using var factory = new TestHostFactory().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Test");
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["TaskRepository"] = _root, ["Security:Profile"] = "local", ["AllowedHosts"] = "*",
+            }));
+            builder.ConfigureServices(services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton(new PostMergeRunStore(Path.Combine(_root, "post-merge"))));
+                services.Replace(ServiceDescriptor.Singleton<TimeProvider>(_clock));
+            });
+        });
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+        var registry = factory.Services.GetRequiredService<ProjectRegistry>();
+        var store = factory.Services.GetRequiredService<PostMergeRunStore>();
+        var now = _clock.GetUtcNow();
+        Seed("stopped", "Prepare failed", ("older", "red", [1]), ("latest", "red", [0, 1, 137]), ("after", "inconclusive", [1]));
+        Seed("many", "Prepare failed", ("five", "red", [1, 1, 0, 1, 1, 1]));
+        Seed("sorting", null, ("red", "red", [1]));
+
+        var states = await client.GetFromJsonAsync<System.Text.Json.JsonElement[]>("/api/develop-states");
+
+        var stopped = LastRed("stopped");
+        Assert.Equal("latest", stopped.GetProperty("runId").GetString());
+        Assert.Equal(new string('b', 40), stopped.GetProperty("tipSha").GetString());
+        Assert.Equal(now.AddMinutes(-15), stopped.GetProperty("finishedAtUtc").GetDateTimeOffset());
+        Assert.Equal(["command 1", "command 2"], Commands(stopped));
+        Assert.Equal(2, stopped.GetProperty("failedCommandCount").GetInt32());
+        var many = LastRed("many");
+        Assert.Equal(["command 0", "command 1", "command 3"], Commands(many));
+        Assert.Equal(5, many.GetProperty("failedCommandCount").GetInt32());
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, LastRed("sorting").ValueKind);
+
+        System.Text.Json.JsonElement LastRed(string name)
+            => states!.Single(state => state.GetProperty("project").GetString() == name).GetProperty("lastRed");
+
+        static string?[] Commands(System.Text.Json.JsonElement run)
+            => run.GetProperty("failedCommands").EnumerateArray().Select(command => command.GetString()).ToArray();
+
+        void Seed(string name, string? lineStop, params (string Id, string Status, int[] ExitCodes)[] receipts)
+        {
+            var path = Directory.CreateDirectory(Path.Combine(_root, name)).FullName;
+            var project = registry.EnsureProjectForStorage(path, name, DefaultWorkspace.Id, _clock);
+            for (var index = 0; index < receipts.Length; index++)
+            {
+                var (id, status, exitCodes) = receipts[index];
+                var commands = exitCodes.Select((_, command) => $"command {command}").ToArray();
+                var started = now.AddMinutes(-30 + index * 10);
+                var run = new PostMergeRunRecord(id, name, "window", new string((char)('a' + index), 40), null,
+                    null, null, 0, commands, [], "running", started, null);
+                Assert.NotNull(store.Record(project.Id, run));
+                Assert.NotNull(store.Record(project.Id, run with { Status = status, FinishedAtUtc = started.AddMinutes(5),
+                    Verdicts = exitCodes.Select((exit, command) => new PostMergeCommandVerdict(commands[command], exit, false)).ToArray() }));
+            }
+            store.SetDevelopDisposition(project.Id, "red", lineStop);
+        }
+    }
+
+    [Fact]
     public async Task Rt3ReceiptFieldsRoundTripAndOlderReceiptsStayValid()
     {
         // RT-3 (AGT-3988): per-test verdicts, focused-run durations, attribution
@@ -342,6 +405,20 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
                 new(PostMergeRunPhases.ControlBuild, green, 0, 0, false, 14_000),
                 new(PostMergeRunPhases.Control, green, 1, 0, false, 790)],
         };
+        // AGT-5506: a further red suite has the bounds and the redaction of the first failure.
+        var further = new PostMergeFailureEvidence("nightly", ["Runner.Tests.Process"], "Failed " + diagnosticSecret, [], [], null, false, false)
+            { SuiteId = "processes" };
+        terminal = terminal with { FurtherFailures = [further] };
+        foreach (var bad in new[]
+                 {
+                     terminal with { FurtherFailures = [further with { SuiteId = " " }] },
+                     terminal with { FurtherFailures = [further with { LogExcerpt = new string('x', 2001) }] },
+                     terminal with { Failure = null },
+                 })
+        {
+            using var rejected = await client.PostAsJsonAsync("/api/runner/post-merge/projects/one/runs", bad);
+            Assert.Equal(System.Net.HttpStatusCode.BadRequest, rejected.StatusCode);
+        }
         var invalid = terminal with { TestVerdicts = [test with { ClassificationHint = "guess" }] };
         using (var rejected = await client.PostAsJsonAsync("/api/runner/post-merge/projects/one/runs", invalid))
             Assert.Equal(System.Net.HttpStatusCode.BadRequest, rejected.StatusCode);
@@ -356,6 +433,9 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
 
         var state = await client.GetFromJsonAsync<PostMergeProjectState>("/api/runner/post-merge/projects/one");
         var stored = state!.Runs.Single(run => run.Id == "rt3");
+        Assert.Equal(["Runner.Tests.Process"], stored.FailureFor("processes")!.FailingTests);
+        Assert.DoesNotContain(diagnosticSecret, stored.FailureFor("processes")!.LogExcerpt);
+        Assert.Equal("fingerprint", stored.FailureFor("runner-routine")!.Fingerprint);
         Assert.Equal(envelope, stored.Envelope);
         Assert.Equal(61_000, stored.Verdicts[0].DurationMs);
         Assert.StartsWith("Expected healthy.", stored.Verdicts[0].FailureMessages![test.Test]);

@@ -50,7 +50,20 @@ public static class PostMergeCodingAdmission
             : null;
         return slots is null || load is null ? slots ?? load : $"{slots}; {load}";
     }
+
+    /// <summary>What a due window waits for, from the host sample its admission was decided on.</summary>
+    internal static PostMergeCapacityWait Wait(string? condition, CoverageHostLoad host, int maxSlots, bool memoryRefuses)
+        => new(condition ?? "coding host has no execution capacity",
+            OtherRefuses: memoryRefuses || Share(host, maxSlots) is not null
+                || PostMergeSchedulingPolicy.CodingSlotsFull(host.ReservableSlots, maxSlots),
+            LoadRefuses: PostMergeSchedulingPolicy.LoadAboveLimit(host.LoadPerCore, CoverageRunOptions.DefaultMaxLoadPerCore));
 }
+
+/// <summary>
+/// AGT-5532: the condition a due window waits for, and whether the load refuses it
+/// or another condition (slot share, slot ceiling or memory) does.
+/// </summary>
+internal readonly record struct PostMergeCapacityWait(string Condition, bool OtherRefuses, bool LoadRefuses);
 
 /// <summary>Pulls project-scoped custody before observing or running an after-merge window.</summary>
 public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string stateDirectory,
@@ -65,6 +78,7 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
     private string? _waitingProject;
     private string? _waitingCondition;
     private DateTimeOffset? _reservedSince;
+    private DateTimeOffset? _loadWaitSince;
     private string? _yieldedProject;
     private DateTimeOffset? _yieldedAt;
     private readonly object _capacityGate = new();
@@ -187,9 +201,10 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
 
     /// <summary>
     /// AGT-5344: releases a reservation that has kept coding slots closed for
-    /// <see cref="PostMergeSchedulingPolicy.CodingReservationBound"/> without its window starting. The host takes
-    /// coding work again for the same time; the window keeps its place first in
-    /// the poll order and may still start in that time when capacity allows.
+    /// <see cref="PostMergeSchedulingPolicy.CodingReservationBound"/> without its window starting, or that has
+    /// waited for the load alone for <see cref="PostMergeSchedulingPolicy.LoadReservationBound"/> (AGT-5532).
+    /// The host then takes coding work again until <see cref="PostMergeSchedulingPolicy.YieldEnds"/>; the window
+    /// keeps its place first in the poll order and may still start in that time when capacity allows.
     /// </summary>
     internal bool YieldOverdueReservation()
     {
@@ -197,14 +212,14 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
         {
             if (_waitingProject is not { } project || _reservedSince is not { } since) return false;
             var now = clock.GetUtcNow();
-            if (!PostMergeSchedulingPolicy.ReservationOverdue(since, now)) return false;
+            if (PostMergeSchedulingPolicy.ReservationBoundReached(since, _loadWaitSince, now) is not { } bound) return false;
             var condition = _waitingCondition;
             ReleaseReservation(null);
             _yieldedProject = project;
             _yieldedAt = now;
             log(string.Create(System.Globalization.CultureInfo.InvariantCulture,
                 $"post-merge project={project}: coding reservation yielded after {(now - since).TotalMinutes:0} minutes without a start "
-                + $"(bound {PostMergeSchedulingPolicy.CodingReservationBound.TotalMinutes:0} minutes), waiting for: {condition}; "
+                + $"(bound {bound.TotalMinutes:0} minutes), waiting for: {condition}; "
                 + $"coding work resumes until {PostMergeSchedulingPolicy.YieldEnds(now):yyyy-MM-ddTHH:mm:ssZ}, the window keeps its place"));
             return true;
         }
@@ -230,8 +245,8 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
         }
     }
 
-    /// <summary>Reserves or confirms coding capacity for a window waiting for <paramref name="condition"/>.</summary>
-    private void Reserve(string projectId, string condition)
+    /// <summary>Reserves or confirms coding capacity for a window waiting for <paramref name="wait"/>.</summary>
+    private void Reserve(string projectId, PostMergeCapacityWait wait)
     {
         lock (_capacityGate)
         {
@@ -241,8 +256,14 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
                 _waitingProject = projectId;
                 _reservedSince = clock.GetUtcNow();
             }
+            // The current sample counts first: a slot condition that refuses again restarts the load wait.
+            if (_waitingProject == projectId)
+            {
+                _waitingCondition = wait.Condition;
+                _loadWaitSince = PostMergeSchedulingPolicy.LoadWaitSince(_loadWaitSince, wait.OtherRefuses, wait.LoadRefuses,
+                    clock.GetUtcNow());
+            }
             if (YieldOverdueReservation()) return;
-            if (_waitingProject == projectId || _waitingCondition is null) _waitingCondition = condition;
             CodingCapacityReserved?.Invoke(_waitingCondition);
         }
     }
@@ -256,6 +277,7 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
             _waitingProject = null;
             _waitingCondition = null;
             _reservedSince = null;
+            _loadWaitSince = null;
             CodingCapacityReserved?.Invoke(null);
         }
     }
@@ -362,7 +384,7 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
             {
                 Progress = progress, ObservedTip = tip, MemoryRefusal = MemoryRefusal, CommandExecutor = CommandExecutor,
                 PlacementOnlyReason = activeRunRefusal,
-                OnWindowNeedsCodingCapacity = condition =>
+                OnWindowNeedsCodingCapacity = wait =>
                 {
                     if (activeRunRefusal is not null)
                     {
@@ -373,7 +395,7 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
                     else
                     {
                         needsCapacity = true;
-                        Reserve(project.ProjectId, condition);
+                        Reserve(project.ProjectId, wait);
                     }
                     // A due window can still preempt a nightly run.
                     requestWindowCapacity?.Invoke();

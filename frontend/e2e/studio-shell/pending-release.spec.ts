@@ -12,6 +12,8 @@ import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
  */
 const PROJECT = 'Release fixture';
 const WATCH_PATH = '/fixtures/pending-release';
+// AGT-5469: the condition that keeps the green deploy policy from releasing the card.
+const HOLD = 'The deploy verification of production commit 0b353f4845 is red.';
 const NOW = '2026-12-27T09:00:00Z';
 const RESULTS = process.env.JOB_RESULTS_DIR ?? join(process.cwd(), 'test-results', 'pending-release');
 const RELEASE_ROUTE = /\/api\/tasks\/[^/]+\/release(\?|$)/;
@@ -35,7 +37,7 @@ function waitingCard(n: number, title: string, target: string, released: boolean
   };
 }
 
-function pendingRelease(key: string, title: string, summary: string, cards: ReturnType<typeof waitingCard>[], canRelease: boolean) {
+function pendingRelease(key: string, title: string, summary: string, cards: ReturnType<typeof waitingCard>[], canRelease: boolean, policyHold?: string) {
   const since = '2026-12-25T07:00:00Z';
   return {
     id: `release.pending|${PROJECT}|${key}|`, type: 'release.pending', project: PROJECT, cardKey: key, cards: [key], title,
@@ -43,7 +45,7 @@ function pendingRelease(key: string, title: string, summary: string, cards: Retu
     observedAt: since, suggestedOperations: ['card.inspect', 'owner.decide'], isDecision: true,
     pendingRelease: {
       jobId: key.toLowerCase(), watchPath: WATCH_PATH, summary, waitingCount: cards.length, freedCount: cards.length,
-      readyCount: cards.length, canRelease,
+      readyCount: cards.length, canRelease, policyHold,
       waitingCards: cards.map(card => ({ key: card.key, title: card.title, project: PROJECT, state: card.state, waitingSince: since, freed: true })),
     },
   };
@@ -61,7 +63,7 @@ async function install(page: Page, canRelease = true) {
     const all = cards();
     return [
       pendingRelease('LIB-1', 'Store layout', 'The board layout is now stored per project.', [all[0]], canRelease),
-      pendingRelease('LIB-2', 'Snapshot store', 'Snapshots are written to the new store. Existing snapshots stay readable.', all.slice(1), canRelease),
+      pendingRelease('LIB-2', 'Snapshot store', 'Snapshots are written to the new store. Existing snapshots stay readable.', all.slice(1), canRelease, HOLD),
     ].filter(item => !state.released.has(item.cardKey));
   };
   await page.route('**/hubs/v1/studio/negotiate**', route => route.fulfill({ json: {
@@ -166,8 +168,10 @@ test('a waiting card leads to the pending release, and releasing it with the key
   await expect(sheet.getByTestId('pending-release-summary')).toHaveText('The board layout is now stored per project.');
   await expect(sheet.getByTestId('pending-release-waiting-card')).toHaveText(/APP-1 Move the board to the new store.*Ready · 2 d/);
   await expect(sheet.getByTestId('pending-release-freed')).toHaveText('1 card');
+  await expect(sheet.getByTestId('pending-release-policy-hold')).toHaveCount(0);
   await page.getByTestId('decision-queue-row').filter({ hasText: 'Snapshot store' }).click();
   await expect(sheet.getByTestId('pending-release-waiting-card')).toHaveCount(3);
+  await expect(sheet.getByTestId('pending-release-policy-hold')).toHaveText(`Not released automatically: ${HOLD}`);
   await capture(page, 'pending-release', sheet);
   await page.getByTestId('decision-queue-row').filter({ hasText: 'Store layout' }).click();
 

@@ -3,6 +3,7 @@
  * can read. Pure functions, no Angular, so every surface (card, timeline,
  * Needs you, Operations) shows the same name and the same alias.
  */
+import type { IconName } from '../../models/icon-name';
 
 export type IdentityKind = 'human' | 'service-account' | 'team-member' | 'unknown';
 
@@ -12,18 +13,18 @@ export interface IdentityDisplay {
   label: string;
   /** True when the label is the generated fallback because no name is known. */
   fallback: boolean;
-  icon: string;
+  icon: IconName;
   kindLabel: string;
   /** Full id; shown only in tooltips and detail views, never as chip text. */
   fullId: string;
   tooltip: string;
 }
 
-const KIND_ICON: Readonly<Record<IdentityKind, string>> = {
-  human: '👤',
-  'service-account': '🔑',
-  'team-member': '🎭',
-  unknown: '👤',
+const KIND_ICON: Readonly<Record<IdentityKind, IconName>> = {
+  human: 'user',
+  'service-account': 'key',
+  'team-member': 'users',
+  unknown: 'user',
 };
 const KIND_LABEL: Readonly<Record<IdentityKind, string>> = {
   human: 'Person',

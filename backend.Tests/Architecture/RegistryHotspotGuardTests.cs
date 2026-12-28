@@ -8,7 +8,7 @@ namespace AgentStudio.Tests.Architecture;
 public sealed class RegistryHotspotGuardTests(ITestOutputHelper log)
 {
     [Fact]
-    public Task New_registry_hotspots_have_a_recorded_split_generation_or_bounded_union_strategy() =>
+    public Task Registry_hotspot_guard_measures_the_checked_revision_without_script_errors() =>
         RunPython("scripts/registry-hotspots.py", "--guard");
 
     [Fact]

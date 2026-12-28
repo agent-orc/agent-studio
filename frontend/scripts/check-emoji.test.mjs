@@ -78,3 +78,12 @@ test('ignores specs, fixtures and text symbols', () => {
   });
   assert.equal(result.code, 0, result.out);
 });
+
+test('fails on a symbol that is an emoji by default or by variation selector', () => {
+  for (const emoji of [0x2705, 0x274c, 0x2728].map((code) => String.fromCodePoint(code)).concat('\u2699\ufe0f')) {
+    const result = run({ [OTHER]: `const a = '${emoji}';` });
+    assert.equal(result.code, 1, result.out);
+    assert.match(result.out, /has 1 emoji, allowed 0/);
+  }
+  assert.equal(run({ [OTHER]: "const a = '\u2713 \u2699 \u25b6';" }).code, 0);
+});

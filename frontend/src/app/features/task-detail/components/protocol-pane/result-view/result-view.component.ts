@@ -12,6 +12,8 @@ import { TestEvidenceStatusComponent } from '../../../../test-evidence';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { protocolVerdictTone } from '../protocol-verdict-banner/protocol-verdict-tone';
 import type { ResultMetric } from '../result-document';
+import type { IconText } from '../../../../../models/icon-name';
+import { IconComponent } from '../../../../../components/icon/icon.component';
 
 const SUMMARY_OUTCOME_LABELS: Record<SummaryOutcome, string> = {
   'delivered': 'delivered',
@@ -80,7 +82,7 @@ export function resultAspectTone(status: string | null | undefined): StatusTone 
   selector: 'app-result-view',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [TooltipDirective, NgTemplateOutlet, BeautifulResultsComponent, TestEvidenceStatusComponent, StatusIndicatorComponent],
+  imports: [IconComponent, TooltipDirective, NgTemplateOutlet, BeautifulResultsComponent, TestEvidenceStatusComponent, StatusIndicatorComponent],
   templateUrl: './result-view.component.html',
   styleUrl: './result-view.component.scss',
 })
@@ -88,7 +90,8 @@ export class ResultViewComponent {
   readonly detail = input.required<TaskDetail>();
   readonly verdict = input.required<ProtocolVerdict>();
   readonly provenance = input<GeneratedFileProvenanceView | null>(null);
-  readonly copyLabel = input('Copy');
+  /** Icon of the copy button; the text is its accessible name and tooltip. */
+  readonly copyAction = input<IconText>({ icon: 'clipboard-list', text: 'Copy protocol markdown' });
 
   /** Bubbled up from the detail body so the host opens the source viewer. */
   readonly openSource = output<{ path: string; line: number | null }>();

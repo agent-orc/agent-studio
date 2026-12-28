@@ -27,11 +27,39 @@ public static class PostMergeSchedulingPolicy
     /// </summary>
     public static readonly TimeSpan CodingReservationBound = TimeSpan.FromMinutes(50);
 
-    /// <summary>The reservation held since <paramref name="reservedSince"/> yields to coding work.</summary>
-    public static bool ReservationOverdue(DateTimeOffset reservedSince, DateTimeOffset now)
-        => now - reservedSince >= CodingReservationBound;
+    /// <summary>
+    /// AGT-5532: how long a reservation may keep coding slots closed while its window
+    /// waits for a lower machine load alone. The coding slots are then within the
+    /// post-merge share, so the reservation has nothing left to free. Two of the
+    /// five-minute intervals in which the runner repeats its admission line, so the
+    /// reason is visible in the log before the slots open.
+    /// </summary>
+    public static readonly TimeSpan LoadReservationBound = TimeSpan.FromMinutes(10);
 
-    /// <summary>When a window whose reservation yielded at <paramref name="yieldedAt"/> may reserve again.</summary>
+    /// <summary>
+    /// Since when a reservation waits for the load alone. Another refusing condition
+    /// (slots or memory) clears the time. A sample in which nothing refuses keeps it,
+    /// so a load that moves around the limit does not restart the wait.
+    /// </summary>
+    public static DateTimeOffset? LoadWaitSince(DateTimeOffset? current, bool otherRefuses, bool loadRefuses, DateTimeOffset now)
+        => otherRefuses ? null : current ?? (loadRefuses ? now : null);
+
+    /// <summary>
+    /// The bound that ends the reservation held since <paramref name="reservedSince"/>,
+    /// the one reached first, or null while the reservation holds.
+    /// </summary>
+    public static TimeSpan? ReservationBoundReached(DateTimeOffset reservedSince, DateTimeOffset? loadWaitSince, DateTimeOffset now)
+    {
+        var (ends, bound) = (reservedSince + CodingReservationBound, CodingReservationBound);
+        if (loadWaitSince is { } since && since + LoadReservationBound < ends)
+            (ends, bound) = (since + LoadReservationBound, LoadReservationBound);
+        return now >= ends ? bound : null;
+    }
+
+    /// <summary>
+    /// When a window whose reservation yielded at <paramref name="yieldedAt"/> may
+    /// reserve again, whichever bound ended the reservation.
+    /// </summary>
     public static DateTimeOffset YieldEnds(DateTimeOffset yieldedAt) => yieldedAt + CodingReservationBound;
 
     public static bool MayClaimWindow(bool grantLive, bool ownsGrant, bool mayRecoverActiveRun, bool mayReplaceActiveRun,

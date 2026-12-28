@@ -288,7 +288,7 @@ public sealed class TeamMemberProposalLifecycleTests : IDisposable
         var suppressions = new WatcherSuppressionStore(NullLogger<WatcherSuppressionStore>.Instance);
         var projects = new ProjectRegistry(config, NullLogger<ProjectRegistry>.Instance);
         var project = projects.EnsureProjectForStorage(taskStore, "Concept project", DefaultWorkspace.Id);
-        var losses = new ImprovementLossStore(Path.Combine(_root, "losses"));
+        var losses = new ImprovementLossStore(Path.Combine(_root, "losses"), NullLogger<ImprovementLossStore>.Instance);
         var improvements = new ImprovementEffectService(losses, new ImprovementLiveTimes(null!), scanner, mutations, null!,
             NullLogger<ImprovementEffectService>.Instance);
         return new Fixture(new TeamMemberProposalLifecycle(items, suppressions, scanner, promotion, config, null, improvements, projects),

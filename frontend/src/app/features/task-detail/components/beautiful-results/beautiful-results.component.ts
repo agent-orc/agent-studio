@@ -189,7 +189,7 @@ export class BeautifulResultsComponent {
     const ok = await copyTextToClipboard(text);
     const next: 'copied' | 'failed' = ok ? 'copied' : 'failed';
     this.copyState.set(next);
-    button.textContent = next === 'copied' ? '✓ Copied' : '⚠ Failed';
+    button.textContent = next === 'copied' ? 'Copied' : 'Failed';
     if (this.copyTimer != null) clearTimeout(this.copyTimer);
     this.copyTimer = setTimeout(() => {
       button.textContent = 'Copy';

@@ -1,5 +1,5 @@
 import { expect, test, type FrameLocator, type Locator, type Page } from '@playwright/test';
-import { PHONES, boardTraffic, expectNoHorizontalOverflow, json, load, mockBackend, phoneCapture, setTheme } from '../helpers/mobile-phone';
+import { PHONES, boardTraffic, emptyCopy, expectNoHorizontalOverflow, json, load, mockBackend, phoneCapture, setTheme } from '../helpers/mobile-phone';
 import {
   BRIEF, NOTES_DOCUMENT, NOTES_ID, NOTES_TITLE, PROJECT, RELEASE_LIST, RELEASE_PAGE, REPORTS, SERVERS_ID, SERVERS_TITLE, TEAM,
   daysAgo, serversDocument,
@@ -388,6 +388,7 @@ test.describe('screenshots at 390x844', () => {
       let answer: () => void = () => undefined;
       const held = new Promise<void>(resolve => { answer = resolve; });
       await page.route(brief, async route => { await held; await route.abort('internetdisconnected'); });
+      await emptyCopy(page);
       await load(page, '/#/m/read');
       await expect(page.getByTestId('mobile-state-loading')).toBeVisible();
       await shot('list-loading');

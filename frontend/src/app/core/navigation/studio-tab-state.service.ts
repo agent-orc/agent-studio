@@ -517,7 +517,7 @@ export class StudioTabStateService {
         return { kind: 'deployment-dashboard' };
       case 'team':
         return { kind: 'team', teamMemberId: tab.teamMemberId,
-          ...(!tab.teamMemberId && tab.tab === 'manage' ? { tab: tab.tab } : {}),
+          ...(!tab.teamMemberId && tab.tab ? { tab: tab.tab } : {}),
           ...(tab.workspaceId ? { workspaceId: tab.workspaceId } : {}),
           ...(tab.teamMemberId && tab.reportId ? { reportId: tab.reportId } : {}),
           ...(tab.teamMemberId && tab.memberSection === 'notes' ? { memberSection: tab.memberSection } : {}),
@@ -535,7 +535,7 @@ export class StudioTabStateService {
           return { kind: 'welcome', page: tab.page, view: views.includes(tab.view) ? tab.view : views[0] } as RunPageTab;
         }
         return tab.page === 'projects' || tab.page === 'chats' || tab.page === 'chat' || tab.page === 'style-system'
-          || tab.page === 'insights' || tab.page === 'wiki' || tab.page === 'benchmark'
+          || tab.page === 'insights' || tab.page === 'wiki' || tab.page === 'benchmark' || tab.page === 'workspaces'
           ? { kind: 'welcome', page: tab.page } : { kind: 'welcome' };
     }
   }

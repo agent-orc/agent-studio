@@ -399,6 +399,7 @@ builder.Services.AddConfiguration();
 builder.Services.AddDeploy(builder.Environment, publicDemoExecutionProfile, registrationOrder);
 builder.Services.AddDesign();
 AgentStudio.Milestones.MilestonesRegistration.AddMilestones(builder.Services);
+AgentStudio.MorningRound.MorningRoundEndpoints.AddMorningRound(builder.Services);
 AgentStudio.Benchmarks.BenchRunRegistration.AddBenchRuns(builder.Services, publicDemoExecutionProfile, registrationOrder);
 builder.Services.AddDiagnostics(registrationOrder);
 builder.Services.AddDocs(underTestHost, publicDemoExecutionProfile, registrationOrder);
@@ -1339,6 +1340,14 @@ transitionsForRunner.OnJobMoved += (projectName, jobId, fromState, toState) =>
 // or a human review reaches the stream before the sweep interval ends.
 var operatorDecisionsForTransitions = app.Services.GetRequiredService<OperatorDecisionPublisher>();
 transitionsForRunner.OnJobMoved += (_, _, _, _) => operatorDecisionsForTransitions.Wake();
+// AGT-5469: a written deploy record starts that sweep too, so a green deploy releases its cards at once.
+app.Services.GetRequiredService<AgentStudio.Deploy.DeployRecordStore>().Written += operatorDecisionsForTransitions.Wake;
+
+// AGT-5487: a card that leaves its lane takes its waiting delivery out of the
+// integration queue at once, not at its turn.
+var integrationForTransitions = app.Services.GetRequiredService<RemoteDeliveryIntegrationCoordinator>();
+transitionsForRunner.OnJobMoved += (projectName, _, _, _) =>
+    integrationForTransitions.WithdrawMovedDeliveries(projectName);
 
 var publishActionsForTransitions = app.Services.GetRequiredService<PublishActionService>();
 transitionsForRunner.OnJobMoved += (projectName, jobId, _, toState) =>

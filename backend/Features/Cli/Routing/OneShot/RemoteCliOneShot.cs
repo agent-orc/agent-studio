@@ -28,8 +28,10 @@ public sealed class RemoteCliOneShot(string cliType, IHttpClientFactory clients,
                     result.Ok, request.CliType, request.Project, request.JobId);
             return result;
         }
+        // These failures lie between Studio and its Task Server or runner. A provider that did not
+        // answer in time is reported by the runner before the budget here ends.
         CliOneShotResult Failed(string error) =>
-            Finish(CliOneShotResult.SpawnFailure(error, start, DateTime.UtcNow));
+            Finish(CliOneShotResult.SpawnFailure(error, start, DateTime.UtcNow) with { Cause = ProviderCallCauses.Unknown });
         var standalone = TaskServerPlaneProxy.IsConfigured(configuration);
         if (!standalone && combinedJobs is null)
             return Failed("Combined one-shot job authority is unavailable.");
@@ -119,7 +121,10 @@ public sealed class RemoteCliOneShot(string cliType, IHttpClientFactory clients,
                     }, null,
                     new AgentMessageLatency(RequestedAt: start, CompletedAt: end,
                         TotalMs: (long)(end - start).TotalMilliseconds),
-                    ok ? null : current.Error ?? "Remote one-shot job failed."));
+                    ok ? null : current.Error ?? "Remote one-shot job failed.")
+                {
+                    Cause = current.Cause is { } cause ? ProviderCallCauses.Normalize(cause) : null,
+                });
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }

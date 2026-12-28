@@ -4,7 +4,8 @@ namespace AgentStudio.Security;
 /// The plain texts of every operation that can wait for the Owner (AGT-5467):
 /// one sentence, the effect, and whether it can be undone. The first text
 /// whose method, route and condition fit the request is used, so a route's
-/// own text stands before the general one. A guard test fails for an
+/// own text stands before the general one. When the condition needs a body
+/// value that cannot be read, <see cref="Unreadable"/> is used. A guard test fails for an
 /// operation or a catalogued route without a text.
 /// </summary>
 internal static class OperatorApprovalTexts
@@ -16,6 +17,10 @@ internal static class OperatorApprovalTexts
     private const string NewRequest = "yes, by setting the earlier value again";
     private const string Merged = "no, once its change is in the shared version only a new change takes it back";
     private const string UsedQuota = "no, a started run has already used quota";
+
+    /// <summary>Stands for any operation whose text depends on a body value the server cannot read (AGT-5508).</summary>
+    public static readonly OperatorApprovalText Unreadable = Any("The server cannot read from this request what it will do.",
+        "Read the full request at the agent before you decide.", "not known");
 
     /// <summary>True when a request for the operation can open an approval: it has a level, and the level is not fixed at free.</summary>
     public static bool CanWait(string operationId)
@@ -114,6 +119,14 @@ internal static class OperatorApprovalTexts
                 "While this card runs, no other card of the project starts.", "yes, by removing the mark"),
             Any("Change whether {target} runs alone", "Other cards of the project may have to wait.", NewRequest),
         ],
+        [OperatorOperationIds.CardImprovement] =
+        [
+            On("PUT", "/api/tasks/{card}/improvement", "Set the figure that card {card} should improve",
+                "After the change is live, Studio measures this figure and shows whether the card reached its target.", NewRequest),
+            On("DELETE", "/api/tasks/{card}/improvement", "Remove the figure that card {card} should improve",
+                "Studio no longer checks a target for this card.", "yes, by setting the figure again"),
+            Any("Change the figure that {target} should improve", "Studio checks another target for the card, or none.", NewRequest),
+        ],
         [OperatorOperationIds.CardPromptAppend] =
         [
             On("POST", "/api/tasks/{card}/prompt/append", "Add a section to the instructions of card {card}",
@@ -141,6 +154,8 @@ internal static class OperatorApprovalTexts
                 "The next runs of these cards use the quota of the other provider.", "yes, by undoing the move"),
             On("POST", "/api/quota-distribution/moves/{move}/undo", "Take back card move {move}",
                 "The card uses its earlier provider again.", "yes, by moving the card again"),
+            On("POST", "/api/quota-distribution/step-moves/{move}/undo", "Take back model move {move} of a review step",
+                "The review step uses its earlier model again, unless somebody changed it since.", "yes, by setting the model again"),
             On("POST", "/api/quota-distribution/rounds/{round}/undo", "Take back all card moves of round {round}",
                 "The cards of this round use their earlier provider again.", "yes, by moving the cards again"),
             Any("Change which provider runs cards in {target}", "The next runs use the quota of another provider.", "yes, by undoing the move"),

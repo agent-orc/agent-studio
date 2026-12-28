@@ -7,7 +7,7 @@ runtime. It reads no files, configuration, clock, processes, or HTTP services.
 Every library type uses `AgentStudio.OrchestrationDecisions`. State, timeline,
 failure-domain, and outcome constants are shared from TaskServer.Contracts,
 so the hosts and library read the same persisted tokens. Verdicts classified
-`BlockWithoutCitation` do not open a finding round or count as a repeated block. Code-quality
+`BlockWithoutCitation` or `BlockRefuted` do not open a finding round or count as a repeated block. Code-quality
 advice, uncorroborated claims, and citation downgrades also stay out of the
 automatic concern round. The recorded feedback remains available for review.
 
@@ -120,11 +120,12 @@ of who decides: every profile defaults to `Monolith`, and with `Monolith`
 selected the monolith decides in process through this library; no host forces
 a mode. The run-liveness, stale-progress, steer-timeout, timeout-salvage,
 gate-environment-retry, delivery-chain, cause-breaker, intake-routing,
-acceptance-rail and brief-check-routing rules live here (`RunLivenessPolicy`, `StaleProgressPolicy`,
+acceptance-rail, brief-check-routing and green-deploy-release rules live here (`RunLivenessPolicy`, `StaleProgressPolicy`,
 `SteerTimeoutPolicy`, `RunTimeoutSalvageContinuationPolicy`,
 `GateEnvironmentRetryPolicy`, `GateCancellationPolicy`, `DeliveryChainPolicy`, `CauseBreakerClosePolicy`,
-`IntakeRoutingPolicy`, `AcceptanceRailDecisionPolicy`, `BriefCheckRoutingPolicy`; see
-[Brief check before Ready](brief-check.md)). `AiOperatorDecisionPolicy`
+`IntakeRoutingPolicy`, `AcceptanceRailDecisionPolicy`, `BriefCheckRoutingPolicy`, see
+[Brief check before Ready](brief-check.md), `GreenDeployReleasePolicy`, see
+[Pending releases](../domains/tasks.md#pending-releases-agt-5389)). `AiOperatorDecisionPolicy`
 is the AI Operator role of AGT-W73 O1 A: it selects the decider's policy,
 classifies the effect with an autonomy class, and limits it (A0 and A1 act, A2
 becomes a proposal, A3 is asked of a person). The monolith submits frozen facts
@@ -1310,6 +1311,10 @@ placement-only custody when a gate is connected. A host already handling a
 suite can explicitly request that custody to observe another project while the
 gate is offline. Both paths require available custody and no active run that
 must be preserved. Recovering an active coding run requires coding capacity.
+The policy also owns how long a waiting window may reserve coding slots: 50
+minutes in total, or 10 minutes of waiting for the load alone (AGT-5532). The
+coding host reports which conditions refuse and applies the bound that is
+returned; see the [post-merge contract](post-merge-api.md#bounded-coding-execution).
 `PostMergeQueueOrder` places attempt age
 before kind priority and arrival order. Both authorities retain this order
 before each 32-item page and continue past ineligible candidates. The library

@@ -16,6 +16,7 @@ import {
   phaseLabel,
   type ManagementActionKind,
 } from '../../models/task-server.model';
+import { IconComponent } from '../../../../components/icon/icon.component';
 
 /**
  * Task-Server settings page (AGT-1924).
@@ -36,7 +37,7 @@ import {
 @Component({
   selector: 'app-task-server-panel',
   standalone: true,
-  imports: [TaskServerClientsCardComponent, TaskServerManagementPanelComponent, TooltipDirective, StatusIndicatorComponent],
+  imports: [IconComponent, TaskServerClientsCardComponent, TaskServerManagementPanelComponent, TooltipDirective, StatusIndicatorComponent],
   templateUrl: './task-server-panel.html',
   styleUrl: './task-server-panel.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

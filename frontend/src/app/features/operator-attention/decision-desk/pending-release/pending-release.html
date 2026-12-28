@@ -1,5 +1,6 @@
 @let facts = release();
 <p class="reason">{{ item().reason }}</p>
+@if (facts.policyHold; as hold) { <p data-testid="pending-release-policy-hold">Not released automatically: {{ hold }}</p> }
 @if (facts.summary) { <p class="summary" data-testid="pending-release-summary">{{ facts.summary }}</p> }
 <dl class="facts">
   <div><dt>Freed directly</dt><dd data-testid="pending-release-freed">{{ facts.freedCount }} {{ facts.freedCount === 1 ? 'card' : 'cards' }}</dd></div>

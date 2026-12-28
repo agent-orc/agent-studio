@@ -16,6 +16,7 @@
                       [operator]="headerCockpit.shellAccess.operator()"
                       [collapsed]="uiPrefs.sidebarCollapsed()"
                       [counts]="navCounts()"
+                      [workspaces]="compactHeader() && workspacePlaceAvailable()"
                       (itemSelect)="onNavItem($event)"
                       (linkOpened)="closeMobileNav()"
                       (collapsedChange)="uiPrefs.setSidebarCollapsed($event)" />
@@ -51,18 +52,25 @@
                 aria-label="Open Agent Studio navigation" (click)="openMobileNav()">
           <span class="studio-topbar__brand"><app-studio-nav-icon name="brand" /></span>
         </button>
-        @if (!compactHeader() && registryWorkspaces().length && !productWithoutProject()) {
-          <button #workspaceTrigger type="button" class="studio-topbar__workspace" data-testid="studio-workspace-picker-trigger"
-                  [attr.aria-label]="'Workspace: ' + activeWorkspaceName()"
-                  aria-haspopup="menu" [attr.aria-expanded]="workspacePickerOpen()"
-                  [cacTooltip]="activeWorkspaceName()"
-                  (click)="toggleWorkspacePicker($event)">
-            <span class="studio-topbar__workspace-label" data-testid="studio-titlebar-active-workspace">{{ activeWorkspaceName() }}</span>
-            <app-studio-icon name="chevronDown" [size]="12" />
-          </button>
+        @if (!compactHeader() && workspacePlaceAvailable()) {
+          <div class="studio-topbar__workspace">
+            <button type="button" class="studio-topbar__workspace-name" data-testid="studio-workspace-overview"
+                    aria-label="All workspaces overview" aria-describedby="studio-active-workspace-name"
+                    [attr.aria-current]="workspacesVisible() ? 'page' : null"
+                    [cacTooltip]="activeWorkspaceName() + '. Open the overview of all workspaces.'"
+                    (click)="openWorkspaces()">
+              <span class="studio-topbar__workspace-label" id="studio-active-workspace-name"
+                    data-testid="studio-titlebar-active-workspace">{{ activeWorkspaceName() }}</span>
+            </button>
+            <button #workspaceTrigger type="button" class="studio-topbar__workspace-switch" data-testid="studio-workspace-picker-trigger"
+                    aria-label="Switch workspace" aria-haspopup="menu" [attr.aria-expanded]="workspacePickerOpen()"
+                    cacTooltip="Switch workspace" (click)="toggleWorkspacePicker($event)">
+              <app-studio-icon name="chevronDown" [size]="12" />
+            </button>
+          </div>
           <sui-menu [items]="workspacePickerItems()" [open]="workspacePickerOpen()" [anchorEl]="workspaceTrigger"
                     testIdPrefix="studio-workspace-picker" ariaLabel="Workspace picker"
-                    (itemClick)="pickWorkspace($event.id === '__all__' ? '' : $event.id)"
+                    (itemClick)="onWorkspacePickerItemClick($event)"
                     (closeRequest)="workspacePickerOpen.set(false)" />
           <span class="studio-topbar__sep" aria-hidden="true">/</span>
         }
@@ -167,6 +175,13 @@
                     data-testid="studio-phone-view" (click)="headerMoreOpen.set(false); phoneViewRequested.emit()">
               <span>Phone view</span>
             </button>
+            @for (app of subAppList; track app.id) {
+              <button type="button" class="studio-topbar__iconbtn studio-topbar__iconbtn--bordered studio-topbar__phone"
+                      [attr.data-testid]="'studio-sub-app-' + app.id" (click)="headerMoreOpen.set(false); subApps.enter(app.id)">
+                <span>{{ app.name }}</span>
+                @if (app.state === 'experiment') { <app-status-indicator tone="info" label="Experiment" [compact]="true" /> }
+              </button>
+            }
             <app-account-control />
           } @else if (headerCockpit.shellAccess.operator()) {
             <!-- AGT-5402: one live state button carries the running build and develop. -->
@@ -256,7 +271,7 @@
         }
         @if (tab.kind === 'team') {
           @if (teamComponent(); as component) {
-            <ng-container *ngComponentOutlet="component; inputs: { teamMemberId: tab.teamMemberId, pageTab: tab.tab ?? 'people', requestedWorkspaceId: tab.workspaceId, issueId: tab.issueId, reportId: tab.reportId, memberSection: tab.memberSection ?? null, goalKey: tab.goalKey ?? null, workspaces: registryWorkspaces() }" />
+            <ng-container *ngComponentOutlet="component; inputs: { teamMemberId: tab.teamMemberId, pageTab: tab.tab ?? 'work', requestedWorkspaceId: tab.workspaceId, issueId: tab.issueId, reportId: tab.reportId, memberSection: tab.memberSection ?? null, goalKey: tab.goalKey ?? null, workspaces: registryWorkspaces() }" />
           }
         }
         @if (tab.kind === 'goal') {
@@ -278,6 +293,9 @@
           @defer (on immediate) {
             <app-work-projects [workspaces]="registryWorkspaces()" (openProject)="openHub($event)" (openBoard)="openBoard(allProjectsBoardName)" />
           }
+        }
+        @if (workspacesVisible()) {
+          @defer (on immediate) { <app-work-workspaces /> }
         }
         @if (styleSystemVisible()) {
           @defer (on immediate) {

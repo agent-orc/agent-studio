@@ -13,6 +13,11 @@ export function lintSteps(scope = 'all') {
       groups: ['configuration'],
       args: ['../tools/configuration-inventory/generate.mjs', '--check'],
     },
+    {
+      name: 'configuration-inventory-tests',
+      groups: ['configuration'],
+      args: ['--test', '../tools/configuration-inventory/cells.test.mjs'],
+    },
     { name: 'oxlint', groups: ['ts', 'ui'], args: ['node_modules/oxlint/bin/oxlint', ...sourcePaths] },
     { name: 'angular-templates', groups: ['templates', 'ui'], args: ['scripts/lint/template-lint/cli.mjs', ...sourcePaths] },
     { name: 'lint-parity', groups: ['parity'], args: ['--test', 'scripts/lint/parity/lint-parity.test.mjs'] },

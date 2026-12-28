@@ -144,6 +144,8 @@ explicit card attribution, the report lists its SHA in
 These receipts do not contribute to distinct-card counts.
 
 `RegistryHotspotGuardTests` runs `python3 scripts/registry-hotspots.py --guard`.
+It proves that the measurement runs without a script error. A hot file does not
+fail it.
 The guard counts distinct cards per UTC calendar week within the seven days
 ending at the checked revision. Candidates include document tables and section
 collections, TSV inventories, registration calls, policy type lists and
@@ -156,18 +158,23 @@ keeps its net changes in scope. The `Agent-Studio-Task` trailer identifies
 repeat work on the same card. A result without that trailer counts as one
 pending card. If the target is unavailable, fetch it with
 `git fetch origin develop` (substitute the configured target when needed)
-and rerun the review. The guard exits 1 when the card touches
-an unhandled candidate with more than eight distinct cards in the card's week.
-Record the file's strategy, line count and byte count in
-`scripts/registry-hotspots.json`. A `measured-backlog` row describes a planned
-split or generator. The `bounded-union` and `existing-generator` rows describe
-implemented handling.
+and rerun the review.
 
-On integration, new hotspots print warnings and card drafts and the guard
-exits 0. The JSON report also includes the warnings and drafts. This covers
-two cards that each passed review as the eighth contributor. An unrelated
-review also reports the hotspot as a warning. Use `--guard review` or
-`--guard integration` to select the mode explicitly.
+In both modes, an unhandled candidate with more than eight distinct cards in a
+week prints a warning and a card draft, and the guard exits 0. The JSON report
+contains them in `warnings` and `cardDrafts`. If the reviewed card itself
+changes the file, the warning says so and the draft has
+`changedByReviewedCard: true`. The finding does not block that card, and the
+card does not need a new row in `scripts/registry-hotspots.json`. No card is
+created from a draft automatically. The guard exits 1 only for errors of the
+script itself, such as an unavailable target ref or an unreadable
+`scripts/registry-hotspots.json`. Use `--guard review` or `--guard integration`
+to select the mode explicitly.
+
+A row in `scripts/registry-hotspots.json` records a file's strategy, line count
+and byte count and stops its warnings. A `measured-backlog` row describes a
+planned split or generator. The `bounded-union` and `existing-generator` rows
+describe implemented handling.
 
 If all three stages fail, the merge step persists one structured conflict report with every stage outcome, the capped file list and total count, the integration tip, and the delivery SHA. The card renders that record in three lines beginning `Merge into develop conflicted (direct merge, mechanical merge and rebase fallback all failed)`. Raw Git hint text is never card copy.
 
@@ -437,6 +444,9 @@ review tested:
   delivery ancestry, and no replay or conflict resolution. Merge-base equality
   is not evidence that the integration tip stayed unchanged: an unrelated commit
   can advance the branch without changing its merge base.
+- **Deferred builds.** A `fast` review can leave the Release check to the
+  integration step. The record names it in `deferredBuildCommands`, and the
+  policy then never reuses the verdict.
 - **Compile still runs.** The `compile-only` level keeps build commands and
   omits test and lint commands. `TestSelectionPlanner` records both omitted
   inventories in its audit.

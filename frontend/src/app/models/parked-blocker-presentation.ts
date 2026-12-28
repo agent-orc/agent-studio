@@ -519,7 +519,6 @@ export function buildParkedBlockerView(
 export interface ParkedBoardBadge {
   label: string;
   tone: 'decision' | 'parked';
-  glyph: string;
   tooltip: string;
 }
 
@@ -533,7 +532,6 @@ export function buildParkedBadge(
   return {
     label: view.chipLabel,
     tone: view.isDecision ? 'decision' : 'parked',
-    glyph: view.isDecision ? '?' : '\u26a0',
     tooltip: view.chipTooltip,
   };
 }

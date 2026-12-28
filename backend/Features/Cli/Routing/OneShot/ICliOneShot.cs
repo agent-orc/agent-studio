@@ -164,6 +164,12 @@ public sealed record CliOneShotRequest(
     /// a Codex call must use it as <see cref="WorkingDirectory"/>. Null keeps the usual posture.
     /// </summary>
     public string? ArtifactScratch { get; init; }
+
+    /// <summary>
+    /// AGT-5519: set for a lookup, which reads and never writes. It stays on the request when quota
+    /// admission changes the CLI. Null keeps the usual posture.
+    /// </summary>
+    public CliLookupPosture? Lookup { get; init; }
 }
 
 /// <summary>
@@ -196,6 +202,12 @@ public sealed record CliOneShotResult(
     public string? EffectiveCliType { get; init; }
     public string? EffectiveModel { get; init; }
     public string? EffectiveThinkingLevel { get; init; }
+
+    /// <summary>
+    /// How the call ended, one of <see cref="ProviderCallCauses"/>, when the transport knows it.
+    /// Null leaves the decision to the output of the call.
+    /// </summary>
+    public string? Cause { get; init; }
 
     /// <summary>True when admission intentionally did not launch a provider.</summary>
     public bool QuotaDeferred { get; init; }
@@ -385,7 +397,9 @@ public sealed class CliOneShotRegistry
         {
             var result = await implementation.RunAsync(effective, ct).ConfigureAwait(false);
             if (!result.QuotaDeferred && !result.HostWaiting)
-                _selection.RecordExecution(plan.SelectionEventId, effective.CliType, !result.Ok && result.ExitCode != 0);
+                _selection.RecordExecution(plan.SelectionEventId, HealthProvider(effective),
+                    result.Cause ?? ProviderOutagePolicy.ForCall(result.Ok, result.ParsedText, effective.CliType, result.ExitCode,
+                        result.Stdout, string.IsNullOrWhiteSpace(result.Stderr) ? result.Error : result.Stderr));
             return result with
             {
                 QuotaAdmission = plan,
@@ -404,6 +418,13 @@ public sealed class CliOneShotRegistry
                 QuotaFallbackMarker.Clear(task.FolderPath);
         }
     }
+
+    /// <summary>
+    /// The provider whose health this result describes. Short card versions are optional
+    /// background text: they reach the ledger, but never open or lift the provider circuit.
+    /// </summary>
+    private static string? HealthProvider(CliOneShotRequest request)
+        => request.TemplateRef == RuntimePromptService.CardShortVersion ? null : request.CliType;
 
     /// <summary>
     /// The selection question of one one-shot. Review aspects and the grade
