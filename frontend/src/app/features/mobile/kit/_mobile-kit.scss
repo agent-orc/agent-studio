@@ -84,7 +84,8 @@ $six: calc(var(--studio-spacing-1) * 1.5);
 
   .m-tabs {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
     padding: $six var(--studio-spacing-2) max(var(--studio-spacing-2), env(safe-area-inset-bottom));
     border-top: 1px solid var(--studio-border);
     background: var(--studio-bg-surface);
@@ -529,5 +530,189 @@ $six: calc(var(--studio-spacing-1) * 1.5);
     text-align: center;
     font-size: var(--studio-mobile-micro);
     color: var(--studio-fg-muted);
+  }
+
+  // ---------------------------------------------- Today, faces and usage
+  .m-row--slim { min-height: 52px; }
+
+  .m-note {
+    font-size: var(--studio-mobile-small);
+    color: var(--studio-fg-muted);
+    text-align: center;
+  }
+
+  .m-note--left { text-align: left; }
+
+  .m-face {
+    width: 44px;
+    height: 44px;
+    flex: none;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    border-radius: 50%;
+    background: var(--studio-bg-elevated);
+    color: var(--studio-fg-strong);
+    font-size: var(--studio-mobile-body);
+    line-height: 1;
+    font-weight: 600;
+
+    img { display: block; width: 100%; height: 100%; }
+    svg { width: 18px; height: 18px; color: var(--studio-fg-muted); }
+  }
+
+  .m-face--small { width: 20px; height: 20px; font-size: var(--studio-mobile-micro); }
+  .m-face--chat { width: 32px; height: 32px; font-size: var(--studio-mobile-small); }
+  .m-face--big { width: 88px; height: 88px; font-size: var(--studio-mobile-title); }
+
+  .m-end-cell {
+    display: flex;
+    align-items: center;
+    justify-self: end;
+    flex: none;
+    margin: calc(var(--studio-spacing-2) * -1);
+
+    .m-icon-button { margin: 0; }
+  }
+
+  .m-head .m-end-cell { align-self: flex-start; }
+  .m-top .m-end-cell { margin: 0; }
+
+  // Two buttons at the right end; the name of the page stays in the middle.
+  .m-top--main { grid-template-columns: calc(var(--studio-mobile-tap) * 2) 1fr calc(var(--studio-mobile-tap) * 2); }
+
+  .m-usage {
+    min-width: var(--studio-mobile-tap);
+    height: var(--studio-mobile-tap);
+    padding: 0;
+    border: 0;
+    border-radius: 10px;
+    background: none;
+    display: grid;
+    place-items: center;
+    cursor: pointer;
+
+    > span { display: grid; grid-template-columns: auto auto; gap: var(--studio-spacing-1); }
+    &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: -4px; }
+  }
+
+  .m-ring-cell {
+    display: flex;
+    align-items: center;
+    gap: $half;
+
+    b { font-size: var(--studio-mobile-small); line-height: 1; color: var(--studio-state-warn); }
+  }
+
+  .m-ring {
+    width: 14px;
+    height: 14px;
+    stroke-width: 2.5;
+    stroke: var(--studio-border-strong);
+    flex: none;
+    display: block;
+
+    circle + circle { stroke: var(--studio-fg-muted); stroke-linecap: butt; }
+    &.high circle + circle { stroke: var(--studio-state-warn); }
+  }
+
+  .m-provider {
+    h3 {
+      display: flex;
+      justify-content: space-between;
+      gap: var(--studio-spacing-2);
+      font-size: var(--studio-mobile-card);
+      font-weight: 600;
+      color: var(--studio-fg-strong);
+      font-variant-numeric: tabular-nums;
+    }
+
+    p { font-size: var(--studio-mobile-small); color: var(--studio-fg-muted); font-variant-numeric: tabular-nums; }
+    app-status-indicator { font-size: var(--studio-mobile-small); }
+    .m-meter { margin: var(--studio-spacing-2) 0; }
+  }
+
+  .m-meter {
+    position: relative;
+    display: block;
+    height: 6px;
+    border-radius: 3px;
+    background: var(--studio-border);
+
+    i { display: block; height: 100%; border-radius: 3px; background: var(--studio-accent); }
+    i.high { background: var(--studio-state-warn); }
+
+    // The part of the week that is over.
+    u { position: absolute; top: -3px; width: 2px; height: 12px; border-radius: 1px; background: var(--studio-fg-strong); }
+  }
+
+  .m-link {
+    min-height: var(--studio-mobile-tap);
+    display: inline-flex;
+    align-items: center;
+    color: var(--studio-accent);
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 3px;
+
+    &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
+  }
+
+  .m-link--left { align-self: flex-start; }
+
+  .m-hello-line {
+    display: flex;
+    align-items: center;
+    gap: var(--studio-spacing-3);
+    min-height: 44px;
+    // Keeps the face clear of the line "Offline", which lies in the padding above.
+    margin-top: var(--studio-spacing-2);
+    color: var(--studio-fg-muted);
+
+    .m-end-cell { margin-left: auto; }
+  }
+
+  .m-row p.m-plain { font-size: var(--studio-mobile-body); color: var(--studio-fg); }
+
+  .m-need {
+    gap: 0;
+    padding: var(--studio-spacing-1) var(--studio-spacing-4) var(--studio-spacing-4);
+    border-color: var(--studio-accent);
+
+    .btn { margin-top: var(--studio-spacing-2); }
+  }
+
+  .m-needrow {
+    display: flex;
+    align-items: center;
+    gap: var(--studio-spacing-3);
+    min-height: 64px;
+    padding: calc(var(--studio-spacing-3) + #{$half}) 0;
+
+    + .m-needrow { border-top: 1px solid var(--studio-border); }
+    > div { flex: 1; min-width: 0; }
+
+    p {
+      margin-top: $half;
+      font-size: var(--studio-mobile-small);
+      line-height: 1.45;
+      color: var(--studio-fg-muted);
+    }
+  }
+
+  .m-needrow > svg,
+  .m-row > svg:last-child { width: 20px; height: 20px; color: var(--studio-fg-muted); }
+
+  .m-day {
+    color: var(--studio-fg-muted);
+
+    b {
+      font-size: var(--studio-mobile-title);
+      line-height: 1.15;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--studio-fg-strong);
+      font-variant-numeric: tabular-nums;
+    }
   }
 }
