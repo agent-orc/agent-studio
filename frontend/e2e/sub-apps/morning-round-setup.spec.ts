@@ -74,12 +74,12 @@ test.describe('desktop at 1440 px', () => {
     await expect(jordan).toContainText('Jordan');
     await expect(jordan).toContainText('11 min');
     await expect(jordan).toContainText('15k');
-    await expect(page.getByTestId('round-setup-run-TMI-3').getByTestId('round-setup-reason')).toHaveText('No host was free for 20 minutes.');
+    await expect(page.getByTestId('round-setup-run-TMI-3').getByTestId('round-setup-reason')).toHaveText('No host could take the session in time.');
     const earlier = page.getByTestId('round-setup-earlier').getByRole('row');
     await expect(earlier).toHaveCount(8);
     await expect(earlier.nth(1)).toContainText('5 of 6');
     await expect(earlier.nth(2)).toContainText('Alex');
-    await expect(earlier.nth(5)).toContainText('Riley (Review): The answer was too long.');
+    await expect(earlier.nth(5)).toContainText('Riley (Review): The text did not pass the check.');
     expectListed(backend);
   });
 
@@ -121,9 +121,15 @@ test.describe('desktop at 1440 px', () => {
     await refuse(409, { errorCode: 'switched-off', error: 'The morning round of this project is switched off.' });
     await page.getByTestId('round-setup-again-TMI-6').click();
     await expect(other.getByTestId('round-setup-refused')).toHaveText('The morning round of this project is switched off.');
-    await refuse(409, { errorCode: 'run-active', runId: 'again' });
+    await refuse(409, { errorCode: 'run-active', error: 'A run of this project is not finished yet.', runId: 'again' });
     await page.getByTestId('round-setup-again-TMI-6').click();
-    await expect(other.getByTestId('round-setup-refused')).toHaveText('Members are still writing. Try again when they are finished.');
+    await expect(other.getByTestId('round-setup-refused')).toHaveText('A run of this project is not finished yet.');
+    await refuse(503, { errorCode: 'studio-starting', error: 'Studio is still loading the cards. Try again in a minute.' });
+    await page.getByTestId('round-setup-again-TMI-6').click();
+    await expect(other.getByTestId('round-setup-refused')).toHaveText('Studio is still loading the cards. Try again in a minute.');
+    await refuse(409, { errorCode: 'nothing-to-run', error: 'No member has something new to write.' });
+    await page.getByTestId('round-setup-again-TMI-6').click();
+    await expect(other.getByTestId('round-setup-refused')).toHaveText('No member has something new to write.');
     expectListed(backend);
   });
 

@@ -37,7 +37,7 @@
     } @else if (minutes().current) {
       <app-round-minutes [project]="shown" [stops]="stops()" />
     } @else {
-      <app-round-start [stops]="stops()" [project]="shown" [incomplete]="round.incomplete()" (retry)="round.retry()" />
+      <app-round-start [stops]="stops()" [project]="shown" />
     }
   </div>
 } @else if (round.projects.hasValue()) {

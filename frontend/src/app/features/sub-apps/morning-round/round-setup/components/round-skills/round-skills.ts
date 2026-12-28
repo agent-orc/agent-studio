@@ -1,9 +1,10 @@
 import { ChangeDetectionStrategy, Component, ElementRef, computed, inject, input, output, viewChild } from '@angular/core';
 import { NowTickService } from '../../../../../../services/now-tick.service';
 import { SubAppRouteService } from '../../../../services/sub-app-route.service';
-import { roundSubPath, SETUP } from '../../../models/round-address';
+import { SETUP } from '../../../models/round-address';
 import type { RoundProject } from '../../../models/round-project';
 import { inSentence, momentText } from '../../../models/round-text';
+import { MorningRoundService } from '../../../services/morning-round.service';
 import { skillWish, type WishSubject } from '../../models/round-skill';
 import { loaded } from '../../models/setup-part';
 import { RoundSetupService } from '../../services/round-setup.service';
@@ -20,6 +21,7 @@ import { SetupPartNoteComponent } from '../setup-part-note/setup-part-note';
 })
 export class RoundSkillsComponent {
   private readonly route = inject(SubAppRouteService);
+  private readonly round = inject(MorningRoundService);
   private readonly now = inject(NowTickService).now;
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly heading = viewChild<ElementRef<HTMLElement>>('heading');
@@ -34,7 +36,7 @@ export class RoundSkillsComponent {
   private readonly skills = computed(() => loaded(this.setup.skills()) ?? []);
   protected readonly entries = computed(() => {
     const nameOf = (roleId: string | null) => this.skills().find(skill => skill.roleId === roleId)?.name;
-    const entry = (roleId: string | null) => ({ roleId, href: this.route.href(roundSubPath(this.project().segment, SETUP, roleId)), open: roleId === this.role() });
+    const entry = (roleId: string | null) => ({ roleId, href: this.route.href(this.round.subPath(this.project(), SETUP, roleId)), open: roleId === this.role() });
     const people = this.setup.people();
     return [
       { ...entry(null), picture: null, count: people.length, name: nameOf(null) ?? 'Shared skill', who: 'All members' },

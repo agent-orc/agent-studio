@@ -1,7 +1,8 @@
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 import { NowTickService } from '../../../../../../services/now-tick.service';
 import { clock, momentText } from '../../../models/round-text';
-import { durationText, isOpen, reasonText, reportsText, startedByText, tokenText } from '../../models/round-run';
+import { reasonText } from '../../../models/round-page';
+import { durationText, isOpen, reportsText, startedByText, tokenText } from '../../models/round-run';
 import { loaded } from '../../models/setup-part';
 import { RoundSetupService } from '../../services/round-setup.service';
 import { SetupPartNoteComponent } from '../setup-part-note/setup-part-note';
@@ -26,7 +27,7 @@ export class EarlierRunsComponent {
       return {
         id: run.id, start: moment.includes(':') ? moment : `${moment}, ${clock(at)}`, startedBy: startedByText(run), reports: reportsText(run),
         tokens: tokenText(run.tokens), time: isOpen(run) ? 'Still writing' : durationText(run.startedAtUtc, run.finishedAtUtc),
-        reasons: run.members.filter(member => member.state === 'failed').map(member => `${this.setup.label(member.roleId)}: ${reasonText(member)}`),
+        reasons: run.members.filter(member => member.state === 'failed').map(member => `${this.setup.label(member.roleId)}: ${reasonText(member.reason)}`),
       };
     });
   });

@@ -1,8 +1,9 @@
 import { ChangeDetectionStrategy, Component, Injector, afterNextRender, computed, effect, inject, input, linkedSignal, signal, untracked, viewChild } from '@angular/core';
 import { StudioIconComponent } from '@studio/ui/components/studio-icon/studio-icon.component';
 import { SubAppRouteService } from '../../services/sub-app-route.service';
-import { ALL, SETUP, roundSubPath } from '../models/round-address';
+import { ALL, SETUP } from '../models/round-address';
 import type { RoundProject } from '../models/round-project';
+import { MorningRoundService } from '../services/morning-round.service';
 import { EarlierRunsComponent } from './components/earlier-runs/earlier-runs';
 import { RoundScheduleComponent } from './components/round-schedule/round-schedule';
 import { RoundSkillsComponent } from './components/round-skills/round-skills';
@@ -24,6 +25,7 @@ import { RoundSetupService } from './services/round-setup.service';
 export class RoundSetupComponent {
   private readonly route = inject(SubAppRouteService);
   private readonly injector = inject(Injector);
+  private readonly round = inject(MorningRoundService);
   private readonly setup = inject(RoundSetupService);
   private readonly skillsCard = viewChild.required(RoundSkillsComponent);
 
@@ -54,7 +56,7 @@ export class RoundSetupComponent {
   }
 
   protected open(roleId: string | null): void {
-    if (roleId !== this.member()) this.route.open(roundSubPath(this.project().segment, SETUP, roleId));
+    if (roleId !== this.member()) this.route.open(this.round.subPath(this.project(), SETUP, roleId));
     this.wanted.set(true);
   }
 }

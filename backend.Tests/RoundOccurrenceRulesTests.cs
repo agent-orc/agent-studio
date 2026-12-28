@@ -1,0 +1,141 @@
+using AgentStudio.MorningRound;
+using AgentStudio.TeamMembers;
+using Xunit;
+
+namespace AgentStudio.Tests;
+
+// clock-independent: every rule gets its time as an argument.
+/// <summary>AGT-5544: when a round starts, who is due, and what a session makes of its member.</summary>
+public sealed class RoundOccurrenceRulesTests
+{
+    private static readonly TimeZoneInfo Berlin = TimeZoneInfo.FindSystemTimeZoneById("Europe/Berlin");
+    private static readonly DateOnly Tuesday = new(2026, 11, 10);
+    private static readonly DateTime SevenInBerlin = Utc(2026, 11, 10, 6);
+    private static readonly StoredRoundSettings On = new(true, RoundDays.Working, "07:00", DateTime.UnixEpoch);
+
+    private static DateTime Utc(int year, int month, int day, int hour, int minute = 0) => new(year, month, day, hour, minute, 0, DateTimeKind.Utc);
+
+    [Fact]
+    public void The_run_of_a_day_starts_once_and_at_its_time()
+    {
+        Assert.Null(RoundRunPolicy.Due(On, [], SevenInBerlin.AddSeconds(-1), Berlin));
+        Assert.Equal((Tuesday, SevenInBerlin), RoundRunPolicy.Due(On, [], SevenInBerlin.AddMinutes(3), Berlin));
+        var ran = Run() with { FinishedAtUtc = SevenInBerlin.AddMinutes(10) };
+        Assert.Null(RoundRunPolicy.Due(On, [ran], SevenInBerlin.AddHours(1), Berlin));
+        // Another start time on the same day is no second round.
+        Assert.Null(RoundRunPolicy.Due(On with { Start = "08:00" }, [ran], SevenInBerlin.AddHours(2), Berlin));
+        Assert.Null(RoundRunPolicy.Due(On with { Enabled = false }, [], SevenInBerlin, Berlin));
+        // Switched on in the afternoon, the round starts the next morning.
+        Assert.Null(RoundRunPolicy.Due(On with { ChangedAtUtc = SevenInBerlin.AddHours(6) }, [], SevenInBerlin.AddHours(7), Berlin));
+    }
+
+    [Fact]
+    public void A_run_of_a_person_holds_the_daily_one_back_until_it_ends()
+    {
+        var manual = Run() with { Id = "manual-1", StartedAtUtc = SevenInBerlin.AddMinutes(-5), StartedBy = RoundStartedBy.Person("owner") };
+        Assert.Null(RoundRunPolicy.Due(On, [manual], SevenInBerlin, Berlin));
+        var ended = manual with { FinishedAtUtc = SevenInBerlin.AddMinutes(8) };
+        Assert.Equal((Tuesday, SevenInBerlin.AddMinutes(8)), RoundRunPolicy.Due(On, [ended], SevenInBerlin.AddMinutes(9), Berlin));
+    }
+
+    [Fact]
+    public void Saturday_and_Sunday_run_only_with_all_days()
+    {
+        var friday = Utc(2026, 11, 13, 6);
+        foreach (var weekend in new[] { friday.AddDays(1), friday.AddDays(2) })
+        {
+            Assert.Null(RoundRunPolicy.Due(On, [], weekend, Berlin));
+            Assert.NotNull(RoundRunPolicy.Due(On with { Days = RoundDays.All }, [], weekend, Berlin));
+        }
+        Assert.Equal(friday.AddDays(3), RoundRunPolicy.NextStart(On, friday, Berlin));
+        Assert.Equal(friday.AddDays(1), RoundRunPolicy.NextStart(On with { Days = RoundDays.All }, friday, Berlin));
+        Assert.Null(RoundRunPolicy.NextStart(On with { Enabled = false }, friday, Berlin));
+    }
+
+    [Fact]
+    public void The_start_keeps_its_local_time_over_a_time_change()
+    {
+        var all = On with { Days = RoundDays.All };
+        // Berlin leaves summer time on 25 October 2026 and enters it on 28 March 2027.
+        Assert.Equal(Utc(2026, 10, 24, 5), RoundRunPolicy.NextStart(all, Utc(2026, 10, 24, 0), Berlin));
+        Assert.Equal(Utc(2026, 10, 25, 6), RoundRunPolicy.NextStart(all, Utc(2026, 10, 24, 5), Berlin));
+        Assert.Equal(Utc(2027, 3, 28, 5), RoundRunPolicy.NextStart(all, Utc(2027, 3, 27, 6), Berlin));
+        // The day keeps one run although it has 25 hours.
+        var run = Run() with { Id = RoundRunPolicy.DailyId(new(2026, 10, 25)), Date = new(2026, 10, 25), FinishedAtUtc = Utc(2026, 10, 25, 6, 10) };
+        Assert.Null(RoundRunPolicy.Due(all, [run], Utc(2026, 10, 25, 22, 59), Berlin));
+        // A clock that skips the start hour starts at the first time after the gap.
+        Assert.Equal(Utc(2027, 3, 28, 1), RoundOccurrence.StartAt(new(2027, 3, 28), new TimeOnly(2, 0), Berlin));
+    }
+
+    [Fact]
+    public void The_chief_of_staff_starts_after_the_others_or_twenty_minutes_later()
+    {
+        var run = Run();
+        Assert.Null(Chief(RoundRunPolicy.WithChiefDue(run, SevenInBerlin.AddMinutes(19))).DueAtUtc);
+        Assert.Equal(SevenInBerlin.AddMinutes(20), Chief(RoundRunPolicy.WithChiefDue(run, SevenInBerlin.AddMinutes(20))).DueAtUtc);
+
+        var quality = run.Members[1] with { State = RoundRunMemberStates.Written, FinishedAtUtc = SevenInBerlin.AddMinutes(4) };
+        Assert.Equal(SevenInBerlin.AddMinutes(4), Chief(RoundRunPolicy.WithChiefDue(RoundRunPolicy.Replace(run, quality), SevenInBerlin.AddMinutes(5))).DueAtUtc);
+
+        static StoredRoundMember Chief(StoredRoundRun run) => run.Members[0];
+    }
+
+    [Fact]
+    public void A_member_without_a_session_fails_with_no_host_after_twenty_minutes()
+    {
+        var member = Run().Members[1];
+        Assert.True(RoundRunPolicy.MayStart(member, SevenInBerlin.AddMinutes(19)));
+        Assert.Same(member, RoundRunPolicy.Read(member, null, false, SevenInBerlin.AddMinutes(19)));
+        Assert.False(RoundRunPolicy.MayStart(member, SevenInBerlin.AddMinutes(20)));
+        var failed = RoundRunPolicy.Read(member, null, false, SevenInBerlin.AddMinutes(20));
+        Assert.Equal((RoundRunMemberStates.Failed, RoundOccurrence.NoHost), (failed.State, failed.Reason));
+    }
+
+    [Fact]
+    public void News_is_a_fact_with_another_value_than_in_the_last_text()
+    {
+        Dictionary<string, string> Values(string open) => new() { ["bugs.open"] = open };
+        var last = new RoundPast(Tuesday, Values("4"));
+        Assert.False(RoundRunPolicy.HasNews(Values("4"), last));
+        Assert.True(RoundRunPolicy.HasNews(Values("5"), last));
+        Assert.True(RoundRunPolicy.HasNews(new Dictionary<string, string>(), last));
+        Assert.True(RoundRunPolicy.HasNews(Values("4"), null));
+    }
+
+    [Fact]
+    public void A_later_failed_run_does_not_hide_the_last_text()
+    {
+        var written = Run() with { FinishedAtUtc = SevenInBerlin.AddMinutes(9), Members = [Run().Members[1] with
+            { State = RoundRunMemberStates.Written, Values = new Dictionary<string, string> { ["bugs.open"] = "4" } }] };
+        var failed = Run() with { Id = "manual-1", StartedAtUtc = SevenInBerlin.AddHours(1), Members = [Run().Members[1].Fail(RoundOccurrence.NoHost, SevenInBerlin)] };
+        Assert.Equal("4", RoundRunPolicy.LastText([failed, written], "quality-1", _ => true)!.Values["bugs.open"]);
+    }
+
+    [Theory]
+    [InlineData("round:PROJ-9:2026-11-10:daily-2026-11-10", true, false)]
+    [InlineData("round:PROJ-9:2026-11-10:manual-1:over", true, true)]
+    [InlineData("round:PROJ-9:10.11.2026:manual-1", false, false)]
+    [InlineData("goal:PROJ-9:AGT-G1", false, false)]
+    [InlineData(null, false, false)]
+    public void The_reference_of_a_session_is_read_back(string? text, bool valid, bool overLimit)
+    {
+        var reference = RoundReference.Parse(text);
+        Assert.Equal(valid, reference is not null);
+        if (reference is not null) Assert.Equal((text, "PROJ-9", overLimit), (reference.ToString(), reference.ProjectId, reference.OverLimit));
+    }
+
+    [Fact]
+    public void Settings_need_all_three_known_fields()
+    {
+        Assert.Equal(new(true, "all", "06:00", SevenInBerlin), RoundRunPolicy.Settings(new(true, "all", "06:00"), SevenInBerlin));
+        foreach (var wrong in new RoundSettingsInput?[] { null, new(null, "all", "06:00"), new(true, "weekend", "06:00"), new(true, "all", "09:00"), new(true, "all", null) })
+            Assert.Null(RoundRunPolicy.Settings(wrong, SevenInBerlin));
+        Assert.False(StoredRoundSettings.Default.Enabled);
+    }
+
+    private static StoredRoundRun Run() => new(RoundRunPolicy.DailyId(Tuesday), Tuesday, SevenInBerlin, null, RoundStartedBy.Schedule, false,
+    [
+        new("chief-1", RoundTeam.ChiefOfStaff, null),
+        new("quality-1", RoundTeam.QualityLead, SevenInBerlin),
+    ]);
+}

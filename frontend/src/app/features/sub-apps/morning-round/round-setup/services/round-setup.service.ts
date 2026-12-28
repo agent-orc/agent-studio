@@ -62,7 +62,7 @@ export class RoundSetupService {
     const project = this.project();
     return project && {
       schedule: new SaveQueue<RoundSchedule>(schedule => this.sendSchedule(project, schedule)),
-      choices: new Map(ROUND_ROLES.map(role => [role.id, new SaveQueue<WidgetChoice>(choice => this.sendChoice(project, role.id, choice))])),
+      choices: new Map<string, SaveQueue<WidgetChoice>>(ROUND_ROLES.map(role => [role.id, new SaveQueue<WidgetChoice>(choice => this.sendChoice(project, role.id, choice))])),
     };
   });
 

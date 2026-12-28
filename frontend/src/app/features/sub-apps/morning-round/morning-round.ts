@@ -11,7 +11,7 @@ import { RoundMemberComponent } from './components/round-member/round-member';
 import { RoundMinutesComponent } from './components/round-minutes/round-minutes';
 import { RoundRailComponent } from './components/round-rail/round-rail';
 import { RoundStartComponent } from './components/round-start/round-start';
-import { ALL, MINUTES, SETUP, parseRoundAddress, roundSubPath } from './models/round-address';
+import { ALL, MINUTES, SETUP, parseRoundAddress } from './models/round-address';
 import { findRoundProject } from './models/round-project';
 import { counted } from './models/round-text';
 import { MorningRoundService } from './services/morning-round.service';
@@ -56,7 +56,8 @@ export class MorningRoundComponent {
   protected readonly round = inject(MorningRoundService);
 
   protected readonly projects = computed(() => this.round.projects.hasValue() ? this.round.projects.value() : []);
-  private readonly address = computed(() => parseRoundAddress(this.route.route()?.subPath ?? []));
+  private readonly address = computed(() => parseRoundAddress(this.route.route()?.subPath ?? [],
+    segment => findRoundProject(this.projects(), segment) !== null));
   /** The page is for the Owner and this person is not: it says so, and nothing is read. */
   protected readonly closed = computed(() => this.address().page === SETUP && !this.session.owner());
   /** The project the address names; the one shown last, or the first one, while it names none. */
@@ -108,7 +109,7 @@ export class MorningRoundComponent {
         if (project?.id !== this.round.project()?.id) this.round.project.set(project);
         if (!project) return;
         writeLastProject(project.id);
-        const complete = roundSubPath(project.segment, page, member);
+        const complete = this.round.subPath(project, page, member);
         if (address !== complete.join('/')) this.route.open(complete, true);
       });
     });

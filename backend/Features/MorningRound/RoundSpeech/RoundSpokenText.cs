@@ -9,12 +9,12 @@ internal static partial class RoundSpokenText
     internal const int MostParts = 4;
 
     /// <summary>
-    /// Up to four parts: the main sentence, then the details. A fifth sentence joins the last part, so nothing the
-    /// member wrote is left out.
+    /// Up to four parts: the texts the member wrote for the voice. A text without them is read as the main sentence,
+    /// then the details; a fifth sentence joins the last part, so nothing the member wrote is left out.
     /// </summary>
     internal static IReadOnlyList<string> Parts(RoundTextV1 text)
     {
-        var sentences = new[] { text.Say }.Concat(text.Details).Select(sentence => Speakable(sentence, text.Facts))
+        var sentences = (text.Spoken ?? [text.Say, .. text.Details]).Select(sentence => Speakable(sentence, text.Facts))
             .Where(sentence => sentence.Length > 0).ToArray();
         return sentences.Length <= MostParts ? sentences
             : [.. sentences.Take(MostParts - 1), string.Join(' ', sentences.Skip(MostParts - 1).Select(Closed))];

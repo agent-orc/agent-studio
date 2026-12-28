@@ -369,15 +369,20 @@ AgentStudio.ModelRouting.ModelMigrationCatalogRegistry | Singleton | AgentStudio
 AgentStudio.ModelRouting.ModelQualificationService | Singleton | AgentStudio.ModelRouting.ModelQualificationService
 AgentStudio.ModelRouting.ModelRoutingPolicyRegistry | Singleton | AgentStudio.ModelRouting.ModelRoutingPolicyRegistry
 AgentStudio.ModelRouting.ModelRoutingPolicyStateStore | Singleton | AgentStudio.ModelRouting.ModelRoutingPolicyStateStore
+AgentStudio.MorningRound.MorningRoundRuns | Singleton | AgentStudio.MorningRound.MorningRoundRuns
 AgentStudio.MorningRound.MorningRoundService | Singleton | AgentStudio.MorningRound.MorningRoundService
 AgentStudio.MorningRound.MorningRoundStore | Singleton | AgentStudio.MorningRound.MorningRoundStore
 AgentStudio.MorningRound.RoundBoardService | Singleton | AgentStudio.MorningRound.RoundBoardService
 AgentStudio.MorningRound.RoundChoiceStore | Singleton | AgentStudio.MorningRound.RoundChoiceStore
 AgentStudio.MorningRound.RoundDeploySource | Singleton | AgentStudio.MorningRound.RoundDeploySource
 AgentStudio.MorningRound.RoundFigureStore | Singleton | AgentStudio.MorningRound.RoundFigureStore
+AgentStudio.MorningRound.RoundGrounds | Singleton | AgentStudio.MorningRound.RoundGrounds
 AgentStudio.MorningRound.RoundQualitySource | Singleton | AgentStudio.MorningRound.RoundQualitySource
 AgentStudio.MorningRound.RoundQuotaSource | Singleton | AgentStudio.MorningRound.RoundQuotaSource
 AgentStudio.MorningRound.RoundReadingCache | Singleton | AgentStudio.MorningRound.RoundReadingCache
+AgentStudio.MorningRound.RoundRunStore | Singleton | AgentStudio.MorningRound.RoundRunStore
+AgentStudio.MorningRound.RoundSessions | Singleton | AgentStudio.MorningRound.RoundSessions
+AgentStudio.MorningRound.RoundSkills | Singleton | AgentStudio.MorningRound.RoundSkills
 AgentStudio.MorningRound.RoundSpeechService | Singleton | AgentStudio.MorningRound.RoundSpeechService
 AgentStudio.MorningRound.RoundSpeechSignal | Singleton | AgentStudio.MorningRound.RoundSpeechSignal
 AgentStudio.MorningRound.RoundTeamSource | Singleton | AgentStudio.MorningRound.RoundTeamSource
@@ -934,6 +939,7 @@ AgentStudio.TeamMembers.IChroniclerTriggerSource | Singleton | AgentStudio.TeamM
 AgentStudio.TeamMembers.IChroniclerTriggerSource | Singleton | AgentStudio.TeamMembers.ChroniclerConceptTriggers
 AgentStudio.TeamMembers.IChroniclerTriggerSource | Singleton | AgentStudio.TeamMembers.ChroniclerGoalTriggers
 AgentStudio.TeamMembers.ILineGuardianClassifier | Singleton | AgentStudio.TeamMembers.LineGuardianClassifier
+AgentStudio.TeamMembers.IRoundSessions | Singleton | factory -> AgentStudio.TeamMembers.IRoundSessions
 AgentStudio.TeamMembers.ISteeringProjectRevision | Singleton | AgentStudio.TeamMembers.GitSteeringProjectRevision
 AgentStudio.TeamMembers.ISteeringRevisionHistory | Singleton | AgentStudio.TeamMembers.GitSteeringRevisionHistory
 AgentStudio.TeamMembers.ITeamChatDecisionCoordinator | Singleton | factory -> AgentStudio.TeamMembers.ITeamChatDecisionCoordinator

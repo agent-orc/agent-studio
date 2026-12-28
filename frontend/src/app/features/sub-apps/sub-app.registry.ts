@@ -71,21 +71,24 @@ export const SUB_APPS: readonly SubAppManifest[] = [
       'GET /api/projects/{project}/bugs',
       'GET /api/projects/{project}/cycle-time',
       'GET /api/usage/cockpit',
-      // The texts, figures and charts of the round, and the runs that wrote the texts.
+      // The texts, figures and charts of the round, its schedule, and the runs that wrote the texts.
       'GET /api/projects/{project}/morning-round',
       'GET /api/projects/{project}/morning-round/board',
+      'GET /api/projects/{project}/morning-round/settings',
       'GET /api/projects/{project}/morning-round/runs',
+      // What a run would cost; it starts nothing.
+      'POST /api/projects/{project}/morning-round/runs/plan',
       // The lanes of the cards a text names; the keys are the body.
       'POST /api/tasks/reference-status',
       // One open question; the detail takes its query as a body.
       'POST /api/operator/attention/detail',
       'GET /api/auth/iam/operator-approvals',
       'GET /api/decision-records/{id}',
-      // Schedule and skills, for the Owner; it reads the runs and the board as well.
-      'GET /api/projects/{project}/morning-round/settings',
+      // Schedule and skills, for the Owner; it reads the schedule, the runs and the board as well.
       'GET /api/projects/{project}/morning-round/skills',
     ],
     actions: [
+      'POST /api/projects/{project}/morning-round/runs',
       'POST /api/tasks/{card}/decision',
       'POST /api/projects/{project}/workbenches/{dossier}/decisions/prepare',
       'POST /api/projects/{project}/workbenches/{dossier}/decisions/confirm',
@@ -99,7 +102,6 @@ export const SUB_APPS: readonly SubAppManifest[] = [
       'POST /api/v1/studio/auth/step-up',
       'POST /api/v1/studio/auth/passkeys/step-up-options',
       'PUT /api/projects/{project}/morning-round/settings',
-      'POST /api/projects/{project}/morning-round/runs',
       'PUT /api/projects/{project}/morning-round/board/{role}/choice',
       // A suggestion becomes a card.
       'POST /api/tasks',

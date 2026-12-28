@@ -38,7 +38,7 @@ export const reports = TEAM.map((member, index) => ({
 /** One waiting item of the attention brief. */
 export interface Question {
   occurrenceId: string; subjectKind: string; subjectKey: string; group: string; title: string; waitingSince: string;
-  shortText?: string; project?: string; projectName?: string; cardKey?: string; decisionId?: string; heldCards?: number;
+  shortText?: string; project?: string; projectName?: string; cardKey?: string; decisionId?: string; heldCards?: number; dueAt?: string;
 }
 
 const known = <T>(value: T) => ({ state: 'known', value });
@@ -121,9 +121,9 @@ export async function mockRound(page: Page, absent: readonly string[] = []): Pro
     { cliId: 'claude', subscriptionKey: 'a', primary: true, fetchedAt: '2026-12-28T08:05:00Z', ttlSeconds: 600, suspicious: false, availability: { status: 'complete' },
       windows: [{ id: 'claude/weekly', label: 'Current week (all models)', usedPct: 64, resetAtUtc: '2026-12-31T08:00:00Z', resetLabel: null, suspiciousReason: null }] },
   ] }));
-  // Without a round of the texts, and on a Studio without the board and the runs.
+  // A server without a round, a board, a schedule and runs; `mockBoard` adds them.
   await page.route(/\/morning-round(?:\?.*)?$/, route => json(route, { projectId: 'PROJ-001', date: null, members: [] }));
-  await page.route('**/api/projects/*/morning-round/{board,runs}**', route => route.fulfill({ status: 404, body: '' }));
+  await page.route(/\/api\/projects\/[^/]+\/morning-round\/(board|settings|runs)/, route => route.fulfill({ status: 404, body: '' }));
   return { ...boot, sent };
 }
 

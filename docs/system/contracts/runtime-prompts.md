@@ -19,6 +19,10 @@ about when it runs. The service resolves content in this order:
    `project-settings.json` value at `pipelineSteps[<step>].prompt` replaces the
    effective content for that use.
 
+The seven skills of the morning round in `prompts/runtime/morning-round/` have
+no application-wide override. A project replaces one with its own file, see
+[Runs of the morning round](filesystem.md#runs-of-the-morning-round-agt-5544).
+
 Project overrides remain project configuration. They do not modify the shipped
 Markdown or the application-wide override. Callers that use a project override
 must pass it through `RuntimePromptService.UseProjectOverride` so the use is

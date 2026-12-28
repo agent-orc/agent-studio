@@ -111,15 +111,18 @@ internal sealed partial class TeamBriefReadModel
             foreach (var receipt in own.Where(receipt => receipt.State == TeamMemberOccurrenceStates.Failed))
             {
                 var (at, goal) = (receipt.FinishedAtUtc!.Value, GoalOccurrence.Target(receipt));
+                var round = RoundOccurrence.IsRound(receipt.WakeCause);
                 yield return (at, member.InstanceId!, () => new(at, member.InstanceId!, goal is not null
                     ? "Could not finish the goal check."
+                    : round ? "Could not finish the text for the morning round."
                     : TeamMemberSchedulingService.SessionCause(receipt) == TeamMemberSchedulingService.ManualRunTrigger
                         ? "Could not finish the session a person asked for." : "Could not finish the regular look.")
                 {
                     Target = goal is null ? null : GoalTarget(view, goal),
                     Result = TeamBriefOutcomes.Failed,
                     Reason = TeamBriefWorkPolicy.FailureReason(receipt.Reason),
-                    NextTryAt = TeamBriefWorkPolicy.NextTry(at, goal, own, planned[member.InstanceId!]),
+                    // The next round is a text for another day, so it is no second try.
+                    NextTryAt = round ? null : TeamBriefWorkPolicy.NextTry(at, goal, own, planned[member.InstanceId!]),
                 });
             }
         }

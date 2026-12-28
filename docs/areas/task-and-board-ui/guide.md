@@ -100,7 +100,10 @@ The morning round shows where one project stands, through the six people who ans
 | Element | Behaviour |
 |---|---|
 | Project | Stands under the name in the bar. With several projects it is a picker; the last one opens again on this device |
-| All | Six live figures and six people, each with the date and one sentence from the latest report. A figure or a person opens the page of the member. "Start the round" goes through all six and ends at the minutes. The number at a portrait counts the questions without an answer |
+| All | The round of the day as six tiles, each with one sentence, one number and a small chart. "Full report" opens the page of the member. "Start the round" goes through all six and ends at the minutes. The number at a portrait counts the questions without an answer |
+| Overview of a project | The same six tiles stand at the top, for the Owner only, when the project has a round or its round is switched on |
+| State of a tile | "<Name> is writing" or "Waits" during a run, "No report today" with the reason, "Not staffed", or "Report of <weekday>" for an older text. A date to answer by stands at the bottom. The figure stays in all states except while the member writes |
+| Run again | "Only new figures" names the members whose figures changed; "All six" writes every report again. Both show the tokens and what is left of today's limit. Above the limit, your click allows it once. The button is missing while the server cannot start a run |
 | One person | The report of one member: all six people at the top, the headline with a button to the matching Studio page, three key figures, the charts the member chose, the text in four parts ("What happened", "Why", "What I do next", "What I do not know"), the comparison, and "How this report was made". "Previous" and "Next" lead through all six |
 | Marks and sources | The text and each prepared answer say "Proven", "Derived" or "Unknown" and link their sources. A card shows the lane it is in now |
 | Prepared questions | A tap opens the answer the member wrote with the report. It asks no model and saves nothing |
@@ -111,7 +114,7 @@ The morning round shows where one project stands, through the six people who ans
 | Second factor | Answers that need it wait until the others are sent. Each one has its own confirmation |
 | Read aloud | Off by default. The Owner switches on "Read the morning round aloud" in the project settings under General. The texts then go to Google, which turns them into sound; in the free tier Google may use them. The same place shows the monthly limit of the workspace, 5 US dollars by default, and the amount used, calculated from the list price |
 | Leaving | Chosen answers live in the open page only. Studio asks before you leave while some are not sent |
-| Old report | A report older than one day is shown as "Last report" with its date and age, not as the text of today |
+| Old report | On the page of a member, a report older than one day is shown as "Last report" with its date and age, not as the text of today |
 | Not staffed | Nobody holds this role in the project or its workspace. The figures stay, without a text |
 | Not available | Studio could not read this part. The other parts stay; "Load missing parts again" repeats only what failed |
 | Schedule and skills | For the Owner, at `#/apps/morning-round/setup` or through project settings, General, Team, "Morning round". Everybody else reads "Only the Owner can open this page" |

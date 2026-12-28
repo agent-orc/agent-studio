@@ -66,9 +66,9 @@ export async function mockSetup(page: Page): Promise<SetupBackend> {
     traffic, writes: [],
     settings: { enabled: true, days: 'working', start: '07:00', tokenLimit: 200_000, tokensUsedToday: 68_000, nextRunUtc: '2026-12-29T06:00:00Z' },
     runs: [
-      runOf('today', '2026-12-28T06:00:00Z', { failed: { 'deployment-hosting': 'No host was free for 20 minutes.' } }),
+      runOf('today', '2026-12-28T06:00:00Z', { failed: { 'deployment-hosting': 'no-host' } }),
       runOf('fri-2', '2026-12-25T09:12:00Z', { only: 'quality-lead', by: 'Alex' }), runOf('fri', '2026-12-25T06:00:00Z'), runOf('thu', '2026-12-24T06:00:00Z'),
-      runOf('wed', '2026-12-23T06:00:00Z', { failed: { 'release-manager': 'The host did not report a result in time.', 'review-lead': 'The answer was too long.' } }),
+      runOf('wed', '2026-12-23T06:00:00Z', { failed: { 'release-manager': 'team-member-lease-expired', 'review-lead': 'round-text-refused' } }),
       runOf('tue', '2026-12-22T06:00:00Z'), runOf('mon', '2026-12-21T06:00:00Z'),
     ],
   };
@@ -100,7 +100,7 @@ export async function mockSetup(page: Page): Promise<SetupBackend> {
     const { instanceIds, allowOverLimit } = route.request().postDataJSON() as { instanceIds: string[]; allowOverLimit?: boolean };
     const left = backend.settings.tokenLimit - backend.settings.tokensUsedToday;
     if (left < 14_000 && !allowOverLimit) {
-      await route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ errorCode: 'over-limit', estimatedTokens: 14_000, tokensLeft: left }) });
+      await route.fulfill({ status: 409, contentType: 'application/json', body: JSON.stringify({ errorCode: 'over-limit', error: 'The run would use more tokens than the day has left.', estimatedTokens: 14_000, tokensLeft: left }) });
       return undefined;
     }
     backend.runs = [runOf('again', '2026-12-28T08:09:00Z', { only: TEAM[Number(instanceIds[0].slice(4)) - 1].role, by: 'Alex', open: true }), ...backend.runs];

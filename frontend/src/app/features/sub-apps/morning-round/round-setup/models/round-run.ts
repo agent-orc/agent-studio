@@ -118,13 +118,6 @@ export function reportsText(run: RoundRun): string {
   return `${run.members.filter(member => member.state === 'written').length} of ${run.members.length}`;
 }
 
-/** Why a member did not write. A bare code is no sentence, so it stands behind one. */
-export function reasonText(member: RoundRunMember): string {
-  const reason = member.reason?.trim();
-  if (!reason) return 'No reason was recorded.';
-  return /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(reason) ? `The report could not be written (${reason}).` : reason;
-}
-
 /** The day so far against the limit. */
 export function tokenBudget(used: number, limit: number): { readonly percent: number; readonly over: boolean; readonly words: string } {
   const over = used > limit;

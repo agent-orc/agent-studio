@@ -1,4 +1,5 @@
 import { studioProjectSlug } from '../../../../core/navigation/studio-project-slug.util';
+import { withRouteSegment } from '../../../../core/navigation/url-hash.util';
 import type { RegistryWorkspaceListItem } from '../../../../models/task.model';
 import { SETUP } from './round-address';
 
@@ -31,4 +32,9 @@ export function findRoundProject(projects: readonly RoundProject[], segment: str
   const wanted = segment.toLowerCase();
   return projects.find(project => project.segment.toLowerCase() === wanted || project.id.toLowerCase() === wanted)
     ?? projects.find(project => project.shortCode?.toLowerCase() === wanted || project.name.toLowerCase() === wanted) ?? null;
+}
+
+/** The address of a page of the round, also from a Studio page; the filters of other surfaces stay in it. */
+export function roundHref(project: RoundProject, page: string): string {
+  return withRouteSegment(window.location.hash, `/apps/morning-round/${encodeURIComponent(project.segment)}/${page}`);
 }

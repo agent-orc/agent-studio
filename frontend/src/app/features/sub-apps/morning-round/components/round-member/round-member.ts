@@ -8,6 +8,7 @@ import { NowTickService } from '../../../../../services/now-tick.service';
 import { TaskService } from '../../../../../services/task.service';
 import { ReportWidgetCardComponent } from '../../../../report-widgets';
 import { SubAppRouteService } from '../../../services/sub-app-route.service';
+import { SETUP } from '../../models/round-address';
 import { studioPageOf } from '../../models/round-figures';
 import { cardKeys, entryOf, madeBy, oldFigures, pageText, roundTime, roundTitle, runStateOf, type RoundRunState, type SourceContext } from '../../models/round-page';
 import type { RoundProject } from '../../models/round-project';
@@ -64,8 +65,8 @@ export class RoundMemberComponent {
     const { label, route } = studioPageOf(this.seat().role.figure, this.project());
     return { label, href: withRouteSegment(window.location.hash, route) };
   });
-  protected readonly setupHref = this.route.href(['setup']);
-  protected readonly roleSetupHref = computed(() => this.route.href(['setup', this.seat().role.id]));
+  protected readonly setupHref = computed(() => this.route.href(this.round.subPath(this.project(), SETUP)));
+  protected readonly roleSetupHref = computed(() => this.route.href(this.round.subPath(this.project(), SETUP, this.seat().role.id)));
 
   // The round and the text of this member.
   private readonly texts = computed(() => ready(this.round.texts()));

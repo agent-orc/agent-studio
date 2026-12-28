@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { barOf, durationText, reasonText, reportsText, runOfToday, scaleOf, tokenBudget, tokenText, writes, type RoundRun, type RoundRunMember } from './round-run';
+import { barOf, durationText, reportsText, runOfToday, scaleOf, tokenBudget, tokenText, writes, type RoundRun, type RoundRunMember } from './round-run';
 
 const BASE = new Date(2026, 11, 28, 7, 0).getTime();
 const at = (minutes: number) => new Date(BASE + minutes * 60_000).toISOString();
@@ -47,13 +47,10 @@ describe('the run of today', () => {
     expect(long.ticks.length).toBeLessThan(6);
   });
 
-  it('puts times, tokens and failures into words', () => {
+  it('puts times, tokens and reports into words', () => {
     expect([durationText(at(0), at(24)), durationText(at(0), at(65)), durationText(at(0), at(0)), durationText(at(0), null)]).toEqual(['24 min', '1 h 5 min', 'under 1 min', null]);
     expect([tokenText(0), tokenText(999), tokenText(81_400), tokenText(1_250_000)]).toEqual(['0', '999', '81k', '1,250k']);
     expect(reportsText(daily)).toBe('2 of 3');
-    expect(reasonText(daily.members[2])).toBe('No host was free.');
-    expect(reasonText(member('x', 0, 1, { reason: 'model-call-failed' }))).toBe('The report could not be written (model-call-failed).');
-    expect(reasonText(member('x', 0, 1))).toBe('No reason was recorded.');
   });
 
   it('measures the day against its limit', () => {

@@ -84,6 +84,7 @@ POST /api/projects/{projectName}/environments/{environmentId}/run-target-removal
 POST /api/projects/{projectName}/environments/{environmentId}/stop | Continue
 POST /api/projects/{projectName}/environments/{environmentId}/volumes/{volume}/backups | Start
 POST /api/projects/{projectName}/environments/{environmentId}/volumes/{volume}/backups/{backupId}/restore | Start
+POST /api/projects/{projectName}/morning-round/runs | Start
 POST /api/projects/{projectName}/pipeline-definition/deploy-steps | PostStep
 POST /api/projects/{projectName}/pipeline-definition/migration | PostStep
 POST /api/projects/{projectName}/pipeline-steps/{stepId}/probe | Preview

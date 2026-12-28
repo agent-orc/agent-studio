@@ -6,7 +6,8 @@ import { NowTickService } from '../../../../../../services/now-tick.service';
 import { SubAppRouteService } from '../../../../services/sub-app-route.service';
 import type { RoundProject } from '../../../models/round-project';
 import { clock } from '../../../models/round-text';
-import { barOf, durationText, reasonText, runOfToday, scaleOf, startedByText, tokenText, writes, type RunEntry } from '../../models/round-run';
+import { reasonText } from '../../../models/round-page';
+import { barOf, durationText, runOfToday, scaleOf, startedByText, tokenText, writes, type RunEntry } from '../../models/round-run';
 import { loaded } from '../../models/setup-part';
 import { RoundSetupService } from '../../services/round-setup.service';
 import { SetupPartNoteComponent } from '../setup-part-note/setup-part-note';
@@ -84,9 +85,9 @@ export class RoundTodayComponent {
       spoken: member.startedAtUtc && member.finishedAtUtc ? `${at(member.startedAtUtc)} to ${at(member.finishedAtUtc)}` : null,
       chips: names.map(name => ({ name, known: skills.some(skill => skill.name === name) })),
       tokens: tokenText(member.tokens),
-      failure: member.state === 'failed' ? reasonText(member) : null,
+      failure: member.state === 'failed' ? reasonText(member.reason) : null,
       again: again?.finishedAtUtc && again.state === 'written' ? `Again ${at(again.finishedAtUtc)}, ${tokenText(again.tokens)}` : null,
-      againFailure: again?.state === 'failed' ? reasonText(again) : null,
+      againFailure: again?.state === 'failed' ? reasonText(again.reason) : null,
     };
   }
 }
