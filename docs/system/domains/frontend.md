@@ -1223,8 +1223,11 @@ something is missing, then one row per topic with its most important value.
 
 Project basics uses the existing registry form on General, Repository and
 Agents and models, with only the corresponding form section visible.
-Repository contains the checkout notice, paths, URL, visibility, integration
-branch and human co-author. Its save bar stages the registry fields and
+Repository contains the URL, the checkout state with its read-only path,
+visibility, integration branch and human co-author, and the subfolder under
+**More options**. The overview lists the basics directly below **Finish project
+setup**. That group stays at the top of every topic while a step is missing, is
+the only notice for it on the page, and gives saved messages their next step. Its save bar stages the registry fields and
 repository metadata and applies their existing writes in sequence. The success
 message appears after the last write. A failed write names the field that was
 not saved and remains in the draft for retry or discard. Workspace default agent and usage caps are
@@ -2060,12 +2063,13 @@ occur. It is not a claim about tunnel transfer time.
   executed step, preserve A → B → A returns, and label missing legacy data as
   unknown rather than inferring local execution.
 - Project Settings starts with an editable **Project basics** section. It owns
-  the workspace, display name, short code, project colour, repository checkout,
-  CLI working directory, repository URL, and default coding CLI/model. It
+  the workspace, display name, short code, project colour, repository URL,
+  subfolder in the repository, and default coding CLI/model. The checkout path
+  is read-only text and is never sent (AGT-5514). It
   deliberately does not own runtime assignment state. These are the same basic
   groups shown during onboarding. Saving uses one
   `PUT /api/projects/{PROJ-NNN}` request, and clearing an optional value uses
-  its explicit `clear*` field rather than an empty path or URL. The adjacent
+  its explicit `clear*` field rather than an empty value. The adjacent
   execution-assignment card remains the UI owner for the runner and uses its
   dedicated `execution-runner` endpoint. Save feedback must not imply
   local-runner hot reload: changing the display name, repository checkout, or
@@ -2251,14 +2255,19 @@ occur. It is not a claim about tunnel transfer time.
   versioned call ledger is its data foundation, but this surface does not claim
   that call volume or cost measures outcome quality.
 - `frontend/src/app/features/shell/components/onboard-project-dialog/`: the
-  project onboarding workflow. Its roomy, scrollable form groups project
-  identity, repository paths/URL, and execution defaults without a source-type
-  selector. It opens from a workspace's "Add project" action in Workspace settings >
-  Workspaces (or the first-run checklist) with that workspace preselected,
-  calls `POST /api/projects`, then refreshes the registry so the new project
-  appears immediately in the portfolio and the Workspaces list. Required-field,
-  short-code, absolute-path, and HTTP(S)-URL errors stay visible without
-  discarding the values already entered.
+  project onboarding workflow (AGT-5514). It asks for name, short code,
+  workspace and repository, and keeps every other field in the shared closed
+  section `components/more-options`, whose closed line shows the current values.
+  The section opens by itself, with the focus on the field, only when one of its
+  values is missing or wrong. `onboard-repository-input` offers the repositories
+  the GitHub App reaches, a typed URL, a new repository and, on the local
+  profile only, a folder on this computer. After `POST /api/projects` the same
+  dialog shows the steps from `OnboardProjectRunService`: project created,
+  repository copied (read from `ServerCheckoutStore`), runner ready. It opens
+  from a workspace's "Add project" action in Workspace settings > Workspaces (or
+  the first-run checklist) with that workspace preselected, and the new project
+  appears immediately in the portfolio and the Workspaces list. Errors stay
+  visible without discarding the values already entered.
 
 ## Project Overview Contract
 

@@ -1,7 +1,5 @@
 using System.Collections.Concurrent;
-using System.Diagnostics;
 using AgentStudio.Diagnostics;
-using AgentStudio.Git;
 using AgentStudio.Security;
 using AgentStudio.TaskServer.Contracts;
 
@@ -157,7 +155,7 @@ public sealed class ProjectServerCheckoutService
         var project = _projects.FindById(projectId)
             ?? throw new KeyNotFoundException("Project is unavailable.");
         var origin = RepositoryUrl(project);
-        var checkout = ManagedPath(project);
+        var checkout = NetworkedRepositoryCheckout.FreePath(ManagedPath(project));
         var cloned = false;
         try
         {
@@ -169,8 +167,6 @@ public sealed class ProjectServerCheckoutService
                 : LocalFirstRunRepositoryProbe.TransportEnvironment(keyPath, credentialConfig);
             if (!string.IsNullOrWhiteSpace(project.RepositoryPath))
                 return Fail(project.Id, "This project already has a repository path.");
-            if (Directory.Exists(checkout) || File.Exists(checkout))
-                return Fail(project.Id, $"A folder already exists at {checkout}. Enter an existing checkout as the repository path in Project basics.");
 
             try
             {
@@ -186,11 +182,12 @@ public sealed class ProjectServerCheckoutService
                 return Fail(project.Id, $"The Studio server could not clone {origin}. {ex.Message}");
             }
             foreach (var args in LocalFirstRunGitSetup.CheckoutCredentialConfig(origin, transport, keyPath, credentialConfig))
-                if (!(await GitAsync(checkout, args, environment, ct)).Success)
+                if (!(await IntegrationBranchCheckout.GitAsync(checkout, args, environment, ct)).Success)
                     return Fail(project.Id, "The checkout was cloned, but its credential could not be configured.");
 
             Progress(project.Id, "checkout");
-            var branch = await CheckOutIntegrationBranchAsync(project, checkout, environment, ct);
+            var branch = await IntegrationBranchCheckout.CheckOutAsync(
+                checkout, _settings.Get(project.DisplayName).IntegrationBranch, environment, ct);
             if (branch.Error is not null) return Fail(project.Id, branch.Error);
 
             Progress(project.Id, "register");
@@ -215,28 +212,6 @@ public sealed class ProjectServerCheckoutService
                 catch (UnauthorizedAccessException ex) { SilentCatch.Note(ex, "ProjectServerCheckout: a failed clone stays for the next attempt to report"); }
             }
         }
-    }
-
-    private async Task<(string? Name, string? Error)> CheckOutIntegrationBranchAsync(ProjectRecord project,
-        string checkout, IReadOnlyDictionary<string, string?> environment, CancellationToken ct)
-    {
-        var configured = _settings.Get(project.DisplayName).IntegrationBranch?.Trim();
-        if (string.IsNullOrWhiteSpace(configured))
-        {
-            var (_, head) = await GitAsync(checkout, ["rev-parse", "--abbrev-ref", "HEAD"], environment, ct);
-            return (head.Trim(), null);
-        }
-        if (!(await GitAsync(checkout, ["check-ref-format", "--branch", configured], environment, ct)).Success)
-            return (null, $"The integration branch '{configured}' is not a valid branch name. Fix it in the project's Git settings.");
-        var remote = "refs/remotes/origin/" + configured;
-        var published = (await GitAsync(checkout, ["rev-parse", "--verify", "--quiet", remote], environment, ct)).Success;
-        // An unpublished integration branch starts at the default branch; the
-        // first integration publishes it.
-        var (checkedOut, _) = await GitAsync(checkout, published
-            ? ["checkout", "-B", configured, "--track", "origin/" + configured]
-            : ["checkout", "-B", configured], environment, ct);
-        return checkedOut ? (configured, null)
-            : (null, $"The checkout was cloned, but the integration branch '{configured}' could not be checked out.");
     }
 
     private ProjectServerCheckoutStatus Observe(ProjectRecord project)
@@ -276,28 +251,6 @@ public sealed class ProjectServerCheckoutService
         return storage is { Name: "tasks", Parent: { } owner } && owner.Name == project.Id && owner.Parent?.Name == "projects"
             ? NetworkedRepositoryCheckout.TryManagedPath(project.StorageLocation, project.Id)!
             : LocalStateRoot.Combine("AgentStudio", "repository-checkouts", project.Id);
-    }
-
-    private async Task<(bool Success, string Output)> GitAsync(string directory, IReadOnlyList<string> args,
-        IReadOnlyDictionary<string, string?> environment, CancellationToken ct)
-    {
-        var start = new ProcessStartInfo("git")
-        {
-            WorkingDirectory = directory,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        };
-        start.Environment["GIT_TERMINAL_PROMPT"] = "0";
-        start.Environment["GCM_INTERACTIVE"] = "Never";
-        foreach (var (key, value) in environment)
-            if (value is null) start.Environment.Remove(key);
-            else start.Environment[key] = value;
-        foreach (var arg in args) start.ArgumentList.Add(arg);
-        var result = await GitProcessBoundary.RunAsync(start, null, GitProcessBoundary.LongOperationTimeout, ct);
-        ct.ThrowIfCancellationRequested();
-        return (result.Success, result.StandardOutput);
     }
 }
 
