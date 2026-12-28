@@ -9,6 +9,8 @@ import { daysBetween, dayOf, reportDay } from './round-text';
 export interface RoundTile {
   readonly role: RoundRole;
   readonly name: string;
+  /** The member whose spoken text the tile offers; null while nobody holds the role or the member writes. */
+  readonly instanceId: string | null;
   readonly absent: boolean;
   /** The sentence of the member; null while there is none. */
   readonly headline: string | null;
@@ -59,9 +61,10 @@ export function roundTile(seat: RoundSeat, { day, run, board, deadline, now }: R
   const absent = today ? today.state === 'not-staffed' : notStaffed(seat);
   const turn = run ? entryOf(run.members, role.id, member?.id ?? null)?.state : today?.state;
   const chosen = board ? entryOf(board, role.id, member?.id ?? null) : null;
+  const writing = turn === 'running' ? 'writing' : turn === 'waiting' ? 'waits' : null;
   const tile = {
-    role, absent, deadline, name: absent || !member ? role.title : member.name,
-    writing: turn === 'running' ? 'writing' : turn === 'waiting' ? 'waits' : null,
+    role, absent, deadline, writing, name: absent || !member ? role.title : member.name,
+    instanceId: absent || writing ? null : member?.id ?? null,
     widget: chosen?.widgets.find(widget => widget.id === chosen.overview) ?? chosen?.widgets[0] ?? liveWidget(seat, now),
   } as const;
   if (absent) return { ...tile, headline: null, line: { label: 'Not staffed', tone: 'neutral' } };

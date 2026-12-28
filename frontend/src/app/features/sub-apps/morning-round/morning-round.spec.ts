@@ -46,7 +46,7 @@ describe('MorningRoundComponent', () => {
       ['/page', { items: [], total: 0 }], ['/operations', { environments: [] }],
       ['/bugs', { days: [{ openBugCards: { count: 0, references: [] }, bugCardsOpened: { references: [] } }] }],
       ['/cycle-time', { aggregates: [{ stage: 'reviewWait', count: 0, p50: null }], tasks: [] }],
-      ['/morning-round', { date: null, members: [] }], ['/board', { members: [] }], ['/settings', { enabled: false }], ['/runs', []],
+      ['/morning-round', { date: null, members: [] }], ['/board', { members: [] }], ['/settings', { enabled: false }], ['/speech', { state: 'off', members: [] }], ['/runs', []],
       ['/cockpit', { clis: [{ cliId: 'claude', windows: [{ label: 'Week', usedPct: 10 }] }] }],
     ];
     const reads = pending();
@@ -148,7 +148,7 @@ describe('MorningRoundComponent', () => {
 
   it('repeats only the reads that failed', async () => {
     await open('#/apps/morning-round/first/all');
-    expect(answer('/bugs')).toBe(13);
+    expect(answer('/bugs')).toBe(14);
     await settle();
     expect(find('round-tile-quality-lead')?.textContent).toContain('Not available');
     expect(find('round-tile-release-manager')?.textContent).toContain('no deploy finished');
@@ -182,7 +182,7 @@ describe('MorningRoundComponent', () => {
 
   it('reads again when the person returns after a while', async () => {
     await open('#/apps/morning-round/first/all');
-    expect(answer()).toBe(13);
+    expect(answer()).toBe(14);
     await settle();
     vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
     document.dispatchEvent(new Event('visibilitychange'));

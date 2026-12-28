@@ -4,25 +4,47 @@
 @include m.action-buttons;
 @include round.block-buttons;
 
-:host { display: block; }
+:host {
+  display: block;
+  // A side sheet makes the page narrower than the window.
+  container-type: inline-size;
+}
 
 .board {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--studio-spacing-3);
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--studio-spacing-3) var(--studio-spacing-5);
   font-size: var(--studio-font-size-lg);
   line-height: 1.4;
 }
 
-// The menu of "Run again" lies over the tiles.
-.head {
-  position: relative;
-  z-index: 1;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--studio-spacing-2) var(--studio-spacing-5);
+.head__text { grid-column: 1; }
+
+// The player has one layout, for a page of its own. Here its controls, or its notice, stand between
+// title and actions, and who speaks stands below the tiles. The texts below the notice are left out:
+// the tiles lead to the reports.
+.player {
+  display: contents;
+
+  ::ng-deep {
+    .round-player { display: contents; }
+    .controls,
+    app-round-notice { grid-column: 2; min-width: 0; }
+    app-round-notice .text { display: none; }
+    app-round-notice .notice { font-size: var(--studio-font-size-md); }
+
+    .problem {
+      order: 1;
+      grid-column: 1 / -1;
+    }
+
+    app-round-speaker {
+      order: 3;
+      grid-column: 1 / -1;
+      padding-block: var(--studio-spacing-3);
+    }
+  }
 }
 
 .head__title {
@@ -41,7 +63,11 @@
   font-variant-numeric: tabular-nums;
 }
 
+// The menu of "Run again" lies over the tiles.
 .head__actions {
+  position: relative;
+  z-index: 1;
+  grid-column: 3;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -60,6 +86,8 @@
 }
 
 .missing {
+  order: 1;
+  grid-column: 1 / -1;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -69,9 +97,9 @@
   font-size: var(--studio-font-size-md);
 }
 
-.frame { container-type: inline-size; }
-
 .tiles {
+  order: 2;
+  grid-column: 1 / -1;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--studio-spacing-3);
@@ -93,7 +121,14 @@
   .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
-// A side sheet makes the page narrower than the window.
+// Title and actions share the first row; the player gets the second one.
+@container (width < 1000px) {
+  .player ::ng-deep :is(.controls, app-round-notice) {
+    order: 1;
+    grid-column: 1 / -1;
+  }
+}
+
 @container (width < 760px) {
   .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
@@ -103,8 +138,8 @@
 }
 
 @media (width < 600px) {
-  .head__actions {
-    flex: 1 1 100%;
-    justify-content: space-between;
-  }
+  .head__text,
+  .head__actions { grid-column: 1 / -1; }
+  .player ::ng-deep :is(.controls, app-round-notice) { order: 0; }
+  .head__actions { justify-content: space-between; }
 }
