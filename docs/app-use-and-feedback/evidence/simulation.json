@@ -1,0 +1,38 @@
+[
+  {
+    "addressChangesDaily": 0,
+    "truePeople": 1000,
+    "trueReturning": 387,
+    "dailySum": 2054,
+    "countedVisitors": 1000,
+    "countedReturning": 387,
+    "stateBytesPerVisitor": 112
+  },
+  {
+    "addressChangesDaily": 0.25,
+    "truePeople": 1000,
+    "trueReturning": 391,
+    "dailySum": 2020,
+    "countedVisitors": 1246,
+    "countedReturning": 293,
+    "stateBytesPerVisitor": 106
+  },
+  {
+    "addressChangesDaily": 0.5,
+    "truePeople": 1000,
+    "trueReturning": 356,
+    "dailySum": 1945,
+    "countedVisitors": 1482,
+    "countedReturning": 173,
+    "stateBytesPerVisitor": 100
+  },
+  {
+    "addressChangesDaily": 1,
+    "truePeople": 1000,
+    "trueReturning": 353,
+    "dailySum": 1958,
+    "countedVisitors": 1958,
+    "countedReturning": 0,
+    "stateBytesPerVisitor": 93
+  }
+]
