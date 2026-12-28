@@ -14,6 +14,7 @@ namespace AgentStudio.Tests;
 /// pickup specs rely on. If any of these slip, the cross-CLI guidance breaks
 /// silently — these tests catch it before a PR.
 /// </summary>
+[Trait("Category", "Guard")]
 public class CliSkillFilesTests
 {
     private static readonly string[] ExpectedSkills =

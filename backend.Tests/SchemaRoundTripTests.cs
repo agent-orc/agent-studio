@@ -22,6 +22,7 @@ namespace AgentStudio.Tests;
 /// and asserting that every <c>required</c> property the schema lists is
 /// present in the serialised JSON.
 /// </remarks>
+[Trait("Category", "Guard")]
 public class SchemaRoundTripTests
 {
     private static readonly JsonSerializerOptions WebOptions = new(JsonSerializerDefaults.Web);

@@ -11,6 +11,7 @@ namespace TaskServer.Tests;
 public sealed class ModelSelectionPlannerReferenceTests
 {
     [Fact]
+    [Trait("Category", "Guard")]
     public void Task_server_takes_the_rejection_sibling_rule_from_the_contracts_planner()
     {
         var contracts = typeof(ModelSelectionPlanner).Assembly.GetName().Name;

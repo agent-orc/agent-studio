@@ -1434,6 +1434,310 @@ class ResumeTests(SwitchFixture):
         self.assertIn("must not restart itself", self.output)
 
 
+# Adds what a server-only build and the version report need to CONTAINER_STUB.
+SERVER_ONLY_STUB = """#!/usr/bin/env -S python3 -I -S
+import json, os, sys
+from pathlib import Path
+stub, args = Path(os.environ["STUB"]), sys.argv[1:]
+def log():
+    with (stub / "calls").open("a") as calls: calls.write("docker " + " ".join(args) + "\\n")
+def image(ref): return stub / "images" / ref.replace("/", "_").replace(":", "_")
+if args[0] == "build":
+    log()
+    ref, sha = args[args.index("--tag") + 1], next(arg[4:] for arg in args if arg.startswith("SHA="))
+    image(ref).write_text(f"id-{ref} {sha}\\n")
+elif args[0] == "images":
+    log()
+    ref = args[-1].removeprefix("reference=")
+    if image(ref).exists(): print("id-" + ref)
+elif args[:2] == ["image", "rm"]:
+    log()
+    image(args[-1]).unlink()
+elif args[0] == "inspect" and "Config.Env" in args[2]:
+    print(json.dumps(["RemoteGate__WorkerPath=" + str(stub / "gate/releases" / os.environ["WORKER"] / "backend")]))
+else: os.execv(stub / "bin/docker-state", ["docker-state", *args])
+"""
+
+
+class ServerOnlyFixture(SwitchFixture):
+    """A live version from the source repository, with a newer server commit on top."""
+
+    def setUp(self):
+        super().setUp()
+        (self.root / "bin/docker").rename(self.root / "bin/docker-state")
+        (self.root / "bin/docker").write_text(SERVER_ONLY_STUB)
+        (self.root / "bin/docker").chmod(0o755)
+        self.live = self.commit
+        for name in ("api", "web", "engine", "review"):
+            (self.root / f"images/{name}_old").write_text(f"id-{name}:old {self.live}\n")
+        state = json.loads(self.containers.read_text())
+        self.containers.write_text(json.dumps(state | {"review": {"id": "c-review", "image": "id-review:old"}}))
+        self.environment["WORKER"] = self.live
+        self.commit = self.add("backend/Program.cs")
+
+    def add(self, *names, parent=None):
+        """Commit changed files on top of the live version, or of another parent."""
+        self.git("checkout", "-q", "--detach", parent or self.live)
+        for name in names:
+            path = self.root / "source" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("changed\n")
+        self.git("add", "-A")
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "change")
+        return self.git("rev-parse", "HEAD")
+
+    def full_check(self, result="green", commit=None, **fields):
+        path = self.root / "gate/releases/verification" / self.commit / "result.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"commit": commit or self.commit, "run": "r", "result": result, "reason": None,
+                                    "failedStages": [], "failedTests": []} | fields))
+
+    def short_check(self, result="green", commit=None):
+        path = self.root / "short.json"
+        path.write_text(json.dumps({"commit": commit or self.commit, "result": result}))
+        return "--short-check", str(path)
+
+    def server_only(self, *args, **options):
+        return self.finish(self.start("--server-only", "--commit", self.commit, *args, **{"free": 5 * 10**11, **options}))
+
+    def last(self, name="deploy-record.json"):
+        return json.loads(max(self.journal.glob(f"deploy-*/{name}"), key=lambda path: path.stat().st_mtime_ns).read_text())
+
+    def assert_refused(self, *messages, args=()):
+        """The attempt ends before any build and before admission closes."""
+        self.assertEqual(self.server_only(*args), 1, self.output)
+        for message in messages:
+            self.assertIn(message, self.output)
+        self.assertFalse(any(call.startswith("docker build") for call in self.calls()), self.output)
+        self.assertEqual(self.last()["outcome"], "stopped-before-switch")
+        self.assert_unswitched()
+
+    def assert_unswitched(self):
+        self.assertEqual(self.ups(), [])
+        self.assertEqual(self.requests_for("switch-window"), [])
+        self.assert_server("old")
+
+    def requests_for(self, part):
+        log = self.root / "api"
+        rows = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+        return [body for path, body, _ in rows if part in path]
+
+    def assert_server(self, expected):
+        api = "id-api:old" if expected == "old" else f"id-api:v0.9.5-{self.commit[:9]}"
+        self.assertEqual(self.images(), [api, "id-web:old", "id-engine:old", "id-review:old"], self.output)
+        self.assertEqual((self.root / ".env").read_text(), "STUDIO_VERSION=old\n")
+        self.assertEqual((self.root / "home/.env").read_text(), "ENGINE_VERSION=old\n")
+        self.assertEqual((self.root / "compose.override.yaml").exists(), expected == "new")
+        self.assertFalse((self.journal / "switch-pending").exists())
+        self.assertFalse((self.root / "held").exists(), "admission is still closed")
+
+
+class ServerOnlyRefusalTests(ServerOnlyFixture):
+    def test_commit_without_the_live_server_commit(self):
+        # The live commit is only a second parent here, so the first-parent chain does not contain it.
+        self.git("checkout", "-q", "--orphan", "other")
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "other")
+        other = self.git("rev-parse", "HEAD")
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "merge", "-q", "--no-ff",
+                 "--allow-unrelated-histories", "-m", "merge", self.live)
+        merged = self.git("rev-parse", "HEAD")
+        for commit in (other, merged):
+            with self.subTest(commit=commit):
+                self.commit = commit
+                self.full_check()
+                self.assert_refused(f"does not contain the live server commit {self.live}")
+
+    def test_file_outside_the_server_folders(self):
+        self.commit = self.add("backend/Program.cs", "runner/Program.cs", "scripts/seed.sh")
+        self.full_check()
+        self.assert_refused("outside the server folders: runner/Program.cs, scripts/seed.sh")
+        self.assertNotIn("backend/Program.cs", self.output)
+
+    def test_moved_file_counts_at_its_old_place(self):
+        before = self.add("runner/Moved.cs")
+        for name in ("api", "web", "engine", "review"):
+            (self.root / f"images/{name}_old").write_text(f"id-{name}:old {before}\n")
+        (self.root / "source/backend").mkdir()
+        self.git("mv", "runner/Moved.cs", "backend/Moved.cs")
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "move")
+        self.commit = self.git("rev-parse", "HEAD")
+        self.full_check()
+        self.assert_refused("outside the server folders: runner/Moved.cs")
+
+    def test_project_or_package_file(self):
+        for name in ("backend/Api.csproj", "backend/Directory.Build.props", "contracts/Build.targets",
+                     "backend.Tests/packages.lock.json", "backend/global.json"):
+            with self.subTest(name=name):
+                self.commit = self.add(name)
+                self.full_check()
+                self.assert_refused(f"project or package files: {name}")
+
+    def test_migration_in_the_path(self):
+        for name in ("backend/Features/DataMigrations/Step.cs", "backend/store-migration.sql"):
+            with self.subTest(name=name):
+                self.commit = self.add(name)
+                self.full_check()
+                self.assert_refused(f"migrations: {name}")
+
+    def test_no_green_full_check(self):
+        self.assert_refused("no full check of " + self.commit)
+        for result in ("red", "no-result"):
+            with self.subTest(result=result):
+                self.full_check(result)
+                self.assert_refused("verification")
+        self.full_check(commit=self.live)
+        self.assert_refused("belongs to another commit")
+        self.assertFalse(any("studio-deploy-check.py" in call for call in self.calls()), "a check was started")
+
+    def test_short_check_that_is_red_or_for_another_commit(self):
+        self.assert_refused("the short check is not green: red", args=self.short_check("red"))
+        self.assert_refused("the short check belongs to another commit", args=self.short_check(commit=self.live))
+
+    def test_other_options(self):
+        for args in (["--dry-run"], ["--skip-kori"], ["--prepare-only"], ["--accept-red-verification", "reason"]):
+            with self.subTest(args=args):
+                self.assertEqual(self.server_only(*args), 2)
+        self.assertEqual(self.finish(self.start("--commit", self.commit, *self.short_check())), 2)
+        self.assertIn("--short-check requires --server-only", self.output)
+
+
+class ServerOnlySwitchTests(ServerOnlyFixture):
+    def test_order_and_only_the_api_container(self):
+        self.full_check()
+        self.assertEqual(self.server_only(), 0, self.output)
+        self.assert_server("new")
+        calls = self.calls()
+
+        def first(text):
+            return next(index for index, call in enumerate(calls) if text in call)
+
+        tag = f"v0.9.5-{self.commit[:9]}"
+        order = [first("docker build"), first(f"sudo -n /stack/preflight-start.sh {tag} 240 --then-live"),
+                 first("docker logs --since 30m"), first(" up ")]
+        self.assertEqual(order, sorted(order), calls)
+        self.assertEqual([call.split("--tag ")[1].split()[0] for call in calls if call.startswith("docker build")],
+                         [f"api:{tag}"])
+        self.assertFalse(any(call.startswith("dotnet") for call in calls))
+        # Every command that changes a container, on every host, names only the API.
+        changing = [call for call in calls if {"up", "restart", "stop", "start", "kill", "rm", "run", "create"}
+                    & set(call.split())]
+        self.assertEqual([call.split("--pull never ")[1] for call in changing], ["api"], changing)
+
+    def test_journal_history_and_report_name_the_kind_and_the_versions(self):
+        self.full_check()
+        self.assertEqual(self.server_only(), 0, self.output)
+        record = self.last()
+        self.assertEqual((record["kind"], record["fromCommit"], record["toCommit"], record["outcome"]),
+                         ("server-only", self.live, self.commit, "succeeded"))
+        self.assertEqual(record["unchangedVersions"], {
+            "frontend": self.live, "orchestrator-engine": self.live, "agent-host": "live-release",
+            "gate-worker": self.live, "review-host": self.live})
+        self.assertEqual(self.last("phase.json")["kind"], "server-only")
+        self.assertEqual(self.requests_for("deploy-records"), [record])
+        self.assertIn(f"Server only: {self.live[:9]} to {self.commit[:9]}. Unchanged: frontend {self.live[:9]}",
+                      record["note"])
+        # A green full check has no note. The release of finished cards reads this.
+        self.assertNotIn("note", next(step for step in record["steps"] if step["name"] == "Full verification"))
+        reporter = self.namespace["RunReporter"].__new__(self.namespace["RunReporter"])
+        reporter.token, reporter.send = "fixture", Mock()
+        reporter.hook_start(record, None, False)
+        body = reporter.send.call_args.args[2]
+        self.assertEqual((body["kind"], body["targetCommit"]), ("server-only", self.commit))
+        self.assertEqual(body["components"], {"server": f"v0.9.5-{self.commit[:9]}", **record["unchangedVersions"]})
+
+    @property
+    def namespace(self):
+        return runpy.run_path(str(self.script))["execute"].__globals__
+
+    def test_frontend_change_is_reported_and_not_switched(self):
+        self.commit = self.add("backend/Program.cs", "frontend/src/a.ts", "frontend/src/b.ts")
+        self.full_check()
+        self.assertEqual(self.server_only(), 0, self.output)
+        self.assertIn("Not switched: 2 changed file(s) below frontend/", self.output)
+        self.assertIn("Not switched: 2 changed file(s)", self.last()["note"])
+        self.assert_server("new")
+
+    def test_short_check_is_recorded(self):
+        self.assertEqual(self.server_only(*self.short_check()), 0, self.output)
+        self.assert_server("new")
+        step = next(step for step in self.last()["steps"] if step["name"] == "Full verification")
+        self.assertIn("Only a short check was used", step["note"])
+        self.assertIn("Only a short check was used", self.last()["note"])
+        self.assertTrue(self.last("verification.json")["shortCheck"])
+
+    def test_unreachable_review_host_does_not_stop_the_switch(self):
+        self.full_check()
+        state = json.loads(self.containers.read_text())
+        del state["review"]
+        self.containers.write_text(json.dumps(state))
+        self.assertEqual(self.server_only(), 0, self.output)
+        self.assertEqual(self.last()["unchangedVersions"]["review-host"], "unknown")
+
+    def test_old_version_that_fails_on_the_copy_stops_before_the_switch(self):
+        self.full_check()
+        (self.root / "bin/sudo").write_text(
+            SUDO_STUB + 'case "$*" in *--then-live) echo "No way back: the live version is exited" >&2; exit 1 ;; esac\n')
+        self.assertEqual(self.server_only(), 1, self.output)
+        self.assertIn("No way back: the live version is exited", self.output)
+        self.assertEqual(self.last()["steps"][-1]["name"], "Preflight on production data")
+        self.assert_unswitched()
+
+    def test_unhealthy_server_goes_back(self):
+        self.full_check()
+        (self.root / "unhealthy").write_text(f"id-api:v0.9.5-{self.commit[:9]}")
+        self.assertEqual(self.server_only(speed=10), 1, self.output)
+        self.assertIn("API health timed out", self.output)
+        self.assertEqual(self.phase(), ("went-back", None))
+        self.assertEqual(self.last()["outcome"], "rolled-back")
+        self.assert_server("old")
+        self.assertTrue((self.root / "images/api_old").exists())
+        self.assertEqual([call.split("--pull never ")[1] for call in self.ups()], ["api", "api"])
+
+    def test_resume_after_a_kill_restores_only_the_api(self):
+        self.full_check()
+        (self.root / "kill-up").write_text("api")
+        self.assertEqual(self.server_only(), -signal.SIGKILL, self.output)
+        self.assertNotEqual(self.images()[0], "id-api:old")
+        self.assertEqual(self.resume(), 0, self.output)
+        self.assertEqual(self.phase(), ("went-back", None))
+        self.assert_server("old")
+        self.assertEqual((self.last()["kind"], self.last()["outcome"]), ("server-only", "rolled-back"))
+        self.assertEqual([call.split("--pull never ")[1] for call in self.ups()], ["api", "api"])
+
+    def test_cleanup_keeps_the_versions_of_the_other_parts(self):
+        """After several server-only switches the other parts are older than the version before the live one."""
+        self.full_check()
+        before, worker = "1" * 40, "2" * 40
+        self.environment["WORKER"] = worker
+        for name, commit in (("web", "3" * 40), ("engine", "4" * 40)):
+            (self.root / f"images/{name}_old").write_text(f"id-{name}:old {commit}\n")
+        for commit in (OLD, before, worker, "3" * 40, "4" * 40):
+            (self.root / f"images/api_{commit}").write_text(f"id {commit}\n")
+            (self.journal / "artifacts" / f"{commit}.json").write_text(json.dumps([["image", f"api:{commit}"]]))
+        record = self.journal / "deploy-1/deploy-record.json"
+        record.parent.mkdir()
+        record.write_text(json.dumps({"toCommit": self.live, "fromCommit": before, "startedAtUtc": "2026-12-20T00:00:00Z",
+                                      "steps": [{"name": "Server switch", "outcome": "succeeded"}]}))
+        self.assertEqual(self.server_only(), 0, self.output)
+        self.assertEqual({path.name[4:] for path in (self.root / "images").glob("api_?????????" + "?" * 31)},
+                         {before, worker, "3" * 40, "4" * 40})
+
+    def test_catalog_gets_only_the_two_server_versions(self):
+        (self.root / "bin/docker").write_text(DOCKER_STUB)
+        self.journal.joinpath("a").mkdir()
+        (self.root / "catalog/catalog.json").unlink()
+        namespace = self.namespace
+        namespace["SOURCE"] = self.root / "source"
+        with patch.dict(os.environ, {"STUDIO_DEPLOY_TOKEN": "fixture"}):
+            driver = namespace["ServerOnly"](json.loads(self.config.read_text()), self.commit, None)
+        driver.journal = self.journal / "a"
+        (self.root / "images/new").write_text(f"id-new {self.commit}\n")
+        driver.base_images, driver.ids = {"api": "live-image"}, {"api": "new"}
+        driver.catalog_before()
+        rows = json.loads((self.root / "catalog/catalog.json").read_text())
+        self.assertEqual({(row["role"], row["revision"]) for row in rows}, {("studio", LIVE), ("studio", self.commit)})
+
+
 # Stands in for .NET and for the frontend scripts of the commit. STUB/plan.json maps a test to
 # the outcomes of its next runs, or a command to its next exit codes. Everything else passes.
 SUITES_STUB = """#!/usr/bin/env -S python3 -I -S

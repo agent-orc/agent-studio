@@ -87,6 +87,7 @@ public class PromptEnhancementTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task EnhanceAsync_EmptyInput_ShortCircuits()
     {
         var svc = BuildService("Should never be returned");
@@ -98,6 +99,7 @@ public class PromptEnhancementTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task EnhanceAsync_ReturnsParsedResult()
     {
         var svc = BuildService("```json\n{\"refinedPrompt\":\"Add roadmap intake\",\"intent\":\"Build intake flow\",\"tags\":[\"frontend\",\"backend\"]}\n```");
@@ -109,6 +111,7 @@ public class PromptEnhancementTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task EnhanceAsync_TruncatesOversizedInput()
     {
         var svc = BuildService("{\"refinedPrompt\":\"x\",\"intent\":\"y\",\"tags\":[]}");
@@ -120,6 +123,7 @@ public class PromptEnhancementTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public async Task EnhanceAsync_FailureSurfaces_AsInvalidOperation()
     {
         var svc = BuildService(""); // empty raw -> invokes but service rejects

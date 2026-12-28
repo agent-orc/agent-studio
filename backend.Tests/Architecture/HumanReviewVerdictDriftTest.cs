@@ -71,6 +71,7 @@ public class HumanReviewVerdictDriftTest
         RegexOptions.Compiled);
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void NoMoveToEscalated_OutsideWhitelist()
     {
         var repoRoot = ResolveRepoRoot();
@@ -85,6 +86,7 @@ public class HumanReviewVerdictDriftTest
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void WhitelistEntries_StillExist()
     {
         var repoRoot = ResolveRepoRoot();

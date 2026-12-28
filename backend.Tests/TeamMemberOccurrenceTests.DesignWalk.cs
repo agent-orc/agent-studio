@@ -10,6 +10,7 @@ namespace AgentStudio.Tests;
 public sealed partial class TeamMemberOccurrenceTests
 {
     [Fact]
+    [Trait("Category", "Guard")]
     public void Design_walk_compares_fixture_pairs_and_persists_two_proposals_and_the_full_report()
     {
         var friday = Now.Date.AddDays(4);

@@ -124,6 +124,7 @@ public sealed class SkillSidecarValidatorTests
         Assert.StartsWith(field, Assert.Throws<JsonException>(() => SkillSidecarValidator.Parse(json.ToJsonString())).Message);
     }
     [Fact]
+    [Trait("Category", "Guard")]
     public void Every_installed_sidecar_validates_against_the_schema_and_the_validator()
     {
         using var schema = Schema();
@@ -143,6 +144,7 @@ public sealed class SkillSidecarValidatorTests
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData("design-editorial", "design/playful")]
     [InlineData("design-playful", "design/editorial")]
     public void Design_directions_declare_each_other_as_conflicting(string folder, string other)
@@ -155,6 +157,7 @@ public sealed class SkillSidecarValidatorTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Reads_relations_and_treats_absent_relations_as_empty()
     {
         Assert.Null(SkillSidecarValidator.Parse(ValidSidecar).Requires);
@@ -174,6 +177,7 @@ public sealed class SkillSidecarValidatorTests
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData("requires", """[{ "version": "^1.0.0" }]""")]
     [InlineData("requires", """[{ "id": "studio/core" }]""")]
     [InlineData("requires", """[{ "id": "core", "version": "^1.0.0" }]""")]
@@ -214,6 +218,7 @@ public sealed class SkillSidecarValidatorTests
     }
 
     [Theory]
+    [Trait("Category", "Guard")]
     [InlineData("^1.0.0")]
     [InlineData("~ 1.2")]
     [InlineData("1.x")]

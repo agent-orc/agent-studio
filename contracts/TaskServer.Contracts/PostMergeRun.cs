@@ -322,14 +322,27 @@ public static class PostMergeClaimProtocol
     public const string GrantHeader = "X-Post-Merge-Grant";
     public const string RefusalHeader = "X-Post-Merge-Refusal";
     public const string EnvelopeUnavailable = "Worker resource envelope unavailable.";
+    /// <summary>The load limit of a host that states none in <see cref="PostMergeClaimRequest.MaxLoadPerCore"/>.</summary>
     public const double MaxLoadPerCore = 0.5;
+    /// <summary>AGT-5583: the bounds of a host's own load limit.</summary>
+    public const double LowestLoadLimit = 0.1;
+    public const double HighestLoadLimit = 4.0;
     public static readonly TimeSpan GrantDuration = TimeSpan.FromMinutes(3);
+
+    public static bool IsValidLoadLimit(double limit) => limit is >= LowestLoadLimit and <= HighestLoadLimit;
+
+    /// <summary>AGT-5583: the waiting reason of a window that is left to a dedicated host.</summary>
+    public static string DedicatedHostWait(string host) => $"window waits for dedicated host {host}";
 }
 
 public sealed record PostMergeClaimRequest(string RepositoryUrl, string Branch, string ReadTip,
     int OccupiedSlots, double? LoadPerCore, string? RecoveryOwner = null)
 {
     public bool PlacementOnly { get; init; }
+    /// <summary>AGT-5583: the claiming host's own load limit. Older runners omit it and get the default.</summary>
+    public double? MaxLoadPerCore { get; init; }
+    /// <summary>AGT-5583: the operator set this host aside for the post-merge check.</summary>
+    public bool Dedicated { get; init; }
 }
 public sealed record PostMergeGrant(string Id, DateTimeOffset ExpiresAtUtc)
 {
@@ -347,6 +360,8 @@ public sealed record PostMergeWindowObservation(string TipSha, DateTimeOffset? O
 {
     /// <summary>Optional checkout owner for a live progress observation.</summary>
     public string? OwnerRunId { get; init; }
+    /// <summary>AGT-5583: the coding host that reported the window. Studio sets it from the window grant.</summary>
+    public string? HostId { get; init; }
     public bool Starved => OpenedAtUtc is { } opened && AdmissionReason is not null
         && (ObservedAtUtc - opened).TotalMinutes > WindowMinutes;
 }

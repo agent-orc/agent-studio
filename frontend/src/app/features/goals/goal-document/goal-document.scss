@@ -1,0 +1,20 @@
+@use '../../../../styles/work-panel' as work;
+
+// The goal's document (AGT-5554): a flat panel below the header. The report
+// scrolls inside a frame sized to the viewport, so the rest stays in reach.
+:host { display: block; min-width: 0; }
+
+.document { @include work.panel; }
+.document__head { @include work.panel-head; flex-wrap: wrap; align-items: baseline; }
+.document__head h2 { @include work.panel-title; min-width: 0; overflow-wrap: anywhere; }
+.document__open { @include work.link; }
+
+.document__frame {
+  height: clamp(320px, 62dvh, 900px);
+  border: 1px solid var(--studio-border-muted);
+  border-radius: var(--studio-radius-sm);
+  overflow: hidden;
+}
+
+.document__notice { display: flex; flex-direction: column; gap: var(--studio-spacing-2); }
+.document__notice p { margin: 0; color: var(--studio-fg-muted); font-size: var(--studio-font-size-sm); }

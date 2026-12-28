@@ -1,6 +1,7 @@
 namespace AgentRunner;
 
 using System.Globalization;
+using AgentStudio.TaskServer.Contracts;
 
 /// <summary>
 /// Resolved runner configuration for a single remote task run. Every value comes
@@ -21,6 +22,12 @@ public sealed class RunnerOptions
     /// <summary>Studio API URL for red-develop containment facts when integration claims use a direct Task Server URL.</summary>
     public string? PostMergeStateUrl { get; init; }
     public bool PostMergeEnabled { get; init; } = true;
+
+    /// <summary>AGT-5583: a post-merge check starts on this host up to this load per core.</summary>
+    public double PostMergeMaxLoadPerCore { get; init; } = PostMergeClaimProtocol.MaxLoadPerCore;
+
+    /// <summary>AGT-5583: this host is set aside for the post-merge check. Other hosts leave the windows to it.</summary>
+    public bool PostMergeDedicated { get; init; }
 
     /// <summary>Stable per-runner identity used as the lease owner (fencing is per task, not per pid).</summary>
     public required string RunnerId { get; init; }
@@ -496,6 +503,15 @@ public sealed class RunnerOptions
         => value.Trim() is not { Length: > 0 } flag
            || !(flag == "0" || string.Equals(flag, "false", StringComparison.OrdinalIgnoreCase));
 
+    private static double PostMergeLoadLimit(string value)
+    {
+        if (value.Trim().Length == 0) return PostMergeClaimProtocol.MaxLoadPerCore;
+        if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var limit)
+            && PostMergeClaimProtocol.IsValidLoadLimit(limit)) return limit;
+        throw new ArgumentException(string.Create(CultureInfo.InvariantCulture,
+            $"RUNNER_POST_MERGE_MAX_LOAD_PER_CORE must be a number from {PostMergeClaimProtocol.LowestLoadLimit:0.0} to {PostMergeClaimProtocol.HighestLoadLimit:0.0}."));
+    }
+
     public static double EnvDouble(string name, double fallback)
         => double.TryParse(
                Variable(name),
@@ -556,6 +572,12 @@ public sealed class RunnerOptions
             if (a == "--restart-guard") { restartGuard = true; continue; }
             if (a == "--force") { force = true; continue; }
             if (a == "--hold-admission") { holdAdmission = true; continue; }
+            // Also valid without a value, so it must not take the next option as one.
+            if (a == "--post-merge-dedicated" && (i + 1 >= args.Length || args[i + 1] is not ("1" or "0" or "true" or "false")))
+            {
+                overrides["post-merge-dedicated"] = "1";
+                continue;
+            }
             if (a.StartsWith("--", StringComparison.Ordinal))
             {
                 var key = a[2..];
@@ -610,6 +632,8 @@ public sealed class RunnerOptions
             BackendName = Val("backend-name", "RUNNER_BACKEND_NAME", "remote-runner"),
             Role = Val("role", "RUNNER_ROLE", "coding").Trim().ToLowerInvariant(),
             PostMergeEnabled = OptOut(Val("post-merge", "RUNNER_POST_MERGE_ENABLED")),
+            PostMergeMaxLoadPerCore = PostMergeLoadLimit(Val("post-merge-max-load-per-core", "RUNNER_POST_MERGE_MAX_LOAD_PER_CORE")),
+            PostMergeDedicated = OptIn(Val("post-merge-dedicated", "RUNNER_POST_MERGE_DEDICATED")),
             HostAdapter = OptIn(Val("host-adapter", "RUNNER_HOST_ADAPTER")),
             AuthToken = authToken.Length > 0 ? authToken : null,
             AuthTokenFile = authTokenFile.Length > 0 ? authTokenFile : null,

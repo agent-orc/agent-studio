@@ -558,9 +558,9 @@
     {
       "path": "docs/operations/operator-api.md",
       "status": "split-by-feature",
-      "strategy": "AGT-5446: keep the shared conventions, the need-to-command table, Access and confirmation levels and the existing route sections in this page as the entry point. Put a feature contract with its own routes or store in a sibling page linked from a short section here, starting with operator-push-messages.md; move an existing section to its own page when a card next changes it, such as Capacity with the Shared Claude limit, Queue evidence with Claim decisions and Ready queue order, Runner hosts, the team brief, or Attention with the Decision Desk sections. Preserve the existing section anchors.",
-      "lines": 974,
-      "bytes": 61227
+      "strategy": "AGT-5446: keep the shared conventions, the need-to-command table, Access and confirmation levels and the existing route sections in this page as the entry point. Put a feature contract with its own routes or store in a sibling page linked from a short section here, starting with operator-push-messages.md; move an existing section to its own page when a card next changes it, such as Capacity with the Shared Claude limit, Queue evidence with Claim decisions and Ready queue order, Runner hosts, the team brief, or Attention with the Decision Desk sections. Preserve the existing section anchors. AGT-5405: when the existing sections move, group them as capacity, claims, runner hosts and queue order; attention, plain reasons, the waiting list and the decision detail; deliveries, deploy preflight and batch triage. Keep studio-op and the route overview in this page.",
+      "lines": 1028,
+      "bytes": 66171
     }
   ]
 }
