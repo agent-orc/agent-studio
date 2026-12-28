@@ -278,6 +278,7 @@ AgentStudio.Improvements.ImprovementEffectService | Singleton | AgentStudio.Impr
 AgentStudio.Improvements.ImprovementLiveTimes | Singleton | AgentStudio.Improvements.ImprovementLiveTimes
 AgentStudio.Improvements.ImprovementLossService | Singleton | AgentStudio.Improvements.ImprovementLossService
 AgentStudio.Improvements.ImprovementLossStore | Singleton | factory -> AgentStudio.Improvements.ImprovementLossStore
+AgentStudio.Improvements.ImprovementMissedFaultService | Singleton | AgentStudio.Improvements.ImprovementMissedFaultService
 AgentStudio.Infrastructure.Persistence.IAtomicJsonFileWriter | Singleton | AgentStudio.Infrastructure.Persistence.AtomicJsonFileWriter
 AgentStudio.Infrastructure.Persistence.IJsonlAppender | Singleton | AgentStudio.Infrastructure.Persistence.JsonlAppender
 AgentStudio.Infrastructure.State.SupervisorAdvisoryStore | Singleton | AgentStudio.Infrastructure.State.SupervisorAdvisoryStore
@@ -386,6 +387,7 @@ AgentStudio.Operator.FailureRecoveryJournal | Singleton | AgentStudio.Operator.F
 AgentStudio.Operator.GreenDeployReleases | Singleton | AgentStudio.Operator.GreenDeployReleases
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.TeamMembers.InstallationWardenHandoffs
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.TeamMembers.TeamGrantEndFactSource
+AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.TeamMembers.TeamStandstillFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Security.ControlPlaneAuditAlertFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Security.OperatorElevationFactSource
 AgentStudio.Operator.IOperatorDecisionFactSource | Singleton | AgentStudio.Security.AccessStateRecoveryFactSource
@@ -864,6 +866,7 @@ AgentStudio.Tasks.MergeCandidateFinder | Singleton | AgentStudio.Tasks.MergeCand
 AgentStudio.Tasks.MergeService | Singleton | AgentStudio.Tasks.MergeService
 AgentStudio.Tasks.ParkedCardRecallSweep | Singleton | AgentStudio.Tasks.ParkedCardRecallSweep
 AgentStudio.Tasks.PickupHoldSweep | Singleton | AgentStudio.Tasks.PickupHoldSweep
+AgentStudio.Tasks.PicturePairService | Singleton | AgentStudio.Tasks.PicturePairService
 AgentStudio.Tasks.RemoteCompletionAttributionSweep | Singleton | AgentStudio.Tasks.RemoteCompletionAttributionSweep
 AgentStudio.Tasks.RemoteTokenReceiptService | Singleton | AgentStudio.Tasks.RemoteTokenReceiptService
 AgentStudio.Tasks.RestoredBoard | Singleton | AgentStudio.Tasks.RestoredBoard
@@ -979,6 +982,8 @@ AgentStudio.TeamMembers.TeamMemberReportStore | Singleton | AgentStudio.TeamMemb
 AgentStudio.TeamMembers.TeamMemberSchedulingService | Singleton | AgentStudio.TeamMembers.TeamMemberSchedulingService
 AgentStudio.TeamMembers.TeamMemberSweepCoordinator | Singleton | AgentStudio.TeamMembers.TeamMemberSweepCoordinator
 AgentStudio.TeamMembers.TeamRetirements | Singleton | AgentStudio.TeamMembers.TeamRetirements
+AgentStudio.TeamMembers.TeamStandingReader | Singleton | AgentStudio.TeamMembers.TeamStandingReader
+AgentStudio.TeamMembers.TeamStandstillReader | Singleton | AgentStudio.TeamMembers.TeamStandstillReader
 AgentStudio.TeamMembers.TeamTemplateCatalog | Singleton | AgentStudio.TeamMembers.TeamTemplateCatalog
 AgentStudio.TeamMembers.WorkspaceSkillStore | Singleton | AgentStudio.TeamMembers.WorkspaceSkillStore
 AgentStudio.Telemetry.DeployTelemetryCredentials | Singleton | AgentStudio.Telemetry.DeployTelemetryCredentials

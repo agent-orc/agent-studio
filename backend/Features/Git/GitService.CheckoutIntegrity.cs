@@ -106,6 +106,9 @@ public partial class GitService
     private (string Out, string Err, int Code) RunFullCheck(
         string root, string common, string reason, CheckoutIntegrityState state, CancellationToken ct)
     {
+        var remembersUnknown = CheckoutIntegritySchedule.RemembersUnknownObjects(reason);
+        if (!remembersUnknown) GitObjectDamageReports.ForgetUnknown(common);
+        var cause = reason == "git-error" ? GitObjectDamageReports.FirstAfter(common, state.CoveredReports) : null;
         FullCheckGate.Wait(ct);
         var started = _integrityClock.GetTimestamp();
         var outcome = "error";
@@ -116,8 +119,11 @@ public partial class GitService
             var result = RunGitArgs(root, ct, "fsck", "--connectivity-only", "--no-dangling");
             outcome = ct.IsCancellationRequested ? "cancelled" : result.Code == 0 ? "passed" : "failed";
             ct.ThrowIfCancellationRequested();
-            if (result.Code == 0)
+            if (result.Code != 0)
+                GitObjectDamageReports.ForgetUnknown(common);
+            else
             {
+                if (remembersUnknown) GitObjectDamageReports.RememberUnknown(common, state.CoveredReports, reports);
                 state.LastSuccess = _integrityClock.GetTimestamp();
                 state.CoveredReports = reports;
                 state.Damaged = false;
@@ -128,8 +134,9 @@ public partial class GitService
         {
             FullCheckGate.Release();
             _logger.LogInformation(
-                "checkout-full-check repository={Repository} reason={Reason} durationMs={DurationMs} result={Result}",
-                common, reason, (long)_integrityClock.GetElapsedTime(started).TotalMilliseconds, outcome);
+                "checkout-full-check repository={Repository} reason={Reason} durationMs={DurationMs} result={Result} command={Command} object={ObjectId}",
+                common, reason, (long)_integrityClock.GetElapsedTime(started).TotalMilliseconds, outcome,
+                cause?.Command ?? "none", cause?.ObjectId ?? "none");
         }
     }
 

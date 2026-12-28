@@ -16,6 +16,7 @@
 .project-operations__table-wrap { overflow-x: auto; }
 .project-operations table { border-collapse: collapse; width: 100%; }
 .project-operations th, .project-operations td { text-align: left; padding: var(--studio-spacing-2); border-bottom: 1px solid var(--studio-border); }
+.project-operations tr[aria-current='true'] { background: var(--studio-nav-active-bg); }
 .project-operations__metrics > div { display: grid; gap: var(--studio-spacing-1); }
 .project-operations dd { margin: var(--studio-spacing-0); font-weight: 650; }
 .project-operations__empty { padding: var(--studio-spacing-3); background: var(--studio-bg-hover); }

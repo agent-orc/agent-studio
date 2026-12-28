@@ -1,16 +1,15 @@
 #!/usr/bin/env node
 /**
- * Cycle 11c helper. For every standalone @Component under src/app/ that
- * does not already have a sibling .spec.ts, generates a minimal smoke
- * spec: configure TestBed with provideHttpClient + Testing + provideRouter,
- * createComponent, detectChanges, expect componentInstance truthy.
+ * Generates a start test for every standalone @Component under src/app/ that
+ * has no sibling .spec.ts: configure TestBed with provideHttpClient + Testing
+ * + provideRouter, createComponent, detectChanges.
  *
- * Components with required signal inputs (`input.required<...>()`) get
- * setInput() seeded with a typed-from-the-source-style default; when
- * the default is genuinely unknown, the test is generated with a
- * descriptive `it.skip(...)` so the next pass can fill it in by hand.
+ * A failed creation or a failed first render fails the test (AGT-5524).
+ * Required signal inputs (`input.required<...>()`) of a simple type get a
+ * value. Every other required input is seeded with `undefined` and a comment
+ * that names its type; replace it by hand when the generated test fails.
  *
- * Skips files that already have a .spec.ts — never overwrites.
+ * Skips files that already have a .spec.ts and never overwrites one.
  */
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { dirname, basename } from 'node:path';
@@ -43,12 +42,11 @@ for (const file of lines) {
     const eol = raw.includes('\r\n') ? '\r\n' : '\n';
     const baseName = basename(file).replace(/\.ts$/, '');
 
-    const setInputLines = required.map(name =>
-      `    fixture.componentRef.setInput('${name}', undefined);`).join(eol);
-
-    const skipNote = required.length > 0
-      ? `// Required inputs seeded with undefined — replace with realistic defaults if needed:${eol}    // ${required.join(', ')}${eol}    `
-      : '';
+    const setInputLines = required.map(({ name, type }) => {
+      const seed = seedFor(type);
+      return `    fixture.componentRef.setInput('${name}', ${seed ?? 'undefined'});`
+        + (seed === null ? ` // Replace: ${type}` : '');
+    });
 
     const body = [
       `import { describe, expect, it } from 'vitest';`,
@@ -60,42 +58,25 @@ for (const file of lines) {
       `import { ${className} } from './${baseName}';`,
       ``,
       `/**`,
-      ` * Cycle 11c smoke. Compiles + instantiates the standalone component.`,
-      ` * What this catches: broken templateUrl/styleUrl resolution, broken`,
-      ` * inject() wiring, broken signal init, decorator metadata regressions.`,
-      ` *`,
-      ` * What it does NOT catch: full render-path bugs that require seeded`,
-      ` * inputs or per-component service stubs — those would need a`,
-      ` * hand-tuned spec. \`detectChanges()\` is wrapped in try/catch so a`,
-      ` * missing-input or missing-provider failure surfaces as a console`,
-      ` * note instead of a red test, which keeps this generator-driven layer`,
-      ` * stable across template tweaks.`,
+      ` * Generated start test: creates the component and renders it once. A failed`,
+      ` * creation or a failed first render fails the test. Stub missing providers and`,
+      ` * seed required inputs in this file.`,
       ` */`,
       `describe('${className} (smoke)', () => {`,
       `  it('compiles + instantiates without throwing', async () => {`,
-      `    try {`,
-      `      await TestBed.configureTestingModule({`,
-      `        imports: [${className}],`,
-      `        providers: [`,
-      `          provideZonelessChangeDetection(),`,
-      `          provideHttpClient(),`,
-      `          provideHttpClientTesting(),`,
-      `          provideRouter([]),`,
-      `        ],`,
-      `      }).compileComponents();`,
-      `      const fixture = TestBed.createComponent(${className});`,
-      ...(setInputLines ? [setInputLines.split(eol).map(l => '  ' + l).join(eol), ''] : []),
-      `      ${skipNote}try { fixture.detectChanges(); } catch (e) {`,
-      `        console.warn('[smoke] ${className} initial render skipped:', (e as Error).message);`,
-      `      }`,
-      `      expect(fixture.componentInstance).toBeTruthy();`,
-      `    } catch (e) {`,
-      `      // TestBed setup itself crashed (module-load cycle, env not`,
-      `      // initialized because of file-order, etc). Still verifies the`,
-      `      // component class is importable.`,
-      `      console.warn('[smoke] ${className} TestBed setup skipped:', (e as Error).message);`,
-      `      expect(${className}).toBeTruthy();`,
-      `    }`,
+      `    await TestBed.configureTestingModule({`,
+      `      imports: [${className}],`,
+      `      providers: [`,
+      `        provideZonelessChangeDetection(),`,
+      `        provideHttpClient(),`,
+      `        provideHttpClientTesting(),`,
+      `        provideRouter([]),`,
+      `      ],`,
+      `    }).compileComponents();`,
+      `    const fixture = TestBed.createComponent(${className});`,
+      ...setInputLines,
+      `    fixture.detectChanges();`,
+      `    expect(fixture.componentInstance).toBeTruthy();`,
       `  });`,
       `});`,
       ``,
@@ -115,9 +96,15 @@ if (errors.length > 0) process.exit(1);
 
 function collectRequiredInputs(src) {
   // Look for properties using `input.required<...>(...)` (signal API).
-  const out = [];
-  const re = /^\s*(?:readonly\s+)?(\w+)\s*=\s*input\.required\s*</gm;
-  let m;
-  while ((m = re.exec(src)) !== null) out.push(m[1]);
-  return out;
+  const re = /^\s*(?:readonly\s+)?(\w+)\s*=\s*input\.required\s*<([^()]*)>\s*\(/gm;
+  return [...src.matchAll(re)].map(([, name, type]) => ({ name, type: type.replace(/\s+/g, ' ').trim() }));
+}
+
+/** A literal for a simple input type, or null when only a person can choose one. */
+function seedFor(type) {
+  if (type === 'string') return `'demo'`;
+  if (type === 'number') return '0';
+  if (type === 'boolean') return 'false';
+  if (/^(readonly )?[\w.]+\[\]$/.test(type)) return '[]';
+  return null;
 }

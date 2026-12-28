@@ -257,73 +257,7 @@
   .proj-shell__panel { padding: var(--studio-spacing-4); }
 }
 
-@media (max-width: 45rem) {
-  .proj-shell__body {
-    flex-direction: column;
-    overflow: hidden;
-  }
-  .proj-shell__rail {
-    width: auto;
-    flex: 0 0 min(44vh, 24rem);
-    max-height: min(44vh, 24rem);
-    min-height: 0;
-    border-right: 0;
-    border-bottom: 1px solid var(--studio-border);
-  }
-  .proj-shell__rail--collapsed {
-    width: auto;
-    flex-basis: 44px;
-    max-height: 44px;
-  }
-  .proj-shell__rail-body { min-height: 0; }
-  .proj-shell__mini-nav,
-  .proj-shell__mini-scroll {
-    flex-direction: row;
-    height: 44px;
-    padding: 0;
-  }
-  .proj-shell__mini-scroll {
-    overflow-x: auto;
-    border-top: 0;
-    border-left: 1px solid var(--studio-border);
-  }
-  .proj-shell__mini-action,
-  .proj-shell__mini-item {
-    width: 40px;
-    height: 44px;
-    flex: 0 0 auto;
-  }
-  .proj-shell__splitter {
-    width: auto;
-    min-width: 0;
-    height: 1px;
-    min-height: 1px;
-    /* stylelint-disable-next-line declaration-property-unit-disallowed-list -- 1px overlap prevents a double divider beside the splitter. */
-    margin-top: var(--studio-compat-space-36);
-    margin-left: 0;
-    border-left: 0;
-    border-right: 0;
-    cursor: row-resize;
-  }
-  .proj-shell__splitter::before {
-    top: -3px;
-    bottom: -3px;
-    left: 0;
-    right: 0;
-    cursor: row-resize;
-  }
-  .proj-shell__splitter span {
-    width: 100%;
-    min-height: 1px;
-    height: 1px;
-  }
-  .proj-shell__splitter:hover span,
-  .proj-shell__splitter:focus-visible span,
-  .proj-shell__splitter:active span,
-  .proj-shell__splitter--collapsed span { height: 1px; }
-  .proj-shell__panel {
-    flex: 1 1 0;
-    min-height: 0;
-    padding: var(--studio-spacing-3);
-  }
+@media (width < 768px) {
+  .proj-shell__body { flex-direction: column; }
+  .proj-shell__panel { padding: var(--studio-spacing-3); }
 }

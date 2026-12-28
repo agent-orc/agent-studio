@@ -12,6 +12,9 @@ export const MEMBER_STATES: Record<string, { label: string; tone: StatusTone }> 
   retired: { label: 'Retired', tone: 'neutral' },
 };
 
+export const PERMISSION_ENDED = { label: 'Permission ended', tone: 'warning' } as const;
+export const SESSIONS_FAIL = { label: 'Sessions fail', tone: 'warning' } as const;
+
 export interface RosterMember {
   id: string;
   name: string;

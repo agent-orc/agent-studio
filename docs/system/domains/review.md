@@ -1410,8 +1410,11 @@ views. A `before` path segment or filename marker (`before-`, `-before`, or
 equivalent underscore or dot separators) marks baseline evidence. An unmarked
 image counts as an after view. At least one readable after image is required;
 include both light and dark themes and a narrow viewport when those surfaces
-change.
-It opens each screenshot, compares matching before and after views, and checks
+change. The Result of the card compares matching views and takes numbered marks
+from `results/picture-pairs.json`; see
+[Before and after pictures](../contracts/protocol-style.md#417-before-and-after-pictures).
+
+The visual review opens each screenshot, compares matching before and after views, and checks
 layout, spacing, separation, alignment, clipping, and contrast across available
 themes and widths. A visual concern or block cites both the screenshot and the
 affected region. If a frontend template or style changed without a readable

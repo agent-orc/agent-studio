@@ -1,6 +1,7 @@
 import type { RunnerEnrollmentRequest } from '../../access';
 import { laneName } from '../../../models/lane-presentation';
 import { TaskState } from '../../../models/task.model';
+import type { TeamStandstill } from '../../../models/team-standstill.model';
 
 /** One open fact of the operator decision stream (`GET /api/operator/attention`). */
 export interface OperatorAttentionItem {
@@ -29,6 +30,8 @@ export interface OperatorAttentionItem {
   stepCategory?: 'credential-or-login' | 'permission' | 'decision' | 'export-or-data' | 'other' | null;
   /** AGT-5389: what a missing release holds back. */
   pendingRelease?: PendingRelease | null;
+  /** AGT-5391: why members of a team stand still. */
+  teamStandstill?: TeamStandstill | null;
 }
 
 /** A finished card that is not released, and the cards waiting for it. The counts include cards the reader cannot see. */
@@ -58,7 +61,7 @@ export function isAttentionDecision(item: OperatorAttentionItem): boolean {
   return item.isDecision ?? (Boolean(item.ownerOptions?.length) || [
     'human-review.ready', 'escalation.opened', 'decision-card.opened', 'dossier.decision-open',
     'runner-enrollment.pending', 'operator-approval.pending', 'elevation.rate-ended', 'audit.alert', 'push.blocked', 'batch.record-unreadable', 'release.pending',
-    'provider.sign-in-required', 'team-rights.ending',
+    'provider.sign-in-required', 'team-rights.ending', 'team-standstill',
   ].includes(item.type));
 }
 
@@ -68,7 +71,7 @@ export type AttentionClass =
   | 'approval' | 'host-enrollment' | 'red-develop' | 'overlap' | 'elevation' | 'integration-hold'
   | 'batch' | 'batch-record' | 'push'
   | 'release' | 'chain-head' | 'capacity' | 'quota'
-  | 'sign-in' | 'team-rights' | 'host' | 'disk' | 'review-host' | 'installation' | 'other';
+  | 'sign-in' | 'team-rights' | 'team-standstill' | 'host' | 'disk' | 'review-host' | 'installation' | 'other';
 
 /** Where a row's primary action leads. */
 export type AttentionTarget = 'card' | 'operations' | 'dossiers' | 'backups' | 'credentials' | 'batch-gate' | 'cli-usage' | 'hosts' | 'activity' | 'access' | 'release' | 'team';
@@ -86,6 +89,8 @@ const CLASSES: readonly AttentionClassSpec[] = [
   // AGT-5480: only the Owner can sign in to a provider again; the row opens the first machine it names.
   { key: 'sign-in', label: 'Provider sign-in', action: 'Open host', target: 'hosts' },
   { key: 'elevation', label: 'Elevated access', action: 'Review elevated sessions', target: 'access' },
+  // AGT-5391: members work no more because their permission ended or their sessions fail.
+  { key: 'team-standstill', label: 'Team', action: 'Open team page', target: 'team' },
   // AGT-5466: the dated rights of a team end within three days.
   { key: 'team-rights', label: 'Team rights', action: 'Open team page', target: 'team' },
   { key: 'incident', label: 'Environment incidents', action: 'Open incident card', target: 'card' },
@@ -126,6 +131,7 @@ const CLASS_OF_TYPE: Readonly<Record<string, AttentionClass>> = {
   'host-onboarding.requested': 'host',
   'elevation.rate-ended': 'elevation',
   'team-rights.ending': 'team-rights',
+  'team-standstill': 'team-standstill',
   'integration.conflict-hold': 'integration-hold',
   'dispatch.overlap-starved': 'overlap',
   'environment.incident-open': 'incident',

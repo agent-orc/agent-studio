@@ -545,7 +545,7 @@ test.describe('task detail mobile layout', () => {
 
         if (LAYOUT_STAGE === 'before') return;
 
-        if (width < 720) expect(Math.abs(geometry.pane.bottom - geometry.statusbar.top)).toBeLessThanOrEqual(2);
+        if (width < 720) expect(Math.abs(geometry.pane.bottom - geometry.viewport.height)).toBeLessThanOrEqual(2);
         else expect(geometry.pane.bottom).toBeGreaterThanOrEqual(geometry.statusbar.top - 16);
         expect(geometry.toolbar.right).toBeLessThanOrEqual(Math.min(width, geometry.pane.right) + 1);
         expect(geometry.toolbar.left).toBeGreaterThanOrEqual(0);

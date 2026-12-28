@@ -61,9 +61,7 @@ async function build(job: TaskInfo, work: AgentWorkSummary | null, role: 'owner'
   if (work) TestBed.inject(AgentWorkSummaryPollService).summary.set(work);
   const fixture = TestBed.createComponent(OverviewAgentWorkComponent);
   fixture.componentRef.setInput('job', job);
-  try { fixture.detectChanges(); } catch (e) {
-    console.warn('[smoke] OverviewAgentWorkComponent initial render skipped:', (e as Error).message);
-  }
+  fixture.detectChanges();
   return fixture;
 }
 

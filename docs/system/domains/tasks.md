@@ -2670,6 +2670,37 @@ read again at most once a minute. `GreenDeployReleasePolicy` in the
 `GreenDeployReleases` collects the facts. The rule does not change who may
 release by hand, approves no deploy and starts none.
 
+#### Team stands still (AGT-5391)
+
+Needs you shows at most one `team-standstill` item per workspace, titled "The
+team stands still". It has one sentence for each case that applies to an active
+or shadow member, in this order:
+
+| `kind` | Applies when | Example |
+|---|---|---|
+| `permission-ended` | The permission of a member ended, or paused after 30 days without a completed run | The permission of 7 members ended on 23 December. |
+| `permission-ending` | A dated permission ends within 24 hours | The permission of 7 members ends today at 17:40. |
+| `sessions-failed` | The last three started sessions of a member failed and none completed after them | The last three sessions of Quinn failed: The text for the session was too long. |
+
+A last line names the last completed session, or says that no session was
+completed so far. Times are in the zone of the workspace, or marked `UTC`. A
+session that no host started does not count as failed. While a permission ends
+within 24 hours, the item replaces `team-rights.ending`.
+
+`TeamStandstillPolicy` writes the sentences and `TeamStandstillReader` reads the
+facts. `GET /api/operator/attention` returns them as `teamStandstill`, and
+`GET /api/workspaces/{id}/team-members` as `standstill`, so Needs you and the
+Team page say the same. `canRenew` is true for a signed-in Owner only.
+
+With a permission case the item offers the renewal for the duration of the
+workspace, **Renew for 7 days** by default. It calls the existing `renew-grants`
+route and opens the code field when the server asks for a second factor. Anybody
+else reads "Only the owner can renew the permission.". With failed sessions
+alone the item links to the member, or to **People** on the Team page when
+several members fail. The item disappears when no case applies; a failed renewal keeps it and
+shows the error. The item stands under **Other decisions**, so the number of the
+Needs you button, which counts cards, does not include it.
+
 #### Acceptance candidates (AGT-4290)
 
 Send `includeCandidates: true` to the same readiness POST for a scoped
@@ -2683,10 +2714,13 @@ the cutoff when pickup wins.
 
 The acceptance observer publishes `acceptance-rail.candidate-changed` through
 the project-scoped operator decision feed on task, review, verification and
-publication changes. It reconciles at startup and once a minute to recover
-missed inputs. Available candidates go to the acceptance rail where its
-existing policy permits automatic acceptance. Queued Ready rounds go to the
-human operator. A verification gap identifies the tree to attest or awaits
+publication changes. A change to one card checks that card and its open
+observation. A new repository index or a green post-merge run checks every
+card of the project, at most once in 10 seconds per project; a wake-up inside
+that time runs when the time is over. The observer reconciles all cards at
+startup and once a minute to recover missed inputs. Available candidates go
+to the acceptance rail where its existing policy permits automatic
+acceptance. Queued Ready rounds go to the human operator. A verification gap identifies the tree to attest or awaits
 covering post-merge green. A content gap requests a verdict for the current
 brief.
 
@@ -3213,6 +3247,8 @@ records the Owner's decisions for PT-14.
   `createdAtUtc`, `lastNoCallAtUtc`, `noCalls` (`atUtc`, `reason`) and
   `refusedAnswers` (`id`, `atUtc`, `detail`, `url`) for
   [answers with a wrong format](runner.md#second-try-for-an-answer-with-a-wrong-format).
+  Consecutive `waiting` receipts with the same reason share one row (AGT-5391):
+  `waitingSinceUtc` is the time of the first one, `reasonText` its sentence.
   `url` opens the stored text and is null when it could not be stored; the
   [claim codes](runner.md#team-member-occurrences-pt-4) name why no host ran a session. Rates include denominators and hide below five decided items;
   priced cost uses the historical token price catalogue and unknown-price

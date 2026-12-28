@@ -285,7 +285,7 @@ public static class IntegrationGateReceipts
     private sealed record ResourceEvidenceEntry(
         string? Command, string? Phase, GateStageEvidence? Stage, bool FailedTestsObserved = false);
 
-    private static T? ReadBlock<T>(string body, string name) where T : class
+    internal static T? ReadBlock<T>(string body, string name) where T : class
     {
         var marker = $"--- {name} ---\n";
         var start = body.IndexOf(marker, StringComparison.Ordinal);
@@ -297,7 +297,7 @@ public static class IntegrationGateReceipts
             end < 0 ? body[start..] : body[start..end]);
     }
 
-    private static int EvidenceIndex(string path)
+    internal static int EvidenceIndex(string path)
     {
         var name = Path.GetFileNameWithoutExtension(path);
         var separator = name.LastIndexOf('-');
@@ -306,7 +306,7 @@ public static class IntegrationGateReceipts
             : 0;
     }
 
-    private static string? HeaderValue(string line, string key)
+    internal static string? HeaderValue(string line, string key)
     {
         var start = line.IndexOf(key, StringComparison.Ordinal);
         if (start < 0) return null;

@@ -7,6 +7,7 @@ from contextlib import contextmanager, suppress
 from datetime import datetime, timedelta, timezone
 import fcntl
 from http.client import HTTPException
+from itertools import count
 import json
 import os
 from pathlib import Path
@@ -21,7 +22,7 @@ import tarfile
 import tempfile
 import time
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, urljoin, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 import uuid
 
@@ -77,7 +78,8 @@ STORES = ("AttemptAuthorityService", "TaskServerStore")
 # What "Install or update the unit" in studio-deploy.md installs.
 SERVICE_PATHS = ("deploy/compose/scripts", "deploy/networked/remote_host.py", "scripts/operator/verify_full_reports.py",
                  "deploy/systemd/studio-deploy-prepare@.service", "deploy/systemd/studio-deploy-switch@.service",
-                 "deploy/systemd/studio-deploy-resume.service", "deploy/systemd/studio-deploy-prepare.sudoers",
+                 "deploy/systemd/studio-deploy-resume.service", "deploy/systemd/studio-deploy-load.service",
+                 "deploy/systemd/studio-deploy-load.timer", "deploy/systemd/studio-deploy-prepare.sudoers",
                  ":(exclude)deploy/compose/scripts/tests")
 RETRY_SECONDS = 600
 SWITCH_WINDOW = "/api/operator/deploy/integration-switch-window"
@@ -86,10 +88,48 @@ HOLD_SECONDS = 15 * 60
 QUIET_SECONDS = 45 * 60
 QUIET_SILENCE_SECONDS = 180
 OPEN_SECONDS = 120
-PHASES = ("prepared", "closing", "switching", "live", "went-back", "needs-operator")
+PHASES = ("prepared", "closing", "switching", "watching", "live", "went-back", "needs-operator")
 # Causes of needs-operator. Only a failed way back is tried again.
 REPLACED = "replaced"
 WAY_BACK_FAILED = "way-back-failed"
+# Cause of switching when a check of the watch started the way back.
+CHECK_FAILED = "check-failed"
+# Name and time limit in seconds of each check, in the order of one round.
+CHECKS = {
+    "health": ("Health and commit of API, web and engine", 30),
+    "sign_in": ("Public sign-in page and its files", 60),
+    "board": ("Board and one card", 60),
+    "live_updates": ("Live updates", 30),
+    "delivery": ("Delivery check per active project", 30),
+    "claim_and_push": ("One claim and one push in the test project", 60),
+    "catalog": ("Catalog for every reader", 30),
+    "load": ("CPU and error rate", 60),
+}
+# The load has no value to compare with before the switch.
+FIRST_CHECKS = tuple(key for key in CHECKS if key != "load")
+BEFORE, AFTER, WATCH, RECHECK = "Before the switch", "After the switch", "Watch", "After the way back"
+SETTLE_SECONDS = 10 * 60
+SETTLE_PAUSE = 20
+WATCH_SECONDS = 30 * 60
+ROUND_SECONDS = 2 * 60
+RECHECK_SECONDS = 15 * 60
+PUSH_WAIT_SECONDS = 5 * 60
+# Age of the test card. The push limit is below SETTLE_SECONDS, so a slow test project stops
+# the switch and does not look like a failed version after it.
+CLAIM_SECONDS = 3 * 60
+PUSH_SECONDS = 8 * 60
+PROOF_SECONDS = 15 * 60
+# Studio wants a registered client on each change of a card.
+CLIENT = {"X-Client-Id": "local-default"}
+NOT_CLAIMABLE = "Remote execution is not claimable"
+OVERLOAD_SECONDS = 10 * 60
+# Added to a small value of the hour before, whose double means nothing.
+SPARE_CORES, SPARE_ERRORS = 0.25, 1.0
+LOAD_FILE = "load.jsonl"
+LOAD_KEPT_SECONDS = 2 * 3600
+# Age of the sample that stands for the hour before the switch.
+LOAD_SPAN = (30 * 60, 65 * 60)
+ERROR_LINE = re.compile(rb"\[\d\d:\d\d:\d\d (?:ERR|FTL)\]")
 # Exit code of --resume that studio-deploy-resume.service does not repeat.
 OPERATOR_EXIT = 3
 WAY_BACK_BYTES = 5 * 10**9
@@ -115,6 +155,14 @@ class Abort(Refusal):
 
 class Unreachable(Abort):
     """A host did not answer for the whole time of repeated tries."""
+
+
+class Undecided(Refusal):
+    """A check that needs more time. It counts neither as passed nor as failed."""
+
+
+class NotMeasured(Refusal):
+    """A check that this installation cannot run. It never leads to a way back."""
 
 
 def utc():
@@ -221,6 +269,26 @@ def wait_until(seconds, interval, ready, reason):
         if remaining <= 0:
             raise Refusal(reason)
         time.sleep(min(interval, remaining))
+
+
+@contextmanager
+def time_limit(seconds):
+    """End the block after this time, also inside a read that still receives data."""
+    def expired(_signum, _frame):
+        raise Refusal(f"no result within {seconds} seconds")
+
+    previous = signal.signal(signal.SIGALRM, expired)
+    signal.setitimer(signal.ITIMER_REAL, seconds)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+def stops_a_check(error):
+    """A signal or a container of another hand ends the round. Everything else is the result of the check."""
+    return (isinstance(error, Abort) and not isinstance(error, Unreachable)) or str(error).startswith("replaced:")
 
 
 def quiet_gate(state):
@@ -596,6 +664,7 @@ def compare_stack(stack, live, target, compose_call):
 class DryRun:
     actions = tuple(action for _, action, _ in STEPS)
     completed = "succeeded"
+    unfinished = False
 
     def __init__(self, fixture, commit):
         self.fixture = fixture
@@ -622,6 +691,9 @@ class DryRun:
 
     def save(self, record):
         pass
+
+    def with_checks(self, steps):
+        return steps
 
     def report(self, record):
         print(f"Deploy record (dry run): {json.dumps(record)}")
@@ -757,6 +829,16 @@ class Installation:
     check = None
     # Null until the attempt closes admission.
     phase = cause = None
+    outage = None
+    # The check that started the way back, with its result on the old version.
+    failed_check = None
+    baseline = {"reason": "the hour before the switch has no measurement"}
+    # Card of the claim and push check, and the time after which no new one starts.
+    canary = canary_end = None
+    canary_failed = False
+    # Last measurement of the load check.
+    load = None
+    counted_proof = ""
     # Directory of the quick interface changes, and the target of the link that this attempt removed.
     live_root = live_noted = None
     kind = None
@@ -856,13 +938,37 @@ class Installation:
             if pending.exists():
                 raise Refusal(f"unfinished server transaction: {pending.read_text().strip()}; "
                               "start studio-deploy-resume.service")
+            self.require_permission()
             self.journal = self.journal_root / record_id
             self.journal.mkdir(mode=0o700)
             try:
                 yield
             finally:
-                if self.phase not in (None, "needs-operator"):
+                if self.phase not in (None, "needs-operator") and not self.unfinished:
                     self.settle()
+
+    @property
+    def unfinished(self):
+        """A stop in the watch, or before the check after the way back, leaves the rest to --resume."""
+        return self.phase == "watching" or (
+            self.phase == "went-back" and self.failed_check is not None and "result" not in self.failed_check)
+
+    @property
+    def hold(self):
+        return self.journal_root / "hold"
+
+    @property
+    def excluded(self):
+        return self.journal_root / "excluded" / self.commit
+
+    def require_no_hold(self):
+        if self.hold.exists():
+            raise Refusal(f"the hold is set: {self.hold}. Find the cause, then remove this file")
+
+    def require_permission(self):
+        self.require_no_hold()
+        if "switch" in self.actions and self.excluded.exists():
+            raise Refusal(f"{self.commit} went back before and is not tried again: {self.excluded}")
 
     def enter(self, phase, cause=None, detail=None):
         """Write the phase before its first action. --resume reads it after a stop at any point."""
@@ -878,6 +984,7 @@ class Installation:
             "kind": self.kind,
             "images": self.ids, "oldImages": self.base_images,
             "webLive": {"root": str(self.live_root), "target": self.live_noted} if self.live_noted else None,
+            "failedCheck": self.failed_check, "baseline": self.baseline,
         })
         sync(self.journal)
 
@@ -900,6 +1007,8 @@ class Installation:
         if self.phase == "closing":
             self.open_admission()
             self.enter("prepared")
+        elif self.failed_check and (self.phase in ("switching", "needs-operator") or self.unfinished):
+            self.finish_way_back()
         elif self.phase in ("switching", "needs-operator"):
             self.take_back()
         self.close_transaction()
@@ -954,8 +1063,8 @@ class Installation:
                 print(f"Integration admission opens by itself within {HOLD_SECONDS // 60} minutes. "
                       f"Opening it now failed: {error}", file=sys.stderr, flush=True)
 
-    def api(self, path, *, post=False, body=None, again=False, seconds=RETRY_SECONDS):
-        headers = {"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"}
+    def api(self, path, *, post=False, body=None, again=False, once=False, seconds=RETRY_SECONDS, headers=()):
+        headers = {"Authorization": f"Bearer {self.token}", "Content-Type": "application/json", **dict(headers)}
         data = json.dumps(body).encode() if body is not None else None
         request = Request(self.origin + path, data, headers, method="POST" if post else "GET")
 
@@ -964,7 +1073,7 @@ class Installation:
                 return json.load(response)
 
         # A lost answer to a POST does not say whether the change happened. "again" marks one that is safe to repeat.
-        return (send() if post and not again
+        return (send() if once or post and not again
                 else repeat(urlsplit(self.origin).hostname, send, http_lost, seconds))
 
     def save(self, record):
@@ -1004,7 +1113,8 @@ class Installation:
             return self.verification(reason) if action == "verification" else getattr(self, action)()
         except ERRORS as error:
             # The container belongs to another hand now. Neither this attempt nor --resume goes over it.
-            if self.phase in ("closing", "switching") and str(error).startswith("replaced:"):
+            if ((self.phase in ("closing", "switching") or self.unfinished)
+                    and str(error).startswith("replaced:")):
                 ignore_signals()
                 self.need_operator(error)
             raise
@@ -1504,7 +1614,9 @@ class Installation:
                                 QUIET_SILENCE_SECONDS))
 
     def switch_window(self):
+        self.require_no_hold()
         self.reserve_way_back()
+        self.check_before()
         self.open_transaction()
         self.enter("closing")
         # Steps 5 and 6 share this time.
@@ -1680,10 +1792,13 @@ class Installation:
             target.replace(self.override_path)
 
     def healthy(self, stack, service, candidate, allowed=None):
+        """Whether the service is healthy on the candidate image, or on any image for None."""
         container = self.container(stack, service)
         image, running, health = docker(
             "inspect", "-f", "{{.Image}} {{.State.Running}} "
             "{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}", container).split()
+        if candidate is None:
+            candidate = image
         if image != candidate and image != allowed:
             raise Refusal(f"replaced: {service} is running another image")
         return image == candidate and running == "true" and health == "healthy"
@@ -1738,6 +1853,7 @@ class Installation:
             self.assert_original()
             self.assert_env_unchanged()
             self.check_candidate_images()
+            self.baseline = self.measure_before()
             if not self.gate_is_quiet():
                 raise Refusal("no switch window at the server switch")
             if not self.lane_is_idle():
@@ -1767,10 +1883,11 @@ class Installation:
             for path, _ in self.environments:
                 sync(path)
                 sync(path.parent)
-            self.enter("live")
+            self.enter("watching")
         except ERRORS as error:
             ignore_signals()
-            if str(error).startswith("replaced:"):
+            # A signal at the start of the watch belongs to the watch.
+            if str(error).startswith("replaced:") or self.unfinished:
                 self.outcome = "partial"
                 raise
             try:
@@ -1789,9 +1906,14 @@ class Installation:
             if switched:
                 self.prune_after_switch()
             raise
-        self.open_admission()
+        failure = self.watch()
+        if failure:
+            self.outcome = "rolled-back"
         self.close_transaction()
-        return "\n".join(filter(None, (removed, self.prune_after_switch(), self.prune_live_versions()))) or None
+        pruned = self.prune_after_switch()
+        if failure:
+            raise Refusal(failure)
+        return "\n".join(filter(None, (removed, pruned, self.prune_live_versions()))) or None
 
     def select_images(self):
         """Name the new images in the settings."""
@@ -1806,6 +1928,432 @@ class Installation:
                                       "ORCHESTRATOR_ENGINE_IMAGE_REF": self.refs["engine"]})
             self.compose(self.engine, "config", "-q")
         self.compose(self.stack, "config", "-q")
+
+    # The checks of a version, before the switch, in the watch and after a way back.
+
+    def progress(self, message):
+        """The run report replaces this, so that a long watch does not look stalled."""
+
+    def note_check(self, entry):
+        with suppress(OSError):
+            print(f"{entry['stage']}: {entry['check']} {entry['outcome']}"
+                  + (f": {entry['note']}" if entry["note"] else ""), flush=True)
+        try:
+            with (self.journal / "checks.jsonl").open("a") as log:
+                log.write(json.dumps(entry) + "\n")
+        except OSError as error:
+            print(f"Check result not saved: {error}", file=sys.stderr, flush=True)
+
+    def with_checks(self, steps):
+        """Add one step per check to the record: first start, last end, last result and the number of runs."""
+        path = self.journal / "checks.jsonl"
+        checks = {}
+        for line in path.read_text().splitlines() if path.exists() else ():
+            # A power cut can leave half a line.
+            with suppress(ValueError):
+                entry = json.loads(line)
+                checks.setdefault(f"{entry['stage']}: {entry['check']}", []).append(entry)
+        rows = []
+        for name, runs in checks.items():
+            decided = [run for run in runs if run["outcome"] in ("passed", "failed")]
+            failed = [run for run in decided if run["outcome"] == "failed"]
+            last = (decided or runs)[-1]
+            note = f"{len(runs)} runs, {len(failed)} failed"
+            if failed and last is not failed[-1]:
+                note += f". Last failure {failed[-1]['endedAtUtc']}: {failed[-1]['note']}"
+            rows.append({"name": name, "startedAtUtc": runs[0]["startedAtUtc"], "endedAtUtc": runs[-1]["endedAtUtc"],
+                         "outcome": {"passed": "succeeded", "failed": "failed"}.get(last["outcome"], "skipped"),
+                         "note": note + (f". {last['note']}" if last["note"] else "")})
+        return [step for step in steps if step["name"] not in checks] + rows
+
+    def try_check(self, stage, key):
+        title, limit = CHECKS[key]
+        started, outcome = timestamp(), "passed"
+        try:
+            with time_limit(limit):
+                note = getattr(self, f"check_{key}")()
+        except NotMeasured as error:
+            outcome, note = "skipped", str(error)
+        except Undecided as error:
+            outcome, note = "undecided", str(error)
+        except (*ERRORS, HTTPException, LookupError, AttributeError) as error:
+            if stops_a_check(error):
+                raise
+            outcome, note = "failed", str(error) if isinstance(error, Refusal) else f"{type(error).__name__}: {error}"
+        self.note_check({"stage": stage, "check": title, "startedAtUtc": started, "endedAtUtc": timestamp(),
+                         "outcome": outcome, "note": note})
+        return outcome, note
+
+    def first_pass(self, stage, seconds, keys, *, strict=False):
+        """Repeat each check until it has passed once. Return the first one that did not, and its reason."""
+        deadline = time.monotonic() + seconds
+        missing, failures = dict.fromkeys(keys, "it did not run within the time limit"), {}
+        while True:
+            for key in tuple(missing):
+                outcome, note = self.try_check(stage, key)
+                if outcome in ("passed", "skipped"):
+                    del missing[key]
+                    continue
+                if outcome == "failed":
+                    failures[key] = note
+                    if strict:
+                        return key, note
+                # A later try that is still open must not hide why the last one failed.
+                missing[key] = failures.get(key, note)
+                if time.monotonic() >= deadline:
+                    break
+            if not missing:
+                return None
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return next(iter(missing.items()))
+            time.sleep(min(SETTLE_PAUSE, remaining))
+
+    def check_before(self):
+        """A check that fails on the running version would say nothing about the new one."""
+        self.since = utc()
+        failed = self.first_pass(BEFORE, SETTLE_SECONDS, FIRST_CHECKS, strict=True)
+        self.retire_canary()
+        if failed:
+            raise Refusal(f"not switched, a check fails before the switch: {CHECKS[failed[0]][0]}: {failed[1]}")
+
+    def watch(self):
+        """Watch the new version. Return None when it stays, or the reason after the server went back."""
+        if not self.token:
+            raise Refusal("the watch needs STUDIO_DEPLOY_TOKEN")
+        self.open_admission()
+        self.retire_canary()
+        self.since = utc()
+        self.progress("The new version runs. Its checks must pass within 10 minutes")
+        failed = self.first_pass(AFTER, SETTLE_SECONDS, FIRST_CHECKS) or self.watch_rounds()
+        if failed:
+            return self.go_back(*failed)
+        self.retire_canary()
+        self.enter("live")
+        return None
+
+    def watch_rounds(self):
+        """Return the check that failed twice in a row, or None after 30 minutes."""
+        failures, self.load = Counter(), None
+        end = time.monotonic() + WATCH_SECONDS
+        self.canary_end = end
+        self.progress("All checks passed. The watch ends in 30 minutes")
+        for number in count(1):
+            begun = time.monotonic()
+            for key in CHECKS:
+                outcome, note = self.try_check(WATCH, key)
+                if outcome == "failed":
+                    failures[key] += 1
+                    if failures[key] == 2:
+                        return key, note
+                elif outcome != "undecided":
+                    del failures[key]
+            now = time.monotonic()
+            # An open failure gets its second run, for a limited time.
+            if now >= end + (SETTLE_SECONDS if failures else 0):
+                return None
+            if number % 5 == 0:
+                self.progress(f"Round {number} of the watch passed" if not failures else
+                              f"Round {number}: one failure of " + ", ".join(CHECKS[key][0] for key in failures))
+            pause = begun + ROUND_SECONDS - now
+            time.sleep(max(1, min(pause, end - now) if now < end else pause))
+
+    def go_back(self, key, reason):
+        """The phase holds the decision before the first action, so that a restart finishes it."""
+        self.failed_check = {"check": key, "reason": reason, "atUtc": timestamp()}
+        self.capture_start_log()
+        self.enter("switching", CHECK_FAILED, f"{CHECKS[key][0]}: {reason}")
+        return self.finish_way_back()
+
+    def finish_way_back(self):
+        if self.phase != "went-back":
+            ignore_signals()
+            self.wait_for_push()
+            began = time.monotonic()
+            recovered = self.take_back()
+            if self.outage is not None:
+                self.outage += round(recovered - began)
+        return self.find_cause()
+
+    def wait_for_push(self):
+        """Close admission and give a running push five minutes. Nothing here stops the way back."""
+        try:
+            with time_limit(PUSH_WAIT_SECONDS):
+                wait_until(PUSH_WAIT_SECONDS, 20, self.gate_is_quiet, "a push still runs after 5 minutes")
+        except (*ERRORS, HTTPException, LookupError, AttributeError) as error:
+            print(f"Going back without a quiet integration lane: {error}", file=sys.stderr, flush=True)
+
+    def find_cause(self):
+        """Run the failed check on the old version. Only a check that passes there blames the new version."""
+        heed_signals()
+        if not self.token:
+            raise Refusal("the check after the way back needs STUDIO_DEPLOY_TOKEN")
+        key, reason = self.failed_check["check"], self.failed_check["reason"]
+        self.since, self.load, self.canary_end, self.counted_proof = utc(), None, None, ""
+        self.retire_canary()
+        failed = self.first_pass(RECHECK, RECHECK_SECONDS, (key,))
+        self.retire_canary()
+        text = f"The server went back. {CHECKS[key][0]} failed: {reason}. "
+        if failed:
+            # An operator may have set it as root, and touch() fails on a file of another account.
+            if not self.hold.exists():
+                self.hold.touch()
+            sync(self.journal_root)
+            text += (f"Cause outside of the version: the check does not pass on the old version either: {failed[1]}. "
+                     f"The version is not excluded. The hold is set: {self.hold}")
+        else:
+            self.excluded.parent.mkdir(mode=0o700, exist_ok=True)
+            write_catalog_file(self.excluded, {"commit": self.commit, "attempt": self.journal.name,
+                                               "atUtc": timestamp(), **self.failed_check})
+            sync(self.excluded.parent)
+            sync(self.journal_root)
+            text += f"The check passes on the old version. The version is excluded: {self.excluded}"
+        self.failed_check = {**self.failed_check, "cause": "outside" if failed else "version", "result": text}
+        self.enter("went-back", CHECK_FAILED, text)
+        return text
+
+    def ask(self, path, **options):
+        """One try. A check must see the failure that api() would repeat away."""
+        return self.api(path, once=True, **options)
+
+    def check_health(self):
+        new = self.phase == "watching"
+        images = {service: self.ids[role] if new else self.base_images[service] for _, service, role in self.parts}
+        for stack, service, _ in self.all_parts:
+            # A server-only switch keeps the other parts, so they only have to be healthy.
+            if not self.healthy(stack, service, images.get(service)):
+                raise Refusal(f"{service} is not healthy")
+        commit, expected = self.ask("/api/system/version")["commit"], self.commit if new else self.previous
+        if commit != expected:
+            raise Refusal(f"the API reports commit {commit}, expected {expected}")
+
+    def check_sign_in(self):
+        def fetch(url):
+            # Without the token, as a visitor who is not signed in.
+            with self.http.open(Request(url), timeout=20) as response:
+                return response.headers.get_content_type(), response.read()
+
+        start = self.origin + "/"
+        kind, page = fetch(start)
+        files = sorted({url for name in re.findall(r'\b(?:src|href)="([^"]+)"', page.decode(errors="replace"))
+                        if (url := urljoin(start, name)).startswith(start)
+                        and urlsplit(url).path.endswith((".js", ".css"))})
+        if kind != "text/html" or not files:
+            raise Refusal("the sign-in page names no script")
+        for url in files:
+            kind, content = fetch(url)
+            # The frontend answers an unknown path with its start page.
+            if kind == "text/html" or not content:
+                raise Refusal(f"{urlsplit(url).path} is missing")
+        return f"{len(files)} files"
+
+    def check_board(self):
+        lanes = self.ask("/api/tasks/grouped")
+        card = next((card for lane in lanes.values() if isinstance(lane, list) for card in lane), None)
+        if card is None:
+            raise Refusal("the board shows no card")
+        info = self.read_card(card["id"], card["projectName"])
+        if not info:
+            raise Undecided("the API still loads its cards")
+        if info["id"] != card["id"]:
+            raise Refusal(f"the card {card['id']} does not open")
+
+    def read_card(self, card, project):
+        answer = self.ask(f"/api/tasks/{quote(card, safe='')}?project={quote(project, safe='')}")
+        # The API answers 202 while it still loads its cards.
+        return {} if answer.get("state") == "warming" else answer["info"]
+
+    def check_live_updates(self):
+        hub = "/hubs/jobs"
+        token = self.ask(f"{hub}/negotiate?negotiateVersion=1", post=True)["connectionToken"]
+        url, headers = f"{self.origin}{hub}?id={quote(token, safe='')}", {"Authorization": f"Bearer {self.token}"}
+        with self.http.open(Request(url, headers={**headers, "Accept": "text/event-stream"}), timeout=20) as stream:
+            hello = Request(url, b'{"protocol":"json","version":1}\x1e',
+                            {**headers, "Content-Type": "text/plain;charset=UTF-8"}, method="POST")
+            with self.http.open(hello, timeout=20):
+                pass
+            for line in stream:
+                if line.startswith(b"data:"):
+                    if line[5:].strip(b" \r\n\x1e") != b"{}":
+                        raise Refusal("the live connection was refused")
+                    return
+        raise Refusal("the live connection ended without an answer")
+
+    def check_delivery(self):
+        """Each host proves that it can fetch and push a project. A project fails when all its new proofs failed."""
+        projects = {}
+        for client in self.ask("/api/clients/"):
+            for proof in client.get("runnerProjectPreflights") or ():
+                # A project without a repository gets a made-up proof at each read.
+                if not (proof.get("detail") or "").startswith(NOT_CLAIMABLE):
+                    # UTC with seven decimals.
+                    at = datetime.fromisoformat(proof["checkedAt"][:19]).replace(tzinfo=timezone.utc)
+                    projects.setdefault(proof["projectName"], []).append((at, proof["status"], proof.get("detail")))
+        failing, waiting, proven = [], [], 0
+        for name, proofs in sorted(projects.items()):
+            recent = [proof for proof in proofs if proof[0] >= self.since - timedelta(seconds=PROOF_SECONDS)]
+            # After a switch or a way back only proofs of the version that runs now count.
+            new = [proof for proof in recent if self.phase is None or proof[0] >= self.since]
+            if any(status != "failed" for _, status, _ in new):
+                proven += 1
+            elif new:
+                at, _, detail = max(new, key=lambda proof: proof[0])
+                failing.append((at.isoformat(), f"{name}: {detail}"))
+            elif self.phase == "went-back" and recent and all(status == "failed" for _, status, _ in recent):
+                waiting.append(name)
+        if failing:
+            newest = max(at for at, _ in failing)
+            if newest <= self.counted_proof:
+                raise Undecided("no new proof since the last failure")
+            self.counted_proof = newest
+            raise Refusal("no host can deliver " + "; ".join(text for _, text in failing))
+        if waiting:
+            raise Undecided("no new proof for " + ", ".join(waiting))
+        return f"{proven} projects with a new proof"
+
+    @property
+    def test_project(self):
+        return (self.config.get("watch") or {}).get("testProject")
+
+    def check_claim_and_push(self):
+        """Follow one small card in the test project until a host has claimed it and its change is pushed."""
+        if not self.test_project:
+            raise NotMeasured("not configured")
+        if self.canary is None:
+            if (self.canary_end is not None and not self.canary_failed
+                    and self.canary_end - time.monotonic() < PUSH_SECONDS):
+                raise Undecided("no new card in the last minutes of the watch")
+            self.create_canary()
+        card, key = self.canary, self.canary["key"]
+        age = time.monotonic() - card["createdAt"]
+        info = self.read_card(card["id"], self.test_project)
+        delivery = info.get("integration") or {}
+        if delivery.get("status") == "integrated":
+            self.retire_canary()
+            self.canary_failed = False
+            return f"{key} was claimed and pushed as {delivery.get('sha')}"
+        card["claimed"] = card["claimed"] or info.get("state") not in (None, "2-ready")
+        if age >= (PUSH_SECONDS if card["claimed"] else CLAIM_SECONDS):
+            reason = (f"{key} was claimed but not pushed within {PUSH_SECONDS // 60} minutes, state {info.get('state')}"
+                      if card["claimed"] else
+                      f"no host claimed {key} within {CLAIM_SECONDS // 60} minutes{self.claim_refusals(key)}")
+            self.retire_canary()
+            self.canary_failed = True
+            raise Refusal(reason)
+        raise Undecided(f"{key} " + ("runs" if card["claimed"] else "waits for a host"))
+
+    def create_canary(self):
+        name = f"deploy-check-{uuid.uuid4().hex[:12]}"
+        created = time.monotonic()
+        answer = self.ask("/api/tasks/", post=True, headers=CLIENT, body={
+            "id": name, "title": f"Deploy check {name[-12:]}", "project": self.test_project,
+            "targetState": "2-ready", "taskType": "chore",
+            "promptMarkdown": f"In `.agent-studio/project.yml`, set `deployCheck: {name}` below the top-level mapping "
+                              "`extensions`. Add the mapping if it is missing. Change nothing else, run no other "
+                              "work, and deliver through normal integration."})
+        self.canary = {"id": answer["id"], "key": answer.get("taskKey") or answer["id"],
+                       "createdAt": created, "claimed": False}
+        write_catalog_file(self.journal / "test-card.json", self.canary)
+
+    def claim_refusals(self, key):
+        try:
+            answer = self.ask(f"/api/operator/claim-decisions?card={quote(key, safe='')}&sinceSeconds={CLAIM_SECONDS}")
+            reasons = sorted({f"{row['code']}: {row['reason']}" for row in answer["decisions"]
+                              if row["kind"] != "claimed"})
+        except (*ERRORS, HTTPException) as error:
+            if stops_a_check(error):
+                raise
+            return ""
+        return f" ({'; '.join(reasons)})" if reasons else ""
+
+    def retire_canary(self):
+        """Archive the test card, also one that an interrupted watch left. A failure leaves only a card."""
+        path = self.journal / "test-card.json"
+        if not path.exists():
+            return
+        try:
+            card = json.loads(path.read_text())
+            self.canary = None
+            path.unlink()
+            self.ask(f"/api/tasks/{quote(card['id'], safe='')}/move?project={quote(self.test_project or '', safe='')}",
+                     post=True, headers=CLIENT, body={"targetState": "7-archive", "runIntent": "revoke",
+                                                      "reason": "The deploy check has ended"})
+        except (*ERRORS, HTTPException) as error:
+            if stops_a_check(error):
+                raise
+            print(f"A test card stays open in {self.test_project}: {error}", file=sys.stderr, flush=True)
+
+    def check_catalog(self):
+        answer = self.ask("/api/operator/runtime-compatibility/readers")
+        missing = [f"{reader['role']} {reader['instance']}" for reader in answer["readers"] if not reader["resolved"]]
+        if not answer["catalogReadable"] or missing or not answer["readers"]:
+            raise Refusal("the catalog does not resolve " + (", ".join(missing) or "any reader"))
+        return f"{len(answer['readers'])} readers"
+
+    def read_load(self):
+        """CPU seconds of the three containers since their start, also when a switch replaces only the API."""
+        containers = {service: self.container(stack, service) for stack, service, _ in self.all_parts}
+        used = [re.search(r"(?m)^usage_usec (\d+)$", docker("exec", container, "cat", "/sys/fs/cgroup/cpu.stat"))
+                for container in containers.values()]
+        if not all(used):
+            raise Refusal("a container reports no CPU time")
+        return {"at": time.time(), "containers": containers, "cpuSeconds": sum(int(match[1]) for match in used) / 1e6}
+
+    def errors_since(self, sample):
+        with subprocess.Popen(["docker", "logs", "--since", str(int(sample["at"])), sample["containers"]["api"]],
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as process:
+            try:
+                errors = sum(1 for line in process.stdout if ERROR_LINE.match(line))
+            except BaseException:
+                process.kill()
+                raise
+        if process.returncode:
+            raise Refusal(f"docker logs exited {process.returncode}")
+        return errors
+
+    def measure_before(self):
+        """Mean load of the last hour, from the samples of studio-deploy-load.timer."""
+        try:
+            with time_limit(CHECKS["load"][1]):
+                now, path = self.read_load(), self.journal_root / LOAD_FILE
+                samples = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+                samples = [sample for sample in samples if sample["containers"] == now["containers"]
+                           and LOAD_SPAN[0] <= now["at"] - sample["at"] <= LOAD_SPAN[1]]
+                if not samples:
+                    return {"reason": "no sample of the hour before the switch"}
+                first = min(samples, key=lambda sample: sample["at"])
+                seconds = now["at"] - first["at"]
+                return {"cores": (now["cpuSeconds"] - first["cpuSeconds"]) / seconds,
+                        "errorsPerMinute": self.errors_since(first) * 60 / seconds, "minutes": round(seconds / 60)}
+        except ERRORS as error:
+            if stops_a_check(error):
+                raise
+            return {"reason": f"the hour before the switch has no measurement: {error}"}
+
+    def check_load(self):
+        """Fails when a value was twice the value of the hour before for ten minutes."""
+        if "cores" not in self.baseline:
+            raise NotMeasured(f"not measured: {self.baseline['reason']}")
+        sample, clock, last = self.read_load(), time.monotonic(), self.load
+        if last is None or last["sample"]["containers"] != sample["containers"]:
+            self.load = {"sample": sample, "clock": clock, "over": {}}
+            raise Undecided("first measurement")
+        minutes = (clock - last["clock"]) / 60
+        if minutes < 1:
+            raise Undecided("the measurement needs one minute")
+        cores, errors = self.baseline["cores"], self.baseline["errorsPerMinute"]
+        values = {
+            "CPU cores": ((sample["cpuSeconds"] - last["sample"]["cpuSeconds"]) / minutes / 60, cores, SPARE_CORES),
+            "errors per minute": (self.errors_since(last["sample"]) / minutes, errors, SPARE_ERRORS)}
+        over = {name: last["over"].get(name, last["clock"]) for name, (value, before, spare) in values.items()
+                if value >= max(2 * before, before + spare)}
+        self.load = {"sample": sample, "clock": clock, "over": over}
+        note = ", ".join(f"{name} {value:.2f} (before {before:.2f})" for name, (value, before, _) in values.items())
+        if any(clock - start >= OVERLOAD_SECONDS for start in over.values()):
+            raise Refusal(note)
+        if over:
+            raise Undecided(note)
+        return note
 
     def observe_switch(self, observe):
         # Use the same Compose command as up(), with its own deadline so a
@@ -1852,6 +2400,7 @@ class Installation:
                     raise Refusal(f"replaced: {service} is running another image")
 
     def install(self):
+        self.require_no_hold()
         incoming = self.absolute(self.studio["runnerIncoming"])
         release = self.runner_release_id()
         installer = self.studio["runnerInstaller"]
@@ -1910,6 +2459,7 @@ class Installation:
                     processes = self.review_repeat("docker", "top", container, "-eo", "args")
                     if re.search(r"--detached-(?:review-)?worker(?:\s|$)", processes):
                         continue
+                    self.require_no_hold()
                     self.quarantine_review_work(config)
                     if self.review_image_id(self.review_ref) != self.review_id:
                         raise Refusal("review image changed after preparation")
@@ -1980,6 +2530,22 @@ class Hosts(Installation):
         self.outcome = "partial"
 
 
+class LoadSampler(Installation):
+    """Records the CPU time of the live containers. Changes nothing else and needs no lock."""
+    needs_token = False
+
+    def __init__(self, config):
+        self.read_config(config)
+
+    def sample(self):
+        now, path = self.read_load(), self.journal_root / LOAD_FILE
+        lines = path.read_text().splitlines() if path.exists() else []
+        lines = [line for line in lines if now["at"] - json.loads(line)["at"] < LOAD_KEPT_SECONDS]
+        staged = path.with_name(f".{LOAD_FILE}")
+        staged.write_text("\n".join([*lines, json.dumps(now)]) + "\n")
+        staged.replace(path)
+
+
 class Recovery(Installation):
     """An interrupted attempt, read from its own journal."""
     needs_token = False
@@ -1991,6 +2557,8 @@ class Recovery(Installation):
         self.phase, self.cause = self.found, _ = state["phase"], state["cause"]
         self.commit, self.previous = state["commit"], state["fromCommit"]
         self.ids, self.base_images = state["images"], state["oldImages"]
+        self.failed_check = state.get("failedCheck")
+        self.baseline = state.get("baseline") or self.baseline
         # Attempts of an earlier script version have no such note.
         if live := state.get("webLive"):
             self.live_root, self.live_noted = Path(live["root"]), live["target"]
@@ -2013,12 +2581,14 @@ class Recovery(Installation):
         if record.get("endedAtUtc") and self.OUTCOMES[self.phase] == record["outcome"]:
             return
         now = timestamp()
+        record["steps"] = self.with_checks(record["steps"])
         if self.phase != "prepared" and not any(step["name"] == "Server switch" for step in record["steps"]):
             record["steps"].append({"name": "Server switch", "startedAtUtc": now, "endedAtUtc": now,
                                     "outcome": "succeeded" if self.phase == "live" else "failed"})
         note = f"Stopped in phase {self.found}. studio-deploy --resume ended it in phase {self.phase}."
+        result = self.failed_check and self.failed_check["result"]
         record.update(endedAtUtc=now, outcome=self.OUTCOMES[self.phase], outageSeconds=record.get("outageSeconds"),
-                      note="\n".join(filter(None, (record.get("note"), note))))
+                      note="\n".join(filter(None, (record.get("note"), note, result))))
         self.save(record)
         self.report(record)
 
@@ -2044,7 +2614,9 @@ def resume(config):
             return OPERATOR_EXIT
         driver = Recovery(config, state, journal)
         try:
-            driver.settle()
+            if driver.phase == "watching":
+                driver.perform("watch", None)
+            driver.perform("settle", None)
         except ERRORS as error:
             print(f"{journal} ends in phase {driver.phase}: {error}", file=sys.stderr)
             return OPERATOR_EXIT if driver.cause == REPLACED else 1
@@ -2058,6 +2630,9 @@ class PreparedResult:
     completed = "prepared"
     outcome = "failed"
     phase = None
+
+    def require_permission(self):
+        """A preparation changes no running version, so neither the hold nor an excluded version stops it."""
 
     def save(self, record):
         write_catalog_file(self.journal / "prepared.json", {
@@ -2512,6 +3087,8 @@ def execute(driver, record, args, reporter):
         step = {"name": name, "startedAtUtc": timestamp()}
         print(f"{index:02}. {name}" + (" [skipped]" if args.skip_kori and index in (3, 12) else ""),
               flush=True)
+        driver.progress = lambda message: reporter.hook_step(
+            record, {**step, "outcome": "running", "endedAtUtc": None, "note": message}, action, kind)
         try:
             if args.skip_kori and index in (3, 12):
                 step.update(outcome="skipped", note="--skip-kori")
@@ -2530,6 +3107,12 @@ def execute(driver, record, args, reporter):
                         notes.append(note)
         except ERRORS as caught:
             error = str(caught)
+            if driver.unfinished:
+                # --resume continues here and closes this record.
+                driver.save(record)
+                print(f"{name}: {error}. The attempt goes on with studio-deploy-resume.service",
+                      file=sys.stderr, flush=True)
+                return 1
             step.update(outcome="failed", note="\n".join(filter(None, (error, step.get("note")))))
             print(f"{name}: {error}", file=sys.stderr, flush=True)
             notes.append(error)
@@ -2542,6 +3125,7 @@ def execute(driver, record, args, reporter):
         if error is not None:
             break
 
+    record["steps"] = driver.with_checks(record["steps"])
     record.update(endedAtUtc=timestamp(), outcome=driver.completed if error is None else driver.outcome,
                   outageSeconds=driver.outage, note="\n".join(notes) or None)
     driver.save(record)
@@ -2580,11 +3164,26 @@ def handle_signals():
             signal.signal(signum, interrupted)
 
 
+def remembered(signum, _frame):
+    detach_output(signum)
+    remembered.signum = signum
+
+
+remembered.signum = None
+
+
 def ignore_signals():
     """The first signal ends the attempt. No later one may stop its way back."""
     for signum in STOP_SIGNALS:
         if signal.getsignal(signum) is interrupted:
-            signal.signal(signum, lambda later, _frame: detach_output(later))
+            signal.signal(signum, remembered)
+
+
+def heed_signals():
+    """The way back is done. End now if a signal came during it."""
+    if remembered.signum is not None:
+        raise Abort(f"deploy interrupted by signal {remembered.signum}")
+    handle_signals()
 
 
 def main():
@@ -2592,6 +3191,8 @@ def main():
     parser.add_argument("--commit", help="full target Git commit")
     parser.add_argument("--prune-web-assets", action="store_true",
                         help="remove retained web files past their limit without deploying")
+    parser.add_argument("--sample-load", action="store_true",
+                        help="record the CPU time of the live containers for the comparison after a switch")
     parser.add_argument("--check-stack", action="store_true", help="compare installed stack without deploying")
     parser.add_argument("--live-commit", help="full live Git commit for --check-stack")
     parser.add_argument("--dry-run", action="store_true", help="print the plan without effects")
@@ -2616,10 +3217,10 @@ def main():
     args = parser.parse_args()
     if args.accept_red_verification is not None and not args.accept_red_verification.strip():
         parser.error("--accept-red-verification requires a nonempty reason")
-    if sum(map(bool, (args.commit, args.prune_web_assets, args.switch, args.resume))) != 1 or (not args.commit and (
+    if sum(map(bool, (args.commit, args.prune_web_assets, args.sample_load, args.switch, args.resume))) != 1 or (not args.commit and (
             args.check_stack or args.dry_run or args.prepare_only or args.prepared or args.hosts or args.skip_kori
             or args.server_only or args.short_check or args.accept_red_verification)):
-        parser.error("use one of --commit, --prune-web-assets, --switch and --resume; "
+        parser.error("use one of --commit, --prune-web-assets, --sample-load, --switch and --resume; "
                      "the other options need --commit")
     if args.short_check and not args.server_only:
         parser.error("--short-check requires --server-only")
@@ -2640,6 +3241,9 @@ def main():
             return 0
         started = timestamp()
         config = json.loads(args.config.read_text())
+        if args.sample_load:
+            LoadSampler(config).sample()
+            return 0
         if args.resume:
             handle_signals()
             return resume(config)

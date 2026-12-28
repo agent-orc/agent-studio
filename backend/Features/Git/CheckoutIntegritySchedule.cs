@@ -18,4 +18,12 @@ internal static class CheckoutIntegritySchedule
             : damageReported ? "git-error"
             : age >= FullCheckInterval ? "interval"
             : null;
+
+    /// <summary>
+    /// Whether a passed check for <paramref name="reason"/> proves that the
+    /// object IDs reported before it are unknown to the repository. During a
+    /// repair a report can name an object that was damaged and then restored,
+    /// so those checks prove nothing about it. The regular check starts afresh.
+    /// </summary>
+    internal static bool RemembersUnknownObjects(string reason) => reason is "process-start" or "git-error";
 }

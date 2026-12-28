@@ -35,7 +35,9 @@ including the .NET and Angular builds, full test suites, guards and lint.
 Follow the [chain verification and health checks](../../docs/operations/setup/studio-deploy.md#chain),
 including its documented refusal and exception procedure. After the switch,
 check the installed component identities, API health, runner services and final
-compatibility catalog as specified there.
+compatibility catalog as specified there. The chain also
+[watches the new version](../../docs/operations/setup/studio-deploy.md#checks-and-watch)
+for 30 minutes before the hosts follow.
 
 K3 permits Production directly after a green check and Owner approval. If a
 separate Stage environment is declared, verify the same candidate there and
@@ -52,7 +54,8 @@ Keep the stable attempt ID and the saved record for replay if reporting fails.
 
 Follow [Recover an interrupted attempt](../../docs/operations/setup/studio-deploy.md#recover-an-interrupted-attempt).
 The chain restores the previous server configuration and services on switch
-failure and verifies their health. After a restart of the server the resume
+failure and verifies their health. It does the same when a check fails twice in
+a row during the watch, and then excludes the version or sets the hold. After a restart of the server the resume
 unit does the same. For a partial deployment or the phase `needs-operator`,
 reconcile the observed installed releases, recovery marker and drained services
 before repair or retry. Keep the actual rollback outcome and restored

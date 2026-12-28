@@ -512,7 +512,11 @@ nightly from its journal. Placement on a connected gate lets the nightly
 continue.
 A failed envelope canary or a host report of an unavailable worker envelope
 makes the entire receipt inconclusive. Triage records the reason without
-starting a repair or stopping integration. Planning rechecks historical
+starting a repair or stopping integration. The decision entry names the canary
+or `host envelope`, never another test. Its reason carries the signal
+(`host-envelope-unavailable` before `canary-failed`), up to five other failed
+tests, and the earliest time at which the first command with the signal can
+have ended, or `time of the signal not recorded`. Planning rechecks historical
 line stops against their retained receipt evidence and withdraws stops based
 only on runs without the reference envelope.
 

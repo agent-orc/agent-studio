@@ -152,6 +152,12 @@ public sealed class TaskResultEndpointTests : IDisposable
             await Expect(Url(route), token, true,
                 route == "attachments" ? HttpStatusCode.Unauthorized : HttpStatusCode.OK);
         }
+        // AGT-5597: everybody who may read the card reads its pairs, nobody else.
+        await Expect(Url("picture-pairs"), null, false, HttpStatusCode.Unauthorized);
+        await Expect(Url("picture-pairs"), outsider.SessionToken, false, HttpStatusCode.Forbidden);
+        await Expect(Url("picture-pairs"), reader.SessionToken, false, HttpStatusCode.OK);
+        await Expect(Url("picture-pairs"), owner.SessionToken, false, HttpStatusCode.OK);
+        await Expect(Url("picture-pairs"), token, true, HttpStatusCode.OK);
         await Expect(Url("results"), reader.SessionToken, false, HttpStatusCode.OK);
         var prefix = $"/api/tasks/{TaskArtifactFixture.Id}/results/";
         var query = "?watchPath=" + Uri.EscapeDataString(_files.Watch);
@@ -180,6 +186,7 @@ public sealed class TaskResultEndpointTests : IDisposable
     [InlineData("/api/tasks/{jobId}/results/{**path}")]
     [InlineData("/api/tasks/{jobId}/attachments/{fileName}")]
     [InlineData("/api/tasks/{jobId}/screenshot")]
+    [InlineData("/api/tasks/{jobId}/picture-pairs")]
     public async Task ArtifactReadProtocols_KeepDeclaredProjectReadAndObserveClassification(string pattern)
     {
         foreach (var method in new[] { "GET", "HEAD", "OPTIONS" })
@@ -197,6 +204,7 @@ public sealed class TaskResultEndpointTests : IDisposable
     {
         "screenshot" => "screenshot?path=nested%2Fproof.png&",
         "attachments" => "attachments/proof.png?",
+        "picture-pairs" => "picture-pairs?",
         _ => "results/nested/proof.png?",
     }) + "watchPath=" + Uri.EscapeDataString(_files.Watch);
 

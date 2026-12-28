@@ -3,6 +3,10 @@
          [style.--project-rail-width]="railWidthStyle()"
          data-testid="project-shell">
   <div class="proj-shell__body">
+    @if (phone()) {
+      <app-project-phone-nav [projectName]="projectName()" [groups]="railGroups()" [current]="activeItem()"
+                             (pageSelect)="onRailClick($event)" (openFeed)="openFeed.emit()" />
+    } @else {
     <aside class="proj-shell__rail"
            id="project-shell-nav"
            [class.proj-shell__rail--collapsed]="railCollapsed()"
@@ -135,6 +139,7 @@
          (keydown)="onSplitterKeydown($event)">
       <span aria-hidden="true"></span>
     </div>
+    }
 
     <main class="proj-shell__panel"
           [attr.data-testid]="'project-shell-panel-' + activeRail()"
