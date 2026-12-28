@@ -797,7 +797,8 @@ idle, the same host claims immediately.
 
 **Idle means it can start soon (AGT-4803).** In the monolith a host counts as
 an idle alternative only when its heartbeat is fresh, its admission is open,
-its active review leases are below its parallelism, the
+its review executor is neither draining nor in a deploy switch (AGT-5630), its
+active review leases are below its parallelism, the
 [start memory rule](pipeline.md#host-capacity-memory-for-run-starts-agt-5431)
 admits another run on it, *and* no fresh telemetry
 reading (at most three minutes old) of any identity on that host says it is
@@ -831,7 +832,7 @@ CPU fact), `review-host-preference-expired` and `review-host-no-other-host`.
 or running attempt as `reviewPlacements`, and `studio-op why KEY` prints it
 for a card in Auto Review. The server logs `review-host-placement` when an
 attempt's verdict changes. The standalone Task Server still uses the
-slot-only check without the load rule or the bounded wait.
+slot-only check without the load rule, the drain rule or the bounded wait.
 
 Set
 `PUT /api/projects/{projectName}/review-host-requirement` with
