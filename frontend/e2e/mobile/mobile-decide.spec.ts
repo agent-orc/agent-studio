@@ -26,6 +26,7 @@ type Group = 'questions' | 'accept' | 'stuck';
 interface Item {
   occurrenceId: string; subjectKind: string; subjectKey: string; group: Group; title: string; shortText: string; waitingSince: string;
   project?: string; projectName?: string; cardKey?: string; decisionId?: string; heldCards?: number; choices?: number; recommended?: string;
+  ownerReason?: { sentence: string; selectable: boolean; checkHref?: string };
 }
 
 const known = <T>(value: T) => ({ state: 'known', value });
@@ -41,6 +42,20 @@ const SIGN_IN: Item = {
   shortText: 'The Owner has to sign in to Claude again on agent-runner-01 (since 2026-12-27 08:50 UTC) and kori-1 (since 2026-12-27 08:52 UTC). '
     + '12 waiting cards need Claude.',
 };
+
+/** AGT-5490: finished cards that only the Owner may accept, the longest wait first. */
+function ownerCards(): Item[] {
+  const card = (key: string, title: string, shortText: string, hours: number, ownerReason: Item['ownerReason']): Item => ({ ...project,
+    occurrenceId: `human-review.ready|PROJ-1|${key}`, subjectKind: 'card', subjectKey: key, cardKey: key, group: 'accept', title, shortText,
+    waitingSince: ago(hours), choices: 2, ownerReason });
+  return [
+    card('OWN-1', 'Show the release version on every host', 'The hosts page names the running release of each host.', 75.5, { selectable: true,
+      sentence: 'The review failed because develop was red at that time, not because of this card.',
+      checkHref: '/projects/PROJ-1/deploy?view=operations&run=window-81' }),
+    card('OWN-2', 'Ask before a release starts on Friday', 'A Friday release needs one more answer.', 20.5,
+      { selectable: false, sentence: 'The card still has an open question.' }),
+  ];
+}
 
 function fixtures(): Item[] {
   return [
@@ -87,13 +102,14 @@ function detailOf(item: Item, revision: string): Record<string, unknown> {
   const files = ready ? ['restore-report.html', 'restore-page.svg', 'restore-steps.svg'] : ['hosts-page.svg'];
   const sentence = { sentence: 'Bring one server back from the nightly copy.' };
   return { ...base, question: null,
-    options: [], permittedActions: item.group === 'accept' ? actions('send-back', ...(ready ? ['accept'] : [])) : [],
+    options: [], permittedActions: item.group === 'accept' ? actions('send-back', ...(ready ? ['accept'] : item.ownerReason ? ['accept-with-reason'] : [])) : [],
     recommendation: ready ? known({ optionId: 'accept', reason: known('Review and tests passed.'), provenance: none }) : unavailable,
     delivery: {
       cardRevision: `card-${revision}`, brief: { original: { state: 'known', goal: sentence, expectedOutput: {}, acceptance: {} } },
       totals: { results: files.length, commits: 2 }, readiness: item.group === 'accept' ? { readiness: ready ? 'ready' : 'integrated-unverified' } : null,
       results: known(files.map(file => ({ path: file, sizeBytes: 100, link: { label: file, href: `/api/tasks/${item.subjectKey}/results/${file}?project=PROJ-1` } }))),
-      currentReview: known({ outcome: 'Pass', buildTestsResult: ready ? 'passed' : 'not-proven', aspects: [{ aspect: 'code', status: 'pass' }] }),
+      currentReview: known({ outcome: item.ownerReason ? 'ProductFailure' : 'Pass', buildTestsResult: ready ? 'passed' : item.ownerReason ? 'integration-red' : 'not-proven',
+        aspects: [{ aspect: 'code', status: item.ownerReason ? 'block' : 'pass' }] }),
     } };
 }
 
@@ -352,6 +368,38 @@ test('accepts one card and sends one back with an instruction', async ({ page })
   expect(backend.errors).toEqual([]);
 });
 
+test('walks the cards only the Owner may accept, and opens the one with an open question', async ({ page }) => {
+  const backend = await mockBackend(page, [...ownerCards(), ...fixtures()]);
+  await page.clock.install();
+  await open(page);
+  await page.getByTestId('decide-segment-accept').tap();
+  await expect(page.getByTestId('decide-section')).toHaveText(['Finished, only you can accept · 2', 'Other finished cards · 2']);
+  await expect(page.getByTestId('decide-effort').first()).toHaveText('2 finished cards, about 1 minute');
+  await expect(page.getByTestId('decide-item').first()).toContainText('A later full check with this change was green.');
+  await expectFits(page);
+  await page.getByTestId('decide-start').first().tap();
+
+  await expect(title(page)).toHaveText('Show the release version on every host');
+  await expect(page.getByTestId('decide-place')).toHaveText('1 of 2');
+  await expect(page.getByTestId('decide-owner-reason')).toHaveText('The review failed because develop was red at that time, not because of this card.');
+  await expect(page.getByTestId('decide-owner-check').getByRole('link'))
+    .toHaveAttribute('href', '#/projects/PROJ-1/deploy?view=operations&run=window-81');
+  await expect(answer(page), 'an acceptance against open evidence is never preselected').toBeDisabled();
+  await page.getByTestId('decide-option-accept').tap();
+  await answer(page).tap();
+  await passUndo(page);
+
+  await expect(title(page)).toHaveText('Ask before a release starts on Friday');
+  await expect(page.getByTestId('decide-option-accept')).toHaveCount(0);
+  await expect(page.getByTestId('decide-full-studio')).toHaveText('Open card');
+  await expect(page.getByTestId('decide-full-studio')).toHaveAttribute('href', '#/tasks/OWN-2');
+  await expectFits(page);
+  expect(backend.sent.map(sent => sent.url)).toEqual(['/api/operator/attention/PROJ-1/cards/OWN-1/accept-with-reason']);
+  expect(backend.sent[0].body).toMatchObject({ reason: 'Chosen in the phone view. The review failed because develop was red at that time, not because of this card.' });
+  expect(backend.requests.filter(url => BOARD_TRAFFIC.test(url))).toEqual([]);
+  expect(backend.errors).toEqual([]);
+});
+
 test('gives a stuck card an instruction, and leaving the page sends it at once', async ({ page }) => {
   const backend = await mockBackend(page);
   await open(page);
@@ -444,15 +492,31 @@ for (const theme of ['light', 'dark'] as const) {
     expect(backend.sent).toEqual([]);
   });
 
+  test(`the cards only the Owner may accept in ${theme}`, async ({ page }) => {
+    await mockBackend(page, [...ownerCards(), ...fixtures()]);
+    await page.addInitScript(value => localStorage.setItem('atp.studio.theme', value), theme);
+    mkdirSync(RESULTS_DIR, { recursive: true });
+    await open(page);
+    await page.getByTestId('decide-segment-accept').tap();
+    await expect(page.getByTestId('decide-section')).toHaveCount(2);
+    await page.screenshot({ path: path.join(RESULTS_DIR, `owner-list--${theme}.png`) });
+    for (const [name, card] of [['owner-question', 'OWN-1'], ['owner-open-question', 'OWN-2']]) {
+      await open(page, '/#/m/decide/' + encodeURIComponent(`human-review.ready|PROJ-1|${card}`));
+      await expect(page.getByTestId('decide-owner-reason')).toBeVisible();
+      await expectFits(page);
+      await page.screenshot({ path: path.join(RESULTS_DIR, `${name}--${theme}.png`) });
+    }
+  });
+
   test(`screenshots in ${theme}`, async ({ page }) => {
     const backend = await mockBackend(page);
     await page.addInitScript(value => localStorage.setItem('atp.studio.theme', value), theme);
     mkdirSync(RESULTS_DIR, { recursive: true });
     const shoot = async (name: string) => {
       await expectFits(page);
-      // The sheet rises for 0.22 s; capture its resting place.
+      // The sheet rises for 0.22 s; capture its resting place. An animation of a removed element is cancelled.
       await page.evaluate(() => Promise.all(document.getAnimations()
-        .filter(animation => animation.effect?.getComputedTiming().iterations !== Infinity).map(animation => animation.finished)));
+        .filter(animation => animation.effect?.getComputedTiming().iterations !== Infinity).map(animation => animation.finished.catch(() => undefined))));
       await page.screenshot({ path: path.join(RESULTS_DIR, `${name}--${theme}.png`) });
     };
     const question = (id: string) => open(page, '/#/m/decide/' + encodeURIComponent(id));

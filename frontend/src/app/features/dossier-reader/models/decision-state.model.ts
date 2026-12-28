@@ -1,5 +1,6 @@
 import type {
   DocumentDecisionEntry,
+  DocumentOptionCard,
   WorkbenchDecisionKind,
   WorkbenchDecisionResponse,
   WorkbenchDocument,
@@ -27,6 +28,8 @@ interface DecisionOption {
   id: string;
   label: string;
   recommended: boolean;
+  /** The cards a confirmation of this option sends to Ready. */
+  starts: readonly DocumentOptionCard[];
 }
 
 export interface DecisionState {
@@ -86,7 +89,9 @@ export function decisionStates(document: WorkbenchDocument,
       : entry?.recommended && point.options.some(option => option.id === entry.recommended) ? [entry.recommended] : []);
     return state({
       questionId: point.id, kind: point.kind, title: entry?.title || point.label, question: entry?.question || point.label,
-      options: point.options.map(option => ({ ...option, recommended: recommended.has(option.id) })), inline: true,
+      options: point.options.map(option => ({
+        ...option, recommended: recommended.has(option.id), starts: entry?.optionCards?.[option.id] ?? [],
+      })), inline: true,
     }, entry, recorded.get(point.id), recordedBy, own.get(point.id));
   });
 
@@ -96,7 +101,9 @@ export function decisionStates(document: WorkbenchDocument,
     if (!SAFE_ID.test(id) || options.length === 0 || !options.every(([option]) => SAFE_ID.test(option))) continue;
     states.push(state({
       questionId: id, kind: 'single', title: entry.title, question: entry.question || entry.title,
-      options: options.map(([option, label]) => ({ id: option, label: `${option}. ${label}`, recommended: option === entry.recommended })),
+      options: options.map(([option, label]) => ({
+        id: option, label: `${option}. ${label}`, recommended: option === entry.recommended, starts: entry.optionCards?.[option] ?? [],
+      })),
       inline: false,
     }, entry, recorded.get(id), recordedBy, own.get(id)));
   }

@@ -1,0 +1,32 @@
+@use '../../../../../../styles/lane-tone';
+@use '../round-shared' as round;
+
+:host {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--studio-spacing-3);
+  font-size: var(--studio-font-size-lg);
+}
+
+.sources {
+  display: contents;
+  list-style: none;
+
+  li {
+    min-width: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 var(--studio-spacing-1);
+  }
+}
+
+.link { @include round.link; }
+
+.lane {
+  @include lane-tone.vars;
+
+  color: var(--lane-tone-fg);
+  font-size: var(--studio-font-size-md);
+}

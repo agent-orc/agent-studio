@@ -1,6 +1,7 @@
-import type { RoundFigure } from './round-figures';
-import { rolePortrait, type RoundRole } from './round-role';
-import type { RoundGoal, RoundReport } from './round-team';
+import { portraitOf as rolePortrait } from '../../../../domain/morning-round/round-roles';
+import type { LiveFigure } from './round-figures';
+import type { RoundRole } from './round-role';
+import type { RoundReport } from './round-team';
 
 /** A part of the page that loads on its own. */
 export type Part<T> = { readonly state: 'loading' | 'failed' } | { readonly state: 'ready'; readonly value: T };
@@ -13,13 +14,12 @@ export interface RoundMember {
   readonly portraitUrl: string | null;
   /** Null inside a ready part: the member has not reported yet. */
   readonly report: Part<RoundReport | null>;
-  readonly goals: Part<readonly RoundGoal[]>;
 }
 
 /** One place of the round: the role, its figure and the member who holds it, null while nobody does. */
 export interface RoundSeat {
   readonly role: RoundRole;
-  readonly figure: Part<RoundFigure>;
+  readonly figure: Part<LiveFigure>;
   readonly member: Part<RoundMember | null>;
 }
 

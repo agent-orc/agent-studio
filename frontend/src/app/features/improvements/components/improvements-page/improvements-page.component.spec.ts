@@ -5,12 +5,13 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { StudioTabStateService } from '../../../../core/navigation/studio-tab-state.service';
 import { WorkspaceScopeService } from '../../../../services/workspace-scope.service';
-import type { ImprovementCardsResponse, ImprovementLossList } from '../../models/improvements.model';
-import { improvementCard, improvementCardsFixture, lossListFixture } from './improvements-fixtures';
+import type { ImprovementCardsResponse, ImprovementLossList, MissedFaultList } from '../../models/improvements.model';
+import { improvementCard, improvementCardsFixture, lossListFixture, missedFault, missedFaultList, missedFaultsFixture } from './improvements-fixtures';
 import { ImprovementsPageComponent } from './improvements-page.component';
 
 const CARDS_URL = '/api/projects/Demo%20One/improvements';
 const LOSSES_URL = `${CARDS_URL}/losses`;
+const MISSED_URL = `${CARDS_URL}/missed-faults`;
 const NO_LIST: ImprovementLossList = { day: null, finishedCards: null, losses: [], overlapNote: 'note' };
 
 describe('ImprovementsPageComponent', () => {
@@ -43,9 +44,11 @@ describe('ImprovementsPageComponent', () => {
   const card = (key: string) => host().querySelector<HTMLElement>(`[data-card="${key}"]`)!;
   const keys = () => [...host().querySelectorAll('[data-loss]')].map(item => item.getAttribute('data-loss'));
 
-  async function answer(losses: ImprovementLossList = lossListFixture(), cards: ImprovementCardsResponse = improvementCardsFixture()) {
+  async function answer(losses: ImprovementLossList = lossListFixture(), cards: ImprovementCardsResponse = improvementCardsFixture(),
+    missed: MissedFaultList = missedFaultsFixture()) {
     http.expectOne(LOSSES_URL).flush(losses);
     http.expectOne(CARDS_URL).flush(cards);
+    http.expectOne(MISSED_URL).flush(missed);
     await fixture.whenStable();
   }
 
@@ -152,6 +155,7 @@ describe('ImprovementsPageComponent', () => {
   it('keeps the other section when one request fails and loads again on "Try again"', async () => {
     http.expectOne(LOSSES_URL).flush({}, { status: 500, statusText: 'Server Error' });
     http.expectOne(CARDS_URL).flush(improvementCardsFixture());
+    http.expectOne(MISSED_URL).flush(missedFaultsFixture());
     await fixture.whenStable();
     const error = byId('improvements-losses-error')!;
     expect(error.getAttribute('role')).toBe('alert');
@@ -169,6 +173,7 @@ describe('ImprovementsPageComponent', () => {
   it('retries the cards on their own', async () => {
     http.expectOne(LOSSES_URL).flush(lossListFixture());
     http.expectOne(CARDS_URL).flush({}, { status: 500, statusText: 'Server Error' });
+    http.expectOne(MISSED_URL).flush(missedFaultsFixture());
     await fixture.whenStable();
     expect(byId('improvements-work')).toBeNull();
     byId('improvements-cards-error')!.querySelector('button')!.click();
@@ -176,6 +181,65 @@ describe('ImprovementsPageComponent', () => {
     http.expectOne(CARDS_URL).flush(improvementCardsFixture());
     await fixture.whenStable();
     expect(byId('improvements-work')!.querySelectorAll('[data-card]')).toHaveLength(2);
+  });
+
+  const reason = (key: string) => host().querySelector<HTMLElement>(`[data-reason="${key}"]`)!;
+  const counts = () => [...host().querySelectorAll('[data-reason]')].map(item =>
+    `${text(item.querySelector('.reason__label'))} ${text(item.querySelector('.reason__count'))}`);
+
+  it('counts the missed faults per reason and opens them with links to the card and the run', async () => {
+    await answer();
+    expect(counts()).toEqual(['A rule test was not selected 2', 'The test was not selected 1', 'The test was selected and green 0',
+      'The reason is unknown 1']);
+    expect(text(byId('improvements-missed'))).toContain('in the last 30 days');
+    // A reason without faults has nothing to open.
+    expect(reason('selected-and-green').querySelector('button')).toBeNull();
+
+    const button = reason('not-selected-rule-test').querySelector('button')!;
+    expect(button.getAttribute('aria-expanded')).toBe('false');
+    button.click();
+    await fixture.whenStable();
+    expect(button.getAttribute('aria-expanded')).toBe('true');
+    const faults = [...reason('not-selected-rule-test').querySelectorAll('.fault')];
+    expect(faults).toHaveLength(2);
+    expect(text(faults[0])).toContain('FeatureFolderBoundaryTests.Every_backend_file_belongs_to_one_feature_folder');
+    expect(text(faults[0])).toContain('Red on 24 Dec, 3.5 h after the integration');
+    expect([...faults[0].querySelectorAll('a')].map(link => [text(link), link.getAttribute('href')])).toEqual([
+      ['AGT-5402', '#/tasks/AGT-5402'],
+      ['Open the run', '#/projects/demo-one/deploy?view=operations&run=pm-window-20261224-1'],
+    ]);
+  });
+
+  it('says that no fault was missed', async () => {
+    await answer(lossListFixture(), improvementCardsFixture(), missedFaultList());
+    expect(text(byId('improvements-no-missed'))).toBe('The full check confirmed no fault of a card in the last 30 days.');
+    expect(counts()).toEqual([]);
+  });
+
+  it('shows faults that all have an unknown reason, also without a card and a merge time', async () => {
+    await answer(lossListFixture(), improvementCardsFixture(), missedFaultList({
+      unknown: [missedFault('Demo.Tests.One', null, 'run-1', { hoursToRed: null }), missedFault('Demo.Tests.Two', 'AGT-7', 'run-2')],
+    }));
+    expect(counts()).toEqual(['A rule test was not selected 0', 'The test was not selected 0', 'The test was selected and green 0',
+      'The reason is unknown 2']);
+    reason('unknown').querySelector('button')!.click();
+    await fixture.whenStable();
+    const [first, second] = [...reason('unknown').querySelectorAll('.fault')];
+    expect([...first.querySelectorAll('span span, a, .fault__test')].map(text)).toEqual(['Demo.Tests.One', 'Red on 24 Dec', 'No card', 'Open the run']);
+    expect(second.querySelectorAll('a')).toHaveLength(2);
+  });
+
+  it('retries the missed faults on their own', async () => {
+    http.expectOne(LOSSES_URL).flush(lossListFixture());
+    http.expectOne(CARDS_URL).flush(improvementCardsFixture());
+    http.expectOne(MISSED_URL).flush({}, { status: 500, statusText: 'Server Error' });
+    await fixture.whenStable();
+    expect(keys()).toHaveLength(8);
+    byId('improvements-missed-error')!.querySelector('button')!.click();
+    fixture.detectChanges();
+    http.expectOne(MISSED_URL).flush(missedFaultsFixture());
+    await fixture.whenStable();
+    expect(counts()).toHaveLength(4);
   });
 
   it('offers the workspace projects without an "All projects" choice and opens the chosen one', async () => {

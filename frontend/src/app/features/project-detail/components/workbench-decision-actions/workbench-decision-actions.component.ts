@@ -5,25 +5,20 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { EMPTY, Observable, catchError, finalize, map, of, switchMap, tap, throwError } from 'rxjs';
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
+import { NotificationService } from '@studio/ui/services/notification.service';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { CliModelSelectorComponent } from '../../../../components/cli-model-selector';
 import { CliCatalogStore } from '../../../cli';
 import { ActionPanelCoordinator, closeWhenAnotherPanelOpens } from '../../../../services/action-panel-coordinator.service';
+import { cardStartSummary } from '../../../../models/decision-card-starts.model';
 import {
-  PrepareWorkbenchDecisionRequest,
-  WorkbenchDecisionPoint,
-  WorkbenchDecisionResponse,
-  WorkbenchDecisionResult,
-  WorkbenchDocument,
-  WorkbenchTaskDraft,
+  PrepareWorkbenchDecisionRequest, WorkbenchDecisionPoint, WorkbenchDecisionResponse, WorkbenchDecisionResult,
+  WorkbenchDocument, WorkbenchTaskDraft,
 } from '../../../../models/project-docs.model';
 import { CLI_TYPES, CliType } from '../../../../models/task.model';
 import { TaskService } from '../../../../services/task.service';
 import {
-  DossierDecisionStateStore,
-  WorkbenchDecisionDraftCard,
-  WorkbenchDecisionDraftStore,
-  decisionCounts,
+  DossierDecisionStateStore, WorkbenchDecisionDraftCard, WorkbenchDecisionDraftStore, decisionCounts,
 } from '../../../dossier-reader';
 import { WorkbenchDecisionStore } from '../../../../services/workbench-decision.store';
 import { createDossierCard, resolveDossierCardId } from '../../state/dossier-card-creation';
@@ -76,6 +71,7 @@ export class WorkbenchDecisionActionsComponent {
   readonly archiveRequested = output<void>();
 
   private readonly store = inject(WorkbenchDecisionStore);
+  private readonly notifications = inject(NotificationService);
   private readonly drafts = inject(WorkbenchDecisionDraftStore);
   private readonly decisionStates = inject(DossierDecisionStateStore);
   private readonly tasks = inject(TaskService);
@@ -231,7 +227,11 @@ export class WorkbenchDecisionActionsComponent {
     this.saving.set(true);
     this.store.recordChoices(this.projectName(), this.document().workbench.id, request)
       .pipe(catchError(error => this.fail(error)), finalize(() => this.saving.set(false)))
-      .subscribe(() => this.finish());
+      .subscribe(result => {
+        const cards = cardStartSummary(result.cardStarts);
+        if (cards) this.notifications.success(`Answers saved. ${cards}`);
+        this.finish();
+      });
   }
 
   beginRework(): void {

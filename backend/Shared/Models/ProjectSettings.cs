@@ -31,6 +31,13 @@ public record ProjectSettings
     /// </summary>
     public bool ReleaseAfterGreenDeploy { get; init; }
 
+    /// <summary>
+    /// AGT-5606: the texts of the morning round are sent to Google and stored as sound.
+    /// Off by default; only the Owner changes it. Only the Studio server reads it.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ReadMorningRoundAloud { get; init; }
+
     /// <summary>AGT-5589: null means that nobody chose what success means for this project. Only the Studio server reads it.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public SuccessMeasure? SuccessMeasure { get; init; }

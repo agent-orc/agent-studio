@@ -70,9 +70,8 @@ test.describe('desktop at 1440 px', () => {
     await expect(old.getByTestId('morning-round-report-date')).toHaveText(/^Report of Tuesday,? 22 December, 5 days old$/);
     await old.click();
     const report = page.getByTestId('morning-round-report');
-    await expect(report.getByRole('heading')).toHaveText(/^Last report, Tuesday,? 22 December$/);
-    await expect(report.getByTestId('morning-round-report-date')).toHaveText('5 days old');
-    await expect(report.locator('.talk__sentence')).toHaveCount(0);
+    await expect(report.getByTestId('morning-round-report-date')).toHaveText(/^last report Tuesday,? 22 December, 5 days old$/);
+    await expect(report.getByTestId('morning-round-headline')).toHaveText(TEAM.find(member => member.role === 'review-lead')!.says);
     expectOnlyListedReads(traffic);
   });
 
@@ -90,10 +89,6 @@ test.describe('desktop at 1440 px', () => {
       const link = await page.getByTestId('morning-round-report-link').getAttribute('href');
       expect(link).toContain(`TMI-${index + 1}`);
       expect(link).toContain(`TMR-${index + 1}`);
-      if (member.name === 'Jordan') {
-        await expect(page.getByTestId('morning-round-goals').getByRole('link')).toHaveAttribute('href', /#\/goals\/PROJ-001\/GOAL-1$/);
-        await expect(page.getByTestId('morning-round-goals')).toContainText('1 of 4 steps');
-      }
       await page.getByTestId('morning-round-next').click();
     }
     await expect(page.getByTestId('morning-round-minutes')).toBeVisible();
@@ -239,12 +234,12 @@ for (const [width, options] of [[1440, DESKTOP], [390, PHONE]] as const) {
         await expect(face('review-lead')).toHaveAttribute('src', 'assets/portraits/review-lead.svg');
         await capture(page, `look-start-${width}--${theme}`);
         await openRound(page, '/#/apps/morning-round/fixture-project/quality-lead');
-        await expect(page.locator('.who__line')).toHaveText(line);
-        await expect(page.locator('.who__face')).toHaveAttribute('src', portraits.first);
+        await expect(page.getByTestId('morning-round-line')).toHaveText(line);
+        await expect(page.getByTestId('morning-round-face')).toHaveAttribute('src', portraits.first);
         await expectNoHorizontalOverflow(page, `look ${width} px`);
         await capture(page, `look-member-${width}--${theme}`);
         await openRound(page, '/#/apps/morning-round/fixture-project/cost-controller');
-        await expect(page.locator('.who__line')).toHaveText('Says what is measured and what is calculated.');
+        await expect(page.getByTestId('morning-round-line')).toHaveText('Says what is measured and what is calculated.');
         expectOnlyListedReads(traffic);
       });
     }

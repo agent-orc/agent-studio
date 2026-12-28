@@ -636,6 +636,11 @@ The printed commit and the label's `.revision` value must match the release
 commit and each other; a mismatch means the image was not built from the
 tagged commit and should not be deployed.
 
+`agent-studio-api` also contains `/app/version-facts.json` with its schema
+numbers and the digests of its roles and sign-in sources. The
+[Studio deploy](studio-deploy.md#owner-facts) compares this file between the
+live and the new image.
+
 Every image runs as a dedicated non-root user and declares a `HEALTHCHECK`
 that exercises the same signal `docker compose ps` and an operator both read:
 the open `/healthz` route for `agent-studio-api`, `agent-studio-web`,
