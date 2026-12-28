@@ -982,9 +982,11 @@ public class OrchestratorChatService
                 ? ChatMemberNotes.Instructions(isOwner, member.Scope.Areas) : null;
             // An independent opinion answers beside the conversation, so it cannot hand it over.
             var handoverInstructions = member is null || independent ? null : _handovers?.Instructions(recipientContext!, member);
+            var presentationInstructions = memberKinds?.Contains(ChatActionKinds.MemberPresentationSet) == true
+                ? _memberProposals!.PresentationInstructions(recipientContext!, member!) : null;
             var promptComposition = await BuildPromptAsync(
                 projectName, watchPath, req, clientId, context, userTurn.Id, priorTurns, member, memory, memberKinds,
-                noteInstructions + handoverInstructions, opinion, ct, handoverBrief, lookup,
+                noteInstructions + presentationInstructions + handoverInstructions, opinion, ct, handoverBrief, lookup,
                 member is null ? null : _recipients?.StyleNote(recipientContext!, member.InstanceId ?? member.TeamMemberId))
                 .ConfigureAwait(false);
             var prompt = promptComposition.Prompt;
@@ -2516,6 +2518,7 @@ public class OrchestratorChatService
             ["document.publish"] = "document.publish (args: document id or key of a Draft)",
             ["document.move"] = "document.move (args: document id or key, to: a state of its kind)",
             [ChatActionKinds.MemberModelSet] = "member.model.set (args: member handle or instance id in member, and modelCategory)",
+            [ChatActionKinds.MemberPresentationSet] = "member.presentation.set (only for yourself; args: reason, and at least one of line of at most 90 characters, habit of at most 160 characters in one line, tone with whole numbers from 0 to 100 for warmth, directness, scepticism, humour, length or formality, and answerLength with chat, alert or round from 1, one line, to 4, full)",
             [ChatActionKinds.AgentRuleSet] = "agent-rule.set (args: existing project rule id in rule, and full markdown)",
             [ChatActionKinds.TeamEdit] = "team.edit (args: full proposed project team definition in definition)",
             [ChatActionKinds.GoalSet] = "goal.set (args: goal key in goal and the proposed field values in changes)",

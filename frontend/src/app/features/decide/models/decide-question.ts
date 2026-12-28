@@ -1,6 +1,7 @@
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { instructionSourceLabel, isUntrustedSource, type OperatorApproval } from '../../access';
 import { evidenceHref, evidenceValue, type DecisionDelivery, type DecisionDetail } from '../../operator-attention';
+import { PRESENTATION_PROPOSAL, presentationChanges } from '../../member-presentation';
 import { countText, type DecideItem } from './decide-item';
 
 /** How an answer is sent. `elsewhere` cannot be answered on the phone. */
@@ -69,6 +70,8 @@ export interface DecideRecord {
   readonly timeline: readonly {
     readonly teamHireApproval?: { candidate: string; estimatedWeeklyUsd: number; currentWeeklyUsd: number; weeklyBudgetUsd: number | null } | null;
     readonly revertProposal?: { action: string; addresseeKind: string } | null;
+    readonly chatProposal?: { kind: string; args: unknown } | null;
+    readonly reasons?: string | null;
   }[];
 }
 
@@ -253,6 +256,11 @@ export function recordQuestion(item: DecideItem, record: DecideRecord): DecideQu
       ],
       facts: facts(['Project', item.projectName]) };
   }
+  if (first?.chatProposal?.kind === PRESENTATION_PROPOSAL)
+    return { ...base, blocked: 'Approve or reject this on the page of the decision.',
+      page: { name: 'Open decision', href: '#/decisions/' + encodeURIComponent(item.subjectKey) },
+      facts: facts(...presentationChanges(first.chatProposal.args).map(change =>
+        [change.label, `${change.before ?? 'Not set'} → ${change.after ?? 'Not set'}`] as const), ['Reason', first.reasons]) };
   return base;
 }
 

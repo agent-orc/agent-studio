@@ -3,10 +3,10 @@ import { isBriefStage } from './brief-stage';
 
 /**
  * The pages of the phone view. `project` (one project) and `server` (one server) stand below Projects,
- * `now` (Operations), `journal` and `listen` (the daily update) below Today; they have no tab, nor has
- * `card`, which always names one card: `#/m/card/<key>` (AGT-5587).
+ * `now` (Operations), `journal`, `listen` (the daily update) and `talk` (a conversation) below Today; they have
+ * no tab, nor has `card`, which always names one card: `#/m/card/<key>` (AGT-5587).
  */
-const MOBILE_PAGE_IDS = ['today', 'decide', 'projects', 'project', 'server', 'read', 'team', 'now', 'journal', 'listen', 'card'] as const;
+const MOBILE_PAGE_IDS = ['today', 'decide', 'projects', 'project', 'server', 'read', 'team', 'now', 'journal', 'listen', 'talk', 'card'] as const;
 export type MobilePageId = typeof MOBILE_PAGE_IDS[number];
 
 /** The page `#/m` leads to. */
@@ -80,7 +80,7 @@ export function parentRoute(route: MobileRoute, target?: readonly string[]): Mob
   if (route.page === 'server') return SERVERS_ROUTE;
   if (route.page === 'project' && route.subPath.length === 1) return { page: 'projects', subPath: [] };
   if (isSubPath(route)) return { page: route.page, subPath: target ?? route.subPath.slice(0, -1) };
-  return route.page === 'now' || route.page === 'journal' || route.page === 'listen' ? { page: 'today', subPath: [] } : null;
+  return route.page === 'now' || route.page === 'journal' || route.page === 'listen' || route.page === 'talk' ? { page: 'today', subPath: [] } : null;
 }
 
 /** True when the hash's route path differs from the canonical path of the route it names. */

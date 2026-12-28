@@ -5,6 +5,7 @@ using System.Text.Json;
 using AgentStudio.Deploy;
 using AgentStudio.Integration;
 using AgentStudio.TaskServer.Contracts;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -77,12 +78,14 @@ public sealed partial class QuickChangeServiceTests
     }
 
     [Fact]
-    public void A_full_check_closes_a_change_to_Master_that_cannot_go_live_yet()
+    public void A_full_check_closes_a_change_to_the_Master_of_Studio_that_cannot_go_live_yet()
     {
         Start();
         Store.InitializeChoices(Project, new(QuickChangeModes.BetaAndMaster, BetaReleaseModes.Owner));
         Store.SaveQuickChange(Next("QC-1", QuickMarkTargets.Master) with { State = QuickChangeStates.CheckGreen });
         Store.SaveQuickChange(Next("QC-2", QuickMarkTargets.Master) with { State = QuickChangeStates.CheckGreen });
+        // Only the Master of the running Studio is not switched by a quick change.
+        _factory!.Services.GetRequiredService<IConfiguration>()["InstanceDeploy:SourceProject"] = Project;
         Live.Advance();
         Assert.Equal(2, QuickChangePlaces.Open(Changes.Records(Project)!, QuickMarkTargets.Master));
 

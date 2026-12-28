@@ -188,16 +188,16 @@ public sealed class QuickChangeService(DeployService deploy, DeployStore store, 
 
         if (live.Read(card.ProjectName, target) is not { } served) return Refused(card, delivery, null, NoLiveVersion(target));
         if (git.GetBranchTip(repo, served) is not { } baseCommit || !git.HasCommitObject(repo, baseCommit))
-            return LaterOr($"Studio could not read the version that is live on {QuickChangePlaces.NameOf(target)} from Git.", served);
+            return LaterOr($"Studio could not read the version that is live on {QuickReleasePolicy.NameOf(target)} from Git.", served);
         var replay = git.ReplayQuickChange(repo, range.Base!, delivery, baseCommit, $"{KeyOf(card)}: {card.Title}");
         switch (replay.Outcome)
         {
             case PlatformCommitReplayOutcome.Conflict:
                 return Refused(card, delivery, baseCommit,
-                    $"The change does not fit on the version that is live on {QuickChangePlaces.NameOf(target)}: "
+                    $"The change does not fit on the version that is live on {QuickReleasePolicy.NameOf(target)}: "
                     + $"{string.Join(", ", replay.ConflictedFiles)} differs there.");
             case PlatformCommitReplayOutcome.AlreadyApplied:
-                return Refused(card, delivery, baseCommit, $"The change is already live on {QuickChangePlaces.NameOf(target)}.");
+                return Refused(card, delivery, baseCommit, $"The change is already live on {QuickReleasePolicy.NameOf(target)}.");
             case PlatformCommitReplayOutcome.Failed:
                 logger.LogWarning("Quick change of {CardKey} could not be replayed: {Error}", KeyOf(card), replay.Error);
                 return LaterOr("Studio could not put the change on top of the live version.", baseCommit);
@@ -210,7 +210,7 @@ public sealed class QuickChangeService(DeployService deploy, DeployStore store, 
         if (!result.Allowed) return Refused(card, delivery, baseCommit, string.Join(" ", result.Reasons));
         if (!string.Equals(live.Read(card.ProjectName, target), served, StringComparison.OrdinalIgnoreCase))
             return Refused(card, delivery, baseCommit,
-                $"Another version went live on {QuickChangePlaces.NameOf(target)} while Studio prepared the quick change.");
+                $"Another version went live on {QuickReleasePolicy.NameOf(target)} while Studio prepared the quick change.");
         if (git.KeepQuickCommit(repo, KeyOf(card), quick) is { } error)
         {
             logger.LogWarning("Quick commit of {CardKey} could not be kept: {Error}", KeyOf(card), error);
@@ -241,12 +241,12 @@ public sealed class QuickChangeService(DeployService deploy, DeployStore store, 
         {
             QuickChangeModes.BetaAndMaster => null,
             QuickChangeModes.Beta when target == QuickMarkTargets.Beta => null,
-            QuickChangeModes.Beta => "Quick changes of this application may only go to Beta.",
+            QuickChangeModes.Beta => QuickReleasePolicy.NotToMaster,
             _ => QuickReleasePolicy.Off,
         };
 
     private static string NoLiveVersion(string target)
-        => $"Studio knows no live version on {QuickChangePlaces.NameOf(target)}, so there is nothing to put a quick change on.";
+        => $"Studio knows no live version on {QuickReleasePolicy.NameOf(target)}, so there is nothing to put a quick change on.";
 
     private static string KeyOf(TaskInfo card) => string.IsNullOrWhiteSpace(card.Key) ? card.Id : card.Key;
 
@@ -258,12 +258,12 @@ public sealed class QuickChangeService(DeployService deploy, DeployStore store, 
     private QuickChangeRecord NewRecord(TaskInfo card, string? delivery, string? quick, string? baseCommit,
         string state, string? reason)
         => new(card.ProjectName, KeyOf(card), card.Quick!.Target, delivery, quick, baseCommit, state, reason,
-            [new(state, Now)]);
+            [new(state, Now)]) { MarkedBy = card.Quick.By };
 }
 
 /// <summary>
 /// Looks for delivered quick changes, begins their short check, and moves the
-/// checked ones on to Beta and back; the first round after a restart picks up
+/// checked ones on to Beta or Master and back; the first round after a restart picks up
 /// what is open.
 /// </summary>
 public sealed class QuickChangeWorker(QuickChangeService quick, QuickCheckService checks, QuickChangeLiveService live,

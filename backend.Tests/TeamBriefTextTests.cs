@@ -38,7 +38,7 @@ public sealed class TeamBriefTextTests
             Enumerable.Range(1, goals).Select(n => new TeamBriefGoal(project, "Agent Studio", $"ALPHA-G{n}", title, TeamBriefGoalKinds.Goal, "running")
                 { Steps = 20, StepsDone = 3, Next = title, WaitsFor = title, Since = at }).ToArray(),
             Enumerable.Range(1, members).Select(n => new TeamBriefMember($"prs_{n:D32}", $"Member number {n}", "Reliability engineer", "reliability", TeamStandings.Working)
-                { LastRun = new(at, sentence), NextRunAt = at }).ToArray(),
+                { LastRun = new(at, sentence), NextRunAt = at, Chat = new($"@member-{n}", "Agent Studio") }).ToArray(),
             Enumerable.Range(1, 20).Select(n => new TeamBriefResult(at, $"prs_{n:D32}", sentence)
                 { Target = new(TeamBriefTargets.Card, title, project, $"ALPHA-{n}") }).ToArray()));
 

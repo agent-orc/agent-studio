@@ -31,7 +31,5 @@ public static class QuickChangePlaces
     }
 
     public static string Waiting(string target, int percent)
-        => string.Create(CultureInfo.InvariantCulture, $"{NameOf(target)} would be {percent} % sure. The next full check comes first.");
-
-    public static string NameOf(string target) => target == QuickMarkTargets.Master ? "Master" : "Beta";
+        => string.Create(CultureInfo.InvariantCulture, $"{QuickReleasePolicy.NameOf(target)} would be {percent} % sure. The next full check comes first.");
 }

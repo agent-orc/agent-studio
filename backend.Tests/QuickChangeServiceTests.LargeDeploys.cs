@@ -204,14 +204,9 @@ public sealed partial class QuickChangeServiceTests
     [Fact]
     public async Task Production_refuses_a_release_without_a_live_change_and_accepts_a_rollback()
     {
-        StaticBeta();
-        Assert.Equal(DeployOutcomeKind.Ok, Deploy.SaveDeploySettings(Project, new("K1", false), new("owner", true, "Owner")).Kind);
-        ToProduction("first");
+        StaticMaster();
         ToProduction("second");
-        // Quick changes do not go live in Production yet, so the record stands for one.
-        Deliver("QC-1", () => Write(Page, OtherContent), target: QuickMarkTargets.Master);
-        Store.SaveQuickChange(new(Project, "QC-1", QuickMarkTargets.Master, Git("rev-parse", "runner/host/QC-1").Trim(), null, _live,
-            QuickChangeStates.Live, null, [new(QuickChangeStates.Live, Now)]));
+        await LiveInMasterAsync("QC-1", OtherContent);
         var third = Release("third");
         Deploy.SyncAfterHostCall(Project);
         Assert.DoesNotContain(Store.ReadDeployments(Project), run => run.ReleaseId == third.Id);
@@ -237,6 +232,9 @@ public sealed partial class QuickChangeServiceTests
 
         Assert.True(rollback.StatusCode == HttpStatusCode.Accepted, await rollback.Content.ReadAsStringAsync());
         Assert.Equal(DeploymentTriggers.Rollback, Store.ReadDeployments(Project)[^1].Trigger);
+        // Once a person rolled Master back below the change, it is not live any more and holds nothing.
+        OnHost(host: "production-host");
+        Assert.Empty(await Missing(third.CommitSha, QuickMarkTargets.Master));
     }
 
     private QuickChangeRecord Next(string key, string target = QuickMarkTargets.Beta)
@@ -336,12 +334,13 @@ public sealed partial class QuickChangeServiceTests
         return release.Value!;
     }
 
-    private void ToProduction(string content)
+    private Release ToProduction(string content)
     {
         var release = Release(content);
         Deploy.SyncAfterHostCall(Project);
         OnHost(host: "production-host");
         Assert.Contains(Store.ReadDeployments(Project), run => run.ReleaseId == release.Id
             && run is { EnvironmentId: "production", State: DeploymentStates.Succeeded });
+        return release;
     }
 }

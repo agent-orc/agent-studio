@@ -565,6 +565,8 @@ internal static class PromptDescriptionCatalog
             "Explains an open card and the next action in the reader's language.", "Runner"),
         ["morning-round-voice.md"] = new("Morning round: voice conversation",
             "Instructions of the fast model that speaks for a team member: answer from the page, look everything else up.", "Orchestrator"),
+        ["phone-voice.md"] = new("Phone: voice conversation",
+            "Instructions of the fast model that speaks for a team member on Today, on a question and on Team.", "Orchestrator"),
         ["summary-protocol.md"] = new("Summary protocol",
             "Closing Result assessment: status.md plus the structured outcome and inconsistency block (post-summary-assessment).", "Runner"),
 

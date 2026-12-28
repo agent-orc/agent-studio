@@ -9,7 +9,7 @@
     </div>
   </div>
   @if (pinnedTeamEntries().length && view() === 'open') {
-    <app-team-decision-list class="desk-history" title="Pinned team decisions" [entries]="pinnedTeamEntries()" [read]="teamRead" />
+    <app-team-decision-list class="desk-history" title="Pinned team decisions" [entries]="pinnedTeamEntries()" [read]="teamRead" (decided)="refresh()" />
   }
   @if (view() === 'changes') {
     <app-change-decision-list class="desk-history"
@@ -61,7 +61,7 @@
       <button type="button" class="disclosure" [attr.aria-expanded]="teamOpen()" aria-controls="desk-team-changes"
         (click)="teamOpen.set(!teamOpen())"><app-disclosure-marker [open]="teamOpen()" /> Team changes</button>
       <div id="desk-team-changes" [hidden]="!teamOpen()">
-        <app-team-decision-list title="Team changes" [entries]="teamEntries()" [read]="teamRead" />
+        <app-team-decision-list title="Team changes" [entries]="teamEntries()" [read]="teamRead" (decided)="refresh()" />
       </div>
     </section>
   } @else {

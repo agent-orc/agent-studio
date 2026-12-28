@@ -28,7 +28,7 @@ public sealed class QuickChangeFigures(DeployService deploy, DeployStore store, 
         var rate = rates.Published(name);
         var records = store.ReadQuickChanges(name);
         var targets = new[] { QuickMarkTargets.Beta, QuickMarkTargets.Master }
-            .Select(target => new QuickChangeTargetFigure(target, QuickChangePlaces.NameOf(target), null,
+            .Select(target => new QuickChangeTargetFigure(target, QuickReleasePolicy.NameOf(target), null,
                 QuickChangePlaces.Open(records, target),
                 records.Count(record => record.Target == target && record.State == QuickChangeStates.Waiting)))
             .Where(row => row.Open + row.Waiting > 0 || Takes(name, settings.QuickChanges, row.Target))
