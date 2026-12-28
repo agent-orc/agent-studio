@@ -1,0 +1,12 @@
+// The page fills the scroll area of the phone root.
+:host {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+}
+
+// The link in the heading covers its row.
+.m-needrow { position: relative; }
+.m-needrow h2 { overflow-wrap: anywhere; }
+
+.today-decide { text-decoration: none; }

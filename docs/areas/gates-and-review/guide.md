@@ -85,8 +85,9 @@ Insights shows the numbers on the page
 |---|---|
 | Acceptance check | Completion needs Git proof that a verified publication on the integration line contains the delivery; a receipt can come from the card's own verification, a later green gate or post-merge run, or a human candidate verification. |
 | Acceptance rail | A hosted sweep over Human Review that diagnoses and recovers; it remembers each refused fingerprint and skips the card until a fact changes ([AcceptanceRailHostedService.cs](../../../backend/Features/Tasks/Acceptance/AcceptanceRailHostedService.cs)). Held cards (`AcceptanceRail:HoldList`, `orchestrator-hold`, decision blockers) stay put. |
+| Only the Owner | Decisions groups finished, integrated cards that need the Owner under "Finished, only you can accept", each with one reason sentence ([hint and group](../../system/domains/tasks.md#acceptance-hint-and-the-owners-group-agt-5490)). |
 | Acceptance readiness | A dry run of the completion for every Human Review card: ready, or the check that refuses and a prefilled round. |
-| Operator acceptance | `studio-op accept` accepts only with green evidence and no open decision ([accept-policy.mjs](../../../tools/studio-op/src/accept-policy.mjs)); the server still applies its own integration check. |
+| Operator acceptance | `studio-op accept` accepts only with green evidence and no open decision ([AcceptanceHintPolicy.cs](../../../backend/Features/Review/AcceptanceHintPolicy.cs)). The CLI reads the hint of the server and keeps [its own copy](../../../tools/studio-op/src/accept-policy.mjs) for an older one; the server still applies its own integration check. |
 
 ## How it fits together
 

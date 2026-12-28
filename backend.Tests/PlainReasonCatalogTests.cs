@@ -43,6 +43,7 @@ public sealed class PlainReasonCatalogTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Every_code_of_a_move_to_a_parked_lane_has_a_sentence()
     {
         var constants = new Dictionary<(string Class, string Name), string>();
@@ -75,6 +76,7 @@ public sealed class PlainReasonCatalogTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Every_stop_code_of_the_decision_page_has_a_sentence()
     {
         var text = Sources.Value.Single(source => source.File == "DecisionDeskReadModel.cs").Text;
@@ -86,6 +88,7 @@ public sealed class PlainReasonCatalogTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Every_fixed_message_still_exists_in_the_sources()
     {
         foreach (var message in PlainReasonCatalog.Messages)
@@ -96,6 +99,7 @@ public sealed class PlainReasonCatalogTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Every_rejection_of_the_commit_attribution_guard_has_a_sentence()
     {
         var text = Sources.Value.Single(source => source.File == "RemoteCommitAttributionGuard.cs").Text;

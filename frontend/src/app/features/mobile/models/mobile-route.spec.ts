@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mobileRoutePath, needsCanonicalMobilePath, parseMobileRoute } from './mobile-route';
+import { mobileRoutePath, needsCanonicalMobilePath, parentRoute, parseMobileRoute } from './mobile-route';
 
 describe('phone view route', () => {
   it('reads the page and the decoded sub-path from the hash', () => {
@@ -9,17 +9,17 @@ describe('phone view route', () => {
     expect(parseMobileRoute('#/m/now?focus=x')).toEqual({ page: 'now', subPath: [] });
   });
 
-  it('sends #/m and an unknown page to Decide', () => {
-    expect(parseMobileRoute('#/m')).toEqual({ page: 'decide', subPath: [] });
-    expect(parseMobileRoute('#/m/')).toEqual({ page: 'decide', subPath: [] });
-    expect(parseMobileRoute('#/m/board')).toEqual({ page: 'decide', subPath: [] });
+  it('sends #/m and an unknown page to Today', () => {
+    expect(parseMobileRoute('#/m')).toEqual({ page: 'today', subPath: [] });
+    expect(parseMobileRoute('#/m/')).toEqual({ page: 'today', subPath: [] });
+    expect(parseMobileRoute('#/m/board')).toEqual({ page: 'today', subPath: [] });
     expect(needsCanonicalMobilePath('#/m', parseMobileRoute('#/m')!)).toBe(true);
-    expect(needsCanonicalMobilePath('#/m/decide', parseMobileRoute('#/m/decide')!)).toBe(false);
+    expect(needsCanonicalMobilePath('#/m/today', parseMobileRoute('#/m/today')!)).toBe(false);
   });
 
   it('names a card only with its key', () => {
     expect(parseMobileRoute('#/m/card/AGT-1')).toEqual({ page: 'card', subPath: ['AGT-1'] });
-    expect(parseMobileRoute('#/m/card')).toEqual({ page: 'decide', subPath: [] });
+    expect(parseMobileRoute('#/m/card')).toEqual({ page: 'today', subPath: [] });
   });
 
   it('leaves the desktop routes alone', () => {
@@ -33,5 +33,13 @@ describe('phone view route', () => {
     expect(mobileRoutePath({ page: 'read', subPath: ['Agent Studio', 'a/b'] })).toBe('/m/read/Agent%20Studio/a%2Fb');
     expect(parseMobileRoute('#' + mobileRoutePath({ page: 'read', subPath: ['Agent Studio', 'a/b'] })))
       .toEqual({ page: 'read', subPath: ['Agent Studio', 'a/b'] });
+  });
+
+  it('names the page above a sub-page, and Today above Operations and a card', () => {
+    expect(parentRoute({ page: 'read', subPath: ['p', 'd'] })).toEqual({ page: 'read', subPath: ['p'] });
+    expect(parentRoute({ page: 'team', subPath: ['goal', 'p', 'k'] }, [])).toEqual({ page: 'team', subPath: [] });
+    expect(parentRoute({ page: 'now', subPath: [] })).toEqual({ page: 'today', subPath: [] });
+    expect(parentRoute({ page: 'card', subPath: ['AGT-1'] })).toEqual({ page: 'today', subPath: [] });
+    expect(parentRoute({ page: 'team', subPath: [] })).toBeNull();
   });
 });

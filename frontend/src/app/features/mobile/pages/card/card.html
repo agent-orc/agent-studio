@@ -1,4 +1,4 @@
-<app-mobile-page [title]="card()?.title ?? 'Card'" [back]="true" [context]="card()?.project ?? null" data-testid="mobile-page-card" (backRequest)="route.back()">
+<app-mobile-page [title]="card()?.title ?? 'Card'" [back]="true" [context]="card()?.project ?? null" data-testid="mobile-page-card" (backRequest)="route.up()">
   @if (view(); as view) {
     <p mobileLead class="m-lead m-meta" role="status" data-testid="mobile-card-state">
       <app-status-indicator [tone]="view.state.tone" [label]="view.state.label" [compact]="true" />

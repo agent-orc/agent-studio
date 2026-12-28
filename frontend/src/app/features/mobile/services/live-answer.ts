@@ -1,6 +1,6 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { computed, inject, signal } from '@angular/core';
-import { type Subscription, timeout } from 'rxjs';
+import { type Subscription, map, timeout } from 'rxjs';
 import type { MobilePageState } from '../models/state-line';
 import type { DeviceCopy } from './device-copy.store';
 import { MobileScrollService } from './mobile-scroll.service';
@@ -13,6 +13,8 @@ export interface LiveSource<T> {
   readonly url: string;
   /** Answers after which this person may not see the last answer any more. */
   readonly refusals: readonly number[];
+  /** False for an answer of another shape, which counts as a failed read. */
+  valid?(value: T): boolean;
   read(): Promise<DeviceCopy<T> | null>;
   write(value: T, at: number): Promise<void>;
   remove(): Promise<void>;
@@ -77,6 +79,13 @@ export abstract class LiveAnswer<T> {
     };
   }
 
+  /** Ask only when no request is open and the last answer of the server is older than this. */
+  protected refreshWhenOlder(maxAgeMs: number): void {
+    const at = this.receivedAt();
+    if (this.request && !this.request.closed) return;
+    if (at === null || this.fromCopy() || Date.now() - at > maxAgeMs) this.refresh();
+  }
+
   /** Ask now. A request that is still open belongs to an earlier look and is dropped. */
   refresh(): void {
     const { turn } = this;
@@ -84,7 +93,10 @@ export abstract class LiveAnswer<T> {
     this.clockState.set(Date.now());
     this.request?.unsubscribe();
     const copied = this.response() ? null : this.showCopy(source, turn);
-    this.request = this.http.get<T>(source.url).pipe(timeout(REQUEST_TIMEOUT_MS)).subscribe({
+    this.request = this.http.get<T>(source.url).pipe(timeout(REQUEST_TIMEOUT_MS), map(value => {
+      if (source.valid?.(value) === false) throw new Error('The answer has another shape.');
+      return value;
+    })).subscribe({
       next: response => {
         const now = Date.now();
         this.receivedAt.set(now);

@@ -78,6 +78,26 @@ public sealed partial class GoalJournal
             text, GoalJournalEntryPolicy.Normalize(refs));
     }
 
+    /// <summary>
+    /// Stores what a saved Dossier answer did to its cards (AGT-5556); null
+    /// when the goal is unknown or the installation keeps no journal. A repeat
+    /// of the same decision at the same time returns the stored entry.
+    /// </summary>
+    internal GoalJournalEntry? AppendDecision(string project, string key, string author, DateTime atUtc,
+        string decision, string outcome, IReadOnlyList<string> refs)
+    {
+        if (!store.Available || goals.Get(project, key) is not { } goal) return null;
+        var storeProject = StoreProject(project);
+        var room = GoalJournalEntryPolicy.MaxText - 1;
+        var head = decision.Length > room / 2 ? decision[..(room / 2 - 3)] + "..." : decision;
+        var text = $"{head} {outcome}";
+        if (text.Length > GoalJournalEntryPolicy.MaxText) text = text[..(room - 2)] + "...";
+        return store.List(storeProject, goal.Key).FirstOrDefault(entry => entry.Kind == GoalJournalKinds.Decision
+                && entry.At == atUtc && entry.Author == author.Trim() && entry.Text.StartsWith(head, StringComparison.Ordinal))
+            ?? store.Append(storeProject, goal.Key, atUtc, author, "owner", GoalJournalKinds.Decision, text,
+                GoalJournalEntryPolicy.Normalize(refs).Take(GoalJournalEntryPolicy.MaxRefs).ToArray());
+    }
+
     /// <summary>Entries are stored under the registered project id, so a route name and a project id read the same journal.</summary>
     private string StoreProject(string project) => goals.ProjectId(project) ?? project;
 }

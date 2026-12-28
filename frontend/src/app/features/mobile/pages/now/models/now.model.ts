@@ -42,7 +42,7 @@ export interface NowDay {
 }
 
 /** Running work is never finished. */
-export type NowStepId = Exclude<CardStepId, 'finished'>;
+type NowStepId = Exclude<CardStepId, 'finished'>;
 
 export interface NowRunningCard {
   readonly key: string;

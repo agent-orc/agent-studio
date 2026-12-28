@@ -92,11 +92,19 @@ public sealed partial class TeamMemberSchedulingService
         IReadOnlyList<TeamMemberTrigger> triggers)
         => history.Where(r => r.DescriptorRevision == activation.DescriptorRevision
                 && r.State == TeamMemberOccurrenceStates.Waiting && r.WindowEndUtc.AddDays(7) > now
-                && (Cause(r) is not null || r.TriggerKinds.Contains(ManualRunTrigger))
+                && (Cause(r) is not null || r.TriggerKinds.Contains(ManualRunTrigger) || retryWaitingOnly && RoundOccurrence.IsRound(r.WakeCause))
                 && (!GoalOccurrence.IsGoal(r.WakeCause) || retryWaitingOnly ||
                     triggers.Any(trigger => GoalOccurrence.IsGoal(trigger.Type) && trigger.Ref == GoalOccurrence.Target(r)))
                 && (!retryWaitingOnly || IsWaitingForSlot(r, now)))
-            .Select(r => new WakeCandidate(r.WindowEndUtc, Cause(r) ?? ManualRunTrigger, r.TriggerRefs, r.Key));
+            .Select(r => new WakeCandidate(r.WindowEndUtc, RoundOccurrence.IsRound(r.WakeCause) ? r.WakeCause! : Cause(r) ?? ManualRunTrigger,
+                r.TriggerRefs, r.Key));
+
+    /// <summary>The round sessions that may still start. Only a pass for rounds plans them, see <see cref="TeamMemberSweepCoordinator.SweepRoundsAsync"/>.</summary>
+    private static IEnumerable<WakeCandidate> RoundWakes(string workspaceId, TeamMemberActivationV1 activation,
+        IReadOnlyList<TeamMemberTrigger> triggers, DateTime now)
+        => triggers.Where(trigger => RoundOccurrence.IsRound(trigger.Type) && trigger.At <= now && trigger.At + RoundOccurrence.StartWithin > now)
+            .Select(trigger => new WakeCandidate(trigger.At, trigger.Type, [trigger.Ref],
+                RoundOccurrence.Key(workspaceId, activation.InstanceId ?? activation.TeamMemberId, trigger.Type, trigger.Ref)));
 
     private static bool IsCurrentWake(TeamMemberActivationV1 activation, TeamMemberOccurrenceReceipt receipt)
         => receipt.DescriptorRevision == activation.DescriptorRevision && Cause(receipt) is not null;
@@ -108,7 +116,7 @@ public sealed partial class TeamMemberSchedulingService
     private static DateTime? RequestedWake(TeamMemberActivationV1 activation,
         IReadOnlyList<TeamMemberOccurrenceReceipt> history, TimeZoneInfo zone)
     {
-        var lastRun = history.Where(r => !GoalOccurrence.IsGoal(r.WakeCause) && r.State == TeamMemberOccurrenceStates.Completed && r.FinishedAtUtc >= activation.ActivatedAt)
+        var lastRun = history.Where(r => !GoalOccurrence.IsGoal(r.WakeCause) && !RoundOccurrence.IsRound(r.WakeCause) && r.State == TeamMemberOccurrenceStates.Completed && r.FinishedAtUtc >= activation.ActivatedAt)
             .MaxBy(r => r.FinishedAtUtc);
         if (lastRun?.RequestedWakeAtUtc is not { } requested || lastRun.FinishedAtUtc is not { } finished ||
             lastRun.DescriptorRevision != activation.DescriptorRevision) return null;
@@ -240,7 +248,7 @@ public sealed partial class TeamMemberSchedulingService
 
     internal TeamMemberOccurrenceReceipt WithUnreadEvents(TeamMemberOccurrenceReceipt receipt, IReadOnlySet<string>? scopedProjects = null)
     {
-        if (GoalOccurrence.IsGoal(receipt.WakeCause)) return receipt;
+        if (GoalOccurrence.IsGoal(receipt.WakeCause) || RoundOccurrence.IsRound(receipt.WakeCause)) return receipt;
         lock (_gate)
         {
             var state = Load(receipt.WorkspaceId);

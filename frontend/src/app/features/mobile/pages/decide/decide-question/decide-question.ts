@@ -14,7 +14,8 @@ import { MobileSheetComponent } from '../../../../../components/mobile-sheet/mob
 import { MobileStateComponent } from '../../../kit/mobile-state/mobile-state';
 import { MobileUndoComponent } from '../../../kit/mobile-undo/mobile-undo';
 import {
-  DecideListService, DecideQuestionService, cardKeyOf, heldText, proofText, sentenceStart, waitingText, type DecideOption, type DecideQuestion, type DecideReply,
+  DecideListService, DecideQuestionService, OWNER_CHECK_TEXT, cardKeyOf, heldText, proofText, sentenceStart, waitingText,
+  type DecideOption, type DecideQuestion, type DecideReply,
 } from '../../../../decide';
 import { OFFLINE_REASON } from '../../../models/state-line';
 import { ANSWER_CHANGED, ANSWER_NEEDS_FACTOR, DecideOutboxService, type UnsentAnswer } from '../../../services/decide-outbox.service';
@@ -53,8 +54,8 @@ function historySettled(): Promise<void> {
 @Component({
   selector: 'app-mobile-decide-question',
   imports: [
-    DecideDeliveryComponent, MobileLinkDirective, MobileNotSentComponent, MobileSheetComponent, MobileStateComponent, MobileUndoComponent, OwnerStepUpComponent, PendingButtonDirective,
-    RovingFocusDirective,
+    DecideDeliveryComponent, MobileLinkDirective, MobileNotSentComponent, MobileSheetComponent, MobileStateComponent, MobileUndoComponent, OwnerStepUpComponent,
+    PendingButtonDirective, RovingFocusDirective,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './decide-question.html',
@@ -92,6 +93,7 @@ export class DecideQuestionComponent {
   protected readonly factor = signal<Answer | null>(null);
   protected readonly proofText = proofText;
   protected readonly cardKeyOf = cardKeyOf;
+  protected readonly checkText = OWNER_CHECK_TEXT;
   protected readonly detailsLabel = computed(() => this.question()?.kind === 'approval' ? 'Show the request' : 'More details');
   /** Counts the reads, so a late answer for an earlier question is dropped. */
   private reads = 0;
@@ -210,7 +212,7 @@ export class DecideQuestionComponent {
       const item = this.list.find(id);
       // An older list that stayed on the screen does not know a new question.
       if (!item && (this.list.state() !== 'ready' || this.list.pageState().failed)) throw new Error('The list is not loaded.');
-      if (item && !this.list.walk().includes(id)) this.list.startWalk(item.group);
+      if (item && !this.list.walk().includes(id)) this.list.startWalk(item);
       const question = item ? await this.questions.load(item) : null;
       if (read !== this.reads || this.destroyRef.destroyed) return;
       if (item && !question) this.list.hide(item);

@@ -1453,6 +1453,10 @@ otherwise. `Hold` preserves a repair in Auto Review, Human Review, Completed
 or Archive. The repair card starts at the front of Ready and uses the normal
 integration path and publication lease.
 
+A review that finds develop red can open an incident and its repair card before
+any post-merge run (AGT-5621); see "Repair of a red integration branch" in
+[review.md](review.md).
+
 The project post-merge store keeps one open incident per fingerprint, and
 each incident keeps its own clock from its first red receipt; a second
 fingerprint that turns red later does not inherit the first one's age. A
@@ -2635,6 +2639,16 @@ The server's `RemoteGate:HostCapacity:{runnerId}:Slots` and
 worker is selected by convention; SSH remains as the transition fallback
 until the pull path passes a soak, then a follow-up removes SSH.
 No transport-selection setting is required.
+
+**Run kinds (AGT-5566).** A run without a kind is a whole build and test gate.
+The kind `quick-check` runs only the short check script of a
+[quick change](../../operations/quick-changes.md#the-short-check). It is claimed
+before queued runs of other kinds and takes the next free slot on the host, also
+before gates that waited longer; running gates go on. A pull worker names the
+kinds it knows in `runKinds` when it registers and when it claims, and a run of
+this kind goes only to a worker that names it. Over SSH Studio asks the worker
+first. The invocation carries version 2, which an older worker refuses. When the
+lease of such a run ends, the run is lost and is not offered again.
 
 Installation gate capacity can be changed in Workspace Settings, Environment,
 without restarting the API. The stored override supplies slots and processors

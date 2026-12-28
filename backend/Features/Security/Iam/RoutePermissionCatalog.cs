@@ -341,7 +341,8 @@ public static class RoutePermissionCatalog
             "/api/projects/{}/deploy/runbooks", "/api/projects/{}/deploy/runbooks/runs",
             "/api/projects/{}/deploy/runbooks/runs/{}", "/api/projects/{}/deploy/runbooks/runs/{}/log",
             "/api/projects/{}/deploy/release-knowledge", "/api/projects/{}/deploy/settings",
-            "/api/projects/{}/deploy/quick-changes");
+            "/api/projects/{}/deploy/quick-changes", "/api/projects/{}/deploy/quick-changes/{}",
+            "/api/projects/{}/deploy/quick-changes/{}/pictures/{}");
         Add("PUT", IamPermissions.WorkspaceAdminister, "/api/projects/{}/deploy/settings", "/api/projects/{}/acceptance-rail",
             "/api/projects/{}/green-deploy-release");
         // Release notes are product copy, written like project documentation.
@@ -402,6 +403,7 @@ public static class RoutePermissionCatalog
         Add("R", IamPermissions.SecretsRead,
             "/api/secrets", "/api/secrets/audit", "/api/secrets/workspace/**", "/api/projects/{}/secrets/**");
         Add("W", IamPermissions.SecretsWrite, "/api/secrets/workspace/**", "/api/projects/{}/secrets/**");
+        Add("POST", IamPermissions.WorkspaceAdminister, "/api/workspace/gemini/test");
         Environment("R", IamPermissions.SecretsRead, "/api/projects/{}/environments/{}/secrets/**", null, "environment");
         Environment("W", IamPermissions.SecretsWrite, "/api/projects/{}/environments/{}/secrets/**", null, "environment");
 
@@ -650,6 +652,13 @@ public static class RoutePermissionCatalog
         Add("GET", IamPermissions.WorkspaceRead, "/api/projects/execution-capability");
         // AGT-5543: the members write the round for the Owner.
         Add("GET", IamPermissions.WorkspaceAdminister, "/api/projects/{}/morning-round");
+        // AGT-5544: only the Owner switches the round on, starts it and reads its runs.
+        Add("GET", IamPermissions.WorkspaceAdminister, "/api/projects/{}/morning-round/settings",
+            "/api/projects/{}/morning-round/runs", "/api/projects/{}/morning-round/skills");
+        Add("PUT", IamPermissions.WorkspaceAdminister, "/api/projects/{}/morning-round/settings");
+        Add("POST", IamPermissions.WorkspaceAdminister, "/api/projects/{}/morning-round/runs", "/api/projects/{}/morning-round/runs/plan");
+        Add("GET", IamPermissions.WorkspaceAdminister, "/api/projects/{}/morning-round/board");
+        Add("PUT", IamPermissions.WorkspaceAdminister, "/api/projects/{}/morning-round/board/{}/choice");
         Add("GET", IamPermissions.ProjectRead,
             "/api/projects/{}/review-packages",
             "/api/projects/{}/review-packages/formation",

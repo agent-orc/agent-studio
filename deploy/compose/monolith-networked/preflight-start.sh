@@ -4,10 +4,12 @@ if [ "${1:-}" = --help ] || [ "${1:-}" = -h ]; then
     cat <<'HELP'
 Usage: preflight-start.sh IMAGE-TAG-OR-DIGEST [DEADLINE-SECONDS [--then-live]]
 Start a locally installed release on isolated overlays. Default deadline: 240s.
---then-live also starts the running version on the same copy, after the new version
-ran on it. It fails if that version cannot read the copy, so there is no way back.
-The deadline applies to each start.
-Print the health result and elapsed seconds after cleanup.
+Then start the live release on the same overlays, and read back a card that the
+new release wrote and the number of workspaces and projects. The deadline applies
+to each start.
+Print the results and their elapsed seconds after cleanup, the last line for the
+new release. The exit status describes only the new release.
+--then-live also fails, with result=no-way-back, if the live release did not pass.
 STUDIO_STACK_DIR selects the installed Compose directory (default: beside this tool).
 STUDIO_COPY_STATE_DIR selects private scratch storage (default: /var/lib/agent-studio-copies).
 HELP

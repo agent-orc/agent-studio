@@ -2,7 +2,9 @@
  * What waits for the person and the way an answer is sent. The phone page
  * Decide and the morning round share it, so both send the same requests.
  */
-export { DECIDE_GROUPS, cardKeyOf, countText, heldText, sentenceStart, waitingText, type DecideAnswer, type DecideGroup, type DecideItem } from './models/decide-item';
+export {
+  DECIDE_GROUPS, OWNER_CHECK_TEXT, cardKeyOf, countText, heldText, sentenceStart, waitingText, type DecideAnswer, type DecideGroup, type DecideItem,
+} from './models/decide-item';
 export {
   proofText, type DecideCheck, type DecideFile, type DecideOption, type DecideQuestion, type DecideReply,
 } from './models/decide-question';

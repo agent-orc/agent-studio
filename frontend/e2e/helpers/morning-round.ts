@@ -38,7 +38,7 @@ export const reports = TEAM.map((member, index) => ({
 /** One waiting item of the attention brief. */
 export interface Question {
   occurrenceId: string; subjectKind: string; subjectKey: string; group: string; title: string; waitingSince: string;
-  shortText?: string; project?: string; projectName?: string; cardKey?: string; decisionId?: string; heldCards?: number;
+  shortText?: string; project?: string; projectName?: string; cardKey?: string; decisionId?: string; heldCards?: number; dueAt?: string;
 }
 
 const known = <T>(value: T) => ({ state: 'known', value });
@@ -71,19 +71,18 @@ function environment(id: string, name: string, state: string) {
   return { environment: { id, name }, observed: { state }, runtimeIncident: null };
 }
 
-function goal(key: string, title: string, lead: string, computedState: string, reached: number, steps: number) {
-  return {
-    key, type: 'outcome', title, state: 'active', computedState, owner: 'owner', teamLeadRole: 'lead', teamLeadInstance: lead,
-    milestones: Array.from({ length: steps }, (_, index) => ({ id: `m${index}`, state: index < reached ? 'reached' : 'planned' })),
-  };
-}
-
 const bugDays = [
   { openBugCards: { count: 2, references: ['FIX-11', 'FIX-12'] }, bugCardsOpened: { references: [] } },
   { openBugCards: { count: 4, references: ['FIX-11', 'FIX-12', 'FIX-31', 'FIX-32'] }, bugCardsOpened: { references: ['FIX-31', 'FIX-32'] } },
 ];
 
 export interface Traffic { requests: string[]; errors: string[]; sent: { method: string; path: string }[] }
+
+/** `GET /api/secrets` with or without the Gemini key of the workspace. */
+export function secretsAnswer(geminiKey: boolean) {
+  return { store: 'builtin', keySource: 'key-file', canWriteWorkspace: true, unreadable: [], backends: [], backendHealth: [],
+    secrets: geminiKey ? [{ reference: 'secret://workspace/gemini-api-key', scope: 'workspace', name: 'gemini-api-key', status: 'active', versions: [] }] : [] };
+}
 
 /** Answers for one project with a full team; `absent` roles have no member. */
 export async function mockRound(page: Page, absent: readonly string[] = []): Promise<Traffic> {
@@ -128,10 +127,11 @@ export async function mockRound(page: Page, absent: readonly string[] = []): Pro
     { cliId: 'claude', subscriptionKey: 'a', primary: true, fetchedAt: '2026-12-28T08:05:00Z', ttlSeconds: 600, suspicious: false, availability: { status: 'complete' },
       windows: [{ id: 'claude/weekly', label: 'Current week (all models)', usedPct: 64, resetAtUtc: '2026-12-31T08:00:00Z', resetLabel: null, suspiciousReason: null }] },
   ] }));
-  await page.route('**/api/projects/*/goals', route => json(route, { items: [
-    goal('GOAL-1', 'A new customer signs in without help', 'jordan', 'at-risk', 1, 4),
-    goal('GOAL-2', 'Every deploy reaches all servers', 'sam', 'running', 2, 3),
-  ] }));
+  await page.route('**/api/secrets', route => json(route, secretsAnswer(true)));
+  // A server without a round, a board, a schedule and runs; `mockBoard` adds them.
+  await page.route(/\/morning-round(?:\?.*)?$/, route => json(route, { projectId: 'PROJ-001', date: null, members: [] }));
+  await page.route(/\/api\/projects\/[^/]+\/morning-round\/(board|settings|runs)/, route => route.fulfill({ status: 404, body: '' }));
+  await page.route('**/api/projects/*/morning-round/speech', route => json(route, { state: 'off', members: [] }));
   return { ...boot, sent };
 }
 
@@ -159,9 +159,10 @@ export function expectOnlyListedReads(traffic: Traffic): void {
   expect(traffic.errors).toEqual([]);
 }
 
-/** Every control a finger can reach is at least 44 px high. */
+/** Every control a finger can reach is at least 44 px high; a link inside a sentence has the height of its line. */
 export async function expectTouchTargets(page: Page, label: string): Promise<void> {
   const low = await page.locator('[data-testid="sub-app-root"]').locator('a, button, select').evaluateAll(controls => controls
+    .filter(control => getComputedStyle(control).display !== 'inline')
     .map(control => ({ name: control.getAttribute('aria-label') ?? control.textContent?.trim(), box: control.getBoundingClientRect() }))
     .filter(({ box }) => box.width > 0 && box.height > 0 && box.height < 44)
     .map(({ name, box }) => `${name}: ${box.height}`));

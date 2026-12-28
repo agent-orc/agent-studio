@@ -26,7 +26,7 @@ export type CardBriefState =
   'not-started' | 'in-line' | 'in-work' | 'in-review' | 'waits-for-person' | 'stuck' | 'finished' | 'live' | 'closed' | 'waits-for-release';
 
 /** A card that has to be done first; all three are missing when this person may not open it. */
-export interface CardBriefWait {
+interface CardBriefWait {
   readonly key?: string | null;
   readonly title?: string | null;
   readonly state?: CardBriefState | null;

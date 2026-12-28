@@ -1,0 +1,52 @@
+@if (setting(); as current) {
+  <sui-setting-group heading="Morning round" data-testid="morning-round-speech-settings">
+    <sui-setting-row label="Read the morning round aloud" controlId="morning-round-speech-enabled"
+                     hint="The texts of the round go to Google, which turns them into sound. In the free tier Google may use the texts to improve its products.">
+      <input #enabled id="morning-round-speech-enabled" type="checkbox" role="switch" data-testid="morning-round-speech-toggle"
+             [checked]="draft()" [disabled]="saving() || !current.canEdit" (change)="change(enabled.checked)" />
+    </sui-setting-row>
+    <sui-setting-row>
+      @if (!current.canEdit) {
+        <p settingHint data-testid="morning-round-speech-refusal">Only the Owner can change this setting.</p>
+      }
+      @if (message()) { <p settingHint role="status">{{ message() }}</p> }
+      @if (error()) { <p settingHint class="setting-row__error" role="alert">{{ error() }}</p> }
+      @if (current.canEdit) {
+        <button type="button" class="btn btn--primary" data-testid="morning-round-speech-save" [disabled]="draft() === current.enabled"
+                [appPendingButton]="saving()" pendingLabel="Saving setting…" (click)="save()">Save setting</button>
+      }
+    </sui-setting-row>
+    @if (budget(); as amounts) {
+      @if (!amounts.keyStored) {
+        <sui-setting-row label="Gemini key">
+          <p settingHint data-testid="morning-round-speech-no-key">The workspace has no Gemini key that works, so no sound is made. Store it as <code>gemini-api-key</code> in the workspace secrets.</p>
+          <div class="setting-row__actions">
+            <a class="btn" href="#/workspace/settings/secrets">Open secrets</a>
+          </div>
+        </sui-setting-row>
+      }
+      <sui-setting-row label="Monthly limit in US dollars" controlId="morning-round-speech-limit"
+                       hint="One limit for all projects of the workspace. When it is reached, no new sound is made until the next month.">
+        <p settingHint class="morning-round-speech__used" data-testid="morning-round-speech-used">Used in {{ amounts.month + '-01' | date: 'MMMM y' }}: {{ amounts.usedUsd | currency: 'USD' }} of {{ amounts.monthlyLimitUsd | currency: 'USD' }}, calculated from the list price.</p>
+        <div class="setting-row__fields">
+          <input #limit id="morning-round-speech-limit" type="number" min="0" max="1000" step="0.5" data-testid="morning-round-speech-limit"
+                 [value]="limitDraft()" [disabled]="limitSaving()" (input)="changeLimit(limit.value)" />
+          <div class="setting-row__actions">
+            <button type="button" class="btn" data-testid="morning-round-speech-limit-save" [disabled]="!limitChanged()"
+                    [appPendingButton]="limitSaving()" pendingLabel="Saving limit…" (click)="saveLimit()">Save limit</button>
+          </div>
+        </div>
+      </sui-setting-row>
+    }
+    @if (limitMessage() || limitError()) {
+      <sui-setting-row>
+        @if (limitMessage()) { <p settingHint role="status">{{ limitMessage() }}</p> }
+        @if (limitError()) { <p settingHint class="setting-row__error" role="alert">{{ limitError() }}</p> }
+      </sui-setting-row>
+    }
+  </sui-setting-group>
+} @else if (error()) {
+  <sui-setting-group heading="Morning round">
+    <sui-setting-row><p settingHint class="setting-row__error" role="alert">{{ error() }}</p></sui-setting-row>
+  </sui-setting-group>
+}

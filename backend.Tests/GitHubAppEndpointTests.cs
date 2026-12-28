@@ -382,6 +382,7 @@ public sealed class GitHubAppEndpointTests(GitHubAppEndpointTests.LocalHost loca
     [InlineData("GITHUB_APP_ID", false)]
     [InlineData("AGENT_STUDIO_GITHUB_APP_PRIVATE_KEY", true)]
     [InlineData("AGENT_STUDIO_GITHUB_APP_CLIENT_SECRET", true)]
+    [InlineData("gemini-api-key", true)]
     public void Only_the_platforms_own_names_are_reserved(string name, bool reserved)
         => Assert.Equal(reserved, SecretAccessPolicy.IsPlatformOnly(name));
 

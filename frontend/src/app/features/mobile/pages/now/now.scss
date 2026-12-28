@@ -77,3 +77,11 @@
   &:focus-visible { outline: none; }
   &:focus-visible::after { outline: 2px solid var(--studio-accent); outline-offset: -2px; }
 }
+
+.now-technology {
+  margin: 0;
+  font-size: var(--studio-mobile-card);
+  line-height: 1.35;
+  font-weight: 600;
+  color: var(--studio-fg-strong);
+}

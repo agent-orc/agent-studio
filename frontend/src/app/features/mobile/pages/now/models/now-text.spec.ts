@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import type { NowRunningCard } from './now.model';
-import { dayViews, providerName, recoveryLine, resetLine, reviewLine, versionLine, workLine } from './now-text';
+import type { NowResponse, NowRunningCard } from './now.model';
+import {
+  dayViews, providerName, recoveryLine, resetLine, reviewLine, technologyRows, technologyTitle, versionLine, waitingLine, workLine,
+} from './now-text';
 
 const NOW = new Date('2026-12-27T09:00:00Z');
 const BERLIN = 'Europe/Berlin';
@@ -14,8 +16,8 @@ const CARD: NowRunningCard = {
 
 describe('now-text', () => {
   it('names the step, and leaves out a time nobody recorded', () => {
-    expect(workLine(CARD)).toBe('Review for 6 minutes · Agent Studio');
-    expect(workLine({ ...CARD, step: 'merge', minutes: null })).toBe('Merge · Agent Studio');
+    expect(workLine(CARD)).toBe('Review for 6 minutes');
+    expect(workLine({ ...CARD, step: 'merge', minutes: null })).toBe('Merge');
   });
 
   it('names the local dates, scales against the best day and marks today', () => {
@@ -23,6 +25,7 @@ describe('now-text', () => {
     expect(days.map(day => day.short)).toEqual(['Fri', 'Sat', 'Today']);
     expect(days.map(day => day.percent)).toEqual([0, 100, 13]);
     expect(days.map(day => day.text)).toEqual(['Friday: 0 cards finished', 'Saturday: 8 cards finished', 'Today: 1 card finished']);
+    expect(days.map(day => `${day.finished} ${day.when}`)).toEqual(['0 on Friday', '8 on Saturday', '1 today']);
     expect(dayViews([{ date: '2026-12-27', finished: 0 }])[0].percent).toBe(0);
   });
 
@@ -31,7 +34,7 @@ describe('now-text', () => {
     expect(resetLine(row, NOW, BERLIN)).toBe('Starts again on Tuesday, 13:00');
     expect(resetLine({ ...row, resetsAt: '2026-12-27T12:00:00Z' }, NOW, BERLIN)).toBe('Starts again today at 13:00');
     expect(resetLine({ ...row, resetsAt: null }, NOW, BERLIN)).toBeNull();
-    expect(versionLine({ name: '1', switchedAt: '2026-12-27T06:00:00Z', healthy: true }, NOW, BERLIN)).toBe('Since today, 07:00');
+    expect(versionLine({ name: '1', switchedAt: '2026-12-27T06:00:00Z', healthy: true }, NOW, BERLIN)).toBe('live since today, 07:00');
     expect(versionLine({ name: '1', switchedAt: null, healthy: null }, NOW, BERLIN)).toBeNull();
   });
 
@@ -46,5 +49,35 @@ describe('now-text', () => {
   it('keeps the name of an unknown provider readable', () => {
     expect(providerName('codex')).toBe('Codex');
     expect(providerName('newcli')).toBe('Newcli');
+  });
+
+  const ANSWER: NowResponse = {
+    at: NOW.toISOString(), timeZone: BERLIN, health: { state: 'good', problems: [] }, counts: null, days: null, running: null,
+    version: { name: '96', switchedAt: '2026-12-27T04:48:00Z', healthy: true },
+    subscriptions: [{ provider: 'claude', usedPercent: 1, resetsAt: null }, { provider: 'codex', usedPercent: 1, resetsAt: null }], unavailable: [],
+  };
+
+  it('says that the technology works only when a fresh answer knows it', () => {
+    expect(technologyTitle(ANSWER, false)).toBe('The technology works');
+    expect(technologyTitle(ANSWER, true)).toBe('The technology worked at the last check');
+    expect(technologyTitle({ ...ANSWER, unavailable: ['health'] }, false)).toBe('Some checks do not answer');
+    expect(technologyTitle({ ...ANSWER, health: { state: 'broken', problems: [] }, unavailable: ['health'] }, false)).toBe('Something is broken');
+  });
+
+  it('lists the technology and names what nobody measures', () => {
+    expect(technologyRows(ANSWER, NOW).map(row => `${row.name}: ${row.text}`)).toEqual([
+      'Websites: Not measured', 'Studio: Version 96, live since today, 05:48', 'Test server: Not measured',
+      'Connection to the providers: Claude and Codex answer',
+    ]);
+    expect(technologyRows({ ...ANSWER, version: { ...ANSWER.version!, healthy: false }, subscriptions: [] }, NOW).map(row => row.tone))
+      .toEqual(['neutral', 'danger', 'neutral', 'neutral']);
+  });
+
+  it('says how many cards of the line wait for a decision', () => {
+    expect(waitingLine(0, 3)).toBeNull();
+    expect(waitingLine(11, 7)).toBe('A line is normal. 7 of the 11 cards wait for a decision from you, the others for a free place.');
+    expect(waitingLine(3, 4)).toBe('A line is normal. 4 cards wait for a decision from you.');
+    expect(waitingLine(3, 0)).toBe('A line is normal. No card waits for a decision from you.');
+    expect(waitingLine(3, null)).toContain('not available');
   });
 });

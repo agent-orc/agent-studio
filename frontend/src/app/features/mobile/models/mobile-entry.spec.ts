@@ -3,7 +3,7 @@ import type { StudioRoute } from '../../../core/navigation/studio-route';
 import { parseStudioRoute } from '../../../core/navigation/studio-route';
 import { PHONE_ENTRY, isPhone, pathBelow, phoneAddress, phoneEntryRoute, shortAddressRoute, type PhoneEntry } from './mobile-entry';
 
-const START = '/m/decide';
+const START = '/m/today';
 /** An address of every kind, what the table says, and the route a phone opens (null keeps the address). */
 const KINDS: Record<StudioRoute['kind'], readonly [hash: string, entry: PhoneEntry, opens: string | null]> = {
   'board': ['#/projects/demo-app/board', 'phone-start', START],
@@ -78,9 +78,9 @@ describe('phone entry', () => {
   });
 
   it('reads the short address below the base path', () => {
-    expect(shortAddressRoute(pathBelow('/m', '/'))).toEqual({ page: 'decide', subPath: [] });
+    expect(shortAddressRoute(pathBelow('/m', '/'))).toEqual({ page: 'today', subPath: [] });
     expect(shortAddressRoute(pathBelow('/studio/m/read', '/studio/'))).toEqual({ page: 'read', subPath: [] });
-    expect(shortAddressRoute('m/unknown')).toEqual({ page: 'decide', subPath: [] });
+    expect(shortAddressRoute('m/unknown')).toEqual({ page: 'today', subPath: [] });
     expect(shortAddressRoute('m/read/P/a&b')).toEqual({ page: 'read', subPath: ['P', 'a&b'] });
     expect(shortAddressRoute('')).toBeNull();
     expect(shortAddressRoute('magazine')).toBeNull();

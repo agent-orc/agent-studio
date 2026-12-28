@@ -1,0 +1,162 @@
+:host { display: grid; min-width: 0; }
+
+.tile {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--studio-spacing-2);
+  padding: var(--studio-spacing-3) var(--studio-spacing-4) var(--studio-spacing-2);
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-mobile-radius);
+  background: var(--studio-bg-surface);
+  color: var(--studio-fg);
+}
+
+.tile--speaking {
+  border-color: var(--studio-accent-strong);
+
+  // The part already spoken, as a quiet surface behind the content.
+  &::before {
+    content: '';
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    transform: scaleX(var(--spoken, 0));
+    transform-origin: left;
+    background: var(--studio-accent-soft);
+  }
+}
+
+.who {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-3);
+}
+
+.who__face {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+}
+
+.who__face--absent {
+  filter: grayscale(1);
+  opacity: 0.55;
+}
+
+.who__name {
+  flex: 1 1 0;
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-font-size-lg);
+  font-weight: 650;
+  line-height: 1.3;
+}
+
+.who__role {
+  display: block;
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-sm);
+  font-weight: 400;
+}
+
+// The player has one layout, for a page of its own. In a tile its button ends the head row and the
+// spoken text goes below it; picture, name and role are those of the tile, and the notice stands
+// once in the head of the block.
+.listen {
+  display: contents;
+
+  ::ng-deep {
+    .member-player { display: contents; }
+    app-round-notice,
+    .speaker__face,
+    .speaker__who { display: none; }
+
+    .btn {
+      max-width: 100%;
+      min-height: 32px;
+      padding-inline: var(--studio-spacing-3);
+      font-size: var(--studio-font-size-md);
+    }
+
+    .problem,
+    app-round-speaker { flex: 1 0 100%; min-width: 0; }
+
+    .problem { font-size: var(--studio-font-size-md); }
+
+    .speaker {
+      grid-template: auto auto / minmax(0, 1fr);
+      gap: var(--studio-spacing-3);
+    }
+
+    .speaker__text,
+    .speaker__actions { grid-column: 1; }
+
+    .speaker__text { font-size: var(--studio-font-size-lg); }
+  }
+}
+
+// The whole sentence stands in the report.
+.headline {
+  display: -webkit-box;
+  margin: 0;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-font-size-lg);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+// Figures of one row stand on one line, however long the sentences are.
+.figure { margin-block-start: auto; }
+
+.quiet {
+  margin: 0;
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-md);
+}
+
+.writing {
+  flex: 1;
+  min-height: 132px;
+  display: grid;
+  place-items: center;
+}
+
+.foot {
+  min-height: 24px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-1) var(--studio-spacing-2);
+  padding-block-start: var(--studio-spacing-2);
+  border-block-start: 1px solid var(--studio-border);
+}
+
+.foot__link {
+  display: inline-flex;
+  align-items: center;
+  margin-inline-start: auto;
+  color: var(--studio-accent-strong);
+  font-size: var(--studio-font-size-md);
+  text-decoration: none;
+
+  &:hover { text-decoration: underline; }
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
+}
+
+@media (width < 1180px), (pointer: coarse) {
+  .listen ::ng-deep .btn { min-height: var(--studio-target-coarse-min); }
+  .foot { padding-block-start: 0; }
+  .foot__link { min-height: var(--studio-target-coarse-min); }
+}

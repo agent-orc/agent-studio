@@ -4,10 +4,10 @@ import {
   untracked, viewChild, type Type,
 } from '@angular/core';
 import { CountBadgeComponent } from '@studio/ui/components/count-badge/count-badge.component';
-import { MOBILE_PAGES, MOBILE_TABS, type MobileTab } from '../../mobile-pages';
+import { MOBILE_PAGES, type MobilePage } from '../../mobile-pages';
 import { MOBILE_MENU, type MobileMenu } from '../../kit/mobile-menu';
 import { MobileStateComponent } from '../../kit/mobile-state/mobile-state';
-import { mobileRoutePath, type MobilePageId } from '../../models/mobile-route';
+import { MOBILE_DEFAULT_PAGE, mobileRoutePath, type MobilePageId } from '../../models/mobile-route';
 import { MobileBadgesService } from '../../services/mobile-badges.service';
 import { DECIDE_LIST_HOST, DecideListService, DecideQuestionService } from '../../../decide';
 import { DecideOutboxService } from '../../services/decide-outbox.service';
@@ -47,11 +47,11 @@ export class MobileRootComponent implements MobileMenu {
   private readonly destroyRef = inject(DestroyRef);
   private readonly scroller = viewChild.required<ElementRef<HTMLElement>>('scroller');
 
-  protected readonly tabs = MOBILE_TABS;
+  protected readonly pages = MOBILE_PAGES.filter(page => page.tab);
   protected readonly updates = inject(MobileUpdateService);
   protected readonly badges = inject(MobileBadgesService).counts;
-  protected readonly activePage = computed(() => this.route.page() ?? 'decide');
-  protected readonly subPage = computed(() => this.route.subPath().length > 0);
+  protected readonly activePage = computed(() => this.route.page() ?? MOBILE_DEFAULT_PAGE);
+  protected readonly subPage = computed(() => this.route.subPath().length > 0 || !this.pages.some(page => page.id === this.activePage()));
   protected readonly component = signal<Type<unknown> | null>(null);
   protected readonly loadFailed = signal(false);
   readonly menuOpen = signal(false);
@@ -82,11 +82,11 @@ export class MobileRootComponent implements MobileMenu {
     this.menuOpen.set(true);
   }
 
-  protected path(page: MobileTab): string {
+  protected path(page: MobilePage): string {
     return '#' + mobileRoutePath({ page: page.id, subPath: [] });
   }
 
-  protected select(event: MouseEvent, page: MobileTab): void {
+  protected select(event: MouseEvent, page: MobilePage): void {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     if (page.id === this.activePage() && !this.subPage()) {

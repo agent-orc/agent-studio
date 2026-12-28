@@ -1,14 +1,14 @@
 import { decodeRoutePart, routePathOf, withRouteSegment } from '../../../core/navigation/url-hash.util';
 
-/** The pages of the navigation bar, in their order. */
-const MOBILE_TAB_IDS = ['decide', 'read', 'team', 'now'] as const;
-export type MobileTabId = typeof MOBILE_TAB_IDS[number];
-/** `card` has no tab and always names one card: `#/m/card/<key>` (AGT-5587). */
-const MOBILE_PAGE_IDS = [...MOBILE_TAB_IDS, 'card'] as const;
+/**
+ * The pages of the phone view. `now` (Operations) stands below Today and has
+ * no tab, nor has `card`, which always names one card: `#/m/card/<key>` (AGT-5587).
+ */
+const MOBILE_PAGE_IDS = ['today', 'decide', 'read', 'team', 'now', 'card'] as const;
 export type MobilePageId = typeof MOBILE_PAGE_IDS[number];
 
 /** The page `#/m` leads to. */
-export const MOBILE_DEFAULT_PAGE: MobilePageId = 'decide';
+export const MOBILE_DEFAULT_PAGE: MobilePageId = 'today';
 
 /**
  * One address of the phone view: `#/m/<page>` with an optional sub-path, for
@@ -41,6 +41,17 @@ export function parseMobileRoute(hash: string): MobileRoute | null {
 /** The canonical route path of a phone route, `/m/<page>[/<segment>...]`. */
 export function mobileRoutePath(route: MobileRoute): string {
   return ['', 'm', route.page, ...route.subPath.map(encodeURIComponent)].join('/');
+}
+
+/**
+ * The page above a sub-page: one segment up, or `target` for an address whose
+ * middle has no page. A card has no list above it, so it leads to the start
+ * page. Null for a page of the navigation bar.
+ */
+export function parentRoute(route: MobileRoute, target?: readonly string[]): MobileRoute | null {
+  if (route.page === 'card') return { page: MOBILE_DEFAULT_PAGE, subPath: [] };
+  if (route.subPath.length > 0) return { page: route.page, subPath: target ?? route.subPath.slice(0, -1) };
+  return route.page === 'now' ? { page: 'today', subPath: [] } : null;
 }
 
 /** True when the hash's route path differs from the canonical path of the route it names. */

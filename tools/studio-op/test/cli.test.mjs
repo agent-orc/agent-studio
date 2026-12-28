@@ -99,6 +99,10 @@ before(async () => {
         attempts: [remoteAttempt({ buildTestsResult: 'not-proven' })],
         acceptanceEvidence: { evidenceClass: 'docs-only', satisfied: true, reviewId: 'review-1',
           integrationSha: 'b'.repeat(40), reason: 'Documentation-only delivery.' } }) },
+      // AGT-5490: green for the tool's own computation, but the server's hint refuses it.
+      'DEMO-13': { card: card('DEMO-13'), projection: reviewProjection({ acceptanceHint: { acceptable: false,
+        reasons: [{ code: 'decision-open', detail: 'The agent needs input: Which column?.', facts: [] }],
+        evidence: { attemptId: 'review-1', plane: 'Remote', outcome: 'Pass', buildTests: 'passed' } } }) },
     },
   });
 });
@@ -284,6 +288,14 @@ test('accept takes a documentation-only card on docs-only evidence', async () =>
   const logged = studio.requests.find(request => request.method === 'POST' && request.path === '/api/operator/log'
     && request.body.cardKeys?.includes('DEMO-12'));
   assert.match(logged.body.text, /evidence class docs-only/);
+});
+
+test('accept follows the hint of the server and keeps its codes and exit code', async () => {
+  const refused = await run(['accept', 'DEMO-13', '--json'], { home: makeHome() });
+  assert.equal(refused.code, 7);
+  assert.equal(refused.json.error, 'accept-refused');
+  assert.deepEqual(refused.json.reasons, [{ code: 'decision-open', detail: 'The agent needs input: Which column?.' }]);
+  assert.ok(!studio.requests.some(request => request.path === '/api/tasks/DEMO-13/move'), 'a refused accept moves nothing');
 });
 
 test('accept refuses red and missing evidence and accepts a green card', async () => {

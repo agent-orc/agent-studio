@@ -140,7 +140,7 @@ public static class ProjectDocsEndpoints
         });
 
         app.MapGet("/api/projects/{projectName}/workbenches/{id}", (string projectName, string id, ProjectDocsService docs, DossierCardsService cards, WorkbenchRevisionRoundService revisions,
-            WorkbenchPromotionService promotions) =>
+            WorkbenchPromotionService promotions, DecisionCardStartService cardStarts) =>
         {
             var item = docs.GetWikiWorkbenchCatalogue(projectName, includeHistory: true)?.Items
                 .FirstOrDefault(candidate => candidate.Id == id);
@@ -153,7 +153,7 @@ public static class ProjectDocsEndpoints
                 {
                     // The refreshed catalogue item carries the documentation
                     // projection of the same membership as the card list.
-                    Workbench = item ?? document.Workbench,
+                    Workbench = cardStarts.Describe(projectName, item ?? document.Workbench),
                     Cards = cards.List(projectName, document.Workbench),
                     RevisionCard = revisions.Target(projectName, document.Workbench.SourceTaskKeys),
                     RevisionRound = revisions.SettledRound(projectName, document),
@@ -248,8 +248,12 @@ public static class ProjectDocsEndpoints
         app.MapPost("/api/projects/{projectName}/workbenches/{id}/decisions/confirm",
             async (string projectName, string id, ConfirmWorkbenchDecisionRequest body,
                 WorkbenchDecisionService decisions, ProjectDocsService docs,
-                WorkbenchRevisionRoundService revisions, CancellationToken ct) =>
+                WorkbenchRevisionRoundService revisions, DecisionCardStartService cardStarts,
+                HttpContext context, CancellationToken ct) =>
             {
+                // Saved answers start the cards that the chosen options name (AGT-5556).
+                if (body.Outcome == "record-only")
+                    return WorkbenchDecisionHttpResult(await cardStarts.ConfirmAsync(projectName, id, body, context, ct));
                 WorkbenchRevisionCard? card = null;
                 if (body.Outcome == "rework" && body.Confirmed)
                 {

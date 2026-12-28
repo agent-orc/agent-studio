@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace AgentStudio.MorningRound;
 
@@ -65,6 +66,12 @@ public sealed record RoundObjection(string ToInstanceId, string Text)
     public IReadOnlyList<RoundSource> Sources { get; init => field = value ?? []; } = [];
 }
 
+/// <summary>The written report behind the main sentence (AGT-5544).</summary>
+public sealed record RoundReport(string Title, RoundReportParts Parts);
+
+/// <summary>What happened, why, what the member does next, and what it does not know.</summary>
+public sealed record RoundReportParts(string Happened, string Reason, string Next, string Unknown);
+
 /// <summary>
 /// What one team member writes for one morning round (AGT-5543). Numbers in the texts are placeholders
 /// <c>{f:&lt;fact id&gt;}</c>. A missing field reads as empty, so that <see cref="RoundTextValidator"/> names it.
@@ -94,6 +101,12 @@ public sealed record RoundTextV1
     public IReadOnlyList<RoundQuestion> Questions { get; init => field = value ?? []; } = [];
     public IReadOnlyList<RoundDecisionNote> DecisionNotes { get; init => field = value ?? []; } = [];
     public RoundObjection? Objection { get; init; }
+    /// <summary>Null in a text from before AGT-5544.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public RoundReport? Report { get; init; }
+    /// <summary>One to four texts for the voice, the main one first; null in a text from before AGT-5544.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? Spoken { get; init; }
     /// <summary>The facts the texts use, with their values at the time of writing.</summary>
     public IReadOnlyList<RoundFact> Facts { get; init => field = value ?? []; } = [];
 }

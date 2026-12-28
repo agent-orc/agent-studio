@@ -20,6 +20,26 @@ export interface DecideItem {
   readonly heldCards?: number;
   readonly choices?: number;
   readonly recommended?: string;
+  /** When the answer is due; midnight UTC stands for the whole day. */
+  readonly dueAt?: string;
+  /** AGT-5490: why this finished card waits for the Owner; only the Owner receives it. */
+  readonly ownerReason?: DecideOwnerReason;
+}
+
+interface DecideOwnerReason {
+  readonly sentence: string;
+  /** False while the card has an open question; then the phone only opens the card. */
+  readonly selectable: boolean;
+  /** The page of a later green full check that contains the delivery. */
+  readonly checkHref?: string | null;
+}
+
+/** The sentence beside `checkHref`; the server only sends the page when it is true. */
+export const OWNER_CHECK_TEXT = 'A later full check with this change was green.';
+
+/** The items a walk goes through together: one group, and the cards only the Owner may accept on their own. */
+export function sameWalk(a: DecideItem, b: DecideItem): boolean {
+  return a.group === b.group && !a.ownerReason === !b.ownerReason;
 }
 
 /** The card an item is about, or null. A question of a document carries the key of the document there. */

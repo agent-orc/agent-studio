@@ -21,7 +21,7 @@ export class MobileReadPageComponent {
   constructor() {
     // A project alone has no page of its own.
     effect(() => {
-      if (this.route.page() === 'read' && this.route.subPath().length === 1) untracked(() => this.route.up());
+      if (this.route.page() === 'read' && this.route.subPath().length === 1) untracked(() => this.route.replace('read', []));
     });
   }
 }

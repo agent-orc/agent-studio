@@ -1,5 +1,6 @@
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { dateText, momentText, type TeamBrief, type TeamFacts, type TeamGoal, type TeamMember, type TeamPermissionDuration, type TeamResult, type TeamTarget } from '../../../domain/team/team-brief';
+import type { GoalResponsible } from '../../../models/project-goals.model';
 import { countText, sentenceStart } from '../../decide';
 import type { MobileRoute } from './mobile-route';
 export { initial, momentText, readTeamBrief } from '../../../domain/team/team-brief';
@@ -14,6 +15,8 @@ export interface TeamStep {
 
 export interface TeamGoalDetail {
   readonly goal: TeamGoal;
+  /** The member that answers for the goal (AGT-5559). */
+  readonly responsible: GoalResponsible;
   /** Who takes the next step. */
   readonly who?: string;
   readonly steps: readonly TeamStep[];
@@ -194,6 +197,15 @@ export function memberState(member: TeamMember): StateText {
 export function memberTitle(member: TeamMember): string {
   const role = member.role.toLowerCase();
   return member.name.toLowerCase().includes(role) ? member.name : `${member.name}, ${role}`;
+}
+
+/** Roles whose id is not their title in lower case. */
+const ROLE_IDS: Readonly<Record<string, string>> = { 'deployment-and-hosting': 'deployment-hosting', review: 'review-lead' };
+
+/** The id of an agent role from its title, for the portrait: "Chief of staff" is `chief-of-staff`. */
+export function roleId(title: string): string {
+  const id = title.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  return ROLE_IDS[id] ?? id;
 }
 
 export function lastRunText(member: TeamMember, now: Date): string {

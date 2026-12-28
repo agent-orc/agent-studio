@@ -9,8 +9,8 @@ export const PHONES = [
   { width: 390, height: 844 },
   { width: 360, height: 740 },
 ];
-/** The board, the task list and the live board connection; a result picture of one card is neither. */
-const BOARD_TRAFFIC = /\/api\/(?:v1\/)?tasks(?:[/?](?![^/?]+\/results\/)|$)|\/api\/v1\/studio\/board|\/hubs\//;
+/** The board, the task list and the live board connection; the lanes of named cards and a result picture of one card are none of them. */
+const BOARD_TRAFFIC = /\/api\/(?:v1\/)?tasks(?:\/(?!reference-status$|[^/?]+\/results\/)|\?|$)|\/api\/v1\/studio\/board|\/hubs\//;
 
 export function json(route: Route, body: unknown): Promise<void> {
   return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
@@ -91,15 +91,16 @@ export async function setTheme(page: Page, theme: 'light' | 'dark'): Promise<voi
   await page.addInitScript(value => { if (window === window.top) localStorage.setItem('atp.studio.theme', value); }, theme);
 }
 
-/** `scrolls` selects the parts that scroll sideways inside themselves. */
-export async function expectNoHorizontalOverflow(page: Page, label: string, scrolls = '[aria-hidden="true"]'): Promise<void> {
-  const overflow = await page.evaluate(scrolls => {
+/** `scrolls` selects an area that may scroll inside itself, such as a wide table. */
+export async function expectNoHorizontalOverflow(page: Page, label: string, scrolls = ':not(*)'): Promise<void> {
+  const overflow = await page.evaluate(inside => {
     const width = window.innerWidth;
     const wide = [...document.querySelectorAll<HTMLElement>('body *')]
       .filter(element => {
         const rect = element.getBoundingClientRect();
         return rect.width > 0 && rect.height > 0 && (rect.right > width + 0.5 || rect.left < -0.5)
-          && getComputedStyle(element).position !== 'fixed' && !element.closest('[aria-hidden="true"]') && !element.closest(scrolls)?.contains(element.parentElement);
+          && getComputedStyle(element).position !== 'fixed' && !element.closest('[aria-hidden="true"]')
+          && !element.parentElement?.closest(inside);
       })
       .slice(0, 5)
       .map(element => `${element.tagName.toLowerCase()}.${element.className}`);

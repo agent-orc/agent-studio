@@ -675,6 +675,8 @@ Runners that omit the flag keep the single-turn protocol.
 Completion reads the answer of a member session as `TeamMemberOccurrenceResponseV1`
 and the answer of a goal session as `GoalOccurrenceResponse`. Invalid JSON, an
 unknown field, a missing field or a value of another type is a wrong format.
+The answer of a morning round session is a wrong format too when
+`RoundTextValidator` refuses it; its `detail` has at most 1,200 characters.
 For the first one in a session the server keeps the run `claimed` and answers
 HTTP 422 with `{ "accepted": false, "error": "response-schema-invalid",
 "retry": true, "detail": "$.figures[0].value: number expected" }`. `detail`
@@ -3151,7 +3153,10 @@ unreported claim expires with its lease and is queued again.
   identity. Each persisted Coding slot emits one startup reconciliation line:
   `reattached`, `purged` with the process-proof reason, or fail-closed
   `retained`. Missing or mismatched coding processes are actively released and
-  returned to Ready. A review whose worker is gone while its lease is still
+  returned to Ready. Their unfinished files are saved on a branch first, and the
+  next run's prompt names it
+  ([saved work](../../concepts/platform-architecture/fencing-leases-and-authority.md#work-of-a-run-that-died-with-its-host)).
+  A review whose worker is gone while its lease is still
   valid is relaunched within the same attempt and resumes from
   `review-progress.json`; a stop during workspace preparation hands the slot
   over and the replacement prepares again (AGT-3647). Only after

@@ -218,10 +218,10 @@ test('Back leads to Now from its row and its sheet, and to the start page after 
   await chat.goto('/#/tasks/ALPHA-1');
   await expect(title(chat)).toHaveText(RUNNING.title);
   await chat.getByTestId('mobile-page-back').tap();
-  await expect(chat).toHaveURL(/#\/m\/decide$/);
-  await expect(title(chat)).toHaveText('Decide');
+  await expect(chat).toHaveURL(/#\/m\/today$/);
 
   // The row of Decide names the card, too.
+  await chat.getByTestId('mobile-tab-decide').tap();
   await chat.getByTestId('decide-item-card').tap();
   await expect(title(chat)).toHaveText(ASKED.title);
   await chat.getByTestId('mobile-page-back').tap();

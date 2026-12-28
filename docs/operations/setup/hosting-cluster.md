@@ -134,7 +134,8 @@ replacement reports `secret/flux-system serverside-applied`. If field ownership
 conflicts, repeat that same apply with `--force-conflicts` for this single
 secret. Revoke the bootstrap key after the reconcile reports an applied
 revision. Expect three active namespaces and a `ClusterIP` service at
-`10.77.0.80` on port 80. For a private application image, provision a
+`10.77.0.80` on port 80 for traffic inside the cluster. The Traefik pod stays
+`Pending` until section 4 labels the entrance node. For a private application image, provision a
 `hosting-registry-pull` secret in each relevant namespace from a read-only
 GHCR Docker config. Application manifests reference it in
 `spec.template.spec.imagePullSecrets`.
@@ -147,49 +148,220 @@ sudo k3s kubectl -n "$APP_NAMESPACE" create secret generic hosting-registry-pull
 Expect `secret/hosting-registry-pull created`. Keep that file and the Secret
 data out of Git.
 
-## 4. Ingress and certificates
+## 4. Public entrance
 
-Use k3s's packaged Traefik to route standard Kubernetes Ingress resources by
-host. Keep ServiceLB disabled. The hosting Service selects Traefik pods via
-a cluster-internal VIP, so it needs no node ports or host bindings. Caddy
-already owns the public edge and handles ACME issuance and renewal there.
-This keeps certificates and public listeners in the existing Caddy stack.
-Create each application Ingress with `ingressClassName: traefik` and its exact
-host. Configure the application with its public HTTPS origin.
+All hosted apps share one public entrance: the packaged Traefik of k3s. One
+labelled node opens port 443 for it. A wildcard DNS record at Cloudflare points
+to that node, and one certificate covers every name below the domain. Each app
+brings its own name as a file next to its other manifests. The Studio keeps its
+own DNS record and its Caddy. Hosted apps do not use either of them.
 
-Publish DNS for the hosted name to the runner-01 edge. For Caddy's public
-ACME path, allow the challenge to reach the edge and use a DNS-only record
-during issuance. Leave the existing Studio host and its access rules in the
-active Caddyfile. Work in the existing Studio Compose stack directory where
-`STUDIO_CADDYFILE` selects the mounted file. Prepare `CANDIDATE_CADDYFILE`
-from that active file plus the app block in the
-[edge example](../../../deploy/k8s/hosting/edge/hosted.caddy.example), using
-the approved DNS name. Set `EDGE_CADDYFILE` to the active host-side file.
+One node carries the entrance, so the loss of that node takes all hosted apps
+offline. The second entrance is planned in AGT-5387.
+
+Run the commands of this section on the entrance node, from the checkout. The
+node needs `nft`, `openssl` and `curl`. Set these values first. The examples use
+`example.test`.
 
 ```bash
-docker compose exec -T edge sh -c 'cat > /tmp/hosting.Caddyfile' < "$CANDIDATE_CADDYFILE"
-docker compose exec -T edge caddy validate --config /tmp/hosting.Caddyfile --adapter caddyfile
-cp "$EDGE_CADDYFILE" "$EDGE_CADDYFILE.before-hosting"
-cat "$CANDIDATE_CADDYFILE" > "$EDGE_CADDYFILE"
-docker compose exec -T edge caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile
-curl --fail --show-error --silent "https://$APP_HOST/"
+ENTRANCE_NODE=$(hostname)            # Node name in the cluster
+ENTRANCE_IP=192.0.2.10               # Public IPv4 address of this node
+PUBLIC_IFACE=eth0                    # Interface that carries this address
+OTHER_NODES="192.0.2.11, 192.0.2.12" # Other nodes; with one node, its own address
+APP_DOMAIN=example.test              # Domain of the hosted apps
 ```
 
-File staging and the two host-side copies are silent. Validation prints
-`Valid configuration`. Reload exits zero, keeping the existing listeners.
-The final command returns the app response with a trusted certificate. Check
-the existing Studio HTTPS health endpoint as well. If the hosted route
-fails, restore the previous file and reload it.
+### Label the node
+
+Choose a node whose port 443 is free. While the Caddy of the Studio runs on
+runner-01, that node is not free: Kubernetes would take the port away from the
+Studio. Join another server first (section 6) and use it here. The Web-VM with
+the vote role cannot carry the entrance.
 
 ```bash
-cat "$EDGE_CADDYFILE.before-hosting" > "$EDGE_CADDYFILE"
-docker compose exec -T edge caddy reload --config /etc/caddy/Caddyfile --adapter caddyfile
+sudo ss -lntH 'sport = :443'
+sudo k3s kubectl label node "$ENTRANCE_NODE" hosting.studio.io/ingress=true
+sudo k3s kubectl -n kube-system rollout status deployment/traefik --timeout=300s
 ```
 
-Restore is silent and reload exits zero. Review Caddy logs and the Traefik
-Service endpoints before retrying. Persist the approved edge change through
-the operator's deployed stack configuration so that a later stack deploy
-picks it up.
+The first command prints nothing. If Docker runs on the node, also check that
+`sudo docker ps --filter publish=443` lists no container. The label command
+reports `labeled`, and the rollout ends with `successfully rolled out`. Without
+a labelled node the Traefik pod stays `Pending`. An installation with older
+platform files needs the label before it receives the new files, or its apps go
+offline until the label is set.
+
+A rollout stops the old pod before it starts the new one, because two pods
+cannot hold the same port. Expect a short interruption with every change of the
+Traefik values.
+
+### Load the firewall
+
+Kubernetes forwards a host port or a node port to a pod. Such a connection
+never passes the `input` chain, so a firewall that allows only SSH there does
+not stop it. The [firewall example](../../../deploy/k8s/hosting/firewall/hosting.nft.example)
+therefore also has a `forward` chain. New connections from the public interface
+reach a pod only if they come from Cloudflare and asked for port 443. To the
+node itself, the public interface admits SSH, ICMP and the cluster ports of the
+other nodes. Change `ssh_port` in the file if SSH uses another port.
+
+Load the file only on the entrance node. On runner-01 it would close the public
+ports that Docker publishes there. The timer removes the rules after two
+minutes, so a mistake cannot lock you out.
+
+```bash
+sudo install -d -m 0755 /etc/nftables.d
+sed -e "s/FILL_IN_PUBLIC_INTERFACE/$PUBLIC_IFACE/" -e "s/FILL_IN_OTHER_NODES/$OTHER_NODES/" \
+  deploy/k8s/hosting/firewall/hosting.nft.example | sudo tee /etc/nftables.d/hosting.nft >/dev/null
+sudo nft -c -f /etc/nftables.d/hosting.nft
+sudo systemd-run --collect --unit=hosting-firewall-rollback --on-active=2min \
+  --timer-property=AccuracySec=1s /usr/sbin/nft delete table inet hosting
+sudo nft -f /etc/nftables.d/hosting.nft
+sudo nft list table inet hosting
+```
+
+The check is silent. `systemd-run` reports the running timer, and the list shows
+both chains with your interface. Now open a **new** SSH session to the node and
+run `sudo k3s kubectl get nodes` there. If both work within the two minutes,
+stop the timer and load the rules at every start of the host.
+
+```bash
+sudo systemctl stop hosting-firewall-rollback.timer
+sudo install -m 0644 deploy/k8s/hosting/firewall/hosting-firewall.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now hosting-firewall.service
+sudo nft list table inet hosting
+```
+
+The service loads the same file again, and the list shows the table as before.
+If the new SSH session does not open, wait for the timer, correct the file and
+start again with the check.
+
+For a later change, first copy the working file to
+`/etc/nftables.d/hosting.nft.before`. Then let the timer run
+`nft -f /etc/nftables.d/hosting.nft.before` instead of the delete command, so
+the way back keeps the node protected.
+
+### Create the wildcard record
+
+In the Cloudflare zone of `APP_DOMAIN`, the operator sets:
+
+- DNS record of type `A`, name `*`, content `ENTRANCE_IP`, **Proxied**. A name
+  with its own record, such as the Studio, keeps that record. A zone can have
+  only one use for `*`: do not reuse a domain whose wildcard already serves the
+  [run target](./run-target-host.md).
+- SSL/TLS mode **Full (strict)**.
+- **Authenticated Origin Pulls** on. Cloudflare then shows its client
+  certificate, and Traefik refuses every connection without it.
+- **Always Use HTTPS** on, because the entrance has no port 80.
+
+The last three settings apply to the whole zone. Check first that every other
+origin of the zone has a valid certificate and answers with HTTPS.
+
+### Create the origin certificate
+
+Create the key on the node. Only the signing request leaves it.
+
+```bash
+sudo install -d -m 0700 /root/public-entrance
+sudo openssl req -new -newkey rsa:2048 -nodes -subj "/CN=$APP_DOMAIN" \
+  -addext "subjectAltName=DNS:$APP_DOMAIN,DNS:*.$APP_DOMAIN" \
+  -keyout /root/public-entrance/origin.key -out /root/public-entrance/origin.csr
+sudo cat /root/public-entrance/origin.csr
+```
+
+In Cloudflare open **SSL/TLS > Origin Server > Create Certificate**, choose **Use
+my private key and CSR**, paste the request, and keep both names and the
+validity of 15 years. Paste the certificate into the next command and end the
+input with Ctrl+D.
+
+```bash
+sudo tee /root/public-entrance/origin.pem >/dev/null
+sudo openssl x509 -in /root/public-entrance/origin.pem -noout -enddate -ext subjectAltName
+```
+
+Expect an end date in 15 years and both names. Browsers do not trust this
+certificate. Only Cloudflare does, so every record must stay proxied.
+
+### Create the two Secrets
+
+```bash
+sudo curl --fail --silent --show-error --output /root/public-entrance/cloudflare-ca.pem \
+  https://developers.cloudflare.com/ssl/static/authenticated_origin_pull_ca.pem
+sudo openssl x509 -in /root/public-entrance/cloudflare-ca.pem -noout -subject -enddate
+sudo k3s kubectl -n kube-system create secret tls public-entrance-certificate \
+  --cert=/root/public-entrance/origin.pem --key=/root/public-entrance/origin.key
+sudo k3s kubectl -n kube-system create secret generic public-entrance-cloudflare-ca \
+  --from-file=ca.crt=/root/public-entrance/cloudflare-ca.pem
+sudo k3s kubectl -n kube-system get tlsstore,tlsoption
+```
+
+The subject names Cloudflare, both Secrets are reported as `created`, and the
+list shows a `default` of each kind. The first Secret refuses a key that does
+not belong to the certificate. Until both Secrets exist, Traefik refuses every
+connection. Never store the Secrets in Git.
+
+Cloudflare uses this client certificate for all its customers. It proves that a
+request came through Cloudflare, not that it came through your zone. Each app
+still checks its own users. The CA certificate expires on 1 November 2029, long
+before the origin certificate. Replace the second Secret when Cloudflare
+publishes its successor.
+
+### Add a name
+
+Put an Ingress with the exact host name beside the other manifests of the app
+and list the file in its `kustomization.yaml`. Use `ingressClassName: traefik`.
+Flux applies it. A name directly below `APP_DOMAIN` needs no DNS record, no
+certificate and no change to the Studio.
+
+- [App with its own host name](../../../deploy/k8s/hosting/lab/sample/nginx.yaml)
+- [Short name that redirects to a fixed address](../../../deploy/k8s/hosting/lab/sample/redirect.yaml)
+
+A host outside the wildcard domain needs its own certificate. This includes a
+deeper name such as `a.b.example.test`, because the wildcard covers one level.
+Create the certificate in the same way for that host, store it as a TLS Secret
+in the namespace of the app, and name it under `spec.tls` of the Ingress. The
+host also needs its own proxied DNS record, and its zone needs the settings
+above.
+
+### Check from outside
+
+Set `APP_HOST` to the name of an app. Run this on a computer outside the
+cluster, where `ENTRANCE_IP` is set as well.
+
+```bash
+curl --fail --silent --show-error --output /dev/null --write-out '%{http_code}\n' "https://$APP_HOST/"
+curl --insecure --connect-timeout 5 --resolve "$APP_HOST:443:$ENTRANCE_IP" "https://$APP_HOST/"
+```
+
+The first command goes through Cloudflare and prints the status of the app,
+usually `200`. The second one goes around Cloudflare and must fail with a
+timeout. Run the second command on the entrance node too. The firewall does not
+apply to the node itself, so the request reaches Traefik and must fail with
+`certificate required`.
+
+If the first command fails, check the label and the firewall for error 522, the
+certificate for error 526, and Authenticated Origin Pulls for error 520 or 525.
+`sudo k3s kubectl -n kube-system logs deployment/traefik` names a missing
+Secret. After a successful check, remove the working copies of the key and the
+certificate:
+
+```bash
+sudo rm -r /root/public-entrance
+```
+
+An older installation may still send a hosted app through the Caddy of the
+Studio. Add the Ingress of the app, delete its own DNS record so that the
+wildcard applies, repeat the check, and then remove its block from that Caddy.
+
+### Renew the Cloudflare ranges
+
+The ranges in the Traefik values and in the firewall come from
+`deploy/compose/monolith-networked/cloudflare-ips.caddy`. After a release that
+changes them, copy `ingress.yaml` to the environment repository and load the new
+firewall file. Developers write both files with
+`deploy/k8s/hosting/update-cloudflare-ranges`, after `update-cloudflare-ips.sh`
+has refreshed the source.
 
 ## 5. Prove the snapshot path
 
@@ -240,8 +412,8 @@ volumes separately through their project procedures.
 The first server runs embedded etcd with one vote. Join the rebuilt
 MemoWikis server once the Web-VM is ready to join immediately after it.
 Two voters need both members for quorum. Three voters tolerate one
-member loss. Caddy still runs on runner-01, so etcd quorum does not
-provide edge failover. Use a unique hostname, the pinned k3s version,
+member loss. One node carries the public entrance (section 4), so etcd
+quorum does not provide failover for it. Use a unique hostname, the pinned k3s version,
 the same private-network firewall rules and the backup prerequisites on
 each joining host. Install the first server's token securely as
 `/etc/rancher/k3s/hosting-server-token` (root-owned 0600), using the
@@ -333,31 +505,44 @@ errors. Correct the peer connectivity or token before proceeding.
 ## Disposable VM rehearsal
 
 Use three disposable VMs on a private subnet. Install Docker before k3s
-on the first VM and use a Caddy container on the Docker bridge with ports
-80 and 443 published. Give the fixture Git repository the production
+on the first VM and publish no container on port 443, because this VM carries
+the entrance. Give the fixture Git repository the production
 `clusters/hosting/` layout. Use separate disposable backup destinations
 for the two rclone remotes if owner cloud credentials are unavailable.
-After successful Flux bootstrap, publish
-[the sample](../../../deploy/k8s/hosting/lab/sample/) as
-`clusters/hosting/sample/` and add it as a resource in the root. Start a
-five-minute clock when the fixture commit is pushed. Configure Caddy with
-the following block in the lab.
 
-```caddyfile
-sample.hosting.test {
-    tls internal
-    reverse_proxy 10.77.0.80:80
-}
-```
-
-Set `LAB_ENV_CHECKOUT` to the disposable Git checkout after bootstrap and
-`LAB_EDGE_CONTAINER` to the Caddy container name. Run the following on the
-lab VM. Each command that changes Git operates on the disposable repository.
+After successful Flux bootstrap, label the first VM as in section 4. The lab has
+no Cloudflare. A test CA signs the certificate of the entrance and plays the
+client CA of Cloudflare. Run this on the first VM.
 
 ```bash
-sudo docker cp "$LAB_EDGE_CONTAINER:/data/caddy/pki/authorities/local/root.crt" caddy-root.crt
+sudo k3s kubectl label node "$(hostname)" hosting.studio.io/ingress=true
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=Lab CA" -keyout lab-ca.key -out lab-ca.pem
+for name in entrance client; do
+  openssl req -new -newkey rsa:2048 -nodes -subj "/CN=$name" -keyout "$name.key" -out "$name.csr"
+  printf 'subjectAltName=DNS:*.example.test\n' > "$name.ext"
+  openssl x509 -req -days 2 -in "$name.csr" -CA lab-ca.pem -CAkey lab-ca.key \
+    -CAcreateserial -extfile "$name.ext" -out "$name.pem"
+done
+sudo k3s kubectl -n kube-system create secret tls public-entrance-certificate \
+  --cert=entrance.pem --key=entrance.key
+sudo k3s kubectl -n kube-system create secret generic public-entrance-cloudflare-ca \
+  --from-file=ca.crt=lab-ca.pem
+sudo k3s kubectl -n kube-system rollout status deployment/traefik --timeout=300s
+```
+
+OpenSSL reports two signed certificates, both Secrets are created, and Traefik
+is rolled out. Then publish
+[the sample](../../../deploy/k8s/hosting/lab/sample/) as
+`clusters/hosting/sample/` and add it as a resource in the root. The clock of
+five minutes starts when the fixture commit is pushed. Set `LAB_ENV_CHECKOUT` to
+the disposable Git checkout after bootstrap and `LAB_ENTRANCE_IP` to the address
+of the first VM. Run the following on the same VM, in the folder with the test
+certificates and the checkout of this repository in `STUDIO_CHECKOUT`. Each
+command that changes Git operates on the disposable repository.
+
+```bash
 git -C "$LAB_ENV_CHECKOUT" pull --ff-only
-cp -R deploy/k8s/hosting/lab/sample "$LAB_ENV_CHECKOUT/clusters/hosting/"
+cp -R "$STUDIO_CHECKOUT/deploy/k8s/hosting/lab/sample" "$LAB_ENV_CHECKOUT/clusters/hosting/"
 printf '  - sample\n' >> "$LAB_ENV_CHECKOUT/clusters/hosting/kustomization.yaml"
 git -C "$LAB_ENV_CHECKOUT" add clusters/hosting
 git -C "$LAB_ENV_CHECKOUT" commit -m 'Add sample site'
@@ -367,16 +552,25 @@ revision=$(git -C "$LAB_ENV_CHECKOUT" rev-parse HEAD)
 sudo k3s kubectl -n hosting-sites wait --for=create deployment/sample-nginx --timeout=300s
 sudo k3s kubectl -n hosting-sites rollout status deployment/sample-nginx --timeout=300s
 sudo k3s kubectl -n flux-system get kustomization flux-system -o jsonpath='{.status.lastAppliedRevision}{"\n"}'
-curl --fail --cacert caddy-root.crt --resolve "sample.hosting.test:443:$LAB_EDGE_IP" https://sample.hosting.test/
+entrance() {
+  curl --silent --show-error --cacert lab-ca.pem --resolve "$1:443:$LAB_ENTRANCE_IP" "https://$1/" "${@:2}"
+}
+entrance sample.example.test --fail --cert client.pem --key client.key
 elapsed=$(($(date +%s) - started))
 printf 'Expected revision %s, elapsed %ss\n' "$revision" "$elapsed"
 test "$elapsed" -le 300
+entrance go.example.test --cert client.pem --key client.key --output /dev/null \
+  --write-out '%{http_code} %{redirect_url}\n'
+entrance sample.example.test
 ```
 
-Docker copies the test CA to the client. Git prints the fixture commit and
-push. Wait reports that the deployment was created and rollout completed.
-Flux reports the same revision as `$revision`. Curl returns the nginx
-welcome page with certificate validation enabled. The last test exits zero
-when the entire reconciliation and HTTPS request takes at most five minutes.
+Git prints the fixture commit and push. Wait reports that the deployment was
+created and rollout completed. Flux reports the same revision as `$revision`.
+The first request returns the nginx welcome page with certificate validation
+enabled. The time test exits zero when the entire reconciliation and HTTPS
+request takes at most five minutes. The short name prints
+`302 https://sample.example.test/`. The last request has no client certificate
+and must fail with `certificate required`.
+
 Record the output from the snapshot and join checks in sections 5 and 6
 before destroying the VMs. The fixture stays outside the production Flux root.

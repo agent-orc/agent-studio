@@ -19,7 +19,7 @@ internal sealed partial class DecisionDeskReadModel(
     AcceptanceReadinessService readiness,
     TaskIntegrationStatusService integration,
     DeliveryClaimSweep claims,
-    ReviewProjectionService reviews,
+    AcceptanceHintReader reviews,
     TimelineLog timeline,
     BatchIsolationGuard isolation,
     OperatorDecisionLog decisionLog,
