@@ -1482,6 +1482,8 @@ public static partial class TaskCrudEndpoints
             return ExclusiveMarkResult(context, outcome);
         }).WithTaskProjectAddress(IamPermissions.ProjectCardsWrite);
 
+        MapQuickMark(group);
+
         group.MapPut("/{jobId}/task-type", (HttpContext context, string jobId, string? project, string? watchPath, SetJobTaskTypeRequest req, TaskMutationService mutations, AgentStudio.Registry.ProjectRegistry projects) =>
         {
             if (req is null || string.IsNullOrWhiteSpace(req.TaskType))

@@ -503,7 +503,7 @@ public sealed class DeployService
         return stamp.ToString();
     }
 
-    private static string DigestOf(string artifact)
+    internal static string DigestOf(string artifact)
     {
         var at = artifact.LastIndexOf('@');
         return at >= 0 ? artifact[(at + 1)..] : artifact;
@@ -838,7 +838,7 @@ public sealed class DeployService
     private DeploySettingsResponse SettingsFor(string project)
         => _store.ReadSettings(ResolveDeploySettingsProject(project) ?? project);
 
-    private string? ResolveDeploySettingsProject(string project)
+    internal string? ResolveDeploySettingsProject(string project)
         => (_registry?.FindByIdOrDisplayName(project) ?? _registry?.FindByShortCode(project))?.DisplayName
             ?? _scanner.GetWatchPaths().FirstOrDefault(path =>
                 string.Equals(path.Name, project, StringComparison.OrdinalIgnoreCase))?.Name;

@@ -315,6 +315,14 @@ missing or multi-line reason `exclusive-reason-required`. The route needs
 `project.cards.write`; an operator session uses it as `card.exclusive` (T1,
 like `card.route`).
 
+### Quick mark
+
+`PUT /api/tasks/{id}/quick` marks a coding card as a quick change for Beta or
+Master until its coding run has delivered (AGT-5565). It stores
+`task.json.quick` and appends one `quick_mark_changed` timeline row per change.
+Rights, refusals and what Studio does with the delivery are in
+[Quick changes](../../operations/quick-changes.md).
+
 ### Improvement
 
 A card can name one loss it should reduce and a target in minutes per finished

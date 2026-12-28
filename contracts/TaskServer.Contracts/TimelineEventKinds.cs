@@ -316,6 +316,13 @@ public static class TimelineEventKinds
     public const string ExclusiveMarkChanged = "exclusive_mark_changed";
 
     /// <summary>
+    /// AGT-5565: the card was marked as a quick change, or the mark was
+    /// removed. The event actor is the person; <see cref="TimelineEvent.Details"/>
+    /// carries <c>target</c>, <c>previousTarget</c> and the lane.
+    /// </summary>
+    public const string QuickMarkChanged = "quick_mark_changed";
+
+    /// <summary>
     /// AGT-5422: the loss the card names was measured again after its deploy.
     /// Written once per card. Details carry <c>lossKey</c>, <c>outcome</c>,
     /// <c>targetReached</c> and <c>reason</c>.

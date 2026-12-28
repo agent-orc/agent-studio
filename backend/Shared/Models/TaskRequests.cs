@@ -865,6 +865,11 @@ public sealed record SetJobSummaryRequest(string? Summary);
 /// clears the mark.
 /// </summary>
 public sealed record SetExclusiveMarkRequest(bool? Exclusive, string? Reason);
+/// <summary>
+/// Body for <c>PUT /api/tasks/{id}/quick</c> (AGT-5565): <c>beta</c> or
+/// <c>master</c> marks the card as a quick change, <c>null</c> removes the mark.
+/// </summary>
+public sealed record SetQuickMarkRequest([property: System.Text.Json.Serialization.JsonRequired] string? Target);
 /// <summary>AGT-4782: why an operator takes a card out of dispatch; one line.</summary>
 public sealed record OperatorParkRequest(string? Reason);
 

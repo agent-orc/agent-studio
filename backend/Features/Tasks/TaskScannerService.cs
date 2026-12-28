@@ -1119,6 +1119,7 @@ public partial class TaskScannerService : ITaskScanner
                 RemoteDispatchRejection = ReadRemoteDispatchRejection(raw),
                 OperatorPark = ReadOperatorPark(raw),
                 Exclusive = ReadExclusiveMark(raw),
+                Quick = ReadQuickMark(raw),
                 Improvement = ReadImprovement(raw),
                 Decision = ReadDecision(raw),
                 Preview = AgentStudio.Deploy.CardPreviewStore.Read(jobDir)?.Preview
@@ -1435,6 +1436,23 @@ public partial class TaskScannerService : ITaskScanner
         catch (JsonException)
         {
             return new ExclusiveMark { Reason = "The exclusive mark is unreadable; allow parallel runs to clear it." };
+        }
+    }
+
+    private static QuickMark? ReadQuickMark(JsonElement raw)
+    {
+        if (!raw.TryGetProperty(QuickMark.FieldName, out var mark) || mark.ValueKind != JsonValueKind.Object)
+            return null;
+        try
+        {
+            // Without a known target the card is a normal card: nothing goes live by mistake.
+            return mark.Deserialize<QuickMark>(TaskJsonFile.ReadOpts) is { } read && QuickMarkTargets.IsValid(read.Target)
+                ? read : null;
+        }
+        catch (JsonException ex)
+        {
+            SilentCatch.Note(ex, "TaskScannerService: malformed quick mark");
+            return null;
         }
     }
 
