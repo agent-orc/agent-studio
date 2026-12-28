@@ -820,6 +820,43 @@ to the Owner as decision requests. In `team` mode it chooses and orders a
 round's allowed moves with a one-sentence reason each; see
 [Quota steward in team mode](model-selection-api.md#quota-steward-in-team-mode-agt-5247).
 
+## Performance engineer
+
+The Performance engineer (`performance-engineer`, AGT-5640) watches the speed
+of the Studio pages. It is a role in the Quality aspect at autonomy A1 for a
+workspace or project place, and reports every Tuesday and Friday with the
+template `department-v1`. It has the operations of the Design lead without
+those that begin with `design`. It never edits code and never changes a limit.
+
+`deploy.completed` and `deploy.rolled-back` are its triggers and its alarms, so
+a finished deploy starts a session. Both come from the
+[deploy records](../../operations/deploy-records.md) of Studio itself (no
+`project`); deploys of other apps leave its pages as they are. After a
+successful deploy the session waits until the pages are measured, for at most
+30 minutes. After a rollback it starts at once. Only the last finished deploy of
+the past seven days counts.
+
+The grounds hold the last ten measured deploys of
+[page speed](../../operations/page-speed.md) in area `frontend.speed`:
+
+| Source | Content |
+|---|---|
+| `page-speed:deploys` | The deploys, the limits and the meaning of the columns. |
+| `page-speed:<page>` | One page over these deploys with its values and largest answers. |
+| `page-speed-card:<item>` | One of the last five cards it drafted, with the value before the change, the value to reach and the lane of the card. |
+
+The platform writes the status, the first line and the figures. The first line
+is the short version: how many pages are within their limits and which one is
+slowest. The status is `good` when every page is within its limits, else
+`watch`. Without measurements the first line says so and no speed is named. The
+same holds when the project of Studio is outside the place of the member.
+
+The member drafts at most three cards a week. A card cites the source of a
+measured page (`page-speed-evidence-required`), and its brief has the lines
+"Measured before:" and "Value to reach:" (`page-speed-values-required`). An
+answer that misses one is refused. After delivery the member compares the new
+measurement with the value to reach.
+
 ## Team evaluation and archive
 
 Owner decision E32 measures a team by fixed figures per team version and a

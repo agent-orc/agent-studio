@@ -395,7 +395,8 @@ lives in `features/mobile/`:
   mockup's `m-*` classes on `--studio-*` tokens and the `--studio-mobile-*`
   text sizes, loaded by the root without encapsulation under `.m-app`),
   `app-mobile-page`, `app-mobile-state`, `app-mobile-undo`, `app-mobile-face`
-  (the portrait of a role from `assets/portraits/`, or the first letter of the
+  (the portrait of a role from `assets/portraits/`, which holds the six round
+  roles and `performance-engineer`, or the first letter of the
   name) and `app-mobile-header-actions`, the end of every page header with the
   usage rings and "More". The bottom sheet `app-mobile-sheet` lives in
   `src/app/components/mobile-sheet/`, because the project navigation of the
