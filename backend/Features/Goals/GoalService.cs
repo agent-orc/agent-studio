@@ -335,7 +335,7 @@ public sealed partial class GoalService
         if (actor == null) return Validation("actor is invalid.");
         if (GoalContracts.LineError(body.Reason, "reason", 500) is { } reasonError) return Validation(reasonError);
         var to = body.To?.Trim().ToLowerInvariant() ?? "";
-        return Mutate(projectName, key, body.ExpectedRevision, $"Move goal {key} to {to}", user, (_, goal) =>
+        return Mutate(projectName, key, body.ExpectedRevision, $"Move goal {key} to {to}", user, (context, goal) =>
         {
             var type = goal["type"]!.GetValue<string>();
             var from = goal["state"]!.GetValue<string>();
@@ -350,6 +350,8 @@ public sealed partial class GoalService
                     ? $"{key} is {from}; that state is final."
                     : $"{key} is {from}; it can move to {string.Join(" or ", next)}.");
             }
+            if (GoalResponsiblePolicy.RefusesMove(type, to, Responsible(goal, GoalTeamMembers(context.Project), context.Project, context.Snapshot)))
+                return Refusal("responsible-missing", $"No one is responsible for {key}. Choose a member, then start the goal.");
             if (body.PausedUntil is { } date)
             {
                 if (to != "paused") return Refusal("validation", "pausedUntil is only allowed when pausing an Outcome.");
@@ -725,6 +727,23 @@ public sealed partial class GoalService
         IReadOnlyList<TeamMemberActivationV1> candidates, ProjectRecord? project) =>
         ResolveTeamMember(role, candidates.Where(member => member.State != TeamMemberStates.Inactive).ToArray(), project);
 
+    /// <summary>Collects who could answer for a goal; a member that left the team does not count.</summary>
+    private GoalResponsible Responsible(JsonObject goal, IReadOnlyList<TeamMemberActivationV1> teamMembers,
+        ProjectRecord? project, StudioDataSnapshot snapshot)
+    {
+        var owner = Text(goal["owner"])!;
+        var role = Text(goal["teamLeadRole"]);
+        var present = teamMembers.Where(member => member.State is not (TeamMemberStates.Inactive or TeamMemberStates.Retired)).ToArray();
+        return GoalResponsiblePolicy.Decide(new(
+            role is null ? null : ResolveTeamLead(role, TeamLeadCandidates(goal, present, project, snapshot), project),
+            ResolveTeamMember(owner, present, project))
+        {
+            HeldByOwner = owner == OwnerReference,
+            LeadRole = role,
+            OwnerRole = ResolveTeamMember(owner, teamMembers, project)?.RoleId ?? (GoalContracts.IsTeamMemberId(owner) ? owner : null),
+        });
+    }
+
     /// <summary>Goal-specific authority, evaluated against current team membership and instance identity.</summary>
     public bool HoldsPursue(string goalKey, string memberHandle)
     {
@@ -920,6 +939,7 @@ public sealed partial class GoalService
             State = goal["state"]!.GetValue<string>(),
             Owner = resolvedOwner?.Handle ?? owner,
             OwnerName = resolvedOwner?.DisplayName ?? (owner == OwnerReference ? "Owner" : null),
+            Responsible = Responsible(goal, teamMembers, project, snapshot),
             OwnerInstanceId = resolvedOwner?.InstanceId,
             OwnerRoleId = resolvedOwner?.RoleId,
             Contributors = contributors.Select((id, i) => resolvedContributors[i]?.Handle ?? id).ToArray(),

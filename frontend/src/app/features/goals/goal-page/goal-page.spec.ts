@@ -7,7 +7,7 @@ import { StudioTabStateService } from '../../../core/navigation/studio-tab-state
 import type { GoalDecision } from '../../../models/project-goals.model';
 import { AuthService } from '../../../services/auth.service';
 import { TaskService } from '../../../services/task.service';
-import { exampleBoard, exampleDecisions, exampleGoal, exampleStatus } from '../testing/goal-page.fixture';
+import { exampleBoard, exampleDecisions, exampleGoal, exampleStatus, exampleTeam } from '../testing/goal-page.fixture';
 import { GoalPageComponent } from './goal-page';
 
 const GOAL_URL = '/api/projects/PROJ-002/goals/MEMO-G10';
@@ -46,7 +46,7 @@ describe('GoalPageComponent', () => {
   beforeEach(() => { open.mockReset(); getFullBoard.mockClear(); });
   afterEach(() => { controller?.verify(); controller = null; });
 
-  it('renders U1 with title, lifecycle, computed state, continues-when, owner and team lead', async () => {
+  it('renders U1 with title, lifecycle, computed state, continues-when, the responsible member and who decides', async () => {
     const { host } = await loaded();
     expect(text(host, 'goal-page-title')).toBe('MemoWikis migration');
     expect(text(host, 'goal-page-lifecycle')).toBe('Active');
@@ -54,20 +54,29 @@ describe('GoalPageComponent', () => {
     expect(state.textContent).toContain('At risk');
     expect(state.getAttribute('data-tone')).toBe('warning');
     expect(text(host, 'goal-page-continues')).toBe('M2 is moved, or MEMO-42 and MEMO-44 are accepted.');
-    expect(text(host, 'goal-page-owner')).toBe('Ada Owner');
-    expect(text(host, 'goal-page-team-lead')).toContain('Hosting lead');
+    const responsible = host.querySelector('[data-testid="goal-page-responsible"]')!;
+    expect(responsible.previousElementSibling!.textContent).toBe('Responsible');
+    expect(responsible.querySelector('[data-testid="goal-responsible-name"]')!.textContent).toBe('Harper');
+    expect(responsible.querySelector('[data-testid="participant-avatar"]')).not.toBeNull();
+    expect(responsible.querySelector('[data-testid="goal-choose"]')).toBeNull();
+    const decides = host.querySelector('[data-testid="goal-page-decides"]')!;
+    expect(decides.previousElementSibling!.textContent).toBe('Decides');
+    expect(decides.textContent).toBe('Ada Owner');
+    const labels = [...host.querySelectorAll('[data-testid="goal-page-header"] dt')].map(node => node.textContent);
+    expect(labels).not.toContain('Owner');
+    expect(labels).not.toContain('Team lead');
     expect(text(host, 'goal-page-next')).toContain('M2 due');
     expect(text(host, 'goal-page-next')).toContain('1 of 3 criteria done');
   });
 
-  it('shows a proposed Outcome as Draft and falls back to the answering team member', async () => {
+  it('shows a proposed Outcome as Draft with a start and without a decider', async () => {
     const goal = exampleGoal({ state: 'proposed', humanOwner: null, teamLeadInstance: null, teamLeadRole: null });
     const { host } = await loaded('owner', goal, exampleStatus({ state: null, rule: null, forecast: null, continuesWhen: null }));
     expect(text(host, 'goal-page-lifecycle')).toBe('Draft');
     expect(host.querySelector('[data-testid="goal-page-state"]')).toBeNull();
     expect(host.querySelector('[data-testid="goal-page-continues"]')).toBeNull();
-    expect(text(host, 'goal-page-owner')).toBe('Deployment and hosting');
-    expect(text(host, 'goal-page-team-lead')).toContain('Deployment and hosting');
+    expect(host.querySelector('[data-testid="goal-page-decides"]')).toBeNull();
+    expect(host.querySelector('[data-testid="goal-page-start-toggle"]')?.textContent).toContain('Start goal');
     expect(host.querySelector('[data-testid="goal-page-pause"]')).toBeNull();
   });
 
@@ -113,6 +122,56 @@ describe('GoalPageComponent', () => {
     await fixture.whenStable();
     expect(getFullBoard).toHaveBeenCalledTimes(2);
     expect(host.querySelector('[data-testid="goal-card-MEMO-42"]')).not.toBeNull();
+  });
+
+  const missing = { role: 'cost-controller', filled: false };
+  const quinn = { handle: '@quinn', name: 'Quinn', role: 'quality-lead', filled: true, instanceId: 'prs_quinn' };
+
+  it.each([['owner', true], ['operator', false]] as const)('warns in the header that nobody is responsible; the %s role sees Choose: %s', async (role, choose) => {
+    const { host } = await loaded(role, exampleGoal({ responsible: missing }));
+    const responsible = host.querySelector('[data-testid="goal-page-responsible"]')!;
+    const warning = responsible.querySelector('[data-testid="goal-responsible-missing"]')!;
+    expect(warning.textContent).toContain('No one is responsible');
+    expect(warning.getAttribute('data-tone')).toBe('warning');
+    expect(responsible.textContent).toContain('Role Cost controller');
+    expect(host.querySelector('[data-testid="goal-choose"]') !== null).toBe(choose);
+  });
+
+  it('shows a start refused without a responsible member beside the start button, with Choose, and starts after it', async () => {
+    const proposed = exampleGoal({ state: 'proposed', responsible: missing });
+    const { fixture, http, host } = await loaded('owner', proposed, exampleStatus({ state: null, continuesWhen: null }));
+    const start = host.querySelector('[data-testid="goal-page-start"]')!;
+    const click = async (id: string) => { start.querySelector<HTMLButtonElement>(`[data-testid="${id}"]`)!.click(); await fixture.whenStable(); };
+    await click('goal-page-start-toggle');
+    const reason = start.querySelector<HTMLInputElement>('[data-testid="goal-page-move-reason"]')!;
+    reason.value = 'The work can start.';
+    expect(start.querySelector('[data-testid="goal-choose"]')).toBeNull();
+    await click('goal-page-move-submit');
+    const refused = http.expectOne(`${GOAL_URL}/move`);
+    expect(refused.request.body).toEqual({ to: 'active', reason: 'The work can start.', expectedRevision: 'r7' });
+    refused.flush({ success: false, errorCode: 'responsible-missing', error: 'No one is responsible for MEMO-G10.', goal: null }, { status: 409, statusText: 'Conflict' });
+    await fixture.whenStable();
+    expect(text(host, 'goal-page-move-error')).toBe('No one is responsible for MEMO-G10.');
+
+    await click('goal-choose-toggle');
+    http.expectOne('/api/projects/PROJ-002/team/load').flush(exampleTeam());
+    await fixture.whenStable();
+    const select = start.querySelector<HTMLSelectElement>('[data-testid="goal-choose-member"]')!;
+    select.value = '@quinn';
+    select.dispatchEvent(new Event('change'));
+    await fixture.whenStable();
+    await click('goal-choose-save');
+    http.expectOne(request => request.method === 'PUT' && request.url === GOAL_URL)
+      .flush({ success: true, errorCode: null, error: null, goal: { ...proposed, responsible: quinn, revision: 'r8' } });
+    http.expectOne(`${GOAL_URL}/status`).flush(exampleStatus({ state: null, continuesWhen: null }));
+    await fixture.whenStable();
+    http.expectOne(request => request.url === `${GOAL_URL}/journal`).flush({ entries: [], nextBefore: null });
+    await fixture.whenStable();
+    expect(host.querySelector('[data-testid="goal-page-move-error"]')).toBeNull();
+    expect(text(host, 'goal-responsible-name')).toBe('Quinn');
+    expect(start.querySelector<HTMLInputElement>('[data-testid="goal-page-move-reason"]')!.value).toBe('The work can start.');
+    await click('goal-page-move-submit');
+    expect(http.expectOne(`${GOAL_URL}/move`).request.body).toEqual({ to: 'active', reason: 'The work can start.', expectedRevision: 'r8' });
   });
 
   it('shows Pause to the Owner', async () => {

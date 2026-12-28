@@ -122,6 +122,9 @@ public sealed class TeamBriefEndpointsTests : TeamMemberEndpointsTests
         Assert.Equal(["The checks run at night", "The check takes 20 minutes"], detail.GetProperty("steps").EnumerateArray().Select(step => Text(step, "title")));
         Assert.Equal("reached", Text(detail.GetProperty("steps")[0], "state"));
         Assert.Equal("Quinn", Text(detail, "who"));
+        var responsible = detail.GetProperty("responsible");
+        Assert.Equal((member.Handle, "reliability-engineer", true),
+            (Text(responsible, "handle"), Text(responsible, "role"), responsible.GetProperty("filled").GetBoolean()));
         var journal = detail.GetProperty("journal").EnumerateArray().Select(entry => Text(entry, "text")).ToArray();
         Assert.Contains("Started. Start.", journal);
         Assert.Contains("The checks run at night: Reached.", journal);

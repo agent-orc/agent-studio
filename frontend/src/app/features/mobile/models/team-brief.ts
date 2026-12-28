@@ -1,4 +1,5 @@
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
+import type { GoalResponsible } from '../../../models/project-goals.model';
 import { countText, sentenceStart } from './decide-item';
 
 /** Why a member or the team does not work; the server names the reason as a code. */
@@ -75,6 +76,8 @@ export interface TeamStep {
 
 export interface TeamGoalDetail {
   readonly goal: TeamGoal;
+  /** The member that answers for the goal (AGT-5559). */
+  readonly responsible: GoalResponsible;
   /** Who takes the next step. */
   readonly who?: string;
   readonly steps: readonly TeamStep[];

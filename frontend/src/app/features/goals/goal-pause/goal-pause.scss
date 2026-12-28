@@ -18,6 +18,7 @@
 .pause__field { display: flex; flex-direction: column; gap: var(--studio-spacing-1); font-size: var(--studio-font-size-sm); font-weight: 600; }
 .pause__field input { font: inherit; font-weight: 400; }
 .pause__error { margin: 0; color: var(--studio-state-danger); font-size: var(--studio-font-size-sm); }
+.pause__choose { width: min(100%, 24rem); }
 .pause__actions { display: flex; flex-wrap: wrap; gap: var(--studio-spacing-2); }
 
 @media (width < 720px) {

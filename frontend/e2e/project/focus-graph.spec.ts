@@ -38,7 +38,8 @@ const drill = {
 };
 const objective = {
   key: 'REC-G1', type: 'guardrail', title: 'The service stays recoverable', state: 'healthy',
-  owner: 'operations-warden', contributors: ['quality-lead'], hardLimit: true, rank: 1,
+  owner: 'operations-warden', responsible: { handle: '@noah', name: 'Noah', role: 'operations-warden', filled: true, instanceId: 'prs_noah' },
+  contributors: ['quality-lead'], hardLimit: true, rank: 1,
   history: [], documents: [drill],
 };
 const node = (id: string, type: GraphNode['type'], title: string, init: Partial<GraphNode> = {}): GraphNode => ({

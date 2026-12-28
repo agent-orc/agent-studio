@@ -1,6 +1,7 @@
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using AgentStudio.Goals;
 
 namespace AgentStudio.TeamMembers;
 
@@ -73,7 +74,8 @@ internal sealed record TeamBriefJournalEntry(DateTime At, string By, string Text
 /// <summary>A document of the goal; <see cref="Key"/> opens it in Read.</summary>
 internal sealed record TeamBriefDocument(string Project, string Key, string Title);
 
-internal sealed record TeamBriefGoalResponse(TeamBriefGoal Goal, string? Who, IReadOnlyList<TeamBriefStep> Steps,
+/// <summary>One goal. <see cref="Responsible"/> is the member that answers for it, as the goal read names it.</summary>
+internal sealed record TeamBriefGoalResponse(TeamBriefGoal Goal, GoalResponsible Responsible, string? Who, IReadOnlyList<TeamBriefStep> Steps,
     IReadOnlyList<TeamBriefJournalEntry> Journal, IReadOnlyList<TeamBriefDocument> Documents);
 
 /// <summary>The member's allowance of the current week, in tokens.</summary>

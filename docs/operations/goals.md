@@ -46,6 +46,37 @@ handle. If no instance resolves, Studio retains the existing owner reference
 and returns `teamLeadInstance: null`. A create without a resolved lead still
 requires an owner.
 
+### Responsible member
+
+Every goal has exactly one responsible member (AGT-5559). Goal reads and
+writes return it as `responsible`:
+
+| Field | Meaning |
+|---|---|
+| `handle` | Handle of the member, `owner` for the Owner, null when unfilled. |
+| `name` | Display name of the member, null when unfilled. |
+| `role` | Role id of the member. An unfilled goal keeps the role that should answer. Null for the Owner and when the goal names no role. |
+| `filled` | `false` when nobody is responsible. |
+| `instanceId` | Stable id of the member, null for the Owner and when unfilled. |
+
+Studio takes the first of these that applies:
+
+1. For an Outcome with `teamLeadRole`, the member that resolves for this role
+   in the named team.
+2. The member that `owner` names. This also covers an Outcome whose lead role
+   is vacant, for example after a handover to a successor.
+3. The Owner, when `owner` is `owner`.
+4. Nobody: `filled` is `false`, and `role` is the lead role, else the owner's role.
+
+An inactive or retired member does not count. A paused member still does. Contributors and
+`humanOwner` never change `responsible`; `humanOwner` is the person who decides.
+
+An Outcome becomes `active` only with a responsible member. The move from
+`proposed` or `paused` to `active` is refused with 409 `responsible-missing`
+while `filled` is `false`. A goal that is already active and loses its member
+keeps running. To fill a goal, write a member's handle to `owner` with
+`PUT /api/projects/{p}/goals/{key}` and the current `expectedRevision`.
+
 ## Team member drafts and Owner decisions
 
 The Owner sets goals. An active Team member with the scoped `goal.draft` operation
@@ -267,7 +298,8 @@ Guardrail:
 
 A `to` value that is not a state of the goal's type is refused with 400
 `validation`. A known state that the table does not allow from the current
-state is refused with 409 `invalid-transition`.
+state is refused with 409 `invalid-transition`. A move of an Outcome to
+`active` also needs a [responsible member](#responsible-member).
 
 ## Computed state
 
@@ -604,7 +636,7 @@ publication from measured team member evidence.
 ## API
 
 `{p}` accepts the project display name, registry id or short code (`AGT`).
-JSON is camelCase. Goal reads include `lastReport` (the current owner's
+JSON is camelCase. Goal reads include [`responsible`](#responsible-member), `lastReport` (the current owner's
 latest goal report with `atUtc`, `state` and `trend`, or null) and the
 boolean `stale`. Team member report responses include `goalReports` entries
 with `projectId`, `key`, `state` and `trend`. Older team member reports have
@@ -618,6 +650,7 @@ carries `errorCode` and an `error` sentence:
 | 404 | `not-found` | The project, goal or Dossier is unknown, the goal file does not parse, or the project has no writable checkout. Reads answer the same way. |
 | 409 | `stale-revision` | See [Storage](#storage). |
 | 409 | `invalid-transition` | A move to a known state is not allowed from the current state, or the Outcome is not achieved or already continues as a Guardrail. |
+| 409 | `responsible-missing` | An Outcome moves to `active` and has no [responsible member](#responsible-member). |
 | 409 | `rank-taken` | Another Guardrail holds the rank. |
 | 409 | `write-failed` | The goals could not be read or written, the data commit failed (for example another write moved the data branch), or no key could be issued. Read the goal again before you repeat the change. |
 
@@ -647,8 +680,13 @@ no `errorCode`. A request body that is not JSON gets 400 without
 
 Studio shows the goals of a project under **Goals** in the main navigation, at
 `#/workspace/team/goals:<project>`. The **Goals, decisions and
-cards** table shows each goal's owner, linked decisions and task cards, latest
-reported trend and status. Select a goal to read its threshold and linked
+cards** table shows each goal's responsible member, linked decisions and task
+cards, latest reported trend and status. A goal without a responsible member
+reads "No one is responsible" and stands first in its group. The Owner sees
+**Choose** next to it: it lists the members of the project team and the
+workspace team and saves the choice as the goal's `owner`. If the goal changed
+in the meantime, the page asks to load it again and keeps the choice. The workspace
+Goals page offers the same in its goal inspector. Select a goal to read its threshold and linked
 work and reports. The table counts decisions that name the goal as a
 criterion and distinct task cards contained in a contributing Dossier or
 shaped by those decisions. Counts followed by a plus sign are lower bounds
@@ -657,7 +695,8 @@ the [Focus Graph permission and report visibility rules](../system/contracts/foc
 
 **Trace on System Canvas** opens the selected goal in the graph within the
 Goals view. The **Goal board** groups Guardrails and Outcomes by lifecycle
-state and keeps rank or key order within each state. Existing `?focus=<goal>`
+state. Each state lists goals without a responsible member first, then by
+rank or key order. Existing `?focus=<goal>`
 links open the table with the named goal selected. The Goals item sits in the
 Work navigation group (AGT-5288).
 
@@ -668,12 +707,14 @@ of one goal at `#/goals/<project>/<goal-key>` (AGT-5288, owner decision E8).
 Its header (U1) shows the title, the stored lifecycle state (a proposed
 Outcome reads as Draft), the computed state and the continues-when sentence
 from `GET /api/projects/{p}/goals/{key}/status`, the measure, the next
-milestone, the owner (`humanOwner`, else the answering team member) and the
-team lead (`teamLeadInstance`, else its role, else the answering team
-member). Only a session with the Owner role sees **Pause goal** on an active
-Outcome and **Resume goal** on a paused one; both post
-`/api/projects/{p}/goals/{key}/move` with a reason, and Pause takes an
-optional resume date after today. The milestone timeline (U2) lists the
+milestone, the [responsible member](#responsible-member) under **Responsible**
+and `humanOwner`, when set, under **Decides**. The goal on the phone shows
+**Responsible** too. Only a session with the Owner role sees **Start goal** on
+a proposed Outcome, **Pause goal** on an active one and **Resume goal** on a
+paused one; all post `/api/projects/{p}/goals/{key}/move` with a reason, and
+Pause takes an optional resume date after today. When a start or resume is
+refused because nobody is responsible, the message and **Choose** appear next
+to the button and the reason stays. The milestone timeline (U2) lists the
 milestones by due date with their display state and criteria done of total;
 opening a milestone shows its criteria and its moves with their reasons.
 
@@ -700,7 +741,7 @@ The journal (U5, AGT-5290) reads
 **Load older** passes the page's `nextBefore` (the `at` of the last entry with
 its id as tie-break) as `before` and disappears on the last page. The kind
 filter (All, Reports, Decisions, Milestones) narrows the loaded entries, since
-the route has no kind parameter. The team area (U6) shows `humanOwner`,
+the route has no kind parameter. The team area (U6) shows `humanOwner` as **Decides**,
 `team`, `teamLeadRole`, `teamLeadInstance` and `mode` (a missing mode reads
 Shadow) with the cadence "daily 08:00 and on goal events"; without a
 `teamLeadInstance` mode and cadence read "not running". The costs area (U7,

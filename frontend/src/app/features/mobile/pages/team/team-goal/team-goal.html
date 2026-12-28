@@ -12,6 +12,10 @@
         <p class="m-meta">{{ view.stepsText }}</p>
       }
     </article>
+    <article class="m-card" data-testid="team-goal-responsible">
+      <p class="m-meta">Responsible</p>
+      <app-goal-responsible [responsible]="view.detail.responsible" [showRole]="true" [projectId]="project()" [goalKey]="goalKey()" (chosen)="load()" />
+    </article>
     @if (view.next) {
       <article class="m-card m-card--accent" data-testid="team-goal-next">
         <p class="m-meta">What happens next</p>

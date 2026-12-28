@@ -105,7 +105,8 @@ for (const [device, viewport] of [
     await expect(view.getByTestId('goal-page-lifecycle')).toContainText('Active');
     await expect(view.getByTestId('goal-page-state')).toContainText('At risk');
     await expect(view.getByTestId('goal-page-continues')).toHaveText('M2 is moved, or MEMO-42 and MEMO-44 are accepted.');
-    await expect(view.getByTestId('goal-page-owner')).toHaveText('Ada Owner');
+    await expect(view.getByTestId('goal-page-responsible').getByTestId('goal-responsible-name')).toHaveText('Harper');
+    await expect(view.getByTestId('goal-page-decides')).toHaveText('Ada Owner');
     await expect(view.getByTestId('goal-page-pause-toggle')).toBeVisible();
     await expect(view.locator('[data-testid^="goal-milestone-toggle-"]')).toHaveCount(3);
 

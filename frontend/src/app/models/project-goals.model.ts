@@ -77,6 +77,19 @@ export interface GoalDecision {
 /** Result of a goal write such as the move route. */
 export interface GoalWriteResult { success: boolean; errorCode: string | null; error: string | null; goal: GoalView | null }
 
+/**
+ * The one member that answers for a goal (AGT-5559). Without a member `filled`
+ * is false and only `role` may be named; a goal held by the Owner has no `instanceId`.
+ */
+export interface GoalResponsible { handle?: string | null; name?: string | null; role?: string | null; filled: boolean; instanceId?: string | null }
+
+/** The members "Choose" offers, from `POST /api/projects/{p}/team/load`; the id lists name who is in each team. */
+export interface GoalTeam {
+  definition: { members: string[] };
+  workspaceMembers: string[];
+  members: { id: string; name: string; handle: string; role: string; state: string }[];
+}
+
 export interface GoalDocument { id: string; key: string | null; title: string; status: string; entryPath: string }
 
 export interface GoalView {
@@ -86,6 +99,7 @@ export interface GoalView {
   state: OutcomeState | GuardrailState | 'draft' | 'rejected';
   owner: string;
   ownerName?: string | null;
+  responsible: GoalResponsible;
   contributorNames?: string[];
   contributors: string[];
   measure: string | null;

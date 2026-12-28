@@ -89,6 +89,7 @@ function brief(backend: Backend): Record<string, unknown> {
 
 const goalDetail = {
   goal: goals[0], who: 'The owner',
+  responsible: { handle: '@quinn', name: 'Quinn', role: 'product-manager', filled: true, instanceId: 'prs_quinn' },
   steps: [
     { title: 'The new server is ready', due: '2026-12-10', state: 'reached', reachedAt: at(-420) },
     { title: 'One website runs there as a test', due: '2026-12-18', state: 'reached', reachedAt: at(-200) },
@@ -101,7 +102,8 @@ const goalDetail = {
   ],
   documents: [{ project: PROJECT.project, key: 'FIX-W4', title: 'The plan for the move' }],
 };
-const limitDetail = { goal: goals[3], who: 'Noah', steps: [], journal: [], documents: [] };
+const limitDetail = { goal: goals[3], who: 'Noah',
+  responsible: { handle: '@noah', name: 'Noah', role: 'reliability-engineer', filled: true, instanceId: 'prs_noah' }, steps: [], journal: [], documents: [] };
 
 function memberDetail(id: string, backend: Backend): Record<string, unknown> | null {
   const person = people.find(candidate => candidate.id === id);
