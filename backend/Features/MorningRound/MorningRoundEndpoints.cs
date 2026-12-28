@@ -16,8 +16,6 @@ internal static class MorningRoundEndpoints
         registrations.AddSingleton<RoundSessions>();
         registrations.AddSingleton<IRoundSessions>(services => services.GetRequiredService<RoundSessions>());
         registrations.AddSingleton<MorningRoundRuns>();
-        if (!publicDemoExecutionProfile)
-            registrationOrder.Add(1448, () => registrations.AddHostedService<MorningRoundWorker>());
         registrations.AddSingleton<RoundTeamSource>();
         registrations.AddSingleton<RoundDeploySource>();
         registrations.AddSingleton<RoundQualitySource>();
@@ -27,6 +25,10 @@ internal static class MorningRoundEndpoints
         registrations.AddSingleton<RoundFigureStore>();
         registrations.AddSingleton<RoundChoiceStore>();
         registrations.AddSingleton<RoundBoardService>();
+        registrations.AddSingleton<RoundSpeechSignal>();
+        registrations.AddSingleton<RoundSpeechService>();
+        if (!publicDemoExecutionProfile)
+            registrationOrder.Add(1449, () => registrations.AddHostedService<MorningRoundWorker>().AddHostedService<RoundSpeechWorker>());
     }
 
     internal static void MapMorningRoundEndpoints(this IEndpointRouteBuilder app)
@@ -124,13 +126,13 @@ internal static class MorningRoundEndpoints
 
     private static IResult Respond(string projectName, MorningRoundService rounds, ILogger logger, Func<ProjectRecord, IResult> answer)
     {
-        try { return rounds.Project(projectName) is { } project ? answer(project) : Unknown(projectName); }
+        try { return rounds.FindProject(projectName) is { } project ? answer(project) : Unknown(projectName); }
         catch (Exception exception) when (IsUnreadable(exception)) { return Unreadable(projectName, logger, exception); }
     }
 
     private static async Task<IResult> RespondAsync(string projectName, MorningRoundService rounds, ILogger logger, Func<ProjectRecord, Task<IResult>> answer)
     {
-        try { return rounds.Project(projectName) is { } project ? await answer(project) : Unknown(projectName); }
+        try { return rounds.FindProject(projectName) is { } project ? await answer(project) : Unknown(projectName); }
         catch (Exception exception) when (IsUnreadable(exception)) { return Unreadable(projectName, logger, exception); }
     }
 

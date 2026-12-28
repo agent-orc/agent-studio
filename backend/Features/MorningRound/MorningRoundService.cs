@@ -10,7 +10,8 @@ public sealed record MorningRoundResponse(string ProjectId, DateOnly? Date, IRea
 
 /// <summary>Reads and stores the morning rounds of a project in the local days of its workspace.</summary>
 internal sealed class MorningRoundService(MorningRoundStore store, TaskScannerService scanner, ProjectRegistry projects,
-    WorkspaceSettingsService settings, TimeProvider? clock = null, RoundBoardService? board = null, ILogger<MorningRoundService>? logger = null)
+    WorkspaceSettingsService settings, RoundSpeechSignal speech, TimeProvider? clock = null, RoundBoardService? board = null,
+    ILogger<MorningRoundService>? logger = null)
 {
     /// <summary>The write of the board's values after the last member; it runs beside the round.</summary>
     internal Task RoundEnd { get; private set; } = Task.CompletedTask;
@@ -18,19 +19,28 @@ internal sealed class MorningRoundService(MorningRoundStore store, TaskScannerSe
     /// <summary>The round of a day, by default the newest; null for an unknown project.</summary>
     internal MorningRoundResponse? Read(string projectName, DateOnly? date)
     {
-        if (Project(projectName) is not { } project) return null;
-        var day = store.Read(project.WorkspaceId, project.Id, date, Today(project));
+        if (FindProject(projectName) is not { } project) return null;
+        var day = Read(project, date);
         return new MorningRoundResponse(project.Id, day?.Date, day?.Members ?? []);
     }
 
+    /// <inheritdoc cref="MorningRoundStore.Read"/>
+    internal RoundDay? Read(ProjectRecord project, DateOnly? date)
+        => store.Read(project.WorkspaceId, project.Id, date, Today(project));
+
     /// <summary>The project behind the name of a route; null for an unknown one.</summary>
-    internal ProjectRecord? Project(string projectName) => ProjectWikiSourceResolver.ResolveProject(projectName, scanner, projects);
+    internal ProjectRecord? FindProject(string projectName) => ProjectWikiSourceResolver.ResolveProject(projectName, scanner, projects);
 
     /// <inheritdoc cref="MorningRoundStore.WriteText"/>
+    /// <remarks>A stored text wakes the preparation of its sound, which runs in the background.</remarks>
     internal IReadOnlyList<RoundTextRefusal> WriteText(ProjectRecord project, RoundTextV1 text, IReadOnlyList<RoundFact> sessionFacts)
     {
         var refusals = store.WriteText(project.WorkspaceId, project.Id, text, sessionFacts, Today(project));
-        if (refusals.Count == 0) EndRound(project, text.Date);
+        if (refusals.Count == 0)
+        {
+            speech.Wake();
+            EndRound(project, text.Date);
+        }
         return refusals;
     }
 
@@ -62,9 +72,6 @@ internal sealed class MorningRoundService(MorningRoundStore store, TaskScannerSe
             }
         });
     }
-
-    /// <summary>The stored round of a day, or null; the one a session of a later day compares itself with.</summary>
-    internal RoundDay? Day(ProjectRecord project, DateOnly date) => store.Read(project.WorkspaceId, project.Id, date, Today(project));
 
     /// <summary>The current day in the time zone of the project's workspace.</summary>
     internal DateOnly Today(ProjectRecord project) => DateOnly.FromDateTime(

@@ -188,6 +188,9 @@ of the morning round, `<TaskRepository>/.metadata/morning-round-choices/` the
 widgets the Owner chose; see [Morning rounds](#morning-rounds-agt-5543) and
 [Morning round board](#morning-round-board-agt-5603).
 
+`<TaskRepository>/.metadata/speech/` holds spoken sounds and their monthly
+budget; see [Speech](#speech-agt-5606).
+
 `<TaskRepository>/.metadata/migrations/superseded-commits-v1.json` is the
 durable report and completion marker for the one-time historical delivery-round
 repair. It lists both marked commits and ambiguous cards left untouched. The
@@ -398,6 +401,71 @@ Both routes need the Owner role (`workspace.administer`). The choice is refused 
 | 400 `duplicate-widget` | A widget twice in the report |
 | 400 `too-many-widgets` | More than four widgets for the report |
 | 500 `choice-not-stored` | The file could not be read or written; the earlier choice stays |
+
+### Speech (AGT-5606)
+
+`<TaskRepository>/.metadata/speech/` holds the texts Studio had spoken by a
+Gemini voice. The files are runtime state: workspace commits exclude the
+directory.
+
+| File | Content |
+|---|---|
+| `sounds/<id>.wav` | The sound: WAV, 16 bit. The id is the SHA-256 hash of text, voice, style and model, so the same text is never spoken twice |
+| `sounds/<id>.json` | `{schemaVersion, id, model, voice, seconds, levels, createdAtUtc, keepUntilUtc}`. Written after the WAV file; a sound without it does not count |
+| `budget.json` | `{schemaVersion, monthlyLimitUsd, month, usedUsd}` for the whole workspace. An unreadable file stops every request and is never replaced |
+
+`levels` are twelve loudness values per second from 0 to 100, where 100 is full
+scale and 0 is 50 decibels below it or less.
+
+`SpeechService` (`backend/Features/Speech/`) turns a text, a voice and a style
+into sound and does not know the morning round. It reads the key
+`secret://workspace/gemini-api-key`, sends one request at a time and names the
+model `gemini-3.8-flash-tts`. When that model refuses for quota it uses
+`gemini-3.8-flash-lite-tts`, then waits for the minute limit. A sound gets at
+most three requests. The caller says how long it needs the sound; after that the
+sound is deleted. A sound of a round stays while the round is among the last
+seven local days, at most two days longer.
+
+The amount used is a calculation from Google's list price, not a bill: one token
+per four characters of text and style, and 25 tokens per second of sound. The
+price of the day applies; Google doubles it on 1 January 2027. The month is the
+calendar month in UTC. The limit is checked before each request, so the last
+sound may pass it.
+
+A stored round text wakes `RoundSpeechWorker`. It speaks what is missing of the
+newest round of every project with the setting on: the `spoken` texts, or for a
+text without them the main sentence and the details in up to four parts, a fifth
+sentence joined to the last part. Every `{f:<fact id>}` is replaced by its stored
+value, and signs such as "%" and card keys are written out. A failure is logged
+and leaves the round as it is. A sound whose three requests failed is tried again
+after a restart or when the Owner switches the setting on.
+
+| Route | Answer |
+|---|---|
+| `GET /api/projects/{projectName}/morning-round/speech` | `{state, members: [{instanceId, roleId, voice, rate, fixedParts, parts: [{text, seconds, levels, url}]}]}` for the newest round. `text` is the text as it was spoken. A part appears when its sound is stored |
+| `GET` and `PUT /api/projects/{projectName}/morning-round/speech/setting` | `{enabled, canEdit}`; the write takes `{enabled}`. The project setting "Read the morning round aloud", off by default and stored in `project-settings.json` as `readMorningRoundAloud`. Everyone who reads the project reads it |
+| `GET /api/workspace/speech` | `{keyStored, month, monthlyLimitUsd, usedUsd, calculated}` with `calculated` always true. `keyStored` is false too while a refused key pauses |
+| `PUT /api/workspace/speech/limit` | Takes `{monthlyLimitUsd}`, 0 to 1000, 5 by default; answers like the route above. Another amount is 400 `invalid-limit` |
+| `POST /api/workspace/speech/sample` | Takes `{voice, style?}`, speaks one fixed sentence and answers `{url, seconds}`. It needs the key, not the project setting, and counts against the limit. 400 `unknown-voice` or `invalid-style`, 409 `no-key` or `limit`, 502 `speech-failed` |
+| `GET /api/workspace/speech/sounds/{id}` | The `url` of a part or a sample: `audio/wav`, range requests, private cache |
+
+The state is the first of these that holds:
+
+| State | Meaning |
+|---|---|
+| `off` | The setting is off. `members` is empty |
+| `limit` | The monthly limit is reached, until the next month or a higher limit. Stored parts stay playable |
+| `ready` | Every part has its sound |
+| `no-key` | No key is stored, or Google refused it within the last hour |
+| `preparing` | Parts are still to be spoken |
+| `ready` | Some parts have their sound and the others failed |
+| `none` | There is no text of the last seven days, or no part could be spoken |
+
+All routes except the read of the setting need the Owner role
+(`workspace.administer`). The writes and the sample also refuse a service
+account with 403 `owner-required`. An unknown project answers 404 `not-found`,
+an unreadable budget 500 `speech-unreadable`. The audit records changes as
+`project.morning-round-speech.set` and `workspace.speech-limit.set`.
 
 ## Operational Boundary
 

@@ -242,7 +242,7 @@ internal sealed partial class RoundGrounds(DecisionBriefList decisions, DeploySe
     private IReadOnlyList<RoundColleague> Colleagues(ProjectRecord project, DateOnly date, RoundFacts facts)
     {
         var colleagues = new List<RoundColleague>();
-        foreach (var member in rounds.Day(project, date)?.Members.Where(member => member.RoleId != RoundTeam.ChiefOfStaff) ?? [])
+        foreach (var member in rounds.Read(project, date)?.Members.Where(member => member.RoleId != RoundTeam.ChiefOfStaff) ?? [])
         {
             string Own(string? text)
             {
@@ -261,7 +261,7 @@ internal sealed partial class RoundGrounds(DecisionBriefList decisions, DeploySe
     }
 
     private string? PreviousText(ProjectRecord project, TeamMemberActivationV1 member, DateOnly date)
-        => Enumerable.Range(1, 7).Select(days => rounds.Day(project, date.AddDays(-days))?.Members
+        => Enumerable.Range(1, 7).Select(days => rounds.Read(project, date.AddDays(-days))?.Members
                 .FirstOrDefault(row => row.InstanceId == RoundTeam.InstanceOf(member))?.Text)
             .FirstOrDefault(text => text is not null) is { } text
                 ? Placeholder().Replace(text.Say, match => text.Facts.FirstOrDefault(fact => fact.Id == match.Groups[1].Value)?.Value ?? "") : null;
