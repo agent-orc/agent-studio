@@ -1,13 +1,15 @@
 import { expect, test, type Page } from '@playwright/test';
 import type { RoundAnswer, RoundEntry, RoundRun, RoundStoredText } from '../../src/app/features/sub-apps/morning-round/models/round-record';
 import type { RoundBoardMember } from '../../src/app/features/report-widgets/models/round-widget';
+import type { RoundSpeech } from '../../src/app/features/round-player/models/round-speech';
 import { CHARTS, notMeasured, widgetOf } from '../../src/app/features/report-widgets/testing/round-widgets.fixture';
 import { PHONES, expectNoHorizontalOverflow, json, phoneCapture, setTheme } from '../helpers/mobile-phone';
-import { TEAM, detailOf, expectOnlyListedReads, expectTouchTargets, mockRound, openRound, type Question } from '../helpers/morning-round';
+import { TEAM, detailOf, expectOnlyListedReads, expectTouchTargets, mockRound, openRound, type Question, type Traffic } from '../helpers/morning-round';
+import { silence, sounding, trackSound } from '../helpers/round-sound';
 
 /**
  * AGT-5545: the report page of a member (`#/apps/morning-round/<project>/<role>`):
- * text, figures, charts, comparison and every state it can be in. The backend is
+ * text, figures, charts, comparison and every state it can be in; AGT-5619: its player. The backend is
  * mocked and the clock stands at 28 December 2026, 09:10 in Berlin, a Monday.
  * Screenshots at 1440 and 390 px in light and dark go to `JOB_RESULTS_DIR/morning-round-report/`.
  */
@@ -69,6 +71,17 @@ const RUN: RoundRun = {
 const again = (state: string, finishedAtUtc: string | null, reason?: string): RoundRun =>
   ({ finishedAtUtc, startedBy: { kind: 'person', name: 'owner' }, members: [{ ...RUN.members[0], state, finishedAtUtc, reason }] });
 
+const SPOKEN = ['Both new bugs sit in the sign-in.', 'FIX-31 came on Thursday.', 'Neither has a test.', 'I write the missing test first.'];
+const TIMES = '0:21';
+
+/** Jordan and Riley with four parts of 5 s each; with the pauses each speaks 21 s of the 75 s for the round. */
+function speech(state: RoundSpeech['state'] = 'ready'): RoundSpeech {
+  return { state, members: state === 'off' ? [] : [[JORDAN, 'quality-lead'], ['TMI-5', 'review-lead']].map(([instanceId, roleId]) => ({
+    instanceId, roleId, voice: 'calm', rate: 1, fixedParts: null,
+    parts: SPOKEN.map((text, part) => ({ text, seconds: 5, levels: [40, 100, 60], url: `/api/speech/sounds/${instanceId}-${part + 1}` })),
+  })) };
+}
+
 interface Round {
   /** The stored rounds by day; the newest one answers without a date. */
   rounds?: Record<string, RoundEntry[]>;
@@ -76,9 +89,12 @@ interface Round {
   /** Null: this Studio has no such route. */
   runs?: RoundRun[] | null;
   absent?: string[];
+  spoken?: RoundSpeech;
+  /** Length of every sound file in seconds. */
+  sound?: number;
 }
 
-async function openReport(page: Page, { rounds = { [TODAY]: [written()] }, widgets = ['grid', 'runs', 'columns'], runs = [RUN], absent = [] }: Round = {}, role = 'quality-lead') {
+async function openReport(page: Page, { rounds = { [TODAY]: [written()] }, widgets = ['grid', 'runs', 'columns'], runs = [RUN], absent = [], spoken = speech(), sound = 20 }: Round = {}, role = 'quality-lead') {
   const traffic = await mockRound(page, absent);
   await page.route(/\/morning-round(?:\?.*)?$/, route => {
     const day = new URL(route.request().url()).searchParams.get('date') ?? Object.keys(rounds).sort().at(-1) ?? null;
@@ -87,6 +103,9 @@ async function openReport(page: Page, { rounds = { [TODAY]: [written()] }, widge
   });
   await page.route('**/api/projects/*/morning-round/board', route => json(route, { date: TODAY, members: TEAM.map(member => board(widgets, member.role)) }));
   if (runs) await page.route('**/api/projects/*/morning-round/runs**', route => json(route, runs));
+  await page.route('**/api/projects/*/morning-round/speech', route => json(route, spoken));
+  await page.route('**/api/speech/sounds/*', route => route.fulfill({ contentType: 'audio/wav', body: silence(sound) }));
+  await trackSound(page);
   await page.route('**/api/tasks/reference-status', route => {
     const lanes: Record<string, string> = { 'FIX-31': '3-progress', 'FIX-32': '2-ready' };
     const keys = (route.request().postDataJSON() as { keys: string[] }).keys;
@@ -128,6 +147,25 @@ for (const [width, options] of [[1440, DESKTOP], [390, PHONE]] as const) {
         await page.reload();
         await expect(page.getByTestId('morning-round-failed')).toBeVisible();
         await capture(page, `failed-${width}--${theme}`);
+        expectOnlyListedReads(traffic);
+      });
+
+      test(`the player in ${theme}`, async ({ page }) => {
+        await setTheme(page, theme);
+        const traffic = await openReport(page);
+        await page.getByTestId('morning-round-listen').click();
+        // The third word: the mark has moved and stays long enough for the picture.
+        await expect(page.getByTestId('round-speaker-text').locator('span').nth(2)).toHaveAttribute('data-now', '');
+        if (width === 390) await expectTouchTargets(page, 'player');
+        await capture(page, `listen-playing-${width}--${theme}`);
+        await capture(page, `listen-playing-full-${width}--${theme}`, true);
+        for (const state of ['off', 'no-key', 'limit'] as const) {
+          await page.route('**/api/projects/*/morning-round/speech', route => json(route, speech(state)));
+          await page.reload();
+          await expect(page.getByTestId(`round-notice-${state}`)).toBeVisible();
+          await page.getByTestId('morning-round-listen-card').scrollIntoViewIfNeeded();
+          await capture(page, `listen-${state}-${width}--${theme}`);
+        }
         expectOnlyListedReads(traffic);
       });
     }
@@ -322,6 +360,126 @@ test.describe('desktop at 1440 px', () => {
   });
 });
 
+test.describe('listening to a member', () => {
+  test.use(DESKTOP);
+  const both = { [TODAY]: [written(), written(REPORT, 'TMI-5', 'review-lead')] };
+  const sounds = (traffic: Traffic) => traffic.sent.map(request => request.path).filter(path => path.startsWith('/api/speech/'))
+    // The browser may ask for one file in several ranges.
+    .filter((path, index, all) => path !== all[index - 1]).map(path => path.split('/').at(-1));
+
+  test('plays from the head and brings the card into view', async ({ page }) => {
+    const traffic = await openReport(page);
+    const card = page.getByTestId('morning-round-listen-card');
+    await expect(card.getByRole('heading')).toHaveText('Listen to Jordan');
+    await expect(card).not.toBeInViewport();
+    const boxes = await Promise.all(['text', 'listen-card', 'prepared', 'comparison'].map(async id => (await page.getByTestId(`morning-round-${id}`).boundingBox())!));
+    const [text, listen, prepared, comparison] = boxes;
+    expect(listen.x, 'in the left column').toBe(text.x);
+    expect(listen.x).toBeLessThan(comparison.x);
+    expect(listen.y).toBeGreaterThanOrEqual(text.y + text.height);
+    expect(prepared.y).toBeGreaterThanOrEqual(listen.y + listen.height);
+
+    const button = page.getByTestId('morning-round-listen');
+    await expect(button).toHaveText(`Listen ${TIMES}`);
+    await expect(card.getByTestId('member-play')).toContainText(TIMES);
+    expect(await sounding(page), 'no sound without a click').toBe(0);
+    await button.click();
+    await expect(card.getByRole('heading', { name: 'Listen to Jordan' })).toBeInViewport();
+    await expect(card.getByTestId('round-speaker-name')).toHaveText('Jordan');
+    await expect.poll(() => sounding(page)).toBe(1);
+    await page.keyboard.press('Tab');
+    await expect(card.getByTestId('member-stop'), 'the keyboard goes on at the player').toBeFocused();
+
+    await button.click();
+    await expect(card.getByTestId('member-stop'), 'a second click does not stop the report').toBeVisible();
+    expect(await sounding(page)).toBe(1);
+    expect(sounds(traffic)).toEqual([`${JORDAN}-1`]);
+    await card.getByTestId('member-stop').click();
+    expect(await sounding(page)).toBe(0);
+    expectOnlyListedReads(traffic);
+  });
+
+  test('plays from the card, marks each word, and is longer or shorter on request', async ({ page }) => {
+    const traffic = await openReport(page, { sound: 2 });
+    const card = page.getByTestId('morning-round-listen-card');
+    await page.evaluate(() => {
+      const words: string[] = [];
+      new MutationObserver(() => {
+        const word = document.querySelector('[data-now]')?.textContent;
+        if (word && words.at(-1) !== word) words.push(word);
+      }).observe(document.body, { subtree: true, childList: true, attributes: true });
+      Object.assign(window, { words });
+    });
+    await card.getByTestId('member-play').click();
+    // Four parts are planned; after the click this one is the last.
+    await card.getByTestId('round-shorter').click();
+    await expect(card.getByTestId('member-play')).toBeVisible();
+    expect(await page.evaluate(() => (window as unknown as { words: string[] }).words), 'every word once, in order').toEqual(SPOKEN[0].split(' '));
+    expect(sounds(traffic)).toEqual([`${JORDAN}-1`]);
+    await card.getByTestId('round-more').click();
+    await expect(card.getByTestId('round-speaker-text')).toContainText(SPOKEN[1]);
+    await expect.poll(() => sounds(traffic)).toEqual([`${JORDAN}-1`, `${JORDAN}-2`]);
+  });
+
+  test('stops when the page changes to another member, and when it is left', async ({ page }) => {
+    await openReport(page, { rounds: both });
+    await page.getByTestId('morning-round-listen').click();
+    await expect.poll(() => sounding(page)).toBe(1);
+    await page.getByTestId('morning-round-next').click();
+    const card = page.getByTestId('morning-round-listen-card');
+    await expect(card.getByRole('heading')).toHaveText('Listen to Riley');
+    expect(await sounding(page)).toBe(0);
+    await expect(card.getByTestId('round-speaker-name')).toHaveCount(0);
+
+    await page.getByTestId('morning-round-listen').click();
+    await expect(card.getByTestId('round-speaker-name')).toHaveText('Riley');
+    await expect.poll(() => sounding(page)).toBe(1);
+    // Quinn has no text, so the player itself goes away.
+    await page.getByTestId('morning-round-next').click();
+    await expect(page.getByTestId('morning-round-name')).toHaveText('Quinn');
+    await expect(card).toHaveCount(0);
+    expect(await sounding(page)).toBe(0);
+
+    await page.getByTestId('morning-round-report-of-quality-lead').click();
+    await page.getByTestId('morning-round-listen').click();
+    await expect.poll(() => sounding(page)).toBe(1);
+    await page.getByTestId('morning-round-overview').click();
+    await expect(page.getByTestId('morning-round-member-quality-lead')).toHaveCount(0);
+    expect(await sounding(page)).toBe(0);
+  });
+
+  for (const [state, words] of [
+    ['off', 'The spoken round is switched off for this project.'],
+    ['no-key', 'Studio has no key for the voice service yet.'],
+    ['limit', 'The limit for spoken text is reached.'],
+  ] as const) {
+    test(`says why nothing plays: ${state}`, async ({ page }) => {
+      const traffic = await openReport(page, { spoken: speech(state) });
+      const card = page.getByTestId('morning-round-listen-card');
+      await expect(card.getByTestId(`round-notice-${state}`)).toContainText(words);
+      await expect(card.getByTestId('member-play')).toHaveCount(0);
+      await expect(page.getByTestId('morning-round-listen'), 'no button that cannot play').toHaveCount(0);
+      await page.getByTestId('morning-round-prepared-question').first().click();
+      await expect(page.getByTestId('morning-round-prepared-answer')).toBeVisible();
+      await page.getByTestId('morning-round-next').click();
+      await expect(page.getByTestId('morning-round-name')).toHaveText('Riley');
+      expectOnlyListedReads(traffic);
+    });
+  }
+
+  for (const [name, rounds] of [
+    ['no text', { [TODAY]: [written(REPORT, 'TMI-5', 'review-lead')] }], ['only a text of Friday', { [FRIDAY]: [written(LAST)] }],
+  ] as const) {
+    test(`a member with ${name} has no player`, async ({ page }) => {
+      const traffic = await openReport(page, { rounds });
+      await expect(page.getByTestId('morning-round-comparison')).toBeVisible();
+      await expect(page.getByTestId('morning-round-listen')).toHaveCount(0);
+      await expect(page.getByTestId('morning-round-listen-card')).toHaveCount(0);
+      expect(traffic.sent.filter(request => request.path.endsWith('/speech'))).toEqual([]);
+    });
+  }
+});
+
 for (const width of [360, 768, 1024]) {
   test.describe(`at ${width} px`, () => {
     test.use({ viewport: { width, height: 900 }, hasTouch: true });
@@ -329,6 +487,8 @@ for (const width of [360, 768, 1024]) {
     test('a full report stays inside the page', async ({ page }) => {
       await openReport(page);
       await page.getByTestId('morning-round-prepared-question').first().click();
+      await page.getByTestId('morning-round-listen').click();
+      await expect(page.getByTestId('round-speaker-name')).toBeVisible();
       await expectTouchTargets(page, `report ${width} px`);
       await capture(page, `report-full-${width}--light`, true);
     });
