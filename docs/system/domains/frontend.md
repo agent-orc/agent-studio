@@ -559,6 +559,10 @@ writes nothing before "Send" on its last page.
   `statusReason` of its newest completed report, else the first open item.
 - The figures are pure functions in `models/round-figures.ts`. "Wait for review" is
   the median of the cycle-time stage `reviewWait`.
+- The server computes the same six figures for the
+  [board of the round](../contracts/filesystem.md#morning-round-board-agt-5603).
+  `testdata/morning-round/figures.json` holds both sides to the same words:
+  `round-figures.parity.spec.ts` and `MorningRoundBoardParityTests` read it.
 - The decisions (AGT-5497) are the group `questions` of `DecideListService`, for the
   project and for the whole workspace (operator approvals name no project).
   `roleOfQuestion` in `models/round-question.ts` picks the page: release and deploy

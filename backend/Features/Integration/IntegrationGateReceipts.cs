@@ -26,6 +26,35 @@ namespace AgentStudio.Integration;
 public static class IntegrationGateReceipts
 {
     /// <summary>
+    /// AGT-5603: the test counts of one gate log, summed over its sharded suites. Null when the log is not an
+    /// executed run of the full suite that got through every selected suite, or when it carries no counts.
+    /// </summary>
+    internal static GateTestCountReceipt? ReadFullRunTestCounts(string path)
+    {
+        try
+        {
+            var body = File.ReadAllText(path).Replace("\r\n", "\n", StringComparison.Ordinal);
+            var header = body.Split("\n--- ", 2)[0].Split('\n');
+            string? Value(string key) => header.FirstOrDefault(line => line.StartsWith(key, StringComparison.Ordinal)) is { } line
+                ? HeaderValue(line, key) : null;
+            if (Value("verdictSource=") != nameof(GateVerdictSource.Executed)
+                || !DateTimeOffset.TryParse(Value("recordedAtUtc="), System.Globalization.CultureInfo.InvariantCulture,
+                    System.Globalization.DateTimeStyles.AssumeUniversal, out var recordedAt)
+                || ReadBlock<TestSelectionAudit>(body, "test-selection.json") is not { FullSuiteRan: true }
+                || ReadBlock<List<SuiteTestCounts>>(body, "test-shards.json") is not { Count: > 0 } suites)
+                return null;
+            return new(recordedAt.UtcDateTime, suites.Aggregate(GateTestCounts.None, (sum, suite) => sum.Add(suite.Tests)));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            SilentCatch.Note(ex, "IntegrationGateReceipts: an unreadable gate log has no test counts");
+            return null;
+        }
+    }
+
+    private sealed record SuiteTestCounts(GateTestCounts Tests);
+
+    /// <summary>
     /// Reads the newest durable gate receipt for one exact subject. A receipt is
     /// applicable only when both the expected and tested SHAs match; malformed
     /// or partial crash debris is ignored and forces a fresh gate.
@@ -538,3 +567,6 @@ public static class IntegrationGateReceipts
         }
     }
 }
+
+/// <summary>The tests of one full gate run and when it was recorded.</summary>
+internal sealed record GateTestCountReceipt(DateTime AtUtc, GateTestCounts Tests);
