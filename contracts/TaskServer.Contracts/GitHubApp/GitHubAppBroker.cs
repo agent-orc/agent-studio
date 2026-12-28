@@ -59,8 +59,9 @@ public sealed class GitHubAppBroker
     private readonly Dictionary<string, (long? InstallationId, DateTime CheckedAtUtc)> _coverage = new(StringComparer.Ordinal);
     private (GitHubAppSecrets Secrets, DateTime ReadAtUtc)? _secrets;
     // What GitHub reports for each repository an adopted installation lists, and which installation listed it.
-    private readonly Dictionary<string, (bool Private, long InstallationId)> _visibility = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (GitHubInstallationRepository Repository, long InstallationId)> _visibility = new(StringComparer.Ordinal);
     private DateTime _visibilityCheckedAtUtc = DateTime.MinValue;
+    private bool _visibilityIncomplete;
     private readonly SemaphoreSlim _visibilityRefresh = new(1, 1);
     private long _generation;
     private DateTime _lastRefreshUtc = DateTime.MinValue;
@@ -298,14 +299,43 @@ public sealed class GitHubAppBroker
     }
 
     private GitHubRepositoryCoverageEntry[] AdoptedRepositoryCoverage(GitHubAppConnection connection)
+        => AdoptedRepositories(connection).Select(item => new GitHubRepositoryCoverageEntry(
+            item.Repository.Canonical, GitHubAppCoverageStates.Covered, item.InstallationId)).ToArray();
+
+    private (GitHubInstallationRepository Repository, long InstallationId)[] AdoptedRepositories(GitHubAppConnection connection)
     {
         lock (_cache)
         {
-            return _visibility.Where(item => connection.Installations.Any(installation => installation.Id == item.Value.InstallationId))
-                .Select(item => new GitHubRepositoryCoverageEntry(item.Key, GitHubAppCoverageStates.Covered,
-                    item.Value.InstallationId))
-                .OrderBy(item => item.Repository, StringComparer.Ordinal).ToArray();
+            return _visibility.Values
+                .Where(item => connection.Installations.Any(installation => installation.Id == item.InstallationId))
+                .OrderBy(item => item.Repository.Canonical, StringComparer.Ordinal).ToArray();
         }
+    }
+
+    /// <summary>
+    /// The repositories a new project can choose from. It reads the listing only, not
+    /// the coverage of every registered project, so the dialog need not wait for that.
+    /// </summary>
+    public async Task<GitHubAppReachableRepositories> ListReachableRepositoriesAsync(CancellationToken ct)
+    {
+        if (await _vault.LoadConnectionAsync(ct) is not { } connection) return new(false, [], null);
+        string? problem = null;
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(StatusBudget);
+        try
+        {
+            await RefreshRepositoryVisibilityAsync(budget.Token);
+            lock (_cache)
+                if (_visibilityIncomplete) problem = "GitHub did not list every repository. Enter the URL of a missing one.";
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException || !ct.IsCancellationRequested)
+        {
+            problem = "The repositories of the GitHub App could not be read. Enter the repository URL.";
+        }
+        return new(true, AdoptedRepositories(connection).Select(item => new GitHubAppReachableRepository(
+            $"{item.Repository.Owner}/{item.Repository.Name}",
+            new GitHubRepositoryName(item.Repository.Owner, item.Repository.Name).CloneUrl,
+            item.Repository.Private, item.Repository.DefaultBranch)).ToArray(), problem);
     }
 
     /// <summary>
@@ -317,7 +347,7 @@ public sealed class GitHubAppBroker
     {
         if (_hosted?.Owns(repositoryUrl) == true) return true;
         if (GitHubRepositoryName.TryParse(repositoryUrl) is not { } repository) return null;
-        lock (_cache) return _visibility.TryGetValue(repository.Canonical, out var known) ? known.Private : null;
+        lock (_cache) return _visibility.TryGetValue(repository.Canonical, out var known) ? known.Repository.Private : null;
     }
 
     /// <summary>
@@ -341,7 +371,7 @@ public sealed class GitHubAppBroker
             if (connection is null) return;
             var secrets = await ReadSecretsAsync(ct);
             if (secrets is null) return;
-            var listed = new Dictionary<string, (bool Private, long InstallationId)>(StringComparer.Ordinal);
+            var listed = new Dictionary<string, (GitHubInstallationRepository Repository, long InstallationId)>(StringComparer.Ordinal);
             var unanswered = new HashSet<long>();
             foreach (var installation in connection.Installations)
             {
@@ -350,8 +380,8 @@ public sealed class GitHubAppBroker
                     foreach (var repository in await _github.ListInstallationRepositoriesAsync(
                                  connection.AppId, secrets.PrivateKeyPem, installation.Id, ct))
                         // Two installations listing one repository: private wins.
-                        if (!listed.TryGetValue(repository.Canonical, out var seen) || !seen.Private)
-                            listed[repository.Canonical] = (repository.Private, installation.Id);
+                        if (!listed.TryGetValue(repository.Canonical, out var seen) || !seen.Repository.Private)
+                            listed[repository.Canonical] = (repository, installation.Id);
                 }
                 catch (Exception exception) when (exception is not OperationCanceledException || !ct.IsCancellationRequested)
                 {
@@ -364,11 +394,12 @@ public sealed class GitHubAppBroker
                 if (generation != _generation) return;
                 foreach (var (key, known) in _visibility)
                     if (unanswered.Contains(known.InstallationId)
-                        && (!listed.TryGetValue(key, out var fresh) || (known.Private && !fresh.Private)))
+                        && (!listed.TryGetValue(key, out var fresh) || (known.Repository.Private && !fresh.Repository.Private)))
                         listed[key] = known;
                 _visibility.Clear();
                 foreach (var (key, value) in listed) _visibility[key] = value;
                 _visibilityCheckedAtUtc = Now;
+                _visibilityIncomplete = unanswered.Count > 0;
             }
         }
         finally { _visibilityRefresh.Release(); }

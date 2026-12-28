@@ -10,6 +10,9 @@ public sealed record PullGateHost(string Id, string Name, int Slots, int Process
 {
     public int Busy { get; init; }
     public RuntimeReaderIdentity? RuntimeReader { get; init; }
+    /// <summary>AGT-5573: tells a registering worker that its host is drained and gets no run.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Drained { get; init; }
 }
 public sealed record PullGateClaim(string RunId, string Lease, DateTimeOffset ExpiresAt);
 internal sealed record PullGateJob(string RunId, string BundleSha256, string State,
@@ -229,7 +232,7 @@ public sealed class PullGateStore
             };
             _hosts[id] = host;
             if (runKinds?.Contains(QuickCheckRuns.Kind) == true) _quickCheckHosts[id] = Now;
-            return host;
+            return host with { Drained = HasRestartFence(id) };
         }
     }
 

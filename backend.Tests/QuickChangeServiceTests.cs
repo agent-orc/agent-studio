@@ -279,7 +279,7 @@ public sealed partial class QuickChangeServiceTests : IDisposable
                 services.AddSingleton<QuickChangeLiveVersion>(provider => new DeployAfterFirstRead(provider, this));
             });
         });
-        _factory.Services.GetRequiredService<DeployStore>().InitializeQuickChanges(Project, QuickChangeModes.Beta);
+        _factory.Services.GetRequiredService<DeployStore>().InitializeChoices(Project, new(QuickChangeModes.Beta, BetaReleaseModes.Owner));
     }
 
     /// <summary>Another deploy to Beta finishes right after Studio read which version is live.</summary>

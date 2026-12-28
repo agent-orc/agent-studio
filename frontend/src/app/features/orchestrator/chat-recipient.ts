@@ -27,6 +27,7 @@ export function draftMentions(text: string): string[] {
  * A team member as a chat participant: name, role and handle without its
  * `@`, with a monogram from the name and one of the eight categorical
  * colours from a stable hash of the instance id (decision TM-D9 option A).
+ * The picture of the team file takes the place of the monogram.
  */
 export function memberParticipant(member: ChatRecipientMember): ChatParticipant {
   const name = member.name || member.handle;
@@ -36,7 +37,8 @@ export function memberParticipant(member: ChatRecipientMember): ChatParticipant 
     handle: member.handle.replace(/^@/, ''),
     role: member.role || undefined,
     kind: 'agent',
-    avatar: { initials: participantInitials(name), colorIndex: participantColorIndex(member.instanceId) },
+    avatar: { initials: participantInitials(name), colorIndex: participantColorIndex(member.instanceId),
+      ...(member.portraitUrl ? { imageUrl: member.portraitUrl } : {}) },
   };
 }
 
@@ -48,6 +50,7 @@ export function turnAuthor(turn: OrchestratorChatTurn): ChatParticipant | null {
     handle: turn.memberHandle ?? '',
     name: turn.memberName ?? turn.memberHandle ?? 'Team member',
     role: turn.memberRole ?? '',
+    portraitUrl: turn.memberPortraitUrl,
   });
 }
 

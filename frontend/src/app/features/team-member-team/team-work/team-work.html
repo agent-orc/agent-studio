@@ -9,10 +9,10 @@
     [verifying]="verifying()" [renewal]="renewal()" (renew)="renew.emit()" />
   <div class="columns">
     <div class="main">
-      <app-work-goal-list [goals]="team.goals" [now]="now()" [workspaceId]="workspaceId()" [owner]="team.team.canRenew" />
-      <app-work-activity-list [activity]="team.activity" [members]="team.members" [now]="now()" [workspaceId]="workspaceId()" [owner]="team.team.canRenew" />
+      <app-work-goal-list [goals]="team.goals" [portraits]="portraits()" [now]="now()" [workspaceId]="workspaceId()" [owner]="team.team.canRenew" />
+      <app-work-activity-list [activity]="team.activity" [members]="team.members" [portraits]="portraits()" [now]="now()" [workspaceId]="workspaceId()" [owner]="team.team.canRenew" />
     </div>
-    <app-work-next-list [sessions]="team.next" [members]="team.members" [now]="now()" [workspaceId]="workspaceId()" />
+    <app-work-next-list [sessions]="team.next" [members]="team.members" [portraits]="portraits()" [now]="now()" [workspaceId]="workspaceId()" />
   </div>
 } @else if (!failed()) {
   <div class="loading" data-testid="work-loading">

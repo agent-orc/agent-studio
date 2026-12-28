@@ -50,6 +50,8 @@ internal sealed class TeamStandstillReader(TeamStandingReader standings, TeamMem
                 standstill.SinceUtc, [new("Team page", TeamPage(standstill))], Title: "The team stands still")
             {
                 TeamStandstill = standstill,
+                Due = standstill.Cases.Select(row => row.EndsAtUtc).OfType<DateTime>().FirstOrDefault() is { Ticks: > 0 } end
+                    ? DecisionDue.TeamPermission(end) : null,
             };
 
     private static string TeamPage(TeamStandstill standstill)

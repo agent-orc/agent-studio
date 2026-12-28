@@ -13,7 +13,7 @@
        [attr.data-testid]="testid()"
        tabindex="-1"
        appModalFocus
-       (click)="$event.stopPropagation()" (keydown.enter)="$event.stopPropagation()" (keydown.space)="$event.stopPropagation(); $event.preventDefault()">
+       (click)="$event.stopPropagation()" (keydown.enter)="$event.stopPropagation()" (keydown.space)="$event.stopPropagation()">
     <header class="dialog__header">
       <div class="dialog__title-block">
         @if (eyebrow(); as e) {

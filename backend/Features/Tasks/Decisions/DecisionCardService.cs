@@ -70,7 +70,7 @@ public sealed class DecisionCardService
             return new(DecisionCardStatus.InvalidRequest, Message: "Goal keys must name goals of this project.");
         if (card.State == TaskStates.Preparation
             && card.Decision is { Status: DecisionStatuses.Decided, DecisionId: not null } inProgress
-            && string.Equals(inProgress.ChosenOptionId, req?.OptionId?.Trim(), StringComparison.OrdinalIgnoreCase))
+            && DecisionCardPolicy.IsSameAnswer(inProgress, req?.OptionId, req?.Rationale, req?.OwnAnswer == true))
             return await FinishDecisionAsync(card, inProgress, inProgress.DecidedBy ?? decidedBy, ct);
         if (expectedRevision is not null
             && expectedRevision != AgentStudio.Operator.OperatorCoordinationStore.Revision(card.FolderPath))
@@ -82,9 +82,9 @@ public sealed class DecisionCardService
         if (card.State == TaskStates.Completed
             && card.Decision is { Status: DecisionStatuses.Decided } recorded
             && recorded.History.LastOrDefault() is { ApplyOutcome: null or DecisionApplyOutcomes.Failed }
-            && string.Equals(recorded.ChosenOptionId, req?.OptionId?.Trim(), StringComparison.OrdinalIgnoreCase))
+            && DecisionCardPolicy.IsSameAnswer(recorded, req?.OptionId, req?.Rationale, req?.OwnAnswer == true))
             return await ApplyAsync(card, recorded, recorded.DecidedBy ?? decidedBy, ct);
-        var errors = DecisionCardPolicy.ValidateChoice(card.Decision, req?.OptionId, req?.Rationale);
+        var errors = DecisionCardPolicy.ValidateChoice(card.Decision, req?.OptionId, req?.Rationale, req?.OwnAnswer == true);
         if (errors.Count > 0)
             return errors.Any(error => error.Code == DecisionCardErrorCode.NotOpen)
                 ? new(DecisionCardStatus.Conflict, Errors: errors, Message: errors[0].Message)
@@ -97,11 +97,11 @@ public sealed class DecisionCardService
             return new(DecisionCardStatus.InvalidRequest, Message: "Each source needs a kind, reference and revision.");
 
         var now = DateTime.UtcNow;
-        var optionId = card.Decision.Options.First(option =>
+        var optionId = req!.OwnAnswer ? null : card.Decision.Options.First(option =>
             string.Equals(option.Id.Trim(), req.OptionId!.Trim(), StringComparison.OrdinalIgnoreCase)).Id.Trim();
         var actor = string.IsNullOrWhiteSpace(decidedBy) ? DecisionDeciders.Operator : decidedBy.Trim();
         var entry = new DecisionHistoryEntry(DecisionStatuses.Decided, optionId,
-            req.Rationale?.Trim(), actor, now, null);
+            req.Rationale?.Trim(), actor, now, null) { OwnAnswer = req.OwnAnswer };
         var decided = DecisionCardPolicy.Decide(card.Decision, optionId,
             req.Rationale ?? string.Empty, actor, now) with
         {
@@ -109,7 +109,7 @@ public sealed class DecisionCardService
         };
         var key = card.Key ?? card.Id;
         decided = decided with { RecordPath = $"{WikiProducerTargets.DecisionsFolder}/{key}.md" };
-        var decider = new StudioDecisionDecider(DeciderKind(actorRole, actor), actor, optionId, now);
+        var decider = new StudioDecisionDecider(DeciderKind(actorRole, actor), actor, optionId ?? StudioDecisionDecider.OwnAnswer, now);
         if (req.ReadSources is { } readSources)
             decider = decider.WithSources(readSources.Select(source => new StudioDecisionSource(source.Kind, source.Ref,
                 source.Revision, source.TokenCount, source.Kind is "document" or "rule" ? card.ProjectName : null)).ToArray());
@@ -146,21 +146,26 @@ public sealed class DecisionCardService
         if (move.Status != MoveJobStatus.Success)
             return new(DecisionCardStatus.Conflict, Message: move.Message);
         var moved = _scanner.FindJob(jobId, watchPath)!;
-        var optionId = decided.ChosenOptionId!;
+        var optionId = decided.ChosenOptionId;
+        var answer = decided.OwnAnswer ? "in their own words" : DecisionCardPolicy.ChosenOption(decided)?.Label ?? optionId;
         _timeline.Append(moved.FolderPath, TimelineEventKinds.DecisionDecided,
-            TimelineActors.Human(actor), summary: $"Decided: {DecisionCardPolicy.ChosenOption(decided)?.Label ?? optionId}",
+            TimelineActors.Human(actor), summary: $"Decided: {answer}",
             payloadRef: record.Path,
-            details: new() { ["optionId"] = optionId, ["decisionId"] = decided.DecisionId! });
+            details: new()
+            {
+                [optionId is null ? "ownAnswer" : "optionId"] = optionId ?? "true",
+                ["decisionId"] = decided.DecisionId!,
+            });
         _activityFeed.Append(card.WatchPath, new OrchestratorLogEntry
         {
             Kind = OrchestratorLogKinds.Decision,
             Topic = OrchestratorLogTopics.DecisionCard,
             DecisionId = decided.DecisionId,
-            Summary = $"Decision decided: {card.Key ?? card.Id} chose {optionId}",
+            Summary = $"Decision decided: {card.Key ?? card.Id} {(optionId is null ? "has an own answer" : $"chose {optionId}")}",
             Reasoning = decided.Rationale,
             JobId = jobId,
         });
-        _logger.LogInformation("decision-decided job={JobId} option={OptionId}", jobId, optionId);
+        _logger.LogInformation("decision-decided job={JobId} option={OptionId}", jobId, optionId ?? "own-answer");
         return await ApplyAsync(moved, decided, actor, ct);
     }
 

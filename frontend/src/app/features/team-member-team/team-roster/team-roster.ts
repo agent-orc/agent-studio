@@ -3,6 +3,7 @@ import { HttpClient } from '@angular/common/http';
 import { afterRenderEffect, ChangeDetectionStrategy, Component, computed, effect, ElementRef, inject, input, output, signal, TemplateRef, viewChild } from '@angular/core';
 import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/index';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { MemberPictureComponent } from '../member-picture/member-picture';
 import { TeamMemberSettingsComponent } from '../team-member-settings/team-member-settings';
 import { catchError, from, map, mergeMap, of } from 'rxjs';
 import { holdsRight, TEAM_RELATIONS, TEAM_RIGHTS, type TeamEditorState, type TeamRelation } from '../team-editor.model';
@@ -26,7 +27,7 @@ const LINES_FROM_REM = 23;
 
 @Component({
   selector: 'app-team-roster',
-  imports: [CurrencyPipe, DatePipe, DecimalPipe, LoadingSurfaceComponent, StatusIndicatorComponent, TeamMemberSettingsComponent],
+  imports: [CurrencyPipe, DatePipe, DecimalPipe, LoadingSurfaceComponent, MemberPictureComponent, StatusIndicatorComponent, TeamMemberSettingsComponent],
   templateUrl: './team-roster.html',
   styleUrl: './team-roster.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

@@ -1,0 +1,14 @@
+@use '../../../../../styles/mixins' as m;
+@include m.action-buttons;
+// White on the plain light accent stays just below the contrast of 4.5 that small text needs.
+.btn--primary, .btn--primary:hover:not(:disabled) { border-color: var(--studio-accent-strong); background: var(--studio-accent-strong); }
+
+:host { display: grid; gap: var(--studio-spacing-2); min-width: 0; }
+
+.comments { display: grid; gap: var(--studio-spacing-2); margin: 0; padding: 0; list-style: none; }
+.comments__entry { display: grid; gap: var(--studio-spacing-0); min-width: 0; }
+.comments__text { max-width: 72ch; margin: 0; color: var(--studio-fg); white-space: pre-line; overflow-wrap: anywhere; }
+.comments__meta { margin: 0; color: var(--studio-fg-muted); font-size: var(--studio-font-size-sm); font-variant-numeric: tabular-nums; }
+.comments__actions { display: flex; flex-wrap: wrap; gap: var(--studio-spacing-2); }
+// The quiet button starts at the text edge of its row.
+.comments__actions > .btn--ghost:first-child { margin-inline-start: calc(-1 * var(--studio-spacing-3)); }

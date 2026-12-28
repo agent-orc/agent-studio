@@ -66,12 +66,19 @@ probe, and filesystem diagnostic endpoints are not mapped.
 
 ## Project checkouts
 
-When an Owner registers a project with a repository URL and no checkout path,
-the networked monolith clones that URL into a server owned checkout beside the
-Task Repository's `projects` directory. It records the checkout as both
-`repositoryPath` and `rootPath` before the project is available to cards. The
+When an Owner registers a project with a repository URL, the networked monolith
+clones that URL into `repository-checkouts/<project id>` beside the Task
+Repository's `projects` directory. Nobody chooses a path: neither the dialog nor
+the settings has a field for it. When something else already uses that folder,
+Studio takes the next free one, `<project id>-2`, and leaves the other folder
+untouched. It records the checkout as `repositoryPath`, and as `rootPath`
+together with a chosen subfolder, before the project is available to cards. The
 backend service user needs write access to that directory. Registration does
 not leave a project that can start a card without its checkout.
+
+The dialog lists the repositories that the connected GitHub App reaches. Only an
+Owner receives that list, from
+[`GET /api/v1/management/github-app/repositories`](github-app.md#repositories-for-a-new-project).
 
 For a private GitHub repository, connect the [GitHub App](github-app.md) and
 let its installation cover the repository; nothing has to be prepared on the
@@ -98,22 +105,27 @@ to do next and `cause` names the reason:
 `cause` is absent when Studio cannot name the reason, and for a repository
 outside GitHub.
 
-Deleting the project removes this managed checkout. Studio leaves manually
-supplied checkout paths untouched.
+Two refusals concern the entries under **More options** and leave nothing behind
+either: `integration-branch-invalid` for the integration branch, and
+`repository-subfolder-missing` when the repository has no such folder.
 
-Instead of a clone, the Owner can enter an existing absolute checkout path on
-the Studio server in the project form. The path must name a Git checkout that the
-backend service user can read and write. The project settings page also lets an
-Owner repair the path of a project registered before this checkout step existed.
-When the Owner adds or changes the repository URL of a project without a
+Deleting the project removes this managed checkout. Studio leaves checkout paths
+that were supplied through the API untouched.
+
+**Project settings > Repository** shows the path under **Server checkout** as
+text with a **Copy** button. When the Owner adds or changes the repository URL of a project without a
 checkout, saving it starts the server checkout. Studio uses the same access and
 managed checkout location as registration, and the host's standing App tokens
 are refreshed at once instead of at the next five-minute round. Progress is
 shown until the checkout is registered, and a failure shows the reason and
-**Try again**. A project that already has a checkout keeps it. An occupied checkout destination
-is reported without modifying it. A manually supplied checkout path is
-preserved. The integration branch setting accepts Git branch names such as
+**Try again**. A project that already has a checkout keeps it. The integration
+branch setting accepts Git branch names such as
 `main` or `develop`, or a blank value to follow the default branch.
+
+`POST /api/projects` and `PUT /api/projects/{projectId}` still accept
+`repositoryPath` from an Owner, for example to repair a project that was
+registered before the checkout step existed. The path must name a Git checkout
+that the backend service user can read and write.
 
 The Owner-only `GET /api/projects/{projectId}/server-checkout` reports the
 checkout state; `POST` starts the clone, for example as a retry after a
@@ -124,7 +136,8 @@ Both routes also work on the local profile.
 When this Studio host talks to a separate Task Server, that server holds the
 App's key and issues tokens to runners only. The Studio host then clones with
 the service user's own Git access, reports no `cause`, and does not start a
-checkout when a URL is saved: use `POST` or an existing checkout path.
+checkout when a URL is saved: use `POST`, or send an existing checkout as
+`repositoryPath` through the API.
 
 Use the project's repository URL as its origin and ensure the integration branch
 exists on that remote. A Runner checkout on another host does not replace the

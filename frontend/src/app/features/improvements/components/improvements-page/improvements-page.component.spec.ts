@@ -42,6 +42,14 @@ describe('ImprovementsPageComponent', () => {
   const byId = (id: string) => host().querySelector<HTMLElement>(`[data-testid="${id}"]`);
   const row = (key: string) => host().querySelector<HTMLElement>(`[data-loss="${key}"]`)!;
   const card = (key: string) => host().querySelector<HTMLElement>(`[data-card="${key}"]`)!;
+  /** The words of an element; neighbouring elements have no space between them in the page. */
+  const words = (element: Element | null): string => {
+    const walker = document.createTreeWalker(element!, NodeFilter.SHOW_TEXT);
+    const parts: string[] = [];
+    while (walker.nextNode()) parts.push(walker.currentNode.textContent ?? '');
+    return parts.join(' ').replace(/\s+/g, ' ').trim();
+  };
+  const step = (key: string, name: string) => words(card(key).querySelector(`[data-step="${name}"]`));
   const keys = () => [...host().querySelectorAll('[data-loss]')].map(item => item.getAttribute('data-loss'));
 
   async function answer(losses: ImprovementLossList = lossListFixture(), cards: ImprovementCardsResponse = improvementCardsFixture(),
@@ -111,9 +119,11 @@ describe('ImprovementsPageComponent', () => {
     ] });
     const work = byId('improvements-work')!;
     expect(card('AGT-1').querySelector('a')!.getAttribute('href')).toBe('#/tasks/AGT-1');
-    const cells = (key: string) => [...card(key).children].map(text);
-    expect(cells('AGT-1')).toEqual(['AGT-1 Improvement AGT-1', 'Builds in coding runs', '29 to 20 min per card', 'Result on 4 Jan']);
-    expect(cells('AGT-2').slice(2)).toEqual(['Target 4.5 min per card', 'Waits for its deploy']);
+    const cells = (key: string) => [...card(key).children].slice(0, 2).map(text);
+    expect(cells('AGT-1')).toEqual(['AGT-1 Improvement AGT-1', 'Result on 4 Jan']);
+    expect(cells('AGT-2')).toEqual(['AGT-2 Improvement AGT-2', 'Waits for its deploy']);
+    expect(step('AGT-1', 'fault')).toBe('Fault Builds in coding runs 29 min per card, target 20');
+    expect(step('AGT-2', 'fault')).toBe('Fault Builds in coding runs Target 4.5 min per card');
     expect(work.querySelectorAll('[data-card]')).toHaveLength(2);
   });
 
@@ -127,9 +137,9 @@ describe('ImprovementsPageComponent', () => {
     expect(badge('AGT-5298')).toEqual(['Worse', 'danger']);
     expect(badge('AGT-5270')).toEqual(['No visible effect', 'neutral']);
     expect(badge('AGT-5255')).toEqual(['Not attributable', 'warning']);
-    expect(text(card('AGT-5312'))).toContain('29 to 18 min per card');
+    expect(words(card('AGT-5312'))).toContain('Before 29 min After 18 min');
     // The start value is 29.4 here; the outcome compares with the week before the deploy.
-    expect(text(card('AGT-5298'))).toContain('9.5 to 14 min per card');
+    expect(words(card('AGT-5298'))).toContain('Before 9.5 min After 14 min');
     expect(text(card('AGT-5255'))).toContain('went live in the measured weeks: AGT-5261.');
   });
 
@@ -139,9 +149,16 @@ describe('ImprovementsPageComponent', () => {
     const shown = [...byId('improvements-closed')!.querySelectorAll('[data-card]')].map(item => item.getAttribute('data-card'));
     expect(shown).toHaveLength(10);
     expect(shown[0]).toBe('AGT-0');
-    expect(text(card('AGT-0'))).toContain('29 min per card before the deploy');
-    expect(text(card('AGT-1'))).toContain('18 min per card after the deploy');
-    expect(text(card('AGT-2'))).toContain('No value per card');
+    expect(step('AGT-0', 'result')).toBe('Result Before 29 min After No value');
+    expect(step('AGT-1', 'result')).toBe('Result Before No value After 18 min');
+    expect(step('AGT-2', 'result')).toBe('Result Not recorded');
+  });
+
+  it('shows every card in work and every closed check with its six steps', async () => {
+    await answer();
+    const names = (key: string) => [...card(key).querySelectorAll('[data-step]')].map(item => item.getAttribute('data-step'));
+    for (const key of ['AGT-5431', 'AGT-5440', 'AGT-5312', 'AGT-5298', 'AGT-5270', 'AGT-5255'])
+      expect(names(key)).toEqual(['fault', 'cause', 'proposal', 'trial', 'result', 'standard']);
   });
 
   it('explains missing data', async () => {

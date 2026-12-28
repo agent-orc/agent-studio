@@ -73,6 +73,11 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     const links = await Promise.all((await missed.locator('.fault').first().getByRole('link').all()).map(link => link.boundingBox()));
     expect(new Set(links.map(box => Math.round(box!.y + box!.height / 2))).size).toBe(1);
 
+    const takenBack = view.locator('[data-card="AGT-5298"] [data-step]');
+    await expect(takenBack).toHaveCount(6);
+    await expect(takenBack.last()).toContainText('Taken back');
+    await expect(view.locator('[data-card="AGT-5440"] [data-step="cause"]')).toContainText('Not recorded');
+
     if (viewport.width < 700) {
       for (const target of await view.locator('button, a, select').all()) {
         const box = (await target.boundingBox())!;
@@ -94,11 +99,9 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
       await page.getByTestId('improvements-missed').evaluate(section => section.scrollIntoView({ block: 'end' }));
       await page.screenshot({ path: file.replace('--mocked', '--missed-faults--mocked'), animations: 'disabled' });
       await view.evaluate(element => element.scrollIntoView({ block: 'start' }));
-      if (viewport.width < 700) {
-        await page.getByTestId('improvements-closed').evaluate(section => section.scrollIntoView({ block: 'end' }));
-        await page.screenshot({ path: file.replace('--mocked', '--cards--mocked'), animations: 'disabled' });
-        await view.evaluate(element => element.scrollIntoView({ block: 'start' }));
-      }
+      await page.getByTestId('improvements-closed').evaluate(section => section.scrollIntoView({ block: 'start' }));
+      await page.screenshot({ path: file.replace('--mocked', '--cards--mocked'), animations: 'disabled' });
+      await view.evaluate(element => element.scrollIntoView({ block: 'start' }));
     }
     expect(reads).toHaveLength(3);
     expect(problems).toEqual([]);

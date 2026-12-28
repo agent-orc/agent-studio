@@ -1,0 +1,33 @@
+<div class="m-list">
+  <button type="button" class="m-row m-row--slim" aria-haspopup="dialog" data-testid="decide-details" (click)="open.set(true)">
+    <div><h3>{{ label() }}</h3></div>
+    @if (question().fileCount > 0) { <p>{{ proofText(question()) }}</p> }
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+  </button>
+  @if (document(); as document) {
+    <div class="m-row m-open" data-testid="decide-document">
+      <div><h3><a appMobileLink="read" [subPath]="document.path">Document</a></h3><p>{{ document.title }}</p></div>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+    </div>
+  }
+</div>
+<app-mobile-sheet [label]="label()" [(open)]="open">
+  <h2 class="m-question">{{ label() }}</h2>
+  <dl class="decide-facts" data-testid="decide-facts">
+    @for (fact of facts(); track fact.label) { <div><dt>{{ fact.label }}</dt><dd>{{ fact.value }}</dd></div> }
+  </dl>
+  @if (question().request; as request) { <pre class="decide-request" tabindex="0" aria-label="The exact request">{{ request }}</pre> }
+  @if (question().fileCount > 0) {
+    <h3 class="m-section">Proof</h3>
+    <div class="m-list" data-testid="decide-files">
+      @for (file of question().files; track file.href) {
+        <a class="m-row m-row--slim" [href]="file.href" target="_blank" rel="noopener">
+          <div><h3>{{ file.name }}</h3></div>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+        </a>
+      }
+    </div>
+    @if (question().fileCount > question().files.length) { <p class="m-meta">The full Studio shows all {{ question().fileCount }} files.</p> }
+  }
+  <button type="button" class="btn" (click)="open.set(false)">Close</button>
+</app-mobile-sheet>
