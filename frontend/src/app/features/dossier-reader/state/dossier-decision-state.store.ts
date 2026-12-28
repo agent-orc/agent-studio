@@ -1,10 +1,10 @@
 import { Injectable, inject } from '@angular/core';
-import type { Observable } from 'rxjs';
+import { tap, type Observable } from 'rxjs';
 import type { WorkbenchDecisionResponse, WorkbenchDecisionResult, WorkbenchDocument } from '../../../models/project-docs.model';
 import { WorkbenchDecisionStore } from '../../../services/workbench-decision.store';
 import { normalizeWorkbenchDecisionResponses, discoverWorkbenchDecisionMarkup } from '../../../services/workbench-decision-markup.util';
 import {
-  confirmationResponses, decisionStates, withChoice, type DecisionState,
+  addedNoteResponses, confirmationResponses, decisionStates, withChoice, type DecisionState,
 } from '../models/decision-state.model';
 import { WorkbenchDecisionDraftStore } from './workbench-decision-draft.store';
 
@@ -43,8 +43,17 @@ export class DossierDecisionStateStore {
    */
   fromReport(projectName: string, document: WorkbenchDocument, value: unknown): WorkbenchDecisionResponse[] | null {
     const points = discoverWorkbenchDecisionMarkup(document.workbench.entryFormat === 'markdown' ? '' : document.html).points;
-    const responses = normalizeWorkbenchDecisionResponses(value, points);
-    if (!responses) return null;
+    const published = normalizeWorkbenchDecisionResponses(value, points);
+    if (!published) return null;
+    const shown = new Map(this.states(projectName, document).map(item => [item.questionId, item]));
+    const responses = published.map((response, index) => {
+      const item = shown.get(response.decisionId);
+      const recorded = item?.confirmedNote;
+      // A question without a comment field in the report reports none, and the recorded text cannot be edited there.
+      const keeps = response.comment === null && points[index].commentLabel === null
+        || recorded && response.comment !== recorded && !response.comment?.startsWith(`${recorded}\n`);
+      return item && keeps ? { ...response, comment: item.note } : response;
+    });
     const inline = new Set(points.map(point => point.id));
     const extra = this.states(projectName, document).filter(item => !inline.has(item.questionId)).map(item => ({
       decisionId: item.questionId, kind: item.kind, selectedOptionIds: [...item.choice], comment: item.note,
@@ -56,6 +65,17 @@ export class DossierDecisionStateStore {
   /** Records the shown choices of the given questions in the Dossier, keeping every earlier confirmation. */
   confirm(projectName: string, document: WorkbenchDocument, questionIds: readonly string[],
     actor: string): Observable<WorkbenchDecisionResult> {
+    return this.record(projectName, document, confirmationResponses(this.states(projectName, document), questionIds), questionIds, actor);
+  }
+
+  /** Records one more paragraph below the comment of a confirmed answer; the server adds the name and the time. */
+  addNote(projectName: string, document: WorkbenchDocument, questionId: string, text: string,
+    actor: string): Observable<WorkbenchDecisionResult> {
+    return this.record(projectName, document, addedNoteResponses(this.states(projectName, document), questionId, text), [questionId], actor);
+  }
+
+  private record(projectName: string, document: WorkbenchDocument, responses: WorkbenchDecisionResponse[],
+    questionIds: readonly string[], actor: string): Observable<WorkbenchDecisionResult> {
     return this.decisions.recordChoices(projectName, document.workbench.id, {
       operationId: operationId(),
       outcome: 'record-only',
@@ -64,8 +84,17 @@ export class DossierDecisionStateStore {
       actor,
       archiveReason: null,
       task: null,
-      responses: confirmationResponses(this.states(projectName, document), questionIds),
-    });
+      responses,
+    }).pipe(tap(result => this.settle(projectName, document.workbench.id, questionIds, result.responses ?? [])));
+  }
+
+  /** The draft takes over what was recorded, so no surface shows a recorded answer as unsaved. */
+  private settle(projectName: string, id: string, questionIds: readonly string[], recorded: readonly WorkbenchDecisionResponse[]): void {
+    const draft = this.drafts.draft(projectName, id);
+    if (!draft) return;
+    const settled = (response: WorkbenchDecisionResponse) => questionIds.includes(response.decisionId)
+      ? recorded.find(candidate => candidate.decisionId === response.decisionId) ?? response : response;
+    this.drafts.saveResponses(projectName, id, draft.responses.map(settled), (draft.extraResponses ?? []).map(settled));
   }
 
   private save(projectName: string, document: WorkbenchDocument, responses: WorkbenchDecisionResponse[]): void {

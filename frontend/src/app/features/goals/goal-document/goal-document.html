@@ -1,17 +1,28 @@
-<section class="document" aria-labelledby="goal-document-title" data-testid="goal-document">
+@if (desk.states().length > 0) {
+  <div class="decisions" data-testid="goal-decisions-rail">
+    @if (desk.error(); as text) {
+      <p class="decisions__error" role="alert" data-testid="goal-decision-error">{{ text }}</p>
+    }
+    <app-dossier-decision-rail [headingLevel]="2" [states]="desk.states()" [locked]="locked()" [readonly]="readonly()"
+      [busy]="desk.busy()" [active]="desk.active()" (mark)="desk.mark($event)" (note)="desk.note($event)"
+      (confirm)="desk.confirm($event)" (addNote)="desk.addNote($event)" (reveal)="reveal($event)" />
+  </div>
+}
+<section #panel class="document" aria-labelledby="goal-document-title" data-testid="goal-document">
   <header class="document__head">
     <h2 id="goal-document-title" data-testid="goal-document-title">{{ documentTitle() }}</h2>
     <a class="document__open" [href]="href()" data-testid="goal-document-open">Open document</a>
   </header>
-  @if (document(); as document) {
-    <app-dossier-report-frame class="document__frame" [projectName]="projectName()" [document]="document"
-      [responses]="responses()" [readonly]="true" />
-  } @else if (failed()) {
+  @if (failed()) {
     <div class="document__notice" role="alert" data-testid="goal-document-error">
       <p>The document could not be loaded.</p>
-      <div><button type="button" class="studio-button studio-button--secondary" (click)="load()">Reload document</button></div>
+      <div><button type="button" class="studio-button studio-button--secondary" (click)="refresh()">Reload document</button></div>
     </div>
-  } @else {
+  }
+  @if (document(); as document) {
+    <app-dossier-report-frame class="document__frame" [projectName]="projectName()" [document]="document"
+      [responses]="desk.reportAnswers()" [readonly]="closed()" (choicesChange)="desk.reportChanged($event)" />
+  } @else if (!failed()) {
     <app-loading-surface kind="list" label="Loading document…" />
   }
 </section>

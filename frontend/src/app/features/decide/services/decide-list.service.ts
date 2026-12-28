@@ -79,7 +79,11 @@ export class DecideListService {
 
   /** Walk through the items of a group as the list shows them now. */
   startWalk(group: DecideGroup): readonly DecideItem[] {
-    const items = this.of(group);
+    return this.walkThrough(this.of(group));
+  }
+
+  /** Walk through exactly these items, for example the questions of one document. */
+  walkThrough(items: readonly DecideItem[]): readonly DecideItem[] {
     this.walk.set(items.map(item => item.occurrenceId));
     return items;
   }
@@ -89,6 +93,11 @@ export class DecideListService {
     const walk = this.walk();
     const waiting = new Set(this.items().map(item => item.occurrenceId));
     return walk.slice(walk.indexOf(occurrenceId) + 1).find(id => waiting.has(id)) ?? null;
+  }
+
+  /** The questions of one document that wait for the person (AGT-5555). */
+  ofDocument(project: string, id: string): readonly DecideItem[] {
+    return this.items().filter(item => item.subjectKind === 'dossier' && item.project === project && item.subjectKey === id);
   }
 
   hide(item: DecideItem): void {

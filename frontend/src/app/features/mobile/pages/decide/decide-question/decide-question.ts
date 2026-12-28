@@ -4,6 +4,7 @@ import {
 } from '@angular/core';
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import { RovingFocusDirective } from '@studio/ui/directives/roving-focus.directive';
+import { CommentFieldComponent } from '../../../../../components/comment-field/comment-field';
 import { OwnerStepUpComponent } from '../../../../../components/owner-step-up/owner-step-up';
 import { connectionLost } from '../../../../../services/server-connection.service';
 import { PublicDemoModeService } from '../../../../../services/public-demo-mode.service';
@@ -52,7 +53,7 @@ function historySettled(): Promise<void> {
 @Component({
   selector: 'app-mobile-decide-question',
   imports: [
-    DecideDeliveryComponent, MobileNotSentComponent, MobileSheetComponent, MobileStateComponent, MobileUndoComponent, OwnerStepUpComponent, PendingButtonDirective,
+    CommentFieldComponent, DecideDeliveryComponent, MobileNotSentComponent, MobileSheetComponent, MobileStateComponent, MobileUndoComponent, OwnerStepUpComponent, PendingButtonDirective,
     RovingFocusDirective,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -83,6 +84,7 @@ export class DecideQuestionComponent {
   protected readonly question = signal<DecideQuestion | null>(null);
   protected readonly selected = signal<readonly string[]>([]);
   protected readonly instruction = signal('');
+  protected readonly comment = signal('');
   protected readonly notice = signal<string | null>(null);
   protected readonly undo = signal<{ message: string; send: () => void } | null>(null);
   protected readonly busy = signal(false);
@@ -112,6 +114,10 @@ export class DecideQuestionComponent {
     const question = this.question();
     return !!question && (question.kind === 'stuck' && question.options.length === 0 || this.choices().some(option => option.asksInstruction));
   });
+  /** The kinds whose answer is recorded with a comment. */
+  protected readonly takesComment = computed(() => ['card', 'dossier'].includes(this.question()?.kind ?? ''));
+  /** The decision of a card has a shorter limit on the server. */
+  protected readonly commentLimit = computed(() => this.question()?.kind === 'card' ? 4000 : 20_000);
   protected readonly action = computed(() => {
     const question = this.question();
     const [choice, ...others] = this.choices();
@@ -157,8 +163,10 @@ export class DecideQuestionComponent {
   protected answer(): void {
     const question = this.question();
     if (!question || !this.canAnswer()) return;
+    const comment = this.takesComment() ? this.comment().trim() : '';
     const answer: Answer = {
-      question, reply: { optionIds: [...this.selected()], instruction: this.asksInstruction() ? this.instruction().trim() : '' },
+      question, reply: { optionIds: [...this.selected()], instruction: this.asksInstruction() ? this.instruction().trim() : '',
+        ...(comment ? { comment } : {}) },
     };
     const label = this.choices().length > 1 ? `${this.choices().length} answers` : this.choices()[0]?.label ?? 'Your instruction';
     this.notice.set(null);
@@ -191,7 +199,8 @@ export class DecideQuestionComponent {
     this.notice.set(ANSWER_NEEDS_FACTOR);
   }
 
-  private async open(notice: string | null = null): Promise<void> {
+  /** `comment` is the text of an answer the person has to check again. */
+  private async open(notice: string | null = null, comment = ''): Promise<void> {
     const read = ++this.reads;
     this.undo.set(null);
     this.factor.set(null);
@@ -200,6 +209,7 @@ export class DecideQuestionComponent {
     this.proofOpen.set(false);
     this.notice.set(null);
     this.instruction.set('');
+    this.comment.set(comment);
     this.state.set('loading');
     try {
       const id = this.occurrenceId();
@@ -249,7 +259,7 @@ export class DecideQuestionComponent {
     this.outbox.drop(item);
     if (outcome.kind === 'changed') {
       void this.list.reload();
-      await this.open(ANSWER_CHANGED);
+      await this.open(ANSWER_CHANGED, answer.reply.comment);
     } else if (!verified) this.factor.set(answer);
     else this.notice.set(ANSWER_NEEDS_FACTOR);
   }

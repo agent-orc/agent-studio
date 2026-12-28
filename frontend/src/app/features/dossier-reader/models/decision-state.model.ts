@@ -4,6 +4,7 @@ import type {
   WorkbenchDecisionResponse,
   WorkbenchDocument,
 } from '../../../models/project-docs.model';
+import { addedComment, recordedComment, withAddedComment } from '../../../services/workbench-decision-comment.util';
 import { discoverWorkbenchDecisionMarkup } from '../../../services/workbench-decision-markup.util';
 
 /**
@@ -46,9 +47,14 @@ export interface DecisionState {
   choice: string[];
   /** The options the Dossier records, or null while the question is not confirmed. */
   confirmed: string[] | null;
-  confirmedBy: string | null;
+  /** The recorded comment. Its text stays; only a paragraph below it can be added. */
   confirmedNote: string | null;
-  /** The note shown with the choice: the own note, else the confirmed note. */
+  /** Who recorded the comment first, and when. */
+  noteBy: string | null;
+  noteAt: string | null;
+  /** The own text that is not recorded yet. */
+  ownNote: string | null;
+  /** The whole comment: the recorded one and the own text below it. */
   note: string | null;
   status: DecisionStatus;
 }
@@ -74,7 +80,6 @@ export function decisionStates(document: WorkbenchDocument,
   const entries = (workbench.decisionEntries ?? []).filter(entry => entry.status !== 'superseded');
   const recorded = new Map((workbench.recordedResponses ?? workbench.decision?.responses ?? [])
     .map(response => [response.decisionId, response]));
-  const recordedBy = workbench.decision?.confirmedBy?.trim() || DECISION_OWNER;
   const own = new Map((draft ?? []).map(response => [response.decisionId, response]));
   const used = new Set<DocumentDecisionEntry>();
 
@@ -87,7 +92,7 @@ export function decisionStates(document: WorkbenchDocument,
     return state({
       questionId: point.id, kind: point.kind, title: entry?.title || point.label, question: entry?.question || point.label,
       options: point.options.map(option => ({ ...option, recommended: recommended.has(option.id) })), inline: true,
-    }, entry, recorded.get(point.id), recordedBy, own.get(point.id));
+    }, entry, recorded.get(point.id), own.get(point.id));
   });
 
   for (const entry of entries.filter(candidate => !used.has(candidate))) {
@@ -98,7 +103,7 @@ export function decisionStates(document: WorkbenchDocument,
       questionId: id, kind: 'single', title: entry.title, question: entry.question || entry.title,
       options: options.map(([option, label]) => ({ id: option, label: `${option}. ${label}`, recommended: option === entry.recommended })),
       inline: false,
-    }, entry, recorded.get(id), recordedBy, own.get(id)));
+    }, entry, recorded.get(id), own.get(id)));
   }
   return states;
 }
@@ -106,33 +111,29 @@ export function decisionStates(document: WorkbenchDocument,
 type Question = Pick<DecisionState, 'questionId' | 'kind' | 'title' | 'question' | 'options' | 'inline'>;
 
 function state(question: Question, entry: DocumentDecisionEntry | undefined,
-  response: WorkbenchDecisionResponse | undefined, recordedBy: string,
+  response: WorkbenchDecisionResponse | undefined,
   own: WorkbenchDecisionResponse | undefined): DecisionState {
   let confirmed: string[] | null = null;
-  let confirmedBy: string | null = null;
-  let confirmedNote: string | null = null;
-  if (response && response.selectedOptionIds.length > 0) {
-    confirmed = [...response.selectedOptionIds];
-    confirmedBy = recordedBy;
-    confirmedNote = response.comment?.trim() || null;
-  } else if (entry?.status === 'decided' && entry.selectedOption) {
-    confirmed = [entry.selectedOption];
-    confirmedBy = entry.confirmedBy?.trim() || DECISION_OWNER;
-  }
+  if (response && response.selectedOptionIds.length > 0) confirmed = [...response.selectedOptionIds];
+  else if (entry?.status === 'decided' && entry.selectedOption) confirmed = [entry.selectedOption];
+  const confirmedNote = recordedComment(response);
   const recommended = question.options.filter(option => option.recommended).map(option => option.id);
   const known = new Set(question.options.map(option => option.id));
   const ownChoice = own ? own.selectedOptionIds.filter(id => known.has(id)) : null;
   const baseline = confirmed ?? recommended;
   const choice = ownChoice ?? baseline;
-  const note = own ? own.comment?.trim() || null : confirmedNote;
-  const status: DecisionStatus = confirmed && sameSet(choice, confirmed) && note === confirmedNote ? 'confirmed'
-    : own && (!sameSet(choice, baseline) || note !== confirmedNote) ? 'marked'
+  const ownNote = addedComment(confirmedNote, own?.comment);
+  const status: DecisionStatus = confirmed && sameSet(choice, confirmed) && !ownNote ? 'confirmed'
+    : own && (!sameSet(choice, baseline) || ownNote) ? 'marked'
       : 'open';
   return {
     ...question, recommended,
     recommendation: entry?.recommendation?.trim() || null,
     reason: entry?.rationale?.trim() || null,
-    choice, confirmed, confirmedBy, confirmedNote, note, status,
+    choice, confirmed, confirmedNote,
+    noteBy: confirmedNote ? response?.commentBy?.trim() || DECISION_OWNER : null,
+    noteAt: confirmedNote ? response?.commentAt ?? null : null,
+    ownNote, note: withAddedComment(confirmedNote, ownNote), status,
   };
 }
 
@@ -148,6 +149,16 @@ export function decisionCounts(states: readonly DecisionState[]): DecisionCounts
 /** A question can be confirmed when it shows a choice the Dossier does not hold yet. */
 export function canConfirm(item: DecisionState): boolean {
   return item.status !== 'confirmed' && item.choice.length > 0;
+}
+
+/** The questions with an own answer; an open recommendation is not one of them (AGT-5555). */
+export function markedAnswers(states: readonly DecisionState[]): string[] {
+  return states.filter(item => item.status === 'marked' && canConfirm(item)).map(item => item.questionId);
+}
+
+/** Open questions first, then the confirmed ones, each group in the order of the Dossier. */
+export function railOrder(states: readonly DecisionState[]): DecisionState[] {
+  return [...states.filter(item => item.status !== 'confirmed'), ...states.filter(item => item.status === 'confirmed')];
 }
 
 /** Every question shows a confirmed choice; an own change after confirming reopens it. */
@@ -173,13 +184,20 @@ export function confirmationResponses(states: readonly DecisionState[],
   });
 }
 
-/** The states with one question's choice or note changed; the result is the new own answer set. */
+/** The recorded answers with one more paragraph below a comment; own answers that are not confirmed stay out. */
+export function addedNoteResponses(states: readonly DecisionState[], questionId: string, text: string): WorkbenchDecisionResponse[] {
+  return confirmationResponses(states, []).map(response => response.decisionId === questionId
+    ? { ...response, comment: withAddedComment(response.comment, text) } : response);
+}
+
+/** The states with one question's choice or own text changed; the result is the new own answer set. */
 export function withChoice(states: readonly DecisionState[], questionId: string,
   change: { optionIds?: readonly string[]; note?: string | null }): WorkbenchDecisionResponse[] {
   return states.map(item => {
     const target = item.questionId === questionId;
     const selectedOptionIds = target && change.optionIds ? selection(item, change.optionIds) : [...item.choice];
-    const note = target && change.note !== undefined ? change.note?.slice(0, MAX_NOTE) || null : item.note;
+    const note = target && change.note !== undefined
+      ? withAddedComment(item.confirmedNote, change.note?.slice(0, MAX_NOTE)) : item.note;
     return { decisionId: item.questionId, kind: item.kind, selectedOptionIds, comment: note };
   });
 }

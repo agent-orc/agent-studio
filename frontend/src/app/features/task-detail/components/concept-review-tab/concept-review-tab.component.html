@@ -37,7 +37,7 @@
     @default {
       @if (document(); as delivered) {
         <app-dossier-report-workspace [projectName]="job().projectName" [document]="delivered" [locked]="locked()"
-          [actor]="decider" [comments]="comments().length" (saved)="confirmed()">
+          [comments]="comments().length" (saved)="confirmed()">
           <div railFoot class="concept__approve" data-testid="concept-review-approve-bar">
             @if (approvedCards(); as cards) {
               <p class="concept__done" data-testid="concept-review-approved">

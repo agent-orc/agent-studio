@@ -31,7 +31,8 @@ const SETTLED = new Set(['decided', 'documented', 'archived']);
 export function readingQuestions(document: WorkbenchDocument, states: readonly DecisionState[],
   answered: ReadonlySet<string>): ReadingQuestion[] {
   const workbench = document.workbench;
-  if (!workbench.openDecisionCount || SETTLED.has(workbench.status)
+  // The server counts the open questions of a goal page also while the goal is active (AGT-5555).
+  if (!workbench.openDecisionCount || (workbench.kind !== 'goal' && SETTLED.has(workbench.status))
     || (workbench.decision?.state === 'succeeded' && (workbench.decision.outcome as string) !== 'record-only')) return [];
   const entries = workbench.decisionEntries ?? null;
   const open = entries?.filter(entry => entry.status === 'open') ?? null;

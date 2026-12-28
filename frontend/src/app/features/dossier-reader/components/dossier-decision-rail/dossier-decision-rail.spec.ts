@@ -21,7 +21,7 @@ const DOCUMENT = {
     <label data-option-id="window-30"><input type="radio" checked>30 days</label></section>`,
 } as unknown as WorkbenchDocument;
 
-async function mount(states: DecisionState[], locked = false) {
+async function mount(states: DecisionState[], locked = false, readonly = false) {
   await TestBed.configureTestingModule({
     imports: [DossierDecisionRailComponent],
     providers: [provideZonelessChangeDetection()],
@@ -29,7 +29,9 @@ async function mount(states: DecisionState[], locked = false) {
   const fixture = TestBed.createComponent(DossierDecisionRailComponent);
   fixture.componentRef.setInput('states', states);
   fixture.componentRef.setInput('locked', locked);
-  const events = { mark: [] as unknown[], confirm: [] as string[][], reveal: [] as string[] };
+  fixture.componentRef.setInput('readonly', readonly);
+  const events = { addNote: [] as unknown[], mark: [] as unknown[], confirm: [] as string[][], reveal: [] as string[] };
+  fixture.componentInstance.addNote.subscribe(value => events.addNote.push(value));
   fixture.componentInstance.mark.subscribe(value => events.mark.push(value));
   fixture.componentInstance.confirm.subscribe(value => events.confirm.push(value));
   fixture.componentInstance.reveal.subscribe(value => events.reveal.push(value));
@@ -50,7 +52,7 @@ describe('DossierDecisionRailComponent', () => {
     expect(text(rows[0].querySelector('[data-testid="dossier-rail-provenance"]'))).toBe('Recommendation');
     expect(rows[0].querySelector<HTMLInputElement>('[data-option-id="window-30"] input')!.checked).toBe(true);
     expect(rows[1].getAttribute('data-status')).toBe('confirmed');
-    expect((rows[1].querySelector('[data-testid="dossier-rail-confirm"]') as HTMLButtonElement).disabled).toBe(true);
+    expect(rows[1].querySelector('[data-testid="dossier-rail-confirm"]')).toBeNull();
   });
 
   it('marks a pick, confirms one question and jumps to the report', async () => {
@@ -80,15 +82,84 @@ describe('DossierDecisionRailComponent', () => {
     expect(text(row.querySelector('[data-testid="dossier-rail-provenance"]'))).toBe('Own choice · confirmed was A. Receipt');
   });
 
-  it('offers Confirm remaining for every unconfirmed question and takes nothing while locked', async () => {
-    const open = decisionStates({ ...DOCUMENT, workbench: { ...DOCUMENT.workbench, recordedResponses: [] } } as WorkbenchDocument);
-    const { host, events } = await mount(open);
-    (host.querySelector('[data-testid="dossier-rail-confirm-all"]') as HTMLButtonElement).click();
-    expect(events.confirm).toEqual([['window', 'ER-D2']]);
+  it('confirms marked answers only; a question without a marked option stays open', async () => {
+    const three = { ...DOCUMENT, workbench: { ...DOCUMENT.workbench, recordedResponses: [], decisionEntries: [
+      ...DOCUMENT.workbench.decisionEntries!,
+      { id: 'ER-D3', title: 'Reader', question: 'Who?', options: { A: 'Ada', B: 'Ben' }, recommended: null, status: 'open' }] } } as unknown as WorkbenchDocument;
+    const states = decisionStates(three, [
+      { decisionId: 'window', kind: 'single', selectedOptionIds: ['window-7'], comment: null },
+      { decisionId: 'ER-D3', kind: 'single', selectedOptionIds: ['B'], comment: null },
+    ]);
+    const { host, events } = await mount(states);
+    const button = host.querySelector('[data-testid="dossier-rail-confirm-all"]') as HTMLButtonElement;
+    expect(text(button)).toBe('Confirm 2 answers');
+    button.click();
+    expect(events.confirm).toEqual([['window', 'ER-D3']]);
 
     TestBed.resetTestingModule();
-    const locked = await mount(open, true);
+    const locked = await mount(states, true);
     expect((locked.host.querySelector('[data-testid="dossier-rail-confirm-all"]') as HTMLButtonElement).disabled).toBe(true);
     expect(locked.host.querySelector<HTMLFieldSetElement>('fieldset')!.disabled).toBe(true);
   });
+
+  it('shows open questions first and a confirmed one as question, choice and comment', async () => {
+    const { host, fixture } = await mount(decisionStates(recorded('Proof is cheap.')));
+    const rows = [...host.querySelectorAll('[data-testid="dossier-rail-item"]')];
+
+    expect(rows.map(row => row.getAttribute('data-question-id'))).toEqual(['ER-D2', 'window']);
+    expect(text(rows[0].querySelector('.rail__jump'))).toBe('2. Deletion proof');
+    expect(text(rows[1].querySelector('[data-testid="dossier-rail-choice"]'))).toBe('7 days');
+    expect(text(rows[1].querySelector('.rail__byline'))).toBe('Ada Owner, 27 Dec 2026, 09:15 UTC');
+    expect(text(rows[1].querySelector('.rail__text'))).toBe('Proof is cheap.');
+    expect(rows[1].querySelector('input, textarea')).toBeNull();
+
+    // The options stay in reach, so an answer can still change.
+    rows[1].querySelector<HTMLButtonElement>('[data-testid="dossier-rail-options-toggle"]')!.click();
+    fixture.detectChanges();
+    expect(rows[1].querySelectorAll('input')).toHaveLength(2);
+  });
+
+  it('adds a paragraph to a confirmed answer and closes the field once it is recorded', async () => {
+    const { host, fixture, events } = await mount(decisionStates(recorded('First.')));
+    document.body.append(host);
+    const row = () => host.querySelector('[data-question-id="window"]')!;
+    row().querySelector<HTMLButtonElement>('[data-testid="dossier-rail-add"]')!.click();
+    await fixture.whenStable();
+    const field = row().querySelector<HTMLTextAreaElement>('[data-testid="dossier-rail-add-text"]')!;
+    expect(document.activeElement).toBe(field);
+    const save = () => row().querySelector<HTMLButtonElement>('[data-testid="dossier-rail-add-save"]')!;
+    expect(save().disabled).toBe(true);
+    field.value = ' Second. ';
+    field.dispatchEvent(new Event('input'));
+    fixture.detectChanges();
+    save().click();
+    expect(events.addNote).toEqual([{ questionId: 'window', note: 'Second.' }]);
+
+    // A refused write leaves the text in the field.
+    fixture.componentRef.setInput('states', decisionStates(recorded('First.')));
+    await fixture.whenStable();
+    expect(row().querySelector<HTMLTextAreaElement>('[data-testid="dossier-rail-add-text"]')!.value).toBe(' Second. ');
+    fixture.componentRef.setInput('states', decisionStates(recorded('First.\n\nBen, 28 Dec 2026, 10:00 UTC:\nSecond.')));
+    await fixture.whenStable();
+    expect(row().querySelector('[data-testid="dossier-rail-add-text"]')).toBeNull();
+    expect(text(row().querySelector('.rail__text'))).toBe('First. Ben, 28 Dec 2026, 10:00 UTC: Second.');
+  });
+
+  it('shows question, options and answers without controls to a person who may not decide', async () => {
+    const { host } = await mount(decisionStates(recorded('First.')), false, true);
+
+    expect(host.querySelector('button, input, textarea, select')).toBeNull();
+    const answered = host.querySelector('[data-question-id="window"]')!;
+    expect([...answered.querySelectorAll('[data-testid="dossier-rail-option"]')].map(text)).toEqual(['7 days Answer', '30 days Recommended']);
+    expect(text(answered.querySelector('.rail__text'))).toBe('First.');
+    const open = host.querySelector('[data-question-id="ER-D2"]')!;
+    expect(text(open)).toContain('Proof?');
+    expect(open.querySelector('[data-testid="dossier-rail-answer"]')).toBeNull();
+  });
 });
+
+/** The Dossier with the window answered with 7 days and this comment. */
+function recorded(comment: string): WorkbenchDocument {
+  return { ...DOCUMENT, workbench: { ...DOCUMENT.workbench, recordedResponses: [{ decisionId: 'window', kind: 'single',
+    selectedOptionIds: ['window-7'], comment, commentBy: 'Ada Owner', commentAt: '2026-12-27T09:15:00Z' }] } } as WorkbenchDocument;
+}

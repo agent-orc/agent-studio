@@ -53,6 +53,10 @@
                       (input)="instruction.set($any($event.target).value)"></textarea>
           </label>
         }
+        @if (takesComment()) {
+          <app-comment-field testId="decide-comment" [value]="comment()" [maxLength]="commentLimit()" [disabled]="busy() || !!undo()"
+            (valueChange)="comment.set($event)" />
+        }
         <div class="m-list">
           <button type="button" class="m-row decide-row" aria-haspopup="dialog" data-testid="decide-details" (click)="detailsOpen.set(true)">
             <div><h3>{{ detailsLabel() }}</h3></div>

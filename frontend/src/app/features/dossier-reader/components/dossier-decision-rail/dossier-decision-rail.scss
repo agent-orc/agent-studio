@@ -4,7 +4,7 @@
 // UI-1: the decision rail. Flat rows, no left bar (DR-1), no tone wash for a calm
 // open state, tokens only so both themes follow (DR-16). Shared `.btn` actions,
 // one primary per question row (DR-20).
-:host { display: block; min-width: 0; height: 100%; }
+:host { display: block; min-width: 0; height: 100%; container: dossier-rail / inline-size; }
 
 .rail {
   display: flex;
@@ -114,23 +114,34 @@
 .rail__why { margin: var(--studio-spacing-0); color: var(--studio-fg-muted); font-size: var(--studio-compat-type-10); overflow-wrap: anywhere; }
 .rail__reason { color: var(--studio-fg-muted); }
 
-.rail__note { display: grid; gap: var(--studio-spacing-0); color: var(--studio-fg-muted); font-size: var(--studio-compat-type-10); }
-.rail__note textarea {
-  box-sizing: border-box;
-  width: 100%;
-  min-height: 28px;
-  padding: var(--studio-spacing-1) var(--studio-spacing-2);
-  border: 1px solid var(--studio-border);
+app-comment-field { color: var(--studio-fg-muted); font-size: var(--studio-compat-type-13); }
+
+.rail__open { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--studio-spacing-2); }
+.rail__side { display: grid; align-content: start; gap: var(--studio-spacing-2); min-width: 0; }
+
+// The recorded comment: who and when above the words as they were written.
+.rail__comment {
+  display: grid;
+  gap: var(--studio-spacing-1);
+  padding: var(--studio-spacing-2);
   border-radius: var(--studio-radius-sm);
-  background: var(--studio-bg-surface);
-  color: var(--studio-fg);
-  font: inherit;
-  font-size: var(--studio-compat-type-13);
-  resize: vertical;
+  background: var(--studio-bg-elevated);
 }
-.rail__note textarea:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 1px; }
+.rail__byline { margin: var(--studio-spacing-0); color: var(--studio-fg-muted); font-size: var(--studio-compat-type-10); font-variant-numeric: tabular-nums; }
+.rail__text { max-width: var(--studio-measure-prose); margin: var(--studio-spacing-0); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.rail__chosen { margin: var(--studio-spacing-0); color: var(--studio-fg-strong); font-weight: 600; overflow-wrap: anywhere; }
+.rail__answers { display: grid; gap: var(--studio-spacing-1); margin: var(--studio-spacing-0); padding-left: var(--studio-spacing-4); overflow-wrap: anywhere; }
+.rail__answers .rail__tag { margin-left: var(--studio-spacing-2); }
+.rail__actions { display: flex; flex-wrap: wrap; gap: var(--studio-spacing-2); }
+.rail__more { @include m.disclosure-control; justify-self: start; color: var(--studio-fg-muted); font: inherit; }
 
 .rail__foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--studio-spacing-1); }
 .rail__provenance { color: var(--studio-fg-muted); font-size: var(--studio-compat-type-10); overflow-wrap: anywhere; }
 
 .rail__empty { padding: var(--studio-spacing-3); color: var(--studio-fg-muted); }
+
+// On a wide surface the answer stands beside its reasons, not a screen above them.
+@container dossier-rail (min-width: 860px) {
+  .rail__open { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--studio-spacing-5); }
+}

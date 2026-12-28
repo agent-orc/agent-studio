@@ -172,7 +172,7 @@ describe('ConceptReviewTabComponent', () => {
     const { host } = await mount(card(TaskState.Completed), [document(DECIDED)]);
 
     expect((host.querySelector('[data-testid="concept-review-approve"]') as HTMLButtonElement).disabled).toBe(true);
-    expect(host.querySelector<HTMLFieldSetElement>('[data-testid="dossier-rail-item"] fieldset')!.disabled).toBe(true);
+    expect(host.querySelector<HTMLButtonElement>('[data-testid="dossier-rail-add"]')!.disabled).toBe(true);
     expect((host.querySelector('[data-testid="concept-comment-input"]') as HTMLTextAreaElement).disabled).toBe(true);
   });
 });

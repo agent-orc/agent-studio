@@ -708,7 +708,7 @@ public static class ProjectDocsEndpoints
         {
             "not-canonical" => Results.NotFound(result),
             "stale-revision" or "dirty-descriptor" or "operation-id-conflict"
-                or "already-settled" or "no-revision-card" => Results.Conflict(result),
+                or "already-settled" or "no-revision-card" or "comment-locked" => Results.Conflict(result),
             "validation" => Results.BadRequest(result),
             _ => Results.Json(result, statusCode: StatusCodes.Status500InternalServerError),
         };

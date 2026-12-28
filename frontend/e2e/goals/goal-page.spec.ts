@@ -1,15 +1,19 @@
+import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   exampleBoard, exampleCostAccount, exampleDecisions, exampleGoal, exampleJournal, examplePage,
-  examplePageDocument, exampleStatus,
+  examplePageDocument, exampleQuestionDocument, exampleStatus,
 } from '../../src/app/features/goals/testing/goal-page.fixture';
 import { fixtureMilestoneList } from '../../src/app/features/progress-story/testing/milestone-fixtures';
+import type { WorkbenchDecisionResponse } from '../../src/app/models/project-docs.model';
+import { WCAG_TAGS } from '../helpers/accessibility';
 import { setTheme } from '../helpers/theme';
 
 // AGT-5288: the goal page U1 (header) and U2 (milestone timeline), and Goals in the Work group (U9).
 // AGT-5289: U3 (cards by milestone) and U4 (problems and decisions, hard-limit escalations first).
+// AGT-5555: the decisions of the page document, answered on the goal page.
 // AGT-5290: U5 (journal with paging and kind filter), U6 (team) and U7 (costs).
 const resultDir = process.env.JOB_RESULTS_DIR ?? 'test-results/goals';
 test.use({ reducedMotion: 'reduce' });
@@ -32,10 +36,24 @@ const journalFirst = exampleJournal(50);
 const journalOlder = exampleJournal(4, undefined, 50);
 const journalCursor = `${journalFirst[49].at}|${journalFirst[49].id}`;
 
-interface MockOptions { pageDocument?: boolean; moves?: unknown[]; costAccount?: boolean; journalBefore?: (string | null)[] }
+const documentUrl = `/api/projects/${project.id}/workbenches/${examplePage.id}`;
 
-async function mockStudio(page: Page, role: 'owner' | 'operator', options: MockOptions = {}) {
-  const { moves = [], costAccount = true, journalBefore = [], pageDocument = false } = options;
+/** What the server stores: the first comment with name and time, a later paragraph signed below it. */
+function stored(before: readonly WorkbenchDecisionResponse[], response: WorkbenchDecisionResponse, actor: string): WorkbenchDecisionResponse {
+  const earlier = before.find(candidate => candidate.decisionId === response.decisionId);
+  if (!response.comment) return response;
+  if (!earlier?.comment) return { ...response, commentBy: actor, commentAt: stamp };
+  const added = response.comment.slice(earlier.comment.length).trim();
+  return { ...response, commentBy: earlier.commentBy, commentAt: earlier.commentAt,
+    comment: added ? `${earlier.comment}\n\n${actor}, 20 Jan 2027, 08:00 UTC:\n${added}` : earlier.comment };
+}
+
+interface MockOptions { pageDocument?: boolean; moves?: unknown[]; costAccount?: boolean; journalBefore?: (string | null)[];
+  /** The recorded answers of a page document with questions; a confirmation writes them as the server does. */
+  answers?: WorkbenchDecisionResponse[] }
+
+async function mockStudio(page: Page, role: 'owner' | 'operator' | 'viewer', options: MockOptions = {}) {
+  const { moves = [], costAccount = true, journalBefore = [], pageDocument = false, answers } = options;
   await page.route('**/hubs/v1/studio/negotiate**', route => route.fulfill({ json: {
     negotiateVersion: 1, connectionId: 'goal-mock', connectionToken: 'goal-mock',
     availableTransports: [{ transport: 'WebSockets', transferFormats: ['Text', 'Binary'] }] } }));
@@ -66,7 +84,13 @@ async function mockStudio(page: Page, role: 'owner' | 'operator', options: MockO
     if (path === goalUrl) return json(current);
     if (path === `${goalUrl}/status`) return json(current.state === 'paused'
       ? exampleStatus({ state: 'paused', continuesWhen: 'The Owner resumes the goal.', problems }) : exampleStatus({ problems }));
-    if (path === `/api/projects/${project.id}/workbenches/${examplePage.id}`) return json(examplePageDocument());
+    if (path === documentUrl) return json(answers ? exampleQuestionDocument([...answers]) : examplePageDocument());
+    // The write names the project by its display name.
+    if (answers && path.includes(`/workbenches/${examplePage.id}/decisions/`)) {
+      const { actor, responses } = route.request().postDataJSON() as { actor: string; responses: WorkbenchDecisionResponse[] };
+      if (path.endsWith('/confirm')) answers.splice(0, answers.length, ...responses.map(response => stored(answers, response, actor)));
+      return json({ success: true, revision: 'r2', fingerprint: 'f2', decisionStage: 'succeeded', responses: answers });
+    }
     if (path === `${goalUrl}/decisions`) return json(exampleDecisions());
     if (path === `${goalUrl}/journal`) {
       const before = url.searchParams.get('before');
@@ -249,6 +273,144 @@ for (const [device, viewport] of [
     expect(pageErrors).toEqual([]);
   });
 }
+
+for (const [device, viewport] of [
+  ['1440', { width: 1440, height: 900 }], ['390', { width: 390, height: 844 }],
+] as const) {
+  test(`the Owner answers the decisions of a goal on its page at ${device} px`, async ({ page }) => {
+    test.setTimeout(90_000);
+    await page.setViewportSize(viewport);
+    await page.clock.setFixedTime(new Date(stamp));
+    const answers: WorkbenchDecisionResponse[] = [];
+    await mockStudio(page, 'owner', { pageDocument: true, answers });
+    await page.goto(`/#/goals/${project.id}/${goal.key}`, { waitUntil: 'domcontentloaded' });
+    const view = page.getByTestId('goal-page');
+    const rail = view.getByTestId('goal-decisions-rail');
+    const row = (id: string) => rail.locator(`[data-testid="dossier-rail-item"][data-question-id="${id}"]`);
+    const report = view.frameLocator('[data-testid="dossier-report-frame"]');
+    const capture = async (name: string) => {
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+      for (const element of [view, rail, rail.getByTestId('dossier-decision-rail')])
+        expect(await element.evaluate(node => node.scrollWidth - node.clientWidth), name).toBeLessThanOrEqual(0);
+      mkdirSync(resultDir, { recursive: true });
+      for (const theme of ['light', 'dark'] as const) {
+        await setTheme(page, theme);
+        // The colours change over a short time; measure and capture where they end.
+        await page.evaluate(() => Promise.all(document.getAnimations()
+          .filter(animation => animation.effect?.getComputedTiming().iterations !== Infinity).map(animation => animation.finished)));
+        const axe = await new AxeBuilder({ page }).include('[data-testid="goal-decisions-rail"]').withTags([...WCAG_TAGS]).analyze();
+        expect(axe.violations.map(({ id, nodes }) => [id, nodes.map(node => node.target)]), `${name} ${theme}`).toEqual([]);
+        await view.getByTestId('goal-page-header').scrollIntoViewIfNeeded();
+        await page.screenshot({ animations: 'disabled', path: join(resultDir, `goal-decisions-${name}-page-${device}-${theme}.png`) });
+        // A taller window shows the whole rail, which the page otherwise scrolls.
+        await page.setViewportSize({ ...viewport, height: 2200 });
+        await rail.screenshot({ animations: 'disabled', path: join(resultDir, `goal-decisions-${name}-${device}-${theme}.png`) });
+        await page.setViewportSize(viewport);
+      }
+    };
+    await expect(rail.getByTestId('dossier-rail-item')).toHaveCount(3);
+    await expect(report.getByRole('heading', { name: examplePage.title })).toBeVisible();
+    const header = (await view.getByTestId('goal-page-header').boundingBox())!;
+    const place = (await rail.boundingBox())!;
+    expect(place.y).toBeGreaterThanOrEqual(header.y + header.height);
+    expect(place.y + place.height).toBeLessThanOrEqual((await view.getByTestId('goal-document').boundingBox())!.y);
+    await capture('open');
+
+    // A choice in the document shows in the rail, and the other way round.
+    await report.getByText('Sunday morning').click();
+    await expect(row('window')).toHaveAttribute('data-status', 'marked');
+    await expect(row('window').getByRole('radio', { name: 'Sunday morning' })).toBeChecked();
+    await row('old-host').getByRole('radio', { name: 'One week' }).check();
+    await expect(report.locator('[data-decision-id="old-host"] [data-option-id="week"] input')).toBeChecked();
+
+    // The comment starts with four rows, grows to twelve and then scrolls.
+    const comment = row('window').getByRole('textbox', { name: 'Comment' });
+    const height = () => comment.evaluate((node: HTMLTextAreaElement) => node.clientHeight);
+    await expect(comment).toHaveAttribute('rows', '4');
+    const four = await height();
+    await comment.fill(Array.from({ length: 9 }, (_, index) => `Reason ${index + 1}.`).join('\n'));
+    await expect(comment).toHaveAttribute('rows', '9');
+    expect(await height()).toBeGreaterThan(four);
+    await comment.fill(Array.from({ length: 30 }, (_, index) => `Reason ${index + 1}.`).join('\n'));
+    await expect(comment).toHaveAttribute('rows', '12');
+    expect(await comment.evaluate(node => node.scrollHeight > node.clientHeight)).toBe(true);
+    await comment.fill('The office is closed on Sunday.');
+    await expect(comment).toHaveAttribute('rows', '4');
+    await capture('marked');
+
+    await rail.getByRole('button', { name: 'Confirm 2 answers' }).click();
+    await expect(row('window')).toHaveAttribute('data-status', 'confirmed');
+    await expect(row('old-host')).toHaveAttribute('data-status', 'confirmed');
+    await expect(row('M-D3'), 'a question without a marked option stays open').toHaveAttribute('data-status', 'open');
+    expect(answers.map(answer => [answer.decisionId, answer.selectedOptionIds])).toEqual([['window', ['sunday']], ['old-host', ['week']]]);
+    await expect(rail.getByTestId('dossier-rail-item').first()).toHaveAttribute('data-question-id', 'M-D3');
+    await expect(row('window').getByTestId('dossier-rail-recorded-comment')).toContainText('Studio owner, 20 Jan 2027, 08:00 UTC');
+
+    await row('window').getByTestId('dossier-rail-add').click();
+    await expect(row('window').getByRole('textbox', { name: 'Comment' })).toBeFocused();
+    await row('window').getByRole('textbox', { name: 'Comment' }).fill('The hosting lead agrees.');
+    await capture('adding');
+    await row('window').getByTestId('dossier-rail-add-save').click();
+    await expect(row('window').getByTestId('dossier-rail-add-text')).toHaveCount(0);
+    await expect(row('window').getByTestId('dossier-rail-recorded-comment')).toContainText('The office is closed on Sunday.');
+    await expect(row('window').getByTestId('dossier-rail-recorded-comment')).toContainText('The hosting lead agrees.');
+    await capture('answered');
+  });
+}
+
+test('the decisions of a goal are answered with the keyboard only', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.clock.setFixedTime(new Date(stamp));
+  const answers: WorkbenchDecisionResponse[] = [];
+  await mockStudio(page, 'owner', { pageDocument: true, answers });
+  await page.goto(`/#/goals/${project.id}/${goal.key}`, { waitUntil: 'domcontentloaded' });
+  const row = page.locator('[data-testid="dossier-rail-item"][data-question-id="window"]');
+  /** Tab on until this control has the focus; a control out of the tab order fails here. */
+  const tabTo = async (testId: string) => {
+    for (let step = 0; step < 30; step++) {
+      if (await row.getByTestId(testId).evaluateAll(nodes => nodes.some(node => node.contains(document.activeElement)))) return;
+      await page.keyboard.press('Tab');
+    }
+    throw new Error(`${testId} was not reached with Tab`);
+  };
+  await row.getByTestId('dossier-rail-jump').focus();
+  await tabTo('dossier-rail-option');
+  await page.keyboard.press('ArrowDown');
+  await expect(row).toHaveAttribute('data-status', 'marked');
+  await tabTo('dossier-rail-comment');
+  await page.keyboard.type('The office is closed on Sunday.');
+  await tabTo('dossier-rail-confirm');
+  await page.keyboard.press('Enter');
+  await expect(row).toHaveAttribute('data-status', 'confirmed');
+  expect(answers).toMatchObject([{ decisionId: 'window', selectedOptionIds: ['sunday'], comment: 'The office is closed on Sunday.' }]);
+
+  await expect(row.getByTestId('dossier-rail-add')).toBeEnabled();
+  await page.locator('[data-rail-list]').focus();
+  await tabTo('dossier-rail-add');
+  await page.keyboard.press('Enter');
+  await expect(row.getByTestId('dossier-rail-add-text')).toBeFocused();
+  await page.keyboard.type('The hosting lead agrees.');
+  await tabTo('dossier-rail-add-save');
+  await page.keyboard.press('Enter');
+  await expect(row.getByTestId('dossier-rail-recorded-comment')).toContainText('The hosting lead agrees.');
+});
+
+test('a person who may not decide sees question, options and answers without controls', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.clock.setFixedTime(new Date(stamp));
+  await mockStudio(page, 'viewer', { pageDocument: true, answers: [{ decisionId: 'window', kind: 'single', selectedOptionIds: ['sunday'],
+    comment: 'The office is closed on Sunday.', commentBy: 'Ada Owner', commentAt: stamp }] });
+  await page.goto(`/#/goals/${project.id}/${goal.key}`, { waitUntil: 'domcontentloaded' });
+  const rail = page.getByTestId('goal-decisions-rail');
+  await expect(rail.getByTestId('dossier-rail-readonly')).toBeVisible();
+  await expect(rail.getByTestId('dossier-rail-option')).toHaveCount(6);
+  await expect(rail.getByTestId('dossier-rail-recorded-comment')).toContainText('Ada Owner, 20 Jan 2027, 08:00 UTC');
+  await expect(rail.locator('button, input, textarea')).toHaveCount(0);
+  const axe = await new AxeBuilder({ page }).include('[data-testid="goal-decisions-rail"]').withTags([...WCAG_TAGS]).analyze();
+  expect(axe.violations).toEqual([]);
+  mkdirSync(resultDir, { recursive: true });
+  await rail.screenshot({ animations: 'disabled', path: join(resultDir, 'goal-decisions-readonly-1440-light.png') });
+});
 
 test('the costs area says the cost account is not available yet on 404', async ({ page }) => {
   const pageErrors: string[] = [];

@@ -1,5 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { DecideListService, countText } from '../../../../decide';
+import { mobileRoutePath } from '../../../models/mobile-route';
 import { MobileLinkDirective } from '../../../kit/mobile-link/mobile-link';
 import { MobilePageComponent } from '../../../kit/mobile-page/mobile-page';
 import { MobileStateComponent } from '../../../kit/mobile-state/mobile-state';
@@ -23,6 +25,7 @@ export class TeamGoalComponent {
 
   private readonly team = inject(TeamBriefService);
   private readonly route = inject(MobileRouteService);
+  private readonly decide = inject(DecideListService);
   protected readonly state = signal<'loading' | 'ready' | 'gone' | 'error' | 'offline'>('loading');
   private readonly detail = signal<TeamGoalDetail | null>(null);
   /** Counts the reads, so a late answer for an earlier goal is dropped. */
@@ -47,12 +50,31 @@ export class TeamGoalComponent {
   protected readonly title = computed(() => this.view()?.goal.title
     ?? this.team.brief()?.goals.find(goal => goal.project === this.project() && goal.key === this.goalKey())?.title ?? 'Goal');
 
+  /** The questions in the document of the goal that wait for this person (AGT-5555). */
+  protected readonly waiting = computed(() => {
+    const page = this.detail()?.page;
+    const items = page ? this.decide.ofDocument(page.project, page.key) : [];
+    return items.length === 0 ? null : {
+      text: countText(items.length, 'decision waits for you', 'decisions wait for you'),
+      href: '#' + mobileRoutePath({ page: 'decide', subPath: [items[0].occurrenceId] }), items,
+    };
+  });
+
   constructor() {
     effect(() => {
       this.project();
       this.goalKey();
       untracked(() => void this.load());
     });
+  }
+
+  /** A plain tap walks through these questions only. */
+  protected openDecisions(event: MouseEvent): void {
+    const items = this.waiting()?.items;
+    if (!items || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    this.decide.walkThrough(items);
+    this.route.open('decide', [items[0].occurrenceId]);
   }
 
   protected back(): void {
@@ -63,6 +85,7 @@ export class TeamGoalComponent {
     const read = ++this.reads;
     this.detail.set(null);
     this.state.set('loading');
+    void this.decide.load();
     try {
       const detail = await this.team.goal(this.project(), this.goalKey());
       if (read !== this.reads) return;

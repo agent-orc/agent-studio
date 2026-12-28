@@ -1,3 +1,6 @@
+using System.Globalization;
+using System.Text.Json.Serialization;
+
 namespace AgentStudio.Docs;
 
 /// <summary>
@@ -80,6 +83,57 @@ public static class WorkbenchDecisionContracts
         return null;
     }
 
+    /// <summary>
+    /// The comments of an answer set as they are stored (AGT-5555). The comment
+    /// of a recorded answer keeps its text, its name and its time: a request may
+    /// repeat it, leave it out, or put a paragraph below it. The added paragraph
+    /// gets the name and time of this request. Any other text is refused. The
+    /// name and time a client sends are never taken over.
+    /// </summary>
+    /// <param name="keepOmitted">Whether a commented answer the request does not name stays recorded.</param>
+    public static (List<WorkbenchDecisionResponse> Responses, string? Error) KeepComments(
+        IReadOnlyList<WorkbenchDecisionResponse> responses, IReadOnlyList<WorkbenchDecisionResponse> recorded,
+        string actor, DateTime atUtc, bool keepOmitted)
+    {
+        var locked = recorded.Where(HasLockedComment)
+            .GroupBy(response => response.DecisionId, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.Last(), StringComparer.Ordinal);
+        var kept = new List<WorkbenchDecisionResponse>();
+        foreach (var response in responses)
+        {
+            var comment = PlainLines(response.Comment);
+            if (!locked.Remove(response.DecisionId, out var earlier))
+            {
+                var signed = comment != null && response.SelectedOptionIds.Count > 0;
+                kept.Add(response with
+                {
+                    Comment = comment,
+                    CommentBy = signed ? actor : null,
+                    CommentAt = signed ? atUtc.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture) : null,
+                });
+                continue;
+            }
+            var text = PlainLines(earlier.Comment)!;
+            if (comment != null && comment != text)
+            {
+                if (!comment.StartsWith(text + "\n", StringComparison.Ordinal))
+                    return ([], $"The earlier comment on '{response.DecisionId}' cannot be changed. Keep it and add a paragraph below it.");
+                var time = atUtc.ToString("d MMM yyyy, HH:mm", CultureInfo.InvariantCulture);
+                text = $"{text}\n\n{actor}, {time} UTC:\n{comment[text.Length..].Trim()}";
+            }
+            kept.Add(response with { Comment = text, CommentBy = earlier.CommentBy, CommentAt = earlier.CommentAt });
+        }
+        if (keepOmitted) kept.AddRange(locked.Values);
+        return (kept, null);
+    }
+
+    /// <summary>A comment is fixed once an answer was recorded with it; a note without an answer is still a draft.</summary>
+    private static bool HasLockedComment(WorkbenchDecisionResponse response) =>
+        !string.IsNullOrWhiteSpace(response.Comment) && (response.SelectedOptionIds.Count > 0 || response.CommentAt != null);
+
+    private static string? PlainLines(string? text) =>
+        string.IsNullOrWhiteSpace(text) ? null : text.Replace("\r\n", "\n", StringComparison.Ordinal).Trim();
+
     private static bool SafeMarkupId(string? value) =>
         value is { Length: >= 1 and <= 80 }
         && value.All(character => char.IsAsciiLetterOrDigit(character) || character is '-' or '_');
@@ -129,6 +183,12 @@ public sealed record WorkbenchDecisionResponse
     public string Kind { get; init; } = "";
     public List<string> SelectedOptionIds { get; init; } = [];
     public string? Comment { get; init; }
+    /// <summary>Who wrote the first paragraph of <see cref="Comment"/>; written by the server (AGT-5555).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CommentBy { get; init; }
+    /// <summary>When that paragraph was recorded, as an ISO UTC timestamp.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CommentAt { get; init; }
 }
 
 /// <summary>

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { DocumentDecisionEntry, WorkbenchDecisionResponse, WorkbenchDocument } from '../../../models/project-docs.model';
 import {
   allConfirmed, canConfirm, changedQuestion, choiceLabels, confirmationResponses, decisionCounts, decisionStates,
-  reportResponses, withChoice,
+  addedNoteResponses, markedAnswers, railOrder, reportResponses, withChoice,
 } from './decision-state.model';
 
 const HTML = `<!DOCTYPE html><html><body>
@@ -69,7 +69,7 @@ describe('dossier decision states', () => {
 
     const recorded = decisionStates(doc([ENTRY, PROOF], [own('window', ['window-7'], 'Short is enough.')]),
       [own('window', ['window-7'], 'Short is enough.')]);
-    expect(recorded[0]).toMatchObject({ status: 'confirmed', confirmed: ['window-7'], confirmedBy: 'Owner', note: 'Short is enough.' });
+    expect(recorded[0]).toMatchObject({ status: 'confirmed', confirmed: ['window-7'], note: 'Short is enough.' });
     expect(canConfirm(recorded[0])).toBe(false);
     expect(decisionCounts(recorded)).toEqual({ total: 2, confirmed: 1, marked: 0, open: 1 });
   });
@@ -95,6 +95,20 @@ describe('dossier decision states', () => {
     expect(allConfirmed(all)).toBe(true);
   });
 
+  it('puts open questions first in the rail and names only marked answers for one confirmation', () => {
+    const recorded = [own('window', ['window-7'], 'Short is enough.')];
+    const states = decisionStates(doc([ENTRY, PROOF], recorded));
+    expect(railOrder(states).map(item => item.questionId)).toEqual(['ER-D2', 'window']);
+    expect(markedAnswers(states)).toEqual([]);
+    expect(markedAnswers(decisionStates(doc([ENTRY, PROOF], recorded), [own('ER-D2', ['B'])]))).toEqual(['ER-D2']);
+  });
+
+  it('puts an added paragraph below the recorded text of its answer only', () => {
+    const states = decisionStates(doc([ENTRY, PROOF], [own('window', ['window-7'], 'Short is enough.'), own('ER-D2', ['A'], 'Yes.')]));
+    expect(addedNoteResponses(states, 'window', ' More. ')).toEqual([
+      own('window', ['window-7'], 'Short is enough.\n\nMore.'), own('ER-D2', ['A'], 'Yes.')]);
+  });
+
   it('drops superseded entries and reads a decided entry as confirmed', () => {
     const states = decisionStates(doc([
       { ...ENTRY, status: 'superseded' },
@@ -103,7 +117,7 @@ describe('dossier decision states', () => {
 
     expect(states.map(item => item.questionId)).toEqual(['window', 'ER-D2']);
     expect(states[0].recommendation).toBeNull();
-    expect(states[1]).toMatchObject({ status: 'confirmed', confirmed: ['B'], confirmedBy: 'Lead' });
+    expect(states[1]).toMatchObject({ status: 'confirmed', confirmed: ['B'] });
   });
 
   it('changes one question in the own answer set and keeps a single choice single', () => {

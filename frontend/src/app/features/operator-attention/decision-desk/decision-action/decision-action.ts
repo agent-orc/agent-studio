@@ -9,6 +9,7 @@ import type { PrepareWorkbenchDecisionRequest, WorkbenchDecisionResult } from '.
 import { AuthSessionState } from '../../../../services/auth.service';
 import { PublicDemoModeService } from '../../../../services/public-demo-mode.service';
 import { TaskService } from '../../../../services/task.service';
+import { recordedComment, withAddedComment } from '../../../../services/workbench-decision-comment.util';
 import { WorkbenchDecisionStore } from '../../../../services/workbench-decision.store';
 import { createOperationId } from '../../../project-detail/components/workbench-decision-panel/workbench-decision-panel.util';
 import { laneName } from '../../../../models/lane-presentation';
@@ -225,7 +226,8 @@ export class DecisionActionComponent {
           responses: [
             ...(detail.dossierResponses ?? []).filter(response => response.decisionId !== detail.decisionId),
             { decisionId: detail.decisionId!, kind: detail.decisionKind!, selectedOptionIds: preview.draft.ids,
-              comment: preview.draft.reason.trim() },
+              comment: withAddedComment(recordedComment(detail.dossierResponses?.find(response => response.decisionId === detail.decisionId)),
+                preview.draft.reason) },
           ],
         };
         const prepared = await firstValueFrom(this.dossiers.prepare(detail.project!, detail.subjectKey, request));

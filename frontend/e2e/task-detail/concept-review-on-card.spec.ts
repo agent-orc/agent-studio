@@ -237,7 +237,9 @@ async function confirm(page: Page, questionId: string): Promise<void> {
   const answer = await confirmed;
   expect(answer.status(), await answer.text()).toBe(200);
   await expect(row).toHaveAttribute('data-status', 'confirmed', { timeout: 30_000 });
-  await expect(row.getByTestId('dossier-rail-provenance')).toContainText('Confirmed by Owner');
+  // The answer is recorded: its choice stands as text, and only a paragraph can be added to the comment.
+  await expect(row.getByTestId('dossier-rail-choice')).toBeVisible();
+  await expect(row.getByTestId('dossier-rail-add')).toBeVisible();
 }
 
 async function captureDesk(page: Page, concept: Planted, theme: Theme,

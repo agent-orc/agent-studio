@@ -1,0 +1,6 @@
+<label class="comment">
+  <span class="comment__label">Comment</span>
+  <textarea #field [attr.rows]="rows" [maxLength]="maxLength()" [attr.data-testid]="testId()" [attr.aria-describedby]="helpId"
+            [disabled]="disabled()" (input)="write()"></textarea>
+</label>
+<p class="comment__help" [id]="helpId">Say why, or what must be different.</p>

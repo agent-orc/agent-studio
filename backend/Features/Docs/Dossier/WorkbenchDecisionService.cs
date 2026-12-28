@@ -152,7 +152,7 @@ public sealed class WorkbenchDecisionService
             Revision = snapshot.Revision,
             Fingerprint = snapshot.Fingerprint,
             TaskDraft = gate.Draft,
-            Responses = body.Responses,
+            Responses = gate.Responses,
         };
     }
 
@@ -299,7 +299,9 @@ public sealed class WorkbenchDecisionService
         var recordOnly = body.Outcome == "record-only";
         var archive = body.Outcome == "archive";
         var rework = body.Outcome == "rework";
-        var at = DateTime.UtcNow;
+        // The page of a goal stays in its state: answering a question does not move it (AGT-5555).
+        var goalPage = recordOnly && snapshot.Item.Kind == GoalDocumentPolicy.Kind;
+        var at = gate.At;
         var now = at.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'");
         var actor = body.Actor.Trim();
         var note = rework
@@ -329,7 +331,7 @@ public sealed class WorkbenchDecisionService
             Actor = actor,
             DecidedAt = rework ? null : now,
             SpawnedTaskKeys = spawned,
-            Responses = body.Responses,
+            Responses = gate.Responses,
             CliType = body.CliType?.Trim(),
             Model = body.Model?.Trim(),
             ThinkingLevel = body.ThinkingLevel?.Trim(),
@@ -382,7 +384,7 @@ public sealed class WorkbenchDecisionService
             // schema v1 still carries most Dossiers. Its visibility hangs on
             // the flat status field; the receipt above rides along so a later
             // migration to v2 keeps the provenance.
-            descriptor["status"] = rework || recordOnly ? "decision-pending" : archive ? "archived" : "decided";
+            if (!goalPage) descriptor["status"] = rework || recordOnly ? "decision-pending" : archive ? "archived" : "decided";
             descriptor["updatedAt"] = now;
             descriptor["editedBy"] = actor;
             if (rework || recordOnly)
@@ -392,7 +394,8 @@ public sealed class WorkbenchDecisionService
                     history = [];
                     descriptor["lifecycleHistory"] = history;
                 }
-                history.Add(DecisionRecordService.HistoryEntry("review-requested", actor, now, note));
+                history.Add(DecisionRecordService.HistoryEntry(
+                    goalPage ? snapshot.Item.State ?? snapshot.Item.Status : "review-requested", actor, now, note));
             }
         }
 
@@ -443,7 +446,7 @@ public sealed class WorkbenchDecisionService
         }
 
         var revision = mutation.CommitSha ?? snapshot.Revision;
-        var currentStatus = rework || recordOnly ? "decision-pending" : archive ? "archived" : "decided";
+        var currentStatus = goalPage ? snapshot.Item.Status : rework || recordOnly ? "decision-pending" : archive ? "archived" : "decided";
         _notifier?.PublishDecisionRecorded(projectName, id, snapshot.Item.Status, currentStatus);
 
         return new WorkbenchDecisionResult
@@ -457,7 +460,7 @@ public sealed class WorkbenchDecisionService
             Fingerprint = WorkbenchCatalogueService.ComputeWorkbenchFingerprint(
                 snapshot.DescriptorPath, snapshot.EntryPath),
             SpawnedTaskKeys = spawned,
-            Responses = body.Responses,
+            Responses = gate.Responses,
             TaskDraft = gate.Draft,
         };
     }
@@ -489,7 +492,13 @@ public sealed class WorkbenchDecisionService
     private sealed record GateResult(
         WorkbenchDecisionResult? Failure,
         WorkbenchMutationSnapshot? Snapshot = null,
-        WorkbenchTaskDraft? Draft = null);
+        WorkbenchTaskDraft? Draft = null)
+    {
+        /// <summary>The answer set as it is stored, with the earlier comments and their names and times.</summary>
+        public List<WorkbenchDecisionResponse> Responses { get; init; } = [];
+        /// <summary>The time of this request, also named in an added comment.</summary>
+        public DateTime At { get; init; }
+    }
 
     /// <summary>
     /// The shared admission check of both phases: payload shape, canonical
@@ -600,7 +609,9 @@ public sealed class WorkbenchDecisionService
                 })
                 : new(Failure(id, operationId, "already-settled",
                     "This Dossier already carries a settled decision."));
-        if (snapshot.Item.Status is "decided" or "documented" or "archived")
+        var answersGoalPage = outcome == "record-only"
+            && GoalDocumentPolicy.TakesAnswers(snapshot.Item.Kind, snapshot.Item.Status, snapshot.SchemaVersion);
+        if (!answersGoalPage && snapshot.Item.Status is ("decided" or "documented" or "archived"))
             return new(Failure(id, operationId, "already-settled",
                 "This Dossier already carries a settled decision."));
         if (_catalogue.OperationIdOwnedByAnotherWorkbench(projectName, operationId, id))
@@ -614,7 +625,18 @@ public sealed class WorkbenchDecisionService
         if (staleness != null)
             return new(Failure(id, operationId, "stale-revision", staleness));
 
-        return new(null, snapshot, draft);
+        var at = DateTime.UtcNow;
+        // The comments of a revision request belong to that round, not to a recorded answer.
+        var (kept, commentError) = WorkbenchDecisionContracts.KeepComments(responses,
+            outcome == "rework" ? [] : snapshot.Item.RecordedResponses, actor.Trim(), at, keepOmitted: outcome == "record-only");
+        if (commentError != null)
+            return new(Failure(id, operationId, "comment-locked", commentError));
+        // An added paragraph can make a comment longer than a stored one may be.
+        var keptError = WorkbenchDecisionContracts.ValidateResponses(kept, allowPartial: outcome is "rework" or "record-only");
+        if (keptError != null)
+            return new(Failure(id, operationId, "validation", keptError));
+
+        return new(null, snapshot, draft) { Responses = kept, At = at };
     }
 
     private static string? TryReadDescriptorText(string descriptorPath)

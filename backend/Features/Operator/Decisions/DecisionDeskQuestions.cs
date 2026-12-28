@@ -110,11 +110,13 @@ internal sealed partial class DecisionDeskReadModel
             ? DeskEvidence<DeskRecommendation>.Known(new(advised.Id, Text(FirstText(
                 element?.QuerySelector("[data-recommendation-reason], .consequence")?.TextContent, advised.Consequences)), owner))
             : DeskEvidence<DeskRecommendation>.Unavailable();
-        var choice = response is not null && (receipt?.State == "succeeded" || point?.Decided == true)
-            ? new DeskChoice(response.SelectedOptionIds, Text(response.Comment), receipt?.ConfirmedBy,
-                ParseDate(receipt?.DecidedAt ?? receipt?.ConfirmedAt))
+        // On the page of a goal each recorded answer closes its question (AGT-5555).
+        var answeredGoalQuestion = receipt is null && workbench.Kind == GoalDocumentPolicy.Kind && response?.SelectedOptionIds.Count > 0;
+        var choice = response is not null && (answeredGoalQuestion || receipt?.State == "succeeded" || point?.Decided == true)
+            ? new DeskChoice(response.SelectedOptionIds, Text(response.Comment), receipt?.ConfirmedBy ?? response.CommentBy,
+                ParseDate(receipt?.DecidedAt ?? receipt?.ConfirmedAt ?? response.CommentAt))
             {
-                Effect = receipt?.Outcome == "record-only" ? "recorded" : receipt?.Action,
+                Effect = answeredGoalQuestion || receipt?.Outcome == "record-only" ? "recorded" : receipt?.Action,
                 EffectReason = receipt?.Failure,
             } : null;
         var pending = workbench.OpenDecisionCount > 0 && point?.Decided != true && choice is null;
@@ -164,7 +166,8 @@ internal sealed partial class DecisionDeskReadModel
         }
         if (catalogue is null) return null;
         var questions = new List<(WorkbenchListItem, DecisionDeskDetail)>();
-        foreach (var workbench in catalogue.Items.Where(item => item.Status == "decision-pending" && item.OpenDecisionCount > 0))
+        foreach (var workbench in catalogue.Items.Where(item => item.OpenDecisionCount > 0
+            && (item.Status == "decision-pending" || GoalDocumentPolicy.TakesAnswers(item.Kind, item.Status))))
         {
             ct.ThrowIfCancellationRequested();
             var document = read(workbench.Id);

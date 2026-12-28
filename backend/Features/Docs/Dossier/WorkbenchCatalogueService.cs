@@ -653,6 +653,7 @@ public sealed class WorkbenchCatalogueService
                     throw new InvalidDataException($"HTML exceeds the {MaxHtmlBytes / (1024 * 1024)} MiB Dossier limit.");
                 var repoRel = Path.GetRelativePath(root, full).Replace('\\', '/');
                 var decisions = DocumentDecisionEntries.Read(obj);
+                var recorded = ReadRecordedResponses(obj);
                 result.Add(new WorkbenchListItem(id, title, summary, status, phase,
                     updated.UtcDateTime, repoRel, true, null, DescriptorTaskKeys(obj))
                 {
@@ -698,9 +699,11 @@ public sealed class WorkbenchCatalogueService
                     DecisionEntries = decisions,
                     DecisionRevision = decisions is { Count: > 0 } ? ComputeDescriptorFingerprint(descriptorText) : null,
                     AssumedDecisionCount = decisions?.Count(entry => entry.Status == "assumed") ?? 0,
-                    OpenDecisionCount = decisions?.Count(entry => entry.Status == "open") ?? OpenDecisionCount(full, status, phase,
-                        lifecycleState ?? LifecycleFromStatus(status, phase)),
-                    RecordedResponses = ReadRecordedResponses(obj),
+                    OpenDecisionCount = kind == GoalDocumentPolicy.Kind
+                        ? OpenGoalQuestions(full, status, schema, decisions, recorded)
+                        : decisions?.Count(entry => entry.Status == "open") ?? OpenDecisionCount(full, status, phase,
+                            lifecycleState ?? LifecycleFromStatus(status, phase)),
+                    RecordedResponses = recorded,
                     Review = review,
                     Findings = findings.ToArray(),
                 });
@@ -1108,6 +1111,35 @@ public sealed class WorkbenchCatalogueService
         }
     }
 
+    /// <summary>
+    /// The questions on the page of a goal without a recorded answer (AGT-5555).
+    /// The page has no promotion decision that closes them, so each recorded
+    /// answer closes its own question.
+    /// </summary>
+    private static int OpenGoalQuestions(string entrypoint, string status, int schema,
+        IReadOnlyList<DocumentDecisionEntry>? entries, IReadOnlyList<WorkbenchDecisionResponse> recorded)
+    {
+        if (!GoalDocumentPolicy.TakesAnswers(GoalDocumentPolicy.Kind, status, schema)) return 0;
+        var answered = GoalDocumentPolicy.Answered(recorded);
+        if (entries != null)
+            return entries.Count(entry => entry.Status == "open" && !answered.Contains(entry.Id)
+                && !(entry.DecisionId is { } id && answered.Contains(id)));
+        try
+        {
+            return WorkbenchDecisionPointCounter.Points(ReadHtmlWithinLimit(entrypoint) ?? "", includeDecided: false)
+                .Count(point => !answered.Contains(point.Id));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            SilentCatch.Note(ex, "The questions on the page of a goal could not be counted.");
+            return 0;
+        }
+    }
+
+    /// <summary>
+    /// The recorded answers. A receipt from before AGT-5555 has one name and
+    /// time for all of them, which then stand for each comment.
+    /// </summary>
     private static List<WorkbenchDecisionResponse> ReadRecordedResponses(JsonElement descriptor)
     {
         if (!descriptor.TryGetProperty("decision", out var decision)
@@ -1115,8 +1147,11 @@ public sealed class WorkbenchCatalogueService
             || !decision.TryGetProperty("outcome", out var outcome)
             || outcome.GetString() != "record-only"
             || !decision.TryGetProperty("responses", out var responses)) return [];
-        return responses.Deserialize<List<WorkbenchDecisionResponse>>(
+        var recorded = responses.Deserialize<List<WorkbenchDecisionResponse>>(
             new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? [];
+        var (by, at) = (OptionalString(decision, "confirmedBy"), OptionalString(decision, "confirmedAt"));
+        return recorded.Select(response => response.CommentAt == null && response.SelectedOptionIds.Count > 0
+            && !string.IsNullOrWhiteSpace(response.Comment) ? response with { CommentBy = by, CommentAt = at } : response).ToList();
     }
 
     private static bool ChangeTouchesPath(string changedPath, string targetPath)

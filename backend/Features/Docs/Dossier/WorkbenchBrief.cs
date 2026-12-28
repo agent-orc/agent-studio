@@ -91,10 +91,10 @@ public static partial class WorkbenchBriefPolicy
     /// </summary>
     public static int OpenQuestions(WorkbenchListItem item, string page)
     {
-        if (item.OpenDecisionCount == 0 || item.Status is "decided" or "documented" or "archived"
+        if (item.OpenDecisionCount == 0
+            || item.Status is "decided" or "documented" or "archived" && !GoalDocumentPolicy.TakesAnswers(item.Kind, item.Status)
             || item.Decision is { State: "succeeded" } settled && settled.Outcome != "record-only") return 0;
-        var answered = item.RecordedResponses.Where(response => response.SelectedOptionIds.Count > 0)
-            .Select(response => response.DecisionId).ToHashSet(StringComparer.Ordinal);
+        var answered = GoalDocumentPolicy.Answered(item.RecordedResponses);
         if (item.DecisionEntries is { } entries)
             return entries.Count(entry => entry.Status == "open"
                 && !answered.Contains(entry.Id) && !(entry.DecisionId is { } id && answered.Contains(id)));

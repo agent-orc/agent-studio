@@ -4,6 +4,9 @@
  */
 export { DossierReportWorkspaceComponent } from './components/dossier-report-workspace/dossier-report-workspace';
 export { DossierReportFrameComponent, type ReportReading } from './components/dossier-report-frame/dossier-report-frame';
+export { DossierDecisionRailComponent } from './components/dossier-decision-rail/dossier-decision-rail';
+export { DossierDeciderService } from './state/dossier-decider.service';
+export { dossierDecisionDesk } from './state/dossier-decision-desk';
 export { DossierDecisionStateStore } from './state/dossier-decision-state.store';
 export {
   WorkbenchDecisionDraftStore,

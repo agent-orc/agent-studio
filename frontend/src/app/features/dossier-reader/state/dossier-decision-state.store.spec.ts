@@ -77,4 +77,28 @@ describe('DossierDecisionStateStore', () => {
       responses: [{ decisionId: 'window', kind: 'single', selectedOptionIds: ['window-7'], comment: null }],
     }));
   });
+
+  it('keeps the recorded comment, takes a paragraph below it and never the edited text of the report', () => {
+    const recorded = { ...DOCUMENT, workbench: { ...DOCUMENT.workbench, recordedResponses: [
+      { decisionId: 'window', kind: 'single', selectedOptionIds: ['window-7'], comment: 'First.' }] } } as unknown as WorkbenchDocument;
+    const published = (comment: string | null) => [{ decisionId: 'window', kind: 'single', selectedOptionIds: ['window-7'], comment }];
+
+    store.fromReport('Demo App', recorded, published('Fir'));
+    expect(store.states('Demo App', recorded)[0]).toMatchObject({ status: 'confirmed', note: 'First.', ownNote: null });
+    store.fromReport('Demo App', recorded, published('First.\nSecond.'));
+    expect(store.states('Demo App', recorded)[0]).toMatchObject({ status: 'marked', note: 'First.\n\nSecond.', ownNote: 'Second.' });
+
+    recordChoices.mockReturnValueOnce(of({ success: true, responses: published('First.\n\nAda:\nThird.') }) as never);
+    store.addNote('Demo App', recorded, 'window', 'Third.', 'Ada').subscribe();
+    expect(recordChoices).toHaveBeenCalledWith('Demo App', 'export-retention', expect.objectContaining({
+      actor: 'Ada', responses: [{ decisionId: 'window', kind: 'single', selectedOptionIds: ['window-7'], comment: 'First.\n\nThird.' }] }));
+    // The draft holds what was recorded, so Documents does not call it unsaved.
+    expect(drafts.draft('Demo App', 'export-retention')!.responses[0].comment).toBe('First.\n\nAda:\nThird.');
+  });
+
+  it('keeps a comment from the rail when the report has no comment field for the question', () => {
+    store.note('Demo App', DOCUMENT, 'window', 'Because.');
+    store.fromReport('Demo App', DOCUMENT, [{ decisionId: 'window', kind: 'single', selectedOptionIds: ['window-7'], comment: null }]);
+    expect(store.states('Demo App', DOCUMENT)[0]).toMatchObject({ choice: ['window-7'], note: 'Because.' });
+  });
 });

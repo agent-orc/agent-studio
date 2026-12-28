@@ -3,6 +3,7 @@ import { mkdirSync } from 'fs';
 import * as path from 'path';
 import { fixtureMilestoneList } from '../../src/app/features/progress-story/testing/milestone-fixtures';
 import { installOrchestratorChatBootstrap } from '../helpers/orchestrator-chat-bootstrap';
+import { setTheme } from '../helpers/theme';
 import { emptyCopy } from '../helpers/mobile-phone';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
 
@@ -343,6 +344,29 @@ test('one goal shows its steps, what happens next, its entries and its documents
   await expect(page.getByTestId('mobile-state-empty')).toHaveText('This goal does not exist any more.');
   await page.getByTestId('mobile-page-back').tap();
   await expect(page.getByTestId('team-goal')).toHaveCount(2);
+  expect(backend.errors).toEqual([]);
+});
+
+test('a goal says how many decisions wait and leads through exactly these', async ({ page }) => {
+  const backend = await mockBackend(page);
+  const question = (key: string, point: string, title: string) => ({ ...PROJECT, occurrenceId: `dossier|${key}|${point}`, subjectKind: 'dossier',
+    subjectKey: key, decisionId: point, group: 'questions', title, shortText: 'The answer decides the next step.', waitingSince: at(-20), choices: 2 });
+  await page.route('**/api/operator/attention/brief', route => json(route, { counts: {}, unread: 0, items: [
+    question('other-page', 'colour', 'Which colour has the page?'),
+    question('move-page', 'date', 'When do the websites move?'), question('move-page', 'server', 'How long does the old server stay?')] }));
+  await open(page, '/#/m/team/goal/PROJ-001/FIX-G1');
+  const waiting = page.getByTestId('team-goal-decisions');
+  await expect(waiting.getByRole('link')).toHaveText('2 decisions wait for you');
+  expect((await waiting.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  await expectFits(page);
+  mkdirSync(RESULTS_DIR, { recursive: true });
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    await page.screenshot({ path: path.join(RESULTS_DIR, `goal-decisions-wait--${theme}.png`) });
+  }
+  await waiting.getByRole('link').tap();
+  await expect(page).toHaveURL(/#\/m\/decide\/dossier(%7C|\|)move-page(%7C|\|)date$/);
+  await expect(page.getByTestId('decide-place')).toHaveText('1 of 2');
   expect(backend.errors).toEqual([]);
 });
 

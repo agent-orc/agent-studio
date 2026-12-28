@@ -285,6 +285,28 @@ test('walks through three kinds of questions with one undo and one second factor
   expect(backend.errors).toEqual([]);
 });
 
+test('a document answer is sent with its comment, whose field grows from four to twelve rows', async ({ page }) => {
+  const backend = await mockBackend(page);
+  await page.clock.install();
+  await open(page, '/#/m/decide/' + encodeURIComponent('dossier|restore-plan|restore'));
+  await expect(title(page)).toHaveText('Which restore path should we use?');
+  const comment = page.getByRole('textbox', { name: 'Comment' });
+  await expect(comment).toHaveAttribute('rows', '4');
+  await expect(comment).toHaveAccessibleDescription('Say why, or what must be different.');
+  await comment.fill(Array.from({ length: 30 }, (_, index) => `Reason ${index + 1}.`).join('\n'));
+  await expect(comment).toHaveAttribute('rows', '12');
+  expect(await comment.evaluate(node => node.scrollHeight > node.clientHeight)).toBe(true);
+  await expectFits(page);
+  await comment.fill('The second server costs too much.');
+  await expect(comment).toHaveAttribute('rows', '4');
+  await answer(page).tap();
+  await passUndo(page);
+  await expect.poll(() => backend.sent.length).toBe(1);
+  expect(backend.sent[0].body).toMatchObject({ confirmed: true,
+    responses: [{ decisionId: 'restore', selectedOptionIds: ['cold'], comment: 'The second server costs too much.' }] });
+  expect(backend.errors).toEqual([]);
+});
+
 test('closing the second factor sends nothing', async ({ page }) => {
   const backend = await mockBackend(page);
   await page.clock.install();
@@ -466,6 +488,9 @@ for (const theme of ['light', 'dark'] as const) {
     await question(backend.items[0].occurrenceId);
     await expect(title(page)).toBeVisible();
     await shoot('04-question');
+    await page.getByTestId('decide-comment').fill('Two servers are enough for the websites.');
+    await page.getByTestId('decide-comment').scrollIntoViewIfNeeded();
+    await shoot('04-question-comment');
     await page.getByTestId('decide-details').tap();
     await expect(page.getByTestId('decide-facts')).toBeVisible();
     await shoot('05-more-details');

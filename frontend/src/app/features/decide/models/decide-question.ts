@@ -53,6 +53,8 @@ export interface DecideQuestion {
 export interface DecideReply {
   readonly optionIds: readonly string[];
   readonly instruction: string;
+  /** Why the person chose this, in their own words. */
+  readonly comment?: string;
 }
 
 /** The parts of `GET /api/decision-records/{id}` a team question needs. */

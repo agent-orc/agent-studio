@@ -50,6 +50,30 @@ export function examplePageDocument(): WorkbenchDocument {
   } as WorkbenchDocument;
 }
 
+/** The same document with three questions: two inline with a comment field, one only in its decision list (AGT-5555). */
+export function exampleQuestionDocument(recordedResponses: WorkbenchDocument['workbench']['recordedResponses'] = []): WorkbenchDocument {
+  const document = examplePageDocument();
+  const question = (id: string, title: string, options: readonly (readonly [string, string])[], recommended: string) => `
+    <section data-decision-id="${id}" data-decision-kind="single"><h3>${title}</h3>
+    ${options.map(([option, label]) => `<p data-option-id="${option}"><label><input type="radio" name="${id}"${option === recommended ? ' checked' : ''}> ${label}</label></p>`).join('')}
+    </section>`;
+  return { ...document,
+    html: document.html.replace('</body>', `<h2>Decisions</h2>
+      ${question('window', 'When do the wikis move?', [['friday', 'Friday night'], ['sunday', 'Sunday morning']], 'friday')}
+      ${question('old-host', 'How long does the old server stay?', [['month', 'One month'], ['week', 'One week']], 'month')}</body>`),
+    workbench: { ...document.workbench, recordedResponses, openDecisionCount: 3 - recordedResponses.length, decisionEntries: [
+      { id: 'M-D1', decisionId: 'window', title: 'Moving date', question: 'When do the wikis move?',
+        options: { friday: 'Friday night', sunday: 'Sunday morning' }, recommended: 'friday',
+        recommendation: 'Friday night.', rationale: 'Nobody works in the wikis then, and the team has two days to go back.', status: 'open' },
+      { id: 'M-D2', decisionId: 'old-host', title: 'Old server', question: 'How long does the old server stay?',
+        options: { month: 'One month', week: 'One week' }, recommended: 'month',
+        recommendation: 'One month.', rationale: 'It costs 40 euros and is the way back.', status: 'open' },
+      { id: 'M-D3', title: 'Restore test', question: 'Who runs the restore test?', options: { A: 'Hosting lead', B: 'An outside auditor' },
+        recommended: 'A', recommendation: 'The hosting lead.', rationale: 'The runbook is new and the lead wrote it.', status: 'open' },
+    ] as NonNullable<WorkbenchDocument['workbench']['decisionEntries']> },
+  };
+}
+
 export function exampleStatus(overrides: Partial<GoalStatus> = {}): GoalStatus {
   return {
     key: 'MEMO-G10', state: 'at-risk', rule: 'at-risk',

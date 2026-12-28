@@ -315,6 +315,9 @@ export interface WorkbenchDecisionResponse {
   kind: WorkbenchDecisionKind;
   selectedOptionIds: string[];
   comment: string | null;
+  /** Who recorded the first paragraph of the comment, and when; written by the server (AGT-5555). */
+  commentBy?: string | null;
+  commentAt?: string | null;
 }
 
 /** The durable decision receipt stored inside `workbench.json` (schema v2). */

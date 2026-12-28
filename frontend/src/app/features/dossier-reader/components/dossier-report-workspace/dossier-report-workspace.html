@@ -8,14 +8,14 @@
     </button>
   </div>
 
-  @if (error(); as text) {
+  @if (desk.error(); as text) {
     <p class="workspace__error" role="alert" data-testid="dossier-decision-error">{{ text }}</p>
   }
 
   <div class="workspace__body">
     <div class="workspace__report">
-      <app-dossier-report-frame [projectName]="projectName()" [document]="document()" [responses]="reportAnswers()"
-        [readonly]="locked()" (choicesChange)="onReportChange($event)" />
+      <app-dossier-report-frame [projectName]="projectName()" [document]="document()" [responses]="desk.reportAnswers()"
+        [readonly]="closed()" (choicesChange)="desk.reportChanged($event)" />
     </div>
     <aside class="workspace__rail" id="dossier-workspace-rail" data-testid="dossier-workspace-rail" [hidden]="reading()"
            aria-label="Decision rail">
@@ -27,8 +27,9 @@
            [attr.role]="comments() !== null ? 'tabpanel' : null"
            [attr.aria-labelledby]="comments() !== null ? 'dossier-rail-panel-tab-' + tab() : null">
         <div class="workspace__pane" [hidden]="tab() !== 'decisions'">
-          <app-dossier-decision-rail [states]="states()" [locked]="locked()" [busy]="busy()" [active]="active()"
-            (mark)="mark($event)" (note)="note($event)" (confirm)="confirm($event)" (reveal)="reveal($event)">
+          <app-dossier-decision-rail [states]="desk.states()" [locked]="locked()" [readonly]="!mayDecide()"
+            [busy]="desk.busy()" [active]="desk.active()" (mark)="desk.mark($event)" (note)="desk.note($event)"
+            (confirm)="desk.confirm($event)" (addNote)="desk.addNote($event)" (reveal)="reveal($event)">
             <ng-content select="[railFoot]" />
           </app-dossier-decision-rail>
         </div>

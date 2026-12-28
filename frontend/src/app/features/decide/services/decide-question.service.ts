@@ -5,6 +5,7 @@ import type { PrepareWorkbenchDecisionRequest } from '../../../models/project-do
 import { AuthSessionState } from '../../../services/auth.service';
 import { connectionLost } from '../../../services/server-connection.service';
 import { stepUpErrorCode } from '../../../services/step-up-error';
+import { recordedComment, withAddedComment } from '../../../services/workbench-decision-comment.util';
 import { TaskService } from '../../../services/task.service';
 import { WorkbenchDecisionStore } from '../../../services/workbench-decision.store';
 import { approvalIdFromOccurrence, type OperatorApproval } from '../../access';
@@ -127,13 +128,16 @@ export class DecideQuestionService {
 
   private async decideDossier(question: DecideQuestion, reply: DecideReply, key: string): Promise<void> {
     const detail = question.detail!;
+    const earlier = recordedComment(detail.dossierResponses?.find(response => response.decisionId === detail.decisionId));
+    // The server keeps a recorded comment; without own words nothing is added to it.
+    const comment = earlier ? withAddedComment(earlier, reply.comment) : this.reason(question, reply);
     const request: PrepareWorkbenchDecisionRequest = {
       operationId: key, outcome: 'record-only', archiveReason: null, task: null,
       expectedRevision: detail.dossierRevision ?? null, expectedFingerprint: detail.dossierFingerprint ?? null,
       actor: this.session.status()?.user?.displayName ?? 'Operator',
       responses: [
         ...(detail.dossierResponses ?? []).filter(response => response.decisionId !== detail.decisionId),
-        { decisionId: detail.decisionId!, kind: detail.decisionKind!, selectedOptionIds: [...reply.optionIds], comment: this.reason(question, reply) },
+        { decisionId: detail.decisionId!, kind: detail.decisionKind!, selectedOptionIds: [...reply.optionIds], comment },
       ],
     };
     const prepared = await firstValueFrom(this.dossiers.prepare(detail.project!, detail.subjectKey, request));
@@ -187,6 +191,7 @@ export class DecideQuestionService {
   }
 
   private reason(question: DecideQuestion, reply: DecideReply): string {
+    if (reply.comment) return reply.comment;
     if (reply.instruction) return reply.instruction.slice(0, 4000);
     const advice = question.detail ? evidenceValue(question.detail.recommendation) : null;
     const followed = reply.optionIds.length === 1 && advice?.optionId === reply.optionIds[0];

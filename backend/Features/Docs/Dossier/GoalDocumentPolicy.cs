@@ -51,6 +51,20 @@ internal static class GoalDocumentPolicy
 
     public static bool IsArchived(WorkbenchListItem item) => item.Column == DocumentLifecycleMap.Archived;
 
+    /// <summary>
+    /// The page of a goal takes answers until it is archived, also while the
+    /// goal is active (AGT-5555). For every other kind the stored status
+    /// <c>decided</c> closes the questions. A schema 2 document that is
+    /// documented has no place for a recorded answer.
+    /// </summary>
+    public static bool TakesAnswers(string? kind, string status, int schemaVersion = 1) =>
+        kind == Kind && status != "archived" && (schemaVersion < 2 || status != "documented");
+
+    /// <summary>The questions with a recorded choice.</summary>
+    public static HashSet<string> Answered(IEnumerable<WorkbenchDecisionResponse> recorded) =>
+        recorded.Where(response => response.SelectedOptionIds.Count > 0)
+            .Select(response => response.DecisionId).ToHashSet(StringComparer.Ordinal);
+
     private static bool Serves(WorkbenchListItem item, string goalKey) =>
         item is { Valid: true, Kind: Kind, Goals: [var only] } && only == goalKey;
 }

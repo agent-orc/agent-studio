@@ -5,9 +5,12 @@ import { TestBed } from '@angular/core/testing';
 import { of, throwError } from 'rxjs';
 import { StudioTabStateService } from '../../../core/navigation/studio-tab-state.service';
 import type { GoalDecision } from '../../../models/project-goals.model';
-import { AuthService } from '../../../services/auth.service';
+import { withStorageValues } from '../../../../testing/browser-storage';
+import type { WorkbenchDecisionResponse } from '../../../models/project-docs.model';
+import { WORKBENCH_DECISION_CHANGE_MESSAGE, WORKBENCH_DECISION_HYDRATE_MESSAGE } from '../../../services/sandboxed-html.util';
+import { AuthService, AuthSessionState, DECISION_DRAFTS_STORAGE_KEY } from '../../../services/auth.service';
 import { TaskService } from '../../../services/task.service';
-import { exampleBoard, exampleDecisions, exampleGoal, examplePage, examplePageDocument, exampleStatus } from '../testing/goal-page.fixture';
+import { exampleBoard, exampleDecisions, exampleGoal, examplePage, examplePageDocument, exampleQuestionDocument, exampleStatus } from '../testing/goal-page.fixture';
 import { GoalPageComponent } from './goal-page';
 
 const GOAL_URL = '/api/projects/PROJ-002/goals/MEMO-G10';
@@ -86,6 +89,101 @@ describe('GoalPageComponent', () => {
     const frame = host.querySelector<HTMLIFrameElement>('[data-testid="dossier-report-frame"]')!;
     expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
     expect(frame.srcdoc).toContain('MemoWikis runs on one old server today.');
+  });
+
+  describe('decisions of the page document (AGT-5555)', () => {
+    aroundEach(runTest => withStorageValues(localStorage, { [DECISION_DRAFTS_STORAGE_KEY]: null }, runTest));
+    const DOCUMENT_URL = '/api/projects/PROJ-002/workbenches/memowikis-page';
+    const answer = (decisionId: string, option: string, comment: string | null = null): WorkbenchDecisionResponse =>
+      ({ decisionId, kind: 'single', selectedOptionIds: [option], comment });
+
+    async function withQuestions(recorded: WorkbenchDecisionResponse[] = [], role: 'owner' | 'viewer' = 'owner') {
+      const context = await loaded(role, exampleGoal({ page: examplePage }));
+      TestBed.inject(AuthSessionState).status.set({ profile: 'local', bootstrapRequired: false, authenticated: true,
+        user: { id: 'u', username: 'ada', displayName: 'Ada Owner', role, projects: [], disabled: false, mustChangePassword: false } });
+      context.http.expectOne(DOCUMENT_URL).flush(exampleQuestionDocument(recorded));
+      await context.fixture.whenStable();
+      const row = (id: string) => context.host.querySelector<HTMLElement>(`[data-testid="dossier-rail-item"][data-question-id="${id}"]`)!;
+      const frame = context.host.querySelector<HTMLIFrameElement>('[data-testid="dossier-report-frame"]')!;
+      const pick = async (id: string, option: string) => {
+        const input = row(id).querySelector<HTMLInputElement>(`[data-option-id="${option}"] input`)!;
+        input.checked = true;
+        input.dispatchEvent(new Event('change'));
+        await context.fixture.whenStable();
+      };
+      return { ...context, row, frame, pick };
+    }
+
+    it('stands directly below the header and shares every choice with the document', async () => {
+      const { fixture, host, row, frame, pick } = await withQuestions();
+      const rail = host.querySelector('[data-testid="goal-decisions-rail"]')!;
+      expect(host.querySelector('[data-testid="goal-page-header"]')!.nextElementSibling!.firstElementChild).toBe(rail);
+      expect(rail.nextElementSibling).toBe(host.querySelector('[data-testid="goal-document"]'));
+
+      const post = vi.spyOn(frame.contentWindow!, 'postMessage');
+      await pick('window', 'sunday');
+      expect(post).toHaveBeenLastCalledWith({ type: WORKBENCH_DECISION_HYDRATE_MESSAGE, readonly: false,
+        responses: [answer('window', 'sunday'), answer('old-host', 'month')] }, '*');
+
+      window.dispatchEvent(new MessageEvent('message', { source: frame.contentWindow, data: {
+        type: WORKBENCH_DECISION_CHANGE_MESSAGE, responses: [answer('window', 'sunday'), answer('old-host', 'week')] } }));
+      await fixture.whenStable();
+      expect(row('old-host').getAttribute('data-status')).toBe('marked');
+      expect(row('old-host').querySelector<HTMLInputElement>('[data-option-id="week"] input')!.checked).toBe(true);
+    });
+
+    it('confirms the marked answers at once, leaves the other question open and shows the comment', async () => {
+      const { fixture, http, host, row, pick } = await withQuestions();
+      await pick('window', 'sunday');
+      await pick('old-host', 'week');
+      const field = row('window').querySelector<HTMLTextAreaElement>('[data-testid="dossier-rail-comment"]')!;
+      field.value = 'The office is closed.';
+      field.dispatchEvent(new Event('input'));
+      await fixture.whenStable();
+      const all = host.querySelector<HTMLButtonElement>('[data-testid="dossier-rail-confirm-all"]')!;
+      expect(all.textContent!.trim()).toBe('Confirm 2 answers');
+      all.click();
+
+      const responses = [answer('window', 'sunday', 'The office is closed.'), answer('old-host', 'week')];
+      const prepare = http.expectOne(`${DOCUMENT_URL}/decisions/prepare`);
+      expect(prepare.request.body).toMatchObject({ outcome: 'record-only', actor: 'Ada Owner', responses });
+      prepare.flush({ success: true, revision: 'r2', fingerprint: 'f1', responses });
+      const stored = [{ ...responses[0], commentBy: 'Ada Owner', commentAt: '2027-01-20T08:00:00Z' }, responses[1]];
+      http.expectOne(`${DOCUMENT_URL}/decisions/confirm`).flush({ success: true, revision: 'r3', fingerprint: 'f2', responses: stored });
+      await fixture.whenStable();
+
+      // The document is read again without leaving the page, and nothing can be answered from the old one.
+      expect(row('window').getAttribute('data-status')).toBe('confirmed');
+      expect(row('window').querySelector<HTMLButtonElement>('[data-testid="dossier-rail-add"]')!.disabled).toBe(true);
+      http.expectOne(DOCUMENT_URL).flush(exampleQuestionDocument(stored));
+      await fixture.whenStable();
+      expect([...host.querySelectorAll('[data-testid="dossier-rail-item"]')].map(item => [item.getAttribute('data-question-id'), item.getAttribute('data-status')]))
+        .toEqual([['M-D3', 'open'], ['window', 'confirmed'], ['old-host', 'confirmed']]);
+      expect(row('window').textContent).toContain('Ada Owner, 20 Jan 2027, 08:00 UTC');
+    });
+
+    it('says why a refused answer was not saved and keeps the choice', async () => {
+      const { fixture, http, host, row, pick } = await withQuestions();
+      await pick('window', 'sunday');
+      row('window').querySelector<HTMLButtonElement>('[data-testid="dossier-rail-confirm"]')!.click();
+      http.expectOne(`${DOCUMENT_URL}/decisions/prepare`).flush({ success: false, error: 'The Dossier content changed.' }, { status: 409, statusText: 'Conflict' });
+      http.expectOne(DOCUMENT_URL).flush(exampleQuestionDocument());
+      await fixture.whenStable();
+      expect(text(host, 'goal-decision-error')).toBe('The Dossier content changed.');
+      expect(row('window').getAttribute('data-status')).toBe('marked');
+    });
+
+    it('shows a person who may not decide the questions, options and answers without controls', async () => {
+      const { host, frame, fixture } = await withQuestions([answer('window', 'sunday', 'The office is closed.')], 'viewer');
+      const rail = host.querySelector('[data-testid="goal-decisions-rail"]')!;
+      expect(rail.querySelector('button, input, textarea')).toBeNull();
+      expect(rail.querySelectorAll('[data-testid="dossier-rail-option"]')).toHaveLength(6);
+      expect(rail.textContent).toContain('The office is closed.');
+      window.dispatchEvent(new MessageEvent('message', { source: frame.contentWindow, data: {
+        type: WORKBENCH_DECISION_CHANGE_MESSAGE, responses: [answer('window', 'friday'), answer('old-host', 'week')] } }));
+      await fixture.whenStable();
+      expect(rail.querySelector('[data-status="marked"]')).toBeNull();
+    });
   });
 
   it('shows nothing in this place for a goal without a document', async () => {
