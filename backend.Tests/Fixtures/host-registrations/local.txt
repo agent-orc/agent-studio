@@ -165,6 +165,7 @@ AgentStudio.Dispatch.ProviderFitRegistry | Singleton | AgentStudio.Dispatch.Prov
 AgentStudio.Docs.AgentDocsReadAnalyticsService | Singleton | AgentStudio.Docs.AgentDocsReadAnalyticsService
 AgentStudio.Docs.ConceptDocsService | Singleton | AgentStudio.Docs.ConceptDocsService
 AgentStudio.Docs.DecisionCardStartService | Singleton | AgentStudio.Docs.DecisionCardStartService
+AgentStudio.Docs.DecisionProgressService | Singleton | AgentStudio.Docs.DecisionProgressService
 AgentStudio.Docs.DecisionRecordService | Singleton | AgentStudio.Docs.DecisionRecordService
 AgentStudio.Docs.DocumentDecisionAcceptance | Singleton | AgentStudio.Docs.DocumentDecisionAcceptance
 AgentStudio.Docs.DocumentStateService | Singleton | AgentStudio.Docs.DocumentStateService

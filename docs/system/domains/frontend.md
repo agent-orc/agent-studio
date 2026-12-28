@@ -504,7 +504,10 @@ lives in `features/mobile/`:
   started or waiting cards. "Change the answer" reopens a decision card, or
   confirms the document decision again; a new comment on an option is then added
   below the recorded one. `DecideOutboxService` keeps unsent
-  answers and, until the app closes, what the person entered.
+  answers and, until the app closes, what the person entered. Below the list stand the
+  answers of the last seven days with the step of their cards (AGT-5557); the
+  step names come from `models/decision-progress.model.ts`, shared with
+  `decide-done` and with `dossier-decision-progress` in the decision rail.
 - The Team page (AGT-5397, AGT-5593) lives in `pages/team/`: `team.ts` chooses between
   `team-list` with its tabs People (`#/m/team`, `team-people`) and Goals
   (`#/m/team/goals`, `team-goals`), `#/m/team/archive` (the ended goals, AGT-5558,

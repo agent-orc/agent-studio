@@ -144,7 +144,7 @@ public static class ProjectDocsEndpoints
         });
 
         app.MapGet("/api/projects/{projectName}/workbenches/{id}", (string projectName, string id, ProjectDocsService docs, DossierCardsService cards, WorkbenchRevisionRoundService revisions,
-            WorkbenchPromotionService promotions, DecisionCardStartService cardStarts) =>
+            WorkbenchPromotionService promotions, DecisionCardStartService cardStarts, DecisionProgressService decisionProgress) =>
         {
             var item = docs.GetWikiWorkbenchCatalogue(projectName, includeHistory: true)?.Items
                 .FirstOrDefault(candidate => candidate.Id == id);
@@ -157,7 +157,7 @@ public static class ProjectDocsEndpoints
                 {
                     // The refreshed catalogue item carries the documentation
                     // projection of the same membership as the card list.
-                    Workbench = cardStarts.Describe(projectName, item ?? document.Workbench),
+                    Workbench = decisionProgress.Describe(projectName, cardStarts.Describe(projectName, item ?? document.Workbench)),
                     Cards = cards.List(projectName, document.Workbench),
                     RevisionCard = revisions.Target(projectName, document.Workbench.SourceTaskKeys),
                     RevisionRound = revisions.SettledRound(projectName, document),
