@@ -36,7 +36,7 @@ if [[ -z "${PW_E2E_PROFILE:-}" ]]; then
       *cockpit-integration-matrix.spec.ts*) PW_E2E_PROFILE=demo ;;
       *dossier-decision-live.spec.ts*) PW_E2E_PROFILE=demo ;;
       *chat-follow-up-queue.spec.ts*|*chat-session-steering.spec.ts*|*chat-second-opinion-live.spec.ts*) PW_E2E_PROFILE=demo ;;
-      *design-walk.spec.ts*|*studio-shell/increment3-*.spec.ts*|*studio-shell/first-load-states.spec.ts*) PW_E2E_PROFILE=demo ;;
+      *design-walk.spec.ts*|*studio-shell/increment3-*.spec.ts*|*studio-shell/first-load-states.spec.ts*|*perf/page-speed-capture.spec.ts*) PW_E2E_PROFILE=demo ;;
       *owner-day-token-usage.spec.ts*) PW_E2E_PROFILE=owner-day ;;
       *subscription-week-real-receipts.spec.ts*) PW_E2E_PROFILE=owner-day ;;
       *owner-day-acceptance.spec.ts*) PW_E2E_PROFILE=owner-day ;;

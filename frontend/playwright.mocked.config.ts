@@ -41,6 +41,7 @@ export default defineConfig({
       '**/project/main-scroll-keys.spec.ts',
       '**/project/release-pages.spec.ts',
       '**/project/project-cycle-time-panel.spec.ts',
+      '**/project/page-speed.spec.ts',
       '**/project/project-improvements.spec.ts',
       '**/project/operations-security.spec.ts',
       '**/project/testing-strategy.spec.ts',
