@@ -31,6 +31,7 @@ import type {
   RegistryWorkspaceListItem,
   CrashRecoveryActionResult,
   CrashRecoveryPending,
+  CliOutputDelta,
   CliOutputLine,
   RunnerStatus,
   CliSettings,
@@ -2584,6 +2585,22 @@ export class TaskService {
       `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/output`,
       this.withWatchPath(watchPath),
     );
+  }
+
+  /**
+   * Reads only the output lines after `position`; null reads the whole output
+   * and its position. A server that ignores the position answers with the plain
+   * list, which is the whole output.
+   */
+  getJobOutputAfter(jobId: string, watchPath: string | undefined, position: string | null) {
+    const params = (this.withWatchPath(watchPath).params ?? new HttpParams())
+      .set('position', position ?? 'start');
+    return this.http.get<CliOutputDelta | CliOutputLine[]>(
+      `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/output`,
+      { params },
+    ).pipe(map((answer): CliOutputDelta => Array.isArray(answer)
+      ? { startOver: true, position: null, lines: answer }
+      : answer));
   }
 
   refreshContextUsage(jobId: string, watchPath?: string) {

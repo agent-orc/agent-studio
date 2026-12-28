@@ -1,5 +1,5 @@
 import { Injectable, OnDestroy, computed, signal, inject } from '@angular/core';
-import { CliExecution, CliOutputLine } from '../../../models/task.model';
+import { CliExecution, CliOutputDelta, CliOutputLine } from '../../../models/task.model';
 import { TaskService } from '../../../services/task.service';
 import { TaskSectionAccessService } from '../../../services/task-section-access.service';
 
@@ -50,11 +50,13 @@ export class CliOutputPollService implements OnDestroy {
     return this.sectionAccess.canRead('output');
   }
 
-  // The polled buffer is what GET /api/tasks/{id}/output returns — it's the
-  // authoritative server state. We keep it separate from the optimistic
+  // The polled buffer is what GET /api/tasks/{id}/output returned so far — it's
+  // the authoritative server state. We keep it separate from the optimistic
   // echo buffer so a poll round-trip never wipes the user's just-typed
   // follow-up off the screen.
   private readonly polledOutput = signal<CliOutputLine[]>([]);
+  /** The server's name for the end of `polledOutput`; null asks for the whole output. */
+  private outputPosition: string | null = null;
   private readonly pendingUserLines = signal<CliOutputLine[]>([]);
 
   readonly output = computed<CliOutputLine[]>(() => {
@@ -85,7 +87,7 @@ export class CliOutputPollService implements OnDestroy {
 
   /** Reset all per-job state — call when switching to a different job. */
   resetForJobSwitch(): void {
-    this.polledOutput.set([]);
+    this.clearPolledOutput();
     this.pendingUserLines.set([]);
     this.isRunning.set(false);
     this.startedAt.set(null);
@@ -112,7 +114,7 @@ export class CliOutputPollService implements OnDestroy {
   beginRun(startedAt: Date): void {
     this.isRunning.set(true);
     this.startedAt.set(startedAt);
-    this.polledOutput.set([]);
+    this.clearPolledOutput();
     this.pendingUserLines.set([]);
     this.clearPollTimer();
     this.startElapsedTimer();
@@ -175,10 +177,13 @@ export class CliOutputPollService implements OnDestroy {
         this.pollTimeout = setTimeout(poll, 2000);
         return;
       }
-      this.jobService.getJobOutput(job.id, job.watchPath).subscribe({
-        next: (output) => {
+      const position = this.outputPosition;
+      this.jobService.getJobOutputAfter(job.id, job.watchPath, position).subscribe({
+        next: (answer) => {
           if (generation !== this.pollGeneration) return;
-          this.polledOutput.set(capLines(output));
+          // Another answer moved the buffer on while this one travelled, so its
+          // lines no longer follow the buffer; the next poll asks again.
+          if (position === this.outputPosition) this.applyOutput(answer);
           this.pollTimeout = setTimeout(poll, 2000);
         },
         error: () => {
@@ -195,15 +200,27 @@ export class CliOutputPollService implements OnDestroy {
   }
 
   /** Hydrate the buffer from a prior run's logs (called by detail-effect). */
-  hydrateOutput(output: CliOutputLine[], execStartedAt?: string | null): void {
-    if (output.length === 0) return;
-    this.polledOutput.set(capLines(output));
+  hydrateOutput(output: CliOutputDelta, execStartedAt?: string | null): void {
+    if (output.lines.length === 0) return;
+    this.applyOutput(output);
     if (!this.startedAt() && execStartedAt) {
       this.startedAt.set(new Date(execStartedAt));
     }
     if (!this.elapsedTimer && this.isRunning()) {
       this.startElapsedTimer();
     }
+  }
+
+  private applyOutput({ startOver, position, lines }: CliOutputDelta): void {
+    this.outputPosition = position;
+    // An empty answer must not notify the readers of the buffer.
+    if (lines.length === 0 && (!startOver || this.polledOutput().length === 0)) return;
+    this.polledOutput.update((current) => capLines(startOver ? lines : [...current, ...lines]));
+  }
+
+  private clearPolledOutput(): void {
+    this.polledOutput.set([]);
+    this.outputPosition = null;
   }
 
   private startElapsedTimer(): void {
