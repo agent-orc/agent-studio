@@ -681,6 +681,12 @@ public sealed record ReviewCommandEvidenceDto(
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? ObservedCliType { get; init; }
+    /// <summary>
+    /// How the provider call of an agent command ended, one of <see cref="ProviderCallCauses"/>.
+    /// Null for tool commands and for runners that do not send it.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ProviderCause { get; init; }
     public string? PinnedModel { get; init; }
     public bool ModelMismatch { get; init; }
     public string? ModelSource { get; init; }
@@ -976,6 +982,17 @@ public sealed record ReviewVerdictDto(
 
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? PreviousRecheck { get; init; }
+
+    /// <summary>
+    /// Exact texts of the brief that a content block claims are missing from <see cref="ExpectedIn"/>.
+    /// Null from an executor that does not know the field; see <see cref="ReviewContentClaimPolicy"/>.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? Expected { get; init; }
+
+    /// <summary>Repository path of the delivered file that should contain <see cref="Expected"/>.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ExpectedIn { get; init; }
 }
 
 public sealed record NonBlockingReviewResult(
@@ -1015,6 +1032,16 @@ public static class ReviewVerdictCitationPolicy
                 && CodeQualityReviewPolicy.IsHumanFeedback(verdict.Classification)
                 && ReviewGradingPolicy.IsBlockingToken(request.Verdicts[index].Status)
                 && ReviewGradingPolicy.IsConcernToken(verdict.Status)).FirstOrDefault();
+        return SettleDowngrade(request, verdicts, downgrade);
+    }
+
+    /// <summary>
+    /// Stores checked verdicts. When a block was downgraded and no other verdict
+    /// blocks, the refusal it caused no longer stands and the report passes.
+    /// </summary>
+    internal static ReviewReportRequest SettleDowngrade(
+        ReviewReportRequest request, IReadOnlyList<ReviewVerdictDto> verdicts, ReviewVerdictDto? downgrade)
+    {
         var downgraded = downgrade is not null;
         var stillBlocked = verdicts.Any(verdict => ReviewGradingPolicy.IsBlockingToken(verdict.Status));
         return request with

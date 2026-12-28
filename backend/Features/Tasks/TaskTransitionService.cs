@@ -129,6 +129,10 @@ public sealed class TaskTransitionService
         _guardedDelivery = configuration?.GetValue("DeliveryChain:Guarded", true) ?? true;
     }
 
+    /// <inheritdoc cref="TaskStateMachine.DeliveryLaneRefusal"/>
+    internal string? DeliveryLaneRefusal(TaskInfo card, string targetState)
+        => _states.DeliveryLaneRefusal(card, targetState);
+
     /// <summary>
     /// Returns an agent-reported integration prerequisite to Ready under the
     /// existing dependency hold. Pickup rechecks published delivery integration;

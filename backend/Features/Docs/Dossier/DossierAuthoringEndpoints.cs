@@ -94,7 +94,7 @@ public static class DossierAuthoringEndpoints
         { Success: true } when created => Results.Json(result, statusCode: StatusCodes.Status201Created),
         { Success: true } => Results.Ok(result),
         { ErrorCode: "not-found" } => Results.NotFound(result),
-        { ErrorCode: "stale-revision" or "decision-changed" or "slug-taken" or "dirty-descriptor" or "schema-unsupported" or "not-draft" } => Results.Conflict(result),
+        { ErrorCode: "stale-revision" or "decision-changed" or "slug-taken" or "dirty-descriptor" or "schema-unsupported" or "not-draft" or GoalDocumentPolicy.ErrorCode } => Results.Conflict(result),
         { ErrorCode: "revision-required" } => Results.Json(result, statusCode: StatusCodes.Status428PreconditionRequired),
         { ErrorCode: "write-failed" } => Results.Json(result, statusCode: StatusCodes.Status500InternalServerError),
         _ => Results.BadRequest(result),

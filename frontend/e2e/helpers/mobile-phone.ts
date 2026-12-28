@@ -44,6 +44,15 @@ export async function emptyCopy(page: Page): Promise<void> {
   }), PHONE_COPY);
 }
 
+/** The choice "Open the full Studio" of one browser tab. */
+export const FULL_STUDIO_KEY = 'atp.studio.mobile.full-studio';
+
+/** For the desktop at phone size with touch: starts the tab as after "Open the full Studio". */
+export async function chooseFullStudio(page: Page): Promise<void> {
+  // The script also runs in sandboxed frames, which have no storage.
+  await page.addInitScript(key => { if (window === window.top) sessionStorage.setItem(key, '1'); }, FULL_STUDIO_KEY);
+}
+
 /** Mock the backend as a signed-in local session and record every request. */
 export async function mockBackend(page: Page, options: { networked?: boolean } = {}): Promise<Boot> {
   const boot: Boot = { requests: [], errors: [] };

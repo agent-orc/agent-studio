@@ -362,6 +362,8 @@ AgentStudio.ModelRouting.ModelMigrationCatalogRegistry | Singleton | AgentStudio
 AgentStudio.ModelRouting.ModelQualificationService | Singleton | AgentStudio.ModelRouting.ModelQualificationService
 AgentStudio.ModelRouting.ModelRoutingPolicyRegistry | Singleton | AgentStudio.ModelRouting.ModelRoutingPolicyRegistry
 AgentStudio.ModelRouting.ModelRoutingPolicyStateStore | Singleton | AgentStudio.ModelRouting.ModelRoutingPolicyStateStore
+AgentStudio.MorningRound.MorningRoundService | Singleton | AgentStudio.MorningRound.MorningRoundService
+AgentStudio.MorningRound.MorningRoundStore | Singleton | AgentStudio.MorningRound.MorningRoundStore
 AgentStudio.Operator.BatchTriageReader | Singleton | AgentStudio.Operator.BatchTriageReader
 AgentStudio.Operator.CapacityIdleTracker | Singleton | AgentStudio.Operator.CapacityIdleTracker
 AgentStudio.Operator.CapacityTrialAdapter | Singleton | AgentStudio.Operator.CapacityTrialAdapter
@@ -427,6 +429,9 @@ AgentStudio.Operator.OperatorNowReader | Singleton | AgentStudio.Operator.Operat
 AgentStudio.Operator.OperatorPressureReader | Singleton | AgentStudio.Operator.OperatorPressureReader
 AgentStudio.Operator.OperatorPushDevices | Singleton | AgentStudio.Operator.OperatorPushDevices
 AgentStudio.Operator.OperatorPushService | Singleton | AgentStudio.Operator.OperatorPushService
+AgentStudio.Operator.ProjectBriefCollector | Singleton | AgentStudio.Operator.ProjectBriefCollector
+AgentStudio.Operator.ProjectBriefReader | Singleton | AgentStudio.Operator.ProjectBriefReader
+AgentStudio.Operator.ProjectBriefStore | Singleton | AgentStudio.Operator.ProjectBriefStore
 AgentStudio.Operator.PushDeviceStore | Singleton | AgentStudio.Operator.PushDeviceStore
 AgentStudio.Operator.QuotaChangeAdapter | Singleton | AgentStudio.Operator.QuotaChangeAdapter
 AgentStudio.Operator.VapidKeyStore | Singleton | AgentStudio.Operator.VapidKeyStore
@@ -598,6 +603,9 @@ AgentStudio.Runner.ChatActionService | Singleton | AgentStudio.Runner.ChatAction
 AgentStudio.Runner.ChatActionStore | Singleton | AgentStudio.Runner.ChatActionStore
 AgentStudio.Runner.ChatConfigurationChanges | Singleton | AgentStudio.Runner.ChatConfigurationChanges
 AgentStudio.Runner.ChatHandovers | Singleton | factory -> AgentStudio.Runner.ChatHandovers
+AgentStudio.Runner.ChatLookupEvidence | Singleton | AgentStudio.Runner.ChatLookupEvidence
+AgentStudio.Runner.ChatLookupService | Singleton | factory -> AgentStudio.Runner.ChatLookupService
+AgentStudio.Runner.ChatLookupStore | Singleton | AgentStudio.Runner.ChatLookupStore
 AgentStudio.Runner.ChatMemberGrounds | Singleton | AgentStudio.Runner.ChatMemberGrounds
 AgentStudio.Runner.ChatMemberProposals | Singleton | factory -> AgentStudio.Runner.ChatMemberProposals
 AgentStudio.Runner.ChatOpinionService | Singleton | factory -> AgentStudio.Runner.ChatOpinionService

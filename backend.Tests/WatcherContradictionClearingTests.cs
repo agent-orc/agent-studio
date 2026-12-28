@@ -107,8 +107,11 @@ public sealed class WatcherContradictionClearingTests : IDisposable
         Assert.Equal(TaskStates.Archive, stack.Scanner.FindJob(proposal.JobId!, _watchPath)!.State);
         Assert.Equal(WatcherProposalOutcomes.Withdrawn, stack.Proposals.FindById(_root, proposal.Id)!.Decision!.Outcome);
 
-        // The same finding later returns: the case reopens and drafts again.
+        // The same finding later returns: the case reopens as a new episode, so it
+        // must persist for the configured sweeps before it drafts again (AGT-5339).
         probe.Observations = [Finding("AGT-7")];
+        await sweep.RunOnceAsync(stack.Options);
+        Assert.Equal(WatcherCaseStates.Open, Assert.Single(stack.Cases.All(_root)).State);
         await sweep.RunOnceAsync(stack.Options);
         var reopened = Assert.Single(stack.Cases.All(_root));
         Assert.Equal(WatcherCaseStates.DecisionRequired, reopened.State);

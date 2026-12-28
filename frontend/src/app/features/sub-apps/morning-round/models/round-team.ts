@@ -1,4 +1,4 @@
-import { goalStateLabel } from '../../../../domain/goals/goal-labels';
+import { goalStateLabel, isOpenGoal } from '../../../../domain/goals/goal-labels';
 import type { GoalView } from '../../../../models/project-goals.model';
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import type { RoundProject } from './round-project';
@@ -57,7 +57,6 @@ const COMPLETED = new Set(['published', 'shadow']);
 const REPORT_STATUS: Readonly<Record<string, { label: string; tone: StatusTone }>> = {
   good: { label: 'Good', tone: 'success' }, watch: { label: 'Watch', tone: 'warning' }, bad: { label: 'Bad', tone: 'danger' },
 };
-const ENDED_GOALS = new Set(['draft', 'rejected', 'achieved', 'closed', 'dropped']);
 const GOAL_TONES: Readonly<Record<string, StatusTone>> = {
   healthy: 'success', 'at-risk': 'warning', breached: 'danger', running: 'running', active: 'running',
   'waiting-for-owner': 'warning', stalled: 'warning',
@@ -96,7 +95,7 @@ export function latestReport(instance: RoundInstance, reports: readonly RoundRep
 export function goalsOf(instance: RoundInstance, goals: readonly GoalView[]): RoundGoal[] {
   const handles = new Set([instance.handle, ...(instance.previousHandles ?? [])].filter(handle => !!handle));
   return goals
-    .filter(goal => !ENDED_GOALS.has(goal.state) && handles.has(goal.teamLeadInstance ?? (goal.teamLeadRole ? null : goal.owner)))
+    .filter(goal => isOpenGoal(goal) && handles.has(goal.teamLeadInstance ?? (goal.teamLeadRole ? null : goal.owner)))
     .map(goal => {
       const state = goal.computedState ?? goal.state;
       const steps = (goal.milestones ?? []).map(milestone => milestone.state === 'reached');

@@ -29,6 +29,7 @@ are in the [operator skill](../../.agents/skills/operator/SKILL.md).
 | Lane moves and acceptance | `studio-op move <card> <lane>`, `studio-op accept <card>` (green evidence and no open decision, OA-D5) |
 | Create cards in Ready, repair titles | `studio-op create --ready`, `studio-op title` |
 | One card's run and review attempts, park, brief, delete a draft, summary | `studio-op attempts`, `studio-op park --reason`, `studio-op unpark`, `studio-op brief [--file]`, `studio-op delete --yes`, `studio-op summary` ([single-card operations](setup/studio-op.md#single-card-operations)) |
+| Name the loss a card should reduce, or remove it | `studio-op improvement <card> --loss <key> --target <minutes>`, `studio-op improvement <card> --clear` (operation `card.improvement`, [improvements](improvements.md#improvement-of-a-card)) |
 | Pin the route of cards that are not running, append a prompt section | `studio-op route <cli> <model> <level> <card>...`, `studio-op prompt append <card>... --file <section.md>` |
 | Set or undo review step models per project and category | `studio-op routing set-step --project <project> --match <regex> --cli <cli> --model <model> --thinking <level>`, `studio-op routing undo <id> --project <project>` |
 | Prefer one provider for new and waiting cards | `studio-op routing prefer claude --until <time\|N%>`, `studio-op routing prefer --off` |
@@ -491,7 +492,9 @@ key or its `id`.
 `GET /api/operator/attention` returns the current visible occurrences in
 `items`, their total in `count`, and the subtotals in `decisionCount` and
 `noticeCount`. Each item has an occurrence `id`, an `isDecision` flag and a
-`canDismiss` flag. The Studio header also reads Dossier gates, backup state
+`canDismiss` flag. `reason` is the stored reason. `plainReason` is the same
+reason for a person who does not know the code, see
+[Plain reasons](#plain-reasons). The Studio header also reads Dossier gates, backup state
 and credential inventory. A project delivery preflight outage appears as one
 project-scoped `progress.idle-with-ready` notice after 15 continuous minutes
 with a Ready card and failed cached preflights on all eligible coding hosts.
@@ -529,6 +532,29 @@ A failed Git connectivity check is reported as a project-scoped
 `server-checkout.damaged` Needs you occurrence with the checkout path and
 object diagnostics. Studio attempts object-only recovery from origin and
 clears the occurrence after connectivity is restored.
+
+### Plain reasons
+
+`plainReason` stands beside `reason` in the attention list, beside `whyNow` and
+`delivery.stop.reason` in the detail, beside `reason` in the acceptance
+readiness report, and on escalated and waiting board cards. The stored text
+never changes. The Studio pages show `plainReason` and open the stored text
+under "Technical details".
+
+- A known blocker code, stop code or fixed Studio message becomes one or two
+  sentences: what happened and what an agent or a person can do. All sentences
+  are in `backend/Features/Operator/Decisions/PlainReasonCatalog.cs`. A new code
+  needs an entry there; `PlainReasonCatalogTests` fails without it.
+- An unknown code reads "The agent could not continue and named the reason:"
+  with the code as words.
+- Any other text loses its Markdown marks, file paths, run and review IDs,
+  commit hashes and a leading `[category]`. It ends after the second sentence
+  and has at most 240 characters. It is not translated.
+- When nothing is left, the text is "No reason was given."
+- A `human-review.ready` item shows its card instead: the short version, or
+  the first sentence of the summary, or the title. The limit of 240 characters
+  does not apply. If something is missing for the acceptance, one more sentence
+  of at most 120 characters names it.
 
 Send `POST /api/operator/attention/dismiss` with a group of current IDs and
 a written reason, for example `{"ids":["<occurrence-id>"],"reason":"Tracked in the handover"}`.
@@ -569,12 +595,103 @@ for the Owner, the open team decisions. Notices are not part of it.
 | --- | --- |
 | `group` | `accept` is finished work in Human Review, `stuck` is an escalated card, and `questions` is everything else. |
 | `subjectKind`, `subjectKey`, `project`, `decisionId` | Select the detail of the item, see the next section. Kind `record` is a team decision; read it with `GET /api/decision-records/{subjectKey}`. |
-| `shortText` | At most 280 characters without Markdown, commit hashes, run IDs or lane codes: the first two sentences of the card or document summary, or the title when there is no summary. |
+| `shortText` | Text without Markdown, commit hashes or run IDs. A card has the `plainReason` of its attention item. A decision card has its short version, the first sentence of its summary or its title. A document or team decision has the first two sentences of its summary or reason. |
 | `heldCards`, `choices`, `recommended` | Other cards that wait for the answer, the number of choices and the label of the recommended one. Absent when there is none. The recommendation for finished work is in the detail only. |
 | `unread` | Projects and documents that could not be read for this answer, for example before the wiki is loaded. Their questions are missing. |
 
 The answer stays below 60 KB. With many items it shortens the titles and texts
 together; it never drops an item.
+
+### Read how every project is doing
+
+`GET /api/operator/projects/brief` answers for every project the person can
+read how it is doing in the five stages `build`, `release`, `run`, `use` and
+`learn`, and whether it is successful. It needs `project.read`. Like the other
+operator reads it refuses the product role, and it answers 404
+`route-not-on-task-server` where a separate Task Server holds the cards.
+
+```json
+{
+  "measuredAt": "2026-12-28T09:05:00+00:00",
+  "workspaces": [{ "id": "default", "name": "Default" }],
+  "totals": [
+    { "stage": "build", "name": "Finished cards", "value": 41, "unit": "cards" },
+    { "stage": "use", "value": null }
+  ],
+  "projects": [
+    {
+      "id": "PROJ-1", "name": "Alpha", "workspace": "default",
+      "success": {
+        "stage": "build", "id": "finished-cards", "name": "Finished cards", "value": 12,
+        "unit": "cards", "better": "higher", "target": 10, "verdict": "yes"
+      },
+      "stages": [
+        {
+          "id": "build", "state": "ok",
+          "numbers": [
+            {
+              "id": "finished-cards", "name": "Finished cards", "value": 12, "unit": "cards",
+              "target": 10, "better": "higher", "state": "ok",
+              "means": "Cards finished in seven days.", "how": "Counts completed cards.",
+              "series": [7, 9, 8, 11, 10, 12]
+            }
+          ]
+        },
+        { "id": "use", "state": "none", "numbers": [] }
+      ]
+    }
+  ]
+}
+```
+
+The example leaves out the other stages and numbers.
+
+| Field | Meaning |
+| --- | --- |
+| `measuredAt` | Time of the oldest measurement in the answer. Null before the first one. |
+| `success` | The number that measures the success of the project, or null when nobody chose one. `verdict` is `yes`, `no` or `not-measured`. |
+| `state` | `ok`, `warning` or `none`. A stage has the state of its worst number. `none` means that nobody measures it and is never a warning. |
+| `target` | Only on the chosen number. Without a target a number never warns, except `answers` while a production environment does not answer. |
+| `series` | At most eight weekly values, oldest first, the last one from the day of the measurement. Null is a week without a value. |
+| `totals` | Finished cards and versions add up over the projects; the share of answers is the mean of the projects. |
+| `unread` | Stages of this project whose data could not be read, or all three before the first measurement. A stage without a number has the state `none`. Absent when everything was read. |
+| `shortened` | What the answer left out to stay small, see below. Absent when it is complete. |
+
+| Stage | Number and unit | Source |
+| --- | --- | --- |
+| `build` | `finished-cards`; `start-to-finish` in hours; `first-round` in percent; `waiting-cards` | Cards finished in seven days with their median time and the share no review sent back; cards of the project that the attention brief lists |
+| `release` | `versions`; `versions-taken-back`; `version-check` in minutes | Successful deployments and rollbacks in production and the release checks of seven days. The project of this installation uses the [deploy records](deploy-records.md) instead. |
+| `run` | `answers` in percent; `answer-time` in ms; `last-incident.<environment>` in days | [Health checks](environment-health-checks.md) of the production environments: the weakest share of seven days, the slowest median of 24 hours and the days since the last incident |
+| `use`, `learn` | none | Nobody measures them yet |
+
+The server measures every five minutes and keeps one value per number and UTC
+day in `<TaskRepository>/project-brief/<project id>.json`. Requests read only
+these values: they scan no cards and start no Git process. The first
+measurement fills past days where cards, deployments or health samples give
+the exact value; waiting cards and incidents start with the first day.
+
+The answer stays below 60 KB. A larger one leaves out details in this order
+until it fits, and `shortened` names the last step: `series`, `how`, `means`,
+then `numbers`, which keeps only numbers that warn or measure success. Every
+project and the state of every stage stay. Projects with all ten numbers need
+about 2 KB each without the series, so 30 of them also lose sentences.
+
+#### Choose what success means
+
+`PUT /api/projects/{projectName}/success-measure` stores one number of the
+brief and its target; `DELETE` removes it and answers 204. Both need
+`project.settings.write`. The choice is part of the project settings on the
+Studio server, not of `project.yml`.
+
+```json
+{ "id": "finished-cards", "target": 10 }
+```
+
+The target uses the unit of the number. `PUT` answers 200 with `project`, `id`
+and `target`. It refuses with 400 `unknown-number` for an id that is not in
+the table, 400 `invalid-target` for a missing or negative target or more than
+100 percent, and 404 `project-not-found`. A number the project does not have
+yet is accepted; its verdict is `not-measured` until there is a value.
 
 ### Push messages to a phone
 
@@ -593,7 +710,8 @@ lists only goals of projects the person can read. It starts no Git process.
 {
   "team": { "state": "standing-still", "since": "2026-12-23T08:00:00Z",
     "reason": "permission-ended", "permissionEndsAt": "2026-12-23T08:00:00Z",
-    "permission": "ended", "canRenew": true, "members": 4, "workingMembers": 0 },
+    "permission": "ended", "permissionDuration": "7-days",
+    "canRenew": true, "members": 4, "workingMembers": 0 },
   "goals": [
     { "project": "PROJ-1", "projectName": "Agent Studio", "key": "ALPHA-G1",
       "title": "A new version every day", "kind": "goal", "state": "running",
@@ -617,9 +735,10 @@ lists only goals of projects the person can read. It starts no Git process.
 | Field | Meaning |
 | --- | --- |
 | `team.state` | `working`, `partly-working` or `standing-still`. A member that is still being hired does not count. |
-| `team.reason` | Absent while the whole team works. Else `permission-ended`, `permission-missing`, `paused`, `not-onboarded`, `operator-stop` or `no-members`; the ended permission and the operator stop come first when members stopped for several reasons. |
-| `team.since` | Start of the state: the moment the last member stopped when the team stands still. Absent when it is not recorded. |
-| `team.permission`, `team.permissionEndsAt` | `valid`, `ending` (within 24 hours) or `ended`. The time is the first end among the working members, or the last end when none works. Absent when no member needs a permission. |
+| `team.reason` | Absent while the whole team works. Else `permission-ended`, `permission-paused`, `permission-missing`, `paused`, `not-onboarded`, `operator-stop` or `no-members`; when members stopped for several reasons, the ended permission comes first, then the paused one, then the operator stop. `permission-paused` means that a permission without an end date paused because the member completed no run for 30 days; a renewal continues the member. |
+| `team.since` | Start of the state: the moment the last member stopped when the team stands still, or the first one when a part works. For `permission-paused` it is the time of the pause. Absent when it is not recorded. |
+| `team.permission`, `team.permissionEndsAt` | `ended` when the permission of a member ended; the time is then the latest end that stopped a member, also while others work. Else `ending` (within 24 hours) or `valid` for the working members, and the time is the first end among them. A permission without an end date gives no time and is never `ending` or `ended`: the time is absent when no other permission counts. Both are absent when no working member needs a permission and none ended, for example when the whole team paused. |
+| `team.permissionDuration` | The duration the Owner chose, which a renewal uses: `7-days` (the default), `30-days`, `90-days` or `until-ended`. Always present, with the same values as in `GET /api/workspaces/{id}/team-members`. |
 | `team.canRenew` | The person is the Owner. The renewal itself is `POST .../team-members/renew-grants` with a second factor. |
 | `goals[].kind` | `goal` has `steps`, `stepsDone`, `next` and `waitsFor` (the open question or the card in review). `limit` has `check`, `threshold` and `trend`. Drafts and finished goals are not listed. |
 | `goals[].state` | The [computed state](goals.md) of a goal, or the stored state of a limit. |
@@ -628,6 +747,27 @@ lists only goals of projects the person can read. It starts no Git process.
 
 The answer stays below 40 KB with 30 members and 20 goals: with many entries it
 shortens the texts together and never drops one.
+
+With `?view=work` the same address adds what the tab Work of the Team page
+shows. Every other value of `view` gives the answer above.
+
+| Field with `view=work` | Meaning |
+| --- | --- |
+| `today` | Sessions that finished since midnight in the time zone of the workspace, also failed ones. |
+| `proposalsOpen` | Proposals and decision requests of the members that wait for a decision, in projects the person can read. |
+| `week` | `used` and `limit`: the tokens of the whole team in the current week. |
+| `next` | At most eight sessions: the running ones (`running` is true, `at` is the start), then the planned ones of the next seven days by time. A planned time in the past waits for a free place. `member` is the instance id, `target` the title of the goal or the name of the member's project. |
+| `next[].kind` | `goal-check`, `weekly-look`, `regular-look` (another rhythm than a week, or a time the member chose), `second-try` (it was due and could not start, or its first answer was refused) or `asked` (by a person). |
+| `goals[].lead`, `goals[].contributors` | Each has a `name`. Limits have none of the goal fields. |
+| `goals[].due`, `goals[].stepList` | Target date, and the steps by date with `title`, `due` and `state` (`planned`, `overdue`, `reached` or `missed`). The next step is `next`, or `waitsFor` while the goal waits. |
+| `goals[].lastReport` | `at`, `by` and `text` of the last report of the lead, one sentence of at most 240 characters. |
+| `activity[].result` | `waits-for-you`, `accepted`, `rejected`, `nothing-to-do` or `failed`: what became of the proposals of that session. |
+| `activity[].reason`, `activity[].nextTryAt` | Only for `failed`. The reason as a sentence, and the time of the next session about the same subject. `nextTryAt` is absent after a later session succeeded and while the member does not work. |
+| `activity[].target.id` | For a document: its id in the address of its page. |
+
+With this view a session that started and failed is part of `activity`; one that
+never started is not. The answer stays below 60 KB with 30 members and 20 goals
+of 20 steps each.
 
 `GET .../team-members/brief/goals/{projectId}/{key}` returns one goal or limit
 with `goal`, `who` (takes the next step), `steps`, the last eight `journal`
@@ -661,7 +801,8 @@ after route authorization. Installation-wide attention requires workspace
 scope. Dossiers use the Workbench fingerprint when available. A configured
 wiki branch must already have a published or cached source.
 
-The response includes the owning surface, requester, reason for attention,
+The response includes the owning surface, requester, reason for attention
+(`whyNow`, with `plainReason` as in the attention list),
 waiting work, no-answer outcome and time, available options, recommendation
 and its provenance, permitted actions, and any recorded choice. Evidence
 values use `known`, `unavailable`, or `inapplicable`. A known empty list is
@@ -887,8 +1028,13 @@ scope and `workspace.operate`. It accepts `untilUtc`, a future timestamp no
 more than two hours away, and returns 200 with `gateBusy`. An invalid expiry
 returns 400 with `invalid-integration-switch-window`. The outgoing coordinator
 holds speculative admission until the requested expiry or its replacement.
-Repeating the call may extend the hold. The networked deploy polls while
-`gateBusy` is true and rechecks the read-only preflight before switching.
+Repeating the call may extend the hold and never shortens it. `{"open": true}`
+without `untilUtc` ends the hold at once and also returns `gateBusy`; both
+fields together return the same 400. A coordinator from before this field
+answers it with that 400, and its hold ends at the expiry. The networked deploy
+polls while `gateBusy` is true and rechecks the read-only preflight before
+switching. The [Docker deploy](setup/studio-deploy.md#chain) holds admission
+for 15 minutes at a time while it waits, and opens it at every exit.
 
 `POST /api/operator/preflight/{restart|deploy}/override` is a T2 operation.
 An operator session with installation scope first receives `approval-required`;

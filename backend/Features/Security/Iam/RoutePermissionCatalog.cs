@@ -417,6 +417,7 @@ public static class RoutePermissionCatalog
         // operate runs in at least one project.
         Add("R", IamPermissions.ProjectRead,
             "/api/operator/decisions", "/api/operator/decisions/stream", "/api/operator/attention", "/api/operator/attention/brief",
+            "/api/operator/projects/brief",
             "/api/operator/watcher/lease",
             "/api/operator/capacity", "/api/operator/now", "/api/operator/backups", "/api/operator/push");
         // AGT-5446: a person who may read the attention list manages the own phones; the handler
@@ -553,6 +554,8 @@ public static class RoutePermissionCatalog
             "/api/runner/project:{}/orchestrator-chat/opinions/**", "/api/runner/task:{}/{}/orchestrator-chat/opinions/**",
             "/api/runner/workbench:{}/{}/orchestrator-chat/opinions/**",
             "/api/orchestrator/**");
+        // AGT-5519: reading a lookup needs the right to ask one.
+        Add("*", IamPermissions.ProjectChatWrite, "/api/runner/project:{}/orchestrator-chat/lookups/**");
 
         // --- Cards ---------------------------------------------------------
         Add("POST", IamPermissions.ProjectRead, "/api/tasks/reference-status");
@@ -632,6 +635,7 @@ public static class RoutePermissionCatalog
         Add("POST", IamPermissions.ProjectSettingsWrite, "/api/projects/{}/incident-webhook/test");
         Add("W", IamPermissions.ProjectSettingsWrite, "/api/projects/{}");
         Add("PUT", IamPermissions.ProjectSettingsWrite, "/api/projects/{}/*");
+        Add("DELETE", IamPermissions.ProjectSettingsWrite, "/api/projects/{}/success-measure");
         Add("PUT", IamPermissions.ProjectSettingsWrite, "/api/projects/{}/model-selection-overrides/{}");
         Under("W", IamPermissions.ProjectSettingsWrite, "/api/projects/{}",
             "areas/{}/glossary", "build-profile", "build-profile/validate", "execution/override", "test-execution",
@@ -639,6 +643,8 @@ public static class RoutePermissionCatalog
 
         // --- Project reads -------------------------------------------------
         Add("GET", IamPermissions.WorkspaceRead, "/api/projects/execution-capability");
+        // AGT-5543: the members write the round for the Owner.
+        Add("GET", IamPermissions.WorkspaceAdminister, "/api/projects/{}/morning-round");
         Add("GET", IamPermissions.ProjectRead,
             "/api/projects/{}/review-packages",
             "/api/projects/{}/review-packages/formation",

@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
+import { TechnicalDetailsComponent } from '../../../../components/technical-details/technical-details';
 import { laneName } from '../../../../models/lane-presentation';
 import { NowTickService } from '../../../../services/now-tick.service';
 import { PublicDemoModeService } from '../../../../services/public-demo-mode.service';
@@ -13,6 +14,7 @@ import { decisionError } from '../decision-action.service';
  */
 @Component({
   selector: 'app-pending-release',
+  imports: [TechnicalDetailsComponent],
   host: { 'data-testid': 'pending-release' },
   templateUrl: './pending-release.html',
   styleUrl: './pending-release.scss',

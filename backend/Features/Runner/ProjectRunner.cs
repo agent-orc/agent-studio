@@ -1096,6 +1096,20 @@ public partial class ProjectRunner
             ResetTimeReported: true));
     }
 
+    /// <summary>
+    /// How the provider call of a local run ended. The output is already rendered, so a provider
+    /// error is a stderr line. A failed tool also goes to stderr, indented below its call.
+    /// </summary>
+    internal static string ExecutionCause(string cliType, CliExecution execution, IEnumerable<CliOutputLine> output)
+        => execution.Status switch
+        {
+            RunStatuses.Completed => ProviderCallCauses.Completed,
+            RunStatuses.Failed => ProviderOutagePolicy.Classify(cliType, execution.ExitCode ?? 1, stdout: null,
+                string.Join('\n', output.Where(line => line.Stream == "stderr" && !line.Text.StartsWith("  ", StringComparison.Ordinal))
+                    .Select(line => line.Text))),
+            _ => ProviderCallCauses.Stopped,
+        };
+
     private void HoldForProviderLimit(
         TaskInfo info,
         string cliType,
@@ -6601,7 +6615,8 @@ public partial class ProjectRunner
             }
             catch (Exception ex) { _logger.LogDebug(ex, "Bus mirror of run-finish failed for {JobId}", jobId); }
 
-            _modelSelection?.RecordExecution(run.SelectionEventId, cliType, execution.ExitCode is not null and not 0);
+            _modelSelection?.RecordExecution(run.SelectionEventId, cliType,
+                ExecutionCause(cliType, execution, earlyOutputSnapshot));
             // AGT-2100: record the CLI's cached quota snapshot at run-end, the
             // matching pair to the run-start emit. Cached-only - the run just
             // consumed quota, but we honour "no extra CLI call per run" and let

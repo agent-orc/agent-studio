@@ -14,6 +14,8 @@ internal sealed partial class TeamBriefText(Func<string, TeamBriefName?> nameOf)
 {
     internal const int SentenceLimit = 200;
     internal const int TitleLimit = 120;
+    /// <summary>The last report of a goal in the work view.</summary>
+    internal const int ReportLimit = 240;
 
     internal string Sentence(string? text, int limit = SentenceLimit)
         => DecisionShortText.Sentence(Named(text), limit);

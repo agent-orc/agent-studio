@@ -163,7 +163,7 @@ classification call. New eligible items are still classified.
 
 Classification accepts a JSON object in a Markdown fence or surrounded by
 prose and validates its exact four-field shape, answer size, identity,
-confidence and closed tag registry. Claude requests use a 512-token inference
+confidence and closed tag registry. Claude requests use a 4096-token inference
 limit and one tool-free turn. The validation outcome is logged separately from
 provider usage, including reasoning tokens when the provider reports them.
 

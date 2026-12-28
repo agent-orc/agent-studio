@@ -22,14 +22,21 @@ public static class ImprovementTargetPolicy
                 ImprovementLossBuilder.Keys);
         if (request!.TargetMinutesPerCard is not { } target || !double.IsFinite(target) || target < 0)
             return Refuse("targetMinutesPerCard must be a number of minutes, zero or more.");
-        var start = newest is null ? null : ImprovementEffectCalculator.MinutesPerCard(newest, key);
-        if (target >= start)
-            return Refuse($"The target must be smaller than the newest value, {ImprovementEffectCalculator.Number(start)} minutes per card on {newest!.Day:yyyy-MM-dd}.");
-        return new(new TaskImprovement
+        var improvement = WithStart(key, target, newest);
+        if (target >= improvement.StartMinutesPerCard)
+            return Refuse($"The target must be smaller than the newest value, {ImprovementEffectCalculator.Number(improvement.StartMinutesPerCard)} minutes per card on {newest!.Day:yyyy-MM-dd}.");
+        return new(improvement, null);
+    }
+
+    /// <summary>The field to store for a loss and target that were checked before, with the start values of <paramref name="newest"/>.</summary>
+    internal static TaskImprovement WithStart(string lossKey, double target, ImprovementLossList? newest)
+    {
+        var start = newest is null ? null : ImprovementEffectCalculator.MinutesPerCard(newest, lossKey);
+        return new TaskImprovement
         {
-            LossKey = key, TargetMinutesPerCard = target,
+            LossKey = lossKey, TargetMinutesPerCard = target,
             StartMinutesPerCard = start, StartDay = start is null ? null : newest!.Day,
-        }, null);
+        };
     }
 
     private static ImprovementTargetDecision Refuse(string error, IReadOnlyList<string>? knownKeys = null)

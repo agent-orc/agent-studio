@@ -119,6 +119,14 @@ internal static class OperatorApprovalTexts
                 "While this card runs, no other card of the project starts.", "yes, by removing the mark"),
             Any("Change whether {target} runs alone", "Other cards of the project may have to wait.", NewRequest),
         ],
+        [OperatorOperationIds.CardImprovement] =
+        [
+            On("PUT", "/api/tasks/{card}/improvement", "Set the figure that card {card} should improve",
+                "After the change is live, Studio measures this figure and shows whether the card reached its target.", NewRequest),
+            On("DELETE", "/api/tasks/{card}/improvement", "Remove the figure that card {card} should improve",
+                "Studio no longer checks a target for this card.", "yes, by setting the figure again"),
+            Any("Change the figure that {target} should improve", "Studio checks another target for the card, or none.", NewRequest),
+        ],
         [OperatorOperationIds.CardPromptAppend] =
         [
             On("POST", "/api/tasks/{card}/prompt/append", "Add a section to the instructions of card {card}",

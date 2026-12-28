@@ -41,10 +41,14 @@ public static class ReviewRoundBudgetPolicy
            || string.Equals(outcome, ReviewOutcomeKinds.ProductFailure, StringComparison.OrdinalIgnoreCase)
            || string.Equals(outcome, ReviewOutcomeKinds.IntegrationBranchDefect, StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>An uncited block is not an actionable finding for any transition or budget decision.</summary>
-    public static bool IsUncitedBlock(string? classification)
+    /// <summary>
+    /// A block without a citation, or one whose named content was found in the delivery,
+    /// is not an actionable finding for any transition or budget decision.
+    /// </summary>
+    public static bool IsUnsupportedBlock(string? classification)
         => string.Equals(classification, AgentStudio.TaskServer.Contracts.ReviewVerdictCitationPolicy.BlockWithoutCitation,
-            StringComparison.OrdinalIgnoreCase);
+            StringComparison.OrdinalIgnoreCase)
+           || AgentStudio.TaskServer.Contracts.ReviewContentClaimPolicy.IsRefuted(classification);
 
     /// <summary>
     /// The blocking aspects one delivered round charges. TransitionDecisionPolicy
@@ -53,7 +57,7 @@ public static class ReviewRoundBudgetPolicy
     /// </summary>
     public static IReadOnlyList<string> CountedBlockingAspects(
         IEnumerable<AgentStudio.TaskServer.Contracts.ReviewFollowUpFinding> findings)
-        => ReviewFindingMergePolicy.Merge(findings).Where(item => !IsUncitedBlock(item.Classification)
+        => ReviewFindingMergePolicy.Merge(findings).Where(item => !IsUnsupportedBlock(item.Classification)
                 && AgentStudio.TaskServer.Contracts.ReviewGradingPolicy.IsBlockingToken(item.Status))
             .Select(item => item.Aspect).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
 

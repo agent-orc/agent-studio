@@ -823,12 +823,15 @@ public sealed class DeployService
             return DeployOutcome<DeploySettingsResponse>.Forbidden("Deploy settings require the Owner.");
         if (!DeployClasses.IsValid(request.DeployClass))
             return DeployOutcome<DeploySettingsResponse>.Invalid("Deploy class must be K1, K2 or K3.");
+        if (request.QuickChanges is not null && !QuickChangeModes.IsValid(request.QuickChanges))
+            return DeployOutcome<DeploySettingsResponse>.Invalid(
+                $"Quick changes must be {QuickChangeModes.Off}, {QuickChangeModes.Beta} or {QuickChangeModes.BetaAndMaster}.");
         lock (_gate)
         {
             var name = ResolveDeploySettingsProject(project);
             return name is null ? DeployOutcome<DeploySettingsResponse>.NotFound($"Unknown project '{project}'.")
                 : DeployOutcome<DeploySettingsResponse>.Ok(_store.SaveSettings(name, request.DeployClass!,
-                    request.HoldAutomatic, actor.Id, _clock.GetUtcNow().UtcDateTime));
+                    request.HoldAutomatic, request.QuickChanges, actor.Id, _clock.GetUtcNow().UtcDateTime));
         }
     }
 

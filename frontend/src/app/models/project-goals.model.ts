@@ -79,6 +79,9 @@ export interface GoalWriteResult { success: boolean; errorCode: string | null; e
 
 export interface GoalDocument { id: string; key: string | null; title: string; status: string; entryPath: string }
 
+/** The goal's own document, of the kind `goal` (AGT-5554). */
+interface GoalPageDocument { id: string; title: string; entryPath: string }
+
 export interface GoalView {
   key: string;
   type: GoalType;
@@ -101,6 +104,8 @@ export interface GoalView {
   mode?: GoalMode | null;
   pausedUntil?: string | null;
   computedState?: GoalComputedState | null;
+  /** Number of the goal's problems (AGT-5283); only the goal list carries it. */
+  problemCount?: number;
   milestones?: GoalMilestone[];
   check: { what: string; frequency: string } | null;
   threshold: { value: string; status: 'proposed' | 'confirmed' } | null;
@@ -114,6 +119,8 @@ export interface GoalView {
   lastReport?: { atUtc: string; state: string; trend: 'improving' | 'steady' | 'worsening' | 'unknown' } | null;
   stale?: boolean;
   documents: GoalDocument[];
+  /** Null without one; absent from servers before AGT-5554. */
+  page?: GoalPageDocument | null;
   path: string;
   revision: string;
 }

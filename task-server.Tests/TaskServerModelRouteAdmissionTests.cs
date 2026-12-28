@@ -178,6 +178,7 @@ public sealed class TaskServerModelRouteAdmissionTests
             Assert.Equal(coding.Run!.RunId, codingReceipt.Assignment.AttemptId);
             Assert.Equal(coding.ModelSelection!.LedgerId, codingReceipt.Assignment.SelectionId);
 
+            var rejected = planFailure == HttpStatusCode.Forbidden;
             var lease = review.Lease!;
             var subject = review.Subject;
             var report = new ReviewReportRequest(lease.ExecutorId, lease.InstanceId, lease.LeaseId, lease.Fence,
@@ -190,9 +191,9 @@ public sealed class TaskServerModelRouteAdmissionTests
                     subject.ExpectedResultSha, new string('a', 40), clock.GetUtcNow().UtcDateTime.AddSeconds(-1),
                     clock.GetUtcNow().UtcDateTime, 1, null, new string('a', 64), new string('b', 64),
                     ExecutionKind: command.ExecutionKind, CliType: command.CliType,
-                    ModelSelection: command.ModelSelection! with { LedgerId = "unrelated-selection" })],
+                    ModelSelection: command.ModelSelection! with { LedgerId = "unrelated-selection" })
+                { ProviderCause = rejected ? ProviderCallCauses.OutputLimitReached : ProviderCallCauses.ProviderUnavailable }],
                 [], []);
-            var rejected = planFailure == HttpStatusCode.Forbidden;
             authority.ExecutionStatus = rejected ? HttpStatusCode.UnprocessableEntity : HttpStatusCode.ServiceUnavailable;
             await store.ReportReviewAsync(lease.AttemptId, report, "review", default);
             Assert.Single(authority.Executions);
@@ -209,7 +210,8 @@ public sealed class TaskServerModelRouteAdmissionTests
             await store.ReportReviewAsync(lease.AttemptId, report, "review", default);
             Assert.Equal(2, authority.Executions.Count);
             var reviewReceipt = authority.Executions[1];
-            Assert.True(reviewReceipt.ProviderFailure);
+            Assert.Equal(rejected ? (false, ProviderCallCauses.OutputLimitReached) : (true, ProviderCallCauses.ProviderUnavailable),
+                (reviewReceipt.ProviderFailure, reviewReceipt.Cause));
             Assert.Equal(command.ModelSelection.LedgerId, reviewReceipt.Assignment.SelectionId);
             Assert.Equal(command.StepId, reviewReceipt.Assignment.StepId);
             Assert.Equal(lease.AttemptId, reviewReceipt.Assignment.AttemptId);

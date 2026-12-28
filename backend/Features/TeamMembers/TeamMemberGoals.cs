@@ -36,9 +36,7 @@ public sealed class TeamMemberGoals(GoalService goals, TaskScannerService cards,
     {
         if (goalStates is null) yield break;
         var local = TimeZoneInfo.ConvertTimeFromUtc(now, zone);
-        var due = local.Date.AddHours(8);
-        if (due > local) due = due.AddDays(-1);
-        var daily = zone.IsInvalidTime(due) ? (DateTime?)null : TimeZoneInfo.ConvertTimeToUtc(due, zone);
+        var daily = GoalOccurrence.DailyAt(local.Hour < GoalOccurrence.DailyHour ? local.AddDays(-1) : local, zone);
         foreach (var project in allowed)
         foreach (var goal in goals.List(project.Id)?.Items ?? [])
         {
@@ -290,7 +288,7 @@ public sealed class TeamMemberGoals(GoalService goals, TaskScannerService cards,
                     Options = ["Hold the hard limit", "Owner decides how to proceed"],
                     RecommendedOption = "Hold the hard limit",
                     DraftCard = false, DossierKey = null, DossierSection = null,
-                    DraftTitle = null, DraftPrompt = null, Summary = null,
+                    DraftTitle = null, DraftPrompt = null, Summary = null, Improvement = null,
                 });
             }
             else drafts.Add(draft);

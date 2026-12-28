@@ -16,7 +16,9 @@ export interface WaitingRow {
   key: string | null;
   project: string | null;
   title: string;
+  /** The stored reason; its category prefix selects the group. */
   reason: string;
+  plainReason: string;
   since: string;
   task?: TaskInfo;
   decision?: DecisionQueueRow;
@@ -114,12 +116,13 @@ function laneRows(queue: readonly DecisionQueueRow[], tasks: readonly TaskInfo[]
     remaining.delete(lookup);
     return {
       id: item.id, key, project: item.project, title: decision.title, since: item.observedAt,
-      reason: item.reason, task, decision,
+      reason: item.reason, plainReason: item.plainReason ?? item.reason, task, decision,
     };
   });
   return [...rows, ...Array.from(remaining, ([id, task]) => ({
     id, key: task.key ?? task.id, project: task.projectName, title: task.title,
     since: task.parkedBlocker?.parkedAt ?? task.enteredLaneAt ?? '', reason: task.parkedBlocker?.reason ?? '',
+    plainReason: task.plainReason ?? (task.state === TaskState.HumanReview ? task.shortVersion : null) ?? task.parkedBlocker?.reason ?? '',
     task,
   }))];
 }

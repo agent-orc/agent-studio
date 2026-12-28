@@ -2,8 +2,9 @@ import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthService, AuthSessionState, type AuthUser } from './auth.service';
+import { PushSubscriptionService } from './push-subscription.service';
 
 describe('standalone Studio identity projection', () => {
   let auth: AuthService;
@@ -180,5 +181,35 @@ describe('AGT-3668 session without a project', () => {
       .withoutProject()).toBe(false);
     TestBed.resetTestingModule();
     expect(state({ profile: 'local', bootstrapRequired: false, authenticated: false }).withoutProject()).toBe(false);
+  });
+});
+
+describe('signing out with push messages', () => {
+  function signOut(end: () => Promise<void>) {
+    TestBed.configureTestingModule({ providers: [
+      provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(),
+      { provide: PushSubscriptionService, useValue: { supported: true, end } },
+    ] });
+    TestBed.inject(AuthService).logout().subscribe();
+    return TestBed.inject(HttpTestingController);
+  }
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('ends the browser subscription before the session', async () => {
+    let ended: () => void = () => undefined;
+    const http = signOut(() => new Promise(resolve => { ended = resolve; }));
+    http.expectNone('/api/v1/studio/auth/logout');
+    ended();
+    await vi.waitFor(() => http.expectOne('/api/v1/studio/auth/logout'));
+  });
+
+  it('signs out also when the browser cannot end the subscription or does not answer', async () => {
+    const refused = signOut(() => Promise.reject(new Error('refused')));
+    await vi.waitFor(() => refused.expectOne('/api/v1/studio/auth/logout'));
+    TestBed.resetTestingModule();
+    vi.useFakeTimers();
+    const silent = signOut(() => new Promise(() => undefined));
+    vi.advanceTimersByTime(3000);
+    silent.expectOne('/api/v1/studio/auth/logout');
   });
 });

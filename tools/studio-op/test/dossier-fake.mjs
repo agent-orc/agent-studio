@@ -28,7 +28,7 @@ export function dossierRoutes(seed = []) {
 
   const view = dossier => ({
     id: dossier.id, key: dossier.key, title: dossier.title, summary: dossier.summary, status: dossier.status, valid: dossier.valid ?? true,
-    kind: dossier.kind, state: dossier.state, column: columnOf(dossier.kind, dossier.state, dossier.status), tags: dossier.tags,
+    kind: dossier.kind, kindLabel: KIND_MAP.kinds.find(item => item.id === dossier.kind)?.label ?? null, state: dossier.state, column: columnOf(dossier.kind, dossier.state, dossier.status), tags: dossier.tags,
     entryPath: `docs/${dossier.id}/${dossier.entryFormat === 'markdown' ? 'index.md' : 'index.html'}`, entryFormat: dossier.entryFormat,
     updatedAtUtc: '2026-12-07T10:00:00Z', lifecycleHistory: dossier.history, documentation: dossier.documentation,
     decisionEntries: dossier.decisionEntries,

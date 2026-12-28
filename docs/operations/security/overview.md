@@ -152,8 +152,9 @@ that is already allowed to edit that project's checkout.
 - Browser storage never holds a password, a session cookie, or a CSRF value.
   The phone view keeps a copy of what the person last saw in IndexedDB
   (`atp.studio.mobile.copy`): the open questions, the document list, the Now
-  page, the last ten opened documents, and answers that were not sent. It
-  exists so the phone app opens at once and can be read without a connection.
+  page, the team of the chosen workspace, the last ten opened documents, and
+  answers that were not sent. It exists so the phone app opens at once and can
+  be read without a connection.
   The copy belongs to one person:
   - It carries the person's ID, the last access status, and a SHA-256 digest of
     the CSRF cookie, which recognizes the session without storing its proof.
@@ -174,8 +175,10 @@ that is already allowed to edit that project's checkout.
     does not empty it.
   - In local storage, `atp.studio.person` names the owner of the reading marks
     (`atp.studio.mobile.reading.v1`) and of unsent Dossier answers
-    (`atp.workbench-decision-drafts.v1`). Signing out and another person's
-    sign-in delete all three; an expired session keeps them for the same person.
+    (`atp.workbench-decision-drafts.v1`), and `atp.studio.mobile.messages` holds
+    the person, endpoint, mode and quiet time of this browser's push
+    registration, without its keys. Signing out and another person's sign-in
+    delete all four; an expired session keeps them for the same person.
     Theme, view choice, and visit count describe the device and stay.
 - Owner, Admin, Developer, Approver, and Viewer must enroll an authenticator or a
   WebAuthn passkey. Their permissions include run operation, deployment or
@@ -1076,7 +1079,7 @@ principals, for the optional terminal session, and for every operation at
 
   | Level | Operations |
   |---|---|
-  | `free` | `observe`, `host.inspect`, `host.logs.collect`, `card.requeue`, `card.steer`, `card.attention`, `card.archive` (no unintegrated delivery), `card.accept` (a plain move into Completed or the Decision Desk accept, which the completion check admits only with green evidence), `attention.dismiss`, `operator-artifact.retry`, `operator-log.append`, `project.route-request.preview`, `project.route-request.apply` (a confirmed scoped route request), `card.route` (route or model of a card that is not running, AGT-4746), `card.prompt-append` (prompt append, AGT-4746), `card.exclusive` (mark a card to run alone in its project with a reason, or clear the mark, AGT-5029), `project.step-route.set` (review step models and their undo, AGT-4746), `routing.provider-preference` (provider preference for new and waiting cards, AGT-4746), `gate.rerun`, `host.drain`, `host.resume`, `service.restart`, `stage.deploy` (only with full gate evidence, SM-D2), `deploy.record` |
+  | `free` | `observe`, `host.inspect`, `host.logs.collect`, `card.requeue`, `card.steer`, `card.attention`, `card.archive` (no unintegrated delivery), `card.accept` (a plain move into Completed or the Decision Desk accept, which the completion check admits only with green evidence), `attention.dismiss`, `operator-artifact.retry`, `operator-log.append`, `project.route-request.preview`, `project.route-request.apply` (a confirmed scoped route request), `card.route` (route or model of a card that is not running, AGT-4746), `card.prompt-append` (prompt append, AGT-4746), `card.exclusive` (mark a card to run alone in its project with a reason, or clear the mark, AGT-5029), `card.improvement` (name the loss a card should reduce and its target, or remove both, AGT-5509), `project.step-route.set` (review step models and their undo, AGT-4746), `routing.provider-preference` (provider preference for new and waiting cards, AGT-4746), `gate.rerun`, `host.drain`, `host.resume`, `service.restart`, `stage.deploy` (only with full gate evidence, SM-D2), `deploy.record` |
   | `click` | `card.accept-override`, `card.archive-override` (archive of a card with unintegrated delivery), `production.promote`, `host.configuration.apply`, `host.certificate.issue`, `host.certificate.revoke`, `project.testing.set`, `runner-capacity-trial`, `post-merge.stop-lift` |
   | `second-factor` | `secrets.change`, `keys.rotate`, `access.change`, `exposure.change`, `data.delete`, `history.rewrite`, `gate.bypass`, `host.enrollment`, `grant.change`, `catalogue.change` (changing a level), `deploy.blocker-override` |
 
@@ -1957,6 +1960,11 @@ stream that API tokens may read. SignalR stays closed to tokens.
   decisions, open Dossier questions and team decisions as short plain text. It
   declares `project.read` and applies the same project scope; team decisions
   appear only for the Owner. It starts no Git process and publishes nothing.
+- `GET /api/operator/projects/brief` returns the stages and numbers of the
+  projects the person can read. It declares `project.read`, applies the same
+  project scope to the totals, and starts no Git process.
+  `PUT` and `DELETE /api/projects/{projectName}/success-measure` declare
+  `project.settings.write`.
 - `GET /api/operator/watcher/lease` reads the lease. `POST` takes it, `POST
   .../lease/{leaseId}/heartbeat` renews it, and `DELETE .../lease/{leaseId}`
   releases it. The writes declare `project.runs.operate` with project
@@ -2014,6 +2022,12 @@ no redirect:
 message, the public signing key and the product's repository URL as contact.
 On the phone, mode `question` can show the title of one item on the lock
 screen; mode `number` shows only numbers.
+
+**When the browser subscription ends.** Signing out ends it before the session.
+After an expired session the phone view registers it again only for the same
+person, with the settings that person chose. When another person opens the phone
+view in this browser, it ends the subscription, so messages stay off until that
+person switches them on.
 
 **Who gets a message.** The service builds each list with the current role
 bindings of the person, by the same code as the attention list. A registration
