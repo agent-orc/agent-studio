@@ -51,6 +51,7 @@ describe('RoundAnswersService', () => {
   let server: FakeServer;
   let answers: RoundAnswersService;
   const project = signal({ id: 'P-1' });
+  const holders = signal<ReadonlyMap<string, string | null>>(new Map([['quality-lead', 'TMI-4']]));
   const results = () => Object.fromEntries(answers.rows().map(row => [row.id, row.result?.kind ?? null]));
 
   async function choose(...choices: readonly (readonly [DecideItem, string])[]): Promise<void> {
@@ -66,7 +67,7 @@ describe('RoundAnswersService', () => {
     TestBed.configureTestingModule({ providers: [
       provideZonelessChangeDetection(), RoundAnswersService,
       { provide: DecideListService, useValue: server }, { provide: DecideQuestionService, useValue: server },
-      { provide: MorningRoundService, useValue: { project } },
+      { provide: MorningRoundService, useValue: { project, holders } },
     ] });
     answers = TestBed.inject(RoundAnswersService);
   });
@@ -88,6 +89,17 @@ describe('RoundAnswersService', () => {
     expect(server.calls).toEqual([]);
   });
 
+  it('counts the question of a member on its page and sends it with the others', async () => {
+    const asked = item('asked', 'Which test first?', { subjectKind: 'team-member-item', waitingSince: '2026-12-28T07:00:00Z',
+      member: { workspaceId: 'ws', instanceId: 'TMI-4', roleId: 'quality-lead', name: 'Jordan', role: 'Quality lead' } });
+    server.items.update(items => [...items, asked]);
+    expect(answers.unanswered('quality-lead')).toBe(1);
+    await choose([CARD, 'yes'], [asked, 'no']);
+    expect(answers.unanswered('quality-lead')).toBe(0);
+    await answers.send();
+    expect(server.calls).toEqual(['card yes r1', 'asked no r1']);
+  });
+
   it('does not read an answered question again, and keeps the answer when the list is read again', async () => {
     await choose([CARD, 'yes']);
     const { loads } = server;
@@ -98,8 +110,9 @@ describe('RoundAnswersService', () => {
   });
 
   it('sends one after the other, keeps the one that needs the second factor and sends the rest', async () => {
-    server.outcomes.set('card', { kind: 'step-up' });
-    server.outcomes.set('approval', { kind: 'step-up' });
+    const target = { action: 'operator-approval.decide', method: 'POST', url: '/api/a', body: {}, sentence: 'You confirm.' } as const;
+    server.outcomes.set('card', { kind: 'step-up', target });
+    server.outcomes.set('approval', { kind: 'step-up', target });
     await choose([CARD, 'yes'], [PATH, 'no'], [RELEASE, 'yes']);
     let open = 0;
     const send = server.send.bind(server);
@@ -112,6 +125,7 @@ describe('RoundAnswersService', () => {
     await answers.send();
     expect(server.calls).toEqual(['card yes r1', 'path no r1', 'approval yes r1']);
     expect(results()).toEqual({ card: 'waits', path: 'sent', copy: null, approval: 'waits' });
+    expect(answers.toConfirm().map(row => row.result)).toEqual([{ kind: 'waits', target }, { kind: 'waits', target }]);
     expect(answers.unsent()).toBe(2);
 
     // One confirmation covers one answer.

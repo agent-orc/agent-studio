@@ -101,6 +101,7 @@ for a project environment. Use environmentId `studio-instance` on the Studio
 source project, or use the installation record route for Studio.
 The project route takes the project from the path and requires project run
 operation permission, plus the operation grant for team member principals.
+The same operation covers the [text about a new version of Studio](studio-versions.md#summary-of-the-release-manager).
 Use the deploy run ID for corrections. Studio calculates the range from the
 project repository, or the Studio source repository for installation records.
 The optional responsible field names the responsible member or principal.

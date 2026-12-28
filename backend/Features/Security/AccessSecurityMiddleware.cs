@@ -28,11 +28,11 @@ public sealed class AccessSecurityMiddleware
     public const string OperatorPolicyItem = "AccessSecurity.OperatorPolicy";
     /// <summary>The id of the Owner approval a T2 operator request runs under (SM-5).</summary>
     public const string OperatorApprovalItem = "AccessSecurity.OperatorApproval";
+    /// <summary>The parameter digest of a write whose session holds an unspent step-up confirmation.</summary>
+    internal const string RequestDigestItem = "AccessSecurity.RequestDigest";
     private const string ParameterDigestItem = "AccessSecurity.ParameterDigest";
     private const string TaskResolutionItem = "AccessSecurity.TaskResolution";
     private const string AuditTargetItem = "AccessSecurity.AuditTarget";
-    /// <summary>Bodies above this size are digested by length only, without buffering them.</summary>
-    private const long MaxDigestedBodyBytes = 16L * 1024 * 1024;
     private const string SkipTaskResolutionItem = "AccessSecurity.SkipTaskResolution";
 
     private readonly RequestDelegate _next;
@@ -88,7 +88,7 @@ public sealed class AccessSecurityMiddleware
 
     public async Task InvokeAsync(HttpContext context)
     {
-        var path = NormalizePath(context.Request.Path.Value);
+        var path = ParameterDigest.NormalizePath(context.Request.Path.Value);
         // Handle the exclusive credential before local, anonymous, cookie and proxy paths.
         if (context.Request.Headers.Authorization.Any(header => AccessSecurityStore.IsUsageReaderBearer(ReadBearer(header))))
         {
@@ -157,6 +157,7 @@ public sealed class AccessSecurityMiddleware
                 if (_store.AuthenticateRunner(localBearer) is { } localRunner)
                     context.Items[RunnerPrincipalItem] = localRunner;
             }
+            await AttachStepUpDigestAsync(context, path, AccessSecurityEndpoints.ReadSessionToken(context));
             await _next(context);
             return;
         }
@@ -266,7 +267,7 @@ public sealed class AccessSecurityMiddleware
                     && _store.AuthenticateServiceAccount(operatorBearer, recordOperatorUse: false) is { Origin: ServiceAccountOrigins.ApiToken } batchToken
                         ? batchToken : null);
             using var scope = principal is null ? null : OperatorActorScope.Enter(ScopeActor(principal));
-            var digest = await ParameterDigestAsync(context.Request, path);
+            var digest = await ParameterDigest.OfAsync(context.Request, path);
             var failed = false;
             try { await _next(context); }
             catch { failed = true; throw; }
@@ -285,6 +286,11 @@ public sealed class AccessSecurityMiddleware
                                ? null
                                : context.Request.Cookies[AccessSecurityStore.InsecureSessionCookieName]);
         var human = _store.AuthenticateSession(sessionToken);
+        if (human is not null)
+        {
+            await AttachStepUpDigestAsync(context, path, sessionToken);
+            human = AccessSecurityEndpoints.WithRequestDigest(context, human);
+        }
         var bearer = presentedBearer;
         if (await HandleTaskServerModelRoutingAsync(context, path)) return;
         var certificateAuthority = StudioHostIdentity.PresentedAuthority(context);
@@ -346,7 +352,7 @@ public sealed class AccessSecurityMiddleware
             _store.RecordOperatorSessionUse(bearer, context.Connection.RemoteIpAddress?.ToString());
         context.Items[ServiceAccountPrincipalItem] = serviceAccount;
         context.Items["ClientId"] = serviceAccount.ActorId;
-        var parameterDigest = await ParameterDigestAsync(context.Request, path);
+        var parameterDigest = await ParameterDigest.OfAsync(context.Request, path);
         context.Items[ParameterDigestItem] = parameterDigest;
         var breakGlass = serviceAccount.Operator is { } emergencyActor
             ? _store.ActiveBreakGlassWindow(emergencyActor.SessionId) : null;
@@ -384,6 +390,17 @@ public sealed class AccessSecurityMiddleware
             // SM-5: the result of a request an approval admitted is recorded against that approval.
             if (context.Items[OperatorApprovalItem] is string approvalId) _store.RecordOperatorApprovalResult(approvalId, status);
         }
+    }
+
+    /// <summary>
+    /// While the session holds an unspent confirmation, its next writes carry
+    /// their own digest, so the store can compare it with the confirmed one.
+    /// </summary>
+    private async Task AttachStepUpDigestAsync(HttpContext context, string path, string? sessionToken)
+    {
+        if (IsSafe(context.Request.Method, path) || !_store.HoldsStepUp(sessionToken)) return;
+        var digest = await ParameterDigest.OfAsync(context.Request, path);
+        if (digest.Complete) context.Items[RequestDigestItem] = digest.Value;
     }
 
     private async Task MonitorOperatorConnection(HttpContext context, string bearer, CancellationToken stop)
@@ -548,10 +565,10 @@ public sealed class AccessSecurityMiddleware
             return;
         }
         var requiredRunnerScope = RequiredRunnerScope(context.Request.Method, path)
-            ?? (originalPath is null ? null : RequiredRunnerScope(context.Request.Method, NormalizePath(originalPath)));
+            ?? (originalPath is null ? null : RequiredRunnerScope(context.Request.Method, ParameterDigest.NormalizePath(originalPath)));
         if (requiredRunnerScope is not null
             && (human is null || !(humanTaskInputRead || IsHumanSessionRead(context.Request.Method, path)
-                || originalPath is not null && IsHumanSessionRead(context.Request.Method, NormalizePath(originalPath)))))
+                || originalPath is not null && IsHumanSessionRead(context.Request.Method, ParameterDigest.NormalizePath(originalPath)))))
         {
             if (runner is null) { await Reject(context, 401, "runner-authentication-required", "A Runner service credential is required."); return; }
             if (!runner.Scopes.Contains(requiredRunnerScope)) { await Reject(context, 403, "runner-scope-denied", $"Runner credential lacks '{requiredRunnerScope}'."); return; }
@@ -569,7 +586,7 @@ public sealed class AccessSecurityMiddleware
                 return;
             }
             // SM-9: a card is read only by the runner that holds its lease.
-            if (RunnerCardReadKey(context.Request.Method, originalPath is null ? path : NormalizePath(originalPath)) is { } cardKey
+            if (RunnerCardReadKey(context.Request.Method, originalPath is null ? path : ParameterDigest.NormalizePath(originalPath)) is { } cardKey
                 && !RunnerHoldsLease(cardKey, runner.RunnerId))
             {
                 await Reject(context, 403, "runner-card-not-leased", "A runner may read a card only while it holds that card's lease.");
@@ -727,7 +744,9 @@ public sealed class AccessSecurityMiddleware
             && !(required.Permission == IamPermissions.MagazineRead
                 && endpoint.Metadata.GetMetadata<AgentStudio.Magazine.MagazineReadRoute>() is not null)
             // AGT-5446: a viewer registers the own phone; the route changes nothing else.
-            && endpoint.Metadata.GetMetadata<AgentStudio.Operator.OwnPhoneRoute>() is null)
+            && endpoint.Metadata.GetMetadata<AgentStudio.Operator.OwnPhoneRoute>() is null
+            // AGT-5599: the own last visit of the journal.
+            && endpoint.Metadata.GetMetadata<AgentStudio.Journal.OwnJournalVisitRoute>() is null)
         {
             await Reject(context, 403, "role-denied", "Viewer role is read-only.");
             return;
@@ -768,7 +787,7 @@ public sealed class AccessSecurityMiddleware
             return;
         }
 
-        context.Items[HumanPrincipalItem] = new HumanPrincipal(ProjectedUser(human.User, projected, subject, bindings), human.Session);
+        context.Items[HumanPrincipalItem] = human with { User = ProjectedUser(human.User, projected, subject, bindings) };
         context.Items[RequestAccessItem] = new RequestAccess(subject, bindings, required.Permission, SameProject, projected.Role);
         await _next(context);
         if (productRole
@@ -849,7 +868,7 @@ public sealed class AccessSecurityMiddleware
             await RejectPermission(context, decision, required.Permission);
             return false;
         }
-        context.Items[HumanPrincipalItem] = new HumanPrincipal(ProjectedUser(human.User, projected, subject, bindings), human.Session);
+        context.Items[HumanPrincipalItem] = human with { User = ProjectedUser(human.User, projected, subject, bindings) };
         context.Items[RequestAccessItem] = new RequestAccess(subject, bindings, required.Permission, SameProject, projected.Role);
         return true;
     }
@@ -1333,42 +1352,6 @@ public sealed class AccessSecurityMiddleware
         return scope is null ? task : task is null ? scope : scope + "/" + task;
     }
 
-    /// <summary>
-    /// <c>sha256:</c> over the method, path, query, and body of a bearer
-    /// request. The body stays readable for the handler; a body above
-    /// <see cref="MaxDigestedBodyBytes"/> contributes only its length.
-    /// </summary>
-    /// <summary>A request's parameter digest; <see cref="Complete"/> is false when the body was too large to digest in full.</summary>
-    private sealed record ParameterDigest(string Value, bool Complete);
-
-    private static async Task<ParameterDigest> ParameterDigestAsync(HttpRequest request, string path)
-    {
-        var complete = true;
-        using var hash = System.Security.Cryptography.IncrementalHash.CreateHash(System.Security.Cryptography.HashAlgorithmName.SHA256);
-        hash.AppendData(System.Text.Encoding.UTF8.GetBytes($"{request.Method.ToUpperInvariant()}\n{path}\n{request.QueryString.Value}\n"));
-        if (request.ContentLength is > MaxDigestedBodyBytes)
-        {
-            hash.AppendData(System.Text.Encoding.UTF8.GetBytes($"body-length:{request.ContentLength}"));
-            complete = false;
-        }
-        else if (request.ContentLength is > 0 || request.Headers.TransferEncoding.Count > 0
-            || request.HttpContext.GetEndpoint()?.Metadata.GetMetadata<DecisionDeskActionEndpoints.Command>() is not null)
-        {
-            request.EnableBuffering();
-            var buffer = new byte[81920];
-            int read;
-            long total = 0;
-            while ((read = await request.Body.ReadAsync(buffer, request.HttpContext.RequestAborted)) > 0 && total <= MaxDigestedBodyBytes)
-            {
-                hash.AppendData(buffer, 0, read);
-                total += read;
-            }
-            complete = read == 0;
-            request.Body.Position = 0;
-        }
-        return new ParameterDigest("sha256:" + Convert.ToHexStringLower(hash.GetHashAndReset()), complete);
-    }
-
     internal static StudioUser ProjectedUser(
         StudioUser user, ProjectedAccess projected, IamSubject subject, IReadOnlyList<RoleBinding> bindings)
         => user with
@@ -1820,12 +1803,6 @@ public sealed class AccessSecurityMiddleware
 
     private bool RunnerHoldsLease(string taskKey, string runnerId)
         => _leases?.Peek(taskKey).Lease is { } lease && string.Equals(lease.RunnerId, runnerId, StringComparison.Ordinal);
-
-    private static string NormalizePath(string? value)
-    {
-        var path = string.IsNullOrWhiteSpace(value) ? "/" : value;
-        return path.Length > 1 ? path.TrimEnd('/') : path;
-    }
 
     private static bool IsDeployApprovalRequest(string path, string method)
         => HttpMethods.IsPost(method)

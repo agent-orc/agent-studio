@@ -1,7 +1,7 @@
 import { inject } from '@angular/core';
 import { HttpErrorResponse, HttpInterceptorFn } from '@angular/common/http';
 import { catchError, throwError } from 'rxjs';
-import { stepUpErrorCode } from './step-up-error';
+import { needsStepUp, rememberRefusedRequest, stepUpErrorCode } from './step-up-error';
 import { AuthSessionState } from './auth.service';
 import { readCsrfCookie } from './csrf-cookie';
 
@@ -20,8 +20,10 @@ export const sessionSecurityInterceptor: HttpInterceptorFn = (req, next) => {
     });
   return next(secured).pipe(catchError((error: unknown) => {
     const code = stepUpErrorCode(error);
-    if (code === 'step-up-required') {
-      auth.stepUpRequired.next();
+    if (error instanceof HttpErrorResponse && needsStepUp(error)) {
+      rememberRefusedRequest(error, req);
+      // A confirmation for another action stays valid for its own.
+      if (code === 'step-up-required') auth.stepUpHolder.set(null);
     } else if (error instanceof HttpErrorResponse
         && error.status === 401
         && (!auth.status()?.standaloneTaskServer || req.url.startsWith('/api/v1/'))

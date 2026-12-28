@@ -120,6 +120,7 @@
 /api/diagnostics/last-silent-kill	free	-	-	-
 /api/diagnostics/log-location	free	-	-	-
 /api/diagnostics/memory-footprint	free	-	-	-
+/api/diagnostics/page-speed	free	-	-	-
 /api/dossiers/kinds	free	-	-	-
 /api/drift/actions/code-pattern-drift/rules	free	-	-	-
 /api/drift/{project}/actions/adr-code-drift/prompt	free	-	-	-
@@ -178,6 +179,8 @@
 /api/integrations/quality-studio/connection	free	-	-	-
 /api/integrations/quality-studio/open	free	-	-	-
 /api/integrations/quality-studio/status	free	-	-	-
+/api/journal	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
+/api/journal/entry	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/operations/deploy-records	free	-	-	-
 /api/operations/studio-version	free	-	-	-
 /api/operator/access	free	-	-	-
@@ -188,6 +191,7 @@
 /api/operator/backups	free	-	-	-
 /api/operator/batch-triage	free	-	-	-
 /api/operator/capacity	free	-	-	-
+/api/operator/cards/{key}/brief	reachable	measured-zero	-	-
 /api/operator/claim-decisions	free	-	-	-
 /api/operator/coding-capacity	free	-	-	-
 /api/operator/daily-update/episodes/	free	-	-	-
@@ -204,6 +208,7 @@
 /api/operator/projects/brief	free	-	-	-
 /api/operator/push/	free	-	-	-
 /api/operator/runtime-compatibility/readers	free	-	-	-
+/api/operator/servers/brief	free	-	-	-
 /api/operator/task-server-cpu	free	-	-	-
 /api/operator/watcher/lease/	free	-	-	-
 /api/orchestration/decision-receipts/	free	-	-	-
@@ -315,6 +320,7 @@
 /api/projects/{projectName}/deploy/operations	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/deploy/operations/logs	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/deploy/quick-changes	free	-	-	-
+/api/projects/{projectName}/deploy/quick-changes/missing	reachable	gap	Deploy and environments	Containment of live quick changes in a commit
 /api/projects/{projectName}/deploy/quick-changes/{cardKey}	free	-	-	-
 /api/projects/{projectName}/deploy/quick-changes/{cardKey}/pictures/{name}	free	-	-	-
 /api/projects/{projectName}/deploy/release-gate	free	-	-	-

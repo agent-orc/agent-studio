@@ -933,7 +933,7 @@ test('post-step lifecycle shows backend activation, history, and the exact setti
     usesModel: false, usesPrompt: false, supportsMode: false, canDisable: true,
     defaultEnabled: false, supportsCondition: false,
   }] })));
-  await page.route('**/api/projects/settings', route => route.fulfill(json({
+  await page.route('**/api/projects/settings*', route => route.fulfill(json({
     'agent-taskboard': { pipelineSteps: { 'post-wiki-learnings': { enabled: false } } },
   })));
   let activationBody: unknown = null;

@@ -1,7 +1,8 @@
-import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import type { TeamStandstill } from '../../models/team-standstill.model';
+import { sessionSecurityInterceptor } from '../../services/session-security.interceptor';
 import { TeamStandstillComponent } from './team-standstill';
 
 const ended = { kind: 'permission-ended', text: 'The permission of 2 members ended on 23 December.', instanceIds: ['quinn', 'mara'] } as const;
@@ -10,7 +11,7 @@ const failed = { kind: 'sessions-failed', text: 'The last three sessions of Quin
 const RENEW = '/api/workspaces/ws/team-members/renew-grants';
 
 function render(values: Partial<TeamStandstill> = {}, inputs: Record<string, unknown> = {}) {
-  TestBed.configureTestingModule({ providers: [provideHttpClient(), provideHttpClientTesting()] });
+  TestBed.configureTestingModule({ providers: [provideHttpClient(withInterceptors([sessionSecurityInterceptor])), provideHttpClientTesting()] });
   const fixture = TestBed.createComponent(TeamStandstillComponent);
   fixture.componentRef.setInput('standstill', { workspaceId: 'ws', workspaceName: 'Studio', cases: [ended], sinceUtc: '2026-12-23T00:00:00Z',
     lastCompletedAtUtc: null, lastCompletedText: 'No session was completed so far.', renewalDuration: '7-days', canRenew: true, ...values });
@@ -80,7 +81,10 @@ describe('TeamStandstillComponent', () => {
     code.dispatchEvent(new Event('input'));
     await settle();
     host.querySelector<HTMLButtonElement>('app-owner-step-up .btn--primary')!.click();
-    http.expectOne(request => request.url.endsWith('/auth/step-up')).flush(null);
+    expect(host.querySelector('[data-testid="step-up-action"]')?.textContent).toBe('You confirm: renew the team permission of Studio.');
+    const factor = http.expectOne(request => request.url.endsWith('/auth/step-up'));
+    expect(factor.request.body.purpose).toEqual({ action: 'team-grants.renew', method: 'POST', path: RENEW, query: '', body: '{}' });
+    factor.flush(null);
     await settle();
     http.expectOne(RENEW).flush({ grants: [], skipped: [{ instanceId: 'mara', displayName: 'Mara' }] });
     await settle();

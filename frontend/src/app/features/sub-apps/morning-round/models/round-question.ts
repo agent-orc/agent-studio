@@ -1,14 +1,17 @@
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
-import type { RoundRoleId } from '../../../../domain/morning-round/round-roles';
+import { ROUND_ROLE_TITLES, type RoundRoleId } from '../../../../domain/morning-round/round-roles';
 import type { DecideItem, DecideOption, DecideQuestion } from '../../../decide';
 import { filled } from './round-page';
 import type { RoundProject } from './round-project';
 import type { RoundStoredText } from './round-record';
+import type { StepUpTarget } from '../../../../models/step-up.model';
 import { counted } from './round-text';
 
 /** What became of a chosen answer; null while it was not sent. */
 export type RoundResult =
-  | { readonly kind: 'sending' | 'sent' | 'waits' | 'changed' }
+  | { readonly kind: 'sending' | 'sent' | 'changed' }
+  /** The second factor confirms exactly this request. */
+  | { readonly kind: 'waits'; readonly target: StepUpTarget }
   | { readonly kind: 'failed'; readonly message: string };
 
 /** One question of the round with the answer the person chose on the open page. */
@@ -29,9 +32,11 @@ export interface RoundRow {
 /**
  * The questions of the round: those of the project, and those of the whole
  * workspace, such as the approval of an operator request, which name no project.
+ * A team member asks for its own workspace only.
  */
 export function isRoundQuestion(item: DecideItem, project: RoundProject): boolean {
-  return item.group === 'questions' && (!item.project || item.project === project.id);
+  return item.group === 'questions' && (item.project ? item.project === project.id
+    : !item.member || item.member.workspaceId === project.workspaceId);
 }
 
 /** Words of a title that make it a question about a release or a deploy. */
@@ -42,8 +47,12 @@ const RELEASE = /\b(?:releas(?:e|es|ed|ing)|(?:re)?deploy(?:s|ed|ing|ment|ments)
  * manager, an incident of an environment to deployment and hosting, everything
  * else to the chief of staff. The occurrence ID starts with the type of the
  * question; approvals, cards and documents say what they are about in the title.
+ * A question of a member stands on its own page; `holders` names the member on the
+ * page of each role. One without a page here goes to the chief of staff.
  */
-export function roleOfQuestion(item: DecideItem): RoundRoleId {
+export function roleOfQuestion(item: DecideItem, holders: ReadonlyMap<string, string | null>): RoundRoleId {
+  const { member } = item;
+  if (member) return ROUND_ROLE_TITLES.find(({ id }) => id === member.roleId && holders.get(id) === member.instanceId)?.id ?? 'chief-of-staff';
   const [type] = item.occurrenceId.split('|');
   if (type === 'environment.incident-open') return 'deployment-hosting';
   return type === 'release.pending' || RELEASE.test(item.title) ? 'release-manager' : 'chief-of-staff';

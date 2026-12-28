@@ -75,7 +75,7 @@ public sealed class RestoredBoard(BoardSummaryStore store, ILogger<RestoredBoard
     /// <summary>The restored answer of <c>GET /api/tasks/grouped</c>, or null when nothing was persisted.</summary>
     public IResult? Grouped(HttpContext context, Func<string, bool> projectVisible, bool includeFixtures,
         bool legacyReviewLane, string scope, bool completedSummary = false,
-        StudioBoardWindow? window = null, IReadOnlySet<string>? requestedCards = null)
+        StudioBoardWindow? window = null, IReadOnlySet<string>? requestedCards = null, bool brief = false)
     {
         var projects = Projects;
         if (projects.Count == 0) return null;
@@ -89,7 +89,7 @@ public sealed class RestoredBoard(BoardSummaryStore store, ILogger<RestoredBoard
         if (gitStateAt is { } at) context.Response.Headers["X-Git-State-At"] = at.ToString("O");
         context.Response.Headers["X-Git-State-Stale"] = "true";
         return Answer(context, projects, cards,
-            BoardSummaryPolicy.ComposeGrouped(cards, legacyReviewLane, gitStateAt, window), scope);
+            BoardSummaryPolicy.ComposeGrouped(cards, legacyReviewLane, gitStateAt, window, brief), scope);
     }
 
     private static IResult Answer(HttpContext context, IReadOnlyList<BoardSummaryProject> projects,

@@ -101,6 +101,7 @@ public sealed class WorkspaceRepositoryMaintenanceService
         "/.metadata/speech/",
         // AGT-5594: the episodes of the daily update are deleted after a week.
         "/.metadata/daily-update/",
+        "/.metadata/journal-visits/",
         "*.bak",
         AgentStudio.Git.SecurityStorePathPolicy.IgnorePattern,
         AgentStudio.Magazine.MagazineStorePathPolicy.IgnorePattern,

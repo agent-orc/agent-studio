@@ -63,6 +63,7 @@ public sealed class WorkspaceRepositoryMaintenanceServiceTests : IDisposable
         Assert.Equal(round, Git("check-ignore", round).Trim());
         Assert.Equal(".metadata/speech/budget.json", Git("check-ignore", ".metadata/speech/budget.json").Trim());
         Assert.Equal(".metadata/daily-update/settings.json", Git("check-ignore", ".metadata/daily-update/settings.json").Trim());
+        Assert.Equal(".metadata/journal-visits/local.json", Git("check-ignore", ".metadata/journal-visits/local.json").Trim());
         Assert.Contains("README.md", Git("show", "--name-only", "--format=", "HEAD"));
         Assert.True(LooseObjectCount() < looseBefore,
             $"Expected maintenance to reduce {looseBefore} loose objects, found {LooseObjectCount()}.");

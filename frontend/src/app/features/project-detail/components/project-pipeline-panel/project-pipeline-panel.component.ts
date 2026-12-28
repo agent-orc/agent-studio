@@ -193,10 +193,10 @@ export class ProjectPipelinePanelComponent {
   }
 
   private refreshOverrides(project: string, pipelineType: PipelineType = this.pipelineType()): void {
-    this.jobService.getAllProjectSettings().subscribe({
-      next: (all) => {
+    this.jobService.getProjectSettings(project).subscribe({
+      next: (settings) => {
         if (this.pipelineType() !== pipelineType) return;
-        const selected = pipelineTypeOverrides(all[project], pipelineType);
+        const selected = pipelineTypeOverrides(settings, pipelineType);
         this.overrides.set(selected.steps);
         this.order.set(selected.order);
       },

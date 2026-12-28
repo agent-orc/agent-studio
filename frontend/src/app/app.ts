@@ -19,7 +19,7 @@ import {
 } from '@angular/core';
 import { forkJoin } from 'rxjs';
 import {
-  BoardFiltersService, ActiveBoardFiltersComponent,
+  BoardFeedService, BoardFiltersService, ActiveBoardFiltersComponent,
   TaskColumnComponent,
   TagFiltersComponent,
   LaneCollapseService,
@@ -435,6 +435,7 @@ export class App implements OnInit, OnDestroy {
    * existing template bindings keep working unchanged.
    */
   private readonly boardFilters = inject(BoardFiltersService);
+  private readonly boardFeed = inject(BoardFeedService);
   private readonly tagRegistryStore = inject(TagRegistryStore);
   private readonly cliCatalogStore = inject(CliCatalogStore);
   readonly activeProjects = this.boardFilters.activeProjects;
@@ -821,6 +822,10 @@ export class App implements OnInit, OnDestroy {
 
   constructor() {
     effect(() => this.boardFilters.boardActive.set(this.studioTabState.activeTab()?.kind === 'board'));
+    effect(() => {
+      const tab = this.studioRouteReady() ? this.studioTabState.activeTab() : null;
+      untracked(() => this.boardFeed.open(tab));
+    });
     // The deferred detail view can download after the board has painted. Keep
     // its first-use network work out of the board's critical rendering path.
     afterEveryRender(() => {
@@ -1186,7 +1191,8 @@ export class App implements OnInit, OnDestroy {
     // string. Light enough to leave running without gating - the only
     // consumer is the lane column's statusCluster computed.
     this.nowMsTickHandle = setInterval(() => this.nowMs.set(Date.now()), 1000);
-    this.refresh();
+    this.boardFeed.start(new URLSearchParams(window.location.search).has('task') ? null
+      : parseStudioRoute(window.location.hash) ?? this.studioTabState.activeTab());
     this.jobService.startLiveUpdates();
     this.projectHubUrls.start();
     if (this.shellAccess.operator()) {
@@ -1266,6 +1272,7 @@ export class App implements OnInit, OnDestroy {
   }
 
   private teardownStudio(): void {
+    this.boardFeed.stop();
     this.jobService.stopLiveUpdates();
     this.orchestratorFeedStore.stop();
     if (this.hashListener) {
@@ -2084,7 +2091,8 @@ export class App implements OnInit, OnDestroy {
         this.studioTabState.open({ kind: 'structure', ...(projectName ? { projectName } : {}) });
         break;
       case 'progress':
-        this.studioTabState.open({ kind: 'welcome', page: 'progress', ...(projectName ? { projectName } : {}) });
+      case 'journal':
+        this.studioTabState.open({ kind: 'welcome', page: route.kind, ...(projectName ? { projectName } : {}) });
         break;
       case 'task': {
         // Re-applying the same task's address (once the project list loads)

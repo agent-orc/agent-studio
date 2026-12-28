@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  budgetPercent, goalProgress, goalSince, goalState, lastRunText, limitText, memberState, memberTitle, momentText, nextRunText, readTeamBrief,
-  renewalTexts, stepBar, stepDate, targetPath, teamLead, teamNotice, type TeamBrief, type TeamFacts, type TeamGoal, type TeamMember,
+  budgetPercent, goalProgress, goalSince, goalState, lastRunText, limitText, memberRole, memberState, momentText, nextRunText, permissionState,
+  readTeamBrief, renewalTexts, responsibleOf, sessionText, stepBar, stepDate, targetPath, teamLead, teamNotice, type TeamBrief, type TeamFacts, type TeamGoal, type TeamMember,
 } from './team-brief';
 
 const now = new Date(2026, 11, 27, 10, 0);
@@ -20,11 +20,11 @@ describe('team brief texts', () => {
   });
 
   it('sums the team up in one sentence', () => {
-    const brief = (team: Partial<TeamFacts>, goals: TeamGoal[] = [goal({}), goal({}), goal({ kind: 'limit' })]): TeamBrief =>
-      ({ team: facts(team), goals, members: [], activity: [] });
-    expect(teamLead(brief({}))).toBe('8 members work on 2 goals.');
-    expect(teamLead(brief({ members: 1 }, []))).toBe('1 member works.');
-    expect(teamLead(brief({ state: 'partly-working', workingMembers: 6 }))).toBe('6 of 8 members work on 2 goals.');
+    const brief = (team: Partial<TeamFacts>): TeamBrief => ({ team: facts(team), goals: [], members: [], activity: [] });
+    expect(teamLead(brief({}))).toBe('Eight members work for you.');
+    expect(teamLead(brief({ members: 12, canRenew: false }))).toBe('12 members work.');
+    expect(teamLead(brief({ members: 1 }))).toBe('One member works for you.');
+    expect(teamLead(brief({ state: 'partly-working', workingMembers: 6 }))).toBe('6 of 8 members work.');
     expect(teamLead(brief({ state: 'standing-still' }))).toBe('None of the 8 members works now.');
     expect(teamLead(brief({ members: 0 }))).toBe('No member is in the team.');
   });
@@ -42,6 +42,40 @@ describe('team brief texts', () => {
       expect(teamNotice(facts({ state: 'standing-still', reason }), now)?.renew).toBe(false);
     expect(teamNotice(facts({ state: 'standing-still', reason: 'no-members' }), now)).toBeNull();
     expect(teamNotice(facts({ state: 'partly-working', reason: 'paused', permission: 'valid' }), now)).toBeNull();
+  });
+
+  it.each([
+    [{ permission: 'valid', permissionEndsAt: at(100) }, 'success', 'Ends 31 December'],
+    [{ permission: 'ending', permissionEndsAt: at(23) }, 'warning', 'Ends tomorrow, 09:00'],
+    // A copy on the device that is older than the end.
+    [{ permission: 'ending', permissionEndsAt: at(-1) }, 'warning', 'Ended today, 09:00'],
+    [{ permission: 'ended', permissionEndsAt: at(-96), state: 'standing-still' }, 'warning', 'Ended 23 December'],
+    [{ permission: 'ended', permissionEndsAt: at(-96), state: 'partly-working' }, 'warning', 'Ended for some members'],
+    [{ permission: 'valid' }, 'success', 'Holds until you end it'],
+    [{ permission: 'valid', canRenew: false }, 'success', 'Holds until the owner ends it'],
+    [{ reason: 'permission-paused' }, 'warning', 'Paused'],
+    [{ reason: 'permission-missing' }, 'warning', 'Missing'],
+    [{ reason: 'paused' }, 'neutral', 'Not in use now'],
+  ] as const)('names the state of the permission %j', (team, tone, label) => {
+    expect(permissionState(facts(team), now)).toEqual({ tone, label });
+  });
+
+  it('has no permission to show without a member', () => {
+    expect(permissionState(facts({ members: 0 }), now)).toBeNull();
+  });
+
+  it.each([
+    ['goal-check', 'The move', 'Checks the goal “The move” now'], ['goal-check', undefined, 'Checks a goal now'],
+    ['weekly-look', 'Alpha', 'Takes the weekly look at Alpha now'], ['regular-look', undefined, 'Takes a regular look now'],
+    ['second-try', 'Alpha', 'Tries the last work again now'], ['asked', 'Alpha', 'Works on a request of a person now'], ['new-kind', 'Alpha', 'Works now'],
+  ] as const)('says what a member does in the session %s about %s', (kind, target, text) => {
+    expect(sessionText(member({ session: { at: at(0), kind, ...(target ? { target } : {}) } }))).toBe(text);
+  });
+
+  it('names who is responsible, also without a name or a member', () => {
+    expect(responsibleOf({ filled: true, name: 'Quinn', role: 'quality-lead' })).toEqual({ name: 'Quinn', role: 'quality-lead' });
+    expect(responsibleOf({ filled: true, name: 'Owner' })).toEqual({ name: 'Owner', role: '' });
+    expect(responsibleOf({ filled: false, role: 'quality-lead' }).name).toBeNull();
   });
 
   it.each([
@@ -79,8 +113,9 @@ describe('team brief texts', () => {
   });
 
   it('describes a member, its last and next run and its budget', () => {
-    expect(memberTitle(member({}))).toBe('Quinn, product manager');
-    expect(memberTitle(member({ name: 'Product manager · Alpha' }))).toBe('Product manager · Alpha');
+    expect(memberRole(member({}))).toBe('product manager');
+    expect(memberRole(member({ name: 'Product manager · Alpha' }))).toBeNull();
+    expect(sessionText(member({}))).toBeNull();
     expect(lastRunText(member({ lastRun: { at: at(-3), text: 'Done.' } }), now)).toBe('Done. Today 07:00');
     expect(lastRunText(member({}), now)).toBe('No result yet');
     expect(nextRunText(member({ nextRunAt: at(21) }), now)).toBe('Next run: tomorrow 07:00');
@@ -88,14 +123,14 @@ describe('team brief texts', () => {
     expect(nextRunText(member({}), now)).toContain('when there is work');
     expect(nextRunText(member({ state: 'paused' }), now)).toContain('stands still');
     const budget = (used: number, allowance: number) => budgetPercent({ member: member({}), purpose: '', results: [], budget: { used, allowance } });
-    expect([budget(26, 100), budget(300, 100), budget(1, 0)]).toEqual([26, 100, 0]);
+    expect([budget(26, 100), budget(300, 100), budget(1, 0)]).toEqual([26, 300, null]);
   });
 
   it('opens a goal and a document, not a card, and refuses an answer that is no team', () => {
     const target = { title: 'T', project: 'P', key: 'K' };
     expect(targetPath({ ...target, kind: 'goal' })).toEqual({ page: 'team', subPath: ['goal', 'P', 'K'] });
     expect(targetPath({ ...target, kind: 'document' })).toEqual({ page: 'read', subPath: ['P', 'K'] });
-    expect(targetPath({ ...target, kind: 'card' })).toBeNull();
+    expect(targetPath({ ...target, kind: 'card' })).toEqual({ page: 'card', subPath: ['K'] });
     expect(readTeamBrief([])).toBeNull();
     expect(readTeamBrief(null)).toBeNull();
   });

@@ -33,6 +33,9 @@ export class RoundBoardComponent {
   private readonly now = inject(NowTickService).now;
   private readonly player = inject(RoundPlayerService);
 
+  /** The newest round, for the page around the board. */
+  readonly day = this.board.dayPart;
+
   protected readonly tiles = computed(() => {
     const project = this.round.project();
     const [day, run, board, now] = [this.board.day(), this.board.run(), this.board.board(), new Date(this.now())];
@@ -97,7 +100,7 @@ export class RoundBoardComponent {
   private deadlineOf(roleId: string, now: Date): string | null {
     const project = this.round.project()!;
     const [first] = this.questions.items()
-      .flatMap(item => item.dueAt && isRoundQuestion(item, project) && roleOfQuestion(item) === roleId ? [item.dueAt] : [])
+      .flatMap(item => item.dueAt && isRoundQuestion(item, project) && roleOfQuestion(item, this.round.holders()) === roleId ? [item.dueAt] : [])
       .sort((a, b) => Date.parse(a) - Date.parse(b));
     return first ? deadlineText(first, now) : null;
   }

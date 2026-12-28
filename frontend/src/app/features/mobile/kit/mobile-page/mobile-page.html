@@ -10,6 +10,7 @@
   }
   <header class="m-head">
     <div>
+      <ng-content select="[mobileTop]" />
       <h1 class="m-title" data-testid="mobile-page-title">{{ title() }}</h1>
       @if (lead(); as lead) { <p class="m-lead">{{ lead }}</p> }
       <ng-content select="[mobileLead]" />

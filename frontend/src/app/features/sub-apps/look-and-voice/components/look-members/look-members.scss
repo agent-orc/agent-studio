@@ -1,0 +1,69 @@
+@use '../look-card' as look;
+
+:host { display: block; min-width: 0; }
+
+.members {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: var(--studio-spacing-3);
+}
+
+.member {
+  @include look.tile;
+
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  align-items: center;
+  gap: var(--studio-spacing-3);
+  padding: var(--studio-spacing-2);
+
+  img { border-radius: 8px; }
+}
+
+.who {
+  min-width: 0;
+  line-height: 1.3;
+
+  b,
+  small {
+    display: -webkit-box;
+    overflow: hidden;
+    overflow-wrap: break-word;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+
+  b {
+    color: var(--studio-fg-strong);
+    font-size: var(--studio-font-size-lg);
+    font-weight: 650;
+  }
+
+  small {
+    color: var(--studio-fg-muted);
+    font-size: var(--studio-font-size-md);
+  }
+}
+
+@media (width < 768px) {
+  // The row scrolls inside itself; the padding keeps the focus ring in view.
+  .members {
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: 124px;
+    margin: calc(var(--studio-spacing-1) * -1);
+    padding: var(--studio-spacing-1);
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+  }
+
+  .member {
+    grid-template-columns: minmax(0, 1fr);
+    align-content: start;
+    justify-items: center;
+    gap: var(--studio-spacing-2);
+    text-align: center;
+  }
+
+  .who { width: 100%; }
+}

@@ -48,12 +48,12 @@ export class R3CountsService {
   });
 
   private readonly documents = computed(() => {
-    const overview = this.catalogue.overview();
-    if (!Array.isArray(overview?.items)) return undefined;
+    const list = this.catalogue.list();
+    if (!Array.isArray(list?.items)) return undefined;
     let activeDocsCount = 0;
     let archivedDocsCount = 0;
-    for (const { workbench } of overview.items) {
-      const column = documentColumn(workbench);
+    for (const dossier of list.items) {
+      const column = documentColumn(dossier);
       if (column === 'archived') archivedDocsCount++;
       else if (column !== null) activeDocsCount++;
     }

@@ -17,62 +17,21 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>{{ renewal().renewed }}
       </p>
     }
-    <p class="m-section">Goals</p>
-    @for (row of goals(); track row.goal.project + row.goal.key) {
-      <article class="m-card m-open" data-testid="team-goal">
-        <p class="m-meta"><app-status-indicator [compact]="true" [tone]="row.state.tone" [label]="row.state.label" />{{ row.since }}</p>
-        <h2><a appMobileLink="team" [subPath]="row.path">{{ row.goal.title }}</a></h2>
-        @if (row.steps.length > 0) {
-          <div class="m-steps" aria-hidden="true">@for (step of row.steps; track step.index) { <i [class.done]="step.done"></i> }</div>
-        }
-        <p class="m-meta">{{ row.progress }}</p>
-      </article>
-    } @empty {
-      <app-mobile-state kind="empty" message="There is no open goal. The owner creates goals on the desktop." />
-    }
-    <div class="m-list">
-      <div class="m-row m-open" data-testid="team-archive-link">
-        <div><h3><a appMobileLink="team" [subPath]="['archive']">Archive</a></h3><p>Goals that ended</p></div>
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
-      </div>
-    </div>
-    @if (limits().length > 0) {
-      <p class="m-section">Limits</p>
-      <div class="m-list">
-        @for (row of limits(); track row.goal.project + row.goal.key) {
-          <div class="m-row m-open" data-testid="team-limit">
-            <div><h3><a appMobileLink="team" [subPath]="row.path">{{ row.goal.title }}</a></h3><p>{{ row.text }}</p></div>
-            <app-status-indicator [compact]="true" [tone]="row.state.tone" [label]="row.state.label" />
-          </div>
-        }
-      </div>
-    }
-    <p class="m-section">Members</p>
-    @if (members().length > 0) {
-      <div class="m-list">
-        @for (row of members(); track row.member.id) {
-          <div class="m-row m-open" data-testid="team-member">
-            <span class="m-avatar" aria-hidden="true">{{ row.initial }}</span>
-            <div><h3><a appMobileLink="team" [subPath]="row.path">{{ row.title }}</a></h3><p>{{ row.text }}</p></div>
-            <app-status-indicator [compact]="true" [tone]="row.state.tone" [label]="row.state.label" />
-          </div>
-        }
-      </div>
-    } @else {
-      <app-mobile-state kind="empty" message="There is no member yet. The owner adds members on the desktop." />
-    }
-    <p class="m-section">What the team did</p>
-    <app-mobile-team-results [results]="results()" [members]="team.brief()!.members" />
-    @if (more() > 0) {
-      <button type="button" class="btn" data-testid="team-more" (click)="all.set(true)">Show {{ more() }} more</button>
-    }
+  }
+  <div class="m-segments">
+    <app-segmented-control ariaLabel="Team" [options]="tabs" [value]="tab()" (valueChange)="show($event)" />
+  </div>
+  @if (team.brief(); as brief) {
+    @if (tab() === 'goals') { <app-mobile-team-goals [brief]="brief" /> } @else { <app-mobile-team-people [brief]="brief" /> }
   } @else {
     <app-mobile-state [kind]="$any(team.state())" (retry)="team.load()" />
   }
 </app-mobile-page>
 
-<app-mobile-sheet #factorSheet label="Second factor" [(open)]="factorOpen">
-  <h2 class="m-question">Confirm it is you</h2>
-  <p>{{ renewal().sheet }}</p>
-  <app-owner-step-up codeLabel="Confirm" inputTestId="team-factor-code" (verified)="verified()" />
+<app-mobile-sheet #factorSheet label="Second factor" [open]="!!factor()" (openChange)="factorClosed($event)">
+  @if (factor(); as target) {
+    <h2 class="m-question">Confirm it is you</h2>
+    <p>{{ renewal().sheet }}</p>
+    <app-owner-step-up [purpose]="target" codeLabel="Confirm" inputTestId="team-factor-code" (verified)="verified()" />
+  }
 </app-mobile-sheet>

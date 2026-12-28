@@ -132,6 +132,20 @@ small { display: block; font-size: var(--studio-font-size-sm); }
   padding: var(--studio-spacing-3);
 }
 .inspector-section { border-top: 1px solid var(--studio-border); gap: var(--studio-spacing-1); }
+.look {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--studio-spacing-3);
+  padding: var(--studio-spacing-3);
+  border-top: 1px solid var(--studio-border);
+  color: var(--studio-text-primary);
+  text-decoration: none;
+}
+.look:hover { background: var(--studio-bg-hover); }
+.look:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: -2px; }
+.look strong { font-size: var(--studio-font-size-md); }
+.look app-studio-icon { display: flex; flex: none; color: var(--studio-text-muted); }
 .inspector h3 { margin: 0; font-size: var(--studio-font-size-sm); }
 .inspector p, .inspector ul, .facts, .facts dd { margin: 0; }
 .inspector ul { padding-inline-start: var(--studio-spacing-4); }

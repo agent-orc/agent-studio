@@ -183,6 +183,45 @@ describe('MobileRouteService', () => {
     expect(service.subPath()).toEqual(['q2']);
   });
 
+  describe('the way back from a card', () => {
+    it('leads to where the card was opened, over any page', () => {
+      setHash('#/m/now');
+      const route = create();
+      const back = vi.spyOn(window.history, 'back').mockImplementation(() => undefined);
+      route.open('card', ['AGT-1']);
+      route.up();
+      expect(back).toHaveBeenCalledTimes(1);
+      // A question opened from the card returns to the card, not to the list.
+      route.open('decide', ['q1']);
+      route.up();
+      expect(back).toHaveBeenCalledTimes(2);
+      expect(window.location.hash).toBe('#/m/decide/q1');
+      back.mockRestore();
+    });
+
+    it('leads to the start page when the browser opened the address', () => {
+      setHash('#/m/card/AGT-1');
+      const route = create();
+      route.up();
+      expect(route.route()).toEqual({ page: 'today', subPath: [] });
+    });
+
+    it('is known for a plain link inside the phone view, and a sheet gives its entry to the card', () => {
+      setHash('#/m/now');
+      const route = create();
+      const link = document.createElement('a');
+      link.href = '#/m/card/AGT-1';
+      document.body.append(link);
+      link.click();
+      link.remove();
+      expect(route.subPath()).toEqual(['AGT-1']);
+      expect(window.history.state).toEqual({ mobileFrom: '/m/now' });
+      const entries = window.history.length;
+      route.open('card', ['AGT-2'], true);
+      expect(window.history.length).toBe(entries);
+    });
+  });
+
   describe('entry rule', () => {
     it.each(['phone', 'turned'] as const)('opens the phone view for a %s screen', screen => {
       device(screen, true);
@@ -227,6 +266,9 @@ describe('MobileRouteService', () => {
       window.dispatchEvent(new PopStateEvent('popstate'));
       expect(route.page()).toBe('today');
       setHash('#/tasks/AGT-1');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+      expect(route.route()).toEqual({ page: 'card', subPath: ['AGT-1'] });
+      setHash('#/decisions/DEC-AGT-1');
       window.dispatchEvent(new PopStateEvent('popstate'));
       expect(route.active()).toBe(false);
       // The full Studio is open now; Back from the phone view returns to its pages.

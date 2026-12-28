@@ -334,21 +334,14 @@ public sealed partial class QuickChangeServiceTests
     /// <summary>The normal way to Beta: a release of the integration branch that the host deploys.</summary>
     private Release Normal(string content)
     {
-        Write("src/app/release.ts", $"// {content}\n");
-        var commit = Commit(content);
-        Git("push", "-q", "origin", "develop");
-        var package = Path.Combine(_root, "package.tar.gz");
-        File.WriteAllText(package, content);
-        var artifact = Environments.RegisterIntegrationArtifact(Project, commit, package, "gate")!;
-        var release = Deploy.CreateRelease(Project, artifact, commit, "owner");
-        Assert.True(release.Kind == DeployOutcomeKind.Ok, release.Error);
+        var release = Release(content);
         OnHost();
-        return release.Value!;
+        return release;
     }
 
-    private void OnHost(bool healthy = true)
+    private void OnHost(bool healthy = true, string host = "stage-host")
     {
-        var job = Environments.Claim("stage-host", requireVerifiedRelease: true)!;
+        var job = Environments.Claim(host, requireVerifiedRelease: true)!;
         Deploy.SyncAfterHostCall(Project);
         _clock.Advance(TimeSpan.FromSeconds(30));
         Assert.True(Environments.Report(Project, job.Id, new(job.LeaseToken!, healthy, healthy ? "health-ok" : "health-http-failed"),

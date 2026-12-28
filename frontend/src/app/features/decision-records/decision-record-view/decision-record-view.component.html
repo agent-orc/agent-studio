@@ -39,9 +39,9 @@
         </dl>
         @if (context()?.canOverride && value.status === 'open') {
           <button type="button" class="btn btn--primary" [appPendingButton]="saving()"
-            [disabled]="saving() || verification()" (click)="approveHire()">Approve hire</button>
+            [disabled]="saving() || !!verification()" (click)="approveHire()">Approve hire</button>
           @if (approvalError()) { <p role="alert">{{ approvalError() }}</p> }
-          @if (verification()) { <app-owner-step-up [disabled]="saving()" (verified)="verification.set(false)" /> }
+          @if (verification(); as purpose) { <app-owner-step-up [purpose]="purpose" [disabled]="saving()" (verified)="verification.set(null); approvalError.set('')" /> }
         }
       </section>
     }

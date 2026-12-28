@@ -103,7 +103,7 @@ public sealed partial class AccessSecurityStore
             {
                 if (selected.Except(entry.Request.Projects, StringComparer.OrdinalIgnoreCase).Any())
                     throw new SecurityOperationException(400, "enrollment-project-widening", "Approve only projects requested by this host.");
-                ConsumeStepUpLocked(next, owner, "Verify a second factor before approving host enrollment.");
+                ConsumeStepUpLocked(next, owner, StepUpActions.HostEnrollmentApprove, "Verify a second factor before approving host enrollment.");
             }
             next.RunnerEnrollmentRequests[next.RunnerEnrollmentRequests.IndexOf(entry)] = entry with
             {

@@ -165,6 +165,19 @@ describe('ProjectDeployReleasesComponent', () => {
     expect(byTestId('deploy-releases-empty')?.textContent).not.toContain('next green build');
   });
 
+  it('names the quick changes a release waits for and offers no button', async () => {
+    data.integrationRelease.mockReturnValue(of({ status: 'ready', value: status({
+      state: 'waiting-for-quick-changes',
+      message: 'Quick changes that are live in Beta are missing in commit eeeeeeee: QC-1.',
+      nextStep: 'Studio creates the release by itself when these cards are integrated.',
+    }) }));
+    await render({ status: 'ready', value: [] });
+
+    expect(byTestId('deploy-next-release')?.textContent).toContain('Waiting for quick changes');
+    expect(byTestId('deploy-next-release-message')?.textContent).toContain('QC-1');
+    expect(byTestId('deploy-next-release-create')).toBeNull();
+  });
+
   it('shows the reason and next step of a blocked release and retries it as one action', async () => {
     data.integrationRelease.mockReturnValue(of({ status: 'ready', value: status({
       state: 'blocked', canCreate: true, message: 'Commit eeeeeeee has no site.', nextStep: 'Commit the static bundle under site.',

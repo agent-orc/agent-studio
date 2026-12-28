@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, afterNextRender, computed, inject, signal } from '@angular/core';
 import {
-  DecideListService, SHOWN_FIRST, decideLead, decideOrder, effortText, kindName, orderedItems, type DecideItem, type DecideOrderGroup,
+  DecideListService, SHOWN_FIRST, cardKeyOf, decideLead, decideOrder, effortText, kindName, orderedItems, type DecideItem, type DecideOrderGroup,
 } from '../../../../decide';
 import { MobileLinkDirective } from '../../../kit/mobile-link/mobile-link';
 import { MobileNotSentComponent } from '../../../kit/mobile-not-sent/mobile-not-sent';
@@ -22,6 +22,7 @@ import { KIND_ICONS, dueText, rowText } from '../models/decide-text';
   styleUrl: './decide-list.scss',
 })
 export class DecideListComponent {
+  protected readonly cardKeyOf = cardKeyOf;
   protected readonly list = inject(DecideListService);
   protected readonly outbox = inject(DecideOutboxService);
   private readonly route = inject(MobileRouteService);
@@ -73,6 +74,6 @@ export class DecideListComponent {
   protected showMore(group: DecideOrderGroup): void {
     this.opened.update(opened => new Set(opened).add(group.id));
     afterNextRender(() => this.host.nativeElement
-      .querySelectorAll<HTMLElement>(`[data-group="${group.id}"] [data-testid="decide-item"] a`)[SHOWN_FIRST]?.focus(), { injector: this.injector });
+      .querySelectorAll<HTMLElement>(`[data-group="${group.id}"] [data-testid="decide-item"] :is(h2, h3) a`)[SHOWN_FIRST]?.focus(), { injector: this.injector });
   }
 }

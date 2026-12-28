@@ -7,7 +7,7 @@ import { CountBadgeComponent } from '@studio/ui/components/count-badge/count-bad
 import { MOBILE_PAGES, type MobilePage } from '../../mobile-pages';
 import { MOBILE_MENU, type MobileMenu } from '../../kit/mobile-menu';
 import { MobileStateComponent } from '../../kit/mobile-state/mobile-state';
-import { MOBILE_DEFAULT_PAGE, mobileRoutePath, type MobilePageId } from '../../models/mobile-route';
+import { MOBILE_DEFAULT_PAGE, isSubPath, mobileRoutePath, type MobilePageId } from '../../models/mobile-route';
 import { ListenPlayerService } from '../../services/listen-player.service';
 import { MobileBadgesService } from '../../services/mobile-badges.service';
 import { DECIDE_LIST_HOST, DecideListService, DecideQuestionService } from '../../../decide';
@@ -54,7 +54,10 @@ export class MobileRootComponent implements MobileMenu {
   protected readonly updates = inject(MobileUpdateService);
   protected readonly badges = inject(MobileBadgesService).counts;
   protected readonly activePage = computed(() => this.route.page() ?? MOBILE_DEFAULT_PAGE);
-  protected readonly subPage = computed(() => this.route.subPath().length > 0 || !this.pages.some(page => page.id === this.activePage()));
+  protected readonly subPage = computed(() => {
+    const route = this.route.route();
+    return !!route && isSubPath(route) || !this.pages.some(page => page.id === this.activePage());
+  });
   protected readonly component = signal<Type<unknown> | null>(null);
   protected readonly loadFailed = signal(false);
   readonly menuOpen = signal(false);
@@ -92,7 +95,7 @@ export class MobileRootComponent implements MobileMenu {
   protected select(event: MouseEvent, page: MobilePage): void {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
-    if (page.id === this.activePage() && !this.subPage()) {
+    if (page.id === this.activePage() && this.route.subPath().length === 0) {
       this.scroller().nativeElement.scrollTo({ top: 0 });
       return;
     }

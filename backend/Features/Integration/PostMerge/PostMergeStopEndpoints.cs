@@ -47,7 +47,7 @@ public static class PostMergeStopEndpoints
             }
             else if (context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is HumanPrincipal human)
             {
-                try { security.ConsumeOwnerStepUp(human, "Verify a second factor before lifting a develop stop."); }
+                try { security.ConsumeOwnerStepUp(human, StepUpActions.DevelopStopLift, "Verify a second factor before lifting a develop stop."); }
                 catch (SecurityOperationException error) { return Refused(error.Status, error.Code, error.Message); }
                 approvedBy = human.User.Id;
             }

@@ -4,7 +4,8 @@ import { StudioTabStateService } from '../../../core/navigation/studio-tab-state
 import { WorkspaceManagerService } from '../../../core/workspace/workspace-manager.service';
 import type { CreateRegistryProjectRequest, RegistryProjectSummary, WatchPathEntry } from '../../../models/task.model';
 import type { TemplateEntry } from '../../../models/team-template.model';
-import { stepUpErrorCode } from '../../../services/step-up-error';
+import { STEP_UP_ACTIONS, type StepUpTarget } from '../../../models/step-up.model';
+import { refusedStepUp } from '../../../services/step-up-error';
 import { TaskService } from '../../../services/task.service';
 import { TeamTemplateApi } from '../../../services/team-template-api';
 import { ServerCheckoutStore } from '../../server-checkout';
@@ -37,7 +38,13 @@ export interface FirstCardRequest { watchPaths: readonly WatchPathEntry[]; activ
 /** Why the dialog shows its form again. */
 export interface OnboardRefusal { code: string | null; message: string }
 
-interface TeamPlacement { placementId: string; state: 'running' | 'step-up' | 'failed' | 'done'; error: string }
+interface TeamPlacement {
+  placementId: string;
+  state: 'running' | 'step-up' | 'failed' | 'done';
+  error: string;
+  /** The refused placement the Owner has to confirm; only in the state `step-up`. */
+  stepUp: StepUpTarget | null;
+}
 
 /** AGT-5514: carries out "Create project" and names the state of each step; provided by the dialog. */
 @Injectable()
@@ -60,7 +67,7 @@ export class OnboardProjectRunService {
   readonly project = this.created.asReadonly();
   /** The progress stands in the place of the form from "Create project" on. */
   readonly active = computed(() => this.submitting() || !!this.created() || !!this.refusedCopy());
-  readonly teamNeedsVerification = computed(() => this.team()?.state === 'step-up');
+  readonly teamStepUp = computed(() => this.team()?.stepUp ?? null);
   readonly steps = computed<OnboardStep[]>(() => {
     const plan = this.plan();
     if (!plan) return [];
@@ -122,14 +129,17 @@ export class OnboardProjectRunService {
     const project = this.created();
     const plan = this.plan();
     if (!project || !plan?.team) return;
+    const team = plan.team;
     // One placement id for every try, so a repeated request places the team once.
     const placementId = this.team()?.placementId ?? crypto.randomUUID();
-    const settle = (state: TeamPlacement['state'], error = '') => this.team.set({ placementId, state, error });
+    const settle = (state: TeamPlacement['state'], error = '', stepUp: StepUpTarget | null = null) =>
+      this.team.set({ placementId, state, error, stepUp });
     settle('running');
-    this.teams.place(plan.request.workspaceId, plan.team.template, project.id, placementId).subscribe({
+    this.teams.place(plan.request.workspaceId, team.template, project.id, placementId).subscribe({
       next: () => settle('done'),
       error: (failure: HttpErrorResponse) => {
-        if (stepUpErrorCode(failure) === 'step-up-required') return settle('step-up');
+        const stepUp = refusedStepUp(failure, STEP_UP_ACTIONS.teamMemberChange, `You confirm: place the team ${team.name} in ${project.displayName}.`);
+        if (stepUp) return settle('step-up', '', stepUp);
         const issue = failure.error?.issues?.find((item: { severity: string }) => item.severity === 'error');
         settle('failed', issue?.message ?? failure.error?.message ?? failure.error?.detail ?? 'The team could not be placed.');
       },

@@ -272,6 +272,8 @@ public sealed class GreenDeployReleaseTests : IDisposable
         bearer.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         using var owner = Client(host, bootstrap.SessionToken, bootstrap.CsrfToken);
         async Task<JsonElement> Read(HttpClient client) => await client.GetFromJsonAsync<JsonElement>(route);
+        static async Task<string?> Error(HttpResponseMessage response)
+            => (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString();
         Assert.Equal((false, true), Setting(await Read(owner)));
         Assert.Equal((false, false), Setting(await Read(maintainer)));
 
@@ -280,14 +282,24 @@ public sealed class GreenDeployReleaseTests : IDisposable
         Assert.Equal((false, false), Setting(await Read(admin)));
         using var withoutFactor = await owner.PutAsJsonAsync(route, new { enabled = true });
         Assert.Equal(HttpStatusCode.Forbidden, withoutFactor.StatusCode);
-        Assert.Equal("step-up-required", (await withoutFactor.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
+        Assert.Equal("step-up-required", await Error(withoutFactor));
         Assert.Equal((false, true), Setting(await Read(owner)));
 
         var human = security.AuthenticateSession(bootstrap.SessionToken)!;
         var secret = security.BeginTotpEnrollment(human);
         security.ConfirmTotpEnrollment(human, SecondFactorCodes.CurrentTotp(secret, _clock.GetUtcNow().UtcDateTime));
         _clock.Advance(TimeSpan.FromSeconds(30));
-        security.VerifyStepUp(human, SecondFactorCodes.CurrentTotp(secret, _clock.GetUtcNow().UtcDateTime));
+        // The call as docs/system/domains/tasks.md states it. An unknown action does not spend the code.
+        var code = SecondFactorCodes.CurrentTotp(secret, _clock.GetUtcNow().UtcDateTime);
+        Task<HttpResponseMessage> Confirm(string action) => owner.PostAsJsonAsync("/api/auth/step-up",
+            new { code, purpose = new { action, method = "PUT", path = route, query = "", body = "{\"enabled\":true}" } });
+        using var unknown = await Confirm("green-deploy-release.set");
+        Assert.Equal((HttpStatusCode.BadRequest, "step-up-action-unknown"), (unknown.StatusCode, await Error(unknown)));
+        using var confirmed = await Confirm("project.green-deploy-release.set");
+        Assert.True(confirmed.StatusCode == HttpStatusCode.NoContent, await confirmed.Content.ReadAsStringAsync());
+        // Another value is another request; it leaves the confirmation in place.
+        using var otherValue = await owner.PutAsJsonAsync(route, new { enabled = false });
+        Assert.Equal((HttpStatusCode.Forbidden, "step-up-other-action"), (otherValue.StatusCode, await Error(otherValue)));
         // A refused request leaves the verification for the valid one.
         Assert.Equal(HttpStatusCode.BadRequest, (await owner.PutAsJsonAsync(route, new { })).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound,

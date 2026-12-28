@@ -171,6 +171,52 @@ public sealed class StudioOutageWatchTests : IDisposable
         Assert.Single(File.ReadAllLines(LogFile));
     }
 
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(9, false)]
+    [InlineData(11, true)]
+    public async Task A_planned_switch_pauses_the_alarm_for_at_most_ten_minutes(int minutes, bool alarm)
+    {
+        var watcher = Watcher(Options(webhook: true));
+        _studio.Respond = _ => Announced();
+        await TickAsync(watcher);
+
+        // The switch starts directly after a check, and every check of its minutes fails.
+        _studio.Respond = _ => throw new HttpRequestException("Connection refused");
+        for (var check = 0; check < minutes; check++)
+        {
+            // The pause survives a restart of the watcher.
+            if (check == 3) watcher = Watcher(Options(webhook: true));
+            await TickAsync(watcher);
+        }
+        Assert.Equal(alarm, watcher.State.Open is not null);
+
+        _studio.Respond = _ => new HttpResponseMessage(HttpStatusCode.OK);
+        await TickAsync(watcher);
+        Assert.Equal(alarm ? [StudioOutageNotice.Opened, StudioOutageNotice.Closed] : [],
+            _webhook.Requests.Select(request => request.GetProperty("event").GetString()).ToArray());
+        if (alarm)
+            Assert.Equal(Start.AddMinutes(1), _webhook.Requests[0].GetProperty("outage").GetProperty("startedAt").GetDateTimeOffset());
+        Assert.Null(watcher.State.PlannedSwitchSeenAt);
+    }
+
+    [Fact]
+    public async Task After_the_switch_the_alarm_works_as_usual()
+    {
+        var watcher = Watcher(Options(webhook: true));
+        _studio.Respond = _ => Announced();
+        await TickAsync(watcher);
+        _studio.Respond = _ => new HttpResponseMessage(HttpStatusCode.OK);
+        await TickAsync(watcher);
+
+        _studio.Respond = _ => throw new HttpRequestException("Connection refused");
+        for (var check = 0; check < 5; check++) await TickAsync(watcher);
+        Assert.Single(_webhook.Requests);
+    }
+
+    private static HttpResponseMessage Announced()
+        => new(HttpStatusCode.OK) { Headers = { { HostRecoveryRoutes.PlannedSwitchHeader, "true" } } };
+
     [Fact]
     public async Task An_unreadable_state_file_is_kept_aside_and_the_watcher_starts_empty()
     {

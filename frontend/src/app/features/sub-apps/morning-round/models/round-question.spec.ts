@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { DecideItem, DecideQuestion } from '../../../decide';
-import { consequenceText, isRoundQuestion, isSendable, isUnanswered, minutesTitle, notesFor, roleOfQuestion, sameQuestion, type NoteAuthor, type RoundRow } from './round-question';
+import { consequenceText, isRoundQuestion, isSendable, isUnanswered, minutesTitle, notesFor, roleOfQuestion, sameQuestion, type NoteAuthor, type RoundResult, type RoundRow } from './round-question';
 import { ROUND_ROLES } from './round-role';
 
 const PROJECT = { id: 'P-1', name: 'Alpha', shortCode: 'A', workspaceId: 'ws', workspaceName: 'W', segment: 'alpha' };
@@ -13,6 +13,9 @@ const QUESTION: DecideQuestion = {
   item: item('card|A-1', 'Which one?'), kind: 'card', title: 'Which one?', text: 'Both work.', facts: [], checks: [], pictures: [], files: [], fileCount: 0,
   options: [{ id: 'a', label: 'One', text: 'It is fast.', recommended: true }, { id: 'b', label: 'Two', text: ' ' }],
 };
+
+const WAITS: RoundResult = { kind: 'waits', target: { action: 'operator-approval.decide', method: 'POST', url: '/api/a', body: {}, sentence: 'You confirm.' } };
+const MEMBER = { workspaceId: 'ws', instanceId: 'TMI-4', roleId: 'quality-lead', name: 'Jordan', role: 'Quality lead' };
 
 function row(more: Partial<RoundRow> = {}): RoundRow {
   return { id: 'card|A-1', item: QUESTION.item, role: 'chief-of-staff', question: QUESTION, read: 'ready', chosen: [], result: null, waiting: true, ...more };
@@ -31,8 +34,15 @@ describe('roleOfQuestion', () => {
     ['decision-card.opened|P-1|A-2', 'Should both servers form one cluster?', 'chief-of-staff'],
     ['provider.sign-in-required|s-1', 'Sign in again on two machines', 'chief-of-staff'],
   ])('%s "%s" goes to %s', (id, title, role) => {
-    expect(roleOfQuestion(item(id, title))).toBe(role);
+    expect(roleOfQuestion(item(id, title), new Map())).toBe(role);
     expect(ROUND_ROLES.map(({ id: known }) => known)).toContain(role);
+  });
+
+  it('puts the question of a member on its own page, whatever its title says', () => {
+    const asked = item('team-member-item|pit_1', 'Does the next release wait?', { subjectKind: 'team-member-item', member: MEMBER });
+    expect(roleOfQuestion(asked, new Map([['quality-lead', 'TMI-4']]))).toBe('quality-lead');
+    expect(roleOfQuestion(asked, new Map([['quality-lead', 'TMI-9']])), 'another member stands on that page').toBe('chief-of-staff');
+    expect(roleOfQuestion(asked, new Map([['quality-lead', null]]))).toBe('chief-of-staff');
   });
 });
 
@@ -42,13 +52,15 @@ describe('questions of the round', () => {
     expect(isRoundQuestion(item('a', 'A', { project: undefined }), PROJECT)).toBe(true);
     expect(isRoundQuestion(item('a', 'A', { project: 'P-2' }), PROJECT)).toBe(false);
     expect(isRoundQuestion(item('a', 'A', { group: 'accept' }), PROJECT)).toBe(false);
+    expect(isRoundQuestion(item('a', 'A', { project: undefined, member: MEMBER }), PROJECT)).toBe(true);
+    expect(isRoundQuestion(item('a', 'A', { project: undefined, member: { ...MEMBER, workspaceId: 'ws-2' } }), PROJECT)).toBe(false);
   });
 
   it('count as unanswered until something is chosen, and again when it was not taken', () => {
     const chosen = [QUESTION.options[0]];
     expect(isUnanswered(row())).toBe(true);
     expect(isUnanswered(row({ chosen }))).toBe(false);
-    expect(isUnanswered(row({ chosen, result: { kind: 'waits' } }))).toBe(false);
+    expect(isUnanswered(row({ chosen, result: WAITS }))).toBe(false);
     expect(isUnanswered(row({ chosen, result: { kind: 'failed', message: 'No.' } }))).toBe(true);
     expect(isUnanswered(row({ result: { kind: 'changed' } }))).toBe(true);
     expect(isUnanswered(row({ waiting: false }))).toBe(false);
@@ -59,7 +71,7 @@ describe('questions of the round', () => {
     expect(isSendable(row())).toBe(false);
     expect(isSendable(row({ chosen }))).toBe(true);
     expect(isSendable(row({ chosen, result: { kind: 'failed', message: 'No.' } }))).toBe(true);
-    for (const kind of ['sending', 'sent', 'waits'] as const) expect(isSendable(row({ chosen, result: { kind } }))).toBe(false);
+    for (const result of [{ kind: 'sending' }, { kind: 'sent' }, WAITS] as const) expect(isSendable(row({ chosen, result }))).toBe(false);
   });
 
   it('are the same while text and options are the same, whatever the revision', () => {

@@ -17,7 +17,7 @@ using Xunit;
 namespace AgentStudio.Tests;
 
 /// <summary>AGT-5398: <c>GET /api/operator/now</c> over the real host and task folders.</summary>
-public sealed class OperatorNowEndpointTests : IDisposable
+public sealed partial class OperatorNowEndpointTests : IDisposable
 {
     private const string Route = "/api/operator/now";
     // 11:00 in Berlin.

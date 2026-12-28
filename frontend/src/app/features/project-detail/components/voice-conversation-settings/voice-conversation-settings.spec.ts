@@ -39,7 +39,8 @@ describe('VoiceConversationSettingsComponent', () => {
     write.flush({ enabled: true, keyStored: false, canEdit: true });
     fixture.detectChanges();
     expect(host.querySelector('[role=status]')!.textContent).toBe('Voice setting saved.');
-    expect(find('no-key')!.textContent).toContain('gemini-api-key');
+    expect(find('no-key')!.textContent).toContain('Store it in Settings, on the card Google Gemini.');
+    expect(find('no-key')!.querySelector('a')!.getAttribute('href')).toBe('#/workspace/settings/gemini');
     http.verify();
   });
 
@@ -54,10 +55,12 @@ describe('VoiceConversationSettingsComponent', () => {
   });
 
   it('shows the state without a control to a person who is not the Owner', () => {
-    const { find } = setup({ enabled: true, canEdit: false });
+    const { find } = setup({ enabled: true, keyStored: false, canEdit: false });
     expect(find<HTMLInputElement>('toggle')!.disabled).toBe(true);
     expect(find('save')).toBeNull();
     expect(find('refusal')!.textContent).toBe('Only the Owner can change this setting.');
+    expect(find('no-key')!.textContent).toContain('The Owner can store it in Settings, on the card Google Gemini.');
+    expect(find('no-key')!.querySelector('a')).toBeNull();
   });
 
   it('ignores an answer for the project shown before', () => {

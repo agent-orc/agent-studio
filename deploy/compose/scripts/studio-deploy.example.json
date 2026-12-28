@@ -4,6 +4,7 @@
   "project": "Agent Studio",
   "journalDirectory": "/var/lib/agent-studio-deploy",
   "watch": {"testProject": null},
+  "messages": {"webhookFile": null},
   "studio": {
     "hostname": "runner-01",
     "stack": "/srv/agent-studio/website",

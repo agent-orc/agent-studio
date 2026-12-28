@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
-import { DecideListService, kindName, type DecideItem } from '../../../../decide';
+import { DecideListService, cardKeyOf, kindName, type DecideItem } from '../../../../decide';
 import { MobileLinkDirective } from '../../../kit/mobile-link/mobile-link';
 import { KIND_ICONS, rowText } from '../models/decide-text';
 
@@ -9,6 +9,7 @@ import { KIND_ICONS, rowText } from '../models/decide-text';
   imports: [MobileLinkDirective],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './decide-row.html',
+  styleUrl: './decide-row.scss',
   host: { class: 'm-row m-open', 'data-testid': 'decide-item' },
 })
 export class DecideRowComponent {
@@ -16,5 +17,7 @@ export class DecideRowComponent {
 
   protected readonly list = inject(DecideListService);
   protected readonly icon = computed(() => KIND_ICONS[kindName(this.item())]);
+  /** The card the item is about; the row then links to its page, too. */
+  protected readonly cardKey = computed(() => cardKeyOf(this.item()));
   protected readonly text = computed(() => rowText(this.item(), Date.now()));
 }

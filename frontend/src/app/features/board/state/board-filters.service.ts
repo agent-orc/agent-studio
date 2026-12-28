@@ -195,10 +195,15 @@ export class BoardFiltersService {
     const key = this.filterKey();
     const needed = this.needsFullBoard();
     const active = this.boardActive();
+    const wholeBoard = this.jobService.wholeBoard();
     untracked(() => {
       this.stopFullBoardRead();
       if (!needed) {
-        this.heldBoard.set(null);
+        // The first read already brought every card (AGT-5641): hold it, so the
+        // paged snapshot that follows does not ask for the board again.
+        const whole = this.hasBoardFilter() && wholeBoard;
+        if (whole) this.lastFullBoardReadAt = Date.now();
+        this.heldBoard.set(whole ? { key, board: this.jobService.grouped() } : null);
         this.loadingFilterMatches.set(false);
         this.filterLoadFailed.set(false);
         return;
@@ -216,9 +221,15 @@ export class BoardFiltersService {
     const window = this.jobService.grouped();
     untracked(() => {
       const previous = this.previousWindow;
-      this.previousWindow = window;
+      const whole = this.jobService.wholeBoard();
+      // A whole board is no page: a card the next page leaves out is not gone.
+      this.previousWindow = whole ? null : window;
       const held = this.heldBoard();
       if (!held) return;
+      if (whole) {
+        this.heldBoard.set({ key: held.key, board: window });
+        return;
+      }
       this.heldBoard.set({ key: held.key, board: mergeBoardWindow(held.board, previous, window) });
       if (this.boardActive() && this.needsFullBoard()) this.scheduleFullBoardRefresh();
     });

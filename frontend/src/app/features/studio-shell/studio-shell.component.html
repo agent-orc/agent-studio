@@ -371,9 +371,18 @@
         @defer (on immediate) {
           <app-progress-story [allowed]="headerCockpit.shellAccess.operator()" [scopeLabel]="activeWorkspaceName()">
             <app-filter-select progressFilter label="Project" allLabel="All projects" testid="progress-project-filter"
-                               [options]="progressProjectOptions()" [value]="activeProjectName() ?? ''"
+                               [options]="projectFilterOptions()" [value]="activeProjectName() ?? ''"
                                (valueChange)="openProgress($event || null)" />
           </app-progress-story>
+        }
+      }
+      @if (journalVisible()) {
+        @defer (on immediate) {
+          <app-journal-page [allowed]="headerCockpit.shellAccess.operator()" [workspace]="workspaceScopeId()" [project]="activeProjectName()">
+            <app-filter-select journalFilter label="Project" allLabel="All projects" testid="journal-project-filter"
+                               [options]="projectFilterOptions()" [value]="activeProjectName() ?? ''"
+                               (valueChange)="openJournal($event || null)" />
+          </app-journal-page>
         }
       }
       @if (benchmarkVisible()) {

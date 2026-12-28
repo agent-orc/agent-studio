@@ -277,8 +277,8 @@ test.describe('desktop at 1440 px', () => {
   test('without a key the page names its place and has no talk button', async ({ page }) => {
     const voice = await mockVoice(page, { enabled: true, keyStored: false, canEdit: true });
     await openRound(page, MEMBER);
-    await expect(page.getByTestId('morning-round-voice-no-key')).toContainText('gemini-api-key');
-    await expect(page.getByRole('link', { name: 'Open the workspace secrets' })).toHaveAttribute('href', /#\/workspace\/settings\/secrets$/);
+    await expect(page.getByTestId('morning-round-voice-no-key')).toContainText('Store it in Settings, on the card Google Gemini.');
+    await expect(page.getByRole('link', { name: 'Open Google Gemini' })).toHaveAttribute('href', /#\/workspace\/settings\/gemini$/);
     await expect(page.getByTestId('morning-round-talk')).toHaveCount(0);
     expect(voice.outside).toEqual([]);
     expectOnlyListedReads(voice.traffic);
@@ -319,13 +319,17 @@ for (const [width, options] of [[1440, DESKTOP], [390, PHONE]] as const) {
       });
     }
 
-    test('missing key in light', async ({ page }) => {
-      await mockVoice(page, { enabled: true, keyStored: false, canEdit: true });
-      await openRound(page, MEMBER);
-      await expect(page.getByTestId('morning-round-voice-no-key')).toBeVisible();
-      await expectNoHorizontalOverflow(page, `missing key ${width} px`);
-      await expectTouchTargets(page, 'missing key');
-      await capture(page, `missing-key-${width}--light`);
-    });
+    for (const theme of ['light', 'dark'] as const) {
+      test(`missing key in ${theme}`, async ({ page }) => {
+        await mockVoice(page, { enabled: true, keyStored: false, canEdit: true });
+        await setTheme(page, theme);
+        await openRound(page, MEMBER);
+        await expect(page.locator('html')).toHaveAttribute('data-studio-theme', theme);
+        await page.getByTestId('morning-round-voice-no-key').evaluate(element => element.scrollIntoView({ block: 'center' }));
+        await expectNoHorizontalOverflow(page, `missing key ${width} px`);
+        await expectTouchTargets(page, 'missing key');
+        await capture(page, `missing-key-${width}--${theme}`);
+      });
+    }
   });
 }

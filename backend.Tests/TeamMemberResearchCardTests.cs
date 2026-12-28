@@ -128,8 +128,9 @@ public sealed class TeamMemberResearchCardTests(MagazineEndpointTests.Host host)
         var secret = security.BeginTotpEnrollment(owner);
         var code = SecondFactorCodes.CurrentTotp(secret, host.Clock.GetUtcNow().UtcDateTime);
         var recovery = security.ConfirmTotpEnrollment(owner, code);
-        security.VerifyStepUp(owner, recovery[0]);
-        var activated = await host.Send("POST", $"{Root(host.AlphaWorkspaceId)}/{teamMember}/activate", new { }, host.OwnerSession);
+        var activate = $"{Root(host.AlphaWorkspaceId)}/{teamMember}/activate";
+        await security.ConfirmRequestAsync(owner, recovery[0], HttpMethod.Post, activate, new { });
+        var activated = await host.Send("POST", activate, new { }, host.OwnerSession);
         Assert.True(activated.Status == HttpStatusCode.OK, activated.Body);
         var retired = await host.Send("POST", $"{Root(host.AlphaWorkspaceId)}/{teamMember}/retire", new { }, host.OwnerSession);
         Assert.True(retired.Status == HttpStatusCode.OK, retired.Body);

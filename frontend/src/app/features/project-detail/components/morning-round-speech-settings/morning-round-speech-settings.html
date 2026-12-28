@@ -19,7 +19,7 @@
     @if (budget(); as amounts) {
       @if (!amounts.keyStored) {
         <sui-setting-row label="Gemini key">
-          <p settingHint data-testid="morning-round-speech-no-key">The workspace has no Gemini key that works, so no sound is made. Store it as <code>gemini-api-key</code> in the workspace secrets.</p>
+          <p settingHint data-testid="morning-round-speech-no-key">The workspace has no Gemini key that works, so no sound is made. Store it as <code>{{ keyName }}</code> in the workspace secrets.</p>
           <div class="setting-row__actions">
             <a class="btn" href="#/workspace/settings/secrets">Open secrets</a>
           </div>

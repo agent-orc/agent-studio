@@ -12,7 +12,7 @@ namespace AgentStudio.TeamMembers;
 internal sealed record TeamPresentationStyle(string Set,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TeamPeopleStyle? People = null)
 {
-    internal static readonly string[] Sets = ["flowers", "toys", "patterns", "people"];
+    internal static readonly string[] Sets = ["flowers", "birds", "animals", "toys", "patterns", "people"];
 
     [JsonExtensionData] public Dictionary<string, JsonElement>? Unknown { get; init; }
 }

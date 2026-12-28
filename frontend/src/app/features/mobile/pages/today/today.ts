@@ -8,18 +8,20 @@ import { MobileHeaderActionsComponent } from '../../kit/mobile-header-actions/mo
 import { MobileLinkDirective } from '../../kit/mobile-link/mobile-link';
 import { MobileNotSentComponent } from '../../kit/mobile-not-sent/mobile-not-sent';
 import { ProjectMissComponent } from '../../kit/project-miss/project-miss';
-import { mobileRoutePath } from '../../models/mobile-route';
+import { SERVERS_ROUTE, mobileRoutePath } from '../../models/mobile-route';
 import type { BriefStageId } from '../../models/brief-stage';
 import { latestUpdate } from '../../models/listen';
+import { age } from '../../models/moment';
 import { missesTarget, stageName, totalText } from '../../models/project-brief';
+import { serversTile } from '../../models/server-brief';
 import type { MobilePageState } from '../../models/state-line';
 import { DecideOutboxService } from '../../services/decide-outbox.service';
 import { ListenService } from '../../services/listen.service';
 import { MobileConnectionService } from '../../services/mobile-connection.service';
 import { MobileRouteService } from '../../services/mobile-route.service';
 import { ProjectBriefService } from '../../services/project-brief.service';
+import { ServerBriefService } from '../../services/server-brief.service';
 import { TeamBriefService } from '../../services/team-brief.service';
-import { age } from '../now/models/now-text';
 import { MobileNowService } from '../now/services/mobile-now.service';
 import { ReadingListStore } from '../read/state/reading-list.store';
 import { TodayBlockComponent } from './components/today-block/today-block';
@@ -53,6 +55,7 @@ export class MobileTodayPageComponent {
   protected readonly team = inject(TeamBriefService);
   protected readonly now = inject(MobileNowService);
   protected readonly projects = inject(ProjectBriefService);
+  protected readonly servers = inject(ServerBriefService);
   protected readonly documents = inject(ReadingListStore);
   private readonly listen = inject(ListenService);
   protected readonly outbox = inject(DecideOutboxService);
@@ -63,6 +66,7 @@ export class MobileTodayPageComponent {
   private readonly connection = inject(MobileConnectionService);
 
   protected readonly offline = this.connection.offline;
+  protected readonly serversRoute = SERVERS_ROUTE;
   /** Moves with every refresh of Operations, so the ages on the page move, too. */
   private readonly clock = computed(() => new Date(this.now.clock()));
   protected readonly greeting = computed(() => greeting(this.clock(), this.auth.status()?.user?.displayName ?? null));
@@ -116,6 +120,13 @@ export class MobileTodayPageComponent {
     const brief = this.projects.brief();
     return brief && TILES.map(id => ({ id, name: stageName(id), total: totalText(brief, id) }));
   });
+  /** The servers have their own source; a person who may not see them gets an empty list and no tile. */
+  protected readonly serversTile = computed(() => {
+    const state = this.servers.state();
+    const brief = this.servers.brief();
+    if (brief) return serversTile(brief.servers);
+    return state === 'loading' || state === 'absent' ? null : { value: null, text: 'Not available right now' };
+  });
   protected readonly miss = computed(() => this.projects.brief()?.projects.find(missesTarget) ?? null);
   protected readonly operations = computed(() => {
     const response = this.now.response();
@@ -123,9 +134,9 @@ export class MobileTodayPageComponent {
   });
 
   constructor() {
-    this.connection.describe(computed(() => joinedState([this.list, this.team, this.now, this.documents, this.projects, this.listen].map(source => source.pageState()))));
+    this.connection.describe(computed(() => joinedState([this.list, this.team, this.now, this.documents, this.projects, this.servers, this.listen].map(source => source.pageState()))));
     this.connection.onReturn(() => this.load());
-    const stops = [this.now.watch(), this.projects.watch()];
+    const stops = [this.now.watch(), this.projects.watch(), this.servers.watch()];
     void this.list.load();
     void this.team.load();
     void this.listen.load();
@@ -146,6 +157,7 @@ export class MobileTodayPageComponent {
     void this.listen.load();
     this.documents.refresh(false);
     void this.projects.load();
+    void this.servers.load();
   }
 
   /** How old an answer is that could not be refreshed; without a connection the line at the top says it for the whole page. */

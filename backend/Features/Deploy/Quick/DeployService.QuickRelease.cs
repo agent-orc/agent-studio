@@ -146,6 +146,32 @@ public sealed partial class DeployService
         }
     }
 
+    /// <summary>
+    /// AGT-5568: why a deploy of the commit would remove a quick change that is
+    /// live in the environment; null when it removes none.
+    /// </summary>
+    /// <param name="forRead">
+    /// For a read request, which starts no Git. While the comparison runs it
+    /// answers null; the start of the deploy decides again.
+    /// </param>
+    internal string? QuickChangesMissing(string project, string environmentKind, string commit, bool forRead = false)
+    {
+        var target = environmentKind switch
+        {
+            EnvironmentKinds.Staging => QuickMarkTargets.Beta,
+            EnvironmentKinds.Production => QuickMarkTargets.Master,
+            _ => null,
+        };
+        if (target is null || _missingQuickChanges is null) return null;
+        var name = ResolveDeploySettingsProject(project) ?? project;
+        IReadOnlyList<string>? missing;
+        if (!forRead) missing = _missingQuickChanges.Read(name, target, commit);
+        else if (_missingQuickChanges.Published(name, target, commit) is { } answer) missing = answer.Missing;
+        else return null;
+        return missing is null ? MissingQuickChanges.Unreadable(target, commit)
+            : missing.Count == 0 ? null : MissingQuickChanges.Message(target, commit, missing);
+    }
+
     private string? SwitchRefusal(string project) => QuickReleasePolicy.SwitchRefusal(SettingsFor(project), Beta(project));
 
     /// <summary>The declared Beta; null without one and while the declarations cannot be read.</summary>

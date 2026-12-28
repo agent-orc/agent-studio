@@ -90,7 +90,7 @@ async function mockStudio(page: Page, state: { strategy: string; writes: string[
     reasoning: 'Fixture build profile.', reviewCommands: { build: [], test: [], lint: [] },
   } }));
   await page.route(`**/api/projects/${project}/execution`, route => route.fulfill({ json: { valid: true, issues: [], source: 'subject-commit' } }));
-  await page.route('**/api/projects/settings', route => route.fulfill({ json: { [project]: settings() } }));
+  await page.route('**/api/projects/settings*', route => route.fulfill({ json: { [project]: settings() } }));
   await page.route(`**/api/projects/${project}/snapshot`, route => route.fulfill({ json: { settings: settings() } }));
   await page.route(`**/api/projects/${project}/deploy/operations`, route => route.fulfill({ json: {
     project, since: '2026-10-23T00:00:00Z', until: '2026-11-22T00:00:00Z', environments: [],

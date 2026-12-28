@@ -21,7 +21,10 @@ export class RunTimelinePollService extends TaskBackgroundPoller<RunTimeline | n
 
   protected readonly intervalMs = 5_000;
 
-  readonly timeline = signal<RunTimeline | null>(null);
+  /** An unchanged answer keeps the object, so the conversation is not rebuilt. */
+  readonly timeline = signal<RunTimeline | null>(null, {
+    equal: (a, b) => JSON.stringify(a) === JSON.stringify(b),
+  });
 
   /** Convenience accessor: the runs array, empty when there is no data yet. */
   readonly runs = computed(() => this.timeline()?.runs ?? []);

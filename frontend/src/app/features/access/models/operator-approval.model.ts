@@ -123,6 +123,15 @@ export function approvalStateLabel(state: OperatorApprovalState): string {
   return STATE_LABELS[state] ?? state;
 }
 
+/** What the person confirms before a decision; every place that decides an approval shows the same sentence. */
+export function approvalDecisionSentence(targets: readonly OperatorApproval[], decision: 'approve' | 'reject'): string {
+  const verb = decision === 'approve' ? 'approve' : 'deny';
+  const titles = targets.map(approval => approval.operationTitle).join(', ');
+  return targets.length === 1
+    ? `You confirm: ${verb} ${titles} for ${targets[0].principalName ?? targets[0].principalId}: ${targets[0].explanation.sentence}.`
+    : `You confirm: ${verb} these ${targets.length} requests: ${titles}.`;
+}
+
 /** Pending requests first, oldest first so the next to expire leads; then decided ones, newest first. */
 export function orderedApprovals(approvals: readonly OperatorApproval[]): { pending: OperatorApproval[]; decided: OperatorApproval[] } {
   const pending = approvals.filter(approval => approval.state === 'pending')

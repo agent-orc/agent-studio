@@ -575,7 +575,7 @@ public sealed partial class OperatorAdmissionTests
         {
             Clock.Advance(TimeSpan.FromDays(7));
             TeamMembers.Activate(Scope.Workspace, FleetOperatorPolicy.RoleId,
-                new TeamMemberActivateRequest(Scope: new(Projects: [Scope.Project], Hosts: [Host])), StepUp());
+                new TeamMemberActivateRequest(Scope: new(Projects: [Scope.Project], Hosts: [Host])), StepUp(StepUpActions.TeamMemberChange));
             Clock.Advance(TimeSpan.FromDays(1));
             LogIn();
             Assert.NotNull(Coordination.Acquire(Card.TaskKey, Actor.Id, owner: true));
@@ -603,12 +603,11 @@ public sealed partial class OperatorAdmissionTests
             Owner = Security.AuthenticateSession(login.SessionToken)!;
         }
 
-        internal HumanPrincipal StepUp()
+        internal HumanPrincipal StepUp(string action = StepUpActions.OperatorFamilyEnable)
         {
             LogIn();
             Clock.Advance(TimeSpan.FromSeconds(30));
-            Security.VerifyStepUp(Owner, Totp());
-            return Owner;
+            return Owner = Security.ConfirmStepUp(Owner, action, Totp());
         }
 
         private string Totp() => SecondFactorCodes.CurrentTotp(_secret, Clock.GetUtcNow().UtcDateTime);

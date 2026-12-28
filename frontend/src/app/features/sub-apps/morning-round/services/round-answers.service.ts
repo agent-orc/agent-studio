@@ -155,7 +155,7 @@ export class RoundAnswersService {
         this.patch(id, { result: outcome });
         this.outdate(entry.item);
         break;
-      case 'step-up': this.patch(id, { result: { kind: 'waits' } }); break;
+      case 'step-up': this.patch(id, { result: { kind: 'waits', target: outcome.target } }); break;
       case 'changed': this.patch(id, { question: null, optionIds: [], result: { kind: 'changed' } }); break;
       default: this.patch(id, { result: outcome });
     }
@@ -193,7 +193,7 @@ export class RoundAnswersService {
 
   private row(item: DecideItem, entry: Entry | undefined, waiting: boolean): RoundRow {
     return {
-      id: item.occurrenceId, item, role: roleOfQuestion(item), waiting,
+      id: item.occurrenceId, item, role: roleOfQuestion(item, this.round.holders()), waiting,
       question: entry?.question ?? null, read: entry?.read ?? 'loading', result: entry?.result ?? null,
       chosen: entry?.question?.options.filter(option => entry.optionIds.includes(option.id)) ?? [],
     };
