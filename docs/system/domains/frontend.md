@@ -726,6 +726,12 @@ conversation (below) starts lookups. "Schedule and skills" saves at once.
   and answers. `models/round-ask.ts` holds the page context, the refusal and the search for
   a queued question as pure functions. The mark comes from the stored reply, see
   [Marked answers](../../concepts/orchestrator-chat.md#marked-answers-in-the-morning-round-agt-5546).
+- The start page uses the same component as "Ask the team" (AGT-5551). `teamAsked` addresses the chief
+  of staff, or the Studio chat (`recipient: { instanceId: null }`) when the recipient preview does not list
+  that member as able to answer. `teamExcerpt` sends the sentences, marks and sources of today's round, and
+  nothing is sent while the round loads. "Ask <name>" confirms the stored handover offer; `mayAskColleague`
+  ends the offers after two colleagues for each typed question. Every page keeps its own list of questions. See
+  [A question to the whole team](../../concepts/orchestrator-chat.md#a-question-to-the-whole-team-agt-5551).
 - `data-reference-chips="off"` on an element keeps `RenderedReferenceHydrator` from turning card
   keys in it into chips. The answers of the round use it, because a chip opens its card
   on the board, which a sub-app does not load.
@@ -738,7 +744,8 @@ conversation (below) starts lookups. "Schedule and skills" saves at once.
   `POST /api/runner/{chat}/orchestrator-chat/recipient` only read.
   `frontend/e2e/sub-apps/morning-round.spec.ts`, `morning-round-report.spec.ts`,
   `morning-round-board.spec.ts`, `morning-round-objections.spec.ts`, `morning-round-decisions.spec.ts`,
-  `morning-round-ask.spec.ts` and `morning-round-voice.spec.ts` fail for a request that is not listed.
+  `morning-round-ask.spec.ts`, `morning-round-team.spec.ts` and `morning-round-voice.spec.ts` fail for a
+  request that is not listed.
 - Voice conversation (AGT-5520, `components/round-talk/`): `VoiceConversation` holds one
   conversation with its limits, `VoiceAudio` microphone and playback, `VoiceLookups` the
   lookups; `models/voice-wire.ts` and `models/voice-pcm.ts` are the pure message and sample
