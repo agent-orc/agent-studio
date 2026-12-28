@@ -3,7 +3,7 @@ import { routeSegmentOf } from '../../../core/navigation/url-hash.util';
 import { SubAppRouteService } from '../../sub-apps';
 import { isPhone, pathBelow, phoneEntryRoute, shortAddressRoute, type EntryAddress } from '../models/mobile-entry';
 import {
-  MOBILE_DEFAULT_PAGE, hashWithRoute, mobileRoutePath, needsCanonicalMobilePath, parseMobileRoute, type MobilePageId, type MobileRoute,
+  MOBILE_DEFAULT_PAGE, hashWithRoute, mobileRoutePath, needsCanonicalMobilePath, parentRoute, parseMobileRoute, type MobilePageId, type MobileRoute,
 } from '../models/mobile-route';
 
 /**
@@ -129,19 +129,17 @@ export class MobileRouteService {
   }
 
   /**
-   * The in-app back button of a sub-page: return to the parent path, by default
-   * one segment up. When the
-   * parent is the entry before this one, go back in history so the browser
-   * Back button does not return to the sub-page; otherwise replace the address.
-   * `target` names a parent further up, for an address whose middle has no page.
+   * The in-app back button of a sub-page: return to the page of the phone view
+   * this one was opened from. A sub-page the browser opened directly has none;
+   * then its parent takes its place. `target` names a parent further up, for an
+   * address whose middle has no page.
    */
   up(target?: readonly string[]): void {
     const route = this.state();
-    if (!route || route.subPath.length === 0) return;
-    const parent = mobileRoutePath({ page: route.page, subPath: target ?? route.subPath.slice(0, -1) });
-    const from = (window.history.state as MobileHistoryState | null)?.mobileFrom;
-    if (from === parent) window.history.back();
-    else this.write(parent, 'replaceState', {});
+    const parent = route && parentRoute(route, target);
+    if (!parent) return;
+    if ((window.history.state as MobileHistoryState | null)?.mobileFrom !== undefined) window.history.back();
+    else this.write(mobileRoutePath(parent), 'replaceState', {});
   }
 
   /** Open the phone view from the desktop; an explicit choice ends the full Studio of this tab. */

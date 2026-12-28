@@ -144,11 +144,11 @@ test.describe('phone at 390 px', () => {
     await page.goto('/');
     await expectMorningRound(page);
     await page.getByTestId('sub-app-studio').tap();
-    await expect(page.getByTestId('mobile-page-title')).toHaveText('Decide');
+    await expect(page.getByTestId('mobile-page-title')).toHaveText('Nothing needs you today');
     await load(page, '/#/m/now');
-    await expect(page.getByTestId('mobile-page-title')).toHaveText('Now');
+    await expect(page.getByTestId('mobile-page-title')).toHaveText('The technology works');
     await load(page, '/#/apps/nope');
-    await expect(page.getByTestId('mobile-page-title')).toHaveText('Decide');
+    await expect(page.getByTestId('mobile-page-title')).toHaveText('Nothing needs you today');
     expect(boot.errors).toEqual([]);
   });
 

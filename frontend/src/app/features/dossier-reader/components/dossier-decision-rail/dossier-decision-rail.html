@@ -17,6 +17,9 @@
     } @else if (canDecide() && !done()) {
       <p class="rail__legend">A recommendation is not an answer yet. Your choice shows here and in the document, and counts once you confirm it.</p>
     }
+    @if (cardStarts()?.message; as text) {
+      <p class="rail__message" role="status" data-testid="dossier-rail-card-message">{{ text }}</p>
+    }
     @if (canDecide() && marked().length > 1) {
       <button type="button" class="btn rail__all" data-testid="dossier-rail-confirm-all"
               [appPendingButton]="busy() === 'all'" pendingLabel="Confirming…"
@@ -49,10 +52,12 @@
           <ul class="rail__answers" [attr.aria-label]="'Options for ' + item.title">
             @for (option of item.options; track option.id) {
               @let chosen = confirmed && item.choice.includes(option.id);
-              <li class="rail__answer" data-testid="dossier-rail-answer" [attr.data-option-id]="option.id" [class.rail__answer--chosen]="chosen">
+              <li class="rail__answer" data-testid="dossier-rail-answer" [attr.data-option-id]="option.id" [class.rail__answer--chosen]="chosen"
+                  [class.rail__answer--starts]="option.starts.length > 0">
                 <span class="rail__option-label">{{ option.label }}</span>
                 @if (chosen) { <span class="rail__tag" data-testid="dossier-rail-chosen">Answer</span> }
                 @else if (option.recommended) { <span class="rail__tag">Recommended</span> }
+                <ng-container [ngTemplateOutlet]="starts" [ngTemplateOutletContext]="{ $implicit: option, questionId: item.questionId }" />
               </li>
             }
           </ul>
@@ -86,6 +91,20 @@
                     [disabled]="disabled() || !canConfirm(item)" (click)="confirmOne(item.questionId)">Confirm</button>
           </div>
         }
+        @if (cardsOf(item); as cards) {
+          @if (cards.length) {
+            <ul class="rail__cards rail__result" role="status" data-testid="dossier-rail-card-result"
+                [attr.aria-label]="'Cards of ' + item.title">
+              @for (card of cards; track card.key) {
+                <li [attr.data-status]="card.status">
+                  {{ cardName(card) }}
+                  <app-status-indicator [tone]="cardStartTone(card)" [label]="cardStartText(card)" testId="dossier-rail-card-status"
+                    [compact]="true" [wrap]="true" />
+                </li>
+              }
+            </ul>
+          }
+        }
       </li>
     } @empty {
       <li class="rail__empty">The Dossier has no open decisions.</li>
@@ -102,6 +121,7 @@
       @for (option of item.options; track option.id) {
         <label class="rail__option" data-testid="dossier-rail-option" [attr.data-option-id]="option.id">
           <input [type]="item.kind === 'multi' ? 'checkbox' : 'radio'" [name]="'dossier-rail-' + item.questionId"
+                 [attr.aria-describedby]="option.starts.length ? 'dossier-rail-starts-' + item.questionId + '-' + option.id : null"
                  [checked]="item.choice.includes(option.id)" (click)="choose(item, option.id)" (keydown.space)="choose(item, option.id)"
                  (change)="pick(item, option.id, $any($event.target).checked)" />
           <span class="rail__option-label">{{ option.label }}</span>
@@ -109,6 +129,7 @@
             <span class="rail__tag" data-testid="dossier-rail-recommended">Recommended</span>
           }
         </label>
+        <ng-container [ngTemplateOutlet]="starts" [ngTemplateOutletContext]="{ $implicit: option, questionId: item.questionId }" />
       }
     </fieldset>
     @if (item.recommendation || item.reason) {
@@ -118,4 +139,22 @@
       </p>
     }
   </div>
+</ng-template>
+
+<ng-template #starts let-option let-questionId="questionId">
+  @if (option.starts.length) {
+    <div class="rail__starts" data-testid="dossier-rail-starts" [attr.data-option-id]="option.id"
+         [id]="'dossier-rail-starts-' + questionId + '-' + option.id">
+      <span>Starts: </span>
+      <ul class="rail__cards">
+        @for (card of option.starts; track card.key) {
+          <li>
+            {{ cardName(card) }}
+            @if (card.lane) { <span>· {{ laneName(card.lane) }}</span> }
+            @else { <app-status-indicator tone="warning" label="No such card" testId="dossier-rail-missing-card" [compact]="true" /> }
+          </li>
+        }
+      </ul>
+    </div>
+  }
 </ng-template>

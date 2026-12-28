@@ -268,8 +268,10 @@ public sealed class WorkbenchDecisionServiceTests : IDisposable
         Assert.Equal((string?)descriptor["decision"]!["confirmedAt"], entry.At);
     }
 
-    [Fact]
-    public void Comment_RetryOfAnAddedParagraphDoesNotStoreItTwice()
+    [Theory]
+    [InlineData("\n\n")]
+    [InlineData("\n")]
+    public void Comment_RetryOfAnAddedParagraphDoesNotStoreItTwice(string separator)
     {
         WriteSchemaTwo("routing-policy");
         var (catalogue, decisions) = Services();
@@ -277,7 +279,7 @@ public sealed class WorkbenchDecisionServiceTests : IDisposable
         var request = new ConfirmWorkbenchDecisionRequest
         {
             OperationId = "second-save", Outcome = "record-only", Actor = "Ada", Confirmed = true,
-            Responses = [Answer("route", "direct", "It is the shortest way.\n\nStill direct.")],
+            Responses = [Answer("route", "direct", $"It is the shortest way.{separator}Still direct.")],
             ExpectedFingerprint = catalogue.Read("Project", "routing-policy")!.Fingerprint,
         };
         Assert.True(decisions.Confirm("Project", "routing-policy", request).Success);
@@ -286,9 +288,33 @@ public sealed class WorkbenchDecisionServiceTests : IDisposable
         var (restarted, retrying) = Services();
         var retry = retrying.Confirm("Project", "routing-policy", request);
 
-        Assert.Equal("stale-revision", retry.ErrorCode);
+        Assert.True(retry.Success, retry.Error);
+        Assert.True(retry.Idempotent);
         var stored = Assert.Single(restarted.Read("Project", "routing-policy")!.Workbench.RecordedResponses);
         Assert.Equal(["Robert", "Ada"], stored.CommentEntries!.Select(entry => entry.By));
+    }
+
+    [Fact]
+    public void Comment_LeftOutOfASaveChangesNoAnswerAndTheRepeatIsTheSameSave()
+    {
+        WriteSchemaTwo("routing-policy");
+        var (catalogue, decisions) = Services();
+        Assert.True(Record(catalogue, decisions, "first-save", "Robert", Answer("route", "direct", "It is the shortest way.")).Success);
+        var request = new ConfirmWorkbenchDecisionRequest
+        {
+            OperationId = "second-save", Outcome = "record-only", Actor = "Ada", Confirmed = true,
+            Responses = [Answer("route", "direct", null), Answer("proof", "receipt", null)],
+            ExpectedFingerprint = catalogue.Read("Project", "routing-policy")!.Fingerprint,
+        };
+
+        var saved = decisions.Confirm("Project", "routing-policy", request);
+        var repeat = decisions.Confirm("Project", "routing-policy", request);
+
+        Assert.True(saved.Success, saved.Error);
+        Assert.Equal(["proof"], saved.Recorded!.Changed);
+        Assert.Contains(saved.Recorded.Responses, response => response.Comment == "It is the shortest way.");
+        Assert.True(repeat.Success, repeat.Error);
+        Assert.True(repeat.Idempotent);
     }
 
     [Fact]

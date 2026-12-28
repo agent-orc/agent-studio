@@ -113,7 +113,9 @@ public static class MonolithTransitionAdapter
 
     public static bool MayClaimMergeCheck(bool integration, int regularActive, int integrationActive, int regularSlots)
         => MergeCheckAdmissionPolicy.MayClaim(integration, regularActive, integrationActive, regularSlots);
-    public static int MergeCheckQueuePriority(bool integration) => MergeCheckAdmissionPolicy.Priority(integration);
+    public static int MergeCheckQueuePriority(bool integration, bool quickCheck = false)
+        => MergeCheckAdmissionPolicy.Priority(integration, quickCheck);
+    public static bool MayReclaimExpiredGate(bool quickCheck) => MergeCheckAdmissionPolicy.MayReclaimExpired(quickCheck);
     public static bool PostMergeHostHasCapacity(int occupiedSlots, int slots, double? load, double maxLoad)
         => PostMergeSchedulingPolicy.CodingHostHasCapacity(occupiedSlots, slots, load, maxLoad);
     public static bool PostMergeClaimGateHoldsWindow(Contract.ClaimLoadGateDto? gate, double maxLoad)
@@ -357,6 +359,9 @@ public static class MonolithTransitionAdapter
         => RedDevelopRepairPolicy.Decide(facts);
     public static RecurringRepairCardAction RecurringRepairCard(string? lane)
         => RedDevelopRepairPolicy.RecurringCard(lane);
+    public static ReviewRedTestDecision ReviewRedTest(ReviewRedTestFacts facts) => ReviewRedTestPolicy.Decide(facts);
+    public static bool ReviewIncidentClosesWithRepair(string? repairLane)
+        => ReviewRedTestPolicy.ClosesWithRepair(repairLane);
     public static bool MayCreateRelease(bool developRed)
         => RedDevelopRepairPolicy.MayCreateRelease(developRed);
     public static RedTestTriageDecision RedTestTriage(RedTestTriageFacts facts) => RedTestTriagePolicy.Decide(facts);

@@ -20,6 +20,10 @@
         </div>
       </div>
     }
+    <article class="m-card" data-testid="team-goal-responsible">
+      <p class="m-meta">Responsible</p>
+      <app-goal-responsible [responsible]="view.detail.responsible" [showRole]="true" [projectId]="project()" [goalKey]="goalKey()" (chosen)="load()" />
+    </article>
     @if (view.detail.page; as page) {
       <div class="m-list">
         <div class="m-row m-open" data-testid="team-goal-page">

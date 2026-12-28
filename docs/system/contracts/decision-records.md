@@ -72,7 +72,8 @@ AGT-4975 keep an empty array. A decider that a run made can also carry `runId`.
   and card-based assumptions use the descriptor's existing decision ID.
   Confirming an assumed choice or reopening a recorded choice appends to
   its record. `POST /api/projects/{project}/workbenches/{id}/decisions/confirm`
-  records the confirmation under the existing `operationId`. Both writers link through
+  records the confirmation under the existing `operationId`; saved answers also
+  [start the cards their options name](../../operations/decision-cards.md#cards-that-a-document-option-starts). Both writers link through
   the Dossier path and entry ID in the store. The repository descriptor keeps
   its existing fields. The Dossier viewer and document decision register use
   the Dossier list API and render the short form when a record matches.

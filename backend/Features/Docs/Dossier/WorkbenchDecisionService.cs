@@ -81,7 +81,18 @@ public sealed record WorkbenchDecisionResult
     public WorkbenchRevisionCard? RevisionCard { get; init; }
     /// <summary>The follow-up round a confirmed rework request started or queued.</summary>
     public WorkbenchRevisionRoundResult? RevisionRound { get; init; }
+    /// <summary>What saved answers did to the cards their options name (AGT-5556); null for every other outcome.</summary>
+    public DecisionCardStarts? CardStarts { get; init; }
+    /// <summary>The saved answers the card step works on. It stays on the server.</summary>
+    internal RecordedAnswers? Recorded { get; init; }
 }
+
+/// <summary>
+/// Saved answers with the ids of the decisions this save changed. The receipt
+/// keeps the ids, so a repeated request finishes the same card step.
+/// </summary>
+internal sealed record RecordedAnswers(WorkbenchListItem Document, IReadOnlyList<WorkbenchDecisionResponse> Responses,
+    IReadOnlyList<string> Changed, string Actor, DateTime AtUtc, string RecordSource);
 
 /// <summary>
 /// The write half of the Dossier Decision gate (AGT-2375). Deliberately
@@ -158,6 +169,71 @@ public sealed class WorkbenchDecisionService
             Responses = gate.Responses!,
         };
     }
+
+    private const string ChangedAnswers = "changedAnswers";
+
+    /// <summary>
+    /// The decisions whose chosen options or comment differ from the last
+    /// saved answer. The confirm request carries every answer of the document,
+    /// so only these may move cards. A decided entry without a saved answer
+    /// compares by its selected option.
+    /// </summary>
+    private static string[] ChangedDecisions(WorkbenchListItem item, IReadOnlyList<WorkbenchDecisionResponse> responses) =>
+        responses.Where(response =>
+        {
+            if (item.RecordedResponses.FirstOrDefault(saved => saved.DecisionId == response.DecisionId) is { } saved)
+                return !SameAnswer(saved, response);
+            return DocumentDecisionEntries.Find(item.DecisionEntries, response.DecisionId)
+                is not { Status: "decided", SelectedOption: { } selected } || !response.SelectedOptionIds.SequenceEqual([selected]);
+        }).Select(response => response.DecisionId).ToArray();
+
+    private static bool SameAnswer(WorkbenchDecisionResponse left, WorkbenchDecisionResponse right) =>
+        left.SelectedOptionIds.ToHashSet(StringComparer.Ordinal).SetEquals(right.SelectedOptionIds)
+        && (left.Comment ?? "").Trim() == (right.Comment ?? "").Trim();
+
+    private static string[] Words(string? text) =>
+        (text ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+
+    /// <summary>The answer of a repeated save, or a refusal when the operation saved other answers; null for a new save.</summary>
+    private WorkbenchDecisionResult? RepeatedSave(string projectName, string id, string operationId,
+        IReadOnlyList<WorkbenchDecisionResponse> responses, WorkbenchMutationSnapshot snapshot)
+    {
+        if (snapshot.Descriptor["decision"] is not JsonObject receipt
+            || receipt["outcome"]?.GetValue<string>() != "record-only"
+            || receipt["operationId"]?.GetValue<string>() != operationId) return null;
+        var saved = snapshot.Item.RecordedResponses;
+        // The save kept the comments this request left out and set its own space before an added
+        // paragraph, so the repeat is compared the same way.
+        var sent = responses.Select(response => saved.FirstOrDefault(item => item.DecisionId == response.DecisionId) is { } stored
+            && Words(stored.Comment).SequenceEqual(Words(response.Comment)) ? response with { Comment = stored.Comment } : response).ToArray();
+        var repeated = WorkbenchDecisionContracts.KeepComments(saved, sent, "", "", keepOmitted: true).Responses;
+        if (saved.Count != repeated.Count || repeated.Any(response =>
+                saved.FirstOrDefault(item => item.DecisionId == response.DecisionId) is not { } stored
+                || !SameAnswer(stored, response)))
+            return Failure(id, operationId, "operation-id-conflict", "This operationId already saved different answers.");
+        return new WorkbenchDecisionResult
+        {
+            Success = true,
+            WorkbenchId = id,
+            OperationId = operationId,
+            Outcome = "record-only",
+            DecisionStage = "succeeded",
+            Revision = snapshot.Revision,
+            Fingerprint = snapshot.Fingerprint,
+            Responses = [.. saved],
+            Idempotent = true,
+            Recorded = new RecordedAnswers(snapshot.Item, saved,
+                (receipt[ChangedAnswers] as JsonArray ?? []).Select(item => item!.GetValue<string>()).ToArray(),
+                receipt["confirmedBy"]!.GetValue<string>(),
+                DateTimeOffset.Parse(receipt["confirmedAt"]!.GetValue<string>(),
+                    System.Globalization.CultureInfo.InvariantCulture).UtcDateTime,
+                GateSource(projectName, snapshot, operationId)),
+        };
+    }
+
+    private string GateSource(string projectName, WorkbenchMutationSnapshot snapshot, string operationId) =>
+        StudioDecisionWriter.Source("dossier-gate", _decisions?.ProjectKey(projectName) ?? projectName,
+            snapshot.EntryRelPath, operationId);
 
     /// <summary>
     /// Serializes on the target descriptor and then performs the single durable
@@ -344,6 +420,8 @@ public sealed class WorkbenchDecisionService
             if (!string.IsNullOrWhiteSpace(body.Request)) receipt["request"] = body.Request.Trim();
             if (!string.IsNullOrWhiteSpace(revisionTaskKey)) receipt["revisionTaskKey"] = revisionTaskKey.Trim();
         }
+        var changed = recordOnly ? ChangedDecisions(snapshot.Item, gate.Responses!) : [];
+        if (recordOnly) receipt[ChangedAnswers] = new JsonArray(changed.Select(key => (JsonNode)key).ToArray());
         descriptor["decision"] = receipt;
         if (spawned.Length > 0)
         {
@@ -431,8 +509,7 @@ public sealed class WorkbenchDecisionService
             return mutation.Success;
         }
         var saved = _decisions is null ? Save() : _decisions.WriteAll(
-            [new(StudioDecisionWriter.Source("dossier-gate", _decisions.ProjectKey(projectName),
-                    snapshot.EntryRelPath, body.OperationId), projectName, $"Dossier gate for {snapshot.Item.Title}",
+            [new(GateSource(projectName, snapshot, body.OperationId), projectName, $"Dossier gate for {snapshot.Item.Title}",
                 [new("feature-spawn", "Build the feature"), new("rework", "Request a revision"),
                     new("record-only", "Save answers"), new("archive", "Archive the Dossier")],
                 StudioDecisionWriter.DossierPlace(snapshot.EntryRelPath, body.OperationId, "gate", spawned,
@@ -462,6 +539,11 @@ public sealed class WorkbenchDecisionService
             SpawnedTaskKeys = spawned,
             Responses = gate.Responses!,
             TaskDraft = gate.Draft,
+            Recorded = recordOnly
+                ? new RecordedAnswers(snapshot.Item, gate.Responses!, changed, actor,
+                    DateTimeOffset.Parse(now, System.Globalization.CultureInfo.InvariantCulture).UtcDateTime,
+                    GateSource(projectName, snapshot, body.OperationId))
+                : null,
         };
     }
 
@@ -607,6 +689,9 @@ public sealed class WorkbenchDecisionService
                 })
                 : new(Failure(id, operationId, "already-settled",
                     "This Dossier already carries a settled decision."));
+        if (outcome == "record-only"
+            && RepeatedSave(projectName, id, operationId, responses, snapshot) is { } repeated)
+            return new(repeated);
         if (snapshot.Item.Status is "decided" or "documented" or "archived")
             return new(Failure(id, operationId, "already-settled",
                 "This Dossier already carries a settled decision."));

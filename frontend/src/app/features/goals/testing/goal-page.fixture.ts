@@ -1,4 +1,4 @@
-import type { GoalCostAccount, GoalDecision, GoalJournalEntry, GoalStatus, GoalView } from '../../../models/project-goals.model';
+import type { GoalCostAccount, GoalDecision, GoalJournalEntry, GoalStatus, GoalTeam, GoalView } from '../../../models/project-goals.model';
 import type { WorkbenchDocument } from '../../../models/project-docs.model';
 import type { GroupedJobs, TaskInfo } from '../../../models/task.model';
 
@@ -11,6 +11,7 @@ export function exampleGoal(overrides: Partial<GoalView> = {}): GoalView {
     ownerName: 'Deployment and hosting', contributors: [], measure: 'MemoWikis serves from the hosting cluster',
     targetDate: '2027-02-19', health: null, heldAs: null, check: null, threshold: null, consequence: null, reviewDate: null,
     rank: null, hardLimit: false, continuesOutcome: null, history: [created], lastStateChange: created, documents: [],
+    responsible: { handle: 'hosting-lead', name: 'Harper', role: 'deployment-and-hosting', filled: true, instanceId: 'prs_harper' },
     humanOwner: 'Ada Owner', team: 'project', teamLeadRole: 'deployment-and-hosting', teamLeadInstance: 'hosting-lead',
     milestones: [
       { id: 'M3', title: 'Production switch-over', due: '2027-02-05', state: 'planned', displayState: 'planned', moves: [],
@@ -26,6 +27,17 @@ export function exampleGoal(overrides: Partial<GoalView> = {}): GoalView {
         ] },
     ],
     path: 'docs/goals/MEMO-G10.json', revision: 'r7', ...overrides,
+  };
+}
+
+/** Two members in the project team, one in the workspace team, and one that left. */
+export function exampleTeam(): GoalTeam {
+  const member = (name: string, role: string, state = 'active') =>
+    ({ id: `prs_${name.toLowerCase()}`, name, handle: `@${name.toLowerCase()}`, role, state });
+  return {
+    definition: { members: ['prs_noah', 'prs_harper', 'prs_rowan'] }, workspaceMembers: ['prs_quinn'],
+    members: [member('Noah', 'Reliability engineer'), member('Harper', 'Deployment and hosting'),
+      member('Rowan', 'Cost controller', 'retired'), member('Quinn', 'Quality lead'), member('Iris', 'Design lead')],
   };
 }
 

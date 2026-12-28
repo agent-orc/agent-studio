@@ -6,6 +6,9 @@ import { PendingButtonDirective } from '@studio/ui/components/async-feedback/ind
 import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-marker/disclosure-marker.component';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { CommentFieldComponent } from '../../../../components/comment-field/comment-field';
+import { cardName, cardStartText, cardStartTone } from '../../../../models/decision-card-starts.model';
+import { laneName } from '../../../../models/lane-presentation';
+import type { DecisionCardStart, DecisionCardStarts } from '../../../../models/project-docs.model';
 import { containScrollKeys } from '../../../../utils/contain-scroll-keys';
 import {
   MAX_NOTE, addedNote, allConfirmed, canConfirm, choiceLabels, decisionCounts, extendNote, markedQuestions, type DecisionState,
@@ -48,6 +51,8 @@ export class DossierDecisionRailComponent {
   readonly layout = input<'panel' | 'page'>('panel');
   /** The place of the title in the outline of the page. */
   readonly headingLevel = input(3);
+  /** What the last confirmation did to the cards of its options. */
+  readonly cardStarts = input<DecisionCardStarts | null>(null);
 
   readonly mark = output<{ questionId: string; optionIds: string[] }>();
   readonly note = output<{ questionId: string; note: string }>();
@@ -70,6 +75,12 @@ export class DossierDecisionRailComponent {
   readonly canConfirm = canConfirm;
   readonly choiceLabels = choiceLabels;
   readonly addedNote = addedNote;
+  readonly cardName = cardName;
+  readonly cardStartText = cardStartText;
+  readonly cardStartTone = cardStartTone;
+  readonly laneName = laneName;
+  private readonly startedCards = computed(() =>
+    new Map((this.cardStarts()?.answers ?? []).map(answer => [answer.decisionId, answer.cards])));
   /** How many shown choices still wait: marked own picks and open recommendations; together with the confirmed count they make the total. */
   readonly waiting = computed(() => [
     ...(this.counts().marked ? [`${this.counts().marked} marked`] : []),
@@ -99,6 +110,10 @@ export class DossierDecisionRailComponent {
         list.scrollTop = Math.max(0, top - 8);
     });
   });
+
+  cardsOf(item: DecisionState): readonly DecisionCardStart[] {
+    return this.startedCards().get(item.questionId) ?? [];
+  }
 
   /** Only a rail that scrolls itself keeps the scroll keys; on a page they scroll the page. */
   onListKey(event: KeyboardEvent): void {

@@ -110,18 +110,30 @@ function reviewChecks(delivery: DecisionDelivery): DecideCheck[] {
   return [concern ? { tone: 'warning', label: 'Review has open points' } : { tone: 'success', label: 'Review passed' }, tests];
 }
 
+/** The acceptance the server permits. Against open evidence it needs a reason, which the Owner's group states. */
+export function deliveryAcceptance(item: DecideItem, detail: DecisionDetail): 'accept' | 'accept-with-reason' | null {
+  const permits = (id: string) => detail.permittedActions.some(action => action.id === id);
+  if (permits('accept')) return 'accept';
+  return item.ownerReason?.selectable && permits('accept-with-reason') ? 'accept-with-reason' : null;
+}
+
 function deliveryQuestion(detail: DecisionDetail, base: DecideQuestion): DecideQuestion {
   const allowed = new Set(detail.permittedActions.map(action => action.id));
+  const owner = base.item.ownerReason;
+  // AGT-5490: an open question of the card comes first, and only the card can answer it.
+  if (owner && !owner.selectable) return { ...base, title: detail.title,
+    page: { name: 'Open card', href: '#/tasks/' + encodeURIComponent(base.item.cardKey ?? base.item.subjectKey) } };
+  const accept = deliveryAcceptance(base.item, detail) !== null;
   const advice = evidenceValue(detail.recommendation);
   const option = (id: string, label: string, effect: string, asksInstruction = false): DecideOption => {
     const recommended = advice?.optionId === id;
-    return { id, label, asksInstruction, recommended, disabled: !allowed.has(id),
+    return { id, label, asksInstruction, recommended, disabled: id === 'accept' ? !accept : !allowed.has(id),
       text: (recommended ? evidenceValue(advice.reason) : null) || effect };
   };
   return {
     ...base, kind: 'delivery', title: detail.title,
     options: [option('accept', 'Accept', 'The work is done.'), option('send-back', 'Send back', 'A new round starts with your instruction.', true)],
-    blocked: allowed.has('accept') ? undefined
+    blocked: accept ? undefined
       : MISSING[detail.delivery?.readiness?.readiness ?? ''] ?? 'This work cannot be accepted at the moment.',
   };
 }

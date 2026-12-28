@@ -1,7 +1,8 @@
-import { computed, effect, inject, signal, type Signal } from '@angular/core';
+import { computed, effect, inject, linkedSignal, signal, type Signal } from '@angular/core';
 import { NotificationService } from '@studio/ui/services/notification.service';
 import type { Observable } from 'rxjs';
-import type { WorkbenchDecisionResult, WorkbenchDocument } from '../../../models/project-docs.model';
+import { cardStartSummary } from '../../../models/decision-card-starts.model';
+import type { DecisionCardStarts, WorkbenchDecisionResult, WorkbenchDocument } from '../../../models/project-docs.model';
 import { changedQuestion, reportResponses } from '../models/decision-state.model';
 import { DossierDecisionStateStore } from './dossier-decision-state.store';
 
@@ -42,11 +43,13 @@ export class DossierDecisionSession {
   /** The question being saved, `all` for several at once, else null. */
   readonly busy = signal<string | null>(null);
   readonly error = signal<string | null>(null);
+  private readonly documentId = computed(() => this.host.document()?.workbench.id ?? null);
+  /** The cards of the last saved answer; they stay while the page reads the same document again. */
+  readonly cardStarts = linkedSignal<string | null, DecisionCardStarts | null>({ source: this.documentId, computation: () => null });
 
   constructor(private readonly host: DecisionSessionHost) {
-    const id = computed(() => host.document()?.workbench.id ?? null);
     effect(() => {
-      id();
+      this.documentId();
       this.active.set(null);
       this.error.set(null);
     });
@@ -98,9 +101,10 @@ export class DossierDecisionSession {
     this.busy.set(questionIds.length === 1 ? questionIds[0] : 'all');
     this.error.set(null);
     send().subscribe({
-      next: () => {
+      next: result => {
         this.busy.set(null);
-        this.notifications.success(done(titles));
+        this.cardStarts.set(result.cardStarts ?? null);
+        this.notifications.success([done(titles), cardStartSummary(result.cardStarts)].filter(Boolean).join(' '));
         this.host.saved();
       },
       error: response => {

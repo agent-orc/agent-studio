@@ -45,6 +45,20 @@ public sealed class MorningRoundTextValidatorTests
         Assert.Equal("12", check.UsedFacts[0].Value);
     }
 
+    private static readonly RoundReport Written = new("The export is late", new("AGT-12 failed.", "The host was full.", "I repeat it.", "I do not know the size."));
+
+    [Fact]
+    public void A_text_may_carry_a_report_and_spoken_texts()
+    {
+        // AGT-5544: both are optional, so a text without them stays valid.
+        Assert.Null(Valid().Report);
+        Assert.Null(Valid().Spoken);
+        var full = Valid() with { Report = Written with { Title = new('a', 90) }, Spoken = [new('a', 120), new('a', 300), "{f:deploy.version} is live.", "Good."] };
+        var check = RoundTextValidator.Check(full, Facts);
+        Assert.Empty(check.Refusals);
+        Assert.Contains("deploy.version", check.UsedFacts.Select(fact => fact.Id));
+    }
+
     public static TheoryData<string, string, RoundTextV1> Refused()
     {
         var question = Valid().Questions[0];
@@ -67,6 +81,14 @@ public sealed class MorningRoundTextValidatorTests
             { RoundTextRefusals.TextTooLong, "questions[0].question", First(question with { Question = new('a', 161) }) },
             { RoundTextRefusals.TextTooLong, "questions[0].answer", First(question with { Answer = new('a', 401) }) },
             { RoundTextRefusals.TextTooLong, "decisionNotes[0].consequence", Valid() with { DecisionNotes = [new("a", "b", new('a', 241))] } },
+            { RoundTextRefusals.TextTooLong, "report.title", Valid() with { Report = Written with { Title = new('a', 91) } } },
+            { RoundTextRefusals.TextTooLong, "report.parts.unknown", Valid() with { Report = Written with { Parts = Written.Parts with { Unknown = new('a', 501) } } } },
+            { RoundTextRefusals.TypedNumber, "report.parts.reason", Valid() with { Report = Written with { Parts = Written.Parts with { Reason = "It took 3 hours." } } } },
+            { RoundTextRefusals.MissingText, "report.parts", Valid() with { Report = Written with { Parts = null! } } },
+            { RoundTextRefusals.TextTooLong, "spoken[0]", Valid() with { Spoken = [new('a', 121)] } },
+            { RoundTextRefusals.TextTooLong, "spoken[1]", Valid() with { Spoken = ["Good.", new('a', 301)] } },
+            { RoundTextRefusals.WrongCount, "spoken", Valid() with { Spoken = [] } },
+            { RoundTextRefusals.WrongCount, "spoken", Valid() with { Spoken = ["a", "b", "c", "d", "e"] } },
             { RoundTextRefusals.TextTooLong, "objection.text", Valid() with { Objection = new("other", new('a', 241)) { Sources = [Report] } } },
             { RoundTextRefusals.WrongCount, "details", Valid() with { Details = ["a", "b", "c", "d", "e"] } },
             { RoundTextRefusals.WrongCount, "questions", Valid() with { Questions = [question] } },

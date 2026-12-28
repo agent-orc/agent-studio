@@ -931,7 +931,8 @@ public sealed class ChatActionService(
             ? JsonSerializer.SerializeToElement(value, value.GetType(), JsonOptions)
             : default;
 
-    private static string ErrorText(IResult result, int status)
+    /// <summary>The refusal text of a route result, for callers that show it next to a card.</summary>
+    internal static string ErrorText(IResult result, int status)
     {
         var value = Value(result);
         var message = value.ValueKind switch

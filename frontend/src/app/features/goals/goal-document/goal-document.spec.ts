@@ -92,6 +92,20 @@ describe('GoalDocumentComponent', () => {
     expect(answered).toHaveBeenCalledOnce();
   });
 
+  it('shows what the answer did to its cards, also after the document is read again', async () => {
+    const { fixture, http, row, option } = await mount();
+    recordChoices.mockReturnValue(of({ success: true, cardStarts: { movesAllowed: true, message: null, answers: [{
+      decisionId: 'window', title: 'Window', optionIds: ['weekday'],
+      cards: [{ key: 'AGT-12', title: 'Move the site', lane: '2-ready', status: 'started' }] }] } }));
+    option('window', 'weekday').click();
+    await fixture.whenStable();
+    row('window').querySelector<HTMLButtonElement>('[data-testid="dossier-rail-confirm"]')!.click();
+    http.expectOne(URL).flush(exampleDecisionDocument([{ decisionId: 'window', kind: 'single', selectedOptionIds: ['weekday'], comment: null }]));
+    await fixture.whenStable();
+    expect(row('window').dataset['status']).toBe('confirmed');
+    expect(row('window').querySelector('[data-testid="dossier-rail-card-result"]')!.textContent).toContain('AGT-12 Move the site');
+  });
+
   it('says why an answer was refused', async () => {
     const { fixture, http, host, row, option } = await mount();
     recordChoices.mockReturnValue(throwError(() => ({ error: { error: 'The document changed.' } })));

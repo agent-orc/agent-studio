@@ -55,6 +55,7 @@ public sealed class PicturePairingTests
         => Assert.Equal(After, Assert.Single(Pair(Before, "results/board/1440-light.png", After)).After);
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void A_valid_file_keeps_its_pairs_and_orders_the_marks()
     {
         var file = File();
@@ -90,6 +91,7 @@ public sealed class PicturePairingTests
     };
 
     [Theory]
+    [Trait("Category", "Guard")]
     [MemberData(nameof(Refusals))]
     public void An_invalid_entry_refuses_the_file(string change, string reason, bool schemaSeesIt)
     {
@@ -131,6 +133,7 @@ public sealed class PicturePairingTests
 
     /// <summary>The example a coding run copies must be a file the server accepts.</summary>
     [Fact]
+    [Trait("Category", "Guard")]
     public void The_example_in_the_coding_instruction_is_valid()
     {
         var prompt = System.IO.File.ReadAllText(Path.Combine(RepositoryRoot.Find(), "prompts", "runtime", "mode-framing-picture-pairs.md"));

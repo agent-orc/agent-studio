@@ -29,11 +29,11 @@
 } @else if (project(); as shown) {
   <div class="round" data-testid="morning-round">
     @if (stop(); as current) {
-      <app-round-member [seat]="current.seat" [project]="shown" [next]="next()" [minutesHref]="minutes().href" />
+      <app-round-member [seat]="current.seat" [stops]="stops()" [project]="shown" [overviewHref]="start().href" [minutesHref]="minutes().href" />
     } @else if (minutes().current) {
       <app-round-minutes [project]="shown" [stops]="stops()" />
     } @else {
-      <app-round-start [stops]="stops()" [project]="shown" [incomplete]="round.incomplete()" (retry)="round.retry()" />
+      <app-round-start [stops]="stops()" [project]="shown" />
     }
   </div>
 } @else if (round.projects.hasValue()) {

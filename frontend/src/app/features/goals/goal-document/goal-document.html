@@ -4,7 +4,8 @@
       <p class="decisions__error" role="alert" data-testid="goal-decisions-error">{{ text }}</p>
     }
     <app-dossier-decision-rail layout="page" [headingLevel]="2" [states]="session.states()" [canDecide]="canDecide()" [notice]="notice()"
-      [locked]="locked()" [busy]="session.busy()" [active]="session.active()" (mark)="session.mark($event)" (note)="session.note($event)"
+      [locked]="locked()" [busy]="session.busy()" [active]="session.active()" [cardStarts]="session.cardStarts()"
+      (mark)="session.mark($event)" (note)="session.note($event)"
       (confirm)="session.confirm($event)" (addComment)="session.addComment($event)" (reveal)="reveal($event)" />
   </div>
 }
