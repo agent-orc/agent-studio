@@ -28,6 +28,12 @@ public record ProjectSettings
     /// </summary>
     public bool ReleaseAfterGreenDeploy { get; init; }
 
+    /// <summary>
+    /// AGT-5520: the Owner may talk to a member of the morning round, which sends speech and the
+    /// text of the page to Google. Off by default, also when the value is missing; only the Owner changes it.
+    /// </summary>
+    public bool VoiceConversation { get; init; }
+
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<string, ReviewRouteCanary>? ReviewRouteCanaries { get; init; }
 

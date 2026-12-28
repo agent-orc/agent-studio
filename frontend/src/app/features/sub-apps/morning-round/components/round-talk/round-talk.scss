@@ -1,0 +1,121 @@
+@use '../../../../../../styles/mixins' as m;
+@use '../round-shared' as round;
+
+@include m.action-buttons;
+@include round.large-buttons;
+
+:host { display: block; }
+
+// The setting is off: no gap for a part that is not there.
+:host:empty { display: none; }
+
+h3,
+p { margin: 0; }
+
+.voice {
+  scroll-margin-block-start: var(--studio-spacing-4);
+  display: grid;
+  gap: var(--studio-spacing-4);
+}
+
+.voice__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-2) var(--studio-spacing-3);
+}
+
+.voice__title {
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-font-size-xl);
+  font-weight: 650;
+}
+
+.voice__note,
+.voice__time {
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-mobile-small);
+}
+
+.voice__note code { overflow-wrap: anywhere; }
+
+.voice__time { font-variant-numeric: tabular-nums; }
+
+.voice__controls {
+  display: flex;
+  gap: var(--studio-spacing-2);
+  margin-inline-start: auto;
+}
+
+.voice__problem {
+  color: var(--studio-status-danger);
+  font-size: var(--studio-mobile-small);
+}
+
+.voice__link {
+  justify-self: start;
+  min-height: var(--studio-target-coarse-min);
+  display: inline-flex;
+  align-items: center;
+  border-radius: 4px;
+  color: var(--studio-accent-strong);
+  font-weight: 600;
+  text-underline-offset: 2px;
+
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: -2px; }
+}
+
+.transcript {
+  max-height: 20rem;
+  display: grid;
+  gap: var(--studio-spacing-3);
+  overflow-y: auto;
+  border-radius: 4px;
+  font-size: var(--studio-mobile-body);
+  line-height: 1.5;
+
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
+}
+
+.transcript__line {
+  max-width: 68ch;
+  overflow-wrap: anywhere;
+}
+
+.transcript__who {
+  display: block;
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-md);
+  font-weight: 600;
+}
+
+.message {
+  display: flex;
+  gap: var(--studio-spacing-2);
+}
+
+.message__field {
+  flex: 1;
+  min-width: 0;
+  min-height: var(--studio-mobile-tap);
+  padding-inline: var(--studio-spacing-3);
+  border: 1px solid var(--studio-border-strong);
+  border-radius: 6px;
+  background: var(--studio-bg-editor);
+  color: var(--studio-fg-strong);
+  font: inherit;
+  font-size: var(--studio-mobile-body);
+
+  &::placeholder { color: var(--studio-fg-muted); }
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 1px; }
+}
+
+.notes {
+  display: grid;
+  gap: var(--studio-spacing-3);
+  margin: var(--studio-spacing-2) 0 0;
+  padding: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--studio-mobile-body);
+  list-style: none;
+}

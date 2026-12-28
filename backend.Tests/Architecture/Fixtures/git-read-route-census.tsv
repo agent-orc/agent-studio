@@ -423,6 +423,7 @@
 /api/projects/{projectName}/token-usage/reviews	free	-	-	-
 /api/projects/{projectName}/token-usage/summary	free	-	-	-
 /api/projects/{projectName}/visual-evidence	free	-	-	-
+/api/projects/{projectName}/voice-conversation	free	-	-	-
 /api/projects/{projectName}/wiki	reachable	frozen	Docs/Wiki	Wiki ref/config-generation projection
 /api/projects/{projectName}/wiki/assets/{**relPath}	reachable	frozen	Docs/Wiki	Wiki ref/config-generation projection
 /api/projects/{projectName}/wiki/files/{**relPath}	reachable	frozen	Docs/Wiki	Wiki ref/config-generation projection

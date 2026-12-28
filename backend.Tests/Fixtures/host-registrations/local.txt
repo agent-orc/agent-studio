@@ -364,6 +364,8 @@ AgentStudio.ModelRouting.ModelRoutingPolicyRegistry | Singleton | AgentStudio.Mo
 AgentStudio.ModelRouting.ModelRoutingPolicyStateStore | Singleton | AgentStudio.ModelRouting.ModelRoutingPolicyStateStore
 AgentStudio.MorningRound.MorningRoundService | Singleton | AgentStudio.MorningRound.MorningRoundService
 AgentStudio.MorningRound.MorningRoundStore | Singleton | AgentStudio.MorningRound.MorningRoundStore
+AgentStudio.MorningRound.Voice.GeminiLiveTokens | Singleton | AgentStudio.MorningRound.Voice.GeminiLiveTokens
+AgentStudio.MorningRound.Voice.VoiceSessionService | Singleton | AgentStudio.MorningRound.Voice.VoiceSessionService
 AgentStudio.Operator.BatchTriageReader | Singleton | AgentStudio.Operator.BatchTriageReader
 AgentStudio.Operator.CapacityIdleTracker | Singleton | AgentStudio.Operator.CapacityIdleTracker
 AgentStudio.Operator.CapacityTrialAdapter | Singleton | AgentStudio.Operator.CapacityTrialAdapter
@@ -1319,6 +1321,9 @@ Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpC
 Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
 Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
 Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
 Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
 Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Singleton | Microsoft.Extensions.Options.ConfigureNamedOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
 Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Http.HttpClientFactoryOptions>
@@ -1365,6 +1370,7 @@ Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Logging.Lo
 Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Logging.LoggerFilterOptions> | Singleton | Microsoft.Extensions.Logging.DefaultLoggerLevelConfigureOptions
 Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Logging.LoggerFilterOptions> | Singleton | Microsoft.Extensions.Logging.LoggerFilterConfigureOptions
 Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Logging.LoggerFilterOptions> | Singleton | Microsoft.Extensions.Logging.EventLogFiltersConfigureOptions
+Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions>
 Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions>
 Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions>
 Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions> | Transient | factory -> Microsoft.Extensions.Options.IConfigureOptions`1<Microsoft.Extensions.Options.StartupValidatorOptions>

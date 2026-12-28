@@ -525,7 +525,7 @@ session and the routes of Studio. The design is the
 - `frontend/e2e/sub-apps/sub-apps.spec.ts` covers the frame.
 
 The morning round (`features/sub-apps/morning-round/`) is the first sub-app. It
-only reads.
+only reads, except for the Owner's voice conversation (below).
 
 - Addresses: `#/apps/morning-round/<project>/all` and `/<role>`. An incomplete
   address is completed with the project shown last on this device
@@ -539,9 +539,17 @@ only reads.
   `statusReason` of its newest completed report, else the first open item.
 - The figures are pure functions in `models/round-figures.ts`. "Wait for review" is
   the median of the cycle-time stage `reviewWait`.
-- `reads` in `sub-app.registry.ts` lists every route the page requests.
+- `reads` and `actions` in `sub-app.registry.ts` list every route the page requests.
   `frontend/e2e/sub-apps/morning-round.spec.ts` fails for a request that is
-  not listed or is not a GET.
+  not listed or, without a conversation, is not a GET.
+- Voice conversation (AGT-5520, `components/round-talk/`): `VoiceConversation` holds one
+  conversation with its limits, `VoiceAudio` microphone and playback, `VoiceLookups` the
+  lookups; `models/voice-wire.ts` and `models/voice-pcm.ts` are the pure message and sample
+  formats. The page connects to Google only after the click on Talk, with a token that
+  works once. `VoiceLookups` polls the events, because a sub-app opens no hub. The
+  microphone's worklet is the static file `public/voice/microphone-worklet.js`, because the
+  shell's CSP allows no blob script. Setup, data flow and routes:
+  [voice conversation](../../operations/setup/voice-conversation.md).
 
 ## Manual task creation
 

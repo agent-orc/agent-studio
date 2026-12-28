@@ -51,6 +51,7 @@ import { IncidentWebhookSettingsComponent } from '../incident-webhook-settings/i
 import { WorkloadTrustSettingsComponent } from '../workload-trust-settings/workload-trust-settings.component';
 import { AcceptanceRailSettingsComponent } from '../acceptance-rail-settings/acceptance-rail-settings';
 import { GreenDeployReleaseSettingsComponent } from '../green-deploy-release-settings/green-deploy-release-settings';
+import { VoiceConversationSettingsComponent } from '../voice-conversation-settings/voice-conversation-settings';
 import { DeployClassSettingsComponent } from '../deploy-class-settings/deploy-class-settings';
 import { ServerCheckoutStore } from '../../../server-checkout';
 const STORAGE_DEFAULT_CLI = 'defaultCliType';
@@ -87,6 +88,7 @@ interface WorkspaceListItemLite {
     DeployClassSettingsComponent,
     AcceptanceRailSettingsComponent,
     GreenDeployReleaseSettingsComponent,
+    VoiceConversationSettingsComponent,
     ProjectDetailComponent,
     CliModelSelectorComponent,
     TooltipDirective,

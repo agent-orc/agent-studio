@@ -342,7 +342,7 @@ public static class RoutePermissionCatalog
             "/api/projects/{}/deploy/runbooks/runs/{}", "/api/projects/{}/deploy/runbooks/runs/{}/log",
             "/api/projects/{}/deploy/release-knowledge", "/api/projects/{}/deploy/settings");
         Add("PUT", IamPermissions.WorkspaceAdminister, "/api/projects/{}/deploy/settings", "/api/projects/{}/acceptance-rail",
-            "/api/projects/{}/green-deploy-release");
+            "/api/projects/{}/green-deploy-release", "/api/projects/{}/voice-conversation");
         // Release notes are product copy, written like project documentation.
         Add("PUT", IamPermissions.ProjectDocsWrite, "/api/projects/{}/deploy/releases/{}/notes/{}");
         // AGT-5140: the deploy knowledge file is project documentation in the repository.
@@ -643,6 +643,8 @@ public static class RoutePermissionCatalog
         Add("GET", IamPermissions.WorkspaceRead, "/api/projects/execution-capability");
         // AGT-5543: the members write the round for the Owner.
         Add("GET", IamPermissions.WorkspaceAdminister, "/api/projects/{}/morning-round");
+        // AGT-5520: only the Owner talks to a member.
+        Add("POST", IamPermissions.WorkspaceAdminister, "/api/projects/{}/morning-round/voice-session");
         Add("GET", IamPermissions.ProjectRead,
             "/api/projects/{}/review-packages",
             "/api/projects/{}/review-packages/formation",

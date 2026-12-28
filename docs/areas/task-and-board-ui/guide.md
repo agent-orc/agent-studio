@@ -93,7 +93,7 @@ A sub-app is another way to look at the same work, next to the normal Studio pag
 | Open at start | The arrow beside "Studio" holds "Open at start on this device". Studio then opens the sub-app when the link has no address. Leaving through "Studio" keeps the choice; the same menu entry clears it |
 | Unknown address | An address without a known sub-app opens the normal Studio |
 
-The morning round shows where one project stands, through the six people who answer for it. It only reads; it changes nothing.
+The morning round shows where one project stands, through the six people who answer for it. It changes nothing.
 
 | Element | Behaviour |
 |---|---|
@@ -103,6 +103,7 @@ The morning round shows where one project stands, through the six people who ans
 | Old report | A report older than one day is shown as "Last report" with its date and age, not as the text of today |
 | Not staffed | Nobody holds this role in the project or its workspace. The figure stays |
 | Not available | Studio could not read this part. The other parts stay; "Load missing parts again" repeats only what failed |
+| Talk | Only for the Owner, and only when the project setting "Voice conversation in the morning round" is on: speak or type with the member of the page, with transcript, looked-up answers and notes. It decides nothing. See [voice conversation](../../operations/setup/voice-conversation.md) |
 | Weekly quota used | Belongs to the subscriptions of the installation, not to one project. The figure is the most used subscription; the page of the cost controller lists all |
 
 ## How it fits together

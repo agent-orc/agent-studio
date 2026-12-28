@@ -1354,8 +1354,8 @@ load unchanged. The coordinator writes the only decision record.
 A lookup sends one self-contained question to one team member's chat model and
 returns a checked result. It runs beside the conversation: it reads and writes
 no transcript, so earlier turns load unchanged and the next chat turn does not
-know the lookup. This card adds the routes only. The first consumer is the
-morning round by voice (AGT-5520).
+know the lookup. The first consumer is the
+[voice conversation of the morning round](../operations/setup/voice-conversation.md) (AGT-5520).
 
 **Routes.** For `project:<PROJ>`, under
 `/api/runner/project:<PROJ>/orchestrator-chat`:

@@ -6,11 +6,12 @@ import type { RoundProject } from '../../models/round-project';
 import { portraitOf } from '../../models/round-role';
 import { notStaffed, ready, seatLabel, type RoundSeat, type RoundStop } from '../../models/round-seat';
 import { inSentence } from '../../models/round-text';
+import { RoundTalkComponent } from '../round-talk/round-talk';
 
 /** The page of one role: who holds it, the figure with what stands behind it, the goals and the latest report. */
 @Component({
   selector: 'app-round-member',
-  imports: [StatusIndicatorComponent],
+  imports: [RoundTalkComponent, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './round-member.html',
   styleUrl: './round-member.scss',

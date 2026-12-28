@@ -27,7 +27,8 @@ function writeLastProject(id: string): void {
 /**
  * The morning round: six figures and six people on one page
  * (`#/apps/morning-round/<project>/all`), and one page per role
- * (`#/apps/morning-round/<project>/<role>`). It only reads.
+ * (`#/apps/morning-round/<project>/<role>`). It reads; only the Owner's
+ * conversation with a member starts something, a lookup.
  */
 @Component({
   selector: 'app-morning-round',

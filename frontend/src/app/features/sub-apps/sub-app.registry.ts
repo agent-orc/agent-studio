@@ -72,8 +72,15 @@ export const SUB_APPS: readonly SubAppManifest[] = [
       'GET /api/projects/{project}/cycle-time',
       'GET /api/projects/{project}/goals',
       'GET /api/usage/cockpit',
+      'GET /api/projects/{project}/voice-conversation',
+      'GET /api/runner/project:{project}/orchestrator-chat/lookups/{id}/events',
     ],
-    actions: [],
+    // The conversation of the Owner with a member; none of these changes work.
+    actions: [
+      'POST /api/projects/{project}/morning-round/voice-session',
+      'POST /api/runner/project:{project}/orchestrator-chat/lookups',
+      'POST /api/runner/project:{project}/orchestrator-chat/lookups/{id}/stop',
+    ],
     phone: true,
     load: () => import('./morning-round/morning-round').then(m => m.MorningRoundComponent),
   },

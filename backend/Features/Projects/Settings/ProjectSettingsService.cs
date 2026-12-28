@@ -1309,6 +1309,9 @@ public partial class ProjectSettingsService
     public void SetReleaseAfterGreenDeploy(string projectName, bool enabled)
         => UpdateStrict(projectName, current => current with { ReleaseAfterGreenDeploy = enabled });
 
+    public void SetVoiceConversation(string projectName, bool enabled)
+        => UpdateStrict(projectName, current => current with { VoiceConversation = enabled });
+
     /// <summary>Keeps the previous settings when the write fails, and lets the caller see the failure.</summary>
     private void UpdateStrict(string projectName, Func<ProjectSettings, ProjectSettings> update)
     {

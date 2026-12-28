@@ -67,6 +67,8 @@
       }
     </section>
 
+    @if (member(); as person) { <app-round-talk [seat]="seat()" [member]="person" [project]="project()" /> }
+
     @if (figure(); as shown) {
       <section data-testid="morning-round-behind">
         <h3 class="talk__title">{{ shown.rowsTitle }}</h3>

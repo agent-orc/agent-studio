@@ -1,4 +1,5 @@
 using System.Globalization;
+using AgentStudio.MorningRound.Voice;
 
 namespace AgentStudio.MorningRound;
 
@@ -8,6 +9,7 @@ internal static class MorningRoundEndpoints
     {
         registrations.AddSingleton<MorningRoundStore>();
         registrations.AddSingleton<MorningRoundService>();
+        registrations.AddVoiceConversation();
     }
 
     internal static void MapMorningRoundEndpoints(this IEndpointRouteBuilder app)
@@ -36,5 +38,6 @@ internal static class MorningRoundEndpoints
                 }
             })
             .RequireStudioRole(StudioRoles.Owner);
+        app.MapVoiceConversationEndpoints();
     }
 }
