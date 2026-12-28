@@ -7,6 +7,18 @@ function setHash(hash: string): void {
   window.history.replaceState(null, '', window.location.pathname + window.location.search + hash);
 }
 
+function setAddress(address: string): void {
+  window.history.replaceState(null, '', address);
+}
+
+const SCREENS = { phone: [390, 844], turned: [844, 390], tablet: [820, 1180], desktop: [1280, 800] } as const;
+
+function device(screen: keyof typeof SCREENS, coarse: boolean): void {
+  stubMedia(query => coarse && query.includes('pointer: coarse'));
+  const [width, height] = SCREENS[screen];
+  vi.stubGlobal('screen', { width, height });
+}
+
 function stubMedia(matches: (query: string) => boolean): void {
   vi.stubGlobal('matchMedia', (query: string) => ({
     matches: matches(query), media: query, onchange: null,
@@ -21,12 +33,9 @@ function create(): MobileRouteService {
 }
 
 describe('MobileRouteService', () => {
-  const originalHash = window.location.hash;
-  let storedChoice: string | null;
-
+  const original = window.location.pathname + window.location.search + window.location.hash;
   beforeEach(() => {
-    storedChoice = localStorage.getItem(MOBILE_FULL_STUDIO_KEY);
-    localStorage.removeItem(MOBILE_FULL_STUDIO_KEY);
+    sessionStorage.removeItem(MOBILE_FULL_STUDIO_KEY);
     stubMedia(() => false);
   });
 
@@ -34,9 +43,9 @@ describe('MobileRouteService', () => {
     TestBed.resetTestingModule();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
-    if (storedChoice === null) localStorage.removeItem(MOBILE_FULL_STUDIO_KEY);
-    else localStorage.setItem(MOBILE_FULL_STUDIO_KEY, storedChoice);
-    setHash(originalHash);
+    sessionStorage.removeItem(MOBILE_FULL_STUDIO_KEY);
+    localStorage.removeItem(MOBILE_FULL_STUDIO_KEY);
+    setAddress(original);
   });
 
   it('is active for #/m and rewrites it to #/m/decide', () => {
@@ -111,17 +120,18 @@ describe('MobileRouteService', () => {
     expect(back).toHaveBeenCalledOnce();
   });
 
-  it('remembers "Open the full Studio" and keeps independent hash segments', () => {
+  it('remembers "Open the full Studio" in this tab and keeps independent hash segments', () => {
     setHash('#/m/decide&filters=abc');
     const route = create();
     route.leave();
     expect(route.active()).toBe(false);
     expect(window.location.hash).toBe('#filters=abc');
-    expect(localStorage.getItem(MOBILE_FULL_STUDIO_KEY)).toBe('1');
+    expect(sessionStorage.getItem(MOBILE_FULL_STUDIO_KEY)).toBe('1');
+    expect(localStorage.getItem(MOBILE_FULL_STUDIO_KEY)).toBeNull();
 
     route.enter();
     expect(route.page()).toBe('decide');
-    expect(localStorage.getItem(MOBILE_FULL_STUDIO_KEY)).toBeNull();
+    expect(sessionStorage.getItem(MOBILE_FULL_STUDIO_KEY)).toBeNull();
   });
 
   it('replaces a sub-path without a new entry, so the in-app back still returns to the list', () => {
@@ -153,32 +163,103 @@ describe('MobileRouteService', () => {
   });
 
   describe('entry rule', () => {
-    const phoneMedia = (query: string) => query.includes('pointer: coarse') || query.includes('max-width');
-
-    it('sends a phone without a hash route to #/m/decide', () => {
-      stubMedia(phoneMedia);
-      setHash('');
-      const route = create();
-      expect(route.page()).toBe('decide');
-      expect(window.location.hash).toBe('#/m/decide');
+    it.each(['phone', 'turned'] as const)('opens the phone view for a %s screen', screen => {
+      device(screen, true);
+      for (const hash of ['', '#/board', '#filters=abc']) {
+        setHash(hash);
+        expect(create().page(), hash).toBe('decide');
+        TestBed.resetTestingModule();
+      }
     });
 
-    it('keeps the desktop after "Open the full Studio" on this device', () => {
-      stubMedia(phoneMedia);
-      localStorage.setItem(MOBILE_FULL_STUDIO_KEY, '1');
+    it('keeps the desktop for a mouse, a tablet or a computer', () => {
+      for (const [screen, coarse] of [['phone', false], ['tablet', true], ['desktop', false], ['desktop', true]] as const) {
+        device(screen, coarse);
+        setHash('#/board');
+        expect(create().active(), screen).toBe(false);
+        expect(window.location.hash).toBe('#/board');
+        TestBed.resetTestingModule();
+      }
+    });
+
+    it('keeps the desktop in the tab that chose the full Studio', () => {
+      device('phone', true);
+      sessionStorage.setItem(MOBILE_FULL_STUDIO_KEY, '1');
       setHash('');
-      const route = create();
-      expect(route.active()).toBe(false);
+      expect(create().active()).toBe(false);
       expect(window.location.hash).toBe('');
     });
 
-    it('keeps the desktop for a mouse or a wide window', () => {
-      stubMedia(query => query.includes('max-width'));
+    it('ignores and removes the old choice of this device', () => {
+      device('phone', true);
+      localStorage.setItem(MOBILE_FULL_STUDIO_KEY, '1');
       setHash('');
-      expect(create().active()).toBe(false);
+      expect(create().page()).toBe('decide');
+      expect(localStorage.getItem(MOBILE_FULL_STUDIO_KEY)).toBeNull();
+    });
+
+    it('applies to a saved address that is opened over the phone view', () => {
+      device('phone', true);
+      setHash('#/m/read');
+      const route = create();
+      setHash('#/board');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+      expect(route.page()).toBe('decide');
+      setHash('#/tasks/AGT-1');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+      expect(route.active()).toBe(false);
+      // The full Studio is open now; Back from the phone view returns to its pages.
+      route.enter();
+      setHash('#/board');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+      expect(route.active()).toBe(false);
+    });
+
+    it('lets a link of the phone view open a page of the full Studio, also after a reload', () => {
+      device('phone', true);
+      setAddress('/?lang=en#/m/now');
+      const route = create();
+      const link = document.createElement('a');
+      link.href = '/#/workspace/settings/operations';
+      document.body.append(link);
+      const stay = (event: Event) => event.preventDefault();
+      window.addEventListener('click', stay);
+      link.click();
+      window.removeEventListener('click', stay);
+      link.remove();
+      setHash('#/workspace/settings/operations');
+      window.dispatchEvent(new PopStateEvent('popstate'));
+      expect(route.active()).toBe(false);
       TestBed.resetTestingModule();
-      stubMedia(query => query.includes('pointer: coarse'));
       expect(create().active()).toBe(false);
+      expect(window.location.hash).toBe('#/workspace/settings/operations');
+    });
+  });
+
+  describe('short address', () => {
+    // index.html names the base; without it the base would follow the address.
+    const base = document.createElement('base');
+    base.href = '/';
+    beforeEach(() => document.head.prepend(base));
+    afterEach(() => base.remove());
+
+    it.each([
+      ['/m', '/#/m/decide'], ['/m/', '/#/m/decide'], ['/m/read', '/#/m/read'], ['/m/unknown', '/#/m/decide'],
+      ['/m?lang=en', '/?lang=en#/m/decide'], ['/m/team/goal/PROJ-1/G1', '/#/m/team/goal/PROJ-1/G1'], ['/m#/m/now', '/#/m/now'],
+    ])('%s becomes %s on a computer without a history entry', (address, expected) => {
+      device('desktop', false);
+      setAddress(address);
+      const entries = window.history.length;
+      expect(create().active()).toBe(true);
+      expect(window.location.pathname + window.location.search + window.location.hash).toBe(expected);
+      expect(window.history.length).toBe(entries);
+    });
+
+    it('leaves other paths alone', () => {
+      device('desktop', false);
+      setAddress('/magazine');
+      expect(create().active()).toBe(false);
+      expect(window.location.pathname).toBe('/magazine');
     });
   });
 });

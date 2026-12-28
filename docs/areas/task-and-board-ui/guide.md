@@ -62,8 +62,10 @@ On a phone the Studio opens as an app with four pages: Decide, Read, Team and No
 
 | Element | Behaviour |
 |---|---|
+| Short address | `https://<studio>/m` opens the phone view on every device, also on a computer, and `/m/read`, `/m/team` or `/m/now` opens that page. The address becomes `/#/m/<page>`; an unknown page opens the start page |
 | Address | `#/m/decide`, `#/m/read`, `#/m/team`, `#/m/now`, and paths below them such as `#/m/read/<project>/<document>`; `#/m` opens Decide. Browser Back moves between pages and sub-pages |
-| Opening on a phone | A touch device narrower than 768 px that opens the Studio without an address lands on Decide, unless "Open the full Studio" was chosen on this device |
+| Opening on a phone | The normal address of the Studio opens the phone view by itself. A phone is a touch device whose shorter screen side is below 600 px, upright or turned; a tablet and a narrow window on a computer open the desktop. A goal and a Dossier open their phone page. A link to one card, one decision, one Magazine article, a sub-app, or a sign-in or approval step opens that. Every other address, such as a saved board or settings page, opens the start page |
+| On the home screen | The installed app starts in the phone view on a phone and in the desktop on a computer |
 | Navigation | A bar at the bottom with icon and label for each page and a count on Decide; a sub-page hides it and shows a back button. Each page keeps its scroll position |
 | Menu | "More" in the page header opens a panel from the bottom edge: "Messages" with its state, "Morning round", "Open the full Studio", the theme (Light, Dark, System) and "Sign out". Back, Escape or a tap outside closes it |
 | Messages | Off until you switch them on for this phone. Then choose "Show the question" or "Only the number" and a quiet time (22:00 to 07:00 at first), or send a test message. On the iPhone the app has to be on the home screen first. A tap on a message opens the question, or the list when it is already answered. Signing out ends the messages on this phone |
@@ -78,7 +80,7 @@ On a phone the Studio opens as an app with four pages: Decide, Read, Team and No
 | Read, memory | Place, text size and read marks stay on this device per document; signing out deletes them. An answer that is not sent yet stays on the device too |
 | Team, list | Says first when the team stands still, since when and why, or that its permission ends within 24 hours. "Renew for 7 days" asks for the second factor in a panel; a person without the right sees the notice without the button. Below it: goals with their steps, limits with state and threshold, the members, and the last results |
 | Team, one goal or member | A goal shows its state, the next step and who takes it, all steps with dates, the latest entries and its documents. A member shows its purpose, next run, weekly budget and last five results; "Write to" opens the chat in the full Studio with the message addressed to it. Roles, budgets and new goals stay on the desktop |
-| Full Studio | "Open the full Studio" starts the desktop and is remembered on this device. On the desktop below 768 px, the header's More menu offers "Phone view" to return |
+| Full Studio | "Open the full Studio" starts the desktop in this browser tab. Opening the Studio again shows the phone view. A link of the phone view to a page of the full Studio opens it in the same way. On the desktop below 768 px, the header's More menu offers "Phone view" to return |
 | Now | Shows whether everything runs, with at most three problems that each open the page that helps; cards running, waiting and finished today; finished cards of the last seven days, with the number on a tap; running work, the last version and the subscriptions. A tap on running work opens its short version, its steps with times and a link to the card in the full Studio. The page refreshes every 20 seconds while visible and says how old the data is when that fails |
 | Loading | The phone view requests no board, no task list and no live board connection; signing in at 390 px returns to the phone address |
 
@@ -137,7 +139,7 @@ The board is the single owner of the grouped store and refreshes on mutations, h
 | Task detail | `#/tasks/<KEY>` or `#/tasks/<KEY>/<pane>` with the panes `brief`, `concept`, `runs`, `review`, `changes`, `relations`, `result`; an old `?view=<tab>:<inspector>` opens its pane (AGT-5021) | Increment 3 header, deck, summary tiles, one pane at a time |
 | Decision Desk | `#/decision-desk`, bell control in the header | Open and Answered decisions with detail |
 | Activity Feed | `#/feed`, Activity icon in the left rail | Owner actions and task events across projects |
-| Phone view | `#/m/<page>`, the entry rule on a touch phone, "Phone view" in the narrow header's More menu | Decide, Read, Team and Now behind a bottom navigation bar |
+| Phone view | `/m`, `#/m/<page>`, the normal address on a phone, "Phone view" in the narrow header's More menu | Decide, Read, Team and Now behind a bottom navigation bar |
 
 Routes are parsed in [studio-route.ts](../../../frontend/src/app/core/navigation/studio-route.ts).
 
