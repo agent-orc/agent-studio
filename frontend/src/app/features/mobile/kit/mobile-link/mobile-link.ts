@@ -15,7 +15,7 @@ export class MobileLinkDirective {
   private readonly route = inject(MobileRouteService);
   readonly page = input.required<MobilePageId>({ alias: 'appMobileLink' });
   readonly subPath = input<readonly string[]>([]);
-  /** A plain tap, before the page opens. */
+  /** A plain tap, before the page opens, so its owner can prepare it. */
   readonly opening = output<void>();
   protected readonly href = computed(() => '#' + mobileRoutePath({ page: this.page(), subPath: this.subPath() }));
 

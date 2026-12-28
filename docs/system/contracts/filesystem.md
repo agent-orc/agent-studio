@@ -239,6 +239,11 @@ The state of a member is `written` (with `text`), `running`, `failed` (with
 day: a later run, failure or vacancy does not remove it, and the same member may
 only replace it with another checked text.
 
+`objections` beside `members` says what asking for objections led to:
+`{state, reason}` with the state `raised`, `none`, `skipped` or `failed`. It is
+absent while nobody was asked and in a round from before AGT-5547. See
+[Objections](#objections-agt-5547).
+
 `text` is a `RoundTextV1`:
 
 | Field | Content |
@@ -251,7 +256,7 @@ only replace it with another checked text.
 | `details` | At most 4 texts of 240 characters |
 | `questions` | 2 to 4 of `{question, answer, mark, sources}`; at most 160 and 400 characters |
 | `decisionNotes` | At most 10 of `{subjectKey, optionId, consequence}`; at most 240 characters |
-| `objection` | `{toInstanceId, text, sources}` or null; at most 240 characters |
+| `objection` | What the member objects to in the text of a colleague: `{toInstanceId, text, sources, facts}` or null; at most 240 characters. Studio sets `facts`, because an objection is written after the text and a figure can have another value then |
 | `report` | Optional: `{title, parts: {happened, reason, next, unknown}}`; at most 90 characters for the title and 500 for each part |
 | `spoken` | Optional: 1 to 4 texts for the voice; at most 120 characters for the first and 300 for the others |
 
@@ -287,9 +292,10 @@ refusal has a code, a field and a message, and a refused text is not stored:
 | `missing-source` | A `proven` or `derived` text, or an objection, without a source |
 | `unknown-source` | A source that is not among the facts of the session |
 | `self-objection` | An objection to the member's own text |
+| `unknown-member` | An objection to somebody without a text in this round |
 
 `GET /api/projects/{projectName}/morning-round?date=yyyy-MM-dd` returns
-`{projectId, date, members}` with the member entries above. Without `date` it
+`{projectId, date, members, objections?}` with the entries above. Without `date` it
 returns the newest round. When no round is stored, `date` is null and `members`
 is empty. The route needs the Owner role (`workspace.administer`); any other
 signed-in person gets 403. An unknown project answers 404 `not-found`, another date format 400
@@ -306,7 +312,8 @@ are data of the Studio server and never part of `project.yml`:
 - `runs.json`: `{schemaVersion, runs: [...]}` with the runs of the last 35 local
   days, newest first. A run has its id, local day, start, end, starter and
   members. A member has its start time, state, tokens, reason, skills and the
-  values of its own facts, which later rounds compare themselves with.
+  values of its own facts, which later rounds compare themselves with. The
+  optional `objectionSessions` and `objections` hold the step after the texts.
 
 A switched-on round starts at `start` in the time zone of the workspace, on
 Saturday and Sunday only when `days` is `all`. When the clock skips that hour,
@@ -333,6 +340,34 @@ back to the session once. A second refusal stores the member as `failed` with
 `round-text-refused`, or `response-schema-invalid` for a wrong format. A failed
 run never removes a text of the day.
 
+#### Objections (AGT-5547)
+
+When the texts of a run with the chief of staff are finished, each member that
+wrote one starts one more short session. It reads its own figure and goals and
+the main sentence, mark and sources of every other text of the day. It answers
+`{"objection": {"toInstanceId", "text", "sources"}}` or `{"objection": null}`.
+An objection needs a source among the facts of the session and another member
+with a text; a refused answer goes back once, and a second refusal ends the
+session with `round-objection-refused`. The objection is stored in `objection`
+of the text of its author. No session changes the words of a text.
+
+When every answer is null, the quality lead looks once more for the weakest
+proof. The round then stores one of these states:
+
+| `state` | Meaning |
+|---|---|
+| `raised` | A text of the day has an objection |
+| `none` | All members answered, or the second look did, and nobody objects |
+| `skipped` | Nobody was asked. `reason` is `over-limit`, `round-time-over` or `round-switched-off` |
+| `failed` | Nobody objected, but a member could not answer. `reason` is the one of the last failed session |
+
+The sessions count in the 120,000 tokens of the day with 3,500 expected tokens
+each. When they do not all fit, none starts. No session starts later than 34
+minutes after the start of the run, so a round of 07:00 is ready by 07:40. The run
+stays open until then. A run without the chief of staff, or a day with a single
+text, asks nobody. A new text of a member ends the objections to its old one. A
+member keeps its own objection until it is asked again.
+
 The routes below need the Owner role (`workspace.administer`). An unknown
 project answers 404 `not-found` and an unreadable file 500 `round-unreadable`.
 
@@ -340,9 +375,9 @@ project answers 404 `not-found` and an unreadable file 500 `round-unreadable`.
 |---|---|
 | `GET /settings` | `{enabled, days, start, tokenLimit, tokensUsedToday, nextRunUtc}` |
 | `PUT /settings` with `{enabled, days, start}` | The settings as above; 400 `invalid-settings` when a field is missing or unknown. Switching off ends the sessions that have not started with `round-switched-off` |
-| `POST /runs/plan` with `{scope, instanceIds?}` | `{instanceIds, estimatedTokens, tokensLeft}`; it starts nothing |
+| `POST /runs/plan` with `{scope, instanceIds?}` | `{instanceIds, estimatedTokens, tokensLeft}`; it starts nothing. With the chief of staff the estimate includes the objections |
 | `POST /runs` with `{scope, instanceIds?, allowOverLimit?}` | 202 `{runId}` |
-| `GET /runs?limit=20` | The runs, newest first; `limit` is 1 to 100 |
+| `GET /runs?limit=20` | The runs, newest first; `limit` is 1 to 100. `tokens` counts all sessions. `objectionSessions` lists those after the texts like `members`, with `step` (`objection` or `proof`) and the state `waiting`, `running`, `objected`, `none` or `failed`; `objections` is their result. Both are absent in a run that asked nobody |
 | `GET /skills` | The seven skills, the shared one first. `changedAtUtc` and `changedBy` are null when Studio has no Git history of the file |
 
 `scope` is `all`, `members` with `instanceIds`, or `changed`: the members with a

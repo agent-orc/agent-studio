@@ -83,6 +83,7 @@
     <div class="column">
       @if (text(); as shown) {
         <app-round-report-text [text]="shown" [old]="oldFigures()" [figureReadAt]="figure()?.readAt ?? null" [context]="sources()" [now]="now()" />
+        @if (objections().length) { <app-round-objections [objections]="objections()" [stops]="stops()" [context]="sources()" /> }
         @if (spoken()) {
           <section #listenCard class="listen" tabindex="-1" aria-labelledby="round-listen-title" data-testid="morning-round-listen-card">
             <h2 id="round-listen-title">Listen to {{ member()!.name }}</h2>

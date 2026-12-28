@@ -85,6 +85,19 @@ public sealed class TeamDefinitionValidatorTests
     }
 
     [Theory]
+    [InlineData("release-manager", TeamMemberAutonomy.Propose, true)]
+    [InlineData("release-manager", TeamMemberAutonomy.Observe, false)]
+    [InlineData("design-lead", TeamMemberAutonomy.Propose, false)]
+    [InlineData("chief-of-staff", TeamMemberAutonomy.Propose, false)]
+    public void Only_the_release_manager_may_hold_the_Beta_release(string role, string autonomy, bool allowed)
+    {
+        var team = WithRight("deploy.release-beta", TeamDecisionRight.Alone, "@lead");
+        var issues = TeamDefinitionValidator.CheckMembers(team, Members(autonomy, role), null).Issues;
+        if (allowed) Assert.Empty(issues);
+        else Assert.Equal(("error", "role-limit"), (Assert.Single(issues).Severity, issues[0].Code));
+    }
+
+    [Theory]
     [InlineData("design-lead", TeamMemberAutonomy.Propose, true)]
     [InlineData("design-lead", TeamMemberAutonomy.Observe, false)]
     [InlineData("chief-of-staff", TeamMemberAutonomy.Propose, false)]

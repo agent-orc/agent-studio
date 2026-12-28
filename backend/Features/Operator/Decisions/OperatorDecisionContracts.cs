@@ -179,6 +179,8 @@ public sealed record OperatorDecisionFact(
     internal string? DecisionSource { get; init; }
     internal IReadOnlyList<StudioDecisionOption>? DecisionOptions { get; init; }
     internal bool RequiresPersonalApproval { get; init; }
+    /// <summary>AGT-5592: when the answer comes too late, and what happens then. Set by a source that knows a date.</summary>
+    internal DecisionDue? Due { get; init; }
     public AcceptanceCandidate? AcceptanceCandidate { get; init; }
     /// <summary>AGT-5229: the kind of step a held chain head needs (<see cref="ChainHeadStepCategories"/>).</summary>
     public string? StepCategory { get; init; }

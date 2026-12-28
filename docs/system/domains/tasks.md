@@ -1144,6 +1144,11 @@ client id or role (for example `role:owner`, with `operator` by default). Decisi
 
 `POST /api/tasks/{id}/decision` records the selected option, optional rationale,
 client identity, and timestamp in the [installation decision record](../contracts/decision-records.md).
+Instead of an option it takes an answer in the decider's own words (AGT-5592):
+`ownAnswer: true` with the text in `rationale` (at most 20,000 characters) and
+no `optionId`. The card then has no `chosenOptionId`, the record names
+`own-answer` as the choice, and the decision block of a linked card quotes the
+text and tells the team to plan the work from it.
 It keeps `decisionId` on the card and in its history, writes a link in the
 project wiki under `operations/decisions/`, and moves the card to
 `6-completed`. Request, decision, and reopen actions also appear in the
@@ -2741,9 +2746,9 @@ others, and each card shows its own outcome. A missing second factor holds the
 open cards until it is given. These cards are not part of the routine group
 answer of `POST /api/tasks/batch-move/preview`.
 
-The phone page Decide shows the same cards first under Accept and goes through
-them one after the other. Its list reads them as `ownerReason` from
-`GET /api/operator/attention/brief`.
+The phone page Decide shows the same cards in its list as "Only you can accept
+it", and in the list of finished results under their own heading. It reads them
+as `ownerReason` from `GET /api/operator/attention/brief`.
 
 #### Team stands still (AGT-5391)
 
@@ -3677,7 +3682,9 @@ from completion backfill, cycle time, throughput, and environment flow metrics.
   and `at` (UTC). A prepare or confirm request keeps the comment when it leaves
   it out or repeats it, adds a paragraph when it sends the earlier text followed
   by an empty line and the new text, and gets `400` with the code `validation`
-  when it changes the earlier text. Entries in a request are ignored. A
+  when it changes the earlier text. An own answer (`ownAnswer: true`, AGT-5592)
+  is the answer and no comment: another answer replaces its text, and it replaces
+  an option together with its comment. Entries in a request are ignored. A
   `record-only` request also keeps the commented answers it does not name. A
   receipt written before has no entries; it reads as one entry with the
   receipt's `confirmedBy` and `confirmedAt`. The Decision Desk and the phone's
