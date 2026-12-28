@@ -10,7 +10,7 @@ import { WORKSPACE_SETTINGS_PAGE_TITLES, workspaceSettingsPage, type WorkspaceSe
  * the Projects list and one Decisions area with a tab per hash route.
  * AGT-5026 added Progress & Story after Decisions (owner decision E7),
  * AGT-5182 the Benchmark board after it. AGT-5288 (U9) moved Goals from
- * Context to Work, after Projects.
+ * Context to Work, after Projects. AGT-5599 added the Journal after Overview.
  * AGT-5023 replaced the first views of Development, Delivery and Operations
  * with the Increment 3 Run pages; the views they opened before follow as
  * further tabs. An area with more than one
@@ -19,7 +19,7 @@ import { WORKSPACE_SETTINGS_PAGE_TITLES, workspaceSettingsPage, type WorkspaceSe
  * reachable from the sidebar.
  */
 export type StudioNavItemId =
-  | 'overview' | 'taskboard' | 'workspaces' | 'projects' | 'decisions' | 'progress' | 'benchmark' | 'chat'
+  | 'overview' | 'journal' | 'taskboard' | 'workspaces' | 'projects' | 'decisions' | 'progress' | 'benchmark' | 'chat'
   | 'documents' | 'wiki' | 'goals' | 'team' | 'instructions'
   | 'development' | 'delivery' | 'operations' | 'insights'
   | 'users' | 'installation' | 'settings' | 'style-system';
@@ -35,6 +35,7 @@ export type StudioNavTarget =
   | { kind: 'workspaces' }
   | { kind: 'decisions'; view: DecisionsView }
   | { kind: 'progress' }
+  | { kind: 'journal' }
   | { kind: 'benchmark' }
   | { kind: 'run'; tab: RunPageTab }
   | { kind: 'chat' }
@@ -93,6 +94,7 @@ export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
         view('feed', 'Activity', { kind: 'feed' }),
         view('chats', 'Chat sessions', { kind: 'chats' }),
         view('magazine', 'Magazine', { kind: 'magazine' })),
+      operatorItem('journal', 'Journal', view('journal', 'Journal', { kind: 'journal' })),
       item('taskboard', 'Taskboard', view('board', 'Board', { kind: 'board' })),
       item('projects', 'Projects', view('projects', 'Projects', { kind: 'projects' })),
       // AGT-5288 (U9): Goals moved here from Context; goal steering is work, not reference.
@@ -250,6 +252,7 @@ export function resolveStudioNav(tab: StudioTab | null, settingsSection: string,
       if (tab.page === 'projects') return { item: 'projects', view: 'projects' };
       if (tab.page === 'workspaces') return { item: 'workspaces', view: 'workspaces' };
       if (tab.page === 'progress') return { item: 'progress', view: 'progress' };
+      if (tab.page === 'journal') return { item: 'journal', view: 'journal' };
       if (tab.page === 'benchmark') return { item: 'benchmark', view: 'benchmark' };
       if (tab.page === 'insights') return { item: 'insights', view: 'cycle-time' };
       if (tab.page === 'wiki') return { item: 'wiki', view: 'wiki' };

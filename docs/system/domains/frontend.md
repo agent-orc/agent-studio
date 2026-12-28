@@ -359,14 +359,14 @@ other controls, and Shift+F10 opens its task actions menu.
 ### Phone view (AGT-5394)
 
 `#/m/<page>` is a separate phone view with the pages Today, Decide, Projects, Read and
-Team, Operations at `#/m/now` below Today, and one project at `#/m/project/<id>` below Projects; the design is the [phone Dossier](../../mobile-app/index.html). The code
+Team, Operations at `#/m/now` and the journal at `#/m/journal` below Today, and one project at `#/m/project/<id>` below Projects; the design is the [phone Dossier](../../mobile-app/index.html). The code
 lives in `features/mobile/`:
 
 - `MobileRouteService` (`index.ts`) reads the hash: `active`, `page` and
   `subPath`. `#/m` and an unknown page rewrite to `#/m/today`; `open()` pushes
   a history entry and notes the page it came from. `up()` goes back to that
   page, or to `parentRoute()` when the browser opened the address directly:
-  one segment up, Today for Operations, and Projects for one project. It is created before the app
+  one segment up, Today for Operations and the journal, and Projects for one project. It is created before the app
   root, after `SubAppRouteService`, so what the Studio opens is decided before
   any desktop service reads the hash or sends a request.
 - What the Studio opens (AGT-5586) is in `models/mobile-entry.ts`. The path `/m`
@@ -1730,6 +1730,14 @@ occur. It is not a claim about tunnel transfer time.
   Each request fails and retries on its own. The sidebar item Insights still
   opens Cycle time (`startView` in `studio-nav.model.ts`). See
   [improvements](../../operations/improvements.md#page).
+- `frontend/src/app/features/journal/`: the page Journal of the Work group
+  (AGT-5599), `#/journal` and `#/journal/<project>`. `JournalStore` reads
+  `GET /api/journal` page by page and records the visit; the page and the phone
+  page `pages/journal/` each provide their own instance and share
+  `app-journal-steps`, `app-journal-thumb` and `app-journal-entry`. The pure
+  `journal-text.ts` holds the wording, the addresses of the sources and the split
+  at the last visit. An opened check uses `app-result-bars` of
+  `features/improvements`. See [the journal](../../operations/journal.md).
 - `frontend/src/app/features/flow-health/`: the Flow health view of the project
   Deploy area (tab next to Pipeline, also linked from Pipeline health on Run
   steps). It joins existing read models only: `GET /api/gate-economics` (7 and

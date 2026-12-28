@@ -253,6 +253,8 @@ that is already allowed to edit that project's checkout.
   permission and appropriate project or workspace scope. Browser sessions
   still require a valid CSRF token and trusted origin for these helpers.
   Declaring a read permission on another POST does not admit Viewer mutations.
+  A viewer may also send `POST /api/journal/visit`, which stores only when that
+  person last opened the [journal](../journal.md).
   Existing acceptance-readiness admission, Owner requirements and API token
   mutation floors remain unchanged.
 - Roles are intentionally small: owner manages identities and all projects,
