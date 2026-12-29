@@ -75,7 +75,9 @@ reset parsing and capability admission; see the
 
 ## Web access of a run
 
-A run reads the web only when its card allows it with `allowWebAccess`. The
+A run that Studio starts reads the web only when its card allows it with
+`allowWebAccess`. Runs of an older runner and runs without a claim from Studio
+follow [the rollout rules](#rollout-of-the-web-access-level). The
 backend decides the level (`RunWebAccess.Decide`), the launch enforces it
 (`RunWebAccess.Narrow`), and the run record stores it as `webAccess`: `no web`,
 `web, read only` or `web, may change files`. The level covers the tools of the
@@ -105,6 +107,28 @@ not a network block.
 - A run record from before AGT-5655, or from a runner that does not enforce the
   level yet, has no level.
 
+### Rollout of the web access level
+
+A runner enforces the level when its claim reports `enforcesWebAccess: true`,
+which every runner from AGT-5655 on does. The server update alone changes nothing
+on a host. Until the runner of the host is updated:
+
+- Studio does not offer it a research card with `allowWebAccess`. The card stays
+  in Ready with the refusal `runner-version-outdated`, whose reason names the
+  version the runner needs. Other cards are still offered, and runs in progress
+  continue.
+- Its other runs keep the old rules: Claude has `WebSearch` and `WebFetch`
+  whatever the card says, and Codex follows the second row below.
+
+What decides the web search of Codex:
+
+| Start of the run | Web search is on when |
+|---|---|
+| Studio claim, current runner | The card has `allowWebAccess`. The host list has no effect |
+| Studio claim, older runner | The card has `allowWebAccess`, or `RUNNER_CODEX_WEB_TASKS` names the card |
+| Task Server claim | `RUNNER_CODEX_WEB_TASKS` names the card, because this claim does not carry the setting of the card |
+| Direct start with `--task` | `RUNNER_CODEX_WEB_TASKS` names the card, because a direct start does not carry the setting of the card |
+
 ## Tool groups in detached Codex coding runs
 
 Detached Codex coding launches omit image generation and web search by default.
@@ -117,10 +141,10 @@ On the coding runner, set either environment variable independently in its
 service environment. Each takes a comma-separated list of task keys or `*` for
 all tasks. For example, set `RUNNER_CODEX_IMAGE_TASKS=AGT-123,AGT-124` for
 image generation on those two cards and `RUNNER_CODEX_WEB_TASKS=AGT-124` for web
-search on the second card. For a claim from the Studio `/api/runner/claim`
-route, the [web access level](#web-access-of-a-run) of the card decides, and
-`RUNNER_CODEX_WEB_TASKS` has no effect. Runners claiming directly from Task Server
-use the service environment lists. An opted-in group uses the runner account's normal
+search on the second card. `RUNNER_CODEX_WEB_TASKS` counts only where the card
+does not decide; see
+[what decides the web search of Codex](#rollout-of-the-web-access-level).
+An opted-in group uses the runner account's normal
 Codex settings and provider capabilities. Set both variables to `*` to use the
 normal tool configuration for all Codex coding runs claimed directly from Task
 Server.

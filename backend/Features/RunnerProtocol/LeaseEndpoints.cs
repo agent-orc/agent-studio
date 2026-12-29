@@ -95,6 +95,21 @@ public static partial class LeaseEndpoints
     }
     private static readonly AgentStudio.RunnerProtocol.RemoteRequeueLogLimiter DeferredLeaseLogs = new();
 
+    /// <summary>Refusal code of a claim whose runner is too old to enforce the web access of the card.</summary>
+    internal const string RunnerVersionOutdatedCode = "runner-version-outdated";
+
+    /// <summary>
+    /// AGT-5655: a runner that does not report <see cref="RunnerClaimRequest.EnforcesWebAccess"/> starts a
+    /// research card with web access with tools that change files. Null when the card may be offered.
+    /// </summary>
+    internal static string? WebAccessRunnerRefusal(TaskInfo task, RunnerClaimRequest req, StableReleaseIdentity release)
+        => req.EnforcesWebAccess || AgentStudio.TaskServer.Contracts.RunWebAccess.Decide(
+            null, task.Mode, task.AllowWebAccess) != AgentStudio.TaskServer.Contracts.RunWebAccess.ReadOnly
+            ? null
+            : $"Runner {req.RunnerName} is too old for a research card with web access: it cannot keep the run read-only. "
+              + $"Update the runner to version {release.Version}"
+              + (release.Commit is { } commit ? $" (commit {HostReleaseDriftPolicy.Short(commit)})." : ".");
+
     internal static RunnerClaimResponse DiskFullClaim(string host) => new(
         RunnerClaimStatus.Empty,
         Message: $"Infrastructure disk full on {host}; claims are paused for recovery.",
@@ -736,6 +751,7 @@ public static partial class LeaseEndpoints
             TaskListGitProjectionCache dependencyGitProjection,
             OrchestratorDecisionStore decisionReceipts,
             IReadOnlyDictionary<string, WorkloadFederationTarget> federationTargets,
+            StableReleaseIdentity release,
             CancellationToken ct) =>
         {
             using var work = scanner.BeginIndexWork("coding-claim");
@@ -1366,6 +1382,12 @@ public static partial class LeaseEndpoints
                                 req.RunnerName,
                                 task.Key ?? task.TaskKey ?? task.Id,
                                 buildProfileGate.Reason);
+                            continue;
+                        }
+                        if (WebAccessRunnerRefusal(task, req, release) is { } outdatedRunner)
+                        {
+                            RecordRejection(task, RunnerVersionOutdatedCode, outdatedRunner);
+                            capabilityMismatch ??= outdatedRunner;
                             continue;
                         }
                         // AGT-2751: resolve the pre-launch admission decision
