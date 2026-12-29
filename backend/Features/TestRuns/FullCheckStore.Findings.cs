@@ -128,25 +128,43 @@ public sealed partial class FullCheckStore
         return (reader.IsDBNull(0) ? end : new DateTimeOffset(reader.GetInt64(0), TimeSpan.Zero), end);
     }
 
-    internal FindingNotes UpdateFinding(string project, long testId, Func<FailureFacts, FindingNotes> change)
+    internal FindingNotes UpdateFinding(string project, long testId, UpdateFindingRequest request, string name,
+        Func<FailureFacts, string> publishCard)
     {
+        FailureFacts Current() => Failures(project, testId).SingleOrDefault() ?? throw new KeyNotFoundException();
+
+        FailureFacts failure;
         lock (_writer)
         {
-            var failure = Failures(project, testId).SingleOrDefault() ?? throw new KeyNotFoundException();
-            var notes = change(failure);
-            using var db = Open();
-            using var command = db.CreateCommand();
-            command.CommandText = """
-                INSERT INTO findings(project,test,who,cause,card) VALUES ($project,$test,$who,$cause,$card)
-                ON CONFLICT(test) DO UPDATE SET who=excluded.who,cause=excluded.cause,card=excluded.card
-                """;
-            command.Parameters.AddWithValue("$project", project);
-            command.Parameters.AddWithValue("$test", testId);
-            command.Parameters.AddWithValue("$who", (object?)notes.TakenBy ?? DBNull.Value);
-            command.Parameters.AddWithValue("$cause", (object?)notes.Cause ?? DBNull.Value);
-            command.Parameters.AddWithValue("$card", (object?)notes.Card ?? DBNull.Value);
-            command.ExecuteNonQuery();
-            return notes;
+            failure = Current();
+            var plan = FindingPolicy.Decide(failure.Notes, request, name)
+                ?? throw new InvalidOperationException("Someone has already taken this test.");
+            if (!plan.CreateCard) return SaveNotes(project, testId, plan.Notes);
         }
+
+        // Publication can scan the workspace and acquire task locks. Allow observations and notes to advance.
+        var card = publishCard(failure);
+        lock (_writer)
+        {
+            var latest = Current().Notes;
+            return latest.Card is null ? SaveNotes(project, testId, latest with { Card = card }) : latest;
+        }
+    }
+
+    private FindingNotes SaveNotes(string project, long testId, FindingNotes notes)
+    {
+        using var db = Open();
+        using var command = db.CreateCommand();
+        command.CommandText = """
+            INSERT INTO findings(project,test,who,cause,card) VALUES ($project,$test,$who,$cause,$card)
+            ON CONFLICT(test) DO UPDATE SET who=excluded.who,cause=excluded.cause,card=excluded.card
+            """;
+        command.Parameters.AddWithValue("$project", project);
+        command.Parameters.AddWithValue("$test", testId);
+        command.Parameters.AddWithValue("$who", (object?)notes.TakenBy ?? DBNull.Value);
+        command.Parameters.AddWithValue("$cause", (object?)notes.Cause ?? DBNull.Value);
+        command.Parameters.AddWithValue("$card", (object?)notes.Card ?? DBNull.Value);
+        command.ExecuteNonQuery();
+        return notes;
     }
 }

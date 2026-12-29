@@ -27,6 +27,7 @@ export class OwnerStepUpComponent {
   /** Shown instead of the action while `purpose` is null. */
   readonly missingText = input('Complete the entries first. Your confirmation is given for exactly them.');
   readonly disabled = input(false);
+  readonly securityKeyOnly = input(false);
   readonly codeLabel = input('Verify code');
   readonly inputTestId = input<string>();
   /** The status after a verified factor; a page whose action needs more than the factor names the next step here. */
@@ -51,7 +52,7 @@ export class OwnerStepUpComponent {
     const content = this.content();
     if (!target || this.blocked()) return;
     const code = this.code().trim();
-    if (method === 'code' ? !code : !this.hasPasskey()) return;
+    if (method === 'code' ? this.securityKeyOnly() || !code : !this.hasPasskey()) return;
     this.pending.set(method);
     this.pendingChange.emit(true);
     this.error.set('');
@@ -67,6 +68,10 @@ export class OwnerStepUpComponent {
       this.session.stepUpHolder.set(this);
       this.verified.emit();
     } catch (failure) {
+      if (this.securityKeyOnly()) {
+        this.error.set('Security key verification failed or was cancelled. Use your registered security key and try again.');
+        return;
+      }
       const fallback = method === 'code' ? 'Verification failed. Check the connection and retry.'
         : 'No passkey was available or verification was cancelled. Choose your registered passkey or enter a code.';
       this.error.set(stepUpMessage(failure, failure instanceof Error && !(failure instanceof HttpErrorResponse)

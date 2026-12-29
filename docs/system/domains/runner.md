@@ -3894,6 +3894,11 @@ reason and start time. A held runner contributes zero available slots, and
 its hold can explain starvation even when the fleet reports zero free slots.
 A recorded `completion-pending` refusal is a block cause like host disk
 pressure: the card's `causes=` entry reads `completion-pending: <reason>`.
+A project that the credential of no assigned live runner allows is a block with
+code `runner-project-binding` at once, also without free slots, and its
+`causes=` entry is the sentence of the
+[pickup hold](../../concepts/pickup-hold-visibility.md#2-the-card-names-the-state-not-only-the-wait)
+(AGT-5675).
 A claim refusal that holds on the next poll (`linked-integration-conflict`,
 `host-capability-missing`, or `lease-acquire-refused` with `Held:`, see
 `RemoteClaimDurableRefusal`) marks a passed-over queue as soon as a live Runner
@@ -4661,9 +4666,10 @@ completion scope. It maintains dedicated clones under
 its state root, observes every eligible window before and during sequential execution,
 and reuses the existing Runner credential. Window observations are durable
 facts in `PostMergeRunStore`, independent of green/red receipts, and flow to
-`/api/develop-states` and the project Operations alert. Nightly routine checks
-are retried between 02:15 and 06:15 UTC and deduplicated by terminal receipts
-for the UTC day. [Bounded coding execution and checkout progress](../contracts/post-merge-api.md#bounded-coding-execution) apply to the scheduled post-merge path. Review and post-merge project commands use the shared RT-6 test envelope in
+`/api/develop-states` and the project Operations alert. Routine nightlies follow windows between
+02:15 and 06:15 UTC. An [overdue nightly](../contracts/post-merge-api.md#nightly-admission-and-testing-status)
+takes the next free turn once the active run ends and can start later that UTC day.
+[Bounded coding execution and checkout progress](../contracts/post-merge-api.md#bounded-coding-execution) apply to the scheduled post-merge path. Review and post-merge project commands use the shared RT-6 test envelope in
 TaskServer.Contracts, also used by the build-test gate. Each command has a fresh
 Linux worker leaf with one token of CPU (3 cores by default), and the same
 `DOTNET_PROCESSOR_COUNT`. Configure `TEST_ENVELOPE_CORES` consistently on the

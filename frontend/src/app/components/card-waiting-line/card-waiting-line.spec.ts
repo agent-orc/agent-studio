@@ -29,6 +29,18 @@ describe('CardWaitingLineComponent', () => {
     expect(fixture.nativeElement.textContent.trim()).toBe('');
   });
 
+  it('shows a runner access reason in full, because its end names who can change it', () => {
+    const fixture = TestBed.createComponent(CardWaitingLineComponent);
+    const line = () => fixture.nativeElement.querySelector('[data-testid="card-waiting-reason"]') as HTMLElement;
+    fixture.componentRef.setInput('task', { state: '2-ready', waitingReason: 'a is not allowed to work in b.',
+      pickupHold: { mechanism: 'runner-project-binding' } } as TaskInfo);
+    fixture.detectChanges();
+    expect(line().classList).toContain('waiting-line--full');
+    fixture.componentRef.setInput('task', { state: '2-ready', waitingReason: 'waits for a free slot' } as TaskInfo);
+    fixture.detectChanges();
+    expect(line().classList).not.toContain('waiting-line--full');
+  });
+
   it.each([false, true])('shows the conflict hold from live status (detail=%s)', detail => {
     const fixture = TestBed.createComponent(CardWaitingLineComponent);
     const reason = 'held by the conflict recovery of AGT-4099 for one.cs since 2026-11-27 08:00:00 UTC. '

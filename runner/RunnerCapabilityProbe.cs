@@ -233,18 +233,19 @@ internal static class RunnerCapabilityProbe
         if (options.Role == "coding")
         {
             // AGT-4760: the detail names the test envelope this daemon's post-merge commands get.
-            // A host without it still observes windows and places them on gate hosts, but the
-            // server grants it no execution. AGT-4738: a daemon that found no delegated subtree at
-            // start does not poll post-merge at all and reports the refusal instead; the latest
-            // Studio refusal of a claim or grant follows the envelope after a separator.
+            // A plan refusal keeps placement open so the daemon can recheck a changed tip.
+            // A daemon with no usable boundary at startup skips discovery entirely.
+            var planRefusal = options.CheckContainer?.PlanRefusal;
+            var kind = options.CheckContainer is null ? null : planRefusal is null ? "container" : "unavailable";
+            var reason = planRefusal ?? postMergeAdmissionRefusal;
             list.Add(Capability(CapabilityProtocol.CodingPostMerge, "executor", null, null,
                 postMergeEnvelopeRefusal is not null ? "unavailable" : options.PostMergeEnabled ? "ready" : "disabled",
                 postMergeEnvelopeRefusal
                 ?? (options.PostMergeEnabled
                     ? PostMergeEnvironmentFaultPolicy.CapabilityDetailPrefix
-                        + (postMergeEnvelope ?? PostMergeEnvelopeProbe.TestEnvelopeKind)()
-                        + (postMergeAdmissionRefusal is null ? ""
-                            : PostMergeEnvironmentFaultPolicy.CapabilityDetailSeparator + postMergeAdmissionRefusal)
+                        + (kind ?? (postMergeEnvelope ?? PostMergeEnvelopeProbe.TestEnvelopeKind)())
+                        + (reason is null ? ""
+                            : PostMergeEnvironmentFaultPolicy.CapabilityDetailSeparator + reason)
                     : postMergeAdmissionRefusal)));
             // The advertised status is the only lever that keeps a card away from
             // a host whose provider login is gone: the task server admits a claim

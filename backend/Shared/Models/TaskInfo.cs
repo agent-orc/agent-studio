@@ -275,6 +275,10 @@ public record TaskInfo
     /// </summary>
     public AgentStudio.Shared.AcceptanceAttemptGap? AcceptanceAttemptGap { get; init; }
 
+    /// <summary>Active design decisions for the current delivery on the Human Review detail read.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<TaskDesignDecision>? DesignDecisions { get; init; }
+
     /// <summary>
     /// Snapshot of the auto-mode "stuck loop" counter for this job, populated
     /// at endpoint-read time from the in-memory state on the project's
@@ -702,8 +706,9 @@ public sealed record TaskLiveQueue
     public string? Reason { get; init; }
     /// <summary>
     /// AGT-3579: the <see cref="RunnerPickupWaitCodes"/> token for a Ready card
-    /// the runner is not picking (runner gate or candidate skip). Null when the
-    /// runner recorded no reason for this card.
+    /// the runner is not picking (runner gate or candidate skip), or the
+    /// <see cref="PickupHoldMechanisms.RunnerProjectBinding"/> hold of a card no
+    /// assigned runner may claim. Null when no reason is known for this card.
     /// </summary>
     public string? ReasonCode { get; init; }
     /// <summary>

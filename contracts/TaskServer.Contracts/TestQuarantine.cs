@@ -35,4 +35,10 @@ public sealed record TestQuarantineHoldFact(string QuarantineId, string Test, st
 {
     /// <summary>The test has no clear area; the hold covers only its file, its folder and confirmed suspects.</summary>
     public bool FallbackScope { get; init; }
+    /// <summary>
+    /// AGT-5683: which develop check the hold waits for. It is no field of the quarantine, because review
+    /// plans and gate requests copy quarantines and a changing text would change their digest.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? AwaitedCheck { get; init; }
 }

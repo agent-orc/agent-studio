@@ -185,7 +185,15 @@ public enum MoveJobStatus
     IntegrationFailed,
     /// <summary>An operator move would take a member of an active batch out of Auto Review (AGT-3719).</summary>
     ActiveBatchMember,
-    MagazinePublicationRefused
+    MagazinePublicationRefused,
+    DesignDecisionRequired
+}
+
+public sealed record TaskDesignDecision(string Id, string Kind, string Question, string? Choice, bool BlocksAcceptance)
+{
+    public string Message => BlocksAcceptance
+        ? $"Design decision {Id} ({Kind}) must be resolved before acceptance."
+        : $"Design decision {Id} ({Kind}) was resolved with {Choice}.";
 }
 
 public record OperatorReissueInstructions
@@ -209,6 +217,7 @@ public record MoveJobOutcome(MoveJobStatus Status, string? Message = null, strin
     public AgentStudio.Shared.ActiveBatchMembership? ActiveBatch { get; init; }
     /// <summary>The exact content evidence that refused completion, including concern provenance.</summary>
     public AgentStudio.Shared.CompletionContentFacts? ContentReview { get; init; }
+    public TaskDesignDecision? DesignDecision { get; init; }
     public string? UncoveredPublication { get; init; }
     /// <summary>
     /// What a successful move could not do, in one sentence for the person who

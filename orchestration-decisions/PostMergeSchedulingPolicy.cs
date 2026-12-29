@@ -2,9 +2,54 @@ using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.OrchestrationDecisions;
 
+/// <summary>Daily admission from stored starts. An inconclusive run consumes a turn but supplies no result.</summary>
+public readonly record struct PostMergeNightlySchedule(DateTimeOffset? LastResultAtUtc, bool Overdue, bool Eligible)
+{
+    private static readonly TimeSpan Opens = new(2, 15, 0);
+    private static readonly TimeSpan Closes = new(6, 15, 0);
+    public bool TakesPriority => Overdue && Eligible;
+
+    public static bool DayHasOpened(DateTimeOffset now) => now.UtcDateTime.TimeOfDay >= Opens;
+
+    public static bool InHours(DateTimeOffset now) => DayHasOpened(now) && now.UtcDateTime.TimeOfDay < Closes;
+
+    public static PostMergeNightlySchedule Decide(PostMergeProjectState state, DateTimeOffset now)
+    {
+        var nightlies = state.Runs.Where(run => run.Kind == "nightly");
+        var last = nightlies.Where(run => run.Status is "green" or "red" && !run.HasMissingEnvelopeEvidence())
+            .Max(run => (DateTimeOffset?)run.StartedAtUtc);
+        var overdue = DayHasOpened(now) && last is { } started && now - started > TimeSpan.FromDays(1);
+        var today = now.UtcDateTime.Date;
+        var attempts = nightlies.Where(run => run.StartedAtUtc.UtcDateTime.Date == today
+            && run.Status is "green" or "red" or "inconclusive");
+        // An expired active start becomes inconclusive only when its successor starts.
+        // Count it now so a replacement cannot become the third start of the day.
+        if (state.ActiveRun is { Kind: "nightly" } active && active.StartedAtUtc.UtcDateTime.Date == today)
+            attempts = attempts.Append(active);
+        var eligible = last?.UtcDateTime.Date != today
+            && (overdue ? attempts.Select(run => run.Id).Distinct().Take(2).Count() < 2 : InHours(now));
+        return new(last, overdue, eligible);
+    }
+}
+
 /// <summary>Post-merge admission facts, independent of host queues and transports.</summary>
 public static class PostMergeSchedulingPolicy
 {
+    public static bool ContainerEligible(bool delegated, bool dedicated, long? memoryLimit, bool hasProcessList)
+        => !delegated && dedicated && memoryLimit > 0 && hasProcessList;
+
+    public static string? ContainerSizingRefusal(long? limit, IReadOnlyList<ProjectExecutionStage> stages, long fallback)
+    {
+        var required = stages.Max(stage => stage.Resources?.MemoryBytes) ?? fallback;
+        if (limit >= required) return null;
+        var available = limit?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "unknown";
+        return FormattableString.Invariant(
+            $"container memory.max={available} bytes, plan requires {required} bytes");
+    }
+
+    public static bool ContainerIdle(int codingSlots, bool checking = false, int pendingClaims = 0)
+        => !checking && pendingClaims == 0 && codingSlots == 0;
+
     public static bool CodingHostHasCapacity(int occupiedSlots, int slots, double? loadPerCore, double maxLoadPerCore)
         => !CodingSlotsFull(occupiedSlots, slots) && !LoadAboveLimit(loadPerCore, maxLoadPerCore);
 
@@ -122,7 +167,14 @@ public readonly record struct PostMergeVerification(string TipSha, string Kind)
     public static PostMergeVerification? ForPlacement(PostMergeProjectState state, PostMergeVerification? requested,
         DateTimeOffset now)
     {
-        if (state.NightlyRequiredTipSha is { } requiredTip) return new(requiredTip, "nightly");
+        if (state.NightlyRequiredTipSha is { } requiredTip)
+        {
+            // Gate maintenance replays pending verification independently of host polling.
+            // Keep the obligation durable while this date's overdue starts are exhausted.
+            var schedule = PostMergeNightlySchedule.Decide(state, now);
+            if (!schedule.Overdue || schedule.Eligible) return new(requiredTip, "nightly");
+            if (requested?.Kind == "nightly") return null;
+        }
         if (requested is not null) return requested;
         // AGT-4760: an owner lift or a run-again request measures the tip again, receipt or not.
         // The newest observation names the current tip once develop moved after the request.

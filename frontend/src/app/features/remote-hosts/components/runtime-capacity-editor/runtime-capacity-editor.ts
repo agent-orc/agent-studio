@@ -48,13 +48,16 @@ const POST_MERGE_REASON_SEPARATOR = '; ';
 
 /**
  * The `coding:post-merge` detail is either a refusal reason, or the measured test envelope
- * (`test-envelope=<kind>`) followed by the latest Studio refusal after `; `. Only a refusal,
- * or an envelope the host cannot provide, is worth showing.
+ * (`test-envelope=<kind>`) followed by the latest Studio refusal after `; `.
  */
 function postMergeRefusal(detail: string | null | undefined): string | null {
   if (!detail) return null;
   if (!detail.startsWith(POST_MERGE_ENVELOPE_PREFIX)) return detail;
   const [envelope, ...reason] = detail.slice(POST_MERGE_ENVELOPE_PREFIX.length).split(POST_MERGE_REASON_SEPARATOR);
+  if (envelope === 'container' || envelope === 'worker') {
+    const name = `${envelope} envelope`;
+    return reason.length ? `${name} · ${reason.join(POST_MERGE_REASON_SEPARATOR)}` : name;
+  }
   if (reason.length > 0) return reason.join(POST_MERGE_REASON_SEPARATOR);
   return envelope === 'unavailable' ? 'No reference test envelope; this host only observes and places windows.' : null;
 }

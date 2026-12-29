@@ -99,7 +99,7 @@ public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpoin
         var record = decisions.Read(card, DesignReviewDecisions.ReviewUi, sha)!;
         Assert.Equal(material.Grounds.Verdict, record.Timeline[0].DesignGrounds!.Verdict);
         Assert.Equal(outcome, record.Choice);
-        Assert.Equal(expected == AspectStatus.Block, decisions.Refusal(card, sha) is not null);
+        Assert.Equal(expected == AspectStatus.Block, decisions.ForRevision(card, sha).Any(item => item.BlocksAcceptance));
         if (outcome == "waive")
         {
             Assert.Equal("DR-23", record.Timeline[^1].RuleId);
@@ -148,7 +148,7 @@ public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpoin
         Assert.Equal(2, runner.Inputs.Count);
         Assert.Equal(StudioDecisionStatuses.Open, rule.Status);
         Assert.Equal("changes-required", rule.Timeline[^1].Choice);
-        Assert.Null(decisions.Refusal(card, sha));
+        Assert.DoesNotContain(decisions.ForRevision(card, sha), item => item.BlocksAcceptance);
 
         _clock.SetUtcNow(deployed.AddDays(14).AddSeconds(-1));
         Assert.True(BuildDesignDecisions(services, runner).IsShadow());
@@ -157,12 +157,12 @@ public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpoin
         Assert.False(restarted.IsShadow());
         var activeAspects = BuildDesignAspects(services, restarted);
         Assert.Equal(concern, await activeAspects.DecideVisualConcernsAsync(card, sha, repo, concern, () => sha, default));
-        Assert.Null(restarted.Refusal(card, sha));
+        Assert.DoesNotContain(restarted.ForRevision(card, sha), item => item.BlocksAcceptance);
 
         var next = new string('c', 40);
         Assert.Equal(AspectStatus.Block,
             (await activeAspects.DecideVisualConcernsAsync(card, next, repo, concern, () => next, default)).Status);
-        Assert.NotNull(restarted.Refusal(card, next));
+        Assert.Contains(restarted.ForRevision(card, next), item => item.BlocksAcceptance);
     }
 
     [Fact]
@@ -185,14 +185,21 @@ public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpoin
         var record = decisions.Read(card, DesignReviewDecisions.ReviewUi, sha)!;
         Assert.Equal(TeamDecisionRight.OwnerOnly, record.Timeline[^1].TeamDecision!.Right);
         Assert.Empty(runner.Inputs);
-        Assert.NotNull(decisions.Refusal(card, sha));
+        Assert.Contains(decisions.ForRevision(card, sha), item => item.BlocksAcceptance);
+        const string desk = "/api/decision-records/team-changes";
+        var entries = await owner.GetFromJsonAsync<TeamDecisionEntry[]>(desk);
+        var entry = Assert.Single(entries!, row => row.Id == record.Id);
+        Assert.True(entry.Pinned);
+        Assert.Equal(DesignReviewDecisions.GroundsStep, entry.Kind);
+        Assert.Equal(record.Question, entry.Question);
         var request = new DecisionOverrideRequest(record.Timeline.Count, "waive", DesignAnswer.Reason, "DR-24");
         var path = $"/api/decision-records/{record.Id}/override";
         using var invalid = await owner.PostAsJsonAsync(path, request);
         Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
         using var answer = await owner.PostAsJsonAsync(path, request with { RuleId = "DR-23" });
         Assert.True(answer.IsSuccessStatusCode, await answer.Content.ReadAsStringAsync());
-        Assert.Null(decisions.Refusal(card, sha));
+        Assert.DoesNotContain(decisions.ForRevision(card, sha), item => item.BlocksAcceptance);
+        Assert.DoesNotContain((await owner.GetFromJsonAsync<TeamDecisionEntry[]>(desk))!, row => row.Id == record.Id);
         Assert.Equal(AspectStatus.Pass,
             (await aspects.DecideVisualConcernsAsync(card, sha, repo, concern, () => sha, default)).Status);
     }

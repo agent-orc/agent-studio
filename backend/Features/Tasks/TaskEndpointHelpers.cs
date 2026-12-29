@@ -143,6 +143,12 @@ internal static class TaskEndpointHelpers
             error = outcome.Message,
             code = "magazine-publication-refused",
         }),
+        MoveJobStatus.DesignDecisionRequired => Results.Conflict(new
+        {
+            error = outcome.Message,
+            code = "design-decision-required",
+            decision = outcome.DesignDecision,
+        }),
         MoveJobStatus.IntegrationFailed when outcome.Message == "batch-gate-evidence-missing" =>
             Results.Conflict(new
             {
@@ -322,7 +328,8 @@ internal static class TaskEndpointHelpers
                 AllowsLocalCoding: runners.AllowsLocalCoding,
                 SuggestedRemoteRunnerId: runners.SuggestedRemoteRunnerId,
                 DenyAllLocalRuns: runners.DenyAllLocalRuns,
-                GoalPickup: runners.GoalPickup(job)))
+                GoalPickup: runners.GoalPickup(job),
+                RunnerBinding: runners.RunnerBinding(job.ProjectName)))
             : null;
         var dispatch = runners.DispatchPresentation(job);
         if (pickupHold is null && dispatch is { Admit: false })

@@ -1116,6 +1116,15 @@ and `TaskServerStudioEventStreamStore.cs`; wire contracts live in
 | `GET /api/v1/projects/{projectId}/tasks/{taskId}` | Single-task detail read with the board's `TaskDto`; the general v1 task read in `TaskServerEndpoints.cs` | `tasks:read` |
 | `DELETE`/`POST`/`PUT /api/v1/projects/{projectId}/tasks/{taskId}/{-,move,move-to-top,start,state,stop,continue}` | Task lifecycle mutation | `tasks:write` |
 
+After a failed start, the board, project task list and single-task reads include
+`remoteClaimFailure` on a Ready or Escalated card. Its `reason` is the latest
+one-line diagnostic and `attempts` counts consecutive failures with the same
+fingerprint. The Task Server reads both from the existing preparation budget.
+The field is optional and omitted when the card has no recorded failure or the
+caller has lifecycle-only access. Older clients can ignore the extra property.
+These reads need no migration. An operator move from Escalated to Ready clears
+the count and the reason.
+
 Since AGT-2983 Angular calls exactly these paths (and `/hubs/v1/studio` for
 live updates) instead of their legacy `/api` equivalents. The `{projectId}`
 segment of the task routes accepts a project id, a project name (matched

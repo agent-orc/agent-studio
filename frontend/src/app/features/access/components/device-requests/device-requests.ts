@@ -1,6 +1,6 @@
 import { DatePipe } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, computed, inject, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, linkedSignal, output, signal } from '@angular/core';
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import { firstValueFrom } from 'rxjs';
 import { OwnerStepUpComponent } from '../../../../components/owner-step-up/owner-step-up';
@@ -19,8 +19,12 @@ export class DeviceRequestsComponent {
   private readonly http = inject(HttpClient);
   readonly devices = inject(ConfirmingDevicesService);
   readonly enroll = output<'totp' | 'passkey'>();
-  readonly selected = signal<string | null>(null);
+  readonly selected = linkedSignal<readonly DeviceRequest[], string | null>({
+    source: this.devices.requests,
+    computation: (rows, previous) => rows.find(row => row.id === previous?.value)?.id ?? null,
+  });
   readonly busy = signal(false);
+  readonly checked = linkedSignal({ source: this.devices.overview, computation: () => false });
   readonly error = signal('');
   readonly result = this.devices.result;
   readonly target = computed<StepUpTarget | null>(() => {
@@ -67,6 +71,21 @@ export class DeviceRequestsComponent {
       return JSON.stringify(body, null, 2);
     }
     catch { return item.body; }
+  }
+
+  async viewWithKey(): Promise<void> {
+    if (this.busy()) return;
+    this.busy.set(true);
+    this.error.set('');
+    try {
+      if (await this.devices.load('security-key')) this.checked.set(true);
+    } catch (error) {
+      this.error.set(error instanceof DOMException
+        ? 'Security key verification was cancelled or unavailable. Connect your key and try again.'
+        : stepUpMessage(error, 'Use your registered security key to view waiting requests.'));
+    } finally {
+      this.busy.set(false);
+    }
   }
 
   async confirm(): Promise<void> {

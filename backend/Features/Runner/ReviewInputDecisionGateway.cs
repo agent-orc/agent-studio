@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using AgentStudio.OrchestrationDecisions;
+using AgentStudio.Security;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -40,9 +41,7 @@ public sealed class ReviewInputDecisionGateway(
     private static readonly Regex RawSessionPath = new(
         @"(?i)(?:[a-z]:[\\/]|~[\\/]|/(?!api/))\S{0,240}(?:sessions[\\/]|cli-output\.log|tool-calls\.jsonl)\S*",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
-    private static readonly Regex Credential = new(
-        @"(?i)(?:sk-[a-z0-9_-]{12,}|gh[opusr]_[a-z0-9_]{12,}|(?:api[_-]?key|access[_-]?token|authorization|password|secret)\s*[:=]\s*\S+)",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    private static readonly Regex Credential = CredentialPattern.Credential;
 
     public bool EngineDecides => MonolithTransitionSwitch.For(configuration, Transition)
         == OrchestrationExecutionMode.Engine;

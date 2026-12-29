@@ -16,6 +16,71 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
     private readonly string _root = Path.Combine(Path.GetTempPath(), "post-merge-integration-" + Guid.NewGuid().ToString("N"));
     private static readonly DateTimeOffset Now = new(2026, 10, 27, 12, 0, 0, TimeSpan.Zero);
 
+    [SkippableFact]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public async Task Dedicated_read_only_container_runs_a_suite_and_reaps_its_detached_child()
+    {
+        PlatformGate.LinuxOnly("uses a read-only cgroup v2 mount");
+        var container = PostMergeContainer.Detect(delegated: false, dedicated: true);
+        Skip.If(container is null || !File.ReadLines("/proc/self/mountinfo").Any(line =>
+            line.Contains(" /sys/fs/cgroup ro,", StringComparison.Ordinal)), "Requires a finite read-only container.");
+        const string suite = """
+            test "$TEST_ENVELOPE_CGROUP" = container && test -d "$HOME" && test -d "$TMPDIR" || exit 1
+            node -e '
+              const read = require("node:fs").readFileSync
+              const assert = require("node:assert")
+              require("node:test")("finite cgroup", () => {
+                assert(Number(read("/sys/fs/cgroup/memory.max")) > 0)
+                const journal = JSON.parse(read(".post-merge-journal.json"))
+                assert(journal.inFlight)
+                assert.equal(journal.containerCommandId.replaceAll("-", ""), process.env.SharedCompilationId)
+              })
+            ' || exit 1
+            setsid sleep 300 </dev/null >/dev/null 2>&1 & echo $! > child.pid
+            """;
+        var fixture = DurableFixture(routine: suite, suiteOnly: true);
+        var checkout = Path.Combine(_root, "durable");
+        await Git(checkout, "init", "--quiet", "-b", "develop");
+        await Git(checkout, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+            "commit", "--quiet", "--allow-empty", "-m", "suite fixture");
+        using var http = fixture.Http;
+        var host = new RunnerOptions
+        {
+            ServerUrl = "http://fake/", RunnerId = "runner", RunnerName = "fixture",
+            Hostname = "host", BackendName = "fixture", WorkDir = _root, BaseBranch = "main",
+            PostMergeDedicated = true, CheckContainer = container,
+        };
+        var worker = new PostMergeRunCommand(new("demo", Path.Combine(_root, "durable"), "http://test/", "develop",
+            "origin", "unused", "window", 1, TimeSpan.Zero, 1, [], false), TextWriter.Null, new FixedClock(), http,
+            () => new(0, 0), host);
+        await worker.ExecuteJournalAsync(fixture.Journal, default);
+        var receipt = Assert.Single(new PostMergeRunStore(fixture.StoreRoot).Read("PROJ-002").Runs);
+        Assert.Equal("green", receipt.Status);
+        Assert.Equal("container", receipt.Envelope!.CgroupKind);
+        var memory = Assert.Single(receipt.CommandMemory!).Memory;
+        Assert.Equal(TestCommandEnvelope.MemoryLimitBytes(container!.DirectoryPath), memory.MaxBytes);
+        Assert.True(memory.SampledRunPeakBytes > 0);
+        Assert.True(memory.HighEvents >= 0);
+        if (File.Exists(Path.Combine(container.DirectoryPath, "memory.peak")))
+            Assert.True(memory.ContainerLifetimePeakBytes > 0);
+        else
+            Assert.Null(memory.ContainerLifetimePeakBytes);
+        if (File.Exists(Path.Combine(container.DirectoryPath, "memory.pressure")))
+        {
+            Assert.True(memory.PartialStallMicroseconds >= 0);
+            Assert.True(memory.FullStallMicroseconds >= 0);
+        }
+        else
+        {
+            Assert.Null(memory.PartialStallMicroseconds);
+            Assert.Null(memory.FullStallMicroseconds);
+        }
+        var pid = int.Parse(File.ReadAllText(Path.Combine(_root, "durable", "child.pid")).Trim());
+        Assert.DoesNotContain(pid.ToString(), File.ReadLines(Path.Combine(container.DirectoryPath, "cgroup.procs")));
+        if (Environment.GetEnvironmentVariable("POST_MERGE_TEST_RECEIPT") is { } path)
+            File.WriteAllText(path, JsonSerializer.Serialize(receipt, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+    }
+
     [Fact]
     public async Task NightlyRunsFetchedShaEvenWhenOriginAdvancesAfterClaim()
     {
@@ -1483,7 +1548,7 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
         };
 
     private (HttpClient Http, DurableTransport Transport, PostMergeHostJournal Journal, string StoreRoot) DurableFixture(string? lint = null, bool nightly = false,
-        string? routine = null)
+        string? routine = null, bool suiteOnly = false)
     {
         var checkout = Path.Combine(_root, "durable");
         Directory.CreateDirectory(checkout);
@@ -1506,6 +1571,11 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
                 Commands = definition.Commands with { Test = [routine] } };
             run = run with { Id = Guid.NewGuid().ToString("N"), Commands = [.. run.Commands.Select(item => item == "suite" ? routine : item)],
                 Envelope = new(new('a', 16), new('b', 16), "worker", null, 2, null, "routine=auto,night=1", 0, null) };
+        }
+        if (suiteOnly)
+        {
+            definition = definition with { Stages = [new("routine", ProjectStageKind.Test, routine!, new(128 * 1024 * 1024))] };
+            run = run with { Commands = [routine!], Envelope = null };
         }
         var owner = Guid.NewGuid().ToString("N");
         var storeRoot = Path.Combine(_root, "store");

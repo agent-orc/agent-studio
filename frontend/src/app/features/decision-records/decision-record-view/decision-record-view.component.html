@@ -16,6 +16,25 @@
       </dl>
     </header>
 
+    <ng-template #answer>
+      <app-decision-override-form [record]="value" [allowed]="!!showOverride()" [(saving)]="saving"
+        (updated)="record.set($event)" (reload)="reload()" />
+    </ng-template>
+
+    @if (design(); as grounds) {
+      <section aria-labelledby="design-grounds">
+        <h2 id="design-grounds">Design review</h2>
+        @if (grounds.verdict) { <p>{{ grounds.verdict }}</p> }
+        @for (rule of grounds.rules; track rule.id) { <p><strong>{{ rule.id }}</strong> {{ rule.statement }}</p> }
+        @if (grounds.diff) {
+          <details>
+            <summary>Review the rule changes</summary>
+            <pre>{{ grounds.diff }}</pre>
+          </details>
+        }
+      </section>
+    }
+    @if (design()) { <ng-container *ngTemplateOutlet="answer" /> }
     @if (teamChange(); as change) {
       <section aria-labelledby="team-change">
         <h2 id="team-change">Team change</h2>
@@ -206,42 +225,7 @@
       @if (contextError()) { <p role="status">Some decision links and actions could not be loaded.</p> }
     </section>
 
-    @if (showOverride() || saved()) {
-      <section aria-labelledby="decision-override">
-        <h2 id="decision-override">Owner override</h2>
-        @if (saved()) { <p role="status">Override saved.</p> }
-        @if (showOverride()) {
-          <form (submit)="$event.preventDefault(); saveOverride()">
-            <p class="muted">The deciding team members receive your reason in a Lesson note.</p>
-            @if (!teamChange()) {
-              <div class="field"><label for="decision-override-choice">New outcome</label>
-                @if (value.options.length) {
-                  <select id="decision-override-choice" required [value]="replacement()" [disabled]="saving()" (change)="replacement.set($any($event.target).value)">
-                    <option value="">Choose an outcome</option>
-                    @for (option of alternatives(); track option.id) {
-                      <option [value]="option.id">{{ option.label }}</option>
-                    }
-                  </select>
-                } @else {
-                  <input id="decision-override-choice" required maxlength="300" [value]="replacement()" [disabled]="saving()" (input)="replacement.set($any($event.target).value)">
-                }
-              </div>
-            }
-            <label>Reason
-              <textarea required maxlength="1600" rows="3" [value]="reason()" [disabled]="saving()" (input)="reason.set($any($event.target).value)"></textarea>
-            </label>
-            @if (saveError()) {
-              <p role="alert">{{ saveError() }}</p>
-              <button type="button" class="btn" (click)="reload()">Reload decision</button>
-            }
-            <button type="submit" class="btn" [class.btn--primary]="!teamChange()" [class.btn--danger]="teamChange()"
-              [appPendingButton]="saving()" pendingLabel="Saving override…"
-              [disabled]="saving() || !reason().trim() || (!teamChange() && (!replacement().trim() || replacement().trim() === value.choice))">
-              {{ teamChange() ? 'Undo change' : 'Save override' }}</button>
-          </form>
-        }
-      </section>
-    }
+    @if (!design()) { <ng-container *ngTemplateOutlet="answer" /> }
   } @else if (error()) {
     <p role="alert">{{ error() }}</p>
   } @else {
