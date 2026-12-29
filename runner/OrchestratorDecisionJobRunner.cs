@@ -12,6 +12,7 @@ internal sealed class OrchestratorDecisionJobAdmission
     private readonly Func<CancellationToken, Task<OrchestratorDecisionJobClaimResponse>> _claim;
     private readonly Func<OrchestratorDecisionJobWork, CancellationToken, Task<int>> _execute;
     private readonly Action<string> _log;
+    private readonly PostMergeContainer? _container;
 
     public OrchestratorDecisionJobAdmission(RunnerOptions options, TaskServerClient client, Action<string> log)
         : this(
@@ -30,7 +31,7 @@ internal sealed class OrchestratorDecisionJobAdmission
                 return response;
             },
             (work, ct) => new OrchestratorDecisionJobRunner(options, client, log).RunAsync(work, ct),
-            log) { }
+            log) => _container = options.CheckContainer;
 
     internal OrchestratorDecisionJobAdmission(
         Func<CancellationToken, Task<OrchestratorDecisionJobClaimResponse>> claim,
@@ -64,6 +65,8 @@ internal sealed class OrchestratorDecisionJobAdmission
     /// <summary>True when a job was claimed and executed.</summary>
     internal async Task<bool> PollOnceAsync(CancellationToken shutdown)
     {
+        using var admission = _container?.TryClaimCoding();
+        if (_container is not null && admission is null) return false;
         var claim = await _claim(shutdown);
         if (claim.Status != DecisionJobClaimStatuses.Claimed || claim.Work is null) return false;
         _log($"claimed orchestrator decision job {claim.Work.JobId} cli={claim.Work.Cli} model={claim.Work.Model}");

@@ -40,6 +40,9 @@ public sealed record PostMergeCoverage(
     public bool TipMeasured => DevelopTipSha is not null && DevelopTipSha == LastMeasuredTipSha;
     public PostMergeWindowObservation? PendingWindow { get; init; }
     public string? AttentionReason { get; init; }
+    public DateTimeOffset? LastNightlyResultAtUtc { get; init; }
+    public bool NightlyOverdue { get; init; }
+    internal bool NightlyPriority { get; init; }
 }
 
 /// <summary>The newest post-merge receipt of a project: the tip it checked and when it reported.</summary>
@@ -263,6 +266,7 @@ public sealed class PostMergeCoverageService(ProjectRegistry projects, PostMerge
                 + (pending.AdmissionReason ?? "execution has not completed admission") + "."
             : null;
         var report = PostMergeCoveragePolicy.LastReport(saved);
+        var nightly = AgentStudio.Runner.MonolithTransitionAdapter.PostMergeNightly(saved, now);
         if (state == PostMergeCoverageStates.Missing && tip is not null
             && (last is null || now - last.AtUtc > PostMergeCoveragePolicy.MissingResultLimit)
             && Walk(record.DisplayName, tip, last?.TipSha, now, PostMergeCoveragePolicy.MissingResultLimit) == true)
@@ -279,6 +283,9 @@ public sealed class PostMergeCoverageService(ProjectRegistry projects, PostMerge
             LastMeasuredTipSha = last?.TipSha, LastMeasuredAtUtc = last?.AtUtc,
             LastReportedTipSha = report?.TipSha, LastReportedAtUtc = report?.AtUtc,
             PendingWindow = pending, AttentionReason = reason,
+            LastNightlyResultAtUtc = nightly.LastResultAtUtc,
+            NightlyOverdue = TestingStrategies.ExpectsPostMergeRuns(strategy) && nightly.Overdue,
+            NightlyPriority = nightly.TakesPriority,
             Message = reason ?? PostMergeCoveragePolicy.Message(record.DisplayName, strategy, state, branch, tip, last),
         };
         _latest[record.DisplayName] = coverage;

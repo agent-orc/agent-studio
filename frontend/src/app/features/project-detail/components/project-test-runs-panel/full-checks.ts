@@ -56,10 +56,10 @@ export function describe(row: Summary): string {
 }
 
 export const suiteColumns: GridColumn[] = [
-  { key: 'suite', header: 'Suite', role: 'identity', width: '39%' },
-  { key: 'total', header: 'Tests', role: 'meta', numeric: true },
+  { key: 'suite', header: 'Suite', role: 'identity', width: '34%' },
+  { key: 'total', header: 'Tests', role: 'meta', numeric: true, width: '19%' },
   { key: 'failed', header: 'Red', role: 'meta', numeric: true },
-  { key: 'duration', header: 'Duration', role: 'meta', numeric: true, width: '27%' },
+  { key: 'duration', header: 'Duration', role: 'meta', numeric: true, width: '32%' },
 ];
 export const findingColumns: GridColumn[] = [
   { key: 'test', header: 'Finding', role: 'identity', width: '50%' },

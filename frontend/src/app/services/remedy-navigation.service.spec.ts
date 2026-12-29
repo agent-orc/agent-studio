@@ -50,6 +50,14 @@ describe('RemedyNavigationService', () => {
     expect(tabs.open).toHaveBeenCalledWith({ kind: 'workspace-settings' });
   });
 
+  it('opens the access page of the named runner, and nothing without one', () => {
+    window.location.hash = '#/board';
+    const navigation = service();
+    expect(navigation.open({ kind: 'route', target: 'runner-access', project: 'demo', hostId: 'runner_abc' })).toBe(true);
+    expect(window.location.hash).toBe('#/workspace/settings/access?runner=runner_abc');
+    expect(navigation.canOpen({ kind: 'route', target: 'runner-access', project: 'demo' })).toBe(false);
+  });
+
   // AGT-5459: every key except `execution-runner` used to open Repository.
   const EXPECTED_TOPICS: Record<string, string> = {
     'project-name': 'settings/general',

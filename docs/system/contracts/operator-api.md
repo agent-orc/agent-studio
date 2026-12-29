@@ -154,6 +154,20 @@ The offer carries `decisionId` and an optional `pendingChoice` during the
 move. Retry the same choice to resume an interrupted write. A different
 choice during that write receives a conflict.
 
+### Design decisions in Human Review
+
+`GET /api/tasks/{id}` returns `info.designDecisions` in Human Review. Each
+non-shadow record for the current delivery has `id`, `kind`, `question`,
+`choice` (null while awaiting an answer), `blocksAcceptance` and `message`.
+The field can be absent on older replies and outside Human Review. Read it
+again when returning from the [Decision Desk](decision-records.md#design-decision-records).
+The open card refreshes this answer every 30 seconds while acceptance is blocked.
+The Human Review move succeeds with an open decision. A move to
+`6-completed` through `POST /api/tasks/{id}/move` or `PUT /api/tasks/{id}/state`
+returns HTTP 409 with `code: "design-decision-required"`, `error` and the
+blocking `decision` in the same shape. A written override cannot bypass it.
+An `accept` or valid `waive` on that revision clears the design check.
+
 ### Requeue
 
 `POST /api/tasks/{id}/move` (and `PUT /api/tasks/{id}/state`) with

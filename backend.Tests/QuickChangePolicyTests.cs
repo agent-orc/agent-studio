@@ -137,8 +137,21 @@ public sealed class QuickChangePolicyTests
     [InlineData("backend/Features/Tasks/.hidden/A.cs")]
     public void Server_boundaries(string path) => Assert.False(Server([new("M", path)]).Allowed);
 
+    [Fact]
+    public void A_fragment_with_no_readable_mapping_context_cannot_go_quickly()
+        => Assert.False(Server([new("M", "backend/Features/Tasks/Title.cs")], "+    handler);").Allowed);
+
+    [Fact]
+    public void A_change_outside_an_unchanged_route_can_go_quickly()
+    {
+        const string route = "app.MapPost(\n    pattern, Run);\n";
+        var result = QuickChangePolicy.Evaluate([new("M", "backend/Features/Tasks/Map.cs")],
+            QuickScopes.InterfaceAndServer, _ => new("-return 1;\n+return 2;", route + "return 1;", route + "return 2;"));
+        Assert.True(result.Allowed);
+    }
+
     private static QuickChangeVerdict Server(GitPathChange[] changes, string lines = "+return 1;")
-        => QuickChangePolicy.Evaluate(changes, QuickScopes.InterfaceAndServer, _ => lines);
+        => QuickChangePolicy.Evaluate(changes, QuickScopes.InterfaceAndServer, _ => new(lines, "", lines[1..]));
 
     private static QuickChangeVerdict Evaluate(IEnumerable<string> paths)
         => QuickChangePolicy.Evaluate(paths.Select(path => new GitPathChange("M", path)).ToArray());

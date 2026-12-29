@@ -22,6 +22,13 @@ public sealed class TestEnvelopeCanaryProcessTests
             using var clean = new TestCommandEnvelope(TestEnvelope.EmptyEnvironment);
             var green = await RunCanary(clean, repository, project);
             Assert.True(green.Success, green.StdOut + green.StdErr);
+            if (PostMergeContainer.Detect(delegated: false, dedicated: true) is { } role)
+            {
+                using var container = new TestCommandEnvelope(TestEnvelope.EmptyEnvironment,
+                    containerCgroup: role.DirectoryPath);
+                var result = await RunCanary(container, repository, project);
+                Assert.True(result.Success, result.StdOut + result.StdErr);
+            }
             using var declared = new TestCommandEnvelope(new Dictionary<string, string>
                 { ["RUNNER_SERVER_URL"] = "https://declared.invalid" });
             var failed = await RunCanary(declared, repository, project);

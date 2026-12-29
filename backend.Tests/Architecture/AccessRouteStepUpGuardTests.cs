@@ -38,6 +38,7 @@ public sealed class AccessRouteStepUpGuardTests : IDisposable
     internal static readonly IReadOnlyDictionary<string, Mark> Inventory = new Dictionary<string, Mark>(StringComparer.Ordinal)
     {
         // Access an Owner creates or widens.
+        ["POST /api/auth/confirming-devices/requests"] = GrantsNothing("Reads waiting requests after a security key assertion."),
         ["POST /api/auth/confirming-devices"] = Widens(StepUpActions.DeviceMark),
         ["DELETE /api/auth/factors/{id}"] = TakesAwayAndAsks(StepUpActions.FactorRemove, "Removing a factor changes sign-in protection."),
         ["DELETE /api/auth/confirming-devices/{id}"] = TakesAwayAndAsks(StepUpActions.DeviceRemove, "Device removal can disable the device requirement."),

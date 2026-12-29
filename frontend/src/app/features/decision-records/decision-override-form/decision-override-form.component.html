@@ -1,0 +1,49 @@
+@let value = record();
+@if (allowed() || saved()) {
+  <section aria-labelledby="decision-override">
+    <h2 id="decision-override">{{ openDesign() ? 'Answer the design question' : 'Owner override' }}</h2>
+    @if (saved()) { <p role="status">{{ design() ? 'Decision saved.' : 'Override saved.' }}</p> }
+    @if (allowed()) {
+      <form (submit)="$event.preventDefault(); saveOverride()">
+        @if (!design()) { <p class="muted">The deciding team members receive your reason in a Lesson note.</p> }
+        @if (!teamChange()) {
+          <div class="field"><label for="decision-override-choice">New outcome</label>
+            @if (value.options.length) {
+              <select id="decision-override-choice" required [value]="replacement()" [disabled]="saving()" (change)="replacement.set($any($event.target).value)">
+                <option value="">Choose an outcome</option>
+                @for (option of alternatives(); track option.id) {
+                  <option [value]="option.id">{{ option.label }}</option>
+                }
+              </select>
+            } @else {
+              <input id="decision-override-choice" required maxlength="300" [value]="replacement()" [disabled]="saving()" (input)="replacement.set($any($event.target).value)">
+            }
+          </div>
+        }
+        @if (design(); as grounds) {
+          @if (replacement() === 'waive') {
+            <label>Rule to waive
+              <select required [value]="ruleId()" [disabled]="saving()" (change)="ruleId.set($any($event.target).value)">
+                <option value="">Choose a cited rule</option>
+                @for (rule of grounds.rules; track rule.id) {
+                  <option [value]="rule.id">{{ rule.id }} · {{ rule.statement }}</option>
+                }
+              </select>
+            </label>
+          }
+        }
+        <label>Reason
+          <textarea required maxlength="1600" rows="3" [value]="reason()" [disabled]="saving()" (input)="reason.set($any($event.target).value)"></textarea>
+        </label>
+        @if (saveError()) {
+          <p role="alert">{{ saveError() }}</p>
+          <button type="button" class="btn" (click)="reload.emit()">Reload decision</button>
+        }
+        <button type="submit" class="btn" [class.btn--primary]="!teamChange()" [class.btn--danger]="teamChange()"
+          [appPendingButton]="saving()" pendingLabel="Saving…"
+          [disabled]="incomplete()">
+          {{ actionLabel() }}</button>
+      </form>
+    }
+  </section>
+}

@@ -2199,10 +2199,9 @@ already delegated service subtree. With the default token its `cpu.max` is
 `<cores * 100000> 100000`. The role aggregate and detached coding worker burst
 settings above still serve their existing purposes. Command teardown kills
 remaining residents of the test leaf. Keep `Delegate=cpu pids` and
-`DelegateSubgroup=daemon` on native host units. If the execution host cannot
-delegate, execution continues: the envelope fingerprint records
-`cgroupKind: unavailable` and `cpuMax: null`. Missing delegation does not defer
-the post-merge scheduler or claim that a worker quota was applied.
+`DelegateSubgroup=daemon` on native host units. A dedicated coding container can use its inherited
+limit as described under [Container checks](#container-checks). A coding
+daemon without either boundary reports an unavailable envelope.
 
 **Full post-merge suites (AGT-5385).** The coding host sizes each full
 `worker-test-*` leaf at launch. Routine suites, project test commands and
@@ -2503,6 +2502,40 @@ five minutes after its last request. Deploy Studio first: an older Studio
 ignores both options. The [API contract](../../system/contracts/post-merge-api.md#dedicated-host-and-load-limit)
 describes the exact rules.
 
+#### Container checks
+
+Run one coding daemon per dedicated Linux container. Give the container a
+finite hard memory limit through its runtime, private process and cgroup
+namespaces, and a read-only cgroup v2 mount at `/sys/fs/cgroup`. Keep the
+ordinary role permissions. The runner reads its own `0::` path from
+`/proc/self/cgroup`. Its leaf must expose `cgroup.procs` and a numeric
+`memory.max` in bytes. Use the same user for the daemon and the commands so
+the runner can identify and signal surviving children through `/proc`.
+
+Set `RUNNER_ROLE=coding`, `RUNNER_POST_MERGE_ENABLED=true` and
+`RUNNER_POST_MERGE_DEDICATED=true` in the role environment. Keep the existing
+load-per-core setting for this machine. Size the container for the largest
+`stages[].memory` in the project's `.agent-studio/project.yml` and leave
+headroom for the daemon, tools and file cache. The runner uses 16 GiB for a
+plan with no memory declarations. A role with a delegated worker subtree
+continues to use `worker`. A shared role or an unlimited container without
+delegation stays unavailable.
+
+After the runner rollout, drain and restart the coding role with these
+settings. Check **Capacity and leases** for **container envelope**. A sizing
+refusal includes both byte counts. Raise the runtime limit to cover the plan
+and let the runner check it again. The daemon waits for coding work to finish
+and pauses claims through the check. Keep other roles and unrelated processes
+in their own containers because their memory and events would be counted too.
+
+Check the terminal receipt for `envelope.cgroupKind: container` and
+`commandMemory`. On this mount the runner inherits the kernel limit, reads
+memory and pressure counters, and checks `cgroup.procs` for surviving command
+children. The [command memory evidence](../../system/contracts/post-merge-api.md#command-memory-evidence)
+distinguishes command deltas, the sampled run peak and the container lifetime
+peak. An OOM kill identifies a memory failure. A failed canary makes a red
+measurement inconclusive.
+
 A coding host probes the configured integration branch with its service
 account's Git credentials. Failed access produces one log line per outage for
 that repository and branch. The host backs off the probe and can resume
@@ -2540,11 +2573,16 @@ admission kept a changed branch waiting longer than its window. An admitted
 window clears its pending observation. These facts do not change a test verdict
 or create a repair card.
 
-Nightly routine checks are eligible from 02:15 until 06:15 UTC, retried each
-minute until admitted. A terminal nightly receipt for that UTC date prevents a
-second run, including after host restart. Nightly checks run even if an affected
-window already made the tip green. Release suite policy is separate. Test runs
-remain sequential within the host scheduler; all windows precede nightly work.
+The host polls each minute. Routine nightly checks normally follow windows
+between 02:15 and 06:15 UTC. From 02:15 UTC a green or red nightly result
+whose run started more than 24 hours ago gives that project the next free
+turn, also after 06:15. Admission still requires available slots, memory and
+load within the host limit. While the overdue nightly runs, a due local
+window waits. After two starts without a result the next overdue attempt
+waits until the next UTC date. The host reads stored receipts after restart.
+See [nightly admission and testing status](../../system/contracts/post-merge-api.md#nightly-admission-and-testing-status).
+Nightly checks run even if an affected window already made the tip green.
+Release suite policy is separate. Test runs remain sequential on the host.
 Observation has a two-minute deadline per project; execution retains the legacy
 three-hour window and twelve-hour nightly service limits.
 The server's existing exact-tip run fencing prevents competing executors from

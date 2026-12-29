@@ -33,7 +33,7 @@
             @for (failure of detail.value().redTests.items; track failure.testId) {
               <div class="inset">
                 <button class="link" type="button" (click)="inspect(failure)">{{ failure.name }}</button>
-                <span> · {{ failure.suite }} · {{ duration(failure.durationMs) }}</span>
+                <span>{{ failure.suite }} · {{ duration(failure.durationMs) }}</span>
                 <p>{{ failure.className }}</p>
                 <pre>{{ failure.message || 'No message recorded' }}</pre>
               </div>
@@ -210,7 +210,7 @@
       </section>
       <section class="deck-panel deck-panel--flush">
         <h2>Test suites <small>{{ result.suites.total }} suites</small></h2>
-        <app-data-grid label="Test suites" [columns]="suiteColumns" [rows]="result.suites.items" [rowId]="suiteId">
+        <app-data-grid label="Test suites" [compact]="true" [columns]="suiteColumns" [rows]="result.suites.items" [rowId]="suiteId">
           <ng-template appGridCell="suite" [appGridCellOf]="result.suites.items" let-row>
             <span class="wrap">{{ row.suite }}</span>
             @if (row.status !== 'reported') { <app-status-indicator tone="neutral" label="No result" /> }

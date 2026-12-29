@@ -1,7 +1,7 @@
 import { DatePipe } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
-import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-marker/disclosure-marker.component';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal } from '@angular/core';
+import { SectionHeaderComponent } from '@studio/ui/components/section-header/section-header.component';
 import { laneName } from '../../../../models/lane-presentation';
 import { TaskState } from '../../../../models/task.model';
 import { TaskReferenceNavigationService } from '../../../../services/task-reference-navigation.service';
@@ -33,7 +33,7 @@ const PAGE_SIZE = 20;
 @Component({
   selector: 'app-off-stable-grades',
   standalone: true,
-  imports: [DatePipe, DisclosureMarkerComponent],
+  imports: [DatePipe, SectionHeaderComponent],
   templateUrl: './off-stable-grades.html',
   styleUrl: './off-stable-grades.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -41,6 +41,7 @@ const PAGE_SIZE = 20;
 export class OffStableGradesComponent {
   private readonly http = inject(HttpClient);
   private readonly navigation = inject(TaskReferenceNavigationService);
+  readonly reloadToken = input(0);
   readonly cards = signal<readonly OffStableGradedCard[]>([]);
   readonly expanded = signal(false);
   private readonly limit = signal(PAGE_SIZE);
@@ -53,12 +54,22 @@ export class OffStableGradesComponent {
   readonly nextCount = computed(() => Math.min(PAGE_SIZE, this.openCards().length - this.shownCards().length));
   readonly laneName = laneName;
 
-  constructor() {
-    this.http.get<OffStableGradedCard[]>('/api/v1/management/host-releases/off-stable-grades').subscribe({
-      next: cards => this.cards.set(cards ?? []),
+  private readonly load = effect(onCleanup => {
+    this.reloadToken();
+    const request = this.http.get<OffStableGradedCard[]>('/api/v1/management/host-releases/off-stable-grades').subscribe({
+      next: cards => {
+        this.limit.set(PAGE_SIZE);
+        this.cards.set(cards ?? []);
+      },
       // A failed read leaves the list out rather than claiming there is none.
       error: () => this.cards.set([]),
     });
+    onCleanup(() => request.unsubscribe());
+  });
+
+  setCollapsed(collapsed: boolean): void {
+    this.expanded.set(!collapsed);
+    if (collapsed) this.limit.set(PAGE_SIZE);
   }
 
   showMore(): void { this.limit.update(limit => limit + PAGE_SIZE); }

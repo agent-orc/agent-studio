@@ -223,6 +223,7 @@
           @if (attention.decisionsPending()) { Loading decisions… }
           @else if (attention.decisionsDenied()) { Access to open decisions was denied. }
           @else if (attention.decisionCoverageIncomplete()) { Open decisions are unavailable. Refresh to try again. }
+          @else if (pinnedTeamEntries().length) { Choose a pinned decision above. }
           @else { No open decisions. }
         </p>
       }

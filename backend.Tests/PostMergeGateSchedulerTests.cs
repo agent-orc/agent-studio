@@ -202,6 +202,30 @@ public sealed class PostMergeGateSchedulerTests : IDisposable
         Assert.Single(authority.Created);
     }
 
+    [Fact]
+    public async Task GateMaintenanceKeepsNightlyDebtButDoesNotQueueAThirdOverdueStart()
+    {
+        var (scheduler, project, store, authority) = Fixture(true, true);
+        var tip = new string('a', 40);
+        RecordMeasurement(store, project, "prior", tip, "nightly", "green");
+        _clock.Advance(TimeSpan.FromHours(30));
+        var work = new PostMergeGateWork(project.DisplayName, "develop", "nightly");
+        await scheduler.PlaceAsync(project, tip, work, default);
+        for (var turn = 1; turn <= 2; turn++)
+        {
+            var id = store.Read(project.Id).GateSubjectId!;
+            RecordMeasurement(store, project, id, tip, "nightly", "inconclusive");
+            authority.Phase = GateStates.Cancelled;
+            await scheduler.MaintainAsync(default);
+        }
+
+        Assert.Equal(2, authority.Created.Count);
+        Assert.Equal(tip, store.Read(project.Id).NightlyRequiredTipSha);
+        Assert.Null(store.Read(project.Id).GateSubjectId);
+        await scheduler.PlaceAsync(project, tip, work with { Kind = "window" }, default);
+        Assert.Equal("window", authority.Created.Last().Plan.PostMerge!.Kind);
+    }
+
     [Theory]
     [InlineData("green")]
     [InlineData("red")]

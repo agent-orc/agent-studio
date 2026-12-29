@@ -14,12 +14,14 @@ public static class CredentialPattern
     /// <summary>
     /// A provider key that starts with <c>sk-</c>. It begins only where no
     /// letter, digit, underscore or hyphen stands directly before it, so
-    /// <c>task-class-routing</c> is no key. The end of an escape sequence is no
-    /// such character: serialized or colored text writes the line break, quote
-    /// or color before a key as <c>\n</c>, <c>\u0022</c>, <c>%22</c> or an ANSI code.
+    /// <c>task-class-routing</c> stays readable. Escaped ASCII characters use
+    /// the same boundary as their literal equivalents.
     /// </summary>
     public const string ProviderKey =
-        @"(?i:(?:(?<![a-z0-9_-])|(?<=\\[nrt]|\\u[0-9a-f]{4}|%[0-9a-f]{2}|\x1b\[[0-9;]*m))sk-[a-z0-9_-]{12,})";
+        @"(?i:(?:(?<![a-z0-9_-])" +
+        // Exclude the hex codes for '-', 0-9, A-Z, '_', a-z from escaped delimiters.
+        @"|(?<=(?:\\u00|\\x|%)(?!2d|3[0-9]|[46][1-9a-f]|[57][0-9a]|5f)[0-9a-f]{2})" +
+        @"|(?<=\\[nrt]|\\u(?!00)[0-9a-f]{4}|\x1b\[[0-9;]*m))sk-[a-z0-9_-]{12,})";
 
     public const string GitHubToken = @"(?i:gh[opusr]_[a-z0-9_]{12,})";
 

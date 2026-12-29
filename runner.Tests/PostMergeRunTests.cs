@@ -14,6 +14,43 @@ public sealed class PostMergeRunTests
     private static readonly DateTimeOffset Now = new(2026, 10, 27, 12, 0, 0, TimeSpan.Zero);
 
     [Theory]
+    [InlineData(2, 14, 30, false, false)]
+    [InlineData(2, 15, 30, true, true)]
+    [InlineData(2, 15, 24, false, true)]
+    [InlineData(6, 14, 20, false, true)]
+    [InlineData(6, 15, 20, false, false)]
+    [InlineData(6, 15, 30, true, true)]
+    public void NightlyAdmissionUsesUtcStartOfLastResult(int hour, int minute, int age, bool overdue, bool eligible)
+    {
+        var clock = new FakeTimeProvider(Now.AddHours(hour - 12).AddMinutes(minute));
+        var now = clock.GetUtcNow();
+        var last = new PostMergeRunRecord("previous", "one", "nightly", "tip", null, null, null,
+            0, [], [], "red", now.AddHours(-age), now.AddHours(-age + 8));
+        var state = PostMergeProjectState.Empty("one") with
+        {
+            Runs = [last, last with { Id = "w", Kind = "window", StartedAtUtc = now },
+                last with { Id = "skip", Status = "skipped", StartedAtUtc = now }],
+        };
+        var schedule = AgentStudio.OrchestrationDecisions.PostMergeNightlySchedule.Decide(state, now);
+        Assert.Equal(last.StartedAtUtc, schedule.LastResultAtUtc);
+        Assert.Equal(overdue, schedule.Overdue);
+        Assert.Equal(eligible, schedule.Eligible);
+    }
+
+    [Fact]
+    public void RecoveryOfAStaleSecondStartCannotAdmitAThirdAfterHostLoss()
+    {
+        var previous = new PostMergeRunRecord("previous", "one", "nightly", "tip", null, null, null,
+            0, [], [], "green", Now.AddHours(-30), Now.AddHours(-29));
+        var first = previous with { Id = "first", StartedAtUtc = Now.AddHours(-5), Status = "inconclusive" };
+        var active = first with { Id = "second", Status = "running", StartedAtUtc = Now.AddHours(-4), FinishedAtUtc = null };
+        var state = PostMergeProjectState.Empty("one") with { Runs = [previous, first], ActiveRun = active };
+        var schedule = AgentStudio.OrchestrationDecisions.PostMergeNightlySchedule.Decide(state, Now);
+        Assert.True(schedule.Overdue);
+        Assert.False(schedule.TakesPriority);
+    }
+
+    [Theory]
     [InlineData(29, false)]
     [InlineData(30, true)]
     [InlineData(31, true)]

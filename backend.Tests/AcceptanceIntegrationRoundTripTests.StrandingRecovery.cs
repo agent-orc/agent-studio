@@ -18,6 +18,8 @@ using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
+using AgentStudio.DecisionRecords;
+using AgentStudio.TeamMembers;
 using AgentStudio.TestSupport;
 using AgentStudio.Watcher;
 using Contract = AgentStudio.TaskServer.Contracts;
@@ -29,6 +31,82 @@ namespace AgentStudio.Tests;
 
 public sealed partial class AcceptanceIntegrationRoundTripTests
 {
+    [Theory]
+    [Trait("Category", "MachineBound")]
+    [InlineData(DesignReviewDecisions.RuleChange, "accept")]
+    [InlineData(DesignReviewDecisions.ReviewUi, "waive")]
+    public async Task Published_delivery_waits_in_human_review_for_its_design_decision(string kind, string choice)
+    {
+        var sha = PublishDelivery("design.txt", "delivered work\n");
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["TaskRepository"] = _tempDir,
+            ["DesignReviewDecisions:Mode"] = "Active",
+        }).Build();
+        var projects = new ProjectRegistry(config, NullLogger<ProjectRegistry>.Instance);
+        var store = new StudioDecisionStore(config, projects);
+        var clock = new FakeTimeProvider(new DateTimeOffset(VerificationFixtureAtUtc));
+        var decisions = new DesignReviewDecisions(store, new TeamDecisionCoordinator(store, null!, clock),
+            projects, clock, config, null!);
+        using var services = new ServiceCollection().AddLogging().AddSingleton(decisions).BuildServiceProvider();
+        var deps = Build(sha, initialState: TaskStates.AutoReview, reviewPlan: OwnBuildTestPlan(),
+            reviewVerdicts: OwnBuildTestVerdicts(), services: services, authorityClock: () => clock.GetUtcNow().UtcDateTime);
+        var card = deps.Scanner.FindJob(Slug, _watchPath)!;
+        var record = await decisions.DecideAsync(card, new DesignDecisionGrounds(kind, sha, false, "DR-23",
+            [new("DR-23", "Corner scale")], [], [], null), () => sha, _ => [], default);
+        Assert.Equal(StudioDecisionStatuses.Open, record.Status);
+
+        var stranding = StrandingFixture(deps, time: clock);
+        clock.Advance(TimeSpan.FromMinutes(45));
+        Assert.Equal(1, await stranding.Watchdog.RunOnceAsync());
+        var moved = deps.Scanner.FindJob(Slug, _watchPath)!;
+        Assert.Equal(TaskStates.HumanReview, moved.State);
+        Assert.Equal(0, Git(_repo, "merge-base", "--is-ancestor", sha, GitService.IntegrationLaneRef("develop")).Code);
+        var lane = Assert.Single(deps.Timeline.ReadAll(moved.FolderPath), entry => entry.Kind == TimelineEventKinds.LaneChanged);
+        Assert.Equal(record.Id, lane.Details!["designDecisionIds"]);
+        Assert.Contains(kind, lane.Details["designDecisionReason"]);
+        Assert.Contains(record.Question, lane.Details["designDecisionReason"]);
+        var blocked = await deps.Transitions.MoveAsync(Slug, TaskStates.Completed, _watchPath);
+        Assert.Equal(MoveJobStatus.DesignDecisionRequired, blocked.Status);
+        Assert.Contains(record.Id, blocked.Message);
+        Assert.Equal(record.Id, blocked.DesignDecision?.Id);
+        Assert.Equal(record.Question, blocked.DesignDecision?.Question);
+        Assert.Equal(kind, blocked.DesignDecision?.Kind);
+        var context = new DefaultHttpContext { RequestServices = services };
+        context.Response.Body = new MemoryStream();
+        await TaskEndpointHelpers.MoveResult(blocked).ExecuteAsync(context);
+        Assert.Equal(StatusCodes.Status409Conflict, context.Response.StatusCode);
+        context.Response.Body.Position = 0;
+        using var body = await JsonDocument.ParseAsync(context.Response.Body);
+        Assert.Equal("design-decision-required", body.RootElement.GetProperty("code").GetString());
+        Assert.Equal(blocked.Message, body.RootElement.GetProperty("error").GetString());
+        var decision = body.RootElement.GetProperty("decision");
+        Assert.Equal(record.Id, decision.GetProperty("id").GetString());
+        Assert.Equal(kind, decision.GetProperty("kind").GetString());
+        Assert.Equal(record.Question, decision.GetProperty("question").GetString());
+        Assert.True(decision.GetProperty("blocksAcceptance").GetBoolean());
+        var preview = deps.Transitions.PreviewCompletion(moved);
+        Assert.Equal(CompletionAdmissionStages.Decision, preview.Stage);
+        Assert.False(preview.OverrideAllowed);
+        Assert.Equal(MoveJobStatus.DesignDecisionRequired,
+            (await deps.Transitions.MoveAsync(Slug, TaskStates.Completed, _watchPath,
+                operatorOverride: true, reason: "I reviewed the delivery.")).Status);
+        clock.Advance(TimeSpan.FromMinutes(60));
+        Assert.Equal(0, await stranding.Watchdog.RunOnceAsync());
+        Assert.Equal(TaskStates.HumanReview, deps.Scanner.FindJob(Slug, _watchPath)!.State);
+        Assert.Single(stranding.Records.All());
+        Assert.Single(deps.Timeline.ReadAll(moved.FolderPath), entry => entry.Kind == TimelineEventKinds.LaneChanged);
+
+        Assert.True(store.Override(record, record.Timeline.Count,
+            new StudioDecisionStep("owner-override", clock.GetUtcNow().UtcDateTime, StudioDecisionStatuses.Overridden,
+                choice, "Reviewed the cited rule.", []) { RuleId = choice == "waive" ? "DR-23" : null }, []));
+        var resolved = Assert.Single(decisions.ForDelivery(moved, deps.Authority));
+        Assert.False(resolved.BlocksAcceptance);
+        Assert.Equal(choice, resolved.Choice);
+        var accepted = await deps.Transitions.MoveAsync(Slug, TaskStates.Completed, _watchPath);
+        Assert.True(accepted.Status == MoveJobStatus.Success, accepted.Message);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -455,7 +533,7 @@ public sealed partial class AcceptanceIntegrationRoundTripTests
         new("requirement-fit", "pass", "Product", "The fixture delivery answers its brief."),
     ];
 
-    private StrandingStack StrandingFixture(Deps deps, IEngineDeliveryIntegration? engine = null)
+    private StrandingStack StrandingFixture(Deps deps, IEngineDeliveryIntegration? engine = null, TimeProvider? time = null)
     {
         deps.Settings.SetBatchGate(Project, new BatchGateFormationOptions(
             Enabled: true, DocumentationOnly: false, Scope: "code"));
@@ -485,7 +563,7 @@ public sealed partial class AcceptanceIntegrationRoundTripTests
             reviewLifecycle, batches, null!, deps.Settings, deps.Pipeline,
             new AutoReviewPostProcessingQueue(), deps.Transitions, resume, escalation,
             records, receipts, deps.Configuration, NullLogger<AutoReviewStrandingWatchdog>.Instance,
-            coordinator, engine: engine);
+            coordinator, time: time, engine: engine);
         return new StrandingStack(watchdog, records, batches);
     }
 

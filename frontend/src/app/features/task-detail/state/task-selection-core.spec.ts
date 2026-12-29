@@ -151,6 +151,36 @@ describe('TaskSelectionService · board record reuse', () => {
     TestBed.tick();
   }
 
+  it('retries an interrupted design read, updates the choice and stops checking once answered', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    open(lane[0]);
+    http.expectOne(core('PROJ-A', 'a')).flush(makeCore('PROJ-A', 'a'));
+    const decision = { id: 'DEC-AGT-5074', kind: 'design.rule.change', question: 'Accept the rule?',
+      message: 'A decision is required.', choice: null, blocksAcceptance: true };
+    http.expectOne(freshDetail).flush({ info: { ...lane[0], designDecisions: [decision] } });
+    await paintDocuments();
+    vi.advanceTimersByTime(30_000);
+    http.expectOne(freshDetail).flush(null, { status: 503, statusText: 'Unavailable' });
+    expect(selection.selected()?.info.designDecisions?.[0].blocksAcceptance).toBe(true);
+    vi.advanceTimersByTime(30_000);
+    http.expectOne(freshDetail).flush({ info: { ...lane[0],
+      designDecisions: [{ ...decision, choice: 'accept', blocksAcceptance: false }] } });
+    expect(selection.selected()?.info.designDecisions?.[0].choice).toBe('accept');
+    vi.advanceTimersByTime(30_000);
+    http.expectNone(freshDetail);
+    answerLookahead();
+  });
+
+  it('cancels the pending design refresh when the card closes', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    open(lane[0]);
+    http.expectOne(core('PROJ-A', 'a')).flush(makeCore('PROJ-A', 'a'));
+    http.expectOne(freshDetail).flush({ info: { ...lane[0], designDecisions: [{ blocksAcceptance: true }] } });
+    selection.closeDetail();
+    vi.advanceTimersByTime(30_000);
+    http.expectNone(freshDetail);
+  });
+
   it('holds stale board integration until fresh detail arrives and ignores cached Git integration', async () => {
     open({ ...lane[0], integration: { status: 'pending', integrationBranch: 'develop' } } as TaskInfo);
     http.expectOne(core('PROJ-A', 'a')).flush(makeCore('PROJ-A', 'a'));

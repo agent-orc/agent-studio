@@ -367,6 +367,83 @@ public sealed class FullCheckHistoryTests(ITestOutputHelper output) : IDisposabl
     }
 
     [Fact]
+    public async Task Findings_match_the_serialized_response_rendered_by_the_project_page()
+    {
+        var store = new FullCheckStore(Database, _clock);
+        using var factory = Host(store);
+        using var client = Client(factory);
+        var project = Project(factory.Services);
+        var end = new DateTimeOffset(2026, 12, 29, 11, 0, 0, TimeSpan.Zero);
+        store.Append(project, new("broken", Sha, "nightly", end.AddMinutes(-1), end, true, []),
+            [FullCheckReport.Pack("tests", [new FullCheckCase("Demo", "case", "failed", 25, "Missing row")])]);
+
+        var json = await client.GetStringAsync(Api + "/findings");
+        var fixture = Path.Combine(AgentStudio.TestSupport.RepositoryRoot.Find(), "testdata", "full-check-findings.json");
+        using var expected = JsonDocument.Parse(await File.ReadAllTextAsync(fixture));
+        using var actual = JsonDocument.Parse(json);
+        Assert.True(JsonElement.DeepEquals(expected.RootElement, actual.RootElement), json);
+    }
+
+    [Fact]
+    public void Refused_publication_leaves_the_finding_retriable_and_the_first_saved_card_wins()
+    {
+        var store = new FullCheckStore(Database, _clock);
+        var now = _clock.GetUtcNow();
+        store.Append("demo", new("broken", Sha, "nightly", now.AddMinutes(-1), now, true, []),
+            [FullCheckReport.Pack("tests", [new FullCheckCase("Demo", "case", "failed", 25, "Missing row")])]);
+        var id = Assert.Single(store.Failures("demo")).TestId;
+
+        FindingNotes Create(Func<FailureFacts, string> publish)
+            => store.UpdateFinding("demo", id, new("card"), "Alex", publish);
+
+        Assert.Throws<InvalidOperationException>(() => Create(_ => throw new InvalidOperationException("Refused")));
+        Assert.Null(Assert.Single(new FullCheckStore(Database, _clock).Failures("demo")).Notes.Card);
+
+        // A second request can finish while the first publisher is returning.
+        var saved = Create(_ =>
+        {
+            Assert.Equal("first", Create(_ => "first").Card);
+            return "late";
+        });
+        Assert.Equal("first", saved.Card);
+        Assert.Equal("first", Assert.Single(new FullCheckStore(Database, _clock).Failures("demo")).Notes.Card);
+        Assert.Equal(saved, Create(_ => throw new InvalidOperationException("Unexpected repeat publication")));
+    }
+
+    [Fact]
+    public async Task Card_publication_allows_concurrent_annotations_and_keeps_their_values()
+    {
+        var store = new FullCheckStore(Database, _clock);
+        var now = _clock.GetUtcNow();
+        store.Append("demo", new("broken", Sha, "nightly", now.AddMinutes(-1), now, true, []),
+            [FullCheckReport.Pack("tests", [new FullCheckCase("Demo", "case", "failed", 25, "Missing row")])]);
+        var id = Assert.Single(store.Failures("demo")).TestId;
+        var publishing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var resume = new ManualResetEventSlim();
+        var update = Task.Run(() => store.UpdateFinding("demo", id, new("card"), "Alex", _ =>
+        {
+            publishing.SetResult();
+            resume.Wait(TimeSpan.FromSeconds(15));
+            return "repair";
+        }));
+        try
+        {
+            await publishing.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            var edit = Task.Run(() => store.UpdateFinding("demo", id, new("cause", "Index lag"), "Ella",
+                _ => throw new InvalidOperationException()));
+            await edit.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        finally
+        {
+            resume.Set();
+            await update;
+        }
+        var saved = Assert.Single(store.Failures("demo")).Notes;
+        Assert.Equal("Index lag", saved.Cause);
+        Assert.Equal("repair", saved.Card);
+    }
+
+    [Fact]
     public async Task Findings_require_a_red_observation_and_keep_evidence_and_actions_across_reloads()
     {
         var store = new FullCheckStore(Database, _clock);

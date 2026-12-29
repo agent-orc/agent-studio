@@ -20,7 +20,8 @@ namespace AgentStudio.Shared;
 /// </param>
 /// <param name="HostId">
 /// AGT-3840: the runner identity an <see cref="RemedyRoutes.ExecutionHosts"/>
-/// route opens; null opens the host list.
+/// route opens; null opens the host list. A <see cref="RemedyRoutes.RunnerAccess"/>
+/// route always names its runner here.
 /// </param>
 /// <param name="Capability">AGT-3840: the capability key that route focuses on that host.</param>
 public sealed record RemedyAction(
@@ -39,6 +40,10 @@ public sealed record RemedyAction(
         => new(RemedyActionKinds.Route, RemedyRoutes.ExecutionHosts, project,
             HostId: string.IsNullOrWhiteSpace(hostId) ? null : hostId.Trim(),
             Capability: string.IsNullOrWhiteSpace(capability) ? null : capability.Trim());
+
+    /// <summary>AGT-5675: open the access page of one runner at its projects. Clients offer it to the Owner only.</summary>
+    public static RemedyAction RunnerAccess(string runnerId, string project)
+        => new(RemedyActionKinds.Route, RemedyRoutes.RunnerAccess, project, HostId: runnerId);
 
     public static RemedyAction Setting(string settingKey, string project)
         => new(RemedyActionKinds.Setting, settingKey, project);
@@ -70,6 +75,9 @@ public static class RemedyRoutes
 
     /// <summary>Workspace settings, GitHub.</summary>
     public const string GitHubSettings = "github-settings";
+
+    /// <summary>The access page of the runner in <see cref="RemedyAction.HostId"/>, at the section Projects. Owner only.</summary>
+    public const string RunnerAccess = "runner-access";
 }
 
 /// <summary>Project settings a remedy can open, keyed as the settings page marks them.</summary>

@@ -1,3 +1,20 @@
+@for (decision of job().designDecisions; track decision.id) {
+  <section class="decision-blocked" [class.decision-blocked--resolved]="!decision.blocksAcceptance"
+           data-testid="design-decision" role="status">
+    <div class="decision-blocked__body">
+      <p class="decision-blocked__line decision-blocked__design">
+        <app-status-indicator [tone]="decision.blocksAcceptance ? 'warning' : 'success'" [compact]="true"
+          [label]="decision.blocksAcceptance ? 'Acceptance blocked' : 'Design decision recorded'" />
+        @if (decision.choice) { <span>{{ outcomeLabel(decision.choice) }}</span> }
+        <span>{{ decision.id }}</span>
+        <span class="decision-blocked__title">{{ decision.kind }}</span>
+      </p>
+      <p class="decision-blocked__line">
+        <a class="decision-blocked__link" [href]="'#/decisions/' + decision.id">{{ decision.question }}</a>
+      </p>
+    </div>
+  </section>
+}
 @if (blockers().length > 0) {
   <section class="decision-blocked" data-testid="decision-blocked-notice" role="status">
     <div class="decision-blocked__body">
