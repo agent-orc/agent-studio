@@ -23,6 +23,11 @@ public static class HoldScopePolicy
                     { FallbackScope = scope.Fallback };
             }).ToArray();
 
+    /// <summary>The active holds of a project state, with the awaited check its server projected on them.</summary>
+    public static IReadOnlyList<TestQuarantineHoldFact> ActiveHolds(PostMergeProjectState? state, DateTimeOffset now)
+        => state is null ? [] : ActiveHolds(state.Quarantines, now).Select(hold => hold with
+            { AwaitedCheck = state.Holds.FirstOrDefault(item => item.QuarantineId == hold.QuarantineId)?.AwaitedCheck }).ToArray();
+
     public static string? IntegrationBlock(IReadOnlyCollection<string> changedPaths,
         IReadOnlyList<TestQuarantineHoldFact> holds, string cardId, IReadOnlyList<string>? aliases = null)
     {
@@ -33,7 +38,8 @@ public static class HoldScopePolicy
             if ((aliases ?? []).Append(cardId).Any(id => MayIntegrate(changedPaths, [hold], id))) continue;
             var path = Normalize(changedPaths.First(path => Overlaps(path, hold.Scope)));
             var held = fact.Files.Contains(path, StringComparer.Ordinal) ? path : FolderOf(path);
-            return $"Quarantine {fact.QuarantineId}: {fact.Test} holds {(held.Length == 0 ? "repository root" : held)}; repair {fact.RepairCardId}.";
+            return $"Quarantine {fact.QuarantineId}: {fact.Test} holds {(held.Length == 0 ? "repository root" : held)}; repair {fact.RepairCardId}."
+                + (fact.AwaitedCheck is { } check ? " " + check : "");
         }
         return null;
     }

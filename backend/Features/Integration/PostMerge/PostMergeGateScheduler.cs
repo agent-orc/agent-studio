@@ -110,6 +110,7 @@ public sealed class PostMergeGateScheduler(IBatchGateSubjectAuthority gates, Pos
                 incidents?.ReconcileEnvelopeLineStop(project);
                 incidents?.CloseCompletedReviewIncidents(project);
                 incidents?.RecordMissedFaults(project);
+                var held = incidents?.RecordQuarantineChecks(project);
                 if (store.ReadGrant(project.Id)?.Lease.ExpiresAtUtc > clock.GetUtcNow()) continue;
                 var state = store.Read(project.Id);
                 if (state.GateSubjectId is { } subjectId)
@@ -128,6 +129,9 @@ public sealed class PostMergeGateScheduler(IBatchGateSubjectAuthority gates, Pos
                 if (first.Contains(project.Id) && LacksFullCheck(state)
                     && TestingStrategies.ExpectsPostMergeRuns(TestingStrategies.Resolve(settings.Get(project.DisplayName))))
                     state = store.RequestFreshRun(project.Id, "Studio", FreshRunReason, clock.GetUtcNow());
+                if (held is { Facts.Count: > 0 })
+                    state = incidents!.RequestQuarantineCheck(project, held,
+                        TestingStrategies.ExpectsPostMergeRuns(TestingStrategies.Resolve(settings.Get(project.DisplayName)))) ?? state;
                 if (state.PendingWindow is null && state.NightlyRequiredTipSha is null && state.FreshRun is null) continue;
                 var reason = !hosts.Gate && !hosts.Coding ? "no connected execution host"
                     : RemoteProjectRepositoryResolver.ResolveRepositoryUrl(project) is null ? "no repository configured"
