@@ -74,7 +74,7 @@ test('DR-29 panel layout', async ({ page }, info) => {
   await expect(page.getByTestId('work-overview')).toBeVisible();
   const items = await page.locator('[data-nav-item]').evaluateAll(nodes => nodes.map(node => ({
     page: node.getAttribute('data-nav-item')!,
-    area: node.closest('[role="group"]')!.getAttribute('aria-labelledby')!,
+    area: node.closest('[role="group"]')!.getAttribute('aria-labelledby')!.replace(/^studio-nav-group-/, ''),
   })));
   const scans: Scan[] = [];
   const main = page.getByTestId('studio-main');
@@ -113,6 +113,45 @@ test('DR-29 panel layout', async ({ page }, info) => {
   expect(elapsedMs, 'DR-29 browser scan duration in ms').toBeLessThan(60_000);
 });
 
+test('DR-29 detects a shifted table panel under a fixed page heading', async ({ page }) => {
+  await page.setContent(`
+    <style>
+      main { background: #eee; padding-left: 24px; }
+      section { background: white; }
+    </style>
+    <main><h1>Projects</h1><section><table><tr><td>Studio</td></tr></table></section></main>`);
+  const main = page.locator('main');
+  const reference = { area: 'work', page: 'overview', width: 1280, ...await main.evaluate(measurePanels) };
+  await page.locator('section').evaluate(panel => panel.style.marginLeft = '16px');
+  const shifted = { ...reference, page: 'projects', ...await main.evaluate(measurePanels) };
+  expect(report([reference, shifted], {}).added).toEqual([
+    'DR-29 work/projects@1280 left edge 40px differs from overview 24px',
+  ]);
+});
+
+test('DR-29 matches the same left edge fault after the reference page changes', () => {
+  const reference = { area: 'work', page: 'overview', width: 1280, left: 24, findings: [] };
+  const shifted = { ...reference, page: 'projects', left: 40 };
+  const baseline = { 'work/projects@1280': ['left edge'] };
+  expect(report([reference, shifted], baseline).added).toEqual([]);
+  const result = report([{ ...reference, page: 'journal', left: 25 }, shifted], baseline);
+  expect(result.added).toEqual([]);
+  expect(result.known).toEqual(['DR-29 work/projects@1280 left edge 40px differs from journal 25px']);
+  expect(result.stale).toEqual([]);
+  const moved = report([reference, shifted], { 'context/projects@1280': ['left edge'] });
+  expect(moved.added).toEqual(['DR-29 work/projects@1280 left edge 40px differs from overview 24px']);
+  expect(moved.stale).toEqual(['DR-29 context/projects@1280 left edge']);
+});
+
+test('DR-29 lists resolved findings and removed pages for baseline cleanup', () => {
+  const scan = { area: 'work', page: 'projects', width: 1280, left: 24, findings: ['on canvas table#projects'] };
+  const result = report([scan], {
+    'work/projects@1280': ['on canvas table#projects', 'left edge'],
+    'work/removed@390': ['on canvas ul#tasks'],
+  });
+  expect(result.stale).toEqual(['DR-29 work/projects@1280 left edge', 'DR-29 work/removed@390 on canvas ul#tasks']);
+});
+
 test('DR-29 reports each browser fault once and accepts the corrected page', async ({ page }) => {
   await page.setContent(`
     <style>
@@ -140,12 +179,12 @@ test('DR-29 reports each browser fault once and accepts the corrected page', asy
   const broken = { ...reference, page: 'new-page', ...await root.evaluate(measurePanels) };
   const faults = report([reference, broken], {});
   expect(faults.added).toEqual([
-    'DR-29 new-page@1280 on canvas table#projects',
-    'DR-29 new-page@1280 on canvas ul#tasks',
-    'DR-29 new-page@1280 on canvas canvas#trend',
-    'DR-29 new-page@1280 picture over 40% img#portrait in section#profile',
-    'DR-29 new-page@1280 outside panel button#save in section#profile',
-    'DR-29 new-page@1280 left edge 40px differs from team 20px',
+    'DR-29 context/new-page@1280 on canvas table#projects',
+    'DR-29 context/new-page@1280 on canvas ul#tasks',
+    'DR-29 context/new-page@1280 on canvas canvas#trend',
+    'DR-29 context/new-page@1280 picture over 40% img#portrait in section#profile',
+    'DR-29 context/new-page@1280 outside panel button#save in section#profile',
+    'DR-29 context/new-page@1280 left edge 40px differs from team 20px',
   ]);
   expect(await root.evaluate(measurePanels, true)).toEqual({
     left: null, findings: broken.findings.slice(3),
@@ -158,5 +197,5 @@ test('DR-29 reports each browser fault once and accepts the corrected page', asy
   });
   expect(await root.evaluate(measurePanels)).toEqual(clean);
   expect(report([reference, { ...reference, page: 'new-page' }], {}).added).toEqual([]);
-  expect(report([broken], { 'new-page@1280': [broken.findings[0]] }).added).toHaveLength(4);
+  expect(report([broken], { 'context/new-page@1280': [broken.findings[0]] }).added).toHaveLength(4);
 });

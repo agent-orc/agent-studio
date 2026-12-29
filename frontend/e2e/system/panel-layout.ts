@@ -91,8 +91,11 @@ export function measurePanels(root: Element, fullSurface = false): Measurement {
 
   // A page can have columns. Measure the outermost content, relative to the
   // editor so the sidebar and the phone drawer do not affect the comparison.
-  for (const el of root.querySelectorAll('h1,h2')) {
-    if (shown(el)) edges.push(box(panelOf(el) ?? el).left);
+  // A fixed page heading must not hide an inset table, list or chart.
+  if (!edges.length) {
+    for (const el of root.querySelectorAll('h1,h2')) {
+      if (shown(el)) edges.push(box(panelOf(el) ?? el).left);
+    }
   }
   if (!edges.length) {
     const header = Array.from(root.querySelectorAll('header')).find(shown);
@@ -111,27 +114,31 @@ export function report(scans: Scan[], baseline: Record<string, string[]>) {
   const counts: Record<string, number> = {};
   const known: string[] = [];
   const added: string[] = [];
+  const remaining = new Map(Object.entries(baseline).map(([key, entries]) => [key, [...entries]]));
   for (const scan of scans) {
-    const key = scan.page + '@' + scan.width;
-    const findings = [...scan.findings];
-    const siblings = scans.filter(other => other.area === scan.area && other.width === scan.width && other.left !== null);
-    if (scan.left !== null) {
-      const reference = siblings[0];
-      if (Math.abs(scan.left - reference.left!) > 1) {
-        findings.push('left edge ' + scan.left + 'px differs from ' + reference.page + ' ' + reference.left + 'px');
-      }
-    }
-    counts[key] = findings.length;
-    const remaining = [...(baseline[key] ?? [])];
-    for (const finding of findings) {
-      const index = remaining.indexOf(finding);
-      const line = 'DR-29 ' + key + ' ' + finding;
+    const key = scan.area + '/' + scan.page + '@' + scan.width;
+    const entries = remaining.get(key) ?? [];
+    counts[key] = 0;
+    function record(kind: string, detail = kind) {
+      counts[key]++;
+      const index = entries.indexOf(kind);
+      const line = 'DR-29 ' + key + ' ' + detail;
       if (index < 0) added.push(line);
       else {
         known.push(line);
-        remaining.splice(index, 1);
+        entries.splice(index, 1);
+      }
+    }
+
+    for (const finding of scan.findings) record(finding);
+    if (scan.left !== null) {
+      const reference = scans.find(other => other.area === scan.area && other.width === scan.width && other.left !== null);
+      if (reference?.left != null && Math.abs(scan.left - reference.left) > 1) {
+        record('left edge', 'left edge ' + scan.left + 'px differs from ' + reference.page + ' ' + reference.left + 'px');
       }
     }
   }
-  return { counts, known, added };
+  const stale = Array.from(remaining).flatMap(([key, entries]) =>
+    entries.map(entry => 'DR-29 ' + key + ' ' + entry));
+  return { counts, known, added, stale };
 }
