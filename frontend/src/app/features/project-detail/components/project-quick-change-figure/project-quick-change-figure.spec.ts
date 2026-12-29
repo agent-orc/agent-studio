@@ -4,7 +4,9 @@ import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { QuickChangeFigureView } from '../../state/quick-change-figure.model';
-import { quickChangeEstimateFixture, quickChangeFigureFixture, quickChangeShortPeriodFixture } from '../../testing/quick-change-figure-fixtures';
+import {
+  quickChangeEstimateFixture, quickChangeFigureFixture, quickChangeShortEstimateFixture, quickChangeShortPeriodFixture,
+} from '../../testing/quick-change-figure-fixtures';
 import { ProjectQuickChangeFigureComponent } from './project-quick-change-figure';
 
 const VIEW = '/api/projects/Website/deploy/quick-changes/figure';
@@ -64,11 +66,12 @@ describe('ProjectQuickChangeFigureComponent', () => {
     show(quickChangeFigureFixture({ rate: { percent: 1, changes: 300, faults: 3, estimate: false, coveredDays: 1 } }));
     expect(text('quick-figure-basis')).toBe('test runs of 1 day');
     expect(text('quick-figure-rate')).toBe('1 %. 3 of 300 changes in the last day had a fault');
+  });
 
-    fixture.componentRef.setInput('now', 3);
-    fixture.detectChanges();
-    show(quickChangeFigureFixture({ rate: { percent: 2, changes: 48, faults: 1, estimate: true, coveredDays: 12 } }));
-    expect(text('quick-figure-basis')).toBe('estimate, test runs of 12 days');
+  it('names the covered period of an estimate next to the figure and in the fault rate', () => {
+    const { text } = render(quickChangeShortEstimateFixture());
+    expect(text('quick-figure-target')).toBe('94 % sure estimate, test runs of 12 days Below the goal 3 open changes');
+    expect(text('quick-figure-rate')).toBe('2 %. An estimate until 200 changes of the last 12 days have a full check; now 48');
   });
 
   it('shows a target without an open change and without a full check', () => {

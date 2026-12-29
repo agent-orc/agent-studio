@@ -380,11 +380,21 @@ public static class MonolithTransitionAdapter
         bool owner, string? lane, DateTimeOffset now) => TestQuarantineLifecyclePolicy.RenewRefusal(entry, owner, lane, now);
     public static string? QuarantineLiftRefusal(bool owner, IReadOnlyList<RedTestLiftRun> runs)
         => TestQuarantineLifecyclePolicy.LiftRefusal(owner, runs);
+    public static int? QuarantineAwaitedCheck(IReadOnlyList<RedTestLiftRun> runs)
+        => TestQuarantineCheckPolicy.AwaitedCheck(runs);
+    public static IReadOnlyList<HeldQuarantineCheckFacts> QuarantineCheckRequest(DevelopCheckFacts develop,
+        IReadOnlyList<HeldQuarantineCheckFacts> held) => TestQuarantineCheckPolicy.Request(develop, held);
+    public static string DescribeQuarantineCheck(int? awaited, bool repairInTip, bool running, bool requested)
+        => TestQuarantineCheckPolicy.Describe(awaited, repairInTip, running, requested);
+    public static bool PostMergeWindowPending(AgentStudio.TaskServer.Contracts.PostMergeWindowObservation? window)
+        => TestQuarantineCheckPolicy.WindowPending(window);
     public static string QuarantineDevelopState(string? lineStop) => TestQuarantineLifecyclePolicy.DevelopState(lineStop);
     public static bool MayReleaseQuarantines(string? lineStop, bool held)
         => TestQuarantineLifecyclePolicy.MayCreateRelease(lineStop, held);
     public static IReadOnlyList<TestQuarantineHoldFact> ActiveQuarantineHolds(
         IReadOnlyList<ProjectTestQuarantine> entries, DateTimeOffset now) => HoldScopePolicy.ActiveHolds(entries, now);
+    public static IReadOnlyList<TestQuarantineHoldFact> ActiveQuarantineHolds(
+        AgentStudio.TaskServer.Contracts.PostMergeProjectState? state, DateTimeOffset now) => HoldScopePolicy.ActiveHolds(state, now);
     public static string? QuarantineIntegrationBlock(IReadOnlyCollection<string> paths,
         IReadOnlyList<TestQuarantineHoldFact> holds, string cardId, IReadOnlyList<string>? aliases = null)
         => HoldScopePolicy.IntegrationBlock(paths, holds, cardId, aliases);

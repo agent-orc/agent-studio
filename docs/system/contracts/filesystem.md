@@ -97,6 +97,10 @@ is not read again. A log that only grew reads the appended bytes, after the
 last 64 bytes before the old position are compared. A shrunk, replaced, or
 same-length rewritten log is read again. The `BoundedFileRead.LedgerBytes`
 window and its warning are unchanged. The cache never writes the logs.
+Background readers that need one fact per card keep it with the length, write
+time and creation time of the ledger and read the ledger again only when one of
+them changed (AGT-5681, [derived results per
+log](../../operations/api-memory.md#derived-results-per-log-agt-5681)).
 
 ### Integration worktree (AGT-2832)
 
@@ -227,7 +231,7 @@ yields suite status `no result` and supplies no verdict. A reported suite uses
 
 #### Project test history reads
 
-All four GET operations use `ProjectRead` under
+History GET operations use `ProjectRead` under
 `/api/projects/{project}/test-runs`. Project resolution follows the existing
 test-run reader. Lists return `items`, `total`, `page`, `pageSize`. The query
 defaults are `page=1&pageSize=50`. Page numbers range from 1 to 10,000,000 and
@@ -237,10 +241,36 @@ the end has an empty list.
 
 | Relative GET path | Result |
 | --- | --- |
-| `/checks` | Newest first by finish time. Each summary has `check`, `suiteCount`, `total` and `redCount`. The check carries `runId`, `commit`, `trigger`, `startedAtUtc`, `finishedAtUtc` and `finished`. Its `stages` list is empty on this route. `finished` measures execution through the planned commands, independently of pass or failure. |
-| `/checks/{runId}` | Use `check.runId`. Returns the check with `stages` (name and duration in ms), `stageCount`, `stagePage`, `suites` with status, total, passed, failed and skipped, and `redTests` with test id, suite, class, name, duration and message. `page` selects failures, `suitePage` selects suites and `stagePage` selects stages independently. Both default to 1. All three use `pageSize`. |
-| `/tests` | Sorted by suite, class and name. Each row has `testId`, `suite`, `className`, `name`, `totalMs`, `typicalMs` (arithmetic mean of available durations) and `redCount` across retained observations. `failedOnly=true` restricts the list to tests with a failure. The default is false. |
+| `/checks` | Newest first by finish time. Each summary has `check`, `suiteCount`, `total`, `redCount` and `missingSuites` (suites without a result). The check carries `runId`, `commit`, `trigger`, `startedAtUtc`, `finishedAtUtc` and `finished`. Its `stages` list is empty on this route. `finished` measures execution through the planned commands, independently of pass or failure. |
+| `/checks/{runId}` | Use `check.runId`. Returns the check with `stages` (name and duration in ms), `stageCount`, `stagePage`, `suites` with status, total, passed, failed and skipped and `measuredMs` (sum of measured test durations, null when unavailable), and `redTests` with test id, suite, class, name, duration and message. `page` selects failures, `suitePage` selects suites and `stagePage` selects stages independently. All default to 1. All three use `pageSize`. |
+| `/tests` | Sorted by suite, class and name. Each row has `testId`, `suite`, `className`, `name`, `totalMs`, `typicalMs` and `redCount`. The page adds `timingFromUtc` and `timingToUtc`, the inclusive UTC bounds from 90 days before the read through the read time. Both timings use only measured durations from checks that finished in this window. `totalMs` is their sum, or zero when none exist. `typicalMs` is their arithmetic mean, or null with fewer than five measurements. `redCount` counts all retained failures (up to 365 days). `failedOnly=true` restricts the list to tests with a retained failure. The default is false. Optional `search` matches a substring of class and name (ASCII case insensitive), `suite` is an exact suite name. Empty filters select all. `sort=total`, `sort=typical` or `sort=red` ranks the filtered population by the chosen number descending before paging. Missing and other sort values use name order. |
 | `/tests/{testId}/history` | Use the project-scoped integer `testId` from statistics or a failed case. One observation per retained check, newest first, with `runId`, `finishedAtUtc`, `outcome`, `durationMs` and `message`. Outcomes are `passed`, `failed`, `skipped`, `not run`, `no result` for missing suite evidence, or `expired` when ordinary observations have aged out. Missing measurements are null. |
+| `/checks/{runId}/cards` | Use the project check id. Returns an array of card `key` and `title`. Includes verified integration acceptances and attributed commits after the preceding check through the selected finish time. Without a predecessor this interval is empty. |
+| `/findings` | Returns `items`, the distinct `suites` and the caller's `canWrite` and `canMute` flags. Each retained red identity has `testId`, `suite`, `className`, `name`, qualified `test`, `redCount`, last failure `runId`, `lastRed`, `message`, up to 16 `recent` outcomes oldest first, `takenBy`, `cause`, `card`, `cardTitle`, `mutedUntil`, `judgment` and `open`. Unset annotations and expiry are null. The history strip uses passed, failed, skipped and no observation. |
+
+#### Full check findings
+
+`POST /api/projects/{project}/test-runs/findings/{testId}` requires
+`ProjectCardsWrite` in the resolved project. Use the positive project test id from
+a finding. A JSON body with `action` of `take` claims it for the authenticated actor,
+`cause` stores the trimmed `cause` (1 to 2,000 characters), and `card` creates
+a backlog bug once. The result is the saved `takenBy`, `cause` and internal `card`
+id. A competing claim or refused card creation returns 409. Invalid input
+returns 400, insufficient rights 403 and an unknown project or missing red
+observation 404. The findings table in `history.sqlite` follows the existing test
+identity and its retention. Older histories start with empty annotations. A
+stable project and test slug recovers the card on a repeated create.
+
+The list returns the owning card key for task links and for the existing owner-only
+`POST /api/projects/{project}/test-quarantines/start` operation. Use the qualified
+`test`, `card`, `suiteId`, failing `runId`, `kind=report-only`, an
+`incidentFingerprint` of up to 64 characters and optional `reason` up to 280
+characters. Quarantine requires a card in this project, keeps the test running
+and expires seven days after the server starts it. The list reads the active
+quarantine and its UTC expiry from the same authority. The API returns the
+created quarantine, rejects invalid names and missing cards with 400 and
+reports a policy conflict with 409. Unknown projects return 404.
+
 
 `<TaskRepository>/.metadata/move-follow-ups/` holds lane-move work that runs
 after the move answers (AGT-5318): the provenance anchor of the move and the
@@ -714,6 +744,8 @@ Each job folder uses this structure:
   .metadata/        # Application-owned sidecars (pipeline-execution.json, files.json, ...)
                     # Optional: .metadata/prompts.jsonl (raw step-call prompts)
                     # Optional: .metadata/spawned-tasks.jsonl (task-spawner dedup ledger, AGT-2028)
+  .gate-failure-clear-pending
+                    # Optional: a passing gate requested cleanup after follow-up delivery
   attachments/      # Input files supplied with the task
   intake/
     enriched-context.md
@@ -727,6 +759,16 @@ Each job folder uses this structure:
     cli-output.log.1
                     # Optional previous 10 MiB tail; ignored by workspace Git
 ```
+
+A failed gate writes `gate-failure.md` in the `attachments` folder. A passing gate
+clears that receipt unless a queued or claimed follow-up references it. In that
+case the card keeps the cleanup marker through lane moves and claim rollback.
+After the worker acknowledges the follow-up prompt or Studio drops the round,
+Studio deletes the receipt and marker once the last reference is gone. If cleanup
+fails after the round was consumed, the marker stays with the card.
+Startup reconciliation retries under the same lock as the intent writers.
+An unreadable round retains the receipt. A new failure cancels cleanup of the
+previous receipt before replacing it.
 
 All backend writers route durable CLI text through `CliOutputLogFile`. The
 active `cli-output.log` and its single `.1` rotation are each limited to 10 MiB.

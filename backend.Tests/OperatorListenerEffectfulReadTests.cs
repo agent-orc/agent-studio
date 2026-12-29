@@ -8,10 +8,25 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
-public sealed class OperatorListenerEffectfulReadTests : IDisposable
+public sealed class OperatorListenerEffectfulReadTests(OperatorListenerEffectfulReadTests.DeniedRequests host)
+    : IClassFixture<OperatorListenerEffectfulReadTests.DeniedRequests>
 {
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "operator-effects-" + Guid.NewGuid().ToString("N"));
-    private readonly FakeUpdateProcess _process = new();
+    // Each denied request must leave the runner untouched. Only the successful
+    // POST has a stream to replay, so it gets its own operation history.
+    public sealed class DeniedRequests() : SharedTestHost("operator-effects-")
+    {
+        private readonly FakeUpdateProcess _process = new();
+        public int Starts => _process.Starts;
+
+        protected override void ConfigureHost(IWebHostBuilder builder)
+            => Configure(builder, Root, _process, enabled: true);
+
+        public override Task DisposeAsync()
+        {
+            _process.Dispose();
+            return base.DisposeAsync();
+        }
+    }
 
     [Theory]
     [InlineData("POST", "/api/devtools/update-stable", null, "operator-listener-required")]
@@ -30,7 +45,7 @@ public sealed class OperatorListenerEffectfulReadTests : IDisposable
     [InlineData("GET", "/api/cli/quota", "https://foreign.test", "cross-origin-denied")]
     public async Task Tunnel_cannot_start_local_processes(string method, string path, string? origin, string error)
     {
-        using var factory = Factory();
+        var factory = host.Factory;
         using var client = Client(factory);
         using var request = new HttpRequestMessage(new HttpMethod(method), path);
         if (origin is not null) request.Headers.Add("Origin", origin);
@@ -39,7 +54,7 @@ public sealed class OperatorListenerEffectfulReadTests : IDisposable
 
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
         Assert.Contains(error, await response.Content.ReadAsStringAsync());
-        Assert.Equal(0, _process.Starts);
+        Assert.Equal(0, host.Starts);
     }
 
     [Theory]
@@ -48,14 +63,14 @@ public sealed class OperatorListenerEffectfulReadTests : IDisposable
     [InlineData("GET", "/api/devtools/fixtures/scan?apply=true")]
     public async Task Operator_port_still_refuses_foreign_origins(string method, string path)
     {
-        using var factory = Factory();
+        var factory = host.Factory;
         using var client = Client(factory, operatorPort: true);
         using var request = new HttpRequestMessage(new HttpMethod(method), path);
         request.Headers.Add("Origin", "https://foreign.test");
         using var response = await client.SendAsync(request);
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
         Assert.Contains("cross-origin-denied", await response.Content.ReadAsStringAsync());
-        Assert.Equal(0, _process.Starts);
+        Assert.Equal(0, host.Starts);
     }
 
     [Theory]
@@ -63,30 +78,33 @@ public sealed class OperatorListenerEffectfulReadTests : IDisposable
     [InlineData("https://foreign.test")]
     public async Task Get_without_a_previous_operation_never_starts_an_update(string? origin)
     {
-        using var factory = Factory();
+        var factory = host.Factory;
         using var client = Client(factory, registered: false);
         if (origin is not null) client.DefaultRequestHeaders.Add("Origin", origin);
         using var response = await client.GetAsync("/api/devtools/update-stable/stream");
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         Assert.Contains("update-stable-not-started", await response.Content.ReadAsStringAsync());
-        Assert.Equal(0, _process.Starts);
+        Assert.Equal(0, host.Starts);
     }
 
     [Fact]
     public async Task Authorized_post_starts_once_and_gets_only_subscribe_even_after_disconnect()
     {
-        using var factory = Factory();
+        using var workspace = new AgentStudio.TestSupport.TempWorkspace("update-operation");
+        using var process = new FakeUpdateProcess();
+        using var factory = new TestHostFactory().WithWebHostBuilder(builder =>
+            Configure(builder, workspace.Path, process, enabled: true));
         using var owner = Client(factory, operatorPort: true);
         owner.DefaultRequestHeaders.Add("Origin", "http://localhost:4010");
         using var reader = Client(factory, registered: false);
         using var started = await owner.PostAsync("/api/devtools/update-stable", null);
         Assert.Equal(HttpStatusCode.Accepted, started.StatusCode);
         var streamUrl = Assert.IsType<Uri>(started.Headers.Location).ToString();
-        Assert.Equal(1, _process.Starts);
+        Assert.Equal(1, process.Starts);
 
         using var duplicate = await owner.PostAsync("/api/devtools/update-stable", null);
         Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
-        Assert.Equal(1, _process.Starts);
+        Assert.Equal(1, process.Starts);
 
         using (var cancelled = new CancellationTokenSource())
         using (var subscription = await reader.GetAsync(streamUrl, HttpCompletionOption.ResponseHeadersRead, cancelled.Token))
@@ -96,15 +114,15 @@ public sealed class OperatorListenerEffectfulReadTests : IDisposable
             Assert.Equal("event: log", await lines.ReadLineAsync(cancelled.Token));
             cancelled.Cancel();
         }
-        Assert.False(_process.HasExited);
-        _process.Finish();
+        Assert.False(process.HasExited);
+        process.Finish();
         var replay = await reader.GetStringAsync(streamUrl);
         Assert.Contains("event: stdout\ndata: fake update completed", replay);
         Assert.Contains("event: done\ndata: exit code 0", replay);
         Assert.Equal(replay, await reader.GetStringAsync(streamUrl));
         // The legacy stream URL subscribes to the latest authorized operation.
         Assert.Equal(replay, await reader.GetStringAsync("/api/devtools/update-stable/stream"));
-        Assert.Equal(1, _process.Starts);
+        Assert.Equal(1, process.Starts);
         using var unknown = await reader.GetAsync("/api/devtools/update-stable/stream?operationId=" + Guid.NewGuid());
         Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
     }
@@ -112,12 +130,12 @@ public sealed class OperatorListenerEffectfulReadTests : IDisposable
     [Fact]
     public async Task Trigger_requires_registered_client_attribution()
     {
-        using var factory = Factory();
+        var factory = host.Factory;
         using var client = Client(factory, operatorPort: true, registered: false);
         using var response = await client.PostAsync("/api/devtools/update-stable", null);
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
         Assert.Contains("client-unknown", await response.Content.ReadAsStringAsync());
-        Assert.Equal(0, _process.Starts);
+        Assert.Equal(0, host.Starts);
     }
 
     [Theory]
@@ -125,12 +143,15 @@ public sealed class OperatorListenerEffectfulReadTests : IDisposable
     [InlineData("GET", "/api/devtools/update-stable/stream")]
     public async Task Feature_flag_still_gates_trigger_and_stream(string method, string path)
     {
-        using var factory = Factory(enabled: false);
+        using var workspace = new AgentStudio.TestSupport.TempWorkspace("disabled-update");
+        using var process = new FakeUpdateProcess();
+        using var factory = new TestHostFactory().WithWebHostBuilder(builder =>
+            Configure(builder, workspace.Path, process, enabled: false));
         using var client = Client(factory, operatorPort: true);
         using var response = await client.SendAsync(new HttpRequestMessage(new HttpMethod(method), path));
         Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
         Assert.Contains("DevTools:UpdateStableEnabled is false", await response.Content.ReadAsStringAsync());
-        Assert.Equal(0, _process.Starts);
+        Assert.Equal(0, process.Starts);
     }
 
     [Theory]
@@ -138,11 +159,11 @@ public sealed class OperatorListenerEffectfulReadTests : IDisposable
     [InlineData("/api/cli/quota/history?cli=claude")]
     public async Task Read_only_cli_routes_remain_available_on_the_tunnel(string path)
     {
-        using var factory = Factory();
+        var factory = host.Factory;
         using var client = Client(factory, registered: false);
         using var response = await client.GetAsync(path);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal(0, _process.Starts);
+        Assert.Equal(0, host.Starts);
     }
 
     [Theory]
@@ -159,28 +180,24 @@ public sealed class OperatorListenerEffectfulReadTests : IDisposable
             permission, 5999, 5999, "http://localhost:4010", localEffect: true));
     }
 
-    private WebApplicationFactory<Program> Factory(bool enabled = true)
+    private static void Configure(IWebHostBuilder host, string root, FakeUpdateProcess process, bool enabled)
     {
-        Directory.CreateDirectory(_root);
-        var script = Path.Combine(_root, "fake-update.sh");
+        var script = Path.Combine(root, "fake-update.sh");
         File.WriteAllText(script, "# Fake runner boundary; this file is never executed.\n");
-        return new TestHostFactory().WithWebHostBuilder(host =>
+        host.UseEnvironment("Test");
+        host.UseTestSettings(new Dictionary<string, string?>
         {
-            host.UseEnvironment("Test");
-            host.UseTestSettings(new Dictionary<string, string?>
-            {
-                ["TaskRepository"] = _root,
-                ["Security:Profile"] = SecurityProfiles.Local,
-                [OperatorListener.PortSetting] = "5999",
-                ["DevTools:UpdateStableEnabled"] = enabled ? "true" : "false",
-                ["DevTools:UpdateStableScriptPath"] = script,
-            });
-            host.ConfigureTestServices(services =>
-            {
-                TestHostFactory.RemoveBackgroundHostedServices(services);
-                services.AddSingleton<IUpdateStableProcessRunner>(_process);
-                services.AddSingleton<IStartupFilter>(new TestPortFilter());
-            });
+            ["TaskRepository"] = root,
+            ["Security:Profile"] = SecurityProfiles.Local,
+            [OperatorListener.PortSetting] = "5999",
+            ["DevTools:UpdateStableEnabled"] = enabled ? "true" : "false",
+            ["DevTools:UpdateStableScriptPath"] = script,
+        });
+        host.ConfigureTestServices(services =>
+        {
+            TestHostFactory.RemoveBackgroundHostedServices(services);
+            services.AddSingleton<IUpdateStableProcessRunner>(process);
+            services.AddSingleton<IStartupFilter>(new TestPortFilter());
         });
     }
 
@@ -207,11 +224,12 @@ public sealed class OperatorListenerEffectfulReadTests : IDisposable
         };
     }
 
-    private sealed class FakeUpdateProcess : IUpdateStableProcessRunner
+    private sealed class FakeUpdateProcess : IUpdateStableProcessRunner, IDisposable
     {
         private readonly TaskCompletionSource _exit = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public int Starts { get; private set; }
         public bool HasExited { get; private set; }
+        public void Dispose() => Finish();
         public void Finish() => _exit.TrySetResult();
 
         public async Task<int> RunAsync(string scriptPath, Action<string, string> output)
@@ -223,11 +241,5 @@ public sealed class OperatorListenerEffectfulReadTests : IDisposable
             HasExited = true;
             return 0;
         }
-    }
-
-    public void Dispose()
-    {
-        _process.Finish();
-        if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);
     }
 }

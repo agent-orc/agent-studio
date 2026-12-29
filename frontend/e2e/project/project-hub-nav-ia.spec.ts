@@ -94,7 +94,7 @@ test('collapsing a main segment hides its items and re-expanding restores them',
   await group(page, 'quality').click();
   await expect(group(page, 'quality')).toHaveAttribute('aria-expanded', 'false');
   await expect(rail(page, 'security')).toHaveCount(0);
-  await expect(rail(page, 'test-quality')).toHaveCount(0);
+  await expect(rail(page, 'builds-tests')).toHaveCount(0);
   await shot(page, '01-segment-quality-collapsed.png');
 
   await group(page, 'quality').click();

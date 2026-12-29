@@ -145,6 +145,7 @@ internal static class RunnerRegistration
                 OperatingSystem.IsWindows() ? new WindowsPowerRequest() : new NoopPowerRequest();
             return new SystemKeepAwake(request, enabled);
         });
+        registrations.AddSingleton<RunnerBindingReader>();
         registrations.AddSingleton<TaskRunnerService>();
         registrations.AddSingleton<CrashRecoveryDismissalStore>();
         registrations.AddSingleton<CrashRecoveryService>();

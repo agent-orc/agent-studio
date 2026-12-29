@@ -19,15 +19,16 @@ public sealed partial class GitFactStore
     /// ranges and run commits are immutable inserts; reachability and merges
     /// append or replace per ref; the project view row is replaced.
     /// </summary>
-    internal void WriteCardFacts(GitCardFactsWrite write, long generation)
+    internal bool WriteCardFacts(GitCardFactsWrite write, long generation)
     {
         lock (_gate)
         {
-            if (!EnsureOpen()) return;
+            if (!EnsureOpen()) return false;
             using var connection = Connect(_path!);
             using var transaction = connection.BeginTransaction(deferred: false);
             WriteCardFacts(connection, transaction, write, generation);
             transaction.Commit();
+            return true;
         }
     }
 
@@ -162,6 +163,31 @@ public sealed partial class GitFactStore
         }
     }
 
+    // A repository can have stored rows even when its generation cannot be restored.
+    internal IReadOnlyList<GitCommitIdentity> ReadCommitIdentities(string repoId)
+    {
+        if (!CanRead()) return [];
+        using var connection = Connect(_path!);
+        return ReadCommitIdentities(connection, repoId);
+    }
+
+    private static List<GitCommitIdentity> ReadCommitIdentities(SqliteConnection connection, string repoId)
+    {
+        using var command = Command(connection, null,
+            "SELECT sha, parents, author_time FROM git_commit_facts WHERE repo_id = $repo", ("$repo", repoId));
+        using var reader = command.ExecuteReader();
+        var identities = new List<GitCommitIdentity>();
+        while (reader.Read())
+        {
+            var parents = reader.GetString(1);
+            var end = parents.IndexOf(' ');
+            var firstParent = end < 0 ? parents : parents[..end];
+            identities.Add(new GitCommitIdentity(reader.GetString(0), firstParent.Length == 0 ? null : firstParent,
+                DateTimeOffset.FromUnixTimeSeconds(reader.GetInt64(2)).UtcDateTime));
+        }
+        return identities;
+    }
+
     /// <summary>Every S3 fact of a repository, for a restart. Null when the store is unavailable.</summary>
     internal GitCardFactsStored? LoadCardFacts(string repoId)
     {
@@ -169,15 +195,7 @@ public sealed partial class GitFactStore
         {
             if (!EnsureOpen()) return null;
             using var connection = Connect(_path!);
-            var commits = new List<GitCommitFact>();
-            using (var command = Command(connection, null, """
-                SELECT sha, short_sha, parents, tree, author_time, author, subject, trailers, files
-                FROM git_commit_facts WHERE repo_id = $repo
-                """, ("$repo", repoId)))
-            using (var reader = command.ExecuteReader())
-            {
-                while (reader.Read()) commits.Add(CommitRow(reader));
-            }
+            var commits = ReadCommitIdentities(connection, repoId);
 
             var tips = new Dictionary<string, string>(StringComparer.Ordinal);
             using (var command = Command(connection, null,
@@ -392,6 +410,25 @@ public sealed partial class GitFactStore
         return reader.Read() ? null : fact;
     }
 
+    /// <summary>Full SHAs only. Reuse one connection and prepared statement for all batches.</summary>
+    internal List<GitCommitFact> ReadCommits(string repoId, IReadOnlyCollection<string> shas)
+    {
+        var facts = new List<GitCommitFact>();
+        if (shas.Count == 0 || !CanRead()) return facts;
+        using var connection = Connect(_path!);
+        using var command = Command(connection, null, """
+            SELECT sha, short_sha, parents, tree, author_time, author, subject, trailers, files
+            FROM git_commit_facts WHERE repo_id = $repo AND sha IN (SELECT value FROM json_each($shas))
+            """, ("$repo", repoId), ("$shas", ""));
+        foreach (var batch in shas.Chunk(256))
+        {
+            command.Parameters["$shas"].Value = JsonSerializer.Serialize(batch.Select(sha => sha.ToLowerInvariant()));
+            using var reader = command.ExecuteReader();
+            while (reader.Read()) facts.Add(CommitRow(reader));
+        }
+        return facts;
+    }
+
     /// <summary>
     /// The stored authors of full commit SHAs, without reading the file lists
     /// (AGT-5401). Indexed read, no Git. Empty when the store cannot be read:
@@ -475,7 +512,7 @@ public sealed record GitStoredProjectView(
 
 /// <summary>Everything <see cref="GitFactStore.LoadCardFacts"/> restores for one repository.</summary>
 internal sealed record GitCardFactsStored(
-    IReadOnlyList<GitCommitFact> Commits,
+    IReadOnlyList<GitCommitIdentity> Commits,
     IReadOnlyList<(string FullRef, string Tip, IReadOnlyCollection<string> Shas)> Reachability,
     IReadOnlyDictionary<string, IReadOnlyList<string>> Ranges,
     IReadOnlyDictionary<string, IReadOnlyList<string>> RunCommits,

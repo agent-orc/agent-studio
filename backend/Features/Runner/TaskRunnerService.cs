@@ -35,6 +35,7 @@ public class TaskRunnerService : BackgroundService
     private readonly RemoteResultFinalizationService? _resultFinalization;
     private readonly AgentStudio.DecisionRecords.StudioDecisionStore? _versions;
     private readonly AgentStudio.Goals.GoalPauseReader? _goalPauses;
+    private readonly RunnerBindingReader? _runnerBindings;
     private readonly RuntimePromptService _prompts;
     private readonly TaskTransitionService _transitions;
     private readonly ProjectSettingsService _projectSettings;
@@ -211,8 +212,10 @@ public class TaskRunnerService : BackgroundService
         RemoteResultFinalizationService? resultFinalization = null,
         IntegrationConflictOwnership? conflictOwnership = null,
         AgentStudio.DecisionRecords.StudioDecisionStore? versions = null,
-        AgentStudio.Goals.GoalPauseReader? goalPauses = null)
+        AgentStudio.Goals.GoalPauseReader? goalPauses = null,
+        RunnerBindingReader? runnerBindings = null)
     {
+        _runnerBindings = runnerBindings;
         _versions = versions;
         _goalPauses = goalPauses;
         _config = config;
@@ -1488,6 +1491,9 @@ public class TaskRunnerService : BackgroundService
     /// and the starvation watchdog, so they name the hold the pickup applies.
     /// </summary>
     public AgentStudio.OrchestrationDecisions.GoalPickupDecision? GoalPickup(TaskInfo job) => _goalPauses?.Decide(job);
+
+    /// <summary>AGT-5675: why no assigned live runner may claim in this project, or null when one may.</summary>
+    public RunnerBindingBlock? RunnerBinding(string projectName) => _runnerBindings?.Read(projectName);
 
     public string ResolvePlacement(string projectName)
         => ProjectExecutionPolicy.ResolveExecutionLocation(_projectSettings.Get(projectName));

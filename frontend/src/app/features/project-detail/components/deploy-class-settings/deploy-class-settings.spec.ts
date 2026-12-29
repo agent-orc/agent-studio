@@ -23,6 +23,34 @@ describe('DeployClassSettingsComponent', () => {
     return { fixture, http, host, quick: host.querySelector<HTMLSelectElement>('#quick-changes-select')! };
   }
 
+  it('offers the server choice on Studio only and saves it with the other settings', () => {
+    const settings = { deployClass: 'K2', holdAutomatic: false, betaReleaseBy: 'owner', quickChanges: 'beta-and-master' };
+    const { host, http, fixture } = render({ ...settings, isStudio: true, canEdit: true });
+    const field = host.querySelector<HTMLSelectElement>('#quick-scope')!;
+    expect(field.value).toBe('interface');
+    field.value = 'interface-and-server';
+    field.dispatchEvent(new Event('change'));
+    host.querySelector('button')!.click();
+    const update = http.expectOne(url);
+    fixture.detectChanges();
+    expect(field.disabled).toBe(true);
+    expect(update.request.body.quickScope).toBe('interface-and-server');
+    update.flush({ ...settings, isStudio: true, quickScope: 'interface-and-server' });
+    fixture.detectChanges();
+    expect(field.disabled).toBe(false);
+    expect(field.value).toBe('interface-and-server');
+    http.verify();
+  });
+
+  it('displays the saved scope read-only for a Studio viewer', () => {
+    const { host, http } = render({ isStudio: true, canEdit: false, quickScope: 'interface-and-server' });
+    const field = host.querySelector<HTMLSelectElement>('#quick-scope')!;
+    expect(field.value).toBe('interface-and-server');
+    expect(field.disabled).toBe(true);
+    expect(host.querySelector('button')).toBeNull();
+    http.verify();
+  });
+
   it('loads the effective settings and saves the Owner selection, hold and quick changes', () => {
     const { fixture, http, host, quick } = render({
       deployClass: 'K2', holdAutomatic: false, quickChanges: 'off', quickChangesNote: null, betaReleaseBy: 'release-manager', canEdit: true,
@@ -30,6 +58,7 @@ describe('DeployClassSettingsComponent', () => {
     const select = host.querySelector<HTMLSelectElement>('#deploy-class-select')!;
     const hold = host.querySelector('input')!;
     expect(select.value).toBe('K2');
+    expect(host.querySelector('#quick-scope')).toBeNull();
     expect(quick.value).toBe('off');
     expect([...quick.options].map(option => option.text)).toEqual(['Off', 'Beta only', 'Beta and Master']);
     expect(host.textContent).toContain('Small changes go live after a short check. All tests run afterwards.');

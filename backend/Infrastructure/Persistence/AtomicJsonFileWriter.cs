@@ -90,7 +90,7 @@ public sealed class AtomicJsonFileWriter : IAtomicJsonFileWriter
     /// Work that runs in another flow, such as a request a test host serves,
     /// still flushes.
     /// </summary>
-    internal static void SuspendDiskFlushForTests() => AtomicFilePublication.SuspendDiskFlushForTests();
+    internal static IDisposable SuspendDiskFlushForTests() => AtomicFilePublication.SuspendDiskFlushForTests();
 
     public AtomicJsonFileWriter() : this(keepLastGoodBackup: false)
     {

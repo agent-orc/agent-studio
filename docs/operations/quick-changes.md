@@ -15,9 +15,9 @@ the normal way takes it back.
 
 With the target `master` the change goes [directly live in Master](#live-in-master).
 This is for urgent small corrections, for example a text on the website. The
-normal case stays Beta first. Both ways work only for applications with static files.
-Agent Studio itself has no Beta; a change of its interface goes live
-[another way](#live-in-master-of-agent-studio).
+normal case stays Beta first. These applications serve static files.
+Agent Studio itself has no Beta. Its interface and, when the Owner allows it,
+[small server changes](#quick-server-changes) can go directly to its own Master.
 
 Studio computes [how sure the live version is](#how-sure-the-live-version-is) from
 the changes whose tests are still open. A quick change waits when that would fall
@@ -137,11 +137,11 @@ The live commit is the base, also when it is itself a quick commit.
 `QuickChangePolicy` reads the changed files of the whole delivery. All of this
 must hold:
 
-- One to five files. An empty list and a list Studio could not read are refused.
+- One to five files in total, including tests and [server files](#quick-server-changes). An empty list and a list Studio could not read are refused.
 - Files are added or edited. A deleted or renamed file is refused.
-- Each file is below `frontend/src/`, `src/app/`, `src/assets/` or `public/`,
+- Each interface file is below `frontend/src/`, `src/app/`, `src/assets/` or `public/`,
   counted from the root of the repository.
-- Each file ends in `.html`, `.scss`, `.css`, `.ts`, `.svg`, `.png`, `.webp` or
+- Each interface file ends in `.html`, `.scss`, `.css`, `.ts`, `.svg`, `.png`, `.webp` or
   `.md`.
 - No file is a package or lock file, and no folder or file name starts with a dot.
 - No part of the path contains one of the excluded words below, in upper or lower
@@ -296,7 +296,7 @@ A card has one record per project, in
 
 | State | Meaning |
 |---|---|
-| `waiting` | [The live version would not be sure enough](#when-a-change-waits). No quick commit exists yet. |
+| `waiting` | [Another server change is open](#quick-server-changes) or [the live version would not be sure enough](#when-a-change-waits). No quick commit exists yet. |
 | `prepared` | The quick commit exists. Nothing is live yet. |
 | `refused` | The change does not qualify or did not go live. `reason` says why. The card goes on as a normal card. |
 | `checking` | The [short check](#the-short-check) waits for a gate host or runs there. |
@@ -352,6 +352,7 @@ AGT-5567, and for a change that never went live, it is null.
 | `atUtc` | When the healthy deploy finished, or when `studio-quick` reported the switch |
 | `previousReleaseId` | The release that was live before. Null in the Master of Studio itself |
 | `address` | The address of the target. Null in the Master of Studio itself |
+| `previousServerCommit` | The healthy commit before a server switch, null on older records and interface jobs |
 | `previousSiteSha256` | Only in the Master of Studio itself: the version the link pointed to before. Null when there was no link |
 
 A record with the target `master` also has `inBeta`, `{ releaseId, atUtc }`. It is
@@ -389,8 +390,12 @@ failed step with its reason, and the pictures with their width.
 
 ### The contract of `scripts/quick-check.sh`
 
-The script of this repository builds the interface, checks the templates and takes
-the pictures (steps `build`, `templates` and `pages`). Every other project adds
+For a server change the worker reads the quick commit against its parent and
+uses the affected-test selection to supply class-filtered .NET commands in
+`QUICK_SERVER_TESTS`, one per line. The script first builds the server (`server`)
+and runs those classes (`affected`). A failed test or missing selection ends
+the run in `check-red` and Studio offers no job. The remaining steps build the interface,
+check the templates and take the pictures (steps `build`, `templates` and `pages`). Every other project adds
 its own script with the same contract.
 
 | | |
@@ -656,25 +661,53 @@ queued, the entry can appear twice.
 
 ## Live in Master of Agent Studio
 
-Agent Studio has no Beta. The Owner decided on 27 December 2026 that small changes
-of its interface may go straight to the running Studio (AGT-5570). This is a
-deliberate exception to the rule that Production needs a green full check:
+The Owner can allow a short check for the interface and for small server changes.
+Review, integration and the full test run continue after the switch. The Owner
+[installs the host program](setup/studio-deploy.md#install-the-program-for-quick-changes).
+It asks for work every five seconds. After two minutes without a request the
+deploy settings show the note about the missing program. An interface change
+switches the link in `web-live/current` and keeps the previous files for open tabs.
 
-- It holds only for quick changes of the interface. The [rule](#the-rule) keeps
-  server files, packages, sign-in, rights, security and stored data out.
-- A green [short check](#the-short-check) is enough to go live. Review, integration
-  and all tests follow, and a red result takes the change back.
-- Every normal version, and every change of the server, still needs the green full
-  check described in [Deploy the Docker installation](setup/studio-deploy.md).
+### Quick server changes
 
-Studio cannot write the interface it runs with. The program `studio-quick` on the
-Studio host does it: it asks Studio for a job every five seconds and points the link
-`web-live/current` to another folder. No container restarts, and the version before
-stays ready in its own folder. The Owner
-[installs the program](setup/studio-deploy.md#install-the-program-for-quick-changes)
-once. While it has not asked for two minutes, the deploy settings of Agent Studio
-show the note "Quick changes need the program studio-quick on the Studio host.",
-also when quick changes are off.
+In deploy settings, the Owner selects **Beta and Master** for **Quick changes**.
+Only the project of the running installation shows **What may go quickly**.
+**Interface and texts** is the default. Choose **Also small server changes**
+after [installing the server units](setup/studio-deploy.md#install-the-units-for-quick-server-changes).
+The Owner enables `studio-quick-server.path` on the Studio host. Its dispatcher
+starts `studio-quick-server@<commit>.service` under `studio-deploy` for one checked
+request. The reporter `studio-quick.service` keeps the Docker socket hidden.
+
+**Deploy settings contract.** `GET /api/projects/{projectName}/deploy/settings`
+returns `quickScope` and `isStudio`. A missing scope reads as `interface`.
+An Owner can send `quickScope` with `PUT` to the same route. Omitting it keeps
+the saved choice. Studio records the actor and both values in the deploy audit.
+A caller without Owner rights gets 403. An unknown scope or `interface-and-server`
+for another project gets 400.
+
+**Scope.** Only Master of Studio accepts server files. Each must end in `.cs`
+below `backend/Features/`. The [same exclusions](#the-rule) apply to the delivery
+and to its replay on the live commit. Studio also refuses the folders `Security/`,
+`Deploy/` and `Git/` there, package changes, route mappings and files defining
+records stored as JSON in the data folder. `QuickChangePolicy.StoredFiles` lists
+the protected files. Its inventory test checks the list against the source.
+An unreadable patch goes through the normal checks. Sign-in, rights, deletion
+and stored data always take the normal path.
+
+**One at a time.** A second server card stays `waiting` while the first goes
+through its short check and switch, and while it is live until `tested` or
+`taken-back`. A refused or red short check frees the place. Interface cards
+keep their own five-file limit and the usual hold line.
+
+**Switch and recovery.** The host starts the API with a copy of the data and
+waits for a quiet moment. The card shows “Trial start”, “Waiting for a quiet
+moment” and “Restart”. Open tabs show “Studio restarts for about one minute”
+before the restart. They keep the notice during the outage and clear it when
+the new process answers. Studio records `live` after the healthy API identifies
+the checked commit. The live record saves `previousServerCommit` for the way back.
+A red gate, refused integration, a failed test run naming the card or Undo
+runs the same server switch to that previous version. Undo warns about the
+second restart. A take-back also removes changes built on the selected card.
 
 ### When a change goes live
 
@@ -692,7 +725,7 @@ of these hold. Otherwise the record names the reason.
 | No red result of the normal way exists | The reason under [Taken back](#taken-back) | `refused`, also while another condition holds the change back |
 | The built files are stored | The built files of the short check are no longer stored. | `refused` |
 
-### The job
+### The interface job
 
 1. The program takes the deploy lock of `studio-deploy`. If it is held, or a switch
    was interrupted, the job ends with "A deploy is running."
@@ -714,15 +747,14 @@ the same job again and every step can run twice. A job that had reached `switchi
 stays open while the lock is held, because the link may already be set.
 
 From the switch on, the quick commit is the live commit of the interface, and the
-next quick change builds on it. The server keeps the commit of the last normal
-deploy. While the two differ, the live state in the header reads "Interface <short
+next quick change builds on it. A change of the interface alone keeps the running server commit. While the two differ, the live state in the header reads "Interface <short
 commit>, server <short commit>", and `GET /api/system/version` returns
 `interfaceCommit`.
 
 ### Taken back in Master
 
 The [same cases](#taken-back) take a change back as in Beta. Studio stores the reason
-and offers a job that sets the link to the version before the change, or removes it
+and offers a job that restores any affected server and sets the link to the version before the change, or removes it
 when there was none. Changes that were built on top go with it. If the job fails,
 Studio offers it again after a minute, and the state stays `live` until then. A new
 change goes live only after the red one is gone.
@@ -745,10 +777,31 @@ The routes accept only a deploy reporter token with the scope `quick`, see
 
 | Route | Answer |
 |---|---|
-| `POST /api/instance/quick/claim` | 200 `{ id, kind, cardKey, siteSha256, previousSiteSha256, expectedLiveCommit }`, or 204 without a job. `siteSha256` null removes the link |
+| `POST /api/instance/quick/claim` | 200 `{ id, kind, cardKey, siteSha256, previousSiteSha256, expectedLiveCommit }`, or 204 without a job. Server jobs also include the fields below. A null `siteSha256` removes the link when the previous site differs |
+| `GET /api/instance/quick/{id}/bundle` | 200 Git bundle above the checked server base for a switching server job, 404 outside that job, 409 if the exact commit cannot be exported |
 | `GET /api/instance/quick/{id}/site` | 200 with `site.tar.gz` of the version in `siteSha256`; 404 for a job that is not open; 410 when the files are no longer stored |
 | `POST /api/instance/quick/{id}/report` with `{ state, currentSiteSha256, reason }` | 200 `{ state }`; 400 for an unknown state; 404 for an unknown job; 409 when Studio does not want the switch any more |
 
 `state` is `switching` directly before the link changes, then `succeeded`, `failed`
 with a `reason`, or `busy` for a held lock. `currentSiteSha256` is the version the
 link points to at that moment. The same report twice changes nothing.
+
+**Server jobs.** A claim adds `serverCommit`, `previousServerCommit`, `baseCommit`
+and `shortCheck` (the run ID, steps and pictures of the card). Older interface
+jobs have no server commit. A `switch` uses the bundle and the green check.
+A `take-back` follows the [rollback receipts](setup/studio-deploy.md#install-the-units-for-quick-server-changes)
+from the live server commit to the requested version. The host reports
+`switching`, then `trial`, `waiting` and `restart` before the interruption.
+Studio saves each step in `job.step`. The card record identifies a server change
+with `server`, its checked base with `serverBase` and a mixed change with
+`alsoInterface`.
+Repeated steps are safe. Studio answers 409 for a skipped step or a cancelled restart.
+The final `succeeded` report includes `serverCommit` and `currentSiteSha256`.
+Both must match the job and
+Studio must identify the healthy target. A failed trial reports
+`failed` once the previous version is healthy. A job survives a lost answer.
+
+**Open pages.** The Studio shell reads `GET /api/system/restart` every five
+seconds. The reply is `{ restarting: true }` before the switch and
+`{ restarting: false }` once Studio has returned. An unavailable API keeps
+the last notice. The route carries no job or credential data.

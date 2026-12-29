@@ -8,6 +8,10 @@ namespace AgentStudio.Security;
 /// </summary>
 public static class StepUpActions
 {
+    public const string FactorRemove = "factor.remove";
+    public const string DeviceMark = "device.mark";
+    public const string DeviceRemove = "device.remove";
+    public const string RoleBindingRemove = "role-binding.remove";
     public const string SessionRevoke = "session.revoke";
     public const string AuthenticatorAdd = "factor.authenticator.add";
     public const string PasskeyAdd = "factor.passkey.add";
@@ -58,7 +62,7 @@ public static class StepUpActions
 
     public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal)
     {
-        SessionRevoke, AuthenticatorAdd, PasskeyAdd, HostEnrollmentApprove, StandingGrantIssue, StandingGrantRenew,
+        FactorRemove, DeviceMark, DeviceRemove, RoleBindingRemove, SessionRevoke, AuthenticatorAdd, PasskeyAdd, HostEnrollmentApprove, StandingGrantIssue, StandingGrantRenew,
         TeamGrantsRenew, TeamGrantDurationChange, OperatorSignInConfirm, OperatorBatchDecide, OperatorApprovalDecide, SessionLimitsChange,
         AgentLifetimeLimitChange, OperatorClassRearm, ConfirmationLevelChange, BreakGlassCredentialIssue,
         BreakGlassWindowOpen, TeamMemberChange, OperatorFamilyEnable, RouteChangeConfirm, RunnerCapacityChange,
@@ -69,17 +73,24 @@ public static class StepUpActions
 }
 
 /// <summary>What one confirmation admits: a catalogued action and the parameter digest of its exact request.</summary>
-public sealed record StepUpPurpose(string Action, string Digest);
+public sealed record StepUpPurpose(string Action, string Digest)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal string? ConfirmationId { get; init; }
+}
 
 /// <summary>
 /// The purpose as a step-up request states it: the action and the request the
 /// person confirms. Studio computes the digest itself, so a caller cannot
 /// state one that belongs to other content.
 /// </summary>
+/// <param name="Action">The catalogue entry for the requested operation.</param>
+/// <param name="Method">The HTTP method of that operation.</param>
 /// <param name="Path">The escaped request path without the query.</param>
 /// <param name="Query">The escaped query as it is sent, empty for none.</param>
 /// <param name="Body">The exact request body text, empty for none.</param>
-public sealed record StepUpPurposeRequest(string? Action, string? Method, string? Path, string? Query = null, string? Body = null)
+/// <param name="ConfirmationId">The optional waiting request id, 32 hexadecimal characters from the device overview.</param>
+public sealed record StepUpPurposeRequest(string? Action, string? Method, string? Path, string? Query = null, string? Body = null, string? ConfirmationId = null)
 {
     internal static async Task<StepUpPurpose> ResolveAsync(StepUpPurposeRequest? request, CancellationToken ct)
     {
@@ -90,10 +101,12 @@ public sealed record StepUpPurposeRequest(string? Action, string? Method, string
             throw new SecurityOperationException(400, "step-up-action-unknown", "This action is not in the step-up catalogue.");
         if (string.IsNullOrWhiteSpace(request.Method) || request.Path?.StartsWith("/api/", StringComparison.OrdinalIgnoreCase) != true)
             throw new SecurityOperationException(400, "step-up-purpose-invalid", "Name the method and the API path of the action.");
+        if (request.ConfirmationId is { } id && !Guid.TryParseExact(id, "N", out _))
+            throw new SecurityOperationException(400, "confirmation-id-invalid", "Choose a waiting request from Access.");
         var query = string.IsNullOrEmpty(request.Query) || request.Query.StartsWith('?') ? request.Query : "?" + request.Query;
         var path = ParameterDigest.NormalizePath(PathString.FromUriComponent(request.Path).Value);
         var digest = await ParameterDigest.OfAsync(request.Method.Trim(), path, query, request.Body, ct);
-        return digest.Complete ? new StepUpPurpose(action, digest.Value)
+        return digest.Complete ? new StepUpPurpose(action, digest.Value) { ConfirmationId = request.ConfirmationId }
             : throw new SecurityOperationException(400, "step-up-content-too-large", "This request is too large to confirm with a second factor.");
     }
 }

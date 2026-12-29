@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import unittest.mock
 
 
 class QuickCheckTests(unittest.TestCase):
@@ -49,6 +50,20 @@ touch "$QUICK_OUTPUT_DIR/pages/board-1440.png"
             env["QUICK_OUTPUT_DIR"] = str(directory)
         return subprocess.run(["bash", "scripts/quick-check.sh"], cwd=self.root, env=env,
                               capture_output=True, text=True, timeout=10)
+
+    def test_red_selected_server_class_stops_before_the_pages(self):
+        dotnet = self.root / "dotnet"
+        dotnet.write_text('#!/bin/sh\necho "$*" >> calls\n[ "$1" = build ]\n')
+        dotnet.chmod(0o755)
+        test = 'dotnet test backend.Tests --no-build --filter "FullyQualifiedName~TitleTests"'
+        with unittest.mock.patch.dict(os.environ, QUICK_SERVER_TESTS=test):
+            run = self.run_check(self.output)
+        self.assertEqual(run.returncode, 1, run.stderr)
+        self.assertIn("FullyQualifiedName~TitleTests", (self.root / "calls").read_text())
+        steps = json.loads((self.output / "result.json").read_text())["steps"]
+        self.assertEqual([(item["name"], item["result"]) for item in steps],
+                         [("server", "passed"), ("affected", "failed")])
+        self.assertFalse((self.output / "site").exists())
 
     def test_invalid_directory(self):
         (self.output / ".existing").touch()

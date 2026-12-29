@@ -1,0 +1,29 @@
+@if (result(); as answer) {
+  <section class="device-request" role="status">
+    <strong>Confirmed on this device</strong>
+    <p>Save any one-time credentials before closing this result.</p>
+    <pre>{{ answer }}</pre>
+    <button class="btn" type="button" (click)="result.set('')">Close result</button>
+  </section>
+}
+@if (error()) { <p class="access-error" role="alert">{{ error() }}</p> }
+@for (item of devices.requests(); track item.id) {
+  <section class="device-request" data-testid="device-request">
+    <header>
+      <h4>{{ title(item) }}</h4>
+      <span class="access-hint access-numeric">Expires at {{ item.expiresAt | date:'mediumTime' }}</span>
+    </header>
+    @if (item.operation) { <p class="access-mono">{{ item.operation }}</p> }
+    <code>{{ item.method }} {{ item.path }}{{ item.query }}</code>
+    @if (details(item); as parameters) { <pre>{{ parameters }}</pre> }
+    @if (busy() && selected() === item.id) {
+      <button type="button" class="btn" [appPendingButton]="true" pendingLabel="Confirming…">Confirm request</button>
+    } @else if (selected() === item.id) {
+      <app-owner-step-up [purpose]="target()" codeLabel="Verify and confirm" (verified)="confirm()">
+        <button type="button" class="btn btn--ghost" (click)="selected.set(null)">Cancel</button>
+      </app-owner-step-up>
+    } @else {
+      <button type="button" class="btn" [disabled]="busy() || !!result()" (click)="selected.set(item.id)">Confirm request</button>
+    }
+  </section>
+}

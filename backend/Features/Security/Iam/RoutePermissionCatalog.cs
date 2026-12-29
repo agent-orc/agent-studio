@@ -203,7 +203,8 @@ public static class RoutePermissionCatalog
         Add("R", IamPermissions.SelfSession, "/api/auth/session");
         Add("R", IamPermissions.SelfSession, "/api/auth/directory");
         Add("POST", IamPermissions.SelfSession, "/api/auth/logout", "/api/auth/change-password");
-        Add("R", IamPermissions.SelfSession, "/api/auth/sessions");
+        Add("R", IamPermissions.SelfSession, "/api/auth/sessions", "/api/auth/confirming-devices");
+        Add("W", IamPermissions.SelfSession, "/api/auth/factors/**", "/api/auth/confirming-devices", "/api/auth/confirming-devices/**");
         Add("W", IamPermissions.SelfSession, "/api/auth/sessions/**", "/api/auth/totp/**", "/api/auth/step-up");
         Add("W", IamPermissions.SelfSession, "/api/auth/passkeys/register-options", "/api/auth/passkeys/register",
             "/api/auth/passkeys/step-up-options");
@@ -267,7 +268,8 @@ public static class RoutePermissionCatalog
             "/api/runner/post-merge/projects/{}/close-window");
         Add("GET", IamPermissions.WorkspaceRead, "/api/develop-states");
         Under("R", IamPermissions.ProjectRead, "/api/projects/{}/test-runs",
-            "checks", "checks/{}", "tests", "tests/{}/history");
+            "checks", "checks/{}", "tests", "tests/{}/history", "findings", "checks/{}/cards");
+        Add("POST", IamPermissions.ProjectCardsWrite, "/api/projects/{}/test-runs/findings/{}");
         Add("GET", IamPermissions.ProjectRead, "/api/projects/{}/post-merge-runs");
         // AGT-4760: the Owner's environment-fault lift and the owner or operator run-again request.
         Add("POST", IamPermissions.ProjectRunsOperate,
@@ -334,7 +336,7 @@ public static class RoutePermissionCatalog
         Add("PUT", IamPermissions.Anonymous, "/api/instance/deploy/runs/{}/steps/{}");
         // Quick interface changes in Master (AGT-5570): the routes check a reporter token with the scope quick.
         Add("POST", IamPermissions.Anonymous, "/api/instance/quick/claim", "/api/instance/quick/{}/report");
-        Add("GET", IamPermissions.Anonymous, "/api/instance/quick/{}/site");
+        Add("GET", IamPermissions.Anonymous, "/api/instance/quick/{}/site", "/api/instance/quick/{}/bundle");
         Add("*", IamPermissions.WorkspaceAdminister, "/api/instance/deploy/reporter-tokens",
             "/api/instance/deploy/reporter-tokens/{}", "/api/usage-reader-tokens", "/api/usage-reader-tokens/{}");
         Add("GET", IamPermissions.ProjectRead, "/api/projects/{}/token-usage/by-phase");

@@ -1030,7 +1030,6 @@
     "src/app/models/project-overview.model.ts#ProjectDeploymentRun",
     "src/app/models/project-overview.model.ts#ProjectEnvironmentHistory",
     "src/app/models/project-overview.model.ts#ProjectVisualEvidenceReviewStatus",
-    "src/app/models/project-overview.model.ts#TestRunRecord",
     "src/app/models/project-overview.model.ts#TestRunScope",
     "src/app/models/ready-wait-reason.ts#ReadyWaitKind",
     "src/app/models/remedy-action.model.ts#RemedyActionKind",

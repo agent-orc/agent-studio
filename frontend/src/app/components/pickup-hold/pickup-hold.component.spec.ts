@@ -3,6 +3,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { of } from 'rxjs';
 import type { PickupHoldStatus, TaskInfo } from '../../models/task.model';
+import { AuthSessionState, type AuthStatus } from '../../services/auth.service';
 import { NowTickService } from '../../services/now-tick.service';
 import { TaskService } from '../../services/task.service';
 import { RemoteHostsService, type RemoteHost } from '../../features/remote-hosts';
@@ -212,6 +213,21 @@ describe('PickupHoldComponent', () => {
     expect(setting.textContent).toContain('Open Project Settings');
     setting.click();
     expect(navigation.open).toHaveBeenCalledWith({ kind: 'setting', target: 'execution-runner', project: 'demo' });
+  });
+
+  it.each([['owner', 1], ['operator', 0]] as const)('offers the runner access page to the Owner only (%s)', async (role, ways) => {
+    TestBed.inject(AuthSessionState).status.set({ profile: 'networked', bootstrapRequired: false, authenticated: true,
+      user: { role } } as AuthStatus);
+    const root = await renderDetail({
+      classification: 'unsatisfiable', mechanism: 'runner-project-binding', unsatisfiable: true, sinceUtc: '2026-08-11T09:00:00Z',
+      reason: "hosting-01-coding is not allowed to work in Schulatlas. The Owner can add the project on the runner's access page.",
+      resolutions: [{ kind: 'allow-runner-project', label: 'Allow Schulatlas for hosting-01-coding', detail: 'Add the project.',
+        action: { kind: 'route', target: 'runner-access', project: 'Schulatlas', hostId: 'runner_1' } }],
+    });
+
+    expect(root.querySelectorAll('[data-testid="pickup-hold-link-allow-runner-project"]').length).toBe(ways);
+    expect(root.querySelectorAll('[data-testid="pickup-hold-ways-out"]').length).toBe(ways);
+    expect(root.querySelector('[data-testid="pickup-hold-reason"]')!.textContent).toContain('The Owner can add the project');
   });
 
   it('says an archived gate cannot clear by itself, and how long it has been held', () => {

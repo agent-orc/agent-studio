@@ -22,6 +22,10 @@ public static class QuickCheckPolicy
 
     private const string StepLine = "quick-check: ";
 
+    public static bool ServerStepsPassed(IReadOnlyList<QuickCheckStep>? steps)
+        => steps is not null && new[] { "server", "affected", "build", "templates", "pages" }
+            .All(name => steps.Any(step => step.Name == name && step.Result == "passed"));
+
     public static QuickCheckVerdict Decide(string commit, QuickCheckOutcome outcome, QuickCheckFiles files)
     {
         if (outcome.Result is not { } run)
@@ -32,6 +36,9 @@ public static class QuickCheckPolicy
                 _ => HostSilent,
             }, null);
         if (run.ViolatedBudget?.Name == BuildTestGateRunner.QueueBudget) return new(NoGateHost, null);
+        if (run is { Processes.Count: 0, Verdict: BuildTestGateVerdict.Fail, FailureKind: BuildTestGateFailureKind.Code,
+            FailedStepKind: VerifyCommandKind.Test })
+            return new(FirstLine(run.Reason), "affected");
         if (run.Processes.Count == 0)
             return new($"The gate host could not prepare the short check: {FirstLine(run.Reason)}", null);
 

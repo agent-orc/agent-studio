@@ -488,6 +488,16 @@ and the legacy `POST /api/runner/lease/release` (`RunLeaseReleaseRequest`).
 | `runner-salvage-failed` | The prelaunch worktree salvage failed before an agent process started. |
 | `runner-results-handling-failed` | Preparing or repairing the task results directory failed before launch. |
 
+Before the coding worker starts, the runner requests each distinct attachment
+named by the round. HTTP 404 adds one log entry with the card key and file name
+and one sentence to the CLI prompt per missing file. The runner continues with
+the other files. Any other download error stops launch. For an unexpected
+preparation error the durable runner sends
+`runner-environment-preparation-failed` and a short diagnostic on the fenced
+release. The legacy runner sends `EnvironmentFailure` and the reason on
+completion. Both use the budget above. Stop requests, lost leases, shutdown,
+and typed refusals keep their existing handling.
+
 When the project reader refuses an unsupported field, schema version, or required
 capability during preparation, the runner sends
 `outcome: "project-definition-incompatible"` and includes the parser finding in

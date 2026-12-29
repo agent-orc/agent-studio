@@ -762,6 +762,7 @@ AgentStudio.Runner.ReviewTargetMergeConflictHandoff | Singleton | AgentStudio.Ru
 AgentStudio.Runner.ReviewVerifyReceiptStore | Singleton | AgentStudio.Runner.ReviewVerifyReceiptStore
 AgentStudio.Runner.RunLivenessMonitor | Singleton | AgentStudio.Runner.RunLivenessMonitor
 AgentStudio.Runner.RunTimeoutContinuationService | Singleton | AgentStudio.Runner.RunTimeoutContinuationService
+AgentStudio.Runner.RunnerBindingReader | Singleton | AgentStudio.Runner.RunnerBindingReader
 AgentStudio.Runner.RunnerIdentity | Singleton | factory -> AgentStudio.Runner.RunnerIdentity
 AgentStudio.Runner.StableReleaseIdentity | Singleton | factory -> AgentStudio.Runner.StableReleaseIdentity
 AgentStudio.Runner.StaleProgressArchiver | Singleton | AgentStudio.Runner.StaleProgressArchiver

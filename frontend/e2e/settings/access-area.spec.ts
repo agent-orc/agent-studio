@@ -54,6 +54,13 @@ function accessState() {
   };
 }
 
+function optionalOperatorRoute(url: URL): boolean {
+  return url.pathname.startsWith('/api/auth/iam/operator-agents') || url.pathname.startsWith('/api/auth/iam/operator-approvals')
+    || url.pathname.startsWith('/api/auth/iam/operator-confirmation-levels')
+    || url.pathname.startsWith('/api/auth/audit/')
+    || url.pathname === '/api/auth/iam/operator-catalogue' || url.pathname.startsWith('/api/auth/iam/standing-grants');
+}
+
 async function stubNetworkedOwner(page: Page): Promise<ReturnType<typeof accessState>> {
   const state = accessState();
   const owner = { id: 'usr_owner', username: 'robert', displayName: 'Robert', role: 'owner', projects: [], disabled: false, mustChangePassword: false, hasFactor: true };
@@ -72,6 +79,7 @@ async function stubNetworkedOwner(page: Page): Promise<ReturnType<typeof accessS
   });
   await page.route('**/api/auth/status', route => json(route, status));
   await page.route('**/api/auth/sessions', route => json(route, []));
+  await page.route('**/api/auth/confirming-devices', route => json(route, { devices: [], hasSecurityKey: false, requests: [] }));
   await page.route('**/api/v1/studio/auth/status', route => json(route, status));
   await page.route('**/api/projects', route => route.request().method() === 'GET'
     ? json(route, [
@@ -83,10 +91,7 @@ async function stubNetworkedOwner(page: Page): Promise<ReturnType<typeof accessS
   await page.route('**/api/auth/iam/operator-approvals', route => json(route, []));
   await page.route('**/api/auth/users', route => json(route, state.users));
   // Operator agents and standing grants have their own spec (operator-agents.spec.ts); this server answers without them.
-  await page.route(url => url.pathname.startsWith('/api/auth/iam/operator-agents') || url.pathname.startsWith('/api/auth/iam/operator-approvals')
-    || url.pathname.startsWith('/api/auth/iam/operator-confirmation-levels')
-    || url.pathname.startsWith('/api/auth/audit/')
-    || url.pathname === '/api/auth/iam/operator-catalogue' || url.pathname.startsWith('/api/auth/iam/standing-grants'),
+  await page.route(optionalOperatorRoute,
     route => json(route, { message: 'Not found' }, 404));
   // Host-started enrollment requests (AGT-4482): none waiting. Unstubbed, the read answers 401 and signs the stubbed Owner out.
   await page.route('**/api/auth/runner-enrollment-requests', route => json(route, []));
@@ -750,4 +755,93 @@ test('Owner issues and revokes a project usage reader token', async ({ page }) =
   await expect(access.getByTestId('usage-reader-revoke-usage-e2e')).toHaveCount(0);
   expect(pageErrors).toEqual([]);
   expect(consoleErrors).toEqual([]);
+});
+
+test('confirming device views', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const request = {
+    id: 'a'.repeat(32), method: 'POST', path: '/api/auth/api-tokens', query: '', action: 'api-token.create',
+    body: JSON.stringify({ name: 'Release reports', role: 'viewer', projects: ['PROJ-001'] }),
+    expiresAt: '2026-12-29T14:35:00Z',
+  };
+  let marked = false;
+  let waiting = true;
+  let received = '';
+  let lastConfirmation = '';
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await stubNetworkedOwner(page);
+  await page.route('**/api/auth/iam/operator-approvals', route => json(route, []));
+  await page.route('**/api/auth/step-up', route => {
+    lastConfirmation = route.request().postDataJSON().purpose?.confirmationId;
+    return route.fulfill({ status: 204 });
+  });
+  await page.route('**/api/auth/confirming-devices', route => {
+    if (route.request().method() === 'POST') {
+      return json(route, { error: 'confirming-device-required', message: 'Confirm this on your confirming device.' }, 409);
+    }
+    return json(route, {
+      devices: marked ? [{ id: 'browser', markedAt: created, current: true }] : [],
+      hasSecurityKey: false, requests: marked && waiting ? [request] : [],
+    });
+  });
+  await page.route('**/api/auth/api-tokens', route => {
+    received = route.request().postData() ?? '';
+    waiting = false;
+    return route.fulfill({ status: 204 });
+  });
+  await page.route('**/api/auth/sessions', route => json(route, [{
+    id: 'current', current: true, device: 'This browser', address: 'Local connection', createdAt: created, lastUseAt: created,
+  }]));
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const access = await openAccess(page);
+  // Check console errors throughout the interaction after the shared Owner fixture boots.
+  page.on('console', message => {
+    if (message.type() !== 'error') return;
+    const url = message.location().url;
+    if (url.endsWith('/api/auth/confirming-devices') && message.text().includes('409')) return;
+    if (url && optionalOperatorRoute(new URL(url)) && message.text().includes('404')) return;
+    errors.push(url + ' ' + message.text());
+  });
+  const own = access.locator('#access-people');
+  await expect(access.getByText(/No confirming device is set/)).toBeVisible();
+  for (const view of ['devices', 'waiting', 'approvals']) mkdirSync(join(resultDir, view), { recursive: true });
+  const capture = async (view: string) => {
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      for (const theme of ['light', 'dark'] as const) {
+        await setTheme(page, theme);
+        if (view === 'approvals') {
+          await access.getByRole('heading', { name: /^Waiting requests/ }).evaluate(el => el.scrollIntoView({ block: 'center' }));
+          await expect(access.getByTestId('device-request')).toBeInViewport();
+          await expect(access.getByTestId('device-request').getByRole('button', { name: 'Verify and confirm' })).toBeInViewport();
+        }
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+        await page.screenshot({ path: join(resultDir, view, `after-${width}-${theme}.png`) });
+      }
+    }
+  };
+  await own.getByTestId('session-manager-toggle').click();
+  await own.getByRole('button', { name: 'Mark this browser' }).click();
+  const panel = own.getByTestId('session-manager-panel');
+  await expect(panel.getByTestId('step-up-action')).toContainText('this browser');
+  await capture('devices');
+  await panel.getByLabel('Authenticator or recovery code').fill('123456');
+  await panel.getByRole('button', { name: 'Verify and continue' }).click();
+  await expect(page.getByTestId('confirming-device-wait')).toContainText('Confirm this on your confirming device.');
+  await capture('waiting');
+  await page.getByTestId('confirming-device-wait').getByRole('button', { name: 'Close', exact: true }).last().click();
+  await own.getByTestId('session-manager-close').click();
+  marked = true;
+  await access.getByTestId('access-reload').click();
+  const row = access.getByTestId('device-request');
+  await expect(row).toContainText('Release reports');
+  await row.getByRole('button', { name: 'Confirm request' }).click();
+  await capture('approvals');
+  await row.getByLabel('Authenticator or recovery code').fill('654321');
+  await row.getByRole('button', { name: 'Verify and confirm' }).click();
+  await expect(row).toHaveCount(0);
+  expect(lastConfirmation).toBe(request.id);
+  expect(received).toBe(request.body);
+  expect(errors).toEqual([]);
 });

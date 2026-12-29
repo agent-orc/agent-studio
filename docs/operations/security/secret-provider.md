@@ -520,6 +520,15 @@ new digest that the command evidence then cites. Job-folder commits leave the
 job's `logs/` folder out. All patterns use the non-backtracking regex engine,
 so redaction time grows linearly with the input length.
 
+Review evidence, orchestrator prompts, the context digest, model selection
+receipts and the backend log hide credential shapes with one more shared
+definition, `CredentialPattern` in `contracts/TaskServer.Contracts`. Its `sk-`
+part matches only where a key can begin: no letter, digit, underscore or hyphen
+stands directly before it, so a name such as `task-class-routing` stays
+readable. A key after an escaped line break or quote (`\n`, `\u0022`, `%22`) or
+a terminal color code is still hidden. `CredentialPatternGuardTests` fails on a
+new key pattern without a left boundary.
+
 ## Studio
 
 The Secrets section is under Settings → Global → Secrets, next to Credentials

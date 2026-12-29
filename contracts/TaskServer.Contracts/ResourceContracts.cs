@@ -57,6 +57,9 @@ public sealed record TaskDto(
     string? ArchiveState = null,
     DateTime? ArchivedAt = null)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public RemoteClaimFailureResponse? RemoteClaimFailure { get; init; }
+
     // The Studio create caller has historically used the shorter id field.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Id { get; init; }
@@ -69,6 +72,8 @@ public sealed record TaskDto(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public MagazineDeliverableDeclaration? MagazineDeliverable { get; init; }
 }
+
+public sealed record RemoteClaimFailureResponse(int Attempts, string Reason);
 
 public sealed record RunnerInfrastructureFailureDto(
     string TaskKey,

@@ -2206,9 +2206,17 @@ occur. It is not a claim about tunnel transfer time.
   operator-labelled parameters, validates them through the deployment compiler,
   and previews the generated operator form before any definition is saved or run.
 - `frontend/src/app/features/project-detail/components/project-test-runs-panel/`:
-  the Test Quality run pipeline. It shows planned, running, and completed
-  commit-bound runs in product order, including scope, host, duration, result,
-  and cards attached by the backend ancestry projection. Board cards render the
+  **Builds & tests** at `#/projects/<id>/builds-tests`. The retired
+  `test-quality` and `test-runs` sections open this page. The `view` query
+  selects `overview` (default), `tests` or `red`. A `run` opens check detail.
+  A `test` id and optional display `name` open the test history. Coverage and
+  quality measures have their own owners. The overview reads summaries first,
+  then loads stage times, suites and findings independently. A completed or
+  archived repair card with a recorded delivery between the last failure and
+  a later pass establishes a real fault. A failure and a pass on the same
+  recorded commit establish a flaky test. Other failures remain undecided.
+  The recorded cause is independent of this judgment. The existing card
+  evidence projection still uses commit-bound test runs. Board cards render the
   same project-run projection as perfect, diff included, diff not included,
   pending, or no assigned run. A missing-evidence block stays absent in Backlog,
   Preparation, Ready, and an active run until an attributed delivery exists; it
@@ -2468,8 +2476,7 @@ was delivered, what changed, what is reachable, and what deserves attention.
 Machine configuration does not belong in this view. Watch path, working
 directory, repository path, CLI readiness and status, clean-context settings,
 and project sessions remain in Project Settings.
-Project regression signals remain available from the Test Quality rail rather
-than competing with the Overview's operator summary.
+Builds & tests owns the project history of full checks and failed tests.
 
 The dashboard is a projection over existing domain truths:
 
