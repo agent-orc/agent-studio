@@ -3250,7 +3250,7 @@ esac`);
       expect(await grades.evaluate(element => element.scrollWidth <= element.clientWidth), `${width} wide`).toBe(true);
       for (const theme of ['light', 'dark'] as const) {
         await setTheme(page, theme);
-        await page.screenshot({ path: join(SHOT_DIR, `graded-cards-open-${width}-${theme}.png`), animations: 'disabled' });
+        await page.screenshot({ path: join(SHOT_DIR, `graded-cards-open-${EVIDENCE_PHASE}-${width}-${theme}.png`), animations: 'disabled' });
       }
     }
     const more = grades.getByTestId('off-stable-grades-more');
@@ -3260,6 +3260,15 @@ esac`);
     await more.click();
     await expect(cards).toHaveCount(OPEN_GRADED_CARDS);
     await expect(more).toHaveCount(0);
+    await grades.getByTestId('off-stable-grades-toggle').click();
+    await grades.getByTestId('off-stable-grades-toggle').click();
+    await expect(cards).toHaveCount(20);
+    await more.click();
+    await expect(cards).toHaveCount(40);
+    const refreshed = page.waitForResponse('**/host-releases/off-stable-grades');
+    await panel.getByTestId('remote-hosts-refresh').click();
+    await refreshed;
+    await expect(cards).toHaveCount(20);
   });
 
   test('a link opens one host at its credentials, also on a narrow screen (AGT-5680)', async ({ page }) => {
@@ -3268,24 +3277,34 @@ esac`);
     const panel = page.getByTestId('remote-hosts-panel');
     const card = panel.getByTestId('remote-host-card');
     const section = card.getByTestId('remote-host-detail-section-credentials');
+    const credentialsToggle = section.getByTestId('remote-host-detail-toggle-credentials');
+    const add = section.getByRole('button', { name: 'Add Codex sign-in' });
+    const settings = '/#/workspace/settings/remote-hosts';
+    const link = (id: string) => `${settings}?host=${id}&section=credentials`;
     for (const [width, height] of [[1400, 900], [390, 844]]) {
       await page.setViewportSize({ width, height });
-      // The client id opens the same machine as its host id.
-      for (const id of ['kori-1', 'kori-coding-runner']) {
-        await page.goto('/#/board');
-        await page.goto(`/#/workspace/settings/remote-hosts?host=${id}&section=credentials`);
-        await page.reload();
+      // Boot directly on the host link, then change only the hash on the mounted panel.
+      await page.goto(link('kori-1'));
+      await page.reload();
+      for (const navigation of ['fresh', 'in-page']) {
+        if (navigation === 'in-page') {
+          await page.goto(`${settings}?host=agent-runner-01&link=tunnel`);
+          await expect(card).toHaveAttribute('data-host', 'agent-runner-01');
+          await expect(card.getByTestId('remote-host-detail-toggle-connection')).toBeInViewport();
+          await page.goto(link('kori-coding-runner'));
+        }
         await expect(card.getByTestId('remote-host-detail-row')).toContainText('kori-1');
-        if (id === 'kori-1') {
+        await expect(credentialsToggle).toHaveAttribute('aria-expanded', 'true');
+        await expect(add).toBeInViewport({ ratio: 1 });
+        await expect(credentialsToggle).toBeInViewport({ ratio: 1 });
+        await expect(credentialsToggle).toContainText('Codex: 1 of 1 signed in');
+        await expect(section.getByTestId('host-credentials-empty')).toHaveCount(0);
+        if (navigation === 'fresh') {
           for (const theme of ['light', 'dark'] as const) {
             await setTheme(page, theme);
-            await page.waitForTimeout(1_000);
             await page.screenshot({ path: join(SHOT_DIR, `credentials-link-${EVIDENCE_PHASE}-${width}-${theme}.png`), animations: 'disabled' });
           }
         }
-        await expect(section.getByTestId('remote-host-detail-toggle-credentials')).toHaveAttribute('aria-expanded', 'true');
-        await expect(section.getByRole('button', { name: 'Add Codex sign-in' })).toBeInViewport({ ratio: 1 });
-        await expect(section.getByTestId('remote-host-detail-toggle-credentials')).toBeInViewport({ ratio: 1 });
       }
       await expect(panel.getByTestId('remote-hosts-table')).toBeVisible({ visible: width === 1400 });
     }

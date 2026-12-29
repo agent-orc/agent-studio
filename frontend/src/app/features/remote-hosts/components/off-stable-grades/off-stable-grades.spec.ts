@@ -28,6 +28,7 @@ async function mount(reply: OffStableGradedCard[] | 'error') {
   }).compileComponents();
   const fixture = TestBed.createComponent(OffStableGradesComponent);
   const http = TestBed.inject(HttpTestingController);
+  fixture.detectChanges();
   const request = http.expectOne(URL);
   if (reply === 'error') request.flush(null, { status: 500, statusText: 'Failed' });
   else request.flush(reply);
@@ -38,7 +39,7 @@ async function mount(reply: OffStableGradedCard[] | 'error') {
     host.querySelector<HTMLButtonElement>(`[data-testid="${testId}"]`)!.click();
     fixture.detectChanges();
   };
-  return { host, open, click };
+  return { host, open, click, fixture, http };
 }
 
 const rowKeys = (host: HTMLElement) => [...host.querySelectorAll<HTMLElement>('[data-testid="off-stable-grade-row"]')]
@@ -48,7 +49,7 @@ describe('OffStableGradesComponent (AGT-3845)', () => {
   it('lists each card a non-Stable review role graded, with a link to the card', async () => {
     const { host, open, click } = await mount([CARD]);
     click('off-stable-grades-toggle');
-    expect(host.querySelector('[data-testid="off-stable-grades-count"]')?.textContent?.trim()).toBe('1');
+    expect(host.querySelector('[data-testid="off-stable-grades-toggle"]')?.textContent?.trim()).toMatch(/1$/);
     const row = host.querySelector('[data-testid="off-stable-grade-row"]')!;
     expect(row.getAttribute('data-task-key')).toBe('BH3-1');
     expect(row.querySelector('[data-testid="off-stable-grade-notice-text"]')?.textContent).toContain('differs from Stable 0.9.5');
@@ -69,7 +70,8 @@ describe('OffStableGradesComponent (AGT-3845)', () => {
     const { host, click } = await mount([CARD, { ...CARD, taskKey: 'BH3-2', lane: '6-completed' }]);
     const toggle = host.querySelector('[data-testid="off-stable-grades-toggle"]')!;
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
-    expect(toggle.textContent?.replace(/\s+/g, ' ').trim()).toBe('Graded by a build that is not Stable · 2');
+    expect(toggle.textContent).toContain('Graded outside Stable');
+    expect(toggle.textContent?.trim()).toMatch(/2$/);
     expect(rowKeys(host)).toEqual([]);
     click('off-stable-grades-toggle');
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
@@ -97,6 +99,26 @@ describe('OffStableGradesComponent (AGT-3845)', () => {
     click('off-stable-grades-more');
     expect(rowKeys(host)).toEqual(open);
     expect(more()).toBeUndefined();
+  });
+
+  it('returns to the first page after folding and after a new response', async () => {
+    const cards = Array.from({ length: 42 }, (_, index) => ({ ...CARD, taskKey: `review-${index}` }));
+    const { host, click, fixture, http } = await mount(cards);
+    click('off-stable-grades-toggle');
+    click('off-stable-grades-more');
+    expect(rowKeys(host)).toHaveLength(40);
+    click('off-stable-grades-toggle');
+    click('off-stable-grades-toggle');
+    expect(rowKeys(host)).toHaveLength(20);
+
+    click('off-stable-grades-more');
+    fixture.componentRef.setInput('reloadToken', 1);
+    fixture.detectChanges();
+    const refreshed = [...cards].reverse();
+    http.expectOne(URL).flush(refreshed);
+    fixture.detectChanges();
+    expect(rowKeys(host)).toEqual(refreshed.slice(0, 20).map(card => card.taskKey));
+    http.verify();
   });
 
   it('shows only the count when every card is accepted (AGT-5680)', async () => {
