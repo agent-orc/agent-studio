@@ -377,8 +377,7 @@ public sealed class BackendFileLogger : ILogger
 public static class LogRedactor
 {
     private static readonly Regex Bearer = new(@"Bearer\s+[A-Za-z0-9._\-+/=]+", RegexOptions.Compiled | RegexOptions.IgnoreCase);
-    private static readonly Regex AnthropicKey = new(@"sk-ant-[A-Za-z0-9_\-]+", RegexOptions.Compiled);
-    private static readonly Regex OpenAiKey = new(@"sk-[A-Za-z0-9]{20,}", RegexOptions.Compiled);
+    private static readonly Regex ProviderKey = new(AgentStudio.Security.CredentialPattern.ProviderKey, RegexOptions.Compiled);
     private static readonly Regex GitHubToken = new(@"gh[pousr]_[A-Za-z0-9]{20,}", RegexOptions.Compiled);
     private static readonly Regex SessionId = new(@"sessionId=[A-Za-z0-9\-]{8,}", RegexOptions.Compiled | RegexOptions.IgnoreCase);
 
@@ -387,8 +386,9 @@ public static class LogRedactor
         if (string.IsNullOrEmpty(input)) return input ?? string.Empty;
         var s = AgentStudio.Security.CredentialRedactor.Redact(input);
         s = Bearer.Replace(s, "Bearer [REDACTED]");
-        s = AnthropicKey.Replace(s, "sk-ant-[REDACTED]");
-        s = OpenAiKey.Replace(s, "sk-[REDACTED]");
+        s = ProviderKey.Replace(s, key => key.Value.StartsWith("sk-ant-", StringComparison.OrdinalIgnoreCase)
+            ? "sk-ant-[REDACTED]"
+            : "sk-[REDACTED]");
         s = GitHubToken.Replace(s, "gh*_[REDACTED]");
         s = SessionId.Replace(s, "sessionId=[REDACTED]");
         return s;

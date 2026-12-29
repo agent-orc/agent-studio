@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using System.Text;
+using AgentStudio.Security;
 
 namespace AgentStudio.Runner;
 
@@ -71,9 +72,7 @@ public sealed class PostAbortReviewStepService
         WriteIndented = true,
         DefaultIgnoreCondition = JsonIgnoreCondition.Never,
     };
-    private static readonly Regex Credential = new(
-        @"(?i)(?:sk-[a-z0-9_-]{12,}|gh[opusr]_[a-z0-9_]{12,}|(?:api[_-]?key|access[_-]?token|authorization|password|secret)\s*[:=]\s*\S+)",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    private static readonly Regex Credential = CredentialPattern.Credential;
 
     /// <summary>
     /// Run one abort-review pass and persist its evidence. Never throws on a
