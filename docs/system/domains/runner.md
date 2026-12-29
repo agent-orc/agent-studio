@@ -3879,7 +3879,12 @@ progress window debounces normal serial queue processing, including snapshots
 between claim polls. The snapshot published by
 `GET /api/runner/queue-starvation` includes the latest successful claim time,
 the stalled-progress verdict, and whether any returned card has rejection
-evidence. The board mentions a latest rejection only when that evidence exists.
+evidence. The banner at the top of Studio groups the returned cards by
+`blockReasonCode`, else `lastRejection.code`. Its headline names the largest
+group and a second line the others. `queue-wait-reasons.ts` in the banner
+component holds one sentence per code, whether a person has to act, and the
+place to act (the host in Remote hosts, or the card). A code without an entry
+there shows the server's reason text, so add the entry together with a new code.
 The watchdog emits the rate-limited `remote-ready-starvation` warning event and
 clears the acute signal when claim progress, the queue, or capacity recovers.
 For aged Ready cards without a more specific refusal, a current coding
@@ -3889,6 +3894,11 @@ reason and start time. A held runner contributes zero available slots, and
 its hold can explain starvation even when the fleet reports zero free slots.
 A recorded `completion-pending` refusal is a block cause like host disk
 pressure: the card's `causes=` entry reads `completion-pending: <reason>`.
+A project that the credential of no assigned live runner allows is a block with
+code `runner-project-binding` at once, also without free slots, and its
+`causes=` entry is the sentence of the
+[pickup hold](../../concepts/pickup-hold-visibility.md#2-the-card-names-the-state-not-only-the-wait)
+(AGT-5675).
 A claim refusal that holds on the next poll (`linked-integration-conflict`,
 `host-capability-missing`, or `lease-acquire-refused` with `Held:`, see
 `RemoteClaimDurableRefusal`) marks a passed-over queue as soon as a live Runner

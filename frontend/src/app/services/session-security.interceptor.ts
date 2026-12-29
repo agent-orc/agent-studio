@@ -20,7 +20,10 @@ export const sessionSecurityInterceptor: HttpInterceptorFn = (req, next) => {
     });
   return next(secured).pipe(catchError((error: unknown) => {
     const code = stepUpErrorCode(error);
-    if (error instanceof HttpErrorResponse && needsStepUp(error)) {
+    if (code === 'confirming-device-required') {
+      auth.waitingForDevice.set(true);
+      auth.stepUpHolder.set(null);
+    } else if (error instanceof HttpErrorResponse && needsStepUp(error)) {
       rememberRefusedRequest(error, req);
       // A confirmation for another action stays valid for its own.
       if (code === 'step-up-required') auth.stepUpHolder.set(null);

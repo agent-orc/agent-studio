@@ -32,7 +32,10 @@ public sealed record GitDiffObjectKey(string RepoId, string View, string BaseSha
         $"{RepoId}\0{View}\0{BaseSha}\0{HeadSha}\0{Options}\0{RendererVersion}")));
 
     public static GitDiffObjectKey Commit(string repoId, GitCommitFact commit)
-        => new(repoId, CommitView, commit.Parents.Count > 0 ? commit.Parents[0] : RootBase, commit.Sha);
+        => Commit(repoId, GitCommitIdentity.From(commit));
+
+    internal static GitDiffObjectKey Commit(string repoId, GitCommitIdentity commit)
+        => new(repoId, CommitView, commit.FirstParent ?? RootBase, commit.Sha);
 
     public static GitDiffObjectKey Aggregate(string repoId, IReadOnlyList<string> orderedShas)
         => new(repoId, AttributedCommitsView, "", Convert.ToHexStringLower(SHA256.HashData(

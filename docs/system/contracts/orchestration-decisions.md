@@ -1635,7 +1635,12 @@ The policy implements QD-D2 B, QD-D3 A and QD-D4 B from the
 Actions identify their account window and expire at its reset at the latest.
 The 98 percent weekly allowance is available only in the final six hours,
 with at least three projected points remaining and a fresh open five-hour
-window. The bounded plan reserves headroom and the move count for active
+window that has a projection or no usage yet. A window with a fresh reading
+that is too young for a projection counts as a known provider window
+(AGT-5553). Its state follows its measured usage. While it is `normal` it may
+receive work, up to its coding cap. It never has the state `use-before-reset`,
+because that needs a projection. A `suspicious`, `stale` or `missing` reading
+stays `unknown`. The bounded plan reserves headroom and the move count for active
 actions. Metered targets also require an explicit Owner cost budget and an
 estimated cost within the remaining budget. Applying and restoring actions
 belongs to the subsequent applier slices.
@@ -1668,5 +1673,5 @@ raised in, so a restart within that hour reproduces the published key.
 into `QuotaOrderHint` and `QuotaHold` terms. Only an applied round that was not
 undone contributes, while the mode is `rules` or `team`. A later shadow round,
 an undo, the mode `off` or `shadow`, and the action's expiry or window reset
-end them. The rule revision `quota-distribution-rules.2026.12.1` is recorded
+end them. The rule revision `quota-distribution-rules.2026.12.2` is recorded
 with each round. Hosts call these rules through `MonolithTransitionAdapter`.

@@ -134,6 +134,7 @@ function refused(error: unknown): boolean {
 export class AuthSessionState {
   /** The dialog whose confirmation the session holds; Studio keeps one at a time. */
   readonly stepUpHolder = signal<object | null>(null);
+  readonly waitingForDevice = signal(false);
   /** The person signed out, or another person signed in; an expired session does not count. */
   readonly signedOut = new Subject<void>();
   readonly status = signal<AuthStatus | null>(null);

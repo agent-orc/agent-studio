@@ -1,6 +1,8 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
 import type { PickupHoldResolution, PickupHoldStatus, TaskInfo } from '../../models/task.model';
 import { CLAUDE_CAP_HEADLINE, SIGN_IN_WAIT_HEADLINE, hostCapabilityWait, pickupHoldMechanismLabel, quotaWaitHeadline, titleCaseToken } from '../../models/ready-wait-reason';
+import { isOwnerRemedy } from '../../models/remedy-action.model';
+import { AuthSessionState } from '../../services/auth.service';
 import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { NowTickService } from '../../services/now-tick.service';
@@ -54,6 +56,7 @@ export function pickupHoldIndicatorTone(tone: string | null | undefined): Status
 export class PickupHoldComponent {
   private readonly remoteHosts = inject(RemoteHostsService, { optional: true });
   private readonly now = inject(NowTickService).now;
+  private readonly session = inject(AuthSessionState);
   readonly task = input.required<TaskInfo>();
   readonly variant = input<PickupHoldVariant>('card');
 
@@ -127,7 +130,9 @@ export class PickupHoldComponent {
     return duplicated ? null : hold.reason;
   });
 
-  readonly resolutions = computed(() => this.hold()?.resolutions ?? []);
+  /** AGT-5675: a way out only the Owner has is offered to the Owner alone; the reason names who can act. */
+  readonly resolutions = computed(() => (this.hold()?.resolutions ?? [])
+    .filter(resolution => !isOwnerRemedy(resolution.action) || this.session.owner()));
 
   readonly resolutionIdentity = (_: number, resolution: PickupHoldResolution): string =>
     `${resolution.kind}:${resolution.sourceKey ?? ''}:${resolution.targetKey ?? ''}`;

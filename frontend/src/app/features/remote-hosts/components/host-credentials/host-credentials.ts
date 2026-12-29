@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, inject, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, model, signal, untracked } from '@angular/core';
 import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-marker/disclosure-marker.component';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { RemoteHostDetailSummaryComponent } from '../remote-host-detail-summary/remote-host-detail-summary';
@@ -60,7 +60,12 @@ export class HostCredentialsComponent {
   readonly host = input.required<RemoteHost>();
   readonly now = input(Date.now());
 
-  readonly expanded = signal(false);
+  /** The host card owns the disclosure, so a link can open this section like every other one. */
+  readonly expanded = model(false);
+  /** Opening the section reads the current credentials, whoever opened it. */
+  private readonly loadOnOpen = effect(() => {
+    if (this.expanded()) untracked(() => this.credentials.load());
+  });
   readonly codexEntries = computed(() => (this.host().capabilityHealth ?? [])
     .filter(item => item.category === 'codex-sign-in' && item.isFresh)
     .map(item => ({ id: Number(item.identity), signedIn: item.credentialHealth === 'valid', inUse: item.signal === 'busy' }))
@@ -99,7 +104,6 @@ export class HostCredentialsComponent {
 
   toggleSection(): void {
     this.expanded.update(open => !open);
-    if (this.expanded()) this.credentials.load();
   }
 
   isOpen(row: CredentialViewRow): boolean {

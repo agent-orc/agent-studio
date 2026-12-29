@@ -59,7 +59,7 @@ public sealed record DistributionRoundTermsFacts(string? Mode, string? RoundId, 
 /// </summary>
 public static class QuotaDistributionRoundPolicy
 {
-    public const string RuleRevision = "quota-distribution-rules.2026.12.1";
+    public const string RuleRevision = "quota-distribution-rules.2026.12.2";
     public static readonly TimeSpan Interval = TimeSpan.FromMinutes(15);
     public static readonly TimeSpan SignalSpacing = TimeSpan.FromHours(1);
 

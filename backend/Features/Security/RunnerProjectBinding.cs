@@ -14,10 +14,19 @@ public static class RunnerProjectBinding
         => context.Items[AccessSecurityMiddleware.RunnerPrincipalItem] as RunnerPrincipal;
 
     public static bool Allows(RunnerPrincipal? runner, string? project, ProjectRegistry? registry = null)
-        => runner is null
-           || project is not null && runner.Projects.Any(bound =>
-               bound == AllProjects || ProjectAccessAuthorization.SameProject(bound, project, registry));
+        => runner is null || Allows(runner.Projects, project, registry);
+
+    /// <summary>
+    /// The same decision for an enrolled runner that sends no request right now.
+    /// An identity from before project binding keeps all projects.
+    /// </summary>
+    public static bool Allows(RunnerServiceIdentity runner, string? project, ProjectRegistry? registry)
+        => Allows(runner.Projects ?? [AllProjects], project, registry);
 
     public static bool Allows(HttpContext context, string? project, ProjectRegistry? registry = null)
         => Allows(Runner(context), project, registry);
+
+    private static bool Allows(IReadOnlyList<string> bindings, string? project, ProjectRegistry? registry)
+        => project is not null && bindings.Any(bound =>
+            bound == AllProjects || ProjectAccessAuthorization.SameProject(bound, project, registry));
 }

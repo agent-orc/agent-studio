@@ -119,7 +119,11 @@ public sealed record StudioUser
     public List<StudioPasskey> Passkeys { get; init; } = [];
 }
 
-public sealed record StudioPasskey(string Id, string Name, string PublicKey, uint SignCount, DateTime CreatedAt);
+public sealed record StudioPasskey(string Id, string Name, string PublicKey, uint SignCount, DateTime CreatedAt)
+{
+    // A missing flag on a legacy registration cannot establish device binding.
+    public bool DeviceBound { get; init; }
+}
 
 public sealed record StudioSession
 {
@@ -134,6 +138,11 @@ public sealed record StudioSession
     public string? Device { get; init; }
     public string? Address { get; init; }
     public bool SecondFactorEnrollmentOnly { get; init; }
+    public string? VerifiedDeviceId { get; init; }
+    public string? VerifiedKeyId { get; init; }
+    public bool VerifiedRecoveryCode { get; init; }
+    public string? ConfirmationRequestId { get; init; }
+    public bool ConfirmedEnrollmentStarted { get; init; }
     public DateTime? StepUpVerifiedAt { get; init; }
     /// <summary>What the confirmation at <see cref="StepUpVerifiedAt"/> admits. A mark without one admits nothing.</summary>
     public StepUpPurpose? StepUpPurpose { get; init; }
@@ -202,13 +211,20 @@ public sealed record RunnerEnrollment
     public List<string>? Projects { get; init; }
 }
 
+public sealed record ConfirmingDevice(string Id, string UserId, string Hash, DateTime MarkedAt);
+
 public sealed record SecurityState
 {
+    // One staged decision on a detached mutation. Only a successful state file replacement spends it.
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal string? ConfirmationToSpend { get; set; }
+
     /// <summary>
     /// Rights-model schema. 0 is the legacy role-per-user state; loading it
     /// migrates every user to role bindings (see <see cref="LegacyRoleMapping"/>).
     /// </summary>
     public int IamVersion { get; set; }
+    public List<ConfirmingDevice> ConfirmingDevices { get; init; } = [];
     public List<StudioUser> Users { get; init; } = [];
     public List<StudioInvitation> Invitations { get; init; } = [];
     public List<StudioSession> Sessions { get; init; } = [];
@@ -353,6 +369,8 @@ public sealed record HumanPrincipal(StudioUser User, StudioSession Session)
     /// holds an unspent step-up confirmation; the store compares the two.
     /// </summary>
     public string? RequestDigest { get; init; }
+    internal StepUpPurposeRequest? ConfirmationContent { get; init; }
+    internal string? DeviceHash { get; init; }
 }
 /// <summary>
 /// An authenticated runner credential with its SM-9 binding: the enrolled host

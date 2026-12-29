@@ -1,4 +1,5 @@
 using System.Text;
+using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.Pipeline;
 using AgentStudio.Operator;
 using Contract = AgentStudio.TaskServer.Contracts;
@@ -9,6 +10,7 @@ namespace AgentStudio.Tasks;
 internal static class DeliveryFailureEvidence
 {
     internal const string RelativePath = "attachments/gate-failure.md";
+    private const string DeferredClear = ".gate-failure-clear-pending";
     internal const string Heading = "## Delivery failure evidence";
 
     internal static string Gate(BuildTestGateResult gate)
@@ -96,10 +98,13 @@ internal static class DeliveryFailureEvidence
     internal static void Write(string folder, string text)
     {
         var path = Path.Combine(folder, RelativePath);
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var temporary = path + ".tmp-" + Guid.NewGuid().ToString("N");
-        File.WriteAllText(temporary, text);
-        File.Move(temporary, path, overwrite: true);
+        lock (TaskJsonFile.SyncRoot(folder))
+        {
+            // Cancel cleanup only once the replacement has been fully written.
+            AtomicFilePublication.Replace(path, ParentDirectoryPolicy.Create,
+                stream => stream.Write(Encoding.UTF8.GetBytes(text)),
+                beforePublish: () => File.Delete(Path.Combine(folder, DeferredClear)));
+        }
     }
 
     internal static string? Read(string folder)
@@ -145,7 +150,73 @@ internal static class DeliveryFailureEvidence
 
     private static void Clear(string folder)
     {
-        var path = Path.Combine(folder, RelativePath);
-        if (File.Exists(path)) File.Delete(path);
+        lock (TaskJsonFile.SyncRoot(folder))
+        {
+            var path = Path.Combine(folder, RelativePath);
+            if (!File.Exists(path)) return;
+            if (CanClear(folder))
+            {
+                DeleteReceipt(folder);
+                return;
+            }
+
+            var marker = Path.Combine(folder, DeferredClear);
+            if (!File.Exists(marker))
+                AtomicFilePublication.TryCreate(marker, ParentDirectoryPolicy.MustExist, _ => { });
+        }
+    }
+
+    // The start receipt is durable before intent removal. A cleanup failure leaves
+    // the marker for startup reconciliation, even when both intents are gone.
+    internal static bool FinishDeferredClear(string folder)
+    {
+        var marker = Path.Combine(folder, DeferredClear);
+        if (!File.Exists(marker)) return true;
+        lock (TaskJsonFile.SyncRoot(folder))
+        {
+            if (!File.Exists(marker)) return true;
+            try
+            {
+                if (CanClear(folder)) DeleteReceipt(folder);
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                SilentCatch.Note(ex, "DeliveryFailureEvidence: deferred cleanup failed");
+                return false;
+            }
+        }
+    }
+
+    private static void DeleteReceipt(string folder)
+    {
+        File.Delete(Path.Combine(folder, RelativePath));
+        File.Delete(Path.Combine(folder, DeferredClear));
+    }
+
+    private static bool CanClear(string folder)
+        => CanClear(ReadRoundPrompt(folder, "pending-intent.json"),
+            ReadRoundPrompt(folder, "pending-intent.consumed.json"));
+
+    // An absent round has an empty prompt. A null prompt means delivery is uncertain.
+    internal static bool CanClear(string? queuedPrompt, string? claimedPrompt)
+        => queuedPrompt is not null && claimedPrompt is not null
+            && !queuedPrompt.Contains(RelativePath, StringComparison.Ordinal)
+            && !claimedPrompt.Contains(RelativePath, StringComparison.Ordinal);
+
+    private static string? ReadRoundPrompt(string folder, string file)
+    {
+        try
+        {
+            var intent = System.Text.Json.JsonSerializer.Deserialize<PendingIntent>(
+                File.ReadAllText(Path.Combine(folder, file)), TaskJsonFile.ReadOpts);
+            return intent?.Prompt;
+        }
+        catch (FileNotFoundException) { return string.Empty; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            SilentCatch.Note(ex, "DeliveryFailureEvidence: retaining input for unreadable round");
+            return null;
+        }
     }
 }

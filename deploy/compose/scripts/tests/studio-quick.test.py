@@ -67,6 +67,8 @@ class Studio:
 
             def answer(self, status, body=b"", kind="application/json"):
                 self.send_response(status)
+                if self.path == "/healthz":
+                    self.send_header("X-Agent-Studio-Commit", studio.commit)
                 self.send_header("Content-Type", kind)
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
@@ -82,17 +84,23 @@ class Studio:
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"] or 0)) or "null")
                 if not self.allowed():
                     return
+                if getattr(studio, "silent", False):
+                    return self.answer(503)
                 if self.path == "/api/instance/quick/claim":
                     return self.answer(200, json.dumps(studio.jobs[0]).encode()) if studio.jobs else self.answer(204)
                 studio.reports.append(body)
                 studio.unlocked |= studio.can_lock()
                 if body["state"] == "switching" and studio.refuse_switch:
                     return self.answer(409)
-                if body["state"] != "switching" and not (body["state"] == "busy" and studio.keeps_busy):
+                if body["state"] not in ("switching", "trial", "waiting", "restart") and not (body["state"] == "busy" and studio.keeps_busy):
                     studio.jobs.pop(0)
                 self.answer(200, b"{}")
 
             def do_GET(self):
+                if self.path == "/healthz":
+                    return self.answer(200, b"healthy")
+                if self.path.endswith("/bundle") and self.allowed():
+                    return self.answer(200, b"checked bundle")
                 if self.path.startswith("/api/instance/quick/"):
                     if self.allowed():
                         site = studio.sites.get(studio.jobs[0]["siteSha256"])
@@ -199,6 +207,40 @@ class QuickTests(unittest.TestCase):
         self.studio.reports.clear()
         self.assertEqual(self.host.link, digest)
         return digest
+
+    def test_short_server_reports_survive_a_minute_without_the_api(self):
+        self.studio.offer(None)
+        job = self.studio.jobs[0]
+        job.update(id="a" * 32, serverCommit="b" * 40, previousServerCommit="a" * 40, baseCommit="a" * 40,
+                   shortCheck={"runId": "check", "steps": [{"name": step, "result": "passed"} for step in
+                               ["server", "affected", "build", "templates", "pages"]]})
+        self.studio.commit = job["previousServerCommit"]
+        state = self.host.state
+        folder = state / job["id"]
+        request = state / "pending"
+        self.assertEqual(self.host.once(self.studio), (0, ""))
+        self.assertEqual(json.loads(request.read_text())["commit"], job["serverCommit"])
+        self.assertEqual((folder / "commit.bundle").read_bytes(), b"checked bundle")
+        # Stand-in for the installed script. Each host round starts a fresh reporter process.
+        stand_in = state / "deploy"
+        stand_in.write_text("#!/bin/sh\nset -eu\nfor step in trial waiting restart; do touch \"$1/$step\"; done\n")
+        subprocess.run(["sh", stand_in, folder], check=True)
+        self.assertEqual(self.host.once(self.studio)[0], 0)
+        self.assertTrue((folder / "restart.sent").exists())
+        self.studio.silent = True
+        (folder / "ended").write_text('{"result":"success"}')
+        request.unlink()
+        since = time.monotonic()
+        self.assertEqual(self.host.once(self.studio)[0], 1)
+        time.sleep(max(0, 60 - (time.monotonic() - since)))
+        self.assertTrue((folder / "ended").exists())
+        self.studio.silent = False
+        self.studio.commit = job["serverCommit"]
+        self.assertEqual(self.host.once(self.studio)[0], 0)
+        self.assertEqual([report["state"] for report in self.studio.reports],
+                         ["switching", "trial", "waiting", "restart", "succeeded"])
+        self.assertEqual(self.studio.reports[-1]["serverCommit"], job["serverCommit"])
+        self.assertFalse(folder.exists())
 
     def test_a_change_goes_live_and_open_tabs_keep_the_files_of_the_version_before(self):
         first = self.live("QUICKAAA")
@@ -368,6 +410,13 @@ class UnitTests(unittest.TestCase):
             if line and line[0] not in "#[":
                 name, value = line.split("=", 1)
                 self.settings.setdefault(name, []).append(value)
+
+    def test_the_server_unit_uses_the_installed_scripts_and_the_deploy_account(self):
+        template = (UNIT.parent / "studio-quick-server@.service").read_text()
+        self.assertIn("User=studio-deploy", template)
+        self.assertIn("/current/deploy/compose/scripts/studio-deploy --server-only --commit %i --short-check", template)
+        self.assertIn("studio-quick-server-dispatch.service", (UNIT.parent / "studio-quick-server.path").read_text())
+        self.assertNotIn("docker.sock", template)
 
     def test_account_and_rights(self):
         settings = self.settings

@@ -1,3 +1,5 @@
+using AgentStudio.Security;
+
 namespace AgentStudio.TestRuns;
 
 public static class TestRunEndpoints
@@ -5,6 +7,10 @@ public static class TestRunEndpoints
     public static void MapTestRunEndpoints(this WebApplication app)
     {
         const string root = "/api/projects/{project}/test-runs";
+        app.MapGet(root + "/findings", TestFindingEndpoints.List);
+        app.MapGet(root + "/checks/{runId}/cards", TestFindingEndpoints.Cards);
+        app.MapPost(root + "/findings/{testId}", TestFindingEndpoints.Update)
+            .RequirePermission(IamPermissions.ProjectCardsWrite);
         app.MapGet(root + "/checks", (string project, int? page, int? pageSize, TestRunService runs, FullCheckStore store)
             => Read(project, page, pageSize, runs, (id, number, size) => store.List(id, number, size)));
         app.MapGet(root + "/checks/{runId}", (string project, string runId, int? page, int? pageSize,
@@ -12,9 +18,10 @@ public static class TestRunEndpoints
             => Read(project, page, pageSize, runs, (id, number, size) =>
                 store.Detail(id, runId, number, size, suitePage ?? 1, stagePage ?? 1), suitePage, stagePage));
         app.MapGet(root + "/tests", (string project, int? page, int? pageSize, bool? failedOnly,
+            string? suite, string? search, string? sort,
             TestRunService runs, FullCheckStore store)
             => Read(project, page, pageSize, runs, (id, number, size) =>
-                store.Statistics(id, failedOnly ?? false, number, size)));
+                store.Statistics(id, failedOnly ?? false, number, size, suite, search, sort)));
         app.MapGet(root + "/tests/{testId}/history", (string project, long testId, int? page, int? pageSize,
             TestRunService runs, FullCheckStore store)
             => testId <= 0 ? Results.BadRequest()

@@ -3941,6 +3941,67 @@ class Preparation(PreparedResult, Builder):
         self.release_id, self.worker_commit = self.runner_release_id(), self.commit
 
 
+def allow_short_restore(root, current, previous):
+    """Undo may include other checked switches on top of the selected card."""
+    seen = set()
+    while current != previous and current not in seen:
+        seen.add(current)
+        receipt = root / "quick-servers" / current
+        if not receipt.is_file():
+            raise Refusal("there is no short switch receipt for this server")
+        current = revision(json.loads(receipt.read_text())["previous"])
+    if current != previous:
+        raise Refusal("this is not the previous server of the quick change")
+
+
+def short_job(commit):
+    """The unit owns a single request. A resumed unit uses the same durable job."""
+    state = Path(os.environ["STUDIO_QUICK_STATE"])
+    request = json.loads((state / "pending").read_text())
+    if request["commit"] != commit or not re.fullmatch("[0-9a-f]{32}", request["id"]):
+        raise Refusal("short check job does not match the unit")
+    folder = state / request["id"]
+    if folder.is_symlink() or folder.parent != state:
+        raise Refusal("invalid short check folder")
+    return folder
+
+
+def short_job_step(folder, step):
+    """The reporter has to deliver the notice while the old API still answers."""
+    write_catalog_file(folder / step, {"atUtc": timestamp()})
+    if step == "restart":
+        wait_until(120, 1, lambda: (folder / "restart.sent").is_file() or (folder / "cancelled").exists(),
+                   "restart notice was not delivered")
+        if (folder / "cancelled").exists():
+            raise Refusal("Studio stopped the change before the restart")
+        time.sleep(8)
+
+
+def prepare_short_job(commit, check):
+    folder = short_job(commit)
+    if check != folder.parent / "pending":
+        raise Refusal("the check must belong to this server job")
+    write_catalog_file(folder / "started", {"atUtc": timestamp()})
+    result = result_of(json.loads(check.read_text()), commit, "short")
+    previous = revision(result["previous"])
+    if result["kind"] == "switch":
+        if result.get("result") != "green" or not result.get("runId"):
+            raise Refusal("the short check is not green")
+        steps = {step["name"] for step in result["steps"] if step["result"] == "passed"}
+        if not {"server", "affected", "build", "templates", "pages"} <= steps or len(steps) != len(result["steps"]):
+            raise Refusal("missing server check steps")
+        fetch_commit(SOURCE, previous)
+        git = ["git", "--no-replace-objects", "-C", SOURCE]
+        # bundle verify requires the base. The exact commit is also checked after import.
+        run([*git, "bundle", "verify", folder / "commit.bundle"])
+        run([*git, "bundle", "unbundle", folder / "commit.bundle"])
+        run([*git, "cat-file", "-e", commit + "^{commit}"])
+        run([*git, "update-ref", "refs/studio-quick/" + commit, commit])
+    elif result["kind"] != "take-back":
+        raise Refusal("invalid server job")
+    return folder
+
+
 class ServerOnly(Builder):
     """Build and switch only the API container. All other parts keep their versions."""
     kind = SERVER_ONLY
@@ -3954,6 +4015,8 @@ class ServerOnly(Builder):
         super().__init__(config, commit, not config.get("review"))
         self.refs = {"api": self.refs["api"]}
         self.short_check = short_check
+        self.quick_folder = None
+        self.reverse_quick = False
 
     @contextmanager
     def attempt(self, record_id):
@@ -3996,12 +4059,28 @@ class ServerOnly(Builder):
         if self.commit == self.previous:
             raise Refusal(f"{self.commit} is already the live server commit")
         git = ["git", "--no-replace-objects", "-C", SOURCE]
-        if self.previous not in run([*git, "rev-list", "--first-parent", self.commit]).splitlines():
+        if self.quick_folder:
+            check = json.loads(self.short_check.read_text())
+            if check["previous"] != self.previous:
+                raise Refusal("the live server changed after the short check")
+            self.reverse_quick = check["kind"] == "take-back"
+            # A take back may only reverse the exact pair registered before the forward switch.
+            if self.reverse_quick:
+                allow_short_restore(self.journal_root, self.previous, self.commit)
+        if not self.reverse_quick and self.previous not in run([*git, "rev-list", "--first-parent", self.commit]).splitlines():
             raise Refusal(f"the first-parent history of {self.commit} does not contain "
                           f"the live server commit {self.previous}")
         # Without rename detection a moved file counts at both places.
         files = [name for name in run([*git, "diff", "--name-only", "--no-renames", "-z", self.previous,
                                        self.commit]).split("\0") if name]
+        if self.quick_folder:
+            if not any(path.startswith("backend/Features/") for path in files) or any(
+                    not path.startswith(("backend/Features/", WEB_FOLDER)) for path in files):
+                raise Refusal("unexpected files in a short server check")
+            if not self.reverse_quick:
+                receipt = self.journal_root / "quick-servers" / self.commit
+                receipt.parent.mkdir(mode=0o700, exist_ok=True)
+                write_catalog_file(receipt, {"previous": self.previous})
         require_server_change(files)
         versions = ", ".join(f"{name} {value[:9] if re.fullmatch(r'[0-9a-f]{40}', value) else value}"
                              for name, value in self.unchanged.items())
@@ -4011,6 +4090,10 @@ class ServerOnly(Builder):
 
     def verification(self, reason):
         """Only read a finished check. This option never starts one."""
+        if self.reverse_quick:
+            # scope() has checked the exact earlier version against the protected journal.
+            write_catalog_file(self.journal / "verification.json", {"commit": self.commit, "quickRollback": True})
+            return f"Restore the previously healthy server {self.commit}."
         if self.short_check:
             check = result_of(json.loads(self.short_check.read_text()), self.commit, "short")
             if check.get("result") != "green":
@@ -4064,6 +4147,10 @@ def execute(driver, record, args, reporter):
                     print(comparison, flush=True)
                     notes.append(comparison)
                     step["note"] = comparison
+                if isinstance(driver, ServerOnly) and driver.quick_folder:
+                    phase = {"preflight": "trial", "switch_window": "waiting", "switch": "restart"}.get(action)
+                    if phase:
+                        short_job_step(driver.quick_folder, phase)
                 note = driver.perform(action, args.accept_red_verification)
                 step["outcome"] = "succeeded"
                 if note:
@@ -4272,7 +4359,9 @@ def main():
             driver = Rehearsal(config, commit) if "fixture" in config else Preparation(config, commit, args.skip_kori)
         elif args.server_only:
             os.umask(0o022)
+            folder = prepare_short_job(commit, args.short_check) if os.environ.get("STUDIO_QUICK_STATE") else None
             driver = ServerOnly(config, commit, args.short_check)
+            driver.quick_folder = folder
         elif follow:
             driver = Hosts(config, commit, not release["reviewImage"], release)
             if not driver.due() and not driver.image_due():
