@@ -328,6 +328,88 @@ public sealed partial class QuickChangeServiceTests
     private string? InterfaceCommit => _factory!.Services.GetRequiredService<QuickChangeLiveVersion>().Read(Project, QuickMarkTargets.Master);
 
     [Fact]
+    public void The_second_server_card_waits_but_an_interface_delivery_can_go_on()
+    {
+        StudioMaster();
+        Assert.Equal(DeployOutcomeKind.Ok, Deploy.SaveDeploySettings(Project,
+            new(null, null, QuickScope: QuickScopes.InterfaceAndServer), Owner).Kind);
+        const string feature = "backend/Features/Tasks/Title.cs";
+        Deliver("QC-1", () => Write(feature, "class Title { }"), target: QuickMarkTargets.Master);
+        var first = Prepare("QC-1");
+        Assert.True(first.Server, first.Reason);
+        Assert.Equal(QuickChangeStates.Prepared, first.State);
+        Deliver("QC-2", () => Write("backend/Features/Tasks/Label.cs", "class Label { }"), target: QuickMarkTargets.Master);
+        Assert.Equal(QuickChangeStates.Waiting, Prepare("QC-2").State);
+        Deliver("QC-3", () =>
+        {
+            for (var i = 0; i < 5; i++) Write($"src/app/other-{i}.ts", "export const title = 1;");
+        }, target: QuickMarkTargets.Master);
+        Assert.Equal(QuickChangeStates.Prepared, Prepare("QC-3").State);
+        Store.SaveQuickChange(first with { State = QuickChangeStates.Tested });
+        Assert.Equal(QuickChangeStates.Prepared, Prepare("QC-2").State);
+    }
+
+    [Theory]
+    [InlineData("gate")]
+    [InlineData("refused")]
+    [InlineData("cause")]
+    [InlineData("undo")]
+    public async Task Every_server_rollback_switches_to_the_previous_healthy_commit(string cause)
+    {
+        var original = StudioMaster();
+        Deploy.SaveDeploySettings(Project, new(null, null, QuickScope: QuickScopes.InterfaceAndServer), Owner);
+        var green = await GreenAsync("QC-1", "class Title { }", QuickMarkTargets.Master, server: true);
+        Assert.True(green.Server);
+        Assert.True(QuickCheckPolicy.ServerStepsPassed(green.Check!.Steps));
+        var job = Master.Claim()!;
+        Assert.Equal((original, green.QuickCommit), (job.PreviousServerCommit, job.ServerCommit));
+        Assert.Equal("switching", Master.Report(job.Id, new("switching")).Value);
+        foreach (var step in new[] { "trial", "waiting", "restart" })
+            for (var i = 0; i < 2; i++) Assert.Equal("switching", Master.Report(job.Id, new(step)).Value);
+        var source = Master.ServerSource(job.Id);
+        Assert.NotNull(source);
+        using (var bundle = _factory!.Services.GetRequiredService<GitService>().QuickBundle(Project,
+                   source.CardKey, source.QuickCommit!, source.CheckedServerBase!))
+        {
+            Assert.NotNull(bundle);
+            Assert.True(bundle.Length > 0);
+        }
+        Assert.True(Master.Restarting());
+        Assert.Equal(DeployOutcomeKind.Conflict, Master.Report(job.Id, new("succeeded", ServerCommit: original)).Kind);
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        ApiOnly("run-server", green.QuickCommit!);
+        Assert.Equal(job.Id, Master.Claim()!.Id);
+        Assert.Equal("succeeded", Master.Report(job.Id, new("succeeded", ServerCommit: green.QuickCommit)).Value);
+        Assert.False(Master.Restarting());
+        Assert.Equal(QuickChangeStates.Live, Quick("QC-1").State);
+        Assert.Equal(3, Quick("QC-1").States.Count(entry => entry.State is
+            "Trial start" or "Waiting for a quiet moment" or "Restart"));
+        if (cause == "undo")
+            Assert.NotNull(Master.Undo(_factory!.Services.GetRequiredService<QuickChangeService>(), Project, "QC-1", "Owner", []));
+        else Turn(cause, "QC-1");
+        Master.Advance();
+        var reverse = Master.Claim()!;
+        Assert.Equal(("take-back", original), (reverse.Kind, reverse.ServerCommit));
+        Assert.Equal("switching", Master.Report(reverse.Id, new("switching")).Value);
+        foreach (var step in new[] { "trial", "waiting", "restart" })
+            Assert.Equal(DeployOutcomeKind.Ok, Master.Report(reverse.Id, new(step)).Kind);
+        ApiOnly("run-back-server", original);
+        var restored = Master.Report(reverse.Id, new("succeeded", ServerCommit: original));
+        Assert.Equal(DeployOutcomeKind.Ok, restored.Kind);
+        Assert.Equal("succeeded", restored.Value);
+        Assert.Equal(QuickChangeStates.TakenBack, Quick("QC-1").State);
+        Assert.Equal(original, InterfaceCommit);
+    }
+
+    private void ApiOnly(string id, string commit)
+    {
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(DeployOutcomeKind.Ok, Instance.Start(new(id, commit, "0.9.5") { Kind = DeployKinds.ServerOnly }, "scripts").Kind);
+        Instance.ReportStep(id, "server_switch", new("succeeded"));
+        Assert.Equal(DeployOutcomeKind.Ok, Instance.Finish(id, new("succeeded")).Kind);
+    }
+
+    [Fact]
     public async Task Two_quick_changes_go_live_in_Master_and_the_version_names_both_commits()
     {
         var server = StudioMaster();

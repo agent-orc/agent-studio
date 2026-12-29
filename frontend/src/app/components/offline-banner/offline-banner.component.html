@@ -1,4 +1,4 @@
-@if (conn.offline()) {
+@if (conn.offline() && !restart.visible()) {
   <div class="offline-banner" role="alert" aria-live="assertive" data-testid="offline-banner">
     <app-status-indicator class="offline-banner__state" tone="danger" label="Backend not reachable." [compact]="true" testId="offline-banner-state" />
     <span class="offline-banner__text">

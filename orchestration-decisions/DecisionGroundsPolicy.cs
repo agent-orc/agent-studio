@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using AgentStudio.Security;
 
 namespace AgentStudio.OrchestrationDecisions;
 
@@ -28,9 +29,7 @@ public static class DecisionGroundsPolicy
     public const int MaxRounds = 12;
     public const int MaxOmissions = 24;
     public const int MaxValueChars = 512;
-    private static readonly Regex Credential = new(
-        @"(?i)(?:sk-[a-z0-9_-]{12,}|gh[opusr]_[a-z0-9_]{12,}|(?:api[_-]?key|access[_-]?token|authorization|password|secret)\s*[:=]\s*\S+)",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    private static readonly Regex Credential = CredentialPattern.Credential;
 
     public static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 

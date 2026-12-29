@@ -270,7 +270,9 @@ public sealed partial class AccessSecurityStore
             };
             CommitIamLocked(next, next.RoleBindings.ToList(),
                 next.Groups.Select(candidate => candidate.Id == id ? updated : candidate).ToList(), actingUserId);
-            if (AccessWideningPolicy.GroupMembers(group, updated, next.RoleBindings))
+            if (AccessWideningPolicy.GroupMembers(group, updated, next.RoleBindings)
+                || (OwnerProtectionLocked(owner) && next.RoleBindings.Any(binding => binding.PrincipalId == group.Id)
+                    && group.Members.Except(updated.Members, StringComparer.Ordinal).Any()))
                 ConsumeStepUpLocked(next, owner, StepUpActions.GroupMembersAdd, "Verify a second factor before adding members to a group that carries a role.");
             SaveLocked(next);
             AppendIamAudit(actingUserId, "group.update", "group", id, new
@@ -320,7 +322,7 @@ public sealed partial class AccessSecurityStore
         }
     }
 
-    public void RemoveBinding(string id, string actingUserId)
+    public void RemoveBinding(string id, string actingUserId, HumanPrincipal? actor = null)
     {
         lock (_gate)
         {
@@ -328,6 +330,13 @@ public sealed partial class AccessSecurityStore
             var binding = next.RoleBindings.FirstOrDefault(candidate => candidate.Id == id)
                 ?? throw new SecurityOperationException(404, "binding-not-found", "Role binding not found.");
             CommitIamLocked(next, next.RoleBindings.Where(candidate => candidate.Id != id).ToList(), next.Groups.ToList(), actingUserId);
+            if (next.Users.FirstOrDefault(user => user.Id == actingUserId) is { } user && ProtectionEnabled(next, user))
+            {
+                if (actor is null || actor.User.Id != actingUserId)
+                    throw new SecurityOperationException(403, "authentication-required", "Sign in to remove a role.");
+                if (OwnerProtectionLocked(actor))
+                    ConsumeStepUpLocked(next, actor, StepUpActions.RoleBindingRemove, "Verify a second factor before removing this role.");
+            }
             SaveLocked(next);
             AuditBindings(actingUserId, "binding.remove", [binding]);
         }

@@ -621,19 +621,26 @@ public sealed partial class TaskServerStore
         return created!;
     }
 
+    private const string CardReadSql = """
+        SELECT id, project_id, task_key, title, state, version, created_at, tasks.updated_at,
+               body, archive_state, archived_at, mode, magazine_deliverable_json, summary,
+               f.attempts AS failure_attempts, f.last_error AS failure_reason
+          FROM tasks
+          LEFT JOIN runner_infrastructure_failures f ON f.task_id = tasks.id
+               AND tasks.state IN ('2-ready', '5e-escalated')
+        """;
+
     public async Task<TaskDto?> GetTaskAsync(string projectId, string taskIdentity, CancellationToken ct)
     {
         await using var connection = await OpenReadyAsync(ct);
         var sql = projectId == UnscopedProjectToken
-            ? """
-              SELECT id, project_id, task_key, title, state, version, created_at, updated_at, body, archive_state, archived_at, mode, magazine_deliverable_json, summary
-                FROM tasks
+            ? $$"""
+              {{CardReadSql}}
                WHERE id = $identity OR task_key = upper($identity)
                ORDER BY CASE WHEN id = $identity THEN 0 ELSE 1 END LIMIT 1;
               """
             : $$"""
-              SELECT id, project_id, task_key, title, state, version, created_at, updated_at, body, archive_state, archived_at, mode, magazine_deliverable_json, summary
-                FROM tasks
+              {{CardReadSql}}
                WHERE project_id = {{ProjectIdentityToIdSql}} AND (id = $identity OR task_key = upper($identity));
               """;
         await using var command = Command(connection, sql, ("$project", projectId), ("$identity", taskIdentity));
@@ -649,9 +656,8 @@ public sealed partial class TaskServerStore
     {
         await using var connection = await OpenReadyAsync(ct);
         TaskDto? task;
-        await using (var taskCommand = Command(connection, """
-            SELECT id, project_id, task_key, title, state, version, created_at, updated_at, body, archive_state, archived_at, mode, magazine_deliverable_json, summary
-              FROM tasks
+        await using (var taskCommand = Command(connection, $$"""
+            {{CardReadSql}}
              WHERE project_id = $project AND (id = $identity OR task_key = upper($identity));
             """, ("$project", projectId), ("$identity", taskIdentity)))
         await using (var taskReader = await taskCommand.ExecuteReaderAsync(ct))
@@ -757,9 +763,8 @@ public sealed partial class TaskServerStore
     public async Task<IReadOnlyList<TaskDto>> ListTasksAsync(string projectId, CancellationToken ct)
     {
         await using var connection = await OpenReadyAsync(ct);
-        await using var command = Command(connection, """
-            SELECT id, project_id, task_key, title, state, version, created_at, updated_at, body, archive_state, archived_at, mode, magazine_deliverable_json, summary
-              FROM tasks WHERE project_id = $project ORDER BY created_at, task_key;
+        await using var command = Command(connection, $$"""
+            {{CardReadSql}} WHERE project_id = $project ORDER BY created_at, task_key;
             """, ("$project", projectId));
         await using var reader = await command.ExecuteReaderAsync(ct);
         var result = new List<TaskDto>();
@@ -5865,6 +5870,9 @@ public sealed partial class TaskServerStore
             archiveStateOrdinal is { } state && !reader.IsDBNull(state) ? reader.GetString(state) : null,
             archivedAtOrdinal is { } archivedAt && !reader.IsDBNull(archivedAt) ? Parse(reader.GetString(archivedAt)) : null)
         {
+            RemoteClaimFailure = TryGetOrdinal(reader, "failure_attempts") is { } attempts && !reader.IsDBNull(attempts)
+                ? new RemoteClaimFailureResponse(reader.GetInt32(attempts), reader.GetString(reader.GetOrdinal("failure_reason")))
+                : null,
             Summary = TryGetOrdinal(reader, "summary") is { } summary && !reader.IsDBNull(summary)
                 ? reader.GetString(summary) : null,
             Mode = modeOrdinal is { } mode && !reader.IsDBNull(mode) ? reader.GetString(mode) : null,

@@ -118,6 +118,7 @@ async function openBoard(page: Page, role: 'owner' | 'operator'): Promise<void> 
   }));
   await page.route(/\/api\/auth\/(audit\/(backups|factors)|iam\/(operator-agents|operator-approvals|operator-confirmation-levels|operator-catalogue|standing-grants))/,
     route => json(route, { message: 'Not found' }, 404));
+  await page.route('**/api/auth/confirming-devices', route => json(route, { devices: [], hasSecurityKey: false, requests: [] }));
   await page.route('**/api/auth/runners', route => json(route, [{
     ...RUNNER, createdAt: '2026-12-01T09:00:00Z', lastSeenAt: NOW, revokedAt: null, projects: ['PROJ-001'],
     credentials: [{ id: 'cred_1', scopes: ['runner.claim'], expiresAt: '2027-01-28T09:00:00Z' }],

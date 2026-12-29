@@ -58,6 +58,7 @@
     "src/app/features/project-detail/components/workbench-overview/workbench-overview.component.html",
     "src/app/features/remote-hosts/components/host-credentials/host-credentials.html",
     "src/app/features/remote-hosts/components/environment-attention/environment-attention.html",
+    "src/app/features/remote-hosts/components/off-stable-grades/off-stable-grades.html",
     "src/app/features/remote-hosts/components/remote-host-detail-summary/remote-host-detail-summary.html",
     "src/app/features/task-detail/components/prompt-pane/agent-work-detail/agent-work-detail.component.html",
     "src/app/features/task-detail/components/prompt-pane/overview-pane/overview-pane.component.html",

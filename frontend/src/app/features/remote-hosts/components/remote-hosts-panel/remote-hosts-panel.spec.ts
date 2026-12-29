@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
@@ -482,5 +482,153 @@ describe('RemoteHostsPanelComponent', () => {
       expect(el.querySelector('[data-testid="auto-review-queue-summary"]')).toBeFalsy();
       fixture.destroy();
     });
+  });
+});
+
+/** AGT-5680: the machines come first, and a link opens one of them at one section. */
+describe('RemoteHostsPanelComponent hosts first and host links', () => {
+  const PAGE = '#/workspace/settings/environment';
+  const OFF_STABLE = '/api/v1/management/host-releases/off-stable-grades';
+  const scrolled: string[] = [];
+  const original = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollIntoView');
+
+  beforeEach(() => {
+    localStorage.removeItem('atp.environment.view.v1.local');
+    scrolled.length = 0;
+    Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, writable: true,
+      value: vi.fn(function (this: HTMLElement) { scrolled.push(this.dataset['testid'] ?? this.tagName); }) });
+  });
+
+  afterEach(() => {
+    if (original) Object.defineProperty(Element.prototype, 'scrollIntoView', original);
+    else delete (Element.prototype as Partial<Element>).scrollIntoView;
+    history.replaceState(null, '', window.location.pathname + window.location.search);
+  });
+
+  async function mount(query = '') {
+    history.replaceState(null, '', `/${PAGE}${query}`);
+    await TestBed.configureTestingModule({
+      imports: [RemoteHostsPanelComponent],
+      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+    }).compileComponents();
+    const service = TestBed.inject(RemoteHostsService);
+    const fixture = TestBed.createComponent(RemoteHostsPanelComponent);
+    fixture.detectChanges();
+    service.hosts.set(['agent-runner-01', 'agent-runner-02', 'kori-1'].map(id =>
+      codingHost({ id: `${id}-runner`, clientId: `${id}-client`, name: id, capacityHostId: id })));
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+    const follow = async (next: string) => {
+      history.replaceState(null, '', `/${PAGE}${next}`);
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+      await fixture.whenStable();
+      fixture.detectChanges();
+    };
+    const openSections = () => [...el.querySelectorAll<HTMLElement>('[data-testid^="remote-host-detail-toggle-"]')]
+      .filter(toggle => toggle.getAttribute('aria-expanded') === 'true')
+      .map(toggle => toggle.dataset['testid']!.replace('remote-host-detail-toggle-', ''));
+    const shownHost = () => el.querySelector('[data-testid="remote-host-card"]')?.getAttribute('data-host');
+    return { fixture, el, follow, openSections, shownHost };
+  }
+
+  it('shows the hosts before 1,640 graded cards, whose closed list renders no row', async () => {
+    const { fixture, el } = await mount();
+    TestBed.inject(HttpTestingController).expectOne(OFF_STABLE).flush(Array.from({ length: 1_640 }, (_, index) => ({
+      taskKey: `AGT-${index}`, id: `AGT-${index}`, projectName: 'Studio', title: `Card ${index}`, lane: '5-human-review',
+      attemptId: `review-${index}`, gradedAt: null, workerReleaseId: null, notice: 'differs from Stable' })));
+    fixture.detectChanges();
+    const grades = el.querySelector('[data-testid="off-stable-grades"]')!;
+    const hosts = [...el.querySelectorAll('[data-testid="remote-host-primary-row"]')];
+    expect(hosts).toHaveLength(3);
+    expect(grades.textContent).toContain('1640');
+    for (const part of [...hosts, el.querySelector('[data-testid="remote-host-card"]')!]) {
+      expect(part.compareDocumentPosition(grades) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+    expect(el.querySelectorAll('[data-testid="off-stable-grade-row"]')).toHaveLength(0);
+    fixture.destroy();
+  });
+
+  it.each(['kori-1', 'kori-1-client'])('opens %s at its credentials and scrolls them into view', async id => {
+    const { fixture, el, openSections, shownHost } = await mount(`?host=${id}&section=credentials`);
+    expect(shownHost()).toBe('kori-1-runner');
+    expect(openSections()).toEqual(['credentials']);
+    expect(el.querySelector('[data-testid="host-credentials"]')).toBeTruthy();
+    expect(scrolled).toEqual(['remote-host-detail-section-credentials']);
+    // A narrow screen shows the detail in place of the list, and its Back button
+    // must not take the focus: that scrolls the page back to the top.
+    expect(el.querySelector('.rh__detail--mobile')).toBeTruthy();
+    expect((document.activeElement as HTMLElement).dataset['testid']).toBe('remote-host-detail-toggle-credentials');
+    fixture.destroy();
+  });
+
+  it.each([
+    ['view=telemetry', 'load'],
+    ['link=tunnel', 'connection'],
+    ['capability=git%3Apush', 'capabilities'],
+  ])('keeps the link with %s and scrolls its section into view', async (query, section) => {
+    const { fixture, openSections, shownHost } = await mount(`?host=agent-runner-02-client&${query}`);
+    expect(shownHost()).toBe('agent-runner-02-runner');
+    expect(openSections()).toEqual([section]);
+    expect(scrolled[0]).toBe(`remote-host-detail-section-${section}`);
+    fixture.destroy();
+  });
+
+  it('ends a capability link at the held row inside its section', async () => {
+    const { fixture, follow } = await mount();
+    const hosts = TestBed.inject(RemoteHostsService).hosts;
+    hosts.update(all => all.map(host => ({ ...host, heldCapabilities: [{
+      key: 'git:push', state: 'held', cause: 'probe-indeterminate' }] })));
+    scrolled.length = 0;
+    await follow('?host=kori-1-client&capability=git%3Apush');
+    expect(scrolled[0]).toBe('remote-host-detail-section-capabilities');
+    expect(scrolled).toHaveLength(2);
+    expect((document.activeElement as HTMLElement).dataset['capabilityKey']).toBe('git:push');
+    fixture.destroy();
+  });
+
+  it('stays with the linked machine when its host id arrives after its client id', async () => {
+    const { fixture, el, follow, openSections, shownHost } = await mount();
+    const hosts = TestBed.inject(RemoteHostsService).hosts;
+    const complete = hosts();
+    const settle = async (next: RemoteHost[]) => {
+      hosts.set(next);
+      await fixture.whenStable();
+      fixture.detectChanges();
+    };
+    await settle(complete.map(host => ({ ...host, capacityHostId: null })));
+    await follow('?host=kori-1-client&section=credentials');
+    expect(shownHost()).toBe('kori-1-runner');
+    await settle(complete);
+    expect(shownHost()).toBe('kori-1-runner');
+    expect(openSections()).toEqual(['credentials']);
+    expect(el.querySelector('[data-host-row="kori-1"]')?.getAttribute('aria-current')).toBe('true');
+    expect(scrolled).toEqual(Array(2).fill('remote-host-detail-section-credentials'));
+    // The next refresh keeps the id, so it leaves the scroll position alone.
+    await settle(complete.map(host => ({ ...host })));
+    expect(scrolled).toHaveLength(2);
+    fixture.destroy();
+  });
+
+  it('follows the next link on the open page but leaves a host picked by hand alone', async () => {
+    const { fixture, el, follow, openSections, shownHost } = await mount('?host=kori-1');
+    expect(openSections()).toEqual([]);
+    expect(scrolled).toEqual([]);
+    await follow('?host=kori-1&section=credentials');
+    expect(openSections()).toEqual(['credentials']);
+    await follow('?host=agent-runner-01&section=credentials');
+    expect(shownHost()).toBe('agent-runner-01-runner');
+    expect(scrolled).toHaveLength(2);
+
+    const pick = async (name: string) => {
+      el.querySelector<HTMLButtonElement>(`[data-testid="remote-host-primary-row"][data-host-row="${name}"]`)!.click();
+      await fixture.whenStable();
+      fixture.detectChanges();
+    };
+    await pick('kori-1');
+    await pick('agent-runner-01');
+    expect(shownHost()).toBe('agent-runner-01-runner');
+    expect(scrolled).toHaveLength(2);
+    fixture.destroy();
   });
 });
