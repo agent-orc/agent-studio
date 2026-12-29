@@ -24,7 +24,9 @@ public sealed class QuickChangeFigures(DeployService deploy, DeployStore store, 
     /// <summary>The figures of a project; null for an unknown project.</summary>
     public QuickChangeFigureView? Read(string project)
     {
-        if (deploy.ResolveDeploySettingsProject(project) is not { } name || deploy.DeploySettings(name) is not { } settings) return null;
+        if (deploy.ResolveDeploySettingsProject(project) is not { } name) return null;
+        // The figures need the limits even when the instance state for the deployment note is unreadable.
+        var settings = store.ReadSettings(name);
         var rate = rates.Published(name);
         var records = store.ReadQuickChanges(name);
         var targets = new[] { QuickMarkTargets.Beta, QuickMarkTargets.Master }
