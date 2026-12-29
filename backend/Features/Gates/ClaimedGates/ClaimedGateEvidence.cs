@@ -45,6 +45,12 @@ public static class ClaimedGateEvidence
         }
     }
 
+    private static FullCheckReport? MissingSuite(GatePlan plan, string stepId)
+    {
+        var command = plan.Commands.FirstOrDefault(item => item.StepId == stepId)?.Arguments.LastOrDefault();
+        return command is not null && FullCheckReport.SuiteFor(command) is { } suite ? new(suite, null) : null;
+    }
+
     public static BuildTestGateResult Result(GateStatus status, string gateId, string label,
         string expectedSha, DateTimeOffset started, DateTimeOffset finished)
     {
@@ -86,6 +92,7 @@ public static class ClaimedGateEvidence
                 Host = attempt.HostId,
                 Phase = "verification",
                 Command = command.StepId,
+                CaseReport = command.Report ?? MissingSuite(status.Subject.Plan, command.StepId),
                 StartedAtUtc = new DateTimeOffset(DateTime.SpecifyKind(command.StartedAt, DateTimeKind.Utc)),
                 CompletedAtUtc = new DateTimeOffset(DateTime.SpecifyKind(command.FinishedAt, DateTimeKind.Utc)),
                 ExitCode = command.ExitCode,
