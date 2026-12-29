@@ -12,7 +12,7 @@ using Xunit.Abstractions;
 
 namespace AgentStudio.Tests;
 
-public sealed class TaskListProjectFilterEndpointTests : IDisposable
+public sealed class TaskListProjectFilterEndpointTests : IClassFixture<TaskListProjectFilterEndpointTests.ListHost>, IDisposable
 {
     private readonly ITestOutputHelper _output;
     private readonly string _workspace = Path.Combine(
@@ -20,9 +20,22 @@ public sealed class TaskListProjectFilterEndpointTests : IDisposable
     private readonly string _alphaPath;
     private readonly string _betaPath;
 
-    public TaskListProjectFilterEndpointTests(ITestOutputHelper output)
+    public sealed class ListHost() : BoardTestHost("task-list-projects-", "Alpha Project", "Beta Project")
+    {
+        public override Task InitializeAsync()
+        {
+            SeedTask(WatchPath("Alpha Project"), "alpha-task", "Alpha task");
+            SeedTask(WatchPath("Beta Project"), "beta-task", "Beta task");
+            return base.InitializeAsync();
+        }
+    }
+
+    private readonly ListHost _list;
+
+    public TaskListProjectFilterEndpointTests(ITestOutputHelper output, ListHost list)
     {
         _output = output;
+        _list = list;
         _alphaPath = Path.Combine(_workspace, "alpha");
         _betaPath = Path.Combine(_workspace, "beta");
         SeedTask(_alphaPath, "alpha-task", "Alpha task");
@@ -31,16 +44,16 @@ public sealed class TaskListProjectFilterEndpointTests : IDisposable
 
     public void Dispose()
     {
-        try { Directory.Delete(_workspace, recursive: true); } catch { /* best-effort */ }
+        AgentStudio.TestSupport.TestTempRoot.TryDelete(_workspace);
     }
 
     [Fact]
     public async Task List_ByProjectId_ReturnsFilteredListInsteadOfAnalysisEnvelope()
     {
-        await using var factory = BuildFactory();
+        var factory = _list.Factory;
         using var client = CreateClient(factory);
         var registry = factory.Services.GetRequiredService<ProjectRegistry>();
-        var alpha = registry.FindByStorageLocation(_alphaPath);
+        var alpha = registry.FindByStorageLocation(_list.WatchPath("Alpha Project"));
         Assert.NotNull(alpha);
 
         using var response = await client.GetAsync(
@@ -56,10 +69,10 @@ public sealed class TaskListProjectFilterEndpointTests : IDisposable
     [Fact]
     public async Task List_ProjectScopeComposesWithAnalysisFilters()
     {
-        await using var factory = BuildFactory();
+        var factory = _list.Factory;
         using var client = CreateClient(factory);
         var registry = factory.Services.GetRequiredService<ProjectRegistry>();
-        var alpha = registry.FindByStorageLocation(_alphaPath);
+        var alpha = registry.FindByStorageLocation(_list.WatchPath("Alpha Project"));
         Assert.NotNull(alpha);
 
         using var response = await client.GetAsync(
@@ -97,7 +110,7 @@ public sealed class TaskListProjectFilterEndpointTests : IDisposable
     [Fact]
     public async Task List_UnknownProject_ReturnsNotFoundInsteadOfWorkspaceTasks()
     {
-        await using var factory = BuildFactory();
+        var factory = _list.Factory;
         using var client = CreateClient(factory);
 
         using var response = await client.GetAsync("/api/tasks?project=PROJ-999");

@@ -1,6 +1,6 @@
 @if (showBanner()) {
   <app-notification
-    kind="warning"
+    [kind]="kind()"
     layout="banner"
     ariaLive="polite"
     testid="remote-queue-starvation-banner">
@@ -13,9 +13,39 @@
     } @else if (buildProfileGateBlockedCount() > 0) {
       <strong data-testid="notice-bar-headline"><span class="notification__number">{{ buildProfileGateBlockedCount() }}</span> ready {{ buildProfileGateBlockedCount() === 1 ? 'card' : 'cards' }} not claimable: build profile not validated.</strong>
       <span class="notification__detail" data-testid="notice-bar-detail">Revalidate the project build profile. @if (availableSlots() > 0) { <span class="notification__number">{{ availableSlots() }}</span> {{ availableSlots() === 1 ? 'Runner slot is' : 'Runner slots are' }} available. } @else { Runner capacity cannot open this gate. }</span>
-    } @else {
-      <strong data-testid="notice-bar-headline"><span class="notification__number">{{ visibleItems().length }}</span> {{ visibleItems().length === 1 ? 'task is' : 'tasks are' }} waiting despite free Runner capacity.</strong>
-      <span class="notification__detail" data-testid="notice-bar-detail"><span class="notification__number">{{ availableSlots() }}</span> {{ availableSlots() === 1 ? 'slot is' : 'slots are' }} available. @if (hasRejections()) { Open a task to inspect its latest rejection. } @else { No successful claim has been recorded for at least <span class="notification__number">{{ thresholdMinutes() }}</span> minutes. }</span>
+    } @else if (waitGroups()[0]; as main) {
+      <strong data-testid="notice-bar-headline"><span class="notification__number">{{ main.count }}</span>
+        @if (main.id === noReason) { {{ main.count === 1 ? 'task is' : 'tasks are' }} waiting despite free Runner capacity. }
+        @else if (main.cause) { {{ main.count === 1 ? 'task waits' : 'tasks wait' }}: {{ main.cause }}. }
+        @else { {{ main.count === 1 ? 'task' : 'tasks' }} cannot start. }</strong>
+      <span class="notification__detail" data-testid="notice-bar-detail">
+        @if (main.id === noReason) {
+          <span class="notification__number">{{ availableSlots() }}</span> {{ availableSlots() === 1 ? 'slot is' : 'slots are' }} available.
+          @if (claimProgressStalled()) { No successful claim has been recorded for at least <span class="notification__number">{{ thresholdMinutes() }}</span> minutes. }
+        } @else { {{ main.next }} }
+        @if (kind() === 'info') { You do not have to do anything. }
+        <ng-container [ngTemplateOutlet]="links" [ngTemplateOutletContext]="{ $implicit: main }" />
+      </span>
+      @if (waitGroups().length > 1) {
+        <div class="queue-wait__others" data-testid="notice-bar-other-groups">Also waiting:
+          @for (group of waitGroups().slice(1); track group.id) {
+            <span class="queue-wait__group" data-testid="notice-bar-group"><span class="notification__number">{{ group.count }}</span>
+              {{ group.count === 1 ? 'task' : 'tasks' }}@if (group.id === noReason) { despite free Runner capacity. }
+              @else if (group.cause) {, {{ group.cause }}. @if (group.needsPerson) { {{ group.next }} } }
+              @else {. {{ group.next }} }
+              <ng-container [ngTemplateOutlet]="links" [ngTemplateOutletContext]="{ $implicit: group }" /></span>
+          }
+        </div>
+      }
     }
   </app-notification>
 }
+
+<ng-template #links let-group>
+  @for (task of group.tasks; track task.route) {
+    {{ ' ' }}<a class="queue-wait__link" data-testid="queue-wait-task" [href]="'#' + task.route" (click)="openRoute($event, task.route)">{{ task.label }}</a>
+  }
+  @if (group.place; as place) {
+    {{ ' ' }}<a class="queue-wait__link" data-testid="queue-wait-place" [href]="'#' + place.route" (click)="openRoute($event, place.route)">{{ place.label }}</a>
+  }
+</ng-template>

@@ -440,6 +440,7 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
         var capacityUnavailable = PostMergeCodingAdmission.Share(load, maxSlots()) is not null
             || PostMergeCodingAdmission.SlotsOrLoad(load, maxSlots(), _maxLoadPerCore) is not null
             || MemoryRefusal?.Invoke() is not null;
+        var term = PostMergeLeaseTerm.Send(clock, PostMergeClaimProtocol.GrantDuration);
         using var response = await Request(token => http.PostAsJsonAsync(StateUrl(project.ProjectId) + "/claim",
             new PostMergeClaimRequest(project.RepositoryUrl, project.Branch, tip, load.ReservableSlots,
                 load.LoadPerCore, journal?.Owner)
@@ -461,7 +462,7 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
         http.DefaultRequestHeaders.Add(PostMergeClaimProtocol.GrantHeader, grant.Id);
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
         using var yieldToWindow = nightly && !grant.PlacementOnly ? new CancellationTokenSource() : null;
-        var renew = RenewAsync(http, project.ProjectId, lifetime, progress);
+        var renew = RenewAsync(http, project.ProjectId, term.Until(grant.ExpiresAtUtc), lifetime, progress);
         var executing = false;
         try
         {
@@ -586,17 +587,18 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
     }
 
-    private async Task RenewAsync(HttpClient http, string projectId, CancellationTokenSource lifetime, PostMergeRunProgress progress)
+    private async Task RenewAsync(HttpClient http, string projectId, PostMergeLeaseTerm term,
+        CancellationTokenSource lifetime, PostMergeRunProgress progress)
     {
-        try
-        {
-            while (true)
+        var renewal = new PostMergeRenewal("grant renewal", PollInterval, clock,
+            line => log($"post-merge project={projectId}: {line}"), async (limit, token) =>
             {
-                await Task.Delay(PollInterval, clock, lifetime.Token);
-                using var response = await Request(token => http.PostAsync(StateUrl(projectId) + "/grant", null, token), lifetime.Token, TimeSpan.FromSeconds(20));
+                var sent = PostMergeLeaseTerm.Send(clock, PostMergeClaimProtocol.GrantDuration);
+                using var response = await Request(stop => http.PostAsync(StateUrl(projectId) + "/grant", null, stop), token, limit);
                 EnsureAccepted(response, "grant renewal");
-            }
-        }
+                return sent.Until(await ReadExpiryAsync(response, token));
+            });
+        try { await renewal.RunAsync(term, lifetime.Token); }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
         catch (Exception exception)
         {
@@ -606,6 +608,17 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
             lifetime.Cancel();
             throw;
         }
+    }
+
+    /// <summary>The expiry of an accepted renewal, or null when the answer names none.</summary>
+    private static async Task<DateTimeOffset?> ReadExpiryAsync(HttpResponseMessage response, CancellationToken ct)
+    {
+        try
+        {
+            return System.Text.Json.JsonSerializer.Deserialize<PostMergeGrant>(await response.Content.ReadAsStringAsync(ct),
+                System.Text.Json.JsonSerializerOptions.Web)?.ExpiresAtUtc;
+        }
+        catch (System.Text.Json.JsonException) { return null; }
     }
 
     /// <summary>Logs why a recovery waits, once per reason. A changed measurement is not a new reason.</summary>

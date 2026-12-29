@@ -122,7 +122,6 @@ import { NotificationService } from '@studio/ui/services/notification.service';
 import type {
   ProjectDeploymentSummary,
   ProjectEnvironments,
-  ProjectTestRunsResponse,
   CompiledDeploymentPrompt,
   ProjectThroughputSummary,
   ProjectVisualEvidenceItem,
@@ -3289,13 +3288,6 @@ export class TaskService {
   decideProjectPromotion(projectName: string, artifact: string, approve: boolean) {
     const action = approve ? 'approve' : 'reject';
     return this.http.post<void>(`${this.baseUrl}/projects/${encodeURIComponent(projectName)}/environments/promotions/${action}`, { artifact });
-  }
-
-  /** Project-wide planned/running/completed test-run pipeline with derived card attachments. */
-  getProjectTestRuns(projectName: string) {
-    return this.http.get<ProjectTestRunsResponse>(
-      `${this.baseUrl}/projects/${encodeURIComponent(projectName)}/test-runs`,
-    );
   }
 
   compileProjectDeployment(projectName: string, prompt: string) {
