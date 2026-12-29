@@ -14,6 +14,7 @@ public static class DeployEndpoints
             deploy.DeploySettings(projectName) is { } settings
                 ? Results.Ok(new { settings.DeployClass, settings.HoldAutomatic,
                     settings.QuickChanges, settings.QuickChangesNote, settings.BetaReleaseBy,
+                    settings.QuickChangeGoal, settings.QuickChangeHoldLine,
                     CanEdit = Actor(context, projectName).ApprovalRole == "Owner" })
                 : UnknownProject(projectName));
 
@@ -21,10 +22,15 @@ public static class DeployEndpoints
             DeployService deploy) => Respond(deploy.SaveDeploySettings(projectName, request, Actor(context, projectName))));
 
         project.MapBetaReleaseEndpoints();
+        project.MapQuickWishEndpoints();
 
         // AGT-5565: the quick changes of the project and how far each one came, newest first.
         project.MapGet("/quick-changes", (string projectName, QuickChangeService quick) =>
             quick.Records(projectName) is { } value ? Results.Ok(value) : UnknownProject(projectName));
+
+        // AGT-5585: how sure the live version of each target is while quick changes are open.
+        project.MapGet("/quick-changes/figure", (string projectName, QuickChangeFigures figures) =>
+            figures.Read(projectName) is { } value ? Results.Ok(value) : UnknownProject(projectName));
 
         // AGT-5568: the live quick changes that a deploy of this commit would remove. Never 204: that
         // is how an older server answers this path, through the route of one card.

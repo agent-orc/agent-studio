@@ -12,7 +12,8 @@ const LOOPBACK_SESSION_COOKIE = 'agentstudio-session';
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 export class SessionClient {
-  constructor({ url, clientId = 'product-scenario', fetchImpl = fetch }) {
+  /** `nextCode` answers an authenticator code no request has used; writes that widen access need one. */
+  constructor({ url, clientId = 'product-scenario', fetchImpl = fetch, nextCode = null }) {
     let base;
     try { base = new URL(url); }
     catch { throw new OperationError('invalid-url', `The Studio URL "${url}" is not a URL.`); }
@@ -21,6 +22,7 @@ export class SessionClient {
     this.base = base;
     this.clientId = clientId;
     this.fetch = fetchImpl;
+    this.nextCode = nextCode;
     this.cookies = new Map();
     this.csrfToken = null;
     this.user = null;
@@ -117,6 +119,18 @@ export class SessionClient {
   post(path, body = {}) { return this.request('POST', path, { body }); }
   put(path, body = {}) { return this.request('PUT', path, { body }); }
   delete(path) { return this.request('DELETE', path); }
+
+  /** Sends a write that may widen access. When Studio asks for a second factor, confirms exactly this request and sends it again. */
+  async confirmed(action, method, path, body) {
+    const answer = await this.send(method, path, { body });
+    if (answer.status >= 200 && answer.status < 300) return answer.body;
+    if (!['step-up-required', 'step-up-other-action'].includes(answer.body?.error)) throw failure(method, path, answer);
+    if (!this.nextCode)
+      throw new OperationError('second-factor-missing', `${method} ${path} needs a second factor; add totpSecret to the sign-in file.`);
+    const purpose = { action, method, path, query: '', body: JSON.stringify(body) };
+    await this.post('/api/auth/step-up', { code: await this.nextCode(), purpose });
+    return this.request(method, path, { body });
+  }
 
   keepCookies(headers) {
     const values = typeof headers.getSetCookie === 'function' ? headers.getSetCookie() : [];

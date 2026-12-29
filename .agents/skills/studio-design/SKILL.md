@@ -47,6 +47,7 @@ when raising concerns in visual review.
 - **DR-26** Mounting a panel runs no analysis; the empty state names the action.
 - **DR-27** One accent for the active item and one tab pattern across pages.
 - **DR-28** Product screens show no prototype notes.
+- **DR-29** Tables, lists and charts sit on a panel. The canvas carries only the page head, tabs, filters and panels. Full-surface views such as the board, a map or a chat are exempt. A table reaches the panel edges. Panels on one page share their outer left and right edges. Pages in one area share a left edge. Controls and pictures stay inside their panel. A picture takes at most 40 percent of the panel area when the panel also holds text.
 
 <!-- END GENERATED DESIGN RULES -->
 

@@ -359,14 +359,14 @@ other controls, and Shift+F10 opens its task actions menu.
 ### Phone view (AGT-5394)
 
 `#/m/<page>` is a separate phone view with the pages Today, Decide, Projects, Read and
-Team, Operations at `#/m/now` and the journal at `#/m/journal` below Today, one project at `#/m/project/<id>` below Projects, and the page of one card without a tab; the design is the [phone Dossier](../../mobile-app/index.html). The code
+Team, Operations at `#/m/now`, the journal at `#/m/journal` and a conversation at `#/m/talk` below Today, one project at `#/m/project/<id>` below Projects, and the page of one card without a tab; the design is the [phone Dossier](../../mobile-app/index.html). The code
 lives in `features/mobile/`:
 
 - `MobileRouteService` (`index.ts`) reads the hash: `active`, `page` and
   `subPath`. `#/m` and an unknown page rewrite to `#/m/today`; `open()` pushes
   a history entry and notes the page it came from. `up()` goes back to that
   page, or to `parentRoute()` when the browser opened the address directly:
-  one segment up, Today for Operations, the journal and a card, and Projects for one project. A plain
+  one segment up, Today for Operations, the journal, a conversation and a card, and Projects for one project. A plain
   `#/m/...` link inside the phone view goes through `open()`. The service is created before the app
   root, after `SubAppRouteService`, so what the Studio opens is decided before
   any desktop service reads the hash or sends a request.
@@ -462,7 +462,8 @@ lives in `features/mobile/`:
   the card page, too. A failed read keeps the last answer on
   screen and says the time it is from. The server writes the problem sentences; `now-text.ts` holds
   the other wording of the page. The rows Review and Recovery stand in for the
-  status bar that phones do not show; a person without installation access sees
+  status bar that phones do not show; the section Quick changes (AGT-5585) shows how
+  sure each live version is, and is absent without such a target; a person without installation access sees
   no Recovery row. Recoveries are decided in the full Studio from 768 px.
 - The card page (`pages/card/`, AGT-5587) is `#/m/card/<KEY>`; `PHONE_ENTRY` sends
   a `#/tasks/<KEY>` link there, with or without a pane. It reads
@@ -526,6 +527,15 @@ lives in `features/mobile/`:
   `ChatComposerHandoffService.address()` and opens the member's project in the
   full Studio; `OrchestratorPanelStateService.closeOnNavigation()` keeps the chat
   dock open until its composer took the text.
+- Talk to a member (AGT-5595): `app-mobile-talk-button` (`kit/`) takes a `TalkTopic`, whom to talk to
+  and what the page shows. The pure builders are `models/talk-topic.ts` and `today-topic.ts`. The
+  button reads `GET /api/projects/{p}/voice-conversation` through `MobileTalkService` and says
+  "Talk to" or "Write to". `MobileTalkService.start()` runs inside the tap, because Safari grants
+  the wake lock only there, closes the podcast player, and then opens `#/m/talk` (`pages/talk/`). It ends the
+  conversation when another page opens, after five seconds on a hidden page and when a call
+  keeps the microphone for two seconds. The conversation has no copy on the device: after a
+  reload the page says that none is open. `frontend/e2e/mobile/mobile-talk.spec.ts` covers it with a fake provider and a
+  fake `navigator.wakeLock`.
 - `a[appMobileLink]` links to another phone page. `.m-open`, which Decide and Team
   share, lets the link of a card or row cover all of it.
 - Cards that only the Owner may accept (AGT-5490) carry `ownerReason` in the
@@ -686,7 +696,9 @@ conversation (below) starts lookups. "Schedule and skills" saves at once.
   layout. Who speaks stands below the tiles for the round, and in the tile for one member. The
   tile takes its progress and "Heard" from `RoundPlayerService`; "Heard" lasts while the page is
   open, and a member passed with "Next" counts as heard. Only the head shows the notice of the
-  player. During a run the players leave the page, and read the spoken round again after it.
+  player. During a run the players leave the page. They come back as soon as every member has finished
+  (`finishedMembers` in the run), and read the new sound once. Below 600 px the speaker of the
+  round stands directly below the controls. The board gives both players the `portrait` of the tile.
 - `domain/morning-round/round-roles.ts` holds the six roles with their order, title
   and portrait (`src/assets/portraits/<role>.svg`, served as
   `assets/portraits/`, only through `<img>`). `models/round-role.ts` adds the line
@@ -763,10 +775,11 @@ conversation (below) starts lookups. "Schedule and skills" saves at once.
   `morning-round-board.spec.ts`, `morning-round-objections.spec.ts`, `morning-round-decisions.spec.ts`,
   `morning-round-ask.spec.ts`, `morning-round-team.spec.ts` and `morning-round-voice.spec.ts` fail for a
   request that is not listed.
-- Voice conversation (AGT-5520, `components/round-talk/`): `VoiceConversation` holds one
+- Voice conversation (AGT-5520, `components/round-talk/`): the client lives in
+  `features/voice-conversation/` and is shared with the phone view. `VoiceConversation` holds one
   conversation with its limits, `VoiceAudio` microphone and playback, `VoiceLookups` the
   lookups; `models/voice-wire.ts` and `models/voice-pcm.ts` are the pure message and sample
-  formats. The page connects to Google only after the click on Talk, with a token that
+  formats. `ScreenLock` keeps the screen on from the tap to every end (AGT-5595). The page connects to Google only after the click on Talk, with a token that
   works once. Its start stops the player, and a player that starts ends it, so only one of them
   plays sound or listens. `VoiceLookups` polls the events, because a sub-app opens no hub. The
   microphone's worklet is the static file `public/voice/microphone-worklet.js`, because the
@@ -805,18 +818,48 @@ general settings of a project link to it (`domain/team/team-presentation.ts`).
   pictures that are hard to tell apart), `role-suggestions.ts` and `style-text.ts`.
 - A member keeps its picture of every set until the page closes. A stored picture whose
   recipe this version cannot draw is shown and kept.
+- "Try it" (`components/look-samples/`, AGT-5579) shows three answers as today and in
+  the tone of the draft next to each other, with what one of them leaves out and the
+  tokens of the try. It saves nothing and never blocks a save. The answers stay until
+  the member or its saved style text changes; leaving the page ends the try.
 - After a change by somebody else the draft stays and the page offers to load the new
   version. While the installation does not write look and voice, only Save is off.
-- `frontend/e2e/sub-apps/look-and-voice.spec.ts` covers the page.
+- The card "Voice and length" (`components/look-speech/`) sets the voice, the speed and the
+  length per place in the same draft. "Play" speaks the text of today with the player below, in
+  the stored voice; for another voice, or without a text of today, it plays a sample
+  (`services/look-sound.ts`). Lengths show the time of the parts of today. Without a key, with the
+  setting off or at the limit everything can be chosen, and the card says why nothing sounds.
+- `models/voices.ts` holds the 30 voices in five groups and three suggestions per member.
+  `testdata/speech-voices.json` holds both sides to the same names.
+- `frontend/e2e/sub-apps/look-and-voice.spec.ts` covers the page, `look-and-voice-speech.spec.ts` the card.
+
+#### Menu of a member (AGT-5611)
+
+`features/member-menu/` opens a menu from the picture or the name of a member: "Listen" (the text
+of today in a window), "Report", "Team" and, for the Owner, "Look and voice". "Listen" is disabled
+for everybody else, because only the Owner reads the spoken round.
+
+- `<app-member-button>` makes a name or a picture in a text the trigger. The tab Work and the panel
+  of a member on the Team page, decision records and the phone page Decide use it, and so do the
+  chart and the list of the tab People. There the click also selects the member; the rest of a
+  card in the chart only selects it.
+- The conversation library has no event for its authors. `chat-member-menu` in
+  `features/orchestrator/` follows the clicks in the conversation and makes the names of members buttons.
+- `MemberPlaceService` finds role and project when the menu opens. "Report" leads the Owner to the
+  page of the morning round when this member speaks there (`seatHolder` in `domain/morning-round/`),
+  and to the member on the Team page in every other case, also when another member with the same
+  role speaks in the round.
+- `frontend/e2e/member-menu/member-menu.spec.ts` covers the chat and the Team page.
 
 ### Round player (AGT-5607)
 
 `features/round-player/` speaks the texts of the morning round. A page places
 `<app-round-player [project] [names]>` for the whole round or
 `<app-member-player [project] [instanceId] [name]>` for one member; `project` is the
-project name, `names` maps an instance id to a name. The board of the
-morning round places both (AGT-5629). The report page of a member in the
-morning round places the member player (AGT-5619).
+project name, `names` maps an instance id to a name and `portraits` (`portrait` for one member) to
+a picture; without one, or when it does not load, the role drawing shows. The board of the morning
+round places both (AGT-5629). The report page of a member in the morning round places the member
+player (AGT-5619).
 
 - `RoundSpeechService` reads `GET /api/projects/{project}/morning-round/speech` once
   per project, however many players show it, and again every ten seconds while its

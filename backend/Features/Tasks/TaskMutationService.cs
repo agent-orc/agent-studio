@@ -2898,7 +2898,7 @@ public partial class TaskMutationService
 
     private string? CreateJob(CreateTaskRequest req, TaskReferences? initialReferences,
         bool authenticatedTeamMember = false, MagazineDeliverableDeclaration? declaration = null, WatchPathEntry? destination = null,
-        bool createExact = false, TaskImprovement? improvement = null)
+        bool createExact = false, TaskImprovement? improvement = null, QuickMark? quick = null)
     {
         if (TaskSummaryText.IsTooLong(req.Summary) || !CardShortVersion.Valid(req.ShortVersion)) return null;
         var entry = destination ?? ResolveCreationProject(req);
@@ -3065,12 +3065,15 @@ public partial class TaskMutationService
                 }
                 Directory.CreateDirectory(jobDir);
                 var orderKey = entry.Path + "::" + targetState;
-                var residentMax = jobs
+                var laneOrders = jobs
                     .Where(job => WatchPathComparison.PathsEqual(job.WatchPath, entry.Path)
                         && job.State == targetState)
-                    .Select(job => (int?)job.Order).Max() ?? 0;
+                    .Select(job => job.Order);
+                var residentMax = laneOrders.DefaultIfEmpty().Max();
                 var nextOrder = Math.Max(residentMax, _lastCreateOrder.GetValueOrDefault(orderKey)) + 10;
-                resolvedOrder = AgentStudio.Runner.MonolithTransitionAdapter.DispatchWaveOrder(req.Order, nextOrder, req.WaveId);
+                resolvedOrder = quick is null
+                    ? AgentStudio.Runner.MonolithTransitionAdapter.DispatchWaveOrder(req.Order, nextOrder, req.WaveId)
+                    : FirstReadyOrder(laneOrders);
                 _lastCreateOrder[orderKey] = Math.Max(residentMax, resolvedOrder);
             }
         }
@@ -3130,6 +3133,7 @@ public partial class TaskMutationService
             ["agent"] = effectiveAgent,
             ["ownerClientId"] = ownerClientId
         };
+        if (quick is not null) jobJson[QuickMark.FieldName] = quick;
         if (req.TriggeredBy is { } triggeredBy)
             jobJson["triggeredBy"] = triggeredBy;
         if (TaskSummaryText.Normalize(req.Summary) is { } summary)

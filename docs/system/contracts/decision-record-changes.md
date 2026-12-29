@@ -13,7 +13,7 @@ version of a watched object writes exactly one decision record.
 | Object kind | Studio save that names its actor | Found on first read |
 |---|---|---|
 | `team` | team publication, hire (one `team-change` record of AGT-4971) | hand edit or commit in the data repository |
-| `team-member` | settings: model category, thinking, budget, attributes, scope, agent role adoption | none; a save without a history event is the `engine` |
+| `team-member` | settings: model category, thinking, budget, attributes, scope, agent role adoption; a role revision Studio took over by itself has actor `studio` and kind `engine` | none; a save without a history event is the `engine` |
 | `owner-preference` | the Owner's edit of an owner preference note | commit to a workspace `owner-preferences.md` |
 | `goal` | goal fields and goal state through the goal routes | none |
 | `prompt` | prompt override save and reset | commit, hand edit or deploy of a prompt file |

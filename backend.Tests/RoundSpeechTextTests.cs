@@ -1,4 +1,7 @@
+using System.Text.Json;
 using AgentStudio.MorningRound;
+using AgentStudio.Speech;
+using AgentStudio.TestSupport;
 using Xunit;
 
 namespace AgentStudio.Tests;
@@ -54,6 +57,22 @@ public sealed class RoundSpeechTextTests
     [InlineData("cost-controller", "Schedar")]
     public void Every_role_of_the_round_has_its_voice(string role, string voice)
         => Assert.Equal(new RoundVoice(voice, "calm, friendly, clear", 1, null), RoundVoice.Of(role));
+
+    [Fact]
+    public void The_voices_are_the_ones_the_page_offers()
+    {
+        using var recorded = JsonDocument.Parse(File.ReadAllText(Path.Combine(RepositoryRoot.Find(), "testdata", "speech-voices.json")));
+        Assert.Equal(recorded.RootElement.GetProperty("voices").EnumerateArray().Select(voice => voice.GetString()!), SpeechVoices.All.Order(StringComparer.Ordinal));
+        Assert.All(recorded.RootElement.GetProperty("roles").EnumerateObject(), role => Assert.Equal(role.Value.GetString(), RoundVoice.Of(role.Name).Voice));
+    }
+
+    [Fact]
+    public void The_team_file_sets_voice_speed_and_length_and_an_unknown_voice_leaves_the_one_of_the_role()
+    {
+        Assert.Equal(RoundVoice.Of("quality-lead"), RoundVoice.Of("quality-lead", null, null, null));
+        Assert.Equal(new RoundVoice("Puck", Rate: 1.15, FixedParts: 2), RoundVoice.Of("quality-lead", "Puck", 1.15m, 2));
+        Assert.Equal(new RoundVoice("Kore", Rate: 0.9), RoundVoice.Of("quality-lead", "Alto", 0.9m, null));
+    }
 
     [Theory]
     [InlineData(false, true, true, 4, 4, 0, "off")]

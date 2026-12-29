@@ -1,10 +1,12 @@
-import { describe, expect, it, beforeEach } from 'vitest';
+import { describe, expect, it, beforeEach, vi } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
-import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TaskServerService } from './task-server.service';
 import { AuthSessionState } from '../../../services/auth.service';
+import { sessionSecurityInterceptor } from '../../../services/session-security.interceptor';
+import { StepUpRequestsService } from '../../../services/step-up-requests.service';
 
 const STATUS = {
   server: { id: 'ts-1', url: 'https://tasks.example', version: '1.0.0', protocolMinimum: '1.0', protocolMaximum: '1.0', uptimeSeconds: 60 },
@@ -23,7 +25,7 @@ describe('TaskServerService', () => {
   let http: HttpTestingController;
 
   beforeEach(() => {
-    TestBed.configureTestingModule({ providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting()] });
+    TestBed.configureTestingModule({ providers: [provideZonelessChangeDetection(), provideHttpClient(withInterceptors([sessionSecurityInterceptor])), provideHttpClientTesting()] });
     service = TestBed.inject(TaskServerService);
     http = TestBed.inject(HttpTestingController);
   });
@@ -111,9 +113,27 @@ describe('TaskServerService', () => {
       matched: 1, affected: 1, summary: 'Credential rotated.', completedAt: '2026-07-20T00:00:00Z',
       detail: { runnerId: 'runner-1', credentialId: 'cred-2', secret: 'one-time-secret' },
     });
-    await Promise.resolve();
+    await new Promise(resolve => setTimeout(resolve));
     http.expectOne('/api/v1/management/status').flush(STATUS);
     await pending;
     expect(service.recentResults()[0]).toMatchObject({ credentialId: 'cred-2', secret: 'one-time-secret' });
+  });
+
+  it('asks for a second factor before a credential is issued and repeats the same command', async () => {
+    const requests = TestBed.inject(StepUpRequestsService);
+    const running = service.runAction('runner-credential-rotate', true, 'runner-1');
+    const refused = http.expectOne('/api/v1/management/commands');
+    refused.flush({ error: 'step-up-required' }, { status: 403, statusText: 'Forbidden' });
+    await vi.waitFor(() => expect(requests.target()?.action).toBe('runner.credential.issue'));
+    requests.confirm();
+    await vi.waitFor(() => {
+      const repeated = http.expectOne('/api/v1/management/commands');
+      expect(repeated.request.body).toEqual(refused.request.body);
+      expect(repeated.request.headers.get('Idempotency-Key')).toBe(refused.request.headers.get('Idempotency-Key'));
+      repeated.flush({ kind: 'runner-credential-rotate', state: 'completed' });
+    });
+    await vi.waitFor(() => http.expectOne('/api/v1/management/status').flush(STATUS));
+    await running;
+    expect(service.error()).toBeNull();
   });
 });

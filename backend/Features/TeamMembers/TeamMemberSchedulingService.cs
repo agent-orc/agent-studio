@@ -399,7 +399,7 @@ public sealed partial class TeamMemberSchedulingService
                     .OrderBy(item => !RoundOccurrence.IsRound(item.Cause)).ThenBy(item => item.Cause != AlarmWake).ThenBy(item => item.At).ToArray();
                 foreach (var (windowEnd, cause, refs, key) in due)
                 {
-                    var legacyKey = Key(workspaceId, activation.TeamMemberId, windowEnd, activation.DescriptorRevision);
+                    var legacyKey = Key(workspaceId, activation.TeamMemberId, windowEnd, activation.ScheduleRevision());
                     var existing = receipts.FindIndex(r => r.Key == key || cause != AlarmWake && !GoalOccurrence.IsGoal(cause)
                         && !RoundOccurrence.IsRound(cause) && r.Key == legacyKey);
                     if (existing >= 0 && receipts[existing].State != TeamMemberOccurrenceStates.Waiting) continue;
@@ -420,7 +420,7 @@ public sealed partial class TeamMemberSchedulingService
                             && mergedFloors.Count == current.FactFloors.Count
                             && mergedFloors.All(pair => current.FactFloors.GetValueOrDefault(pair.Key) == pair.Value)
                             ? current : current with { TriggerRefs = joined, FactFloors = mergedFloors, TriggerKinds = triggerKinds, WakeCause = cause };
-                        updated = updated with { ActivationRevision = activation.ActivationRevision };
+                        updated = activation.Current(updated) with { ActivationRevision = activation.ActivationRevision };
                         var retryBudget = BudgetLocked(state with { Receipts = receipts }, now, workspaceLimit, activations);
                         var retryAdmission = Available(facts(activation), receipts, now);
                         var retryReason = Refusal(activation, retryBudget.TeamMembers.GetValueOrDefault(activation.InstanceId ?? activation.TeamMemberId),
@@ -496,8 +496,8 @@ public sealed partial class TeamMemberSchedulingService
                 || !strong && now < window && !manual
                 || refs.Length == 0)
                 continue;
-            var key = Key(workspaceId, activation.InstanceId ?? activation.TeamMemberId, window, activation.DescriptorRevision);
-            var legacyKey = Key(workspaceId, activation.TeamMemberId, window, activation.DescriptorRevision);
+            var key = Key(workspaceId, activation.InstanceId ?? activation.TeamMemberId, window, activation.ScheduleRevision());
+            var legacyKey = Key(workspaceId, activation.TeamMemberId, window, activation.ScheduleRevision());
             var index = receipts.FindIndex(r => r.Key == key || r.Key == legacyKey);
             var previous = index >= 0 ? receipts[index] : null;
             key = previous?.Key ?? key;
@@ -619,6 +619,8 @@ public sealed partial class TeamMemberSchedulingService
             if (groundsReceipt is not null && groundsReceipt.Key != key) return null;
             var input = groundsReceipt ?? current;
             var claimed = current with { State = TeamMemberOccurrenceStates.Claimed,
+                DescriptorRevision = input.DescriptorRevision, DescriptorDigest = input.DescriptorDigest,
+                ActivationRevision = input.ActivationRevision,
                 UnreadEvents = input.UnreadEvents, TriggerRefs = input.TriggerRefs,
                 TriggerKinds = input.TriggerKinds, FactFloors = input.FactFloors,
                 ClaimToken = Guid.NewGuid().ToString("N"), ClaimedAtUtc = now,

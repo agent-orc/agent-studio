@@ -85,3 +85,6 @@
   font-weight: 600;
   color: var(--studio-fg-strong);
 }
+
+// The percentages and counts of the quick changes compare down the list.
+.now-figure { font-variant-numeric: tabular-nums; }

@@ -22,14 +22,16 @@ public sealed class CodexOneShotTests
         Assert.Contains("Remote runner required", result.Error);
     }
 
-    [Fact]
-    public void BuildStartInfo_OrchestratorChatOutsideGit_AddsSkipGitRepoCheck()
+    [Theory]
+    [InlineData("orchestrator-chat")]
+    [InlineData(AdHoc.AdHocUsageSources.ToneSample)]
+    public void BuildStartInfo_ChatOutsideGit_AddsSkipGitRepoCheck(string source)
     {
         var nonRepository = Path.Combine(Path.GetTempPath(), "codex-chat-non-repo");
         var request = new CliOneShotRequest("codex", "gpt-5.5", "hello")
         {
             WorkingDirectory = nonRepository,
-            Source = "orchestrator-chat",
+            Source = source,
         };
 
         var startInfo = CodexOneShot.BuildStartInfo("codex", request);

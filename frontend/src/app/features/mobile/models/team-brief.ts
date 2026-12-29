@@ -1,11 +1,11 @@
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
-import { dateText, momentText, type TeamBrief, type TeamFacts, type TeamGoal, type TeamMember, type TeamPermissionDuration, type TeamResult, type TeamTarget } from '../../../domain/team/team-brief';
+import { dateText, momentText, type TeamBrief, type TeamChat, type TeamFacts, type TeamGoal, type TeamMember, type TeamPermissionDuration, type TeamResult, type TeamTarget } from '../../../domain/team/team-brief';
 import type { GoalResponsible } from '../../../models/project-goals.model';
 import { countText, sentenceStart } from '../../decide';
 import type { MobileRoute } from './mobile-route';
 import { numberWord } from './words';
 export { initial, momentText, readTeamBrief } from '../../../domain/team/team-brief';
-export type { TeamBrief, TeamFacts, TeamGoal, TeamMember, TeamResult, TeamTarget } from '../../../domain/team/team-brief';
+export type { TeamBrief, TeamChat, TeamFacts, TeamGoal, TeamMember, TeamResult, TeamTarget } from '../../../domain/team/team-brief';
 
 export interface TeamStep {
   readonly title: string;
@@ -45,7 +45,7 @@ export interface TeamMemberDetail {
   /** Tokens of the current week. */
   readonly budget: { readonly used: number; readonly allowance: number };
   /** Absent while the member cannot answer in the chat. */
-  readonly chat?: { readonly handle: string; readonly projectName: string };
+  readonly chat?: TeamChat;
 }
 
 /** "tomorrow, 09:00" */

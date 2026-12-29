@@ -36,6 +36,13 @@ p { margin: 0; }
   gap: var(--studio-spacing-4);
 }
 
+.cards__words {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--studio-spacing-4);
+}
+
 // The team in the bar, as high as a touch target without making the bar higher.
 .team {
   position: relative;

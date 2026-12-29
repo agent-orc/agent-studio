@@ -6,14 +6,19 @@ import { RoundSpeechService, type SpeechRead } from './round-speech.service';
 /**
  * What both players share: the spoken round of the shown project, and the sound
  * they own. The sound stops when the project changes or the player leaves the page.
- * Call it in an injection context.
+ * Without a project nothing is read. Call it in an injection context.
  */
-export function playerHost(owner: object, project: () => string) {
+export function playerHost(owner: object, project: () => string | null) {
   const player = inject(RoundPlayerService);
   const speeches = inject(RoundSpeechService);
   const source = signal<ReturnType<RoundSpeechService['open']> | null>(null);
   effect(onCleanup => {
     const name = project();
+    if (name === null) {
+      source.set(null);
+      onCleanup(() => player.release(owner));
+      return;
+    }
     const opened = untracked(() => speeches.open(name));
     source.set(opened);
     onCleanup(() => {
@@ -34,6 +39,9 @@ export function playerHost(owner: object, project: () => string) {
     playing: computed(() => player.playing(owner)),
     speaker: computed(() => player.owns(owner) ? player.speaker() : null),
     problem: computed(() => player.problem(owner)),
-    retry: () => speeches.retry(project()),
+    retry: () => {
+      const name = project();
+      if (name !== null) speeches.retry(name);
+    },
   };
 }

@@ -20,7 +20,7 @@ public static class OperatorAgentEndpoints
 
         agents.MapPost("", (CreateOperatorAgentRequest request, HttpContext context, AccessSecurityStore store) =>
             AccessSecurityEndpoints.Execute(() => Results.Ok(store.ToOperatorAgentResponse(
-                store.CreateOperatorAgent(request, IamEndpoints.Require(context, store, IamPermissions.AccessManage))))))
+                store.CreateOperatorAgent(request, IamEndpoints.RequirePerson(context, store, IamPermissions.AccessManage))))))
             .RequirePermission(IamPermissions.AccessManage);
 
         agents.MapDelete("/{id}", (string id, HttpContext context, AccessSecurityStore store) =>
@@ -33,7 +33,7 @@ public static class OperatorAgentEndpoints
         agents.MapPost("/{id}/sessions", (string id, StartOperatorSessionRequest request, HttpContext context, AccessSecurityStore store) =>
             AccessSecurityEndpoints.Execute(() =>
             {
-                var owner = IamEndpoints.Require(context, store, IamPermissions.AccessManage);
+                var owner = IamEndpoints.RequirePerson(context, store, IamPermissions.AccessManage);
                 var started = store.StartOperatorSession(id, request, owner);
                 var actor = new AgentStudio.Shared.OperatorActor(id, started.Session.Id, started.Session.CreatedBy);
                 context.Response.Headers.CacheControl = "no-store";
@@ -45,7 +45,7 @@ public static class OperatorAgentEndpoints
             HttpContext context, AccessSecurityStore store) =>
             AccessSecurityEndpoints.Execute(() =>
             {
-                var owner = IamEndpoints.Require(context, store, IamPermissions.AccessManage);
+                var owner = IamEndpoints.RequirePerson(context, store, IamPermissions.AccessManage);
                 var renewed = store.RenewOperatorSession(id, sessionId, request ?? new RenewOperatorSessionRequest(null), owner);
                 return Results.Ok(store.ToOperatorSessionResponse(id, renewed));
             })).RequirePermission(IamPermissions.AccessManage);

@@ -492,7 +492,7 @@ in `noCalls` of the receipt (AGT-5416) and appends a `no-call` entry with
 | Code | Condition | Ends the session |
 |---|---|---|
 | `member-not-running` | The member is neither active nor in shadow. | yes |
-| `member-version-changed` | The member has a newer revision than the session. | yes |
+| `member-version-changed` | The member has a newer revision than the session. A revision the member took over by itself does not count; the session then runs with it. | yes |
 | `no-project-in-scope` | No project is left in the scope of the member. | yes |
 | `investigation-not-allowed` | The member may not investigate. | yes |
 | `goal-not-open` | The goal is gone, paused or finished. | yes |

@@ -11,6 +11,7 @@ import { MOBILE_DEFAULT_PAGE, isSubPath, mobileRoutePath, type MobilePageId } fr
 import { ListenPlayerService } from '../../services/listen-player.service';
 import { MobileBadgesService } from '../../services/mobile-badges.service';
 import { DECIDE_LIST_HOST, DecideListService, DecideQuestionService } from '../../../decide';
+import { VoiceAudio, VoiceConversation, VoiceLookups } from '../../../voice-conversation';
 import { DecideOutboxService } from '../../services/decide-outbox.service';
 import { MobileConnectionService } from '../../services/mobile-connection.service';
 import { MobileDecideListHost } from '../../services/mobile-decide-list-host';
@@ -18,6 +19,7 @@ import { MobileInstallService } from '../../services/mobile-install.service';
 import { MobileMessagesService } from '../../services/mobile-messages.service';
 import { MobileRouteService } from '../../services/mobile-route.service';
 import { MobileScrollService } from '../../services/mobile-scroll.service';
+import { MobileTalkService } from '../../services/mobile-talk.service';
 import { MobileUpdateService } from '../../services/mobile-update.service';
 import { MobileMenuComponent } from '../mobile-menu/mobile-menu';
 import { MobilePlayerComponent } from '../mobile-player/mobile-player';
@@ -41,7 +43,7 @@ import { MobileStateLineComponent } from '../mobile-state-line/mobile-state-line
     { provide: MOBILE_MENU, useExisting: MobileRootComponent },
     { provide: DECIDE_LIST_HOST, useClass: MobileDecideListHost },
     MobileBadgesService, MobileConnectionService, MobileMessagesService, MobileUpdateService, DecideListService, DecideQuestionService, DecideOutboxService,
-    ListenPlayerService,
+    ListenPlayerService, MobileTalkService, VoiceAudio, VoiceConversation, VoiceLookups,
   ],
 })
 export class MobileRootComponent implements MobileMenu {

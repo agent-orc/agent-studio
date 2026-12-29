@@ -314,9 +314,10 @@ public static class TelemetrySignals
 }
 
 /// <summary>
-/// Credential of the operator deploy scripts (AGT-3879). Its only scope,
-/// <see cref="DeployReporterScopes.Report"/>, records instance deploy runs and
-/// steps; it reads nothing and grants no Studio session or workspace write.
+/// Credential of the operator deploy scripts (AGT-3879). It has one scope:
+/// <see cref="DeployReporterScopes.Report"/> records instance deploy runs and
+/// steps, <see cref="DeployReporterScopes.Quick"/> claims and reports quick
+/// interface changes (AGT-5570). It grants no Studio session or workspace write.
 /// Only the hash is stored; the plaintext is returned once.
 /// </summary>
 public sealed record DeployReporterToken
@@ -329,14 +330,19 @@ public sealed record DeployReporterToken
     public DateTime? ExpiresAt { get; init; }
     public DateTime? LastUsedAt { get; init; }
     public DateTime? RevokedAt { get; init; }
+    /// <summary>Null in tokens from before AGT-5570, which only report deploys.</summary>
+    public string? Scope { get; init; }
 }
 
 public static class DeployReporterScopes
 {
     public const string Report = "deploy.report";
+    public const string Quick = "quick";
+
+    public static string Of(DeployReporterToken token) => token.Scope ?? Report;
 }
 
-public sealed record DeployReporterPrincipal(string TokenId, string Name);
+public sealed record DeployReporterPrincipal(string TokenId, string Name, string Scope = DeployReporterScopes.Report);
 
 public sealed record TelemetryIngestPrincipal(string TokenId, string Project, string Environment, IReadOnlySet<string> Signals);
 

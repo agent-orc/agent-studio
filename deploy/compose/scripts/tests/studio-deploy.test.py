@@ -583,8 +583,8 @@ class OwnerFactTests(unittest.TestCase):
         self.assertTrue(self.compare(changed, installed="unknown").service_update)
 
     def test_service_update_covers_every_unit_of_the_deploy_service(self):
-        units = {f"deploy/systemd/{path.name}" for path in (SCRIPTS.parents[1] / "systemd").glob("studio-deploy-*")}
-        self.assertIn("deploy/systemd/studio-deploy-hosts.timer", units)
+        units = {f"deploy/systemd/{path.name}" for path in (SCRIPTS.parents[1] / "systemd").glob("studio-*")}
+        self.assertLessEqual({"deploy/systemd/studio-deploy-hosts.timer", "deploy/systemd/studio-quick.service"}, units)
         self.assertEqual(units - set(self.namespace["SERVICE_PATHS"]), set())
 
     def test_live_versions_of_deploys_78_to_82(self):
@@ -1893,7 +1893,7 @@ class SwitchTests(SwitchFixture):
             threading.Event().wait(0.02)
         for args in (("--switch", self.prepared["id"]), ("--resume",)):
             self.assertEqual(self.finish(self.start(*args)), 1)
-            self.assertIn("another deploy or preparation is running", self.output)
+            self.assertIn("another deploy, preparation or quick change is running", self.output)
         self.assertEqual(len(list(self.journal.glob("deploy-*"))), 1)
         (self.root / "hold").unlink()
         self.assertEqual(self.finish(first), 0, self.output)

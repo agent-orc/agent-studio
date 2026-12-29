@@ -48,7 +48,7 @@ public static class PostMergeRunEndpoints
                 run.TipSha, run.StartedAtUtc, run.ExecutionHost)).ToArray());
         });
         app.MapGet("/api/runner/post-merge/projects", async (HttpContext context, ProjectRegistry registry,
-            ProjectSettingsService settings) =>
+            ProjectSettingsService settings, IFullCheckPriority priority) =>
         {
             RunnerCapabilitySnapshotDto? host = null;
             if (!PostMergeWindowClaims.IsLocalManual(context))
@@ -59,8 +59,10 @@ public static class PostMergeRunEndpoints
                     return Results.Ok(Array.Empty<PostMergeProjectTarget>());
                 host = eligible;
             }
+            // AGT-5585: a host takes the projects in this order, so the next free place goes to the first one with work.
             return Results.Ok(registry.List().Where(project => PostMergeWindowClaims.Allows(context, registry, project, host))
-                .Select(project => PostMergeWindowClaims.Target(project, settings)).OfType<PostMergeProjectTarget>().ToArray());
+                .Select(project => PostMergeWindowClaims.Target(project, settings)).OfType<PostMergeProjectTarget>()
+                .OrderByDescending(target => priority.ComesFirst(target.Project)).ToArray());
         });
         app.MapPost("/api/runner/post-merge/projects/{project}/claim", async (string project, PostMergeClaimRequest request,
             HttpContext context, ProjectRegistry registry, ProjectSettingsService settings, PostMergeRunStore store,
@@ -141,7 +143,8 @@ public static class PostMergeRunEndpoints
           .AddEndpointFilter(PostMergeWindowClaims.AuthorizeWriteAsync);
         app.MapGet("/api/runner/post-merge/projects/{project}", (string project,
             ProjectRegistry registry, PostMergeRunStore store, ProjectSettingsService settings, PostMergeIncidentService incidents,
-            HttpContext context, TimeProvider clock, bool? runtimeReaders, StudioRuntimeReaders readers) =>
+            HttpContext context, TimeProvider clock, bool? runtimeReaders, StudioRuntimeReaders readers,
+            IFullCheckPriority priority) =>
         {
             var record = registry.FindByIdOrDisplayName(project) ?? registry.FindByShortCode(project);
             if (record is null || !PostMergeWindowClaims.Allows(context, registry, record)) return Results.NotFound();
@@ -160,6 +163,9 @@ public static class PostMergeRunEndpoints
                     // AGT-3965: fast selects the affected routine suites, balanced every routine suite.
                     WindowSuites = TestingStrategies.WindowSuites(strategy),
                 };
+            // AGT-5585: the next window starts with the first merge and runs every routine suite, so it is a full check.
+            if (TestingStrategies.ExpectsPostMergeRuns(strategy) && priority.ComesFirst(record.DisplayName))
+                state = state with { WindowMaxMerges = 1, WindowSuites = PostMergeWindowSuiteModes.Routine };
             return Results.Ok(state with
             {
                 Quarantines = incidents.ActiveQuarantines(record), Holds = incidents.ActiveHolds(record),

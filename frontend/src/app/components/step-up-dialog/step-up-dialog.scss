@@ -1,0 +1,13 @@
+@use '../../../styles/mixins' as m;
+
+// Cancel is projected into the step-up panel, so the panel's own button styles do not reach it.
+@include m.action-buttons;
+
+@media (max-width: 640px) {
+  .btn {
+    min-height: var(--studio-mobile-tap);
+    padding-inline: var(--studio-spacing-4);
+    font-family: inherit;
+    font-size: var(--studio-mobile-body);
+  }
+}

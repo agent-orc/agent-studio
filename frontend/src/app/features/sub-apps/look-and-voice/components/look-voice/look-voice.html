@@ -24,19 +24,7 @@
   <div class="text">
     <h3>Style text</h3>
     <p data-testid="look-style-text">{{ text() || 'None. The member writes as before.' }}</p>
-    <p class="quiet">{{ member().name }} gets this text with every question in the chat. It changes the wording only, never facts or rights.</p>
+    <p class="quiet">{{ member().name }} gets this text with every question in the chat and for the morning round. It changes the wording only, never facts or rights.</p>
   </div>
-  <fieldset>
-    <legend>Length of an answer</legend>
-    <div class="lengths">
-      @for (place of places(); track place.key) {
-        <label class="field">{{ place.label }}
-          <select [attr.data-testid]="'look-length-' + place.key" (change)="chooseLength(place.key, $event)">
-            @if (place.key === 'round') { <option value="" [selected]="place.value === null">Let the round decide</option> }
-            @for (length of lengths; track length.value) { <option [value]="length.value" [selected]="length.value === place.value">{{ length.label }}</option> }
-          </select>
-        </label>
-      }
-    </div>
-  </fieldset>
+  <app-look-samples [member]="member()" [voice]="text()" />
 </section>

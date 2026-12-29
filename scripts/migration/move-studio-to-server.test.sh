@@ -70,7 +70,7 @@ while [ "$#" -gt 0 ]; do
   case "$1" in
     -o) out=$2; shift 2 ;;
     -w) write=$2; shift 2 ;;
-    --data-binary) data=${2#@}; shift 2 ;;
+    --data-binary) data=${2#@}; [ "$data" != - ] || { cat >/dev/null; data=; }; shift 2 ;;
     --config) printf 'CONFIG %s\n' "$(cat "$2")" >>"$FAKE_LOG"; shift 2 ;;
     -H) printf 'HEADER %s\n' "$2" >>"$FAKE_LOG"; shift 2 ;;
     -c|-b|--resolve|--max-time) shift 2 ;;
@@ -85,6 +85,9 @@ case "$url" in
   */healthz) [ -e "$FAKE_STABLE_UP" ] || exit 7; body=ok ;;
   */api/auth/status) body="{\"bootstrapRequired\":$FAKE_BOOTSTRAP}" ;;
   */api/auth/bootstrap|*/api/auth/login) body='{"csrfToken":"csrf-1"}' ;;
+  */api/auth/totp/start) body='{"secret":"GEZDGNBVGY3TQOJQ"}' ;;
+  */api/auth/totp/confirm) body='{"recoveryCodes":["recovery-1","recovery-2"]}' ;;
+  */api/auth/step-up) body= ;;
   */api/projects) body='[{"id":"PROJ-001"}]' ;;
   */api/tasks*) body='[]' ;;
   */api/auth/runner-enrollments) body='{"enrollmentCode":"enrol-1"}' ;;
@@ -417,6 +420,8 @@ up_line=$(grep -n -- '-p studio-move-rehearsal .* up -d' "$FAKE_LOG" | head -n 1
 # Owner password and one-time codes reach the payloads through stdin, not node's command line.
 check grep -q 'BODY {"username":"move.rehearsal.owner","password":"Rehearsal-[0-9a-f]*","displayName":"Move rehearsal owner","bootstrapCode":"[0-9a-f]*"}' "$FAKE_LOG"
 check grep -qx 'BODY {"code":"enrol-1"}' "$FAKE_LOG"
+# The enrollment code is confirmed with a second factor for exactly its request.
+check grep -qF 'BODY {"code":"recovery-1","purpose":{"action":"runner-enrollment.create","method":"POST","path":"/api/auth/runner-enrollments","query":"","body":"{\"name\":\"move-rehearsal-runner\",\"scopes\":[\"runner.claim\"]}"}}' "$FAKE_LOG"
 [ ! -e "$work/server/move-rehearsal" ] || fail 'rehearsal copy was not torn down'
 check test -f "$staged/.security/access-state.json"
 

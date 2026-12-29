@@ -1060,7 +1060,9 @@ public static partial class LeaseEndpoints
                             replay.Lease.AttemptId);
                         replayRunSpec = replayRunSpec with
                         {
-                            FederatedProviderAuth = UsesProviderFederation(replayedTask.ProjectName, replayRunSpec.CliType)
+                            FederatedProviderAuth = UsesProviderFederation(replayedTask.ProjectName, replayRunSpec.CliType),
+                            WebAccess = AgentStudio.TaskServer.Contracts.RunWebAccess.Decide(
+                                replayRunSpec.CliType, replayedTask.Mode, replayedTask.AllowWebAccess),
                         };
                         CaptureRemoteRunVersions(context.RequestServices, replayedTask, replayRunSpec, replay.Lease.AttemptId!, logger);
                         return Results.Ok(WithCapacity(new RunnerClaimResponse(
@@ -1879,7 +1881,13 @@ public static partial class LeaseEndpoints
                             : (AgentStudio.Runner.SessionContinuationLedgerStore.PeekDelta(candidate.FolderPath) is null
                                 ? null : "pending-mechanical-continuation"),
                         modelRouting);
-                    runSpec = runSpec with { FederatedProviderAuth = UsesProviderFederation(candidate.ProjectName, runSpec.CliType) };
+                    runSpec = runSpec with
+                    {
+                        FederatedProviderAuth = UsesProviderFederation(candidate.ProjectName, runSpec.CliType),
+                        // After the route is final: the level depends on the CLI that runs.
+                        WebAccess = AgentStudio.TaskServer.Contracts.RunWebAccess.Decide(
+                            runSpec.CliType, candidate.Mode, candidate.AllowWebAccess),
+                    };
                     if (runSpec.FederatedProviderAuth && !FederationCapable(runSpec.CliType!))
                         return Results.Ok(WithCapacity(new RunnerClaimResponse(RunnerClaimStatus.Empty,
                             Message: "This project requires an enrolled coding runner with provider federation.")));
@@ -2152,6 +2160,8 @@ public static partial class LeaseEndpoints
                         DispatchDecisionId = overlapGuard.TakeDecisionId(candidate),
                         Model = runSpec.Model,
                         ThinkingLevel = runSpec.ThinkingLevel,
+                        // An older runner ignores the level, so the record claims none.
+                        WebAccess = req.EnforcesWebAccess ? runSpec.WebAccess : null,
                         Cwd = candidate.FolderPath,
                         ExecutionLocation = new TaskExecutionLocation
                         {

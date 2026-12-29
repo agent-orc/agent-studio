@@ -1,0 +1,34 @@
+:host { display: inline; }
+:host(.member-picture) { display: block; width: 100%; height: 100%; }
+
+.member {
+  // A phone page sets the reach: the target grows and the text around it stays where it is.
+  max-width: 100%;
+  display: inline;
+  margin: calc(-1 * var(--member-reach, 0px)) 0;
+  padding: var(--member-reach, 0px) 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+
+  &:hover {
+    text-decoration: underline;
+    text-underline-offset: 0.15em;
+  }
+
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
+}
+
+:host(.member-picture) .member { width: 100%; height: 100%; }
+
+.member--picture {
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+}

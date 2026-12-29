@@ -73,6 +73,38 @@ reset parsing and capability admission; see the
   `frontend/src/app/components/cli-model-selector/`: CLI status, usage, quota,
   and model UI.
 
+## Web access of a run
+
+A run reads the web only when its card allows it with `allowWebAccess`. The
+backend decides the level (`RunWebAccess.Decide`), the launch enforces it
+(`RunWebAccess.Narrow`), and the run record stores it as `webAccess`: `no web`,
+`web, read only` or `web, may change files`. The level covers the tools of the
+CLI: a shell command such as `curl` can still reach the network, so the level is
+not a network block.
+
+| Mode | `allowWebAccess` | Level | Tools for Claude | Tools for Codex |
+|---|---|---|---|---|
+| Coding | off | `no web` | All tools except `WebSearch` and `WebFetch` | All tools except web search |
+| Coding | on | `web, may change files` | All tools | All tools |
+| Research | off | `no web` | All tools except `WebSearch` and `WebFetch` | All tools except web search |
+| Research | on | `web, read only` | `Read`, `Grep`, `Glob`, `WebSearch`, `WebFetch`, and `Write` and `Edit` in the results folder only. No shell and no MCP server | Web search and a shell that writes only in the results folder and has no network. No user configuration, plugins, apps or MCP servers |
+
+- "All tools" means what the permission mode of the project allows.
+- Planning and concept cards follow the Coding rows.
+- A `web, read only` run writes its report to `results/report.html` and its
+  summary to `results/status.md`. That folder is its only writing path. Codex
+  therefore starts in the results folder and Claude in the checkout.
+- Such a Claude run loads no user or repository settings, because a permission
+  rule there could allow more. The prompt tells it to read `AGENTS.md` first.
+- For `web, may change files` the card page and the run record say: "This run may
+  read the web and change files."
+- When a launch carries unexpected tool flags, the start stops with an error. It
+  never continues with more tools than the card allows.
+- Gemini runs (`agy`) have no switch for their web tools, so their level is
+  always `web, may change files`.
+- A run record from before AGT-5655, or from a runner that does not enforce the
+  level yet, has no level.
+
 ## Tool groups in detached Codex coding runs
 
 Detached Codex coding launches omit image generation and web search by default.
@@ -85,11 +117,13 @@ On the coding runner, set either environment variable independently in its
 service environment. Each takes a comma-separated list of task keys or `*` for
 all tasks. For example, set `RUNNER_CODEX_IMAGE_TASKS=AGT-123,AGT-124` for
 image generation on those two cards and `RUNNER_CODEX_WEB_TASKS=AGT-124` for web
-search on the second card. The Studio `/api/runner/claim` route also carries
-the card's `allowWebAccess` opt-in. Runners claiming directly from Task Server
+search on the second card. For a claim from the Studio `/api/runner/claim`
+route, the [web access level](#web-access-of-a-run) of the card decides, and
+`RUNNER_CODEX_WEB_TASKS` has no effect. Runners claiming directly from Task Server
 use the service environment lists. An opted-in group uses the runner account's normal
 Codex settings and provider capabilities. Set both variables to `*` to use the
-normal tool configuration for all detached Codex coding launches.
+normal tool configuration for all Codex coding runs claimed directly from Task
+Server.
 
 Every detached Codex coding launch also passes `-c approval_policy="never"`.
 Since codex-cli 0.174, `codex exec` uses the configured approval policy

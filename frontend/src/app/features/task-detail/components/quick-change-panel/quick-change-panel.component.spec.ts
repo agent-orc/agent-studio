@@ -77,6 +77,24 @@ describe('QuickChangePanelComponent', () => {
     expect(text('quick-change-time')).toBe('Started 2m 35s ago');
   });
 
+  it('follows a change of Studio itself to Master, shows what it waits for and shows no link', () => {
+    const { fixture, element, text, answer } = render({ target: 'master', at: START, by: 'owner' });
+    answer(change('check-green', { target: 'master', reason: 'A deploy is running.' }));
+    expect(text('quick-change-reason')).toBe('A deploy is running.');
+    vi.advanceTimersByTime(5_000);
+    const live = { atUtc: '2026-12-28T10:02:00Z', address: null };
+    answer(change('live', { target: 'master', live }));
+    expect(text('quick-change-state')).toMatch(/^Live in Master since 12\/2\d \d\d:02 [AP]M, tests are still running$/);
+    expect(element.querySelector('[data-testid="quick-change-link"]')).toBeNull();
+    vi.advanceTimersByTime(5_000);
+    answer(change('tested', { target: 'master', live }));
+    expect(text('quick-change-state')).toBe('Live in Master, all tests passed');
+    // Studio itself has no Beta to wait for.
+    vi.advanceTimersByTime(20_000);
+    fixture.detectChanges();
+    http.expectNone(URL);
+  });
+
   it('names Master for a change that went there and follows it until Beta has it too', () => {
     const { fixture, element, text, answer } = render({ target: 'master', at: START, by: 'owner' });
     answer(change('check-green', { target: 'master' }));
@@ -123,9 +141,9 @@ describe('QuickChangePanelComponent', () => {
   it('shows why a change waits and follows it until it starts', () => {
     const { text, answer } = render();
     const waiting = { state: 'waiting' as const, atUtc: '2026-12-28T09:00:00Z' };
-    answer({ state: 'waiting', reason: 'Five quick changes are still being tested.', states: [waiting] });
+    answer({ state: 'waiting', reason: 'Beta would be 89 % sure. The next full check comes first.', states: [waiting] });
     expect(text('quick-change-state')).toBe('Quick change is waiting');
-    expect(text('quick-change-reason')).toBe('Five quick changes are still being tested.');
+    expect(text('quick-change-reason')).toBe('Beta would be 89 % sure. The next full check comes first.');
     expect(text('quick-change-time')).toBeUndefined();
 
     vi.advanceTimersByTime(5_000);
