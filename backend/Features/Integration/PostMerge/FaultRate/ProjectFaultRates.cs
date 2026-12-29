@@ -62,6 +62,10 @@ public sealed class ProjectFaultRates(PostMergeRunStore runs, ProjectRegistry re
     public DateTimeOffset? LastFullCheck(string project)
         => registry.FindByIdOrDisplayName(project) is { } record ? Facts(record).Results.LastOrDefault()?.AtUtc : null;
 
+    /// <summary>The days the kept runs cover when that is less than the 60 days of the rate; otherwise null.</summary>
+    public int? CoveredDays(string project)
+        => registry.FindByIdOrDisplayName(project) is { } record ? FaultRatePolicy.CoveredDays(Facts(record), clock.GetUtcNow()) : null;
+
     private void Count(ProjectRecord project)
     {
         try { Read(project.Id); }
@@ -78,15 +82,15 @@ public sealed class ProjectFaultRates(PostMergeRunStore runs, ProjectRegistry re
     private bool IsCurrent(Counted counted, string key)
         => counted.Key == key && !(counted.RetryAt <= clock.GetUtcNow());
 
-    private static string Key((string? From, string Tip) range, FaultRateFacts facts)
-        => string.Join('\n', [range.From, range.Tip, .. facts.FaultMerges]);
+    private static string Key(CheckedCommits range, FaultRateFacts facts)
+        => string.Join('\n', [range.From, range.IncludesFrom.ToString(), range.Tip, .. facts.FaultMerges]);
 
-    private IReadOnlyList<string>? Changes(ProjectRecord project, (string? From, string Tip) range)
+    private IReadOnlyList<string>? Changes(ProjectRecord project, CheckedCommits range)
     {
         if (git.ResolveRepoRootForProject(project.DisplayName) is not { } repo) return null;
         if (!git.HasCommitObject(repo, range.Tip))
             git.FetchIntegrationBranch(repo, git.ResolveIntegrationBranch(repo, settings.Get(project.DisplayName).IntegrationBranch),
                 CancellationToken.None);
-        return git.ListFirstParentCommits(repo, range.From, range.Tip);
+        return git.ListFirstParentCommits(repo, range.From, range.IncludesFrom, range.Tip);
     }
 }

@@ -69,10 +69,10 @@ export function versionLine(version: NowVersion, now: Date, timeZone: string): s
   return at.includes(',') ? `live since ${at}` : `live since today, ${at}`;
 }
 
-/** "97 % sure" or "90 % sure, estimate": no fault that the full check would find is live. */
+/** "97 % sure", "90 % sure, estimate" or "97 % sure, test runs of 23 days": no fault that the full check would find is live. */
 export function surenessLine(row: NowSureness): string {
   if (row.percent === null) return 'Not counted yet';
-  return `${row.percent} % sure${row.estimate ? ', estimate' : ''}`;
+  return `${row.percent} % sure${row.estimate ? ', estimate' : ''}${row.coveredDays ? `, test runs of ${count(row.coveredDays, 'day')}` : ''}`;
 }
 
 /** "3 open changes. Last full check today at 09:15." */

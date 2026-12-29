@@ -10,7 +10,8 @@ public sealed record QuickChangeFigureView(int Goal, int HoldLine, QuickChangeRa
     DateTimeOffset? LastFullCheckAtUtc, IReadOnlyList<QuickChangeTargetFigure> Targets);
 
 /// <param name="Percent">The rate in percent, rounded to one decimal place.</param>
-public sealed record QuickChangeRateView(decimal Percent, int Changes, int Faults, bool Estimate);
+/// <param name="CoveredDays">The days the kept test runs cover when that is less than 60; otherwise null.</param>
+public sealed record QuickChangeRateView(decimal Percent, int Changes, int Faults, bool Estimate, int? CoveredDays);
 
 /// <param name="Percent">How sure the live version is; null while <see cref="QuickChangeFigureView.Rate"/> is null.</param>
 public sealed record QuickChangeTargetFigure(string Target, string Name, int? Percent, int Open, int Waiting);
@@ -35,7 +36,7 @@ public sealed class QuickChangeFigures(DeployService deploy, DeployStore store, 
             .Select(row => rate is null ? row : row with { Percent = QuickChangePlaces.Percent(rate.Share, row.Open) })
             .ToArray();
         return new(settings.QuickChangeGoal, settings.QuickChangeHoldLine,
-            rate is null ? null : new(Math.Round(rate.Share * 100, 1), rate.Changes, rate.Faults, rate.Estimate),
+            rate is null ? null : new(Math.Round(rate.Share * 100, 1), rate.Changes, rate.Faults, rate.Estimate, rates.CoveredDays(name)),
             rates.LastFullCheck(name), targets);
     }
 

@@ -203,8 +203,12 @@ all changes whose full check gave a result.
   normally one integrated card.
 - A full check is a test run after integration that left out no test suite and
   ended green, or red with named tests. The changes up to the newest one count.
-  Studio keeps the last 512 test runs of a project, so with more runs than that in
-  60 days the time is shorter.
+  They begin after the last full check before the 60 days. Without one they begin
+  where the first full check in the 60 days began, or with the commit it checked
+  when the run does not say where it began.
+- Studio keeps the last 512 test runs of a project. When these do not go back 60
+  days, the period they cover counts, and it stands next to the figure, for example
+  "97 % sure, test runs of 23 days".
 - A fault is confirmed when Studio found the change that caused it and noted that
   the check of the card had missed it. A change with two faults counts once.
 - Faults of the environment and flaky tests do not count.
@@ -272,7 +276,7 @@ needs `project.read`. An unknown project is 404.
 | Field | Value |
 |---|---|
 | `goal`, `holdLine` | The two settings |
-| `rate` | `percent`, `changes`, `faults` and `estimate`. Null after a start of Studio until it counted the changes for the first time |
+| `rate` | `percent`, `changes`, `faults`, `estimate` and `coveredDays`: the whole days the kept test runs cover, at least 1, or null when they cover 60 days or there is none. `rate` is null after a start of Studio until it counted the changes for the first time |
 | `lastFullCheckAtUtc` | When the last full check gave a result. Null when none did |
 | `targets` | List of `{ target, name, percent, open, waiting }`. `percent` is null while `rate` is null |
 
