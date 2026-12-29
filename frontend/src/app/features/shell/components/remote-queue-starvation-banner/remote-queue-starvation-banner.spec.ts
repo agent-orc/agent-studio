@@ -218,14 +218,13 @@ describe('RemoteQueueStarvationBannerComponent', () => {
       return { fixture, banner, text, links, style };
     }
 
-    it('names the missing model, warns, and links the host and the card for the live response', async () => {
+    it('names the missing model and keeps only the card link when the live response omits the runner id', async () => {
       const view = await render(LIVE);
       expect(view.text('notice-bar-headline')).toBe('1 task waits: no host offers the model gpt-6.3-astra.');
       expect(view.text('notice-bar-detail'))
-        .toBe('Repair the sign-in or the model access of the host. AGT-5530 Open host kori-coding');
+        .toBe('Repair the sign-in or the model access of the host. AGT-5530');
       expect(view.style).toBe('warning');
-      expect(view.links('queue-wait-place'))
-        .toEqual([['Open host kori-coding', '#/workspace/settings/environment?host=kori-coding']]);
+      expect(view.links('queue-wait-place')).toEqual([]);
       expect(view.links('queue-wait-task')).toEqual([['AGT-5530', '#/tasks/AGT-5530']]);
       expect(view.text('notice-bar-other-groups')).toBeNull();
       expect(view.banner.textContent).not.toContain('despite free Runner capacity');
@@ -244,9 +243,9 @@ describe('RemoteQueueStarvationBannerComponent', () => {
       expect(view.text('notice-bar-headline')).toBe('4 tasks wait: all Codex sign-ins are in use.');
       expect(view.text('notice-bar-detail')).toBe('Work starts when one is free.');
       expect(view.text('notice-bar-other-groups')).toBe('Also waiting: 1 task, no host offers the model gpt-6.3-astra. '
-        + 'Repair the sign-in or the model access of the host. AGT-5530 Open host kori-coding');
+        + 'Repair the sign-in or the model access of the host. AGT-5530');
       expect(view.style).toBe('warning');
-      expect(view.links('queue-wait-place')).toHaveLength(1);
+      expect(view.links('queue-wait-place')).toHaveLength(0);
     });
 
     it('shows the server text of an unknown code', async () => {
@@ -257,6 +256,17 @@ describe('RemoteQueueStarvationBannerComponent', () => {
       expect(view.text('notice-bar-detail')).toBe('The moon is in the way. AGT-1 Open host Runner 7');
       expect(view.style).toBe('warning');
       expect(view.links('queue-wait-place')).toEqual([['Open host Runner 7', '#/workspace/settings/environment?host=r-7']]);
+    });
+
+    it('shows both server reasons and their cards when an unknown code repeats', async () => {
+      const view = await render({ items: [
+        ...items(1, 1, { code: 'new-hold', reason: 'The workspace is locked.' }),
+        ...items(2, 1, { code: 'new-hold', reason: 'The project is offline.' }),
+      ] });
+      expect(view.text('notice-bar-headline')).toBe('1 task cannot start.');
+      expect(view.text('notice-bar-detail')).toBe('The project is offline. AGT-2');
+      expect(view.text('notice-bar-other-groups')).toBe('Also waiting: 1 task. The workspace is locked. AGT-1');
+      expect(view.style).toBe('warning');
     });
 
     it('keeps the free capacity words only for tasks without a reason', async () => {
@@ -283,9 +293,9 @@ describe('RemoteQueueStarvationBannerComponent', () => {
       const before = window.location.hash;
       try {
         window.location.hash = '#/board&filters=tag%3Aui';
-        const view = await render(LIVE);
+        const view = await render({ items: items(5530, 1, { ...LIVE.items[0].lastRejection, runnerId: 'host-7' }) });
         view.banner.querySelector<HTMLAnchorElement>('[data-testid="queue-wait-place"]')!.click();
-        expect(window.location.hash).toBe('#/workspace/settings/environment?host=kori-coding&filters=tag%3Aui');
+        expect(window.location.hash).toBe('#/workspace/settings/environment?host=host-7&filters=tag%3Aui');
       } finally {
         window.location.hash = before;
       }
