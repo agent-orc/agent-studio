@@ -41,7 +41,8 @@ public sealed partial class FullCheckStore
         {
             var summary = JsonSerializer.Deserialize<CheckSummary>(reader.GetString(0))!;
             return new FullCheckListResponse(summary.Check with { Stages = [] }, summary.Suites.Count,
-                summary.Suites.Sum(item => item.Total), summary.RedCount);
+                summary.Suites.Sum(item => item.Total), summary.RedCount,
+                summary.Suites.Count(item => item.Status == "no result"));
         });
     }
 
@@ -63,10 +64,22 @@ public sealed partial class FullCheckStore
             """;
         var red = Page(query, page, size, reader => new CheckFailureResponse(reader.GetInt64(0), reader.GetString(1),
             reader.GetString(2), reader.GetString(3), Duration(reader, 4), Message(reader, 5)));
+        // A stage can cover many suites. Where the runner did not time the suite separately,
+        // report the sum of its measured cases without fabricating a wall-clock duration.
+        query.CommandText = """
+            SELECT t.suite,sum(o.ms) FROM observations o JOIN tests t ON t.id=o.test
+            WHERE o.run=(SELECT id FROM checks WHERE project=$project AND run=$run)
+                AND t.project=$project GROUP BY t.suite
+            """;
+        var times = new Dictionary<string, double?>();
+        using (var observations = query.ExecuteReader())
+            while (observations.Read())
+                times[observations.GetString(0)] = Duration(observations, 1);
         var suiteOffset = Math.Min((suitePage - 1L) * size, summary.Suites.Count);
         var stageOffset = Math.Min((stagePage - 1L) * size, summary.Check.Stages.Count);
         var check = summary.Check with { Stages = summary.Check.Stages.Skip((int)stageOffset).Take(size).ToArray() };
-        return new(check, new(summary.Suites.Skip((int)suiteOffset).Take(size).ToArray(),
+        return new(check, new(summary.Suites.Skip((int)suiteOffset).Take(size)
+            .Select(suite => suite with { MeasuredMs = times.GetValueOrDefault(suite.Suite) }).ToArray(),
             summary.Suites.Count, suitePage, size), red, summary.Check.Stages.Count, stagePage);
     }
 
@@ -106,23 +119,52 @@ public sealed partial class FullCheckStore
         });
     }
 
-    public TestPageResponse<TestStatisticsResponse> Statistics(string project, bool failedOnly, int page, int size)
+    public TestStatisticsPageResponse Statistics(string project, bool failedOnly, int page, int size,
+        string? suite = null, string? search = null, string? sort = null)
     {
-        if (!File.Exists(path)) return new([], 0, page, size);
+        var to = clock.GetUtcNow();
+        var fromUtc = to.AddDays(-DetailDays);
+        if (!File.Exists(path)) return new([], 0, page, size, fromUtc, to);
         using var db = Open(readOnly: true);
         using var snapshot = db.BeginTransaction(deferred: true);
-        using var query = Query(snapshot, project, """
-            SELECT count(*) FROM tests t WHERE t.project=$project AND ($red=0 OR EXISTS
-                (SELECT 1 FROM observations WHERE test=t.id AND outcome=1));
-            SELECT t.id,t.suite,t.class,t.name,coalesce(sum(o.ms),0),avg(o.ms),sum(o.outcome=1)
-            FROM (SELECT * FROM tests t WHERE t.project=$project AND ($red=0 OR EXISTS
-                (SELECT 1 FROM observations WHERE test=t.id AND outcome=1))
-                ORDER BY suite,class,name LIMIT $limit OFFSET $offset) t
-            JOIN observations o ON o.test=t.id GROUP BY t.id ORDER BY t.suite,t.class,t.name;
+        const string filter = """
+            t.project=$project AND ($suite IS NULL OR t.suite=$suite)
+            AND ($search IS NULL OR instr(lower(t.class||'.'||t.name),lower($search))>0)
+            AND ($red=0 OR EXISTS (SELECT 1 FROM observations WHERE test=t.id AND outcome=1))
+            """;
+        var order = sort switch
+        {
+            "total" => "totalMs DESC,",
+            "typical" => "typicalMs DESC,",
+            "red" => "redCount DESC,",
+            _ => "",
+        };
+        // Name order can take a page from the identity index before reading any durations.
+        var identities = order.Length == 0
+            ? $"(SELECT * FROM tests t WHERE {filter} ORDER BY suite,class,name LIMIT $limit OFFSET $offset) t"
+            : "tests t";
+        var restrict = order.Length == 0 ? "" : $"WHERE {filter}";
+        var limit = order.Length == 0 ? "" : "LIMIT $limit OFFSET $offset";
+        using var query = Query(snapshot, project, $"""
+            SELECT count(*) FROM tests t WHERE {filter};
+            WITH samples AS (
+                SELECT t.id,t.suite,t.class,t.name,o.outcome,
+                    CASE WHEN c.ended BETWEEN $from AND $to THEN o.ms END AS duration
+                FROM {identities} JOIN observations o ON o.test=t.id
+                JOIN checks c ON c.id=o.run {restrict}
+            )
+            SELECT id,suite,class,name,coalesce(sum(duration),0) AS totalMs,
+                CASE WHEN count(duration)>=5 THEN avg(duration) END AS typicalMs,sum(outcome=1) AS redCount
+            FROM samples GROUP BY id ORDER BY {order} suite,class,name {limit};
             """, page, size);
         query.Parameters.AddWithValue("$red", failedOnly);
-        return Page(query, page, size, reader => new TestStatisticsResponse(reader.GetInt64(0), reader.GetString(1),
+        query.Parameters.AddWithValue("$suite", string.IsNullOrEmpty(suite) ? DBNull.Value : suite);
+        query.Parameters.AddWithValue("$search", string.IsNullOrWhiteSpace(search) ? DBNull.Value : search);
+        query.Parameters.AddWithValue("$from", fromUtc.UtcTicks);
+        query.Parameters.AddWithValue("$to", to.UtcTicks);
+        var results = Page(query, page, size, reader => new TestStatisticsResponse(reader.GetInt64(0), reader.GetString(1),
             reader.GetString(2), reader.GetString(3), reader.GetDouble(4), Duration(reader, 5), reader.GetInt32(6)));
+        return new(results.Items, results.Total, page, size, fromUtc, to);
     }
 
     private static double? Duration(SqliteDataReader reader, int index) => reader.IsDBNull(index) ? null : reader.GetDouble(index);

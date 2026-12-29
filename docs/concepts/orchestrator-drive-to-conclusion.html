@@ -4655,6 +4655,13 @@
           <td>The stopped command left a partial folder and the lock. The next attempt treated the folder as work to salvage, and so did the next claim, until <code>runner-environment-broken</code>.</td>
           <td>A creation marker identifies the partial folder. The runner removes the folder and its registration before the next attempt, also after a restart. The failure text names the first cause. A folder with a lease is never removed this way.</td>
         </tr>
+        <tr id="case-agt-5660-missing-gate-receipt">
+          <td>2026-12-29</td>
+          <td><code>AGT-5660</code><br><span class="small">missing-gate-receipt (fix <code>AGT-5676</code>)</span></td>
+          <td>The CLI never started. A second gate passed and removed <code>gate-failure.md</code> from the <code>attachments</code> folder while a repair round still referenced it.</td>
+          <td>The attachment request returned 404. The runner logged the exception locally. Lease recovery returned the card to Ready, leading to 19 claims in 50 minutes until the operator restored the file.</td>
+          <td>Studio defers cleanup until delivery or discard. A 404 adds a notice to the prompt. Other start failures spend the existing preparation budget, which ends repeated failures in Escalated.</td>
+        </tr>
       </tbody>
     </table>
 

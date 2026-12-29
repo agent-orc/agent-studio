@@ -27,9 +27,9 @@ Use the returned stable `projectId` as `{project}`.
 |---|---|---|
 | `GET` (prefix itself) | `runner.claim` | No body. `200` with an array of `{projectId, project, repositoryUrl, branch}`, where `project` is the display name. Only bound, non-archived fast or balanced projects with a repository locator are offered. An ineligible coding instance receives an empty array. Projects whose live version is [below its goal](../../operations/quick-changes.md#the-full-check-comes-first) come first (AGT-5585); take work in this order. |
 | `POST /{project}/claim` | `runner.claim` | Send `{repositoryUrl, branch, readTip, occupiedSlots, loadPerCore, recoveryOwner?, placementOnly?, maxLoadPerCore?, dedicated?}`. The locator and branch must match discovery, `readTip` is the 40-hex commit from a successful authenticated branch probe, `occupiedSlots` is a nonnegative integer counting the claiming runner's own coding slots (AGT-5344), and `loadPerCore` is a nonnegative number or null. Supply `recoveryOwner` only when resuming a local receipt journal. The optional boolean `placementOnly` defaults to false. The optional `maxLoadPerCore` is the claiming host's own load limit from 0.1 to 4.0 and defaults to 0.5; a value outside the range is refused. The optional boolean `dedicated` defaults to false, see [Dedicated host](#dedicated-host-and-load-limit). `200` returns `{id, expiresAtUtc, placementOnly}`. `204` means no grant, including contention or failed admission. `404` means the project is unavailable to the caller or has no eligible target. |
-| `POST /{project}/grant` | `runner.lease` | No body. `200` returns the same grant ID and permissions with a renewed expiry. A stale or missing grant, stale registration or an unavailable envelope returns `409`. |
+| `POST /{project}/grant` | `runner.lease` | No body. `200` returns the same grant ID and permissions with a renewed expiry. A stale or missing grant, stale registration or an unavailable envelope returns `409`. The owner retries other failures as described below the table. |
 | `POST /{project}/grant?release=true` | `runner.lease` | No body. `204` releases the current grant or acknowledges a stale or repeated release without affecting its successor. |
-| `GET /{project}` | `runner.claim` | `200` returns `PostMergeProjectState`, including pending window, active and historical receipts, test selection, quarantines and holds. While the live version of the project is below its goal, `windowMaxMerges` is 1 and `windowSuites` is `routine` (AGT-5585). A coding instance without current custody receives `409`. |
+| `GET /{project}` | `runner.claim` | `200` returns `PostMergeProjectState`, including pending window, active and historical receipts, test selection, quarantines and holds. `quarantineCheckRequests` lists the fresh runs Studio requested for held quarantines (`{tipSha, requestedAtUtc, reason, quarantineIds}`, the last 16), and `quarantineChecks` lists the check each held quarantine waits for (`{quarantineId, awaitedCheck, repairTips}`, where `awaitedCheck` is 1, 2 or null when both passed). Each entry of `holds` has the text `awaitedCheck`, and a hold refusal ends with it; `quarantines` does not repeat it, because review plans and gate requests copy and digest those entries (AGT-5683). While the live version of the project is below its goal, `windowMaxMerges` is 1 and `windowSuites` is `routine` (AGT-5585). A coding instance without current custody receives `409`. |
 
 Studio validates the probe fields against the registered target. The coding host
 performs the authenticated Git probe with its own repository credentials. After
@@ -42,6 +42,25 @@ and permissions. A placement-only request for a project on which the instance
 already holds an execution grant receives `204`. A drain stops new claims.
 The current owner may finish its work and release the grant.
 
+One failed renewal does not end a run (AGT-5677). After a time limit, a
+connection error, a `408` or a `5xx` answer the daemon tries again every five
+seconds while the run goes on. It stops 30 seconds before the grant expires
+(`PostMergeRenewalPolicy.SafetyMargin`). The expiry is `expiresAtUtc` of the
+last accepted claim or renewal, and never later than three minutes after that
+request was sent. An expiry before the request means that the host clock is
+ahead, and the three minutes apply. When the attempts end, the daemon ends the
+run as `inconclusive` with a reason like
+`grant renewal failed: attempts: 18, last success 150 s ago: <last error>`.
+Any other answer, for example `401`, `403`, `404` or `409`, ends the run at once.
+The daemon logs one line when a renewal fails and one when it works again.
+A short or already aged grant is renewed earlier, after half of the time that is
+left before the margin. The first request then leaves time for one retry. A grant
+shorter than two minutes keeps a quarter of its duration as the margin. A daemon
+that wakes up after the expiry, for example on a suspended host, sends one
+request with a five-second limit, and Studio refuses it if the grant is gone.
+The renewal of the run custody, every 30 seconds for a two-minute lease,
+follows the same rules and names `run custody renewal` in its lines and reason.
+
 Claim refusals with `204` and grant conflicts with `409` carry the
 `X-Post-Merge-Refusal` header. The text identifies failed admission, capacity
 or competing custody without exposing grant IDs. Studio also supplies the
@@ -51,12 +70,11 @@ refusal in its next capability advertisement. With status `unavailable` the
 detail is the refusal itself. Otherwise the detail is the measured envelope
 (`test-envelope=<kind>`, AGT-4760) followed by `; ` and the outstanding refusal,
 for example `test-envelope=worker; PROJ-002 claim (409): Window grant expired.`
-Studio reads the envelope kind up to the separator; the host view shows only
-the refusal, or a note when the measured kind is `unavailable`.
-A daemon that found no delegated subtree at start reports `unavailable` and
-does not poll; one that starts with delegation but later measures an
-`unavailable` envelope still observes and places windows, and Studio grants it
-no execution (AGT-4760). With an older server
+Studio reads the kind up to the separator. **Capacity and leases** shows the
+worker or container envelope and any outstanding refusal. A daemon with
+neither delegation nor an eligible container at startup reports status
+`unavailable` and skips polling. A polling daemon keeps status `ready` with
+`test-envelope=unavailable` for observation and placement only. With an older server
 that omits the header, a `409` still identifies the operation in the daemon
 log and capability detail.
 
@@ -94,6 +112,24 @@ start.
   for the check. It defaults to off. `1` or `true` turns it on, and the flag also
   works without a value. The host sends `dedicated: true` and reserves no coding
   slot while its window waits. The window keeps its place in the poll order.
+
+**Dedicated container execution.**
+
+A delegated host continues to report `test-envelope=worker`. A dedicated
+Linux coding daemon without delegation can report `test-envelope=container`
+when its own cgroup v2 directory supplies a positive finite `memory.max` and
+a process list. `RUNNER_POST_MERGE_DEDICATED` defaults to false. The container
+requests placement only while coding slots are occupied. Before starting or
+resuming execution the daemon checks for active work and pending claims under
+the same lock that admits coding. It closes claims for the check and releases
+them on completion, failure or cancellation. The check runs commands serially.
+
+At the fetched tip the largest stage memory reservation in the project plan
+must fit in `memory.max`. With no declared reservations the initial full-suite
+budget is 16 GiB. A smaller limit yields `test-envelope=unavailable` followed
+by both byte counts. The runner reports the window wait before posting the
+running receipt. Subsequent requests for that project use `placementOnly: true`
+and `dedicated: false` while it rechecks the plan and the limit. The [custody rules](#discovery-and-custody) apply.
 
 Example environment of a dedicated host:
 
@@ -185,6 +221,27 @@ and full pressure total. Unavailable readings are null. The runner state read
 returns this evidence for subsequent sizing. The terminal receipt and retries
 use the measurements saved with the original command.
 
+For a dedicated container the receipt sets `envelope.cgroupKind` to
+`container`. The start, terminal and reference fingerprints accept the same
+value. A red result in this envelope can stop develop. The same canary and
+environment fault rules apply as for `worker`.
+
+In `commandMemory[].memory`, `maxBytes` is the inherited limit and `highBytes`
+is null when `memory.high` is unlimited. Command-local deltas cover
+`memory.events` counters `lowEvents`, `highEvents`, `maxEvents`, `oomEvents`,
+`oomKills` and `oomGroupKills` and pressure totals `partialStallMicroseconds` and `fullStallMicroseconds`.
+An increase in `oomKills` or `oomGroupKills` makes the receipt `inconclusive` with a memory
+failure reason, even when the killed child left a successful parent.
+
+A read-only `memory.peak` supplies the exact command `peakBytes` only when
+the counter rises above its starting value. Otherwise `peakBytes` is null.
+`containerLifetimePeakBytes` names the kernel's cumulative high-water mark.
+`sampledRunPeakBytes` is the highest `memory.current` sample across the run
+through this command, sampled at command boundaries and once per second.
+Short spikes can fall between samples. These optional fields also appear in
+`envelope.memory`. Older readers can ignore them. A missing counter or a
+counter that moved backwards produces a null delta.
+
 A failed or timed-out command with at least one high event and at least
 10,000,000 microseconds of full stalls makes the run `inconclusive`. Studio
 reports the limits, peak and stall time in `reason` and `inconclusiveReason`.
@@ -271,7 +328,11 @@ command, retry or reference run started and the runner wrote nothing else into
 the work folder since. Journal writes do not count. A digest that was given up
 is calculated again. A restarted runner always calculates the digest before it
 reuses a checkpoint. The runner stops leftover processes in a command's cgroup
-and its compiler server before it takes that digest. Superseded journals are
+and its compiler server before it takes that digest. For a container the local
+journal records the command's compilation ID before launch. Recovery checks
+the container process list for this marker even if a child changed directory
+or started a new session. Older journals without the ID use the existing
+workspace cleanup. Superseded journals are
 archived and their owned work and short temp directories are removed. A fresh
 run sweeps abandoned work folders and their owned short temp directories
 without following links.

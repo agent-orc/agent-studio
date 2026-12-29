@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+using AgentStudio.Tests.Architecture;
 using AgentStudio.Deploy;
 using AgentStudio.Git;
 using Xunit;
@@ -78,6 +80,78 @@ public sealed class QuickChangePolicyTests
         Assert.Contains(word, QuickChangePolicy.ExcludedWords);
         Assert.Contains($"\"{word}\"", Reason(new("M", path)));
     }
+
+    [Fact]
+    public void Server_changes_need_the_scope_and_the_patch_and_count_with_every_other_file()
+    {
+        GitPathChange server = new("M", "backend/Features/Tasks/Title.cs");
+        Assert.False(QuickChangePolicy.Evaluate([server]).Allowed);
+        Assert.False(QuickChangePolicy.Evaluate([server], QuickScopes.InterfaceAndServer).Allowed);
+        Assert.True(Server([server]).Allowed);
+        Assert.True(Server([new("A", "backend/Features/Title.cs")]).Allowed);
+        Assert.False(Server([server], "+const string path = \"/changed\";").Allowed);
+        Assert.False(Server([new("M", "backend/Features/ProjectGraph/ProjectGraphModels.cs")]).Allowed);
+        Assert.False(Server([server, .. Enumerable.Range(1, 5).Select(i => new GitPathChange("A", $"src/app/{i}.spec.ts"))]).Allowed);
+        Assert.False(Server([server], "-app.MapPost(\"/one\", Run);\n+app.MapGet(\"/two\", Run);").Allowed);
+        foreach (var name in QuickChangePolicy.ExcludedWords)
+            Assert.False(Server([new("M", $"backend/Features/Tasks/{name}File.cs")]).Allowed);
+    }
+
+    [Fact]
+    [Trait("Category", "Guard")]
+    public void The_inventory_contains_the_stores_and_the_files_that_define_their_JSON_records()
+    {
+        var root = CSharpSourceScanner.RepoRoot();
+        var features = Path.Combine(root, "backend", "Features");
+        var files = Directory.EnumerateFiles(features, "*.cs", SearchOption.AllDirectories)
+            .Select(file => Path.GetRelativePath(root, file).Replace(Path.DirectorySeparatorChar, '/'))
+            .Where(file => file.Split('/')[2] is not ("Deploy" or "Security" or "Git"))
+            .ToDictionary(file => file, file => File.ReadAllText(Path.Combine(root, file)));
+        var stores = files.Where(pair =>
+            {
+                if (Path.GetFileName(pair.Key).Contains("Store", StringComparison.Ordinal)) return true;
+                var text = pair.Value;
+                return Regex.IsMatch(text, @"JsonSerializer\.(Serialize|Deserialize)|WriteAllText|WriteJson\(|JsonFile\.")
+                    && Regex.IsMatch(text, @"\brecord\s+(?:class\s+|struct\s+)?\w+")
+                    && Regex.IsMatch(text, @"File\.|\.json""|\.jsonl""|DurableFile\.|AtomicFile\.");
+            }).ToArray();
+        // A store may serialize a contract declared in another file.
+        var types = stores.SelectMany(store => Regex.Matches(store.Value,
+                @"JsonSerializer\.Deserialize(?:Async)?<([^\n(;]+)>\s*\("))
+            .SelectMany(match => Regex.Matches(match.Groups[1].Value, @"\b[A-Z]\w{4,}\b"))
+            .Select(match => match.Value).ToHashSet(StringComparer.Ordinal);
+        var definitions = files.Where(pair => Regex.Matches(pair.Value,
+                @"^\s*public\s+(?:(?:sealed|partial|readonly)\s+)*(?:class|record(?:\s+(?:class|struct))?)\s+(\w+)",
+                RegexOptions.Multiline).Any(match => types.Contains(match.Groups[1].Value)));
+        var protectedFiles = stores.Concat(definitions).Select(pair => pair.Key).Distinct().Order(StringComparer.Ordinal).ToArray();
+        Assert.Equal(protectedFiles, QuickChangePolicy.StoredFiles.Order(StringComparer.Ordinal).ToArray());
+        Assert.All(protectedFiles, path => Assert.False(Server([new("M", path)]).Allowed));
+    }
+
+    [Theory]
+    [InlineData("backend/Features/Security/A.cs")]
+    [InlineData("backend/Features/Deploy/A.cs")]
+    [InlineData("backend/Features/Git/A.cs")]
+    [InlineData("backend/Features/Tasks/A.csproj")]
+    [InlineData("backend/Features/Tasks/packages.lock.json")]
+    [InlineData("backend/Features/Tasks/.hidden/A.cs")]
+    public void Server_boundaries(string path) => Assert.False(Server([new("M", path)]).Allowed);
+
+    [Fact]
+    public void A_fragment_with_no_readable_mapping_context_cannot_go_quickly()
+        => Assert.False(Server([new("M", "backend/Features/Tasks/Title.cs")], "+    handler);").Allowed);
+
+    [Fact]
+    public void A_change_outside_an_unchanged_route_can_go_quickly()
+    {
+        const string route = "app.MapPost(\n    pattern, Run);\n";
+        var result = QuickChangePolicy.Evaluate([new("M", "backend/Features/Tasks/Map.cs")],
+            QuickScopes.InterfaceAndServer, _ => new("-return 1;\n+return 2;", route + "return 1;", route + "return 2;"));
+        Assert.True(result.Allowed);
+    }
+
+    private static QuickChangeVerdict Server(GitPathChange[] changes, string lines = "+return 1;")
+        => QuickChangePolicy.Evaluate(changes, QuickScopes.InterfaceAndServer, _ => new(lines, "", lines[1..]));
 
     private static QuickChangeVerdict Evaluate(IEnumerable<string> paths)
         => QuickChangePolicy.Evaluate(paths.Select(path => new GitPathChange("M", path)).ToArray());

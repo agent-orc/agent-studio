@@ -25,7 +25,7 @@ export type ProjectRailKey =
   | 'project-graph'
   | 'drift'
   | 'uxui'
-  | 'test-quality'
+  | 'builds-tests'
   | 'quality-studio'
   | 'token-usage'
   | 'cycle-time'
@@ -206,7 +206,7 @@ export const PROJECT_RAIL_ITEMS: readonly ProjectRailItem[] = [
   },
 
   // ---- QUALITY: what guards the project ----
-  // Per mockup order: Security · Test Quality · Audits & Checks.
+  // Per mockup order: Security · Builds & tests · Audits & Checks.
   {
     key: 'quality-studio',
     group: 'quality',
@@ -228,12 +228,12 @@ export const PROJECT_RAIL_ITEMS: readonly ProjectRailItem[] = [
     railIcon: 'warn',
   },
   {
-    key: 'test-quality',
+    key: 'builds-tests',
     group: 'quality',
-    label: 'Test Quality',
-    panelTitle: 'Test Quality',
-    description: 'Backend tests, end-to-end tests, tuning runs, coverage, and source-code perspective',
-    empty: 'Test Quality placeholder. Run history and coverage views land in a later slice.',
+    label: 'Builds & tests',
+    panelTitle: 'Builds & tests',
+    description: 'Full checks, test history and repair cards',
+    empty: 'The first full check fills this page.',
     icon: '✓',
     railIcon: 'check',
   },
@@ -412,6 +412,7 @@ export interface ProjectSectionTarget {
  * Run steps view), and `observability` opens Operations.
  */
 export function resolveProjectSection(section: string | null | undefined): ProjectSectionTarget {
+  if (section === 'test-quality' || section === 'test-runs') return { rail: 'builds-tests', deployView: 'overview' };
   if (section === 'deploy' || section === 'deployment' || section === 'pipeline') {
     return { rail: 'deploy', deployView: section === 'pipeline' ? 'steps' : 'overview' };
   }
@@ -423,6 +424,7 @@ export function resolveProjectSection(section: string | null | undefined): Proje
 
 /** Canonical user-facing label for a Deck rail section. */
 export function projectRailLabel(section: string | null | undefined): string {
+  if (section === 'test-quality' || section === 'test-runs') return 'Builds & tests';
   if (section?.startsWith('settings/')) return 'Settings';
   if (section === 'studio-releases') return 'Releases';
   if (section === 'releases') return 'Release pages';

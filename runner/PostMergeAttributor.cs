@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
 using AgentStudio.TaskServer.Contracts;
@@ -13,15 +11,20 @@ public static partial class PostMergeAttributor
     private static partial Regex FailedDotNetTest();
     [GeneratedRegex(@"^\s*FAIL\s+(?<name>[^\r\n]+)", RegexOptions.Multiline)]
     private static partial Regex FailedOtherTest();
+    [GeneratedRegex(@"^[ \t]*(?:ERROR|FAIL):[ \t]+(?<method>\w+)[ \t]+\((?:\w+\.)*(?<class>\w+)\.\k<method>\)", RegexOptions.Multiline)]
+    private static partial Regex FailedUnittest();
     [GeneratedRegex(@"\bIntegrate\s+(?<id>[A-Za-z0-9_-]+)\b", RegexOptions.IgnoreCase)]
     private static partial Regex IntegrationTaskId();
 
     public static IReadOnlyList<string> FailedTests(string output)
     {
         var clean = Regex.Replace(output, @"\x1B\[[0-?]*[ -/]*[@-~]", "");
-        return FailedDotNetTest().Matches(clean).Concat(FailedOtherTest().Matches(clean))
-        .Select(match => match.Groups["name"].Value.Trim()).Where(name => name.Length <= 256)
-        .Distinct(StringComparer.Ordinal).Take(64).ToArray();
+        var tests = FailedDotNetTest().Matches(clean).Concat(FailedOtherTest().Matches(clean))
+            .Select(match => match.Groups["name"].Value.Trim());
+        var python = FailedUnittest().Matches(clean)
+            .Select(match => $"{match.Groups["class"].Value}.{match.Groups["method"].Value}");
+        return tests.Concat(python).Where(name => name.Length <= 256)
+            .Distinct(StringComparer.Ordinal).Take(64).ToArray();
     }
 
     public static string? TaskIdFromMergeMessage(string message)
@@ -113,9 +116,7 @@ public static partial class PostMergeAttributor
 
     public static string Fingerprint(IReadOnlyList<string> failedTests, string command, string excerpt)
     {
-        var signature = failedTests.Count > 0 ? string.Join("\n", failedTests.Order(StringComparer.Ordinal))
-            : command + "\n" + Regex.Replace(excerpt, @"\b[0-9a-f]{7,64}\b", "<sha>", RegexOptions.IgnoreCase);
-        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(signature)))[..16];
+        return FailureOutputNormalizer.PostMergeFingerprint(failedTests, command, excerpt);
     }
 
     internal static bool SuiteCouldAffect(ProjectExecutionDefinition definition, IReadOnlyList<string> changedPaths,

@@ -5,6 +5,21 @@ namespace AgentStudio.OrchestrationDecisions;
 /// <summary>Post-merge admission facts, independent of host queues and transports.</summary>
 public static class PostMergeSchedulingPolicy
 {
+    public static bool ContainerEligible(bool delegated, bool dedicated, long? memoryLimit, bool hasProcessList)
+        => !delegated && dedicated && memoryLimit > 0 && hasProcessList;
+
+    public static string? ContainerSizingRefusal(long? limit, IReadOnlyList<ProjectExecutionStage> stages, long fallback)
+    {
+        var required = stages.Max(stage => stage.Resources?.MemoryBytes) ?? fallback;
+        if (limit >= required) return null;
+        var available = limit?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "unknown";
+        return FormattableString.Invariant(
+            $"container memory.max={available} bytes, plan requires {required} bytes");
+    }
+
+    public static bool ContainerIdle(int codingSlots, bool checking = false, int pendingClaims = 0)
+        => !checking && pendingClaims == 0 && codingSlots == 0;
+
     public static bool CodingHostHasCapacity(int occupiedSlots, int slots, double? loadPerCore, double maxLoadPerCore)
         => !CodingSlotsFull(occupiedSlots, slots) && !LoadAboveLimit(loadPerCore, maxLoadPerCore);
 

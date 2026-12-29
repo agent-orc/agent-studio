@@ -283,7 +283,12 @@ public sealed partial class PostMergeIncidentService
     }
 
     public IReadOnlyList<TestQuarantineHoldFact> ActiveHolds(ProjectRecord project)
-        => MonolithTransitionAdapter.ActiveQuarantineHolds(ActiveQuarantines(project), _clock.GetUtcNow());
+    {
+        var holds = MonolithTransitionAdapter.ActiveQuarantineHolds(ActiveQuarantines(project), _clock.GetUtcNow());
+        if (holds.Count == 0) return holds;
+        var state = _store.Read(project.Id);
+        return holds.Select(hold => hold with { AwaitedCheck = DescribeAwaitedCheck(state, hold.QuarantineId) }).ToArray();
+    }
 
     private string? Repository(ProjectRecord project)
         => AgentStudio.Docs.ProjectRepoResolver.Resolve(project,
@@ -803,8 +808,9 @@ public sealed partial class PostMergeIncidentService
             ? run.FailureFor(test.SuiteId)?.Attribution?.LastGreenSha : state.LastGreenSha;
 
     private static string Fingerprint(PostMergeRunRecord run, PostMergeTestVerdict test)
-        => run.FailureFor(test.SuiteId)?.Fingerprint ?? Digest(test.Test + "\n" + string.Join("\n", run.Verdicts
-            .Where(verdict => verdict.ExitCode != 0).Select(verdict => verdict.OutputTail)))[..16];
+        => run.FailureFor(test.SuiteId)?.Fingerprint ?? FailureOutputNormalizer.PostMergeFingerprint(
+            [], test.Test, string.Join("\n", run.Verdicts.Where(verdict => verdict.ExitCode != 0)
+                .Select(verdict => verdict.OutputTail)));
     private static string Digest(string value) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
     private static RedTestRunPair Pair(IReadOnlyList<string> results)
         => new(Result(results.ElementAtOrDefault(0)), Result(results.ElementAtOrDefault(1)));

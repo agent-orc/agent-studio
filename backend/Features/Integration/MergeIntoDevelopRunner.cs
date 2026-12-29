@@ -1542,7 +1542,7 @@ public sealed partial class MergeIntoDevelopRunner
     {
         if (request.IntegrationStrategy == IntegrationStrategies.PullRequest) return null;
         var state = _postMergeMode?.ReadState(request.Project);
-        var holds = state is null ? [] : MonolithTransitionAdapter.ActiveQuarantineHolds(state.Quarantines, _gateTime.GetUtcNow());
+        var holds = MonolithTransitionAdapter.ActiveQuarantineHolds(state, _gateTime.GetUtcNow());
         if (holds.Count == 0) return null;
         var repository = _git.ResolveRepoRootForWatchPath(request.WatchPath) ?? request.WatchPath;
         if (string.IsNullOrWhiteSpace(repository)) return null;
@@ -1562,7 +1562,7 @@ public sealed partial class MergeIntoDevelopRunner
         _fallbackQuarantineUnproven.Value = null;
         var state = _postMergeMode?.ReadState(project);
         if (state is null) return null;
-        var holds = MonolithTransitionAdapter.ActiveQuarantineHolds(state.Quarantines, _gateTime.GetUtcNow());
+        var holds = MonolithTransitionAdapter.ActiveQuarantineHolds(state, _gateTime.GetUtcNow());
         var reason = QuarantineHoldReason(jobId, watchPath, repository, branch, deliveryRef, holds);
         if (reason is null) _fallbackQuarantineUnproven.Value = MonolithTransitionAdapter.QuarantineUnprovenByFallback(holds);
         return reason;
@@ -1579,6 +1579,7 @@ public sealed partial class MergeIntoDevelopRunner
         var reason = holds.Count == 0 ? null : paths is null
             ? "Active quarantine hold: delivery merge-base paths are unavailable. Waiting for "
                 + string.Join(", ", holds.Select(hold => $"{hold.Test} repair {hold.RepairCardId}")) + "."
+                + string.Concat(holds.Where(hold => hold.AwaitedCheck is not null).Select(hold => $" {hold.Test}: {hold.AwaitedCheck}"))
             : MonolithTransitionAdapter.QuarantineIntegrationBlock(paths, holds, jobId, aliases);
         if (task is not null && _timeline is not null)
             GuardianIntegrationWaitJournal.Record(_timeline, task.FolderPath, reason is not null,

@@ -40,6 +40,23 @@ public sealed class AtomicJsonFileWriterTests : IDisposable
     }
 
     [Fact]
+    public void Disk_flush_suspension_restores_the_calling_flow_after_failure()
+    {
+        Assert.True(AtomicJsonFileWriter.FlushesToDisk);
+        Assert.Throws<IOException>(FailDuringSetup);
+        Assert.True(AtomicJsonFileWriter.FlushesToDisk);
+
+        static void FailDuringSetup()
+        {
+            using var outer = AtomicJsonFileWriter.SuspendDiskFlushForTests();
+            using (AtomicJsonFileWriter.SuspendDiskFlushForTests())
+                Assert.False(AtomicJsonFileWriter.FlushesToDisk);
+            Assert.False(AtomicJsonFileWriter.FlushesToDisk);
+            throw new IOException("Fixture setup failed.");
+        }
+    }
+
+    [Fact]
     public async Task Write_UnderConcurrentPlainReader_KeepsTheDestinationNameValidAndWhole()
     {
         var path = Path.Combine(_dir, "task.json");

@@ -1903,7 +1903,9 @@ decide the route family; the binding decides which work inside it.
 - **Projects.** In the monolith, the enrollment code names the projects
   (`POST /api/auth/runner-enrollments` with `projects`; `*` grants all, an
   empty list grants none). The Owner changes them with
-  `PUT /api/auth/runners/{id}/projects` or in Settings > Access. On the Task
+  `PUT /api/auth/runners/{id}/projects` or in Settings > Access. A Ready card
+  whose project none of its live runners may work in names them and links the
+  Owner to that page. On the Task
   Server the projects are the host's project policy
   (`PUT /api/v1/hosts/{hostId}/project-policy`). With authentication on, a host
   without a policy holds no project; an empty claim names

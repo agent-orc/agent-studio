@@ -2839,6 +2839,9 @@ public partial class TaskMutationService
     internal string? CreatedTaskKey(string jobId, WatchPathEntry destination)
         => _scanner.FindPublishedJob(jobId, destination.Path)?.Key;
 
+    internal string? CreateTestFindingCard(CreateTaskRequest request)
+        => CreateJob(request, initialReferences: null, createExact: true);
+
     internal string? CreateBenchmarkCard(CreateTaskRequest request)
         => CreateJob(request, initialReferences: null, createExact: true);
 
@@ -3563,6 +3566,7 @@ public partial class TaskMutationService
                 return null;
             (_keyFileWriter ?? new AtomicJsonFileWriter()).ReplaceExisting(
                 path, document.ToJsonString(_pendingIntentWriteOpts));
+            DeliveryFailureEvidence.FinishDeferredClear(info.FolderPath);
             // The durable intent already supersedes the last run's quota plan.
             // Clear the badge only after the replacement prompt is safe.
             if (useCardRoute) QuotaFallbackMarker.Clear(info.FolderPath, _logger);
@@ -3712,6 +3716,7 @@ public partial class TaskMutationService
                     // The receipt was durable but stash deletion failed. Only
                     // remove the exact intent named in that receipt.
                     File.Delete(stash);
+                    DeliveryFailureEvidence.FinishDeferredClear(jobFolder);
                     _scanner.InvalidateCache(changedPath: Path.Combine(jobFolder, "pending-intent.json"));
                     _scanner.PublishCoreFromKnownFolder(jobFolder);
                 }
@@ -3741,6 +3746,7 @@ public partial class TaskMutationService
 
             PendingIntentCheckpoint?.Invoke("acknowledgement-receipt");
             File.Delete(stash);
+            DeliveryFailureEvidence.FinishDeferredClear(jobFolder);
             _scanner.InvalidateCache(changedPath: Path.Combine(jobFolder, "pending-intent.json"));
             _scanner.PublishCoreFromKnownFolder(jobFolder);
             return PendingIntentAcknowledgeResult.Consumed;
@@ -3792,6 +3798,7 @@ public partial class TaskMutationService
             }
             if (File.Exists(canonical)) File.Delete(canonical);
             if (File.Exists(stash)) File.Delete(stash);
+            DeliveryFailureEvidence.FinishDeferredClear(jobFolder);
             _scanner.InvalidateCache(changedPath: canonical);
             _scanner.PublishCoreFromKnownFolder(jobFolder);
             return true;
@@ -3809,7 +3816,11 @@ public partial class TaskMutationService
         var path = Path.Combine(card.FolderPath, "pending-intent.json");
         var stash = Path.Combine(card.FolderPath, "pending-intent.consumed.json");
         if (Matches(stash)) return false;
-        if (Matches(path)) File.Delete(path);
+        if (Matches(path))
+        {
+            File.Delete(path);
+            DeliveryFailureEvidence.FinishDeferredClear(card.FolderPath);
+        }
         ContinuationBaseStore.ClearRecoveryOperation(card.FolderPath, key);
         _scanner.InvalidateCache(changedPath: path);
         _scanner.PublishCoreFromKnownFolder(card.FolderPath);
@@ -3854,6 +3865,7 @@ public partial class TaskMutationService
                     return false;
             if (File.Exists(canonical)) File.Delete(canonical);
             if (File.Exists(stash)) File.Delete(stash);
+            DeliveryFailureEvidence.FinishDeferredClear(jobFolder);
             _scanner.InvalidateCache(changedPath: canonical);
             _scanner.PublishCoreFromKnownFolder(jobFolder);
             return true;
@@ -3885,6 +3897,7 @@ public partial class TaskMutationService
                     !RecordDecisionRound(jobFolder, round.TriggeredBy, round.Id))
                     return;
                 File.Delete(stash);
+                DeliveryFailureEvidence.FinishDeferredClear(jobFolder);
             }
             else
             {

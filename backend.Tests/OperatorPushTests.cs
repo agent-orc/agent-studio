@@ -328,6 +328,7 @@ public sealed class OperatorPushTests : IDisposable
             {
                 TestHostFactory.RemoveBackgroundHostedServices(services);
                 services.Replace(ServiceDescriptor.Singleton<TimeProvider>(_clock));
+                services.AddSingleton(provider => LowCostPasswordHashes.Store(provider, _clock));
                 services.AddHttpClient(WebPushSender.ClientName).ConfigurePrimaryHttpMessageHandler(() => _push);
                 services.AddSingleton<ILoggerProvider>(_log);
             });

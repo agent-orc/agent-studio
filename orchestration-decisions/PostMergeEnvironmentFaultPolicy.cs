@@ -20,7 +20,7 @@ public static class PostMergeEnvironmentFaultPolicy
     public const string CapabilityDetailSeparator = "; ";
 
     public const string HostWithoutEnvelopeReason =
-        "This host cannot provide the reference test envelope (no delegated cgroup subtree).";
+        "This host cannot provide the reference test envelope (no delegated worker or eligible dedicated container).";
 
     public static bool ProvidesReferenceEnvelope(string? cgroupKind)
         => !string.Equals(cgroupKind, UnavailableEnvelope, StringComparison.Ordinal);
@@ -47,7 +47,10 @@ public static class PostMergeEnvironmentFaultPolicy
 
     public static string? MemoryFailure(int exitCode, bool timedOut, TestMemoryEvidence? memory)
     {
-        if (memory is null || exitCode == 0 && !timedOut || !Throttled(memory)) return null;
+        if (memory is null) return null;
+        if (memory.OomKills > 0 || memory.OomGroupKills > 0)
+            return FormattableString.Invariant($"Test memory failure: kernel OOM kill, memory.max={Bytes(memory.MaxBytes)} bytes.");
+        if (exitCode == 0 && !timedOut || !Throttled(memory)) return null;
         static string Bytes(long? count) => count?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "unknown";
         return string.Create(System.Globalization.CultureInfo.InvariantCulture,
             $"Test memory throttling: memory.high={Bytes(memory.HighBytes)} bytes, memory.max={Bytes(memory.MaxBytes)} bytes, " +

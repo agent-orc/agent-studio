@@ -245,7 +245,7 @@ public static class IntegrationPublisher
             if (!TestQuarantineLifecyclePolicy.MayIntegrateLineStop(develop?.LineStop, command.TaskId,
                 (develop?.Incidents ?? []).Where(item => item.ResolvedAtUtc is null).Select(item => item.RepairCardId).ToArray()))
                 return new(IntegrationOutcomeKinds.BlockedFailingArea, null, "Develop line stop: " + develop!.LineStop);
-            var holds = HoldScopePolicy.ActiveHolds(develop?.Quarantines ?? [], DateTimeOffset.UtcNow);
+            var holds = HoldScopePolicy.ActiveHolds(develop, DateTimeOffset.UtcNow);
             if (holds.Count > 0)
             {
                 var mergeBase = (await Git(["merge-base", target, resultSha], directory, ct)).StdOut.Trim();

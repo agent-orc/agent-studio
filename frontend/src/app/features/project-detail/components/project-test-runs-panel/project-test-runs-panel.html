@@ -1,55 +1,226 @@
-<section class="test-runs" data-testid="project-test-runs-panel">
-  <header class="test-runs__header">
-    <div>
-      <p class="test-runs__eyebrow">Commit-bound evidence</p>
-      <h1>Test runs</h1>
-      <p>Planned, active, and completed runs. Card attachments are derived from Git ancestry.</p>
-    </div>
-    <button type="button" [appPendingButton]="loading()" pendingLabel="Refreshing..." (click)="refresh()">Refresh</button>
-  </header>
-
-  @if (failed()) {
-    <div class="test-runs__empty" role="status">Test runs are temporarily unavailable.</div>
-  } @else if (!loading() && response(); as data) {
-    <div class="test-runs__summary" data-testid="test-run-pipeline-summary">
-      <span><strong>{{ planned().length }}</strong> planned</span>
-      <span><strong>{{ running().length }}</strong> running</span>
-      <span><strong>{{ completed().length }}</strong> completed</span>
-      @if (data.headCommit) { <span>Head <code>{{ shortSha(data.headCommit) }}</code></span> }
-    </div>
-
-    @for (group of [{ key: 'planned', title: 'Coming next', items: planned() }, { key: 'running', title: 'Running now', items: running() }, { key: 'completed', title: 'Completed', items: completed() }]; track group.key) {
-      <section class="test-runs__lane" [attr.data-state]="group.key" [attr.data-testid]="'test-run-lane-' + group.key">
-        <header><h2>{{ group.title }}</h2><span>{{ group.items.length }}</span></header>
-        @if (group.items.length === 0) {
-          <p class="test-runs__empty">No {{ group.key }} runs.</p>
-        } @else {
-          <ol>
-            @for (item of group.items; track item.run.id) {
-              <li [attr.data-result]="item.run.result || item.run.state">
-                <div class="test-runs__identity">
-                  <div><strong>{{ item.run.id }}</strong><small>{{ item.run.trigger }} · {{ item.run.host || 'host pending' }}</small></div>
-                </div>
-                <dl>
-                  @if (item.run.state === 'planned') {
-                    <div data-testid="test-run-planned-order"><dt>Queue</dt><dd>#{{ item.run.plannedOrder }}</dd></div>
-                  }
-                  <div><dt>Commit</dt><dd><code>{{ shortSha(item.run.commit) }}</code> on {{ item.run.branch }}</dd></div>
-                  <div><dt>Scope</dt><dd>{{ item.run.scope.level }} · {{ item.run.scope.testSet }}</dd></div>
-                  @let result = item.run.result || item.run.state;
-                  <div><dt>Result</dt><dd><app-status-indicator [tone]="resultTone(result)" [label]="result" [compact]="true" testId="test-run-result" /></dd></div>
-                  <div><dt>Duration</dt><dd>{{ item.run.durationSeconds === null ? 'Pending' : ((item.run.durationSeconds | number:'1.0-1') + ' s') }}</dd></div>
-                </dl>
-                <div class="test-runs__cards">
-                  <span>{{ item.attachedTasks.length }} attached card{{ item.attachedTasks.length === 1 ? '' : 's' }}</span>
-                  @for (task of item.attachedTasks; track task.taskKey) { <span class="test-runs__card">{{ task.taskKey }}</span> }
-                </div>
-                <small class="test-runs__time">{{ (item.run.completedAt || item.run.startedAt || item.run.createdAt) | date:'medium' }}</small>
-              </li>
+<header class="line page-head">
+  <h1>Builds &amp; tests</h1>
+  <app-pane-tabs [tabs]="tabs" [activeTabId]="route().test || route().run ? '' : route().view" panelId="checks-body"
+    ariaLabel="Builds and tests" overflow="scroll" [minimumTabWidth]="52" (tabChange)="go($event)" />
+</header>
+<div id="checks-body" class="deck-stack" role="tabpanel">
+  @if (checks.error()) {
+    <section class="deck-panel"><ng-container *ngTemplateOutlet="error" /></section>
+  } @else if (latest(); as row) {
+    @if (route().view === 'overview') {
+      @if (route().run) {
+        <section class="deck-panel">
+          <div class="line">
+            <button type="button" class="link" (click)="go('overview')">All checks</button>
+            @if (detail.hasValue()) {
+              @let check = detail.value().check;
+              @let summary = selectedRow();
+              <h2>Full check · {{ check.finishedAtUtc | date:'d MMM y, HH:mm' }}</h2>
+              <code>{{ check.commit?.slice(0, 10) }}</code>
+              <span>{{ duration(elapsed(check)) }}</span>
+              <span>{{ check.trigger }}</span>
+              <span>{{ resultCount() | number }} tests</span>
+              @if (summary) {
+                <app-status-indicator [label]="verdict(summary).label" [tone]="verdict(summary).tone" />
+              }
             }
-          </ol>
+          </div>
+        </section>
+        <ng-container *ngTemplateOutlet="breakdown" />
+        @if (detail.hasValue()) {
+          <section class="deck-panel deck-panel--flush">
+            <h2>Red tests <small>{{ detail.value().redTests.total }}</small></h2>
+            @for (failure of detail.value().redTests.items; track failure.testId) {
+              <div class="inset">
+                <button class="link" type="button" (click)="inspect(failure)">{{ failure.name }}</button>
+                <span>{{ failure.suite }} · {{ duration(failure.durationMs) }}</span>
+                <p>{{ failure.className }}</p>
+                <pre>{{ failure.message || 'No message recorded' }}</pre>
+              </div>
+            } @empty { <app-empty-state title="No red tests in this check" [compact]="true" /> }
+          </section>
+          <section class="deck-panel deck-panel--flush">
+            <h2>Cards since the previous check</h2>
+            @if (cards.hasValue()) {
+              @for (card of cards.value(); track card.key) {
+                <div class="inset"><a [href]="'#/tasks/' + card.key">{{ card.key }}</a> {{ card.title }}</div>
+              } @empty { <app-empty-state title="No cards recorded in this interval" [compact]="true" /> }
+            } @else if (cards.error()) { <ng-container *ngTemplateOutlet="error" /> }
+          </section>
         }
+      } @else {
+        <section class="deck-panel deck-panel--flush" data-testid="last-result">
+          <div class="line inset">
+            <div class="grow">
+              <app-status-indicator [tone]="verdict(row).tone" [label]="verdict(row).label" />
+              <h2 class="sentence">{{ describe(row) }}</h2>
+              <small>{{ row.check.finishedAtUtc | date:'d MMM y, HH:mm' }} · {{ row.check.trigger }}</small>
+            </div>
+            <button type="button" class="studio-button studio-button--primary" (click)="check(row.check.runId)">Open the check</button>
+          </div>
+        </section>
+        <section class="deck-panel deck-panel--flush">
+          <h2>Needs someone <small>{{ open().length }} open</small></h2>
+          @if (findings.hasValue()) {
+            <app-data-grid label="Needs someone" [columns]="findingColumns" [rows]="open()" [rowId]="testId">
+              <ng-template appGridCell="test" [appGridCellOf]="open()" let-item>
+                <button type="button" class="link" (click)="finding(item)">{{ item.name }}</button>
+                <small class="wrap">{{ item.cause || item.judgment }}</small>
+                @if (item.mutedUntil) { <small class="wrap">Muted until {{ item.mutedUntil | date:'d MMM y' }}</small> }
+              </ng-template>
+              <ng-template appGridCell="card" [appGridCellOf]="open()" let-item>
+                @if (item.card) { <a [href]="'#/tasks/' + item.card">{{ item.card }}</a> } @else { No card }
+              </ng-template>
+              <ng-template appGridCell="owner" [appGridCellOf]="open()" let-item>{{ item.takenBy || 'Unassigned' }}</ng-template>
+              <app-empty-state gridEmpty title="No open findings" [compact]="true" />
+            </app-data-grid>
+          } @else if (findings.error()) { <ng-container *ngTemplateOutlet="error" /> }
+          @else { <p class="inset" role="status">Reading findings…</p> }
+        </section>
+        <section class="deck-panel deck-panel--flush">
+          <h2>Full checks <small>{{ rows().length }} checks · Height shows duration</small></h2>
+          @for (group of checkPages(); track $index) {
+            <div class="chart">
+              @for (run of group; track run.check.runId) {
+                <button type="button" class="bar" [attr.data-tone]="verdict(run).tone"
+                        [attr.aria-label]="(run.check.finishedAtUtc | date:'d MMM y, HH:mm') + ' ' + describe(run)"
+                        [title]="(run.check.finishedAtUtc | date:'d MMM y, HH:mm') + ' · ' + describe(run)"
+                        (click)="check(run.check.runId)">
+                  <span [style.height.%]="elapsed(run.check) * 100 / max()">
+                    <b>{{ !run.check.finished ? '!' : run.redCount || (run.missingSuites || !run.total ? '?' : '0') }}</b>
+                  </span>
+                </button>
+              }
+            </div>
+          }
+          <div class="line legend">
+            <span>{{ from() | date:'d MMM' }}</span>
+            <small>0 passed · Number of red tests · ! Interrupted · ? Incomplete</small>
+            <span>{{ row.check.finishedAtUtc | date:'d MMM' }}</span>
+          </div>
+        </section>
+        <ng-container *ngTemplateOutlet="breakdown" />
+      }
+    } @else if (route().test > 0) {
+      <section class="deck-panel deck-panel--flush">
+        <h2>{{ route().name || 'Test history' }}
+          <button type="button" class="link" (click)="go(route().view)">Back to list</button>
+        </h2>
+        @if (history.hasValue()) {
+          @let log = history.value();
+          <app-data-grid label="Test history" [columns]="historyColumns" [rows]="log.items"
+            [rowId]="stamp" [selectable]="true" [rowLabel]="stamp" (rowSelect)="check($event.runId)">
+            <ng-template appGridCell="finishedAtUtc" [appGridCellOf]="log.items" let-test>{{ test.finishedAtUtc | date:'d MMM, HH:mm' }}</ng-template>
+            <ng-template appGridCell="outcome" [appGridCellOf]="log.items" let-test>
+              <app-status-indicator [tone]="test.outcome === 'passed' ? 'success' : test.outcome === 'failed' ? 'warning' : 'neutral'" [label]="test.outcome" />
+            </ng-template>
+            <ng-template appGridCell="durationMs" [appGridCellOf]="log.items" let-test>{{ duration(test.durationMs) }}</ng-template>
+            <ng-template appGridCell="message" [appGridCellOf]="log.items" let-test><span class="wrap">{{ test.message }}</span></ng-template>
+          </app-data-grid>
+          <ng-container *ngTemplateOutlet="pager; context: { $implicit: log, cursor: historyPage }" />
+        } @else if (history.error()) { <ng-container *ngTemplateOutlet="error" /> }
+        @else { <div class="inset"><sui-loading-surface kind="rows" label="Loading test history…" /></div> }
       </section>
-    }
+    } @else if (route().view === 'tests') {
+      <section class="deck-panel deck-panel--flush">
+        <h2>Tests <small>{{ tests.hasValue() ? (tests.value().total | number) : '' }}</small></h2>
+        <div class="line inset">
+          <label class="grow">Search tests
+            <input type="search" [value]="search()" (input)="search.set($any($event.target).value); page.set(1)" />
+          </label>
+          <label>Suite
+            <select [value]="suite()" (change)="suite.set($any($event.target).value); page.set(1)">
+              <option value="">All suites</option>
+              @if (findings.hasValue()) {
+                @for (name of findings.value().suites; track name) { <option [value]="name">{{ name }}</option> }
+              }
+            </select>
+          </label>
+          <label>Sort by
+            <select [value]="sort()" (change)="sort.set($any($event.target).value); page.set(1)">
+              <option value="total">Total time</option><option value="typical">Typical time</option>
+              <option value="red">Red results</option><option value="name">Name</option>
+            </select>
+          </label>
+        </div>
+        @if (tests.hasValue()) {
+          @let result = tests.value();
+          <app-data-grid label="Tests" [columns]="testColumns" [rows]="result.items" [rowId]="testId"
+            [selectable]="true" [rowLabel]="label" (rowSelect)="inspect($event)">
+            @for (key of ['totalMs', 'typicalMs']; track key) {
+              <ng-template [appGridCell]="key" [appGridCellOf]="result.items" let-stat>
+                {{ duration(key === 'totalMs' ? stat.totalMs : stat.typicalMs) }}
+              </ng-template>
+            }
+            <app-empty-state gridEmpty title="No matching tests" [compact]="true" />
+          </app-data-grid>
+          <ng-container *ngTemplateOutlet="pager; context: { $implicit: result, cursor: page }" />
+        } @else if (tests.error()) { <ng-container *ngTemplateOutlet="error" /> }
+        @else { <div class="inset"><sui-loading-surface kind="rows" label="Loading tests…" /></div> }
+      </section>
+    } @else if (findings.hasValue()) {
+      <section class="deck-panel deck-panel--flush">
+        <h2>Red and flaky <small>Since {{ from() | date:'d MMM y' }}</small></h2>
+        <p class="inset">{{ red().length }} {{ red().length === 1 ? 'test went' : 'tests went' }} red.
+          {{ missing() }} {{ missing() === 1 ? 'has' : 'have' }} no recorded cause.</p>
+      </section>
+      <section class="deck-panel deck-panel--flush">
+        <h2>Red tests <small>Last {{ red()[0]?.recent?.length || 0 }} checks · Oldest first</small></h2>
+        @for (item of red(); track item.testId) {
+          <app-finding-row [project]="projectName()" [item]="item" [write]="findings.value().canWrite"
+            [mute]="findings.value().canMute" (changed)="findings.reload()" (history)="inspect(item)" (check)="check(item.runId)" />
+        } @empty { <app-empty-state title="No red tests" [compact]="true" /> }
+      </section>
+    } @else if (findings.error()) { <section class="deck-panel"><ng-container *ngTemplateOutlet="error" /></section> }
+    @else { <section class="deck-panel"><sui-loading-surface kind="rows" label="Loading findings…" /></section> }
+  } @else if (checks.isLoading()) {
+    <section class="deck-panel"><sui-loading-surface kind="rows" label="Loading full checks…" /></section>
+  } @else {
+    <section class="deck-panel"><app-empty-state title="No full checks yet" body="The first full check fills this page." /></section>
   }
-</section>
+</div>
+
+<ng-template #error>
+  <div class="line inset" role="alert">This result could not be loaded.
+    <button class="studio-button studio-button--secondary" type="button" (click)="retry()">Try again</button>
+  </div>
+</ng-template>
+<ng-template #pager let-data let-cursor="cursor">
+  @if (data.total > data.pageSize) {
+    <div class="line inset">
+      <button type="button" class="link" [disabled]="data.page === 1" (click)="cursor.update(previous)">Previous</button>
+      Page {{ data.page }} of {{ ceil(data.total / data.pageSize) }}
+      <button type="button" class="link" [disabled]="data.page * data.pageSize >= data.total" (click)="cursor.update(next)">Next</button>
+    </div>
+  }
+</ng-template>
+
+<ng-template #breakdown>
+  @if (detail.hasValue()) {
+    @let result = detail.value();
+    <div class="pair">
+      <section class="deck-panel deck-panel--flush">
+        <h2>Where the time goes <small>{{ result.check.stages.length }} stages</small></h2>
+        @for (stage of stages(); track $index) {
+          <div class="stage">
+            <span>{{ stage.name }}</span><div class="track"><div [style.width.%]="stage.share"></div></div>
+            <strong>{{ duration(stage.durationMs) }}</strong>
+          </div>
+        } @empty { <app-empty-state title="No stage times recorded" [compact]="true" /> }
+      </section>
+      <section class="deck-panel deck-panel--flush">
+        <h2>Test suites <small>{{ result.suites.total }} suites</small></h2>
+        <app-data-grid label="Test suites" [compact]="true" [columns]="suiteColumns" [rows]="result.suites.items" [rowId]="suiteId">
+          <ng-template appGridCell="suite" [appGridCellOf]="result.suites.items" let-row>
+            <span class="wrap">{{ row.suite }}</span>
+            @if (row.status !== 'reported') { <app-status-indicator tone="neutral" label="No result" /> }
+          </ng-template>
+          <ng-template appGridCell="duration" [appGridCellOf]="result.suites.items" let-row>{{ stageTime(row) }}</ng-template>
+          <app-empty-state gridEmpty title="No suites recorded" [compact]="true" />
+        </app-data-grid>
+      </section>
+    </div>
+  } @else if (detail.error()) {
+    <section class="deck-panel"><ng-container *ngTemplateOutlet="error" /></section>
+  } @else { <section class="deck-panel" role="status">Reading stages and suites…</section> }
+</ng-template>

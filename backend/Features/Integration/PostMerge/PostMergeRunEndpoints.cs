@@ -336,12 +336,15 @@ public static class PostMergeRunEndpoints
 
     private static bool ValidMemory(TestMemoryEvidence? memory)
         => memory is not ({ MaxBytes: < 0 } or { HighBytes: < 0 } or { PeakBytes: < 0 }
-            or { HighEvents: < 0 } or { FullStallMicroseconds: < 0 });
+            or { HighEvents: < 0 } or { FullStallMicroseconds: < 0 }
+            or { LowEvents: < 0 } or { OomGroupKills: < 0 } or { OomKills: < 0 }
+            or { MaxEvents: < 0 } or { OomEvents: < 0 } or { PartialStallMicroseconds: < 0 }
+            or { ContainerLifetimePeakBytes: < 0 } or { SampledRunPeakBytes: < 0 });
 
     private static bool ValidEnvelope(PostMergeEnvelopeFingerprint? envelope)
         => envelope is null
             || ValidMemory(envelope.Memory) && IsDigest(envelope.AllowlistDigest) && IsDigest(envelope.DeclaredEnvironmentDigest)
-            && envelope.CgroupKind is "worker" or "daemon" or "process" or "none" or "unavailable"
+            && envelope.CgroupKind is "worker" or "container" or "daemon" or "process" or "none" or "unavailable"
             && envelope.CpuMax is not { Length: > 64 }
             && envelope.ProcessorCount is >= 0 and <= 4096
             && envelope.SdkVersion is not { Length: > 64 }

@@ -595,6 +595,34 @@ public class PickupHoldPolicyTests
         Assert.Equal(3 * 86400, hold!.HeldForSeconds);
     }
 
+    [Fact]
+    public void MissingRunnerBinding_HoldsTheCard_AheadOfAnOlderRefusal_AndSaysTheSameEverywhere()
+    {
+        var card = Card() with
+        {
+            RemoteDispatchRejection = new RemoteDispatchRejection
+            {
+                Code = "host-disk-pressure", Reason = "disk pressure on the run host", RejectedAtUtc = Now.AddHours(-1),
+            },
+            LiveStatus = new TaskLiveStatus { Queue = new TaskLiveQueue { Kind = "runner", Position = 1 } },
+        };
+
+        var hold = Evaluate(card, rejection: card.RemoteDispatchRejection, binding: Binding);
+        var shown = AgentStudio.Tasks.CardWaitingReason.Attach(card with { PickupHold = hold });
+
+        Assert.Equal(PickupHoldMechanisms.RunnerProjectBinding, hold!.Mechanism);
+        Assert.True(hold.Unsatisfiable);
+        Assert.Equal(MonthAgo, hold.SinceUtc);
+        Assert.Equal(Binding.Reason, hold.Reason);
+        Assert.Equal(hold.Reason, shown.WaitingReason);
+        Assert.Equal((hold.Mechanism, hold.Reason), (shown.LiveStatus!.Queue!.ReasonCode, shown.LiveStatus.Queue.Reason));
+    }
+
+    [Fact]
+    public void MissingRunnerBinding_DoesNotHideAnOpenDependency()
+        => Assert.Equal(PickupHoldMechanisms.DependencyGate,
+            Evaluate(Card(), waitsOn: WaitsOn(Item(key: "LIB-1", fulfilled: false)), binding: Binding)!.Mechanism);
+
     /// <summary>
     /// AGT-3580: every way out the policy can emit carries the typed action the
     /// UI renders as a button or a link, and no detail is an HTTP request. The
@@ -627,6 +655,7 @@ public class PickupHoldPolicyTests
             Evaluate(Card(), rejection: rejection),
             PickupHoldPolicy.Evaluate(new PickupHoldFacts(
                 Card(), null, false, null, null, Now, ExecutionLocations.Local, false, "remote-01", true)),
+            Evaluate(Card(), binding: Binding),
         };
         var resolutions = holds.SelectMany(hold => hold!.Resolutions).ToArray();
         var expected = new Dictionary<string, RemedyAction>
@@ -646,6 +675,7 @@ public class PickupHoldPolicyTests
             [PickupHoldResolutionKinds.RestoreRunnerCapability] = RemedyAction.ExecutionHost("runner-1", null, "app"),
             [PickupHoldResolutionKinds.RetryDispatch] = RemedyAction.Api(RemedyApiActions.ClearDispatchRejection, "app"),
             [PickupHoldResolutionKinds.RouteToRemoteRunner] = RemedyAction.Setting(ProjectSettingKeys.ExecutionRunner, "app"),
+            [PickupHoldResolutionKinds.AllowRunnerProject] = RemedyAction.RunnerAccess("runner-1", "app"),
         };
         var declared = typeof(PickupHoldResolutionKinds)
             .GetFields().Select(field => (string)field.GetValue(null)!).ToHashSet();
@@ -670,9 +700,12 @@ public class PickupHoldPolicyTests
         WaitsOnStatus? waitsOn = null,
         bool intakeEnabled = false,
         DateTime? crashBackoffUntil = null,
-        RemoteDispatchRejection? rejection = null)
+        RemoteDispatchRejection? rejection = null,
+        RunnerBindingBlock? binding = null)
         => PickupHoldPolicy.Evaluate(new PickupHoldFacts(
-            card, waitsOn, intakeEnabled, crashBackoffUntil, rejection, Now));
+            card, waitsOn, intakeEnabled, crashBackoffUntil, rejection, Now, RunnerBinding: binding));
+
+    private static readonly RunnerBindingBlock Binding = new("app", [new("runner-1", "hosting-01-coding")]);
 
     private static TaskInfo Card(
         string id = "consumer",

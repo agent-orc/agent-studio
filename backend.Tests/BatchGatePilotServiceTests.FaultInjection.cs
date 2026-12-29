@@ -18,6 +18,50 @@ namespace AgentStudio.Tests;
 /// </summary>
 public sealed class BatchGatePilotFaultInjectionTests : BatchGatePilotServiceTests
 {
+    public BatchGatePilotFaultInjectionTests() { }
+
+    private BatchGatePilotFaultInjectionTests(CrashPair pair)
+        : base("batch-gate-pilot:crash-pair:" + pair.First.Key, pair.Prepare) { }
+
+    // Only the immutable Git inputs repeat across crash points. The authority,
+    // lane folders, leases and both sides of the restart belong to one test.
+    private sealed record CrashPair((string Key, string File) First, (string Key, string File) Second)
+    {
+        public void Prepare(string root)
+        {
+            SeedRepositoryAndOrigin(root);
+            var repo = Path.Combine(root, "repo");
+            var tip = Git(repo, "rev-parse", "origin/develop");
+            foreach (var (key, file) in new[] { First, Second })
+            {
+                var sha = ImportCommit(repo, tip, file, key + "\n", key, ResultRef(key));
+                var branch = "refs/heads/agent-studio/results/" + key;
+                Git(repo, "push", "-q", "origin", $"{sha}:{branch}");
+                Assert.Empty(Git(repo, "for-each-ref", branch));
+            }
+        }
+
+        public SeededMember[] Register(BatchGatePilotFaultInjectionTests test, WebApplicationFactory<Program> factory)
+        {
+            var tips = Git(test._repo, "rev-parse", "origin/develop", ResultRef(First.Key), ResultRef(Second.Key))
+                .Split('\n', StringSplitOptions.TrimEntries);
+            return
+            [
+                test.RegisterMember(factory, First.Key, tips[0], tips[1]),
+                test.RegisterMember(factory, Second.Key, tips[0], tips[2]),
+            ];
+        }
+
+        private static string ResultRef(string key) => $"refs/remotes/origin/agent-studio/results/{key}";
+    }
+
+    private static readonly CrashPair PublicationPair = new(
+        ("DOC-CRASH-A", "docs/crash-a.md"), ("DOC-CRASH-B", "docs/crash-b.md"));
+    private static readonly CrashPair BaseMovePair = new(
+        ("CODE-CRASH-A", "src/crash-a.cs"), ("CODE-CRASH-B", "src/crash-b.cs"));
+    private static readonly CrashPair IsolationPair = new(
+        ("DOC-CRASH-GREEN", "docs/crash-green.md"), ("DOC-CRASH-RED", "docs/crash-red.md"));
+
     // Durable batch authority writes of each uninterrupted scenario. The
     // counting facts pin them, so the crash theories cover every write.
     // AGT-3569 added the flight claim: its grant, step changes and release,
@@ -35,7 +79,7 @@ public sealed class BatchGatePilotFaultInjectionTests : BatchGatePilotServiceTes
     // also counts the scenario's writes.
     public sealed class PublicationCrashesPart1 : IDisposable
     {
-        private readonly BatchGatePilotFaultInjectionTests _host = new();
+        private readonly BatchGatePilotFaultInjectionTests _host = new(PublicationPair);
         public static IEnumerable<object[]> Points => CrashPoints(PublicationWrites, part: 1, parts: 2);
         public void Dispose() => _host.Dispose();
 
@@ -72,7 +116,7 @@ public sealed class BatchGatePilotFaultInjectionTests : BatchGatePilotServiceTes
 
     public sealed class PublicationCrashesPart2 : IDisposable
     {
-        private readonly BatchGatePilotFaultInjectionTests _host = new();
+        private readonly BatchGatePilotFaultInjectionTests _host = new(PublicationPair);
         public static IEnumerable<object[]> Points => CrashPoints(PublicationWrites, part: 2, parts: 2);
         public void Dispose() => _host.Dispose();
 
@@ -84,7 +128,7 @@ public sealed class BatchGatePilotFaultInjectionTests : BatchGatePilotServiceTes
 
     public sealed class BaseMoveCrashesPart1 : IDisposable
     {
-        private readonly BatchGatePilotFaultInjectionTests _host = new();
+        private readonly BatchGatePilotFaultInjectionTests _host = new(BaseMovePair);
         public static IEnumerable<object[]> Points => CrashPoints(BaseMoveWrites, part: 1, parts: 2);
         public void Dispose() => _host.Dispose();
 
@@ -100,7 +144,7 @@ public sealed class BatchGatePilotFaultInjectionTests : BatchGatePilotServiceTes
 
     public sealed class BaseMoveCrashesPart2 : IDisposable
     {
-        private readonly BatchGatePilotFaultInjectionTests _host = new();
+        private readonly BatchGatePilotFaultInjectionTests _host = new(BaseMovePair);
         public static IEnumerable<object[]> Points => CrashPoints(BaseMoveWrites, part: 2, parts: 2);
         public void Dispose() => _host.Dispose();
 
@@ -112,7 +156,7 @@ public sealed class BatchGatePilotFaultInjectionTests : BatchGatePilotServiceTes
 
     public sealed class IsolationCrashesPart1 : IDisposable
     {
-        private readonly BatchGatePilotFaultInjectionTests _host = new();
+        private readonly BatchGatePilotFaultInjectionTests _host = new(IsolationPair);
         public static IEnumerable<object[]> Points => CrashPoints(IsolationWrites, part: 1, parts: 4);
         public void Dispose() => _host.Dispose();
 
@@ -128,7 +172,7 @@ public sealed class BatchGatePilotFaultInjectionTests : BatchGatePilotServiceTes
 
     public sealed class IsolationCrashesPart2 : IDisposable
     {
-        private readonly BatchGatePilotFaultInjectionTests _host = new();
+        private readonly BatchGatePilotFaultInjectionTests _host = new(IsolationPair);
         public static IEnumerable<object[]> Points => CrashPoints(IsolationWrites, part: 2, parts: 4);
         public void Dispose() => _host.Dispose();
 
@@ -140,7 +184,7 @@ public sealed class BatchGatePilotFaultInjectionTests : BatchGatePilotServiceTes
 
     public sealed class IsolationCrashesPart3 : IDisposable
     {
-        private readonly BatchGatePilotFaultInjectionTests _host = new();
+        private readonly BatchGatePilotFaultInjectionTests _host = new(IsolationPair);
         public static IEnumerable<object[]> Points => CrashPoints(IsolationWrites, part: 3, parts: 4);
         public void Dispose() => _host.Dispose();
 
@@ -152,7 +196,7 @@ public sealed class BatchGatePilotFaultInjectionTests : BatchGatePilotServiceTes
 
     public sealed class IsolationCrashesPart4 : IDisposable
     {
-        private readonly BatchGatePilotFaultInjectionTests _host = new();
+        private readonly BatchGatePilotFaultInjectionTests _host = new(IsolationPair);
         public static IEnumerable<object[]> Points => CrashPoints(IsolationWrites, part: 4, parts: 4);
         public void Dispose() => _host.Dispose();
 
@@ -175,11 +219,7 @@ public sealed class BatchGatePilotFaultInjectionTests : BatchGatePilotServiceTes
                 _gate.Fallback = request => Green(request.ExpectedSha);
                 arrangePilot?.Invoke(factory.Services.GetRequiredService<BatchGatePilotService>());
             },
-            arrange: factory => members =
-            [
-                SeedMember(factory, "DOC-CRASH-A", "docs/crash-a.md"),
-                SeedMember(factory, "DOC-CRASH-B", "docs/crash-b.md"),
-            ],
+            arrange: factory => members = PublicationPair.Register(this, factory),
             completed: () => members.All(member => LaneOf(member.Key) == TaskStates.HumanReview),
             assertOutcome: () =>
             {
@@ -204,11 +244,7 @@ public sealed class BatchGatePilotFaultInjectionTests : BatchGatePilotServiceTes
             },
             arrange: factory =>
             {
-                members =
-                [
-                    SeedMember(factory, "CODE-CRASH-A", "src/crash-a.cs"),
-                    SeedMember(factory, "CODE-CRASH-B", "src/crash-b.cs"),
-                ];
+                members = BaseMovePair.Register(this, factory);
                 ClosePendingBatch(factory);
                 AdvanceOriginDevelop("src/crash-base-move.cs");
                 return members;
@@ -238,11 +274,7 @@ public sealed class BatchGatePilotFaultInjectionTests : BatchGatePilotServiceTes
                 _gate.Fallback = request => TreeHas(request.ExpectedSha!, "docs/crash-red.md")
                     ? Red(request.ExpectedSha) : Green(request.ExpectedSha);
             },
-            arrange: factory => members =
-            [
-                SeedMember(factory, "DOC-CRASH-GREEN", "docs/crash-green.md"),
-                SeedMember(factory, "DOC-CRASH-RED", "docs/crash-red.md"),
-            ],
+            arrange: factory => members = IsolationPair.Register(this, factory),
             completed: () => LaneOf(members[0].Key) == TaskStates.HumanReview
                 && LaneOf(members[1].Key) == TaskStates.Escalated,
             assertOutcome: () =>
@@ -431,6 +463,9 @@ public sealed class BatchGatePilotFaultInjectionTests : BatchGatePilotServiceTes
         Func<WebApplicationFactory<Program>, SeededMember[]> arrange,
         Func<bool> completed, Action assertOutcome)
     {
+        // These are simulated process exits between atomic writes, not power losses.
+        using var suspension = crashAt is null ? null
+            : AgentStudio.Infrastructure.Persistence.AtomicJsonFileWriter.SuspendDiskFlushForTests();
         var crash = new CrashAfterWrite(crashAt);
         string interrupted;
         using (var factory = BuildFactory())

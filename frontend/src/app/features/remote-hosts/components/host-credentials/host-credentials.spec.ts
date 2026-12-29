@@ -103,6 +103,24 @@ describe('HostCredentialsComponent', () => {
     expect(codex.open).toHaveBeenCalledWith(expect.objectContaining({ codexEntryId: 0 }));
   });
 
+  it('explains the missing button when the host reports no Codex sign-in entry (AGT-5680)', () => {
+    const sentence = '[data-testid="host-codex-sign-ins-missing"]';
+    const element = mount([], 'owner');
+    expect(element.querySelector(sentence)?.textContent?.trim())
+      .toBe('This host reports no Codex sign-in entry, so a Codex sign-in cannot be added here.');
+    expect(element.querySelector('[data-testid="codex-pool-add"]')).toBeNull();
+    const reporting = { ...HOST, capabilityHealth: [
+      { key: 'codex-sign-in:1', category: 'codex-sign-in', identity: '1', isFresh: true, credentialHealth: 'valid', signal: 'ok' },
+    ] } as unknown as RemoteHost;
+    const signedIn = mount([], 'owner', reporting);
+    expect(signedIn.querySelector(sentence)).toBeNull();
+    expect(signedIn.querySelector('[data-testid="remote-host-detail-toggle-credentials"]')?.textContent)
+      .toContain('Codex: 1 of 1 signed in');
+    expect(signedIn.querySelector('[data-testid="host-credentials-empty"]')).toBeNull();
+    expect(signedIn.textContent).not.toContain('No credentials registered');
+    expect(element.querySelector('[data-testid="host-credentials-empty"]')).toBeTruthy();
+  });
+
   it('provider incident reads as a scheduled retry with no action', () => {
     const element = mount([row({ status: 'provider_incident', nextRetryAt: '2026-10-13T09:01:00Z', serviceAvailability: 'unavailable' })]);
     expect(element.querySelector('[data-testid="host-credential-status-claude-native"]')?.textContent)

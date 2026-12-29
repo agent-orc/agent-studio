@@ -1,0 +1,16 @@
+[Unit]
+Description=Trial and switch of the Studio API at %i
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=studio-deploy
+WorkingDirectory=/opt/agent-studio-deploy/current
+EnvironmentFile=-/etc/agent-studio/studio-deploy.env
+Environment=STUDIO_QUICK_STATE=/var/lib/agent-studio-quick
+Environment=STUDIO_QUICK_COMMIT=%i
+ExecStart=/opt/agent-studio-deploy/current/deploy/compose/scripts/studio-deploy --server-only --commit %i --short-check /var/lib/agent-studio-quick/pending --config /etc/agent-studio/studio-deploy.json
+ExecStopPost=/opt/agent-studio-deploy/current/deploy/compose/scripts/studio-quick --receipt
+TimeoutStartSec=90min
+TimeoutStopSec=2min

@@ -13,14 +13,14 @@ using Xunit;
 namespace AgentRunner.Tests;
 
 /// <summary>AGT-5652: an interrupted run ends on a host that receives placement-only grants.</summary>
-public sealed class PostMergeInterruptedRunDeliveryTests : IDisposable
+public sealed partial class PostMergeInterruptedRunDeliveryTests : IDisposable
 {
     private const string ProjectId = "PROJ-002";
     private static readonly DateTimeOffset Now = new(2026, 12, 28, 12, 0, 0, TimeSpan.Zero);
     private readonly string _root = Path.Combine(Path.GetTempPath(), "post-merge-interrupted-" + Guid.NewGuid().ToString("N"));
     private readonly ConcurrentQueue<string> _logs = new();
     private readonly ConcurrentQueue<string> _commands = new();
-    private readonly FakeTimeProvider _clock = new(Now);
+    private readonly RetryClock _clock = new(Now);
     private int _occupied = 4;
     private string? _memory;
     private string? _reservation;
@@ -106,38 +106,69 @@ public sealed class PostMergeInterruptedRunDeliveryTests : IDisposable
         Assert.Empty(_commands);
     }
 
-    [Fact]
-    public async Task LeftoverProcessesStopBeforeTheResultIsDelivered()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LeftoverProcessesStopBeforeTheResultIsDelivered(bool container)
     {
         if (!OperatingSystem.IsLinux()) return;
         using var studio = await StudioAsync();
-        Interrupted(studio, "window", terminal: true, inFlight: true);
-        using var leftover = Process.Start(new ProcessStartInfo("sleep", "300") { WorkingDirectory = Checkout })!;
+        Guid? commandId = container ? Guid.NewGuid() : null;
+        Interrupted(studio, "window", terminal: true, inFlight: true, containerCommandId: commandId);
+        var start = new ProcessStartInfo("sleep", "300") { WorkingDirectory = Checkout };
+        RunnerOptions? options = null;
+        if (commandId is { } id)
+        {
+            options = new RunnerOptions
+            {
+                ServerUrl = "http://studio/", RunnerId = "runner", RunnerName = "fixture",
+                Hostname = Studio.HostId, BackendName = "fixture", WorkDir = _root, BaseBranch = "main",
+                PostMergeDedicated = true, CheckContainer = new PostMergeContainer(_root),
+            };
+            // A detached child can leave both the checkout and the command temp root.
+            start.WorkingDirectory = _root;
+            start.Environment[TestEnvelope.CompilationId] = id.ToString("N");
+        }
+        using var leftover = Process.Start(start)!;
         try
         {
+            if (container)
+            {
+                // A failed enumeration must leave the evidence available for another recovery pass.
+                await Scheduler(studio, realCommands: true, options: options).TickAsync(default);
+                Assert.NotNull(studio.Store.Read(ProjectId).ActiveRun);
+                Assert.True(File.Exists(JournalPath));
+                Assert.False(leftover.HasExited);
+                File.WriteAllText(Path.Combine(_root, "cgroup.procs"), leftover.Id.ToString());
+            }
             var stoppedAtDelivery = false;
             studio.OnReceipt = () => stoppedAtDelivery = leftover.WaitForExit(TimeSpan.FromSeconds(5));
-            await Scheduler(studio, realCommands: true).TickAsync(default);
+            await Scheduler(studio, realCommands: true, options: options).TickAsync(default);
             Assert.True(stoppedAtDelivery);
             Assert.Null(studio.Store.Read(ProjectId).ActiveRun);
         }
-        finally { if (!leftover.HasExited) leftover.Kill(); }
+        finally
+        {
+            if (!leftover.HasExited) leftover.Kill();
+            await leftover.WaitForExitAsync();
+        }
     }
 
-    private PostMergeHostScheduler Scheduler(Studio studio, bool realCommands = false)
+    private PostMergeHostScheduler Scheduler(Studio studio, bool realCommands = false, RunnerOptions? options = null)
         => new(() => new HttpClient(studio, disposeHandler: false) { BaseAddress = new Uri("http://studio/") },
-            Path.Combine(_root, "state"), () => 4, [], _clock, () => new(0.1, _occupied), _logs.Enqueue)
+            Path.Combine(_root, "state"), () => 4, [], _clock, () => new(0.1, _occupied), _logs.Enqueue, options)
         {
             CodingCapacityReserved = value => _reservation = value,
             MemoryRefusal = () => _memory,
-            CommandExecutor = realCommands ? null : (command, _) =>
+            CommandExecutor = realCommands ? null : (command, ct) =>
             {
                 _commands.Enqueue(command);
-                return Task.FromResult((0, false, ""));
+                return _execute?.Invoke(command, ct) ?? Task.FromResult((0, false, ""));
             },
         };
 
-    private PostMergeHostJournal Interrupted(Studio studio, string kind, bool terminal, bool inFlight = false)
+    private PostMergeHostJournal Interrupted(Studio studio, string kind, bool terminal, bool inFlight = false,
+        Guid? containerCommandId = null)
     {
         var started = new PostMergeRunRecord("interrupted", "demo", kind, new string('a', 40), null, null, Now.AddHours(-1),
             1, ["suite"], [], "running", Now.AddHours(-1), null)
@@ -149,7 +180,7 @@ public sealed class PostMergeInterruptedRunDeliveryTests : IDisposable
             new Dictionary<string, string>(), null, null, null, null, null);
         var journal = new PostMergeHostJournal(started, PostMergeProjectState.Empty("demo"), definition, 1, owner)
         {
-            Fence = 1, InFlight = inFlight,
+            Fence = 1, InFlight = inFlight, ContainerCommandId = containerCommandId,
             Terminal = terminal ? started with { Status = "inconclusive", FinishedAtUtc = Now.AddMinutes(-30),
                 Reason = "grant renewal failed: 502 (Bad Gateway)" } : null,
         };
@@ -158,13 +189,20 @@ public sealed class PostMergeInterruptedRunDeliveryTests : IDisposable
         return journal;
     }
 
-    private async Task<Studio> StudioAsync()
+    private async Task<Studio> StudioAsync(string? definition = null, bool runsWindow = false)
     {
         var repository = Directory.CreateDirectory(Path.Combine(_root, "repository")).FullName;
         await Git("init", "--quiet", "-b", "develop");
+        if (definition is not null)
+        {
+            Directory.CreateDirectory(Path.Combine(repository, ".agent-studio"));
+            File.WriteAllText(Path.Combine(repository, ".agent-studio", "project.yml"), definition);
+            ExecutableScript.Write(Path.Combine(repository, ".agent-studio", "prepare"), "#!/bin/sh\nexit 0\n");
+            await Git("add", ".");
+        }
         await Git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
             "commit", "--quiet", "--allow-empty", "-m", "initial");
-        return new Studio(new(ProjectId, "demo", repository, "develop"), new(Path.Combine(_root, "store")), _clock);
+        return new Studio(new(ProjectId, "demo", repository, "develop"), new(Path.Combine(_root, "store")), _clock) { RunsWindow = runsWindow };
 
         async Task Git(params string[] args)
         {
@@ -185,6 +223,12 @@ public sealed class PostMergeInterruptedRunDeliveryTests : IDisposable
         public bool BadGateway { get; set; }
         public bool RecordBeforeBadGateway { get; set; }
         public Action? OnReceipt { get; set; }
+        /// <summary>Places the due window on this host, which then runs it.</summary>
+        public bool RunsWindow { get; init; }
+        /// <summary>Answers a renewal before the real rules do; null lets them answer.</summary>
+        public Func<CancellationToken, Task<HttpResponseMessage?>>? GrantRenewal { get; set; }
+        public Func<CancellationToken, Task<HttpResponseMessage?>>? CustodyRenewal { get; set; }
+        public TimeSpan GrantDuration { get; set; } = PostMergeClaimProtocol.GrantDuration;
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -201,28 +245,46 @@ public sealed class PostMergeInterruptedRunDeliveryTests : IDisposable
                         active is null || PostMergeCustodyPolicy.MayReplace(active.StartedAtUtc, active.Kind, custody?.ExpiresAtUtc, clock.GetUtcNow()),
                         !claim.PlacementOnly, claim.PlacementOnly))
                     return new(HttpStatusCode.NoContent);
-                return Ok(_grant = new(Guid.NewGuid().ToString("N"), clock.GetUtcNow().AddMinutes(3)) { PlacementOnly = claim.PlacementOnly });
+                return Ok(_grant = new(Guid.NewGuid().ToString("N"), clock.GetUtcNow() + GrantDuration) { PlacementOnly = claim.PlacementOnly });
             }
-            if (path.EndsWith("/grant", StringComparison.Ordinal)) return new(HttpStatusCode.NoContent);
-            if (request.Method == HttpMethod.Get) return Ok(store.Read(target.ProjectId) with { WindowMinutes = 60, WindowMaxMerges = 9 });
-            if (path.EndsWith("/placement", StringComparison.Ordinal)) return Ok(new PostMergePlacement("closed"));
+            if (path.EndsWith("/grant", StringComparison.Ordinal))
+            {
+                if (request.RequestUri.Query.Length > 0) return new(HttpStatusCode.NoContent);
+                if (GrantRenewal is not null && await GrantRenewal(ct) is { } answer)
+                {
+                    if (answer.StatusCode == HttpStatusCode.Conflict) _grant = null;
+                    return answer;
+                }
+                return Ok(_grant = _grant! with { ExpiresAtUtc = clock.GetUtcNow() + GrantDuration });
+            }
+            if (request.Method == HttpMethod.Get)
+                return Ok(store.Read(target.ProjectId) with { WindowMinutes = 60, WindowMaxMerges = RunsWindow ? 1 : 9 });
+            if (path.EndsWith("/placement", StringComparison.Ordinal)) return Ok(new PostMergePlacement(RunsWindow ? "run" : "closed"));
             if (!path.EndsWith("/runs", StringComparison.Ordinal)) return new(HttpStatusCode.NoContent);
 
             var run = (await request.Content!.ReadFromJsonAsync<PostMergeRunRecord>(ct))!;
             var owner = request.Headers.GetValues("X-Post-Merge-Owner").Single();
             var fence = long.Parse(request.Headers.GetValues("X-Post-Merge-Fence").Single());
             var current = store.ReadCustody(target.ProjectId);
-            if (_grant!.PlacementOnly && !PostMergeCustodyPolicy.MaySettleWithoutExecution(run,
+            if (_grant is null) return new(HttpStatusCode.Conflict);
+            if (_grant.PlacementOnly && !PostMergeCustodyPolicy.MaySettleWithoutExecution(run,
                     store.Read(target.ProjectId).ActiveRun, HostId, owner, fence, current?.RunId, current?.Owner, current?.Fence ?? 0))
                 return new(HttpStatusCode.Conflict);
             if (request.Headers.TryGetValues("X-Post-Merge-Operation", out var operation))
+            {
+                if (CustodyRenewal is not null && await CustodyRenewal(ct) is { } answer) return answer;
                 return store.RenewCustody(target.ProjectId, run.Id, owner, fence, clock.GetUtcNow(), operation.Single() == "recover",
                     request.Headers.TryGetValues("X-Post-Merge-Recovery-Id", out var ids) ? ids.Single() : null) is { } renewed
                     ? Ok(renewed) : new(HttpStatusCode.Conflict);
+            }
             OnReceipt?.Invoke();
             if (BadGateway && !RecordBeforeBadGateway) return new(HttpStatusCode.BadGateway);
             var state = store.Record(target.ProjectId, run, owner, fence, clock.GetUtcNow());
-            return BadGateway ? new(HttpStatusCode.BadGateway) : state is null ? new(HttpStatusCode.Conflict) : Ok(state);
+            if (BadGateway) return new(HttpStatusCode.BadGateway);
+            if (state is null) return new(HttpStatusCode.Conflict);
+            var recorded = Ok(state);
+            recorded.Headers.Add("X-Post-Merge-Fence", store.ReadCustody(target.ProjectId)!.Fence.ToString());
+            return recorded;
         }
 
         private static HttpResponseMessage Ok(object value) => new(HttpStatusCode.OK) { Content = JsonContent.Create(value) };

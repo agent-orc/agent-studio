@@ -60,6 +60,7 @@ public sealed class AppendOnlyLogCache
     private static readonly byte[] MissingPartBytes = "\0\n"u8.ToArray();
 
     private readonly ByteBudgetLruCache<Snapshot> _snapshots;
+    private readonly CacheCallerCounts _callers = new();
     private long _bytesRead;
 
     public AppendOnlyLogCache(IConfiguration? configuration = null)
@@ -75,6 +76,9 @@ public sealed class AppendOnlyLogCache
 
     internal ByteBudgetLruCacheStatistics Statistics() => _snapshots.Statistics();
 
+    /// <summary>The callers with the most misses (AGT-5681).</summary>
+    internal IReadOnlyList<CacheCallerCount> Callers() => _callers.Top();
+
     internal void Forget(string key) => _snapshots.Remove(key);
 
     /// <summary>
@@ -85,13 +89,16 @@ public sealed class AppendOnlyLogCache
     /// </summary>
     /// <param name="key">Cache identity of the log; the caller keeps it stable per log.</param>
     /// <param name="windowBytes">Newest bytes to read, or <see cref="long.MaxValue"/> for all.</param>
-    internal LogRows<T> Read<T>(string key, IReadOnlyList<LogPart> parts, long windowBytes, Func<string, T?> parse)
-        where T : class
+    /// <param name="caller">The code that asked for the log, counted with its misses.</param>
+    internal LogRows<T> Read<T>(string key, IReadOnlyList<LogPart> parts, long windowBytes, Func<string, T?> parse,
+        CacheCaller caller) where T : class
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(windowBytes);
         var states = Observe(parts);
         var total = states.Sum(state => state.Length);
-        if (_snapshots.TryGet(key, value => value is Snapshot<T>, out var entry))
+        var found = _snapshots.TryGet(key, value => value is Snapshot<T>, out var entry);
+        _callers.Count(caller, found);
+        if (found)
         {
             var cached = (Snapshot<T>)entry;
             if (windowBytes <= cached.WindowBytes && cached.Parts.AsSpan().SequenceEqual(states))

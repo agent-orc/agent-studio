@@ -7,6 +7,40 @@ namespace AgentRunner.Tests;
 public sealed class PostMergeAttributorTests
 {
     [Fact]
+    public void Unittest_headers_report_class_and_method_once()
+    {
+        var tests = PostMergeAttributor.FailedTests(
+            "ERROR: test_one (__main__.First.test_one)\r\n" +
+            "FAIL: test_two (package.module.Second.test_two)\n" +
+            "FAIL: test_two (package.module.Second.test_two) (value=1)\n" +
+            "ERROR: unrelated message (some.context)\n");
+        Assert.Equal(["First.test_one", "Second.test_two"], tests);
+    }
+
+    [Fact]
+    public void Unnamed_failures_ignore_run_details_and_keep_diagnostics()
+    {
+        static string Fingerprint(string text) => PostMergeAttributor.Fingerprint([], "check", text);
+        Assert.Equal(
+            Fingerprint("2026-12-29T01:03:04Z pid=123 /tmp/tmpa1234/check.py localhost:5101 at 0x7ffc0123 in 12 ms SHA abcdef0"),
+            Fingerprint("2026-12-30T12:40:09Z pid=892 /tmp/tmpb5678/check.py localhost:5102 at 0x1234abcd in 78 ms SHA 1234567"));
+        Assert.Equal(Fingerprint(@"Process ID: 415 C:\Users\dev\AppData\Local\Temp\run1\check.py /tmp/tmpabcd"),
+            Fingerprint(@"Process ID: 512 C:\Users\dev\AppData\Local\Temp\run2\check.py /tmp/tmpefgj"));
+    }
+
+    [Theory]
+    [InlineData("PermissionError", "ValueError")]
+    [InlineData("check.py", "other.py")]
+    [InlineData("1234567", "1234568")]
+    [InlineData("permission denied", "permission granted")]
+    public void Unnamed_failures_keep_the_error_and_source_location(string original, string replacement)
+    {
+        const string error = "PermissionError: /tmp/tmpa1234/check.py, line 1234567: permission denied";
+        Assert.NotEqual(PostMergeAttributor.Fingerprint([], "check", error),
+            PostMergeAttributor.Fingerprint([], "check", error.Replace(original, replacement)));
+    }
+
+    [Fact]
     public void ReadsFailingTestsAndNarrowsTheExistingFilter()
     {
         var tests = PostMergeAttributor.FailedTests("  Failed A.One [2 ms]\n  Failed B.Two [1 ms]\n");

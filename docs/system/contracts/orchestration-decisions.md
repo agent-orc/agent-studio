@@ -1008,6 +1008,37 @@ repair lanes, clocks and covering runs through `MonolithTransitionAdapter`.
 It applies the actions, persists the quarantine audit and incident decision
 log, and projects owner options. No project-wide testing strategy changes.
 
+`TestQuarantineCheckPolicy` (AGT-5683) decides when Studio itself asks for the
+develop check that an active held quarantine still needs. A develop check
+otherwise starts only when something was merged. The lift rule stays
+`TestQuarantineLifecyclePolicy.LiftRefusal`: the last two covering runs passed
+in the standard envelope and contain the repair.
+
+- `AwaitedCheck` reads those two covering runs. The second check is awaited when
+  the newest one counts for the lift, otherwise the first one; null means that
+  both passed.
+- `Request` returns the held quarantines that one fresh run of the newest known
+  develop tip serves. The tip contains their repair and a pass is missing. A
+  test that failed again in the standard envelope with its repair is not
+  served, because it needs a new repair. A run without a usable result proves
+  nothing, so the check may be requested again.
+- `Request` returns nothing while a run is active, a window is pending
+  (`WindowPending`: a reported tip without an opening time did not move and is
+  not pending), or a fresh run, a gate check or a nightly check is queued. It
+  also returns nothing while develop is stopped, when the project does not
+  expect runs after the merge, or after `MaximumRequestsPerTip` (two) requests
+  of this policy for the project and tip, whatever their results were.
+- `Describe` is the sentence that a held card shows: the first or the second
+  check, and whether it is requested or running, or that the repair is not in
+  the newest develop tip.
+
+`PostMergeGateScheduler.MaintainAsync` collects the facts and applies the
+decision through `MonolithTransitionAdapter`, with the project's claim lock
+held. The request and its count are one write of the post-merge state, so a
+restart does not repeat a request. The incident log gets one row for each served
+quarantine with an ID derived from the request; the next pass adds a row that an
+interruption left out.
+
 RT-6 (AGT-4007) supplies measured envelope canaries, fingerprints and reference
 attempts. Environment evidence takes precedence over attribution. A recovery
 in a matching reference envelope is flaky, including for a base test, and
@@ -1604,7 +1635,12 @@ The policy implements QD-D2 B, QD-D3 A and QD-D4 B from the
 Actions identify their account window and expire at its reset at the latest.
 The 98 percent weekly allowance is available only in the final six hours,
 with at least three projected points remaining and a fresh open five-hour
-window. The bounded plan reserves headroom and the move count for active
+window that has a projection or no usage yet. A window with a fresh reading
+that is too young for a projection counts as a known provider window
+(AGT-5553). Its state follows its measured usage. While it is `normal` it may
+receive work, up to its coding cap. It never has the state `use-before-reset`,
+because that needs a projection. A `suspicious`, `stale` or `missing` reading
+stays `unknown`. The bounded plan reserves headroom and the move count for active
 actions. Metered targets also require an explicit Owner cost budget and an
 estimated cost within the remaining budget. Applying and restoring actions
 belongs to the subsequent applier slices.
@@ -1637,5 +1673,5 @@ raised in, so a restart within that hour reproduces the published key.
 into `QuotaOrderHint` and `QuotaHold` terms. Only an applied round that was not
 undone contributes, while the mode is `rules` or `team`. A later shadow round,
 an undo, the mode `off` or `shadow`, and the action's expiry or window reset
-end them. The rule revision `quota-distribution-rules.2026.12.1` is recorded
+end them. The rule revision `quota-distribution-rules.2026.12.2` is recorded
 with each round. Hosts call these rules through `MonolithTransitionAdapter`.

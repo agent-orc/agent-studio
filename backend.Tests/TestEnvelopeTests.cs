@@ -140,6 +140,21 @@ public sealed class TestEnvelopeTests
         Assert.Contains("The process is outside its worker cgroup.", TestEnvelope.Violations(environment, "0::/unit/daemon\n"));
         Assert.Empty(TestEnvelope.Violations(environment, "0::/unit/worker-test-123\n"));
     }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData(-1, false)]
+    [InlineData(0, false)]
+    [InlineData(8192, true)]
+    public void Container_canary_requires_a_finite_limit(int? inheritedLimit, bool accepted)
+    {
+        var environment = TestEnvelope.BuildEnvironment(TestEnvelope.EmptyEnvironment, "/owned/home", "/owned/temp", _ => null);
+        environment["TEST_ENVELOPE_CGROUP"] = "container";
+        var errors = TestEnvelope.Violations(environment, "0::/role", inheritedLimit);
+        if (accepted) Assert.Empty(errors);
+        else Assert.Equal("The process has no finite container memory limit.", Assert.Single(errors));
+    }
+
     private static TestCommandEnvelope FakeEnvelope(TestEnvelopeDefinition? definition = null)
         => new(TestEnvelope.EmptyEnvironment, null, null, null, definition,
             Path.Combine(Path.GetTempPath(), "fake-cgroup-" + Guid.NewGuid().ToString("N")), "/session.scope/daemon");
