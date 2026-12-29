@@ -26,6 +26,8 @@ public sealed class DeployStore
     };
     private readonly JsonSerializerOptions _line = new(JsonSerializerDefaults.Web);
 
+    internal event Action<string>? QuickChangeSaved;
+
     public DeployStore(IConfiguration configuration) => _configuration = configuration;
 
     public IReadOnlyList<Release> ReadReleases(string project)
@@ -349,8 +351,9 @@ public sealed class DeployStore
             Directory.CreateDirectory(root);
             var path = Path.Combine(root, "quick-changes.json");
             DurableFile.Write(path, stream => JsonSerializer.Serialize(stream, records, _json));
-            return true;
         }
+        QuickChangeSaved?.Invoke(record.Project);
+        return true;
     }
 
     /// <summary>

@@ -3809,12 +3809,26 @@ comparison before Quality Studio's verdict contract can decide a review.
   of changed types. The selector reads both sides of renames and the old side
   of deletions, groups partial classes, and excludes `MachineBound` cases.
   Process-reference checks and the fixed review base remain outside the trial
-  budget. The budget covers 32 distinct test-source files added by direct type
-  references across all affected .NET test projects. It counts matching test
-  sources for a partial class. A match in a helper part alone counts the test
-  sources it selects. If the set is larger, the pilot omits the whole optional
-  set. The selection audit and review-plan
-  log record the paths and the post-merge routine suite obligation.
+  budget. Across all affected .NET test projects, the review spends up to
+  **10 minutes of estimated test time** on optional direct references. For
+  each matching source file, add the reciprocal of the number of test files
+  that name each matched changed type. Divide that sum by one plus the
+  file's estimated minutes. Try higher scores first, breaking ties by ordinal
+  repository path. Skip files that exceed the remaining time and continue
+  through the list. Mandatory checks consume none of this allowance.
+  The source estimate counts xUnit cases, including inline theory rows and
+  one row per runtime data attribute. A case costs 2.4 seconds when its class
+  or a base class starts a server host and 0.2 seconds otherwise (measurements
+  on 28 December 2026). Class filters run merged partial classes and nested
+  classes. Each nested class contributes cases at its own rate to the file
+  estimate. A match in a helper part alone selects its test sources. Long
+  filters split across commands. The measurement pilot uses the same ranking
+  and time limit.
+  The selection audit lists selected and deferred paths with their estimates.
+  The review report gives a count and an estimated duration for each group
+  alongside the limit. In shadow mode the selected total includes every
+  optional file retained by prior filters, even when it exceeds the pilot limit.
+  Deferred tests run in the post-merge routine suite.
   The default adds the eligible pilot checks and preserves existing class
   selections. The log compares the two scopes on each delivery.
   `RemoteReview:UseBudgetedDotNetScope=true` enables replacement of the prior

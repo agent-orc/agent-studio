@@ -284,7 +284,10 @@ The Decision Desk links to that page from its queue, receipts and journal.
   the open record's options. The handler requires record read access,
   `workspace.administer` and an active human Owner session. It records
   the choice once and returns the current record on a retry of the same
-  choice. The
+  choice. For `member.presentation.set` only `reject` is available here.
+  If approval is running, rejection returns 409 `decision-changed` with a
+  message that approval is running. A completed rejection prevents a later
+  approval from publishing the team file. The
   [chat proposal contract](../../concepts/orchestrator-chat.md#team-member-proposal-decisions-agt-5100)
   defines the chat projection and refusal responses.
 - `GET /api/decision-records/{id}/chat-proposal` returns the chat proposal of

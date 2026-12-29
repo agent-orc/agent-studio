@@ -309,6 +309,7 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
             ("/api/v1/orchestration/host-decisions", ExecutionAdmissionPath.Start),
             ("/api/v1/orchestration/decision-jobs", ExecutionAdmissionPath.Start),
             ("/api/workspaces/{id}/team-members/{teamMemberId}/research-card", ExecutionAdmissionPath.Start),
+            ("/api/workspaces/{id}/team-members/{memberId}/presentation/samples", ExecutionAdmissionPath.Chat),
             ("/api/runner/model-calls/invocations", ExecutionAdmissionPath.Continue),
             ("/api/runner/team-members/claim", ExecutionAdmissionPath.Claim),
             ("/api/runner/team-members/complete", ExecutionAdmissionPath.Continue),

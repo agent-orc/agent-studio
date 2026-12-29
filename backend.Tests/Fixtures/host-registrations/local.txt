@@ -1008,6 +1008,7 @@ AgentStudio.TeamMembers.OrganisationDepartment | Singleton | AgentStudio.TeamMem
 AgentStudio.TeamMembers.PeoplePartner | Singleton | AgentStudio.TeamMembers.PeoplePartner
 AgentStudio.TeamMembers.PeoplePartnerReviews | Singleton | AgentStudio.TeamMembers.PeoplePartnerReviews
 AgentStudio.TeamMembers.PerformanceEngineerSources | Singleton | factory -> AgentStudio.TeamMembers.PerformanceEngineerSources
+AgentStudio.TeamMembers.PresentationSamples | Singleton | AgentStudio.TeamMembers.PresentationSamples
 AgentStudio.TeamMembers.ProjectSkillPinService | Singleton | AgentStudio.TeamMembers.ProjectSkillPinService
 AgentStudio.TeamMembers.ProjectSkillPinStore | Singleton | AgentStudio.TeamMembers.ProjectSkillPinStore
 AgentStudio.TeamMembers.QuotaStewardRounds | Singleton | factory -> AgentStudio.TeamMembers.QuotaStewardRounds
@@ -1309,6 +1310,7 @@ Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Tasks.AcceptanceCandidateObserver
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Gates.GateEnvironmentRetryHostedService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Runner.OperatorSweepHostedService
+Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.MorningRound.MorningRoundService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | factory -> AgentStudio.Watcher.WatcherHostedService
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.TeamMembers.InstallationAssignmentRunner
 Microsoft.Extensions.Hosting.IHostedService | Singleton | AgentStudio.Operator.CapacityTrialMonitor

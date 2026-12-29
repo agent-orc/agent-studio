@@ -1,0 +1,81 @@
+{
+  "goals@1280": [
+    "left edge 62px differs from overview 24px"
+  ],
+  "goals@390": [
+    "left edge 40px differs from overview 12px"
+  ],
+  "wiki@1280": [
+    "on canvas table#workspace-wiki-projects"
+  ],
+  "wiki@390": [
+    "on canvas table#workspace-wiki-projects"
+  ],
+  "instructions@1280": [
+    "on canvas table#instruction-table",
+    "left edge 32px differs from wiki 24px"
+  ],
+  "instructions@390": [
+    "on canvas table#instruction-table",
+    "left edge 32px differs from wiki 24px"
+  ],
+  "insights@1280": [
+    "on canvas table#workspace-journeys-projects"
+  ],
+  "insights@390": [
+    "on canvas table#workspace-journeys-projects",
+    "left edge 24px differs from development 12px"
+  ],
+  "users@1280": [
+    "on canvas ul#What each level asks",
+    "on canvas ul#access-operator-catalogue",
+    "on canvas table#access-audit-entries",
+    "on canvas table#access-backup-entries"
+  ],
+  "users@390": [
+    "on canvas ul#What each level asks",
+    "on canvas ul#access-operator-catalogue",
+    "on canvas table#access-audit-entries",
+    "on canvas table#access-backup-entries"
+  ],
+  "installation@1280": [
+    "on canvas dl#Installation summary",
+    "on canvas table in installation-services",
+    "on canvas dl.installation__access under Operator access"
+  ],
+  "installation@390": [
+    "on canvas dl#Installation summary",
+    "on canvas table in installation-services",
+    "on canvas dl.installation__access under Operator access"
+  ],
+  "settings@1280": [
+    "left edge 42px differs from users 24px"
+  ],
+  "settings@390": [
+    "left edge 30px differs from users 12px"
+  ],
+  "style-system@1280": [
+    "on canvas dl.style-tokens under Semantic tokens",
+    "on canvas ul.style-examples under Normal",
+    "on canvas ul.style-examples under Normal, may wrap",
+    "on canvas ul.style-examples under Compact",
+    "on canvas ul.style-examples under Compact, may wrap",
+    "on canvas ul.style-examples under Document types",
+    "on canvas ul.style-examples under Version pins",
+    "on canvas ul#style-icons",
+    "on canvas table.style-audit under Hard rules audit (R1–R9)",
+    "left edge 16px differs from users 24px"
+  ],
+  "style-system@390": [
+    "on canvas dl.style-tokens under Semantic tokens",
+    "on canvas ul.style-examples under Normal",
+    "on canvas ul.style-examples under Normal, may wrap",
+    "on canvas ul.style-examples under Compact",
+    "on canvas ul.style-examples under Compact, may wrap",
+    "on canvas ul.style-examples under Document types",
+    "on canvas ul.style-examples under Version pins",
+    "on canvas ul#style-icons",
+    "on canvas table.style-audit under Hard rules audit (R1–R9)",
+    "left edge 16px differs from users 12px"
+  ]
+}
