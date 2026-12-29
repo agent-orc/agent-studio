@@ -95,7 +95,8 @@ export class AccessService {
   }
 
   removeBinding(id: string): Promise<unknown> {
-    return this.mutate(this.http.delete(`${IAM}/bindings/${encodeURIComponent(id)}`));
+    return this.mutate(this.http.delete(`${IAM}/bindings/${encodeURIComponent(id)}`),
+      confirm(STEP_UP_ACTIONS.roleBindingRemove, `remove role binding ${id}`));
   }
 
   createGroup(name: string, description: string, members: readonly string[]): Promise<AccessGroup | null> {

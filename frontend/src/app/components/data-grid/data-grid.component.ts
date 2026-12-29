@@ -32,6 +32,8 @@ export class DataGridComponent<T> {
   /** Accessible name of the grid. */
   readonly label = input.required<string>();
   readonly selectable = input(false);
+  /** Short columns can stay tabular in side-by-side panels down to 420 px. */
+  readonly compact = input(false);
   /** Several direct text actions need their own line on a narrow grid. */
   readonly stackActionsOnNarrow = input(false);
   readonly selectedId = input<string | null>(null);

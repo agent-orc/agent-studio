@@ -464,8 +464,8 @@ public sealed class BatchGatePilotFaultInjectionTests : BatchGatePilotServiceTes
         Func<bool> completed, Action assertOutcome)
     {
         // These are simulated process exits between atomic writes, not power losses.
-        if (crashAt is not null)
-            AgentStudio.Infrastructure.Persistence.AtomicJsonFileWriter.SuspendDiskFlushForTests();
+        using var suspension = crashAt is null ? null
+            : AgentStudio.Infrastructure.Persistence.AtomicJsonFileWriter.SuspendDiskFlushForTests();
         var crash = new CrashAfterWrite(crashAt);
         string interrupted;
         using (var factory = BuildFactory())

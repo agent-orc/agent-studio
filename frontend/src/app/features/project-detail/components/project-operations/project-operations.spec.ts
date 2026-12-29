@@ -118,6 +118,12 @@ describe('ProjectOperationsComponent', () => {
     expect(warning()).toBeNull();
 
     fixture.componentInstance.load('demo');
+    await respond({ ...current, lastNightlyResultAtUtc: null, nightlyOverdue: false });
+    expect(fixture.componentInstance.postMergeCoverage()?.nightlyOverdue).toBe(false);
+    expect(fixture.componentInstance.postMergeCoverage()?.lastNightlyResultAtUtc).toBeNull();
+    expect(warning()).toBeNull();
+
+    fixture.componentInstance.load('demo');
     await respond(current);
     expect(fixture.componentInstance.postMergeCoverage()?.nightlyOverdue).toBeUndefined();
     expect(fixture.componentInstance.postMergeCoverage()?.lastNightlyResultAtUtc).toBeUndefined();

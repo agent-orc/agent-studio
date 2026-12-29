@@ -5,8 +5,45 @@ namespace AgentStudio.Git;
 /// <param name="Refusal">Why the change cannot be told apart from other work.</param>
 public sealed record QuickChangeRange(string? Base, IReadOnlyList<GitPathChange>? Changes, string? Refusal = null);
 
+/// <summary>Added and removed lines with their signs, plus both complete sources for syntax checks.</summary>
+public sealed record QuickFileEdit(string ChangedLines, string Before, string After);
+
 public partial class GitService
 {
+    /// <summary>Read a single full-file hunk so a change can be located inside a multiline call.</summary>
+    public QuickFileEdit? QuickChangedLines(string repo, string before, string after, string path)
+    {
+        var (patch, _, code) = RunGitArgs(repo, "diff", "--no-ext-diff", "--no-textconv", "--no-color",
+            "--unified=2147483647", "--no-renames",
+            before, after, "--", ":(literal)" + path);
+        if (code != 0) return null;
+        var lines = patch.Split('\n');
+        var header = Array.FindIndex(lines, line => line.StartsWith("@@ ", StringComparison.Ordinal));
+        if (header < 0) return null;
+        var body = lines.Skip(header + 1).Where(line => line.Length > 0 && !line.StartsWith('\\')).ToArray();
+        if (body.Any(line => line[0] is not ('+' or '-' or ' '))) return null;
+        return new(string.Join("\n", body.Where(line => line[0] != ' ')),
+            string.Join("\n", body.Where(line => line[0] != '+').Select(line => line[1..])),
+            string.Join("\n", body.Where(line => line[0] != '-').Select(line => line[1..])));
+    }
+
+    /// <summary>A local quick commit is not on origin. Transfer only the objects above the previous server.</summary>
+    public FileStream? QuickBundle(string project, string key, string commit, string previous)
+    {
+        var repo = ResolveRepoRootForProject(project);
+        var reference = QuickChangeRef(key);
+        if (repo is null || !IsLikelyBranchName(reference) || !ReviewSubjectStore.IsValidResultSha(previous)
+            || GetBranchTip(repo, reference) != commit) return null;
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".bundle");
+        try
+        {
+            var (_, _, code) = RunGitArgs(repo, "bundle", "create", path, reference, "^" + previous);
+            return code == 0 ? new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete,
+                81920, FileOptions.DeleteOnClose | FileOptions.Asynchronous) : null;
+        }
+        finally { File.Delete(path); }
+    }
+
     public static string QuickChangeRef(string cardKey) => "refs/agent-studio/quick/" + cardKey;
 
     /// <summary>

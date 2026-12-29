@@ -6,11 +6,12 @@ namespace AgentStudio.Deploy;
 
 /// <summary>What the program gets. It sets the link from <c>previousSiteSha256</c> to <c>siteSha256</c>; null means no link.</summary>
 public sealed record QuickMasterJobOffer(string Id, string Kind, string CardKey, string? SiteSha256,
-    string? PreviousSiteSha256, string ExpectedLiveCommit);
+    string? PreviousSiteSha256, string ExpectedLiveCommit, string? ServerCommit = null, string? PreviousServerCommit = null,
+    string? BaseCommit = null, QuickChangeCheck? ShortCheck = null);
 
 /// <param name="State"><c>switching</c> directly before the link changes, then <c>succeeded</c>, <c>failed</c> or <c>busy</c>.</param>
 /// <param name="CurrentSiteSha256">The version the link points to now; null without a link.</param>
-public sealed record QuickMasterReport(string? State, string? CurrentSiteSha256 = null, string? Reason = null);
+public sealed record QuickMasterReport(string? State, string? CurrentSiteSha256 = null, string? Reason = null, string? ServerCommit = null);
 
 /// <summary>
 /// AGT-5570: quick changes in the Master of Studio itself. Studio cannot write
@@ -18,7 +19,7 @@ public sealed record QuickMasterReport(string? State, string? CurrentSiteSha256 
 /// studio-quick on its host. Each job is stored before the program sees it, and
 /// each can run twice, so a restart of either side continues where it stopped.
 /// </summary>
-public sealed class QuickMasterService(DeployService deploy, DeployStore store, InstanceDeployService instance,
+public sealed partial class QuickMasterService(DeployService deploy, DeployStore store, InstanceDeployService instance,
     QuickCheckOutputStore outputs, QuickChangeEvidence evidence, TaskScannerService scanner, TimeProvider clock,
     ILogger<QuickMasterService> logger)
 {
@@ -40,7 +41,9 @@ public sealed class QuickMasterService(DeployService deploy, DeployStore store, 
         IReadOnlyList<QuickChangeRecord> Live)
     {
         public string? Commit => Studio.ReleaseUncertain ? null : Live.LastOrDefault()?.QuickCommit ?? Studio.ServerCommit;
-        public string? Link => Live.LastOrDefault()?.Check?.SiteSha256;
+        public string? Link => Live.LastOrDefault() is { } tip
+            ? tip.Server && !tip.AlsoInterface ? tip.Live!.PreviousSiteSha256 : tip.Check?.SiteSha256
+            : null;
     }
 
     /// <summary>One round: reads what review, integration and tests say, and names the reason a change waits for.</summary>
@@ -48,7 +51,7 @@ public sealed class QuickMasterService(DeployService deploy, DeployStore store, 
     {
         lock (_gate)
         {
-            if (Read() is not { } view || !view.Records.Any(IsOpen)) return;
+            if (Read() is not { } view || !view.Records.Any(IsOpen) || view.Records.Any(IsSwitching)) return;
             var cards = Cards(view.Project);
             foreach (var record in view.Records.Where(record => record is { State: QuickChangeStates.Live, Reason: null }))
                 if (QuickChangeWatchPolicy.Decide(evidence.Read(record, cards[record.CardKey].FirstOrDefault())) is { } verdict)
@@ -94,11 +97,15 @@ public sealed class QuickMasterService(DeployService deploy, DeployStore store, 
             // The lowest red change takes everything above it along. A new change waits until it is gone.
             if (view.Live.FirstOrDefault(QuickRollback.Pending) is { } red)
                 return IsDue(red) ? Begin(view, red, TakeBack, red.Live!.PreviousSiteSha256) : null;
+            if (view.Records.FirstOrDefault(record => record.Job is
+                    { ServerCommit: not null, State: QuickMasterJobStates.Offered }) is { } offered)
+                return Offer(offered);
             ILookup<string, TaskInfo>? cards = null;
             foreach (var record in Waiting(view).Where(IsDue))
             {
                 if (Refusal(view, record, cards ??= Cards(view.Project)) is { } refusal) Refuse(record, refusal);
-                else return Begin(view, record, Switch, record.Check!.SiteSha256);
+                else return Begin(view, record, Switch,
+                    record.Server && !record.AlsoInterface ? view.Link : record.Check!.SiteSha256);
             }
             return null;
         }
@@ -122,20 +129,31 @@ public sealed class QuickMasterService(DeployService deploy, DeployStore store, 
     /// <summary>Stores how far a job is. The value is the state of the job; the same report twice changes nothing.</summary>
     public DeployOutcome<string> Report(string id, QuickMasterReport report)
     {
-        if (report.State is not ("switching" or "succeeded" or "failed" or "busy"))
-            return DeployOutcome<string>.Invalid("state must be switching, succeeded, failed or busy.");
+        if (report.State is not ("trial" or "waiting" or "restart" or "switching" or "succeeded" or "failed" or "busy"))
+            return DeployOutcome<string>.Invalid("Unknown quick change report state.");
         lock (_gate)
         {
             if (Read() is not { } view || Find(view, id) is not { Job: { } job } record) return Unknown<string>();
             if (!IsOpenJob(job))
                 return job.State == (report.State == "busy" ? QuickMasterJobStates.Failed : report.State)
                     ? DeployOutcome<string>.Ok(job.State) : DeployOutcome<string>.Conflict("This job has already ended.");
+            if (report.State is "trial" or "waiting" or "restart")
+                return RecordStep(view, record, job, report.State);
+            if (report.State == "succeeded" && job.ServerCommit is { } commit
+                && (!QuickMasterPolicy.Same(commit, report.ServerCommit) || !QuickMasterPolicy.Same(commit, view.Studio.ServerCommit)))
+                return DeployOutcome<string>.Conflict("The expected server commit is not healthy yet.");
             switch (report.State)
             {
+                case "switching" when job.ServerCommit is not null && job.State == QuickMasterJobStates.Switching:
+                    return DeployOutcome<string>.Ok(job.State);
                 case "switching":
                     return Confirm(view, record, job, report.CurrentSiteSha256);
+                case "succeeded" when job.ServerCommit is not null && job.Step != "restart":
+                    return DeployOutcome<string>.Conflict("Report the restart before confirming the healthy version.");
                 case "succeeded" when job.State != QuickMasterJobStates.Switching:
                     return DeployOutcome<string>.Conflict("Report switching before the link changes.");
+                case "succeeded" when job.ServerCommit is not null && report.CurrentSiteSha256 != job.SiteSha256:
+                    return DeployOutcome<string>.Conflict(QuickMasterPolicy.LinkChanged);
                 case "succeeded" when report.CurrentSiteSha256 == job.SiteSha256:
                     Finish(view, record, job);
                     return DeployOutcome<string>.Ok(QuickMasterJobStates.Succeeded);
@@ -156,7 +174,13 @@ public sealed class QuickMasterService(DeployService deploy, DeployStore store, 
     /// <summary>The commit of the interface when a quick change makes it differ from the server; null otherwise.</summary>
     public string? InterfaceCommit()
     {
-        try { return Read()?.Live.LastOrDefault()?.QuickCommit; }
+        try
+        {
+            if (Read() is not { } view) return null;
+            var web = view.Live.LastOrDefault(item => !item.Server || item.AlsoInterface)?.QuickCommit
+                ?? view.Live.FirstOrDefault()?.BaseCommit;
+            return QuickMasterPolicy.Same(web, view.Studio.ServerCommit) ? null : web;
+        }
         catch (Exception exception) when (exception is IOException or JsonException)
         {
             // The version must stay readable: checks of a deploy depend on it.
@@ -172,21 +196,43 @@ public sealed class QuickMasterService(DeployService deploy, DeployStore store, 
         // An older offer that never began loses its ID here, so a late report of it changes nothing.
         var job = new QuickMasterJob(Guid.NewGuid().ToString("N"), kind, site, view.Link,
             view.Live.LastOrDefault()?.QuickCommit ?? view.Studio.ServerCommit!, QuickMasterJobStates.Offered, Now);
+        IEnumerable<QuickChangeRecord> affected = kind == Switch ? [record]
+            : view.Live.SkipWhile(item => item.CardKey != record.CardKey);
+        var server = affected.FirstOrDefault(item => item.Server);
+        if (server is not null)
+        {
+            job = job with
+            {
+                PreviousServerCommit = view.Studio.ServerCommit,
+                ServerCommit = kind == Switch ? server.QuickCommit : server.Live!.PreviousServerCommit,
+            };
+            if (job.PreviousServerCommit is null || job.ServerCommit is null) return null;
+            if (kind == Switch && !QuickMasterPolicy.Same(job.PreviousServerCommit, record.CheckedServerBase))
+                return null;
+        }
         return Offer(Save(record with { Job = job }, record.State, kind == TakeBack ? record.Reason : null));
     }
 
     private static QuickMasterJobOffer Offer(QuickChangeRecord record)
         => new(record.Job!.Id, record.Job.Kind, record.CardKey, record.Job.SiteSha256, record.Job.PreviousSiteSha256,
-            record.Job.ExpectedLiveCommit);
+            record.Job.ExpectedLiveCommit, record.Job.ServerCommit, record.Job.PreviousServerCommit,
+            record.Job.ServerCommit is null ? null : record.CheckedServerBase,
+            record.Job.ServerCommit is not null && record.Job.Kind == Switch ? record.Check : null);
 
     /// <summary>The last look before the link changes. The program holds the deploy lock, so nothing else changes it.</summary>
     private DeployOutcome<string> Confirm(View view, QuickChangeRecord record, QuickMasterJob job, string? current)
     {
         var expected = current == job.PreviousSiteSha256;
+        if (job.ServerCommit is not null && (!expected
+            || !QuickMasterPolicy.Same(view.Studio.ServerCommit, job.PreviousServerCommit)))
+        {
+            Fail(record, job, QuickMasterPolicy.BaseChanged, false);
+            return DeployOutcome<string>.Conflict(QuickMasterPolicy.BaseChanged);
+        }
         if (job.Kind == TakeBack)
         {
             // Without this change on the host there is nothing to take back.
-            if (!expected && current != job.SiteSha256)
+            if (job.ServerCommit is null && !expected && current != job.SiteSha256)
             {
                 Finish(view, record, job);
                 return DeployOutcome<string>.Conflict(QuickMasterPolicy.NoLongerLive);
@@ -211,15 +257,17 @@ public sealed class QuickMasterService(DeployService deploy, DeployStore store, 
 
     private void Finish(View view, QuickChangeRecord record, QuickMasterJob job)
     {
+        if (job.ServerCommit is not null) _restartUntil = DateTime.MinValue;
         var done = record with { Job = Ended(job, QuickMasterJobStates.Succeeded) };
         if (job.Kind == Switch)
         {
             Audit(record, "quick-change-live", $"Quick change {record.CardKey} is live in Master at commit {record.QuickCommit}.");
-            Save(done with { Live = new(null, Now, null, null) { PreviousSiteSha256 = job.PreviousSiteSha256 } }, QuickChangeStates.Live, null);
+            Save(done with { Live = new(null, Now, null, null) { PreviousSiteSha256 = job.PreviousSiteSha256,
+                PreviousServerCommit = job.PreviousServerCommit } }, QuickChangeStates.Live, null);
             return;
         }
         Audit(record, "quick-change-taken-back", $"Quick change {record.CardKey} taken back: {record.Reason}");
-        var above = view.Live.SkipWhile(item => item.CardKey != record.CardKey).ToArray();
+        var above = QuickRollback.Affected(record, view.Records).Select(item => item.Record).ToArray();
         // The root goes last: after a stop in between, the next round finds the rest through it.
         for (var i = above.Length - 1; i > 0; i--)
             Save(above[i], QuickChangeStates.TakenBack, QuickChangeWatchPolicy.BuiltOn(above[i - 1].CardKey));
@@ -228,6 +276,7 @@ public sealed class QuickMasterService(DeployService deploy, DeployStore store, 
 
     private void Fail(QuickChangeRecord record, QuickMasterJob job, string problem, bool again)
     {
+        if (job.ServerCommit is not null) _restartUntil = DateTime.MinValue;
         var ended = record with { Job = Ended(job, QuickMasterJobStates.Failed, problem) };
         logger.LogWarning("quick-change card={CardKey} job={Kind} failed: {Problem}", record.CardKey, job.Kind, problem);
         // A take back keeps its cause and is tried again until the change is gone.
@@ -255,7 +304,11 @@ public sealed class QuickMasterService(DeployService deploy, DeployStore store, 
         .ToLookup(card => string.IsNullOrWhiteSpace(card.Key) ? card.Id : card.Key, StringComparer.OrdinalIgnoreCase);
 
     private QuickMasterPolicy.Refusal? Refusal(View view, QuickChangeRecord record, ILookup<string, TaskInfo> cards)
-        => QuickMasterPolicy.SwitchRefusal(deploy.DeploySettings(view.Project) ?? store.ReadSettings(view.Project),
+        => record.Server && !QuickMasterPolicy.Same(view.Studio.ServerCommit, record.CheckedServerBase)
+            ? new(QuickMasterPolicy.BaseChanged, true)
+            : record.Server && deploy.DeploySettings(view.Project)?.QuickScope != QuickScopes.InterfaceAndServer
+            ? new("The Owner has not enabled short checks for the server.", true)
+            : QuickMasterPolicy.SwitchRefusal(deploy.DeploySettings(view.Project) ?? store.ReadSettings(view.Project),
                 view.Studio.DeployRunning, view.Commit, record.BaseCommit)
             ?? (QuickChangeWatchPolicy.Decide(evidence.Read(record, cards[record.CardKey].FirstOrDefault())) is
                 { State: QuickChangeStates.TakenBack } red ? new(red.Reason!, true)

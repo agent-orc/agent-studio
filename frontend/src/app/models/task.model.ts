@@ -518,7 +518,8 @@ export interface PickupHoldStatus {
   classification?: 'satisfiable-soon' | 'stalled' | 'unsatisfiable' | string;
   /**
    * `dependency-gate` | `dispatch-rejection` |
-   * `crash-backoff` | `pickup-policy` | `host-capability-missing` | `sign-in-wait`.
+   * `crash-backoff` | `pickup-policy` | `host-capability-missing` | `sign-in-wait` |
+   * `runner-project-binding`.
    */
   mechanism: string;
   /** The specific reason, in one operator-facing sentence. */

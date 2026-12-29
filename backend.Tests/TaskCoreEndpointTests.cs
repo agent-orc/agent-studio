@@ -24,36 +24,13 @@ using Xunit.Abstractions;
 
 namespace AgentStudio.Tests;
 
-public sealed class TaskCoreEndpointTests : IClassFixture<TaskCoreEndpointTests.CoreHost>, IDisposable
+public sealed class TaskCoreEndpointTests : IDisposable
 {
     private readonly ITestOutputHelper _output;
     private readonly string _root = Path.Combine(Path.GetTempPath(), "task-core-http-" + Guid.NewGuid().ToString("N"));
-    private string Jobs => _sharedJobs ?? Path.Combine(_root, "jobs");
-    private string? _sharedJobs;
-    private readonly CoreHost _host;
+    private string Jobs => Path.Combine(_root, "jobs");
 
-    public sealed class CoreHost() : BoardTestHost("task-core-", "Core Project")
-    {
-        protected override IEnumerable<KeyValuePair<string, string?>> Settings()
-            => new Dictionary<string, string?>
-            {
-                ["TaskRepository"] = Path.Combine(Root, "workspace"),
-                ["ErrorHandling:IncludeExceptionDetails"] = "true",
-                ["WatchPaths:0:RootPath"] = Root,
-            };
-    }
-
-    private void ResetBoard()
-    {
-        _host.Reset();
-        _sharedJobs = _host.WatchPath("Core Project");
-    }
-
-    public TaskCoreEndpointTests(ITestOutputHelper output, CoreHost host)
-    {
-        _output = output;
-        _host = host;
-    }
+    public TaskCoreEndpointTests(ITestOutputHelper output) => _output = output;
 
     [Theory]
     [InlineData(null)]
@@ -61,7 +38,6 @@ public sealed class TaskCoreEndpointTests : IClassFixture<TaskCoreEndpointTests.
     [InlineData("{\"key\":\"AGT-G12\",\"milestone\":\"M2\"}")]
     public async Task GoalLink_RoundTripsAcrossMetadataRewriteAndLaneMove(string? goalJson)
     {
-        ResetBoard();
         const string id = "AGT-goal";
         Seed(id, TaskStates.Backlog);
         var originalPath = Path.Combine(Jobs, TaskStates.Backlog, id, "task.json");
@@ -72,8 +48,8 @@ public sealed class TaskCoreEndpointTests : IClassFixture<TaskCoreEndpointTests.
             File.WriteAllText(originalPath, metadata.ToJsonString());
         }
         Directory.CreateDirectory(Path.Combine(Jobs, TaskStates.Preparation));
-        var factory = _host.Factory;
-        using var client = _host.CreateClient();
+        await using var factory = Factory();
+        using var client = factory.CreateClient();
         client.DefaultRequestHeaders.Add("X-Client-Id", "local-default");
         var project = factory.Services.GetRequiredService<ProjectRegistry>().FindByStorageLocation(Jobs)!;
         await WarmIndexAsync(factory, id);
@@ -449,11 +425,10 @@ public sealed class TaskCoreEndpointTests : IClassFixture<TaskCoreEndpointTests.
     [InlineData(252, "AGT-2929")]
     public async Task LongIdentity_ResolvesByFullIdKeyAndLegacyPrefix(int length, string key)
     {
-        ResetBoard();
         var id = "long-task-" + new string('a', length - "long-task-".Length);
         Seed(id, TaskStates.Ready, key: key);
-        var factory = _host.Factory;
-        using var client = _host.CreateClient();
+        await using var factory = Factory();
+        using var client = factory.CreateClient();
         client.DefaultRequestHeaders.Add("X-Client-Id", "local-default");
         var project = factory.Services.GetRequiredService<ProjectRegistry>().FindByStorageLocation(Jobs)!;
         await WarmIndexAsync(factory, id);
@@ -552,10 +527,9 @@ public sealed class TaskCoreEndpointTests : IClassFixture<TaskCoreEndpointTests.
     [Fact]
     public async Task DetailResources_AreTypedConditionalAndGenerationBound()
     {
-        ResetBoard();
         Seed("AGT-core", TaskStates.Ready);
-        var factory = _host.Factory;
-        using var client = _host.CreateClient();
+        await using var factory = Factory();
+        using var client = factory.CreateClient();
         client.DefaultRequestHeaders.Add("X-Client-Id", "local-default");
         var project = factory.Services.GetRequiredService<ProjectRegistry>().FindByStorageLocation(Jobs)!;
         var index = factory.Services.GetRequiredService<TaskIndexCache>();
@@ -603,7 +577,6 @@ public sealed class TaskCoreEndpointTests : IClassFixture<TaskCoreEndpointTests.
     [Fact]
     public async Task SkillsResource_ListsReceiptsByAttemptAndRevision()
     {
-        ResetBoard();
         // AGT-5262: the card detail lists each attempt's skill receipts, read from results.
         Seed("AGT-core", TaskStates.Ready);
         Seed("AGT-empty", TaskStates.Ready);
@@ -624,8 +597,8 @@ public sealed class TaskCoreEndpointTests : IClassFixture<TaskCoreEndpointTests.
         File.WriteAllText(Path.Combine(results, "skill-selection-" + new string('f', 24) + "-r1.json"), "{ not json");
         File.WriteAllText(Path.Combine(results, "skill-selection-notes.json"), "{}");
 
-        var factory = _host.Factory;
-        using var client = _host.CreateClient();
+        await using var factory = Factory();
+        using var client = factory.CreateClient();
         client.DefaultRequestHeaders.Add("X-Client-Id", "local-default");
         var project = factory.Services.GetRequiredService<ProjectRegistry>().FindByStorageLocation(Jobs)!;
         await WarmIndexAsync(factory, "AGT-core");
@@ -949,7 +922,6 @@ public sealed class TaskCoreEndpointTests : IClassFixture<TaskCoreEndpointTests.
     [Fact]
     public async Task StatusDocument_ServesTheAssessmentOnlyWhileStatusMdStillMatches()
     {
-        ResetBoard();
         Seed("AGT-core", TaskStates.Ready);
         var folder = Path.Combine(Jobs, TaskStates.Ready, "AGT-core");
         const string parkedStatus = "# Status\n\n- Result: Partial\n- Files: 6\n";
@@ -959,8 +931,8 @@ public sealed class TaskCoreEndpointTests : IClassFixture<TaskCoreEndpointTests.
             Outcome = SummaryOutcomes.ParkedOnDecision,
             Inconsistencies = [new SummaryInconsistency { Kind = SummaryInconsistencyKinds.SalvageNotIntegrated, WorkMayBeLost = true }],
         }, parkedStatus);
-        var factory = _host.Factory;
-        using var client = _host.CreateClient();
+        await using var factory = Factory();
+        using var client = factory.CreateClient();
         client.DefaultRequestHeaders.Add("X-Client-Id", "local-default");
         var project = factory.Services.GetRequiredService<ProjectRegistry>().FindByStorageLocation(Jobs)!;
         await WarmIndexAsync(factory, "AGT-core");
@@ -1044,11 +1016,10 @@ public sealed class TaskCoreEndpointTests : IClassFixture<TaskCoreEndpointTests.
     [Fact]
     public async Task ReleaseMutation_UpdatesDependentCoreAndValidatorBeforeResponse()
     {
-        ResetBoard();
         Seed("AGT-target", TaskStates.Archive);
         Seed("AGT-dependent", TaskStates.Ready, "AGT-target");
-        var factory = _host.Factory;
-        using var client = _host.CreateClient();
+        await using var factory = Factory();
+        using var client = factory.CreateClient();
         client.DefaultRequestHeaders.Add("X-Client-Id", "local-default");
         var project = factory.Services.GetRequiredService<ProjectRegistry>().FindByStorageLocation(Jobs)!;
         await WarmIndexAsync(factory, "AGT-dependent");

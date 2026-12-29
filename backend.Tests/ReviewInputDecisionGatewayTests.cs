@@ -97,6 +97,17 @@ public sealed class ReviewInputDecisionGatewayTests
         Assert.True(input.Grounds.Alternatives.Single(item => item.Action == DecisionActionKinds.Retry).Available);
     }
 
+    /// <summary>The frozen decision input for a review whose summary is <paramref name="summary"/>.</summary>
+    internal static DecisionShadowInputV1 SubmitSummary(string summary)
+    {
+        var clock = new FakeTimeProvider(At);
+        var runs = new MonolithOrchestrationStore(null, clock, new NoApplier());
+        var receipts = new OrchestratorDecisionStore((string?)null, clock, new NoPricing());
+        var run = Gateway(Configuration("Engine"), runs, receipts, clock)
+            .Submit(Request() with { Summary = summary, Omissions = [] });
+        return receipts.GetInputs(run.RunId)!;
+    }
+
     private static IConfiguration Configuration(string? mode = null)
         => new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {

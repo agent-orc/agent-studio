@@ -168,7 +168,12 @@ public sealed class RemoteRunnerDaemon
             StraySweepContextFor(persistedAtStartup),
             "detached workers",
             _log);
-        if (!envelopeAvailable)
+        var dedicated = _options is { Role: "coding", PostMergeEnabled: true, PostMergeDedicated: true };
+        var delegated = envelopeAvailable
+            || dedicated && !_options.WorkerEnvelopeEnabled && PostMergeEnvelopeProbe.TestEnvelopeKind() == "worker";
+        _options.CheckContainer = PostMergeContainer.Detect(delegated, dedicated);
+        var postMergeAvailable = envelopeAvailable || _options.CheckContainer is not null;
+        if (!postMergeAvailable)
             _client.PostMergeEnvelopeRefusal = AgentStudio.TaskServer.Contracts.PostMergeClaimProtocol.EnvelopeUnavailable;
         string clientId;
         try
@@ -618,9 +623,11 @@ public sealed class RemoteRunnerDaemon
         var codingOccupancy = OccupiedCodingSlots();
         var interactivePoll = interactiveChat.PollAsync(auxiliaryStop.Token);
         using var postMergeStop = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
-        var postMergePoll = _options.Role == "coding" && _options.PostMergeEnabled && envelopeAvailable
+        var postMergePoll = _options.Role == "coding" && _options.PostMergeEnabled && postMergeAvailable
             ? PostMergeHostScheduler.RunForHostAsync(_options, _client,
-                () => Volatile.Read(ref codingOccupancy) + interactiveChat.HeavyCount, _log, postMergeStop.Token,
+                () => Volatile.Read(ref codingOccupancy)
+                    + (_options.CheckContainer is null ? interactiveChat.HeavyCount : interactiveChat.ActiveCount),
+                _log, postMergeStop.Token,
                 () => HostMemoryAdmission.Decide(latestTelemetry, WorkerPressure()) is { Closed: true } memory ? memory.Detail : null)
             : Task.CompletedTask;
         var invocationPoll = ClaimedInvocationCapture.PollAsync(_options, _client, _log, auxiliaryStop.Token);
@@ -876,6 +883,15 @@ public sealed class RemoteRunnerDaemon
                         "claim-resumed",
                         $"Sustained load gate reopened after {loadDecision.SustainedFor.TotalSeconds:0}s closed; load/core {loadDecision.LoadPerCore:0.00} is below {loadGate.Threshold:0.00}."));
                 }
+                // One lease covers all claim paths, including team members, host permits and preflight.
+                // Publish occupancy before releasing it, including exceptional exits.
+                using var codingClaim = _options.CheckContainer?.TryClaimCoding(
+                    () => Volatile.Write(ref codingOccupancy, OccupiedCodingSlots()));
+                if (_options.CheckContainer is not null && codingClaim is null)
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(_options.PollSeconds), shutdown);
+                    continue;
+                }
                 // The team member claim owns the free slot before a card can
                 // claim it or start from an accepted host permit.
                 if (!draining && !loadDecision.Throttle && teamMemberSlots == 0 && teamMembers.CanPoll
@@ -1002,6 +1018,7 @@ public sealed class RemoteRunnerDaemon
                             Inventory: inventorySnapshot), shutdown);
                         AcknowledgeInventory(inventory, inventorySnapshot, response);
                     }
+                    codingClaim?.Dispose();
                     await Task.Delay(TimeSpan.FromSeconds(_options.PollSeconds), shutdown);
                     consecutiveFaults = 0;
                     if (connectivity.RecordSuccess(DateTime.UtcNow, "claim poll"))
@@ -1141,6 +1158,7 @@ public sealed class RemoteRunnerDaemon
                     }
                 }
 
+                codingClaim?.Dispose();
                 if (!claimedAny)
                     await Task.Delay(TimeSpan.FromSeconds(_options.PollSeconds), shutdown);
                 consecutiveFaults = 0;

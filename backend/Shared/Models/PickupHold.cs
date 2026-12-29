@@ -58,6 +58,12 @@ public static class PickupHoldMechanisms
     /// the card stays held until the goal is active again.
     /// </summary>
     public const string GoalPaused = "goal-paused";
+
+    /// <summary>
+    /// AGT-5675: live runners are assigned to the project, but the credential of
+    /// none of them allows it; the card stays held until the Owner adds the project.
+    /// </summary>
+    public const string RunnerProjectBinding = "runner-project-binding";
 }
 
 /// <summary>
@@ -100,6 +106,9 @@ public static class PickupHoldResolutionKinds
 
     /// <summary>Route the human decision through the escalated lane.</summary>
     public const string DecideEscalation = "decide-escalation";
+
+    /// <summary>Add the project to the runner's allowed projects; only the Owner can.</summary>
+    public const string AllowRunnerProject = "allow-runner-project";
 }
 
 /// <summary>

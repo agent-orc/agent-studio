@@ -2417,7 +2417,12 @@ occur. It is not a claim about tunnel transfer time.
   draining, offline, retired) follow the status label each machine row shows;
   "not enrolled" counts the rows tagged "Not enrolled".
   Retired roles remain behind the Show retired
-  filter. At narrow widths selection replaces the list and a Back control returns
+  filter. The cards graded by a build that is not Stable stand below the hosts
+  as one folded line with their count; opened, it lists only cards that are not
+  accepted or archived, 20 at a time. A `?host=` link with
+  `section=credentials`, `view=telemetry`, `link` or `capability` unfolds that
+  section of the host and scrolls it into view.
+  At narrow widths selection replaces the list and a Back control returns
   to it. The Topology view keeps Task Server as the hub, labels connection health
   in text as well as line style, and opens a selected machine in Hosts. The
   Installation view owns checkpoints and infrastructure facts; the Task Server

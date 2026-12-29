@@ -837,7 +837,7 @@ public sealed partial class PipelineHealthService
 
         foreach (var task in tasks)
         {
-            IReadOnlyList<TimelineEvent> events;
+            IReadOnlyList<TimelineLog.LaneMove> moves;
             try
             {
                 // AGT-3864: the timeline is append-only and an event is stamped
@@ -845,7 +845,7 @@ public sealed partial class PipelineHealthService
                 // holds no event inside it, and an idle or archived card is skipped unread.
                 var path = TaskPaths.TimelineLog(task.FolderPath);
                 if (!File.Exists(path) || File.GetLastWriteTimeUtc(path) < since) continue;
-                events = _timeline.ReadAll(task.FolderPath);
+                moves = _timeline.ReadDerived(task.FolderPath, TimelineLog.LaneMoves);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -856,17 +856,10 @@ public sealed partial class PipelineHealthService
                 continue;
             }
 
-            foreach (var evt in events)
+            foreach (var move in moves)
             {
-                if (evt.Ts < since || evt.Ts > nowUtc
-                    || !string.Equals(evt.Kind, TimelineEventKinds.LaneChanged, StringComparison.Ordinal)
-                    || evt.Details is null
-                    || !evt.Details.TryGetValue("from", out var from)
-                    || !exits.ContainsKey(from))
-                {
-                    continue;
-                }
-                exits[from]++;
+                if (move.At < since || move.At > nowUtc || move.From is null || !exits.ContainsKey(move.From)) continue;
+                exits[move.From]++;
             }
         }
 

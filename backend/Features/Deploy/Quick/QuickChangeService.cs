@@ -203,9 +203,16 @@ public sealed class QuickChangeService(DeployService deploy, DeployStore store, 
             return LaterOr("Studio could not read the delivered change from Git.");
         var range = git.ReadQuickChangeRange(repo, branch, subject?.BaseSha, delivery);
         if (range.Refusal is { } unusable) return Refused(card, delivery, null, unusable);
-        var verdict = QuickChangePolicy.Evaluate(range.Changes);
+        var settingsForTarget = deploy.DeploySettings(card.ProjectName);
+        var scope = target == QuickMarkTargets.Master && settingsForTarget?.IsStudio == true
+            ? settingsForTarget.QuickScope : QuickScopes.Interface;
+        var verdict = QuickChangePolicy.Evaluate(range.Changes, scope,
+            path => git.QuickChangedLines(repo, range.Base!, delivery, path));
         if (!verdict.Allowed) return Refused(card, delivery, null, string.Join(" ", verdict.Reasons));
-        if (waitReason is not null) return NewRecord(card, delivery, null, null, QuickChangeStates.Waiting, waitReason);
+        var server = QuickChangePolicy.UsesServer(range.Changes);
+        if (server && store.ReadQuickChanges(card.ProjectName).Any(QuickMasterPolicy.HoldsServer))
+            waitReason = "Another server change is waiting for its full check or rollback.";
+        if (waitReason is not null) return NewRecord(card, delivery, null, null, QuickChangeStates.Waiting, waitReason) with { Server = server };
 
         if (live.Read(card.ProjectName, target) is not { } served) return Refused(card, delivery, null, NoLiveVersion(target));
         if (git.GetBranchTip(repo, served) is not { } baseCommit || !git.HasCommitObject(repo, baseCommit))
@@ -227,8 +234,11 @@ public sealed class QuickChangeService(DeployService deploy, DeployStore store, 
         // Git may carry an edit over to the path the live version uses for a
         // file that was moved since, so the rule also holds for the result.
         var quick = replay.ReplayedSha!;
-        var result = QuickChangePolicy.Evaluate(git.ChangedPathsBetween(repo, baseCommit, quick, []));
+        var paths = git.ChangedPathsBetween(repo, baseCommit, quick, []);
+        var result = QuickChangePolicy.Evaluate(paths, scope, path => git.QuickChangedLines(repo, baseCommit, quick, path));
         if (!result.Allowed) return Refused(card, delivery, baseCommit, string.Join(" ", result.Reasons));
+        if (server != QuickChangePolicy.UsesServer(paths))
+            return Refused(card, delivery, baseCommit, "The replay changed the kind of quick change.");
         if (!string.Equals(live.Read(card.ProjectName, target), served, StringComparison.OrdinalIgnoreCase))
             return Refused(card, delivery, baseCommit,
                 $"Another version went live on {QuickReleasePolicy.NameOf(target)} while Studio prepared the quick change.");
@@ -237,7 +247,12 @@ public sealed class QuickChangeService(DeployService deploy, DeployStore store, 
             logger.LogWarning("Quick commit of {CardKey} could not be kept: {Error}", KeyOf(card), error);
             return LaterOr("Studio could not store the quick commit in the repository.", baseCommit);
         }
-        return NewRecord(card, delivery, quick, baseCommit, QuickChangeStates.Prepared, null);
+        return NewRecord(card, delivery, quick, baseCommit, QuickChangeStates.Prepared, null) with
+        {
+            Server = server,
+            ServerBase = server ? live.ServerVersion(card.ProjectName) : null,
+            AlsoInterface = server && paths!.Any(change => !QuickChangePolicy.IsServer(change.Path)),
+        };
     }
 
     private bool FetchDelivery(TaskInfo card, string repo, string branch, string delivery, CancellationToken ct)

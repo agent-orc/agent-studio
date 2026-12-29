@@ -441,7 +441,10 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
         if (nightly && journal is not null && journal.Started.Kind != mode) return ProjectOutcome.None;
 
         var load = probeHost();
-        var capacityUnavailable = PostMergeCodingAdmission.Share(load, maxSlots()) is not null
+        var planRefused = hostOptions?.CheckContainer?.RefusedProject == project.ProjectId;
+        var capacityUnavailable = planRefused
+            || hostOptions?.CheckContainer is not null && !PostMergeSchedulingPolicy.ContainerIdle(load.ReservableSlots)
+            || PostMergeCodingAdmission.Share(load, maxSlots()) is not null
             || PostMergeCodingAdmission.SlotsOrLoad(load, maxSlots(), _maxLoadPerCore) is not null
             || MemoryRefusal?.Invoke() is not null;
         var term = PostMergeLeaseTerm.Send(clock, PostMergeClaimProtocol.GrantDuration);
@@ -450,7 +453,7 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
                 load.LoadPerCore, journal?.Owner)
             {
                 PlacementOnly = placementOnly || capacityUnavailable,
-                MaxLoadPerCore = _maxLoadPerCore, Dedicated = _dedicated,
+                MaxLoadPerCore = _maxLoadPerCore, Dedicated = _dedicated && !planRefused,
             }, token), ct);
         if (response.StatusCode is HttpStatusCode.NoContent or HttpStatusCode.NotFound)
         {

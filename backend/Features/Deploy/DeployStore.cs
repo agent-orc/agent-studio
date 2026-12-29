@@ -225,7 +225,8 @@ public sealed class DeployStore
     }
 
     private sealed record StoredDeploySettings(string DeployClass, bool HoldAutomatic, IReadOnlyList<DeployAuditEntry> Changes,
-        string? QuickChanges = null, string? BetaReleaseBy = null, int? QuickChangeGoal = null, int? QuickChangeHoldLine = null)
+        string? QuickChanges = null, string? BetaReleaseBy = null, int? QuickChangeGoal = null, int? QuickChangeHoldLine = null,
+        string? QuickScope = null)
     {
         public QuickChangeLimits Limits() => QuickChangeLimits.Effective(QuickChangeGoal, QuickChangeHoldLine);
     }
@@ -245,7 +246,7 @@ public sealed class DeployStore
         var deployClass = DeployClasses.Effective(settings.DeployClass);
         var limits = settings.Limits();
         return new(deployClass, settings.HoldAutomatic, QuickChangeModes.Effective(settings.QuickChanges),
-            BetaReleaseModes.Effective(settings.BetaReleaseBy, deployClass), limits.Goal, limits.HoldLine);
+            BetaReleaseModes.Effective(settings.BetaReleaseBy, deployClass), limits.Goal, limits.HoldLine) { QuickScope = settings.QuickScope ?? QuickScopes.Interface };
     }
 
     /// <summary>
@@ -283,15 +284,17 @@ public sealed class DeployStore
             var releaseBy = BetaReleaseModes.Effective(request.BetaReleaseBy ?? oldReleaseBy, deployClass);
             var oldLimits = old.Limits();
             var limits = new QuickChangeLimits(request.QuickChangeGoal ?? oldLimits.Goal, request.QuickChangeHoldLine ?? oldLimits.HoldLine);
-            var saved = new DeploySettingsResponse(deployClass, held, quick, releaseBy, limits.Goal, limits.HoldLine);
+            var oldScope = old.QuickScope ?? QuickScopes.Interface;
+            var scope = request.QuickScope ?? oldScope;
+            var saved = new DeploySettingsResponse(deployClass, held, quick, releaseBy, limits.Goal, limits.HoldLine) { QuickScope = scope };
             if (oldClass == deployClass && old.HoldAutomatic == held && oldQuick == quick && oldReleaseBy == releaseBy
-                && oldLimits == limits) return saved;
+                && oldScope == scope && oldLimits == limits) return saved;
 
             var entry = new DeployAuditEntry(now, actor, "deploy-settings-changed", null, null, null,
                 $"Deploy class {oldClass} to {deployClass}. Automatic hold {old.HoldAutomatic} to {held}. "
-                + $"Quick changes {oldQuick} to {quick}. Beta release by {oldReleaseBy} to {releaseBy}. "
+                + $"Quick changes {oldQuick} to {quick}. Quick scope {oldScope} to {scope}. Beta release by {oldReleaseBy} to {releaseBy}. "
                 + $"Quick change goal {oldLimits.Goal} to {limits.Goal}. Hold line {oldLimits.HoldLine} to {limits.HoldLine}.");
-            WriteSettings(project, new(deployClass, held, [.. old.Changes, entry], quick, releaseBy, limits.Goal, limits.HoldLine));
+            WriteSettings(project, new(deployClass, held, [.. old.Changes, entry], quick, releaseBy, limits.Goal, limits.HoldLine, scope));
             return saved;
         }
     }

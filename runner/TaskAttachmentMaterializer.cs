@@ -11,7 +11,8 @@ internal static class TaskAttachmentMaterializer
 
     internal static async Task<IReadOnlyList<string>> MaterializeAsync(
         TaskServerClient client, string taskKey,
-        string? continuationPrompt, string workspacePath, long maxBytes, CancellationToken ct)
+        string? continuationPrompt, string workspacePath, long maxBytes, CancellationToken ct,
+        Action<string>? onMissing = null)
     {
         if (string.IsNullOrWhiteSpace(continuationPrompt)) return [];
         var names = Reference.Matches(continuationPrompt)
@@ -30,7 +31,16 @@ internal static class TaskAttachmentMaterializer
             var destination = Path.Combine(folder, name);
             if (File.Exists(destination))
                 throw new IOException($"Task attachment destination already exists: {destination}");
-            var bytes = await client.ReadTaskAttachmentAsync(taskKey, name, maxBytes, ct);
+            byte[] bytes;
+            try
+            {
+                bytes = await client.ReadTaskAttachmentAsync(taskKey, name, maxBytes, ct);
+            }
+            catch (TaskServerException ex) when (ex.StatusCode == 404)
+            {
+                onMissing?.Invoke(name);
+                continue;
+            }
             await ExcludeFromGitAsync(workspacePath, $"attachments/{name}", ct);
             await File.WriteAllBytesAsync(destination, bytes, ct);
             delivered.Add(destination);

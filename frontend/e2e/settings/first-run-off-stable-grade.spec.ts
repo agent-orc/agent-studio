@@ -136,6 +136,7 @@ test('a card graded by a review role off Stable says so on the card and in Execu
     await page.goto('/#/workspace/settings/environment');
     const list = page.getByTestId('off-stable-grades');
     await expect(list).toBeVisible({ timeout: 60_000 });
+    await list.getByTestId('off-stable-grades-toggle').click();
     // The list keys each row by the card's public key, as its link does.
     const detail = await (await page.request.get(`/api/tasks/${encodeURIComponent(cardId)}`, { headers: CLIENT }))
       .json() as CardDetail;
