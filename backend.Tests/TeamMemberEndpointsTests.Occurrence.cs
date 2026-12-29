@@ -601,6 +601,7 @@ public sealed partial class TeamMemberEndpointsOccurrenceTests : TeamMemberEndpo
     [Fact]
     public async Task TeamMember_override_reaches_codex_when_claude_is_capped()
     {
+        _clock.Advance(TimeSpan.FromDays(14));
         using var factory = BuildFactory();
         var services = factory.Services;
         var security = services.GetRequiredService<AccessSecurityStore>();
@@ -632,10 +633,10 @@ public sealed partial class TeamMemberEndpointsOccurrenceTests : TeamMemberEndpo
             runnerId, instanceId, CapabilityProtocol.CurrentSchemaVersion, now, 180, 1,
             [
                 new(TeamMemberLeaseProtocol.RoutedExecutor, "executor"),
-                new(CapabilityProtocol.CliExecution(CliTypes.Codex), "cli-execution"),
-                new(CapabilityProtocol.ModelAcceptance(CliTypes.Codex, "gpt-6-sol"), "model-acceptance", "ready",
+                new(CapabilityProtocol.CliExecution(CliTypes.Codex), "cli-execution", Version: CodexCliRelease.Gpt62MinimumVersion),
+                new(CapabilityProtocol.ModelAcceptance(CliTypes.Codex, CodexCliRelease.Gpt62Astra), "model-acceptance", "ready",
                     CredentialGeneration: "login-1", CredentialObservedAt: now, ProbeSequence: 1),
-                new(CapabilityProtocol.ModelAcceptance(CliTypes.Codex, "gpt-5.6-terra"), "model-acceptance", "ready",
+                new(CapabilityProtocol.ModelAcceptance(CliTypes.Codex, CodexCliRelease.Gpt62Sol), "model-acceptance", "ready",
                     CredentialGeneration: "login-1", CredentialObservedAt: now, ProbeSequence: 1),
                 new(CapabilityProtocol.CliExecution(CliTypes.Claude), "cli-execution", Version: "2.1.293"),
                 new(CapabilityProtocol.ModelAcceptance(CliTypes.Claude, "claude-sonnet-5-5"), "model-acceptance", "ready",
@@ -649,7 +650,7 @@ public sealed partial class TeamMemberEndpointsOccurrenceTests : TeamMemberEndpo
         using var routing = JsonDocument.Parse(await owner.GetStringAsync("/api/model-selection"));
         var modelRoute = Assert.Single(routing.RootElement.GetProperty("routes").EnumerateArray(),
             row => row.GetProperty("consumer").GetString() == SelectionConsumers.TeamMember);
-        Assert.Equal("gpt-5.6-terra", modelRoute.GetProperty("effective").GetProperty("model").GetString());
+        Assert.Equal(CodexCliRelease.Gpt62Sol, modelRoute.GetProperty("effective").GetProperty("model").GetString());
         Assert.Equal("Balanced", modelRoute.GetProperty("teamMemberRouting").GetProperty("category").GetString());
         Assert.Contains("Newest eligible release", modelRoute.GetProperty("reason").GetString());
 
@@ -666,10 +667,10 @@ public sealed partial class TeamMemberEndpointsOccurrenceTests : TeamMemberEndpo
         var lease = await ReadOk(runnerClient.PostAsJsonAsync("/api/runner/team-members/claim",
             new { runnerId, instanceId, routedProviderSupported = true }));
         Assert.Equal("codex", lease.GetProperty("cliType").GetString());
-        Assert.Equal("gpt-6-sol", lease.GetProperty("model").GetString());
+        Assert.Equal(CodexCliRelease.Gpt62Astra, lease.GetProperty("model").GetString());
         var receipt = Assert.Single(services.GetRequiredService<TeamMemberSchedulingService>().Receipts(workspace),
             row => row.Key == admitted.Key);
-        Assert.Equal(("codex", "gpt-6-sol", "high"), (receipt.CliType, receipt.Model, receipt.ThinkingLevel));
+        Assert.Equal(("codex", CodexCliRelease.Gpt62Astra, "high"), (receipt.CliType, receipt.Model, receipt.ThinkingLevel));
         Assert.Equal("Frontier", receipt.ModelRouting?.Category);
         Assert.NotNull(receipt.ModelRouting?.PricePerMillion);
     }

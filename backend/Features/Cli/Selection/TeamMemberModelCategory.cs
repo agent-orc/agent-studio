@@ -20,6 +20,8 @@ public static class TeamMemberModelCategory
         DateTime now, ITokenPricing? pricing, string? preferredProvider)
         => Knowledge.Models
             .Where(model => model.CapabilityTier.ToString() == category && !model.TestOnly
+                && model.RoutingStatus == ModelRoutingStatus.Selectable
+                && model.CanonicalId != CodexRoutingPolicy.StandardModel
                 && model.SupportedThinkingLevels.Contains(thinking, StringComparer.Ordinal))
             .Select(model => (Cli: ModelEquivalenceCatalog.NormalizeCli(model.CliId),
                 Model: model.CanonicalId, PriceId: model.PriceCatalogId))
@@ -39,8 +41,8 @@ public static class TeamMemberModelCategory
             .ThenByDescending(candidate => candidate.Route.CliType == preferredProvider)
             .ThenBy(candidate => candidate.Route.Model, StringComparer.Ordinal);
 
-    // The pinned Token Economy routing catalogue predates the current Codex
-    // release. Use the same standard and strong routes as Studio's card policy.
+    // TokenEconomy 0.6.0 puts both GPT-6.2 models in Frontier. Studio uses Sol
+    // for Balanced and Astra for Frontier, including Codex's full thinking ladder.
     private static IEnumerable<(string Cli, string Model, string PriceId)> CurrentCodexRoutes(
         string category, string thinking)
     {

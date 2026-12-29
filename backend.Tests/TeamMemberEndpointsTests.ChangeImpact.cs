@@ -84,6 +84,7 @@ public sealed partial class TeamMemberEndpointsTeamChangeTests : TeamMemberEndpo
     [Trait("Category", "MachineBound")]
     public async Task A_model_change_reports_the_weekly_cost_before_and_after_and_its_change_record_keeps_the_preview()
     {
+        _clock.Advance(TimeSpan.FromDays(14));
         using var factory = BuildFactory();
         using var owner = await OwnerClientAsync(factory);
         var project = RegisterAlpha(factory);

@@ -20,15 +20,11 @@ public class TokenPricingEndpointsTests
             new TokenPriceCalculationItem("GPT-6.2 Sol", 100_000, 1_000, 200_000, 0, at),
         ]));
 
-        Assert.False(rows[0].Estimate.ModelKnown);
-        Assert.Equal(TokenEconomy.PriceStatus.NoPriceForDate, rows[0].Estimate.Status);
-        Assert.Equal(0m, rows[0].Estimate.Total);
-        Assert.Equal("unsupported-long-context", rows[0].Estimate.IncompleteReason);
-        Assert.Null(rows[0].Estimate.PriceBasis);
-        // Without request-size evidence the row is the documented short-context estimate.
-        Assert.True(rows[1].Estimate.ModelKnown);
-        Assert.Equal(TokenEconomy.PriceStatus.Resolved, rows[1].Estimate.Status);
-        Assert.StartsWith("Standard short-context API tariff", rows[1].Estimate.PriceBasis!.Note);
+        Assert.Equal(0.455m, rows[0].Estimate.Total);
+        Assert.Equal(272_001, rows[0].Estimate.PriceBasis!.PromptTierMinTokens);
+        Assert.Equal(0.23m, rows[1].Estimate.Total);
+        Assert.Null(rows[1].Estimate.PriceBasis!.PromptTierMinTokens);
+        Assert.Contains("Short-context estimate", rows[1].Estimate.PriceBasis!.Note);
     }
 
     [Fact]
@@ -120,7 +116,7 @@ public class TokenPricingEndpointsTests
             CallEvidence: new("standard"));
         var rows = TokenPricingEndpoints.CalculateItems(TokenTestServices.Pricing(), new([
             zero with { Model = "unknown-model" },
-            zero with { InputTokens = 272_001, PromptTokens = 272_001 },
+            zero with { InputTokens = 272_001, PromptTokens = 272_001, Model = "gpt-6-sol", CallEvidence = null },
             zero with { CacheReadTokens = null },
             zero with { CallEvidence = new(null) },
             zero with { CallEvidence = new("priority") },

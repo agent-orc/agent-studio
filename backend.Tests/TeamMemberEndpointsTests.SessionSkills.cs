@@ -26,6 +26,7 @@ public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpoin
     [Trait("Category", "Guard")]
     public async Task Design_lead_walk_session_receives_its_declared_skill_and_records_it_in_the_run_versions()
     {
+        _clock.Advance(TimeSpan.FromDays(14));
         using var factory = BuildFactory();
         var services = factory.Services;
         var project = RegisterAlpha(factory);
@@ -90,10 +91,10 @@ public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpoin
             runnerId, runnerInstance, CapabilityProtocol.CurrentSchemaVersion, now, 180, 1,
             [
                 new(TeamMemberLeaseProtocol.RoutedExecutor, "executor"),
-                new(CapabilityProtocol.CliExecution(CliTypes.Codex), "cli-execution"),
-                new(CapabilityProtocol.ModelAcceptance(CliTypes.Codex, "gpt-6-sol"), "model-acceptance", "ready",
+                new(CapabilityProtocol.CliExecution(CliTypes.Codex), "cli-execution", Version: CodexCliRelease.Gpt62MinimumVersion),
+                new(CapabilityProtocol.ModelAcceptance(CliTypes.Codex, CodexCliRelease.Gpt62Astra), "model-acceptance", "ready",
                     CredentialGeneration: "login-1", CredentialObservedAt: now, ProbeSequence: 1),
-                new(CapabilityProtocol.ModelAcceptance(CliTypes.Codex, "gpt-5.6-terra"), "model-acceptance", "ready",
+                new(CapabilityProtocol.ModelAcceptance(CliTypes.Codex, CodexCliRelease.Gpt62Sol), "model-acceptance", "ready",
                     CredentialGeneration: "login-1", CredentialObservedAt: now, ProbeSequence: 1),
                 new(CapabilityProtocol.CliExecution(CliTypes.Claude), "cli-execution", Version: "2.1.293"),
                 new(CapabilityProtocol.ModelAcceptance(CliTypes.Claude, "claude-sonnet-5-5"), "model-acceptance", "ready",
