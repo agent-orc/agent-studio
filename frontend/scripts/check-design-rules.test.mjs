@@ -95,6 +95,14 @@ test('new debt and a grown baseline fail; removals pass', () => {
   assert.equal(check(rows, baseline, [{ ...baseline, spacing: {} }]).length, 1);
 });
 
+test('DR-29 migrates historical left edge descriptions and still guards area and occurrence counts', () => {
+  const legacy = { 'goals@390': ['left edge 40px differs from overview 12px'] };
+  const current = { 'work/goals@390': ['left edge'] };
+  assert.deepEqual(panelBaselineGrowth(current, [legacy]), []);
+  assert.equal(panelBaselineGrowth({ 'context/goals@390': ['left edge'] }, [current]).length, 1);
+  assert.equal(panelBaselineGrowth({ 'work/goals@390': ['left edge', 'left edge'] }, [legacy]).length, 1);
+});
+
 test('DR-29 permits only the same page, width, element and number of occurrences', () => {
   const table = 'on canvas table#projects';
   const original = { 'wiki@390': [table] };

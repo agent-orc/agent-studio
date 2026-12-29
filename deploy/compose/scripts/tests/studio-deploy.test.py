@@ -2590,6 +2590,18 @@ class MessageTests(SwitchFixture):
         phases = [json.loads(line) for line in (self.root / "phases").read_text().splitlines()]
         self.assertGreaterEqual(next(at for name, at in phases if name == "watching") - closed, 90)
 
+    def test_summary_and_cards_hide_alphabetic_settings_as_whole_words(self):
+        (self.root / "home/.env").write_text(
+            "ENGINE_VERSION=old\nREGION=westport\nZONE=north\nAPP=Studio\nASPNETCORE_ENVIRONMENT=Production\n")
+        content = {**self.CONTENT, "summary": "Files moved to data/archive in westport.", "cards": [
+            {"title": "Files moved", "text": "Files moved to Westport.", "repair": False},
+            {"title": "Search improved", "text": "Search works in north.", "repair": False},
+            {"title": "Reports", "text": "Agent Studio shows northern reports in production.", "repair": False}]}
+        self.assertEqual(self.switch(content=content), 0, self.output)
+        for message in (self.chat()[0], self.studio()[0]):
+            self.assertIn("New for you: Files moved. Search improved. Agent Studio shows northern reports in production.",
+                          message["text"])
+
     def test_text_names_no_part_of_the_installation(self):
         (self.root / "home/.env").write_text("ENGINE_VERSION=old\nKEY=v4lue-of-a-setting\n")
         cards = [{"title": f"Card {index}", "text": text, "repair": False} for index, text in enumerate((
