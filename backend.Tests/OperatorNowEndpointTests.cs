@@ -93,7 +93,8 @@ public sealed partial class OperatorNowEndpointTests : IDisposable
         using var http = Client(factory);
         var now = await Body(await http.GetAsync(Route));
         Assert.Null(now["version"]);
-        Assert.Equal(["version"], now["unavailable"]!.AsArray().Select(part => (string)part!));
+        Assert.Null(now["quickChanges"]);
+        Assert.Equal(["version", "quickChanges"], now["unavailable"]!.AsArray().Select(part => (string)part!));
         Assert.Equal(1, (int)now["counts"]!["running"]!);
         Assert.Equal("good", (string?)now["health"]!["state"]);
     }
