@@ -207,9 +207,29 @@ moment and waits for Studio to acknowledge the restart notice before switching.
 Expect one interruption of about one minute. The reporter retries through an
 outage and confirms health and the commit before it reports success.
 
-Undo and a red result use the same template with the previous healthy version
-from the deploy journal. Wait for the second restart. If a job stalls, inspect
-the reporter and template journals and the receipt in its state folder. Keep
+The reporter writes `<id>/result.json` with `commit`, `previous`, `kind`,
+`result`, `runId` and `steps`. The top-level `pending` file adds the 32-character
+job `id`. A `switch` supplies `commit.bundle` and a green result. A `take-back`
+requests `restore` with no new run. The template writes `trial`, `waiting` and
+`restart`. Each `.sent` file means Studio acknowledged that step. The unit
+writes its service result to `ended` before the dispatcher removes `pending`.
+The reporter removes the job folder after Studio accepts the final report.
+
+**Rollback receipts.** Before a forward switch, `studio-deploy` writes
+`<journalDirectory>/quick-servers/<sha40>` during the scope check. Read
+`journalDirectory` from `/etc/agent-studio/studio-deploy.json`. The filename is
+the full target server commit without an extension. The JSON object
+`{"previous":"<sha40>"}` names the server commit live before that attempt.
+The receipt alone does not confirm that the switch succeeded.
+
+Undo and a red result use the same template with `kind: take-back`. Starting
+at the live server commit, `studio-deploy` follows each receipt's `previous`
+until it reaches the requested commit. A missing link, invalid commit or cycle
+stops the restore before the build. Keep the chain in the deploy journal when
+the reporter removes a finished job. Restrict write access to `studio-deploy`.
+
+Wait for the second restart. If a job stalls, inspect the reporter and template
+journals and the unit result in `/var/lib/agent-studio-quick/<id>/ended`. Keep
 the pending request and receipts for recovery. To turn the option off, first
 choose **Interface and texts** and let any live server change finish its full
 check or return to its previous version before stopping the path unit.

@@ -23,6 +23,13 @@ export function quickWishFlow(width: 390 | 1440, open: (page: Page, theme: 'ligh
       const title = 'Rename the booking button to “Plan a trip”';
       const errors: string[] = [];
       page.on('pageerror', error => errors.push(error.message));
+      page.on('console', message => {
+        if (message.type() !== 'error') return;
+        // The dark phone case drops the Undo reply on purpose.
+        if (width === 390 && theme === 'dark' && undone && message.text().includes('net::ERR_FAILED')) return;
+        errors.push(message.text());
+      });
+      await page.emulateMedia({ reducedMotion: 'reduce' });
       let stage = '';
       let server = false;
       let step: 'trial' | 'waiting' | 'restart' | null = null;
@@ -37,7 +44,9 @@ export function quickWishFlow(width: 390 | 1440, open: (page: Page, theme: 'ligh
         state: stage, states: [{ state: 'checking', atUtc: date }],
         reason: stage === 'taken-back' ? 'Undone by Alex' : null,
         check: { pictures: [{ name: 'wide.png', width: 1440 }, { name: 'phone.png', width: 390 }] },
-        live: ['checking', 'check-green'].includes(stage) ? null : { atUtc: new Date(Date.parse(date) + 257_000).toISOString(), address: 'https://beta.example.org' },
+        live: ['checking', 'check-green'].includes(stage) ? null : {
+          atUtc: new Date(Date.parse(date) + 257_000).toISOString(), address: server ? null : 'https://beta.example.org',
+        },
       });
       const wide = await preview(page, 1440);
       const phone = await preview(page, 390);
@@ -113,17 +122,28 @@ export function quickWishFlow(width: 390 | 1440, open: (page: Page, theme: 'ligh
         notify!();
         await expect(wish.getByText(label, { exact: true })).toBeVisible();
         await expect(wish.getByText('Short check passed')).toHaveCount(0);
-        if (phase === 'waiting') await capture('waiting');
+        await expect(wish.getByRole('listitem').filter({ hasText: 'Switch' })).toHaveAttribute('aria-current', 'step');
+        await capture(phase);
       }
       step = null;
       stage = 'live';
       notify!();
       await expect(warning).toBeVisible();
+      await expect(wish.getByRole('link', { name: 'Open Master' })).toHaveAttribute('href', '/');
+      await expect(wish.getByRole('listitem').filter({ hasText: 'Live' })).toHaveAttribute('aria-current', 'step');
+      const undo = wish.getByRole('button', { name: 'Undo', exact: true });
+      const warningBounds = (await warning.boundingBox())!;
+      const undoBounds = (await undo.boundingBox())!;
+      if (width === 390) {
+        expect(warningBounds.y + warningBounds.height).toBeLessThanOrEqual(undoBounds.y);
+      } else {
+        expect(warningBounds.x + warningBounds.width).toBeLessThanOrEqual(undoBounds.x);
+        expect(warningBounds.y).toBeLessThan(undoBounds.y + undoBounds.height);
+      }
       await capture('server');
       let questions = 0;
       page.removeAllListeners('dialog');
       page.on('dialog', async dialog => { questions++; expect(dialog.message()).toContain('Studio restarts once more'); await dialog.accept(); });
-      const undo = wish.getByRole('button', { name: 'Undo', exact: true });
       if (width === 390) expect((await undo.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       await undo.click();
       await expect(wish.getByText('Undone by Alex')).toBeVisible();

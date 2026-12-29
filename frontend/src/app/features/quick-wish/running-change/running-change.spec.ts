@@ -43,11 +43,30 @@ describe('RunningChangeComponent', () => {
       fixture.componentRef.setInput('item', { ...view.item(), record: { ...view.record(), job: { state: 'switching', step } } });
       fixture.detectChanges();
       expect(status.textContent.trim()).toBe(text);
+      expect(fixture.nativeElement.querySelector('[aria-current="step"]').textContent).toBe('Switch');
     }
     fixture.componentRef.setInput('item', { ...view.item(), record: { ...view.record(), state: 'live', live,
       job: { state: 'succeeded', step: 'restart' } } });
     fixture.detectChanges();
     expect(status.textContent.trim()).toBe('Live');
+    expect(fixture.nativeElement.querySelector('[aria-current="step"]').textContent).toBe('Live');
+  });
+
+  it('removes the live marker and the Undo warning while restoring the previous server', () => {
+    const fixture = show('live', { server: true, live });
+    const view = fixture.componentInstance;
+    fixture.componentRef.setInput('item', { ...view.item(), restartsOnUndo: true });
+    fixture.detectChanges();
+    const host = fixture.nativeElement as HTMLElement;
+    const undo = host.querySelector('button')!;
+    expect(undo.previousElementSibling?.textContent).toContain('Undo restarts Studio');
+    fixture.componentRef.setInput('item', { ...view.item(), record: { ...view.record(), reason: 'Undo by Alex',
+      job: { state: 'switching', step: 'restart' } } });
+    fixture.detectChanges();
+    expect(host.querySelector('[aria-live="polite"]')?.textContent.trim()).toBe('Restart');
+    expect(host.querySelector('[aria-current="step"]')).toBeNull();
+    expect(host.textContent).not.toContain('Undo restarts Studio');
+    expect(undo.disabled).toBe(true);
   });
 
   it.each(['refused', 'check-red'])('%s keeps the card and the reason', state => {

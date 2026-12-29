@@ -19,8 +19,16 @@ describe('ServerRestartService', () => {
     vi.useRealTimers();
   });
 
+  it('lets banners read the notice without starting a poll', () => {
+    const restart = TestBed.inject(ServerRestartService);
+    expect(restart.visible()).toBe(false);
+    vi.advanceTimersByTime(5000);
+    http.expectNone(url);
+  });
+
   it('keeps the warning through an outage and clears it on a healthy reply', () => {
     const restart = TestBed.inject(ServerRestartService);
+    restart.start();
     expect(restart.visible()).toBe(false);
     vi.advanceTimersByTime(0);
     http.expectOne(url).flush({ restarting: true });

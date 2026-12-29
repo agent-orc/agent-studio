@@ -1179,7 +1179,10 @@ export class App implements OnInit, OnDestroy {
     });
 
   }
-  ngOnInit() { this.auth.initialize(); }
+  ngOnInit() {
+    this.auth.initialize();
+    this.restart.start();
+  }
   private initializeStudio(): void {
     if (this.studioInitialized) return; this.studioInitialized = true;
     // Backlog-lane spec: hydrate the filter bar from the URL hash before

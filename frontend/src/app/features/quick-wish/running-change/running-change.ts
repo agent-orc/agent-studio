@@ -35,32 +35,37 @@ export class RunningChangeComponent {
   readonly now = signal(Date.now());
   readonly busy = signal(false);
   readonly error = signal('');
-  readonly steps = ['Waiting', 'Coding', 'Short check', 'Live', 'All tests'];
   readonly record = computed(() => this.item().record);
   readonly key = computed(() => this.record()?.cardKey ?? this.item().card!.key);
   readonly target = computed(() => (this.record()?.target ?? this.item().card?.quick.target) === 'master' ? 'Master' : 'Beta');
   readonly url = computed(() => `${endpoint(this.project())}/${encodeURIComponent(this.key())}`);
   readonly state = computed(() => this.record()?.state ?? (this.item().card?.state === '3-progress' ? 'coding' : 'waiting'));
-  readonly step = computed(() => {
+  private readonly serverPhase = computed(() => {
+    const job = this.record()?.job;
+    return job?.state === 'switching' ? job.step : null;
+  });
+  readonly steps = computed(() => this.record()?.server && this.state() !== 'waiting'
+    ? ['Coding', 'Short check', 'Switch', 'Live', 'All tests']
+    : ['Waiting', 'Coding', 'Short check', 'Live', 'All tests']);
+  readonly stepIndex = computed(() => {
+    const steps = this.steps();
+    if (this.serverPhase()) return steps.indexOf('Switch');
     switch (this.state()) {
-      case 'waiting': return 0;
-      case 'coding': return 1;
-      case 'live': return 3;
-      case 'tested': return 4;
-      default: return 2;
+      case 'waiting': return steps.indexOf('Waiting');
+      case 'coding': return steps.indexOf('Coding');
+      case 'live': return steps.indexOf('Live');
+      case 'tested': return steps.indexOf('All tests');
+      default: return steps.indexOf('Short check');
     }
   });
   readonly normal = computed(() => ['refused', 'check-red'].includes(this.state()));
   readonly live = computed(() => ['live', 'tested'].includes(this.state()));
   readonly pending = computed(() => this.live() && !!this.record()?.reason);
   readonly current = computed(() => {
-    const job = this.record()?.job;
-    if (job?.state === 'switching') {
-      switch (job.step) {
-        case 'trial': return { label: 'Trial start', tone: 'running' as const };
-        case 'waiting': return { label: 'Waiting for a quiet moment', tone: 'running' as const };
-        case 'restart': return { label: 'Restart', tone: 'warning' as const };
-      }
+    switch (this.serverPhase()) {
+      case 'trial': return { label: 'Trial start', tone: 'running' as const };
+      case 'waiting': return { label: 'Waiting for a quiet moment', tone: 'running' as const };
+      case 'restart': return { label: 'Restart', tone: 'warning' as const };
     }
     return this.pending() ? { label: 'Undo in progress', tone: 'running' as const }
       : status[this.state()] ?? status['waiting'];

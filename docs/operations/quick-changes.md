@@ -789,7 +789,8 @@ link points to at that moment. The same report twice changes nothing.
 **Server jobs.** A claim adds `serverCommit`, `previousServerCommit`, `baseCommit`
 and `shortCheck` (the run ID, steps and pictures of the card). Older interface
 jobs have no server commit. A `switch` uses the bundle and the green check.
-A `take-back` uses the host's previous commit receipt. The host reports
+A `take-back` follows the [rollback receipts](setup/studio-deploy.md#install-the-units-for-quick-server-changes)
+from the live server commit to the requested version. The host reports
 `switching`, then `trial`, `waiting` and `restart` before the interruption.
 Studio saves each step in `job.step`. The card record identifies a server change
 with `server`, its checked base with `serverBase` and a mixed change with

@@ -32,7 +32,7 @@
     </sui-setting-row>
     @if (current.isStudio) {
       <sui-setting-row label="What may go quickly" controlId="quick-scope"
-                       hint="A server change starts on a copy of the data first. Studio then restarts for about one minute.">
+                       hint="Server changes go to Master only. Studio tries each on a copy of the data, then restarts for about one minute.">
         <select #scopeSelect id="quick-scope" [value]="scope()" [disabled]="!current.canEdit || saving()"
                 (change)="scope.set($any(scopeSelect.value))">
           <option value="interface">Interface and texts</option>

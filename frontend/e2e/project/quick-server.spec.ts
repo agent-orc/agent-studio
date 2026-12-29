@@ -6,9 +6,11 @@ test('Studio quick server settings and restart', async ({ page }) => {
   test.setTimeout(120000);
   const [project] = await api<{ name: string }[]>('/api/watch-paths');
   const slug = project.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  let legacy = true;
   await page.route('**/deploy/settings', route => route.fulfill({ json: {
     deployClass: 'K3', holdAutomatic: false, betaReleaseBy: 'owner', quickChanges: 'beta-and-master',
-    quickScope: 'interface-and-server', isStudio: true, canEdit: true, quickChangeGoal: 95, quickChangeHoldLine: 90,
+    ...(!legacy && { quickScope: 'interface-and-server', isStudio: true }),
+    canEdit: true, quickChangeGoal: 95, quickChangeHoldLine: 90,
   } }));
   await page.route('**/api/integrations/quality-studio/status**', route => route.fulfill({ json: {
     state: 'unreachable', configured: false, owner: false, repositoryId: null,
@@ -25,6 +27,21 @@ test('Studio quick server settings and restart', async ({ page }) => {
   const quick = page.getByRole('combobox', { name: 'Quick changes', exact: true });
   await expect(quick).toBeVisible();
   const scope = page.getByLabel('What may go quickly');
+  await expect(scope).toHaveCount(0);
+  if (process.env.JOB_RESULTS_DIR) {
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 960 });
+      for (const theme of ['light', 'dark'] as const) {
+        await setSettledTheme(page, theme);
+        await quick.evaluate(element => element.scrollIntoView({ block: 'center' }));
+        await page.screenshot({
+          path: process.env.JOB_RESULTS_DIR + '/settings/before-' + width + '-' + theme + '.png',
+        });
+      }
+    }
+  }
+  legacy = false;
+  await page.reload();
   await expect(scope).toHaveValue('interface-and-server');
   const notice = page.getByRole('alert').filter({ hasText: 'Studio restarts for about one minute' });
   for (const width of [1440, 390]) {
