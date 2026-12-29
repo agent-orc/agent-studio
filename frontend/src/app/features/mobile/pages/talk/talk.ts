@@ -46,6 +46,7 @@ export class MobileTalkPageComponent {
   protected readonly state = computed<TalkState>(() => {
     const { voice } = this;
     if (voice.phase() === 'idle') return { tone: 'neutral', label: 'Ended' };
+    if (voice.paused()) return { tone: 'warning', label: 'Paused' };
     if (voice.phase() === 'connecting') return { tone: 'running', label: 'Connecting' };
     if (voice.speaking()) return { tone: 'info', label: 'Speaking' };
     if (voice.lookups.running()) return { tone: 'running', label: 'Looking something up' };
