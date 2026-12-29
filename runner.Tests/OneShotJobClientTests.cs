@@ -516,7 +516,7 @@ public sealed class OneShotJobClientTests
     }
 
     [Theory]
-    [InlineData("codex", ProviderProcessAdmission.CodexBusy, 1)]
+    [InlineData("codex", ProviderProcessAdmission.CodexBusy, 3)]
     [InlineData("claude", ProviderProcessAdmission.ClaudeBusy, ProviderProcessAdmission.ClaudeHeavyLimit)]
     public async Task Heavy_claim_waits_past_run_timeout_then_completes(string cli, string reason, int slots)
     {

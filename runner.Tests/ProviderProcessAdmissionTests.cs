@@ -1,6 +1,7 @@
 using AgentStudio.CliHosting;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
+using CodexCredential = AgentStudio.CliHosting.ProviderProcessAdmission.CodexCredential;
 
 namespace AgentRunner.Tests;
 
@@ -9,8 +10,65 @@ public sealed class ProviderProcessAdmissionTests : IDisposable
     private readonly string _root = Path.Combine(Path.GetTempPath(), "studio-provider-admission", Guid.NewGuid().ToString("N"));
     private ProviderProcessAdmission Pool => ProviderProcessAdmission.ForHost(_root);
 
+    [Theory]
+    [InlineData(null, 3)]
+    [InlineData("1", 1)]
+    [InlineData("6", 6)]
+    public void Codex_place_setting_accepts_the_default_and_both_limits(string? configured, int expected)
+        => Assert.Equal(expected, ProviderProcessAdmission.ParseCodexLimit(configured));
+
+    [Theory]
+    [InlineData(null, true, nameof(CodexCredential.Recovery.Missing))]
+    [InlineData("original", true, nameof(CodexCredential.Recovery.Invalidate))]
+    [InlineData("original", false, nameof(CodexCredential.Recovery.Invalidate))]
+    [InlineData("replacement", true, nameof(CodexCredential.Recovery.Retry))]
+    [InlineData("replacement", false, nameof(CodexCredential.Recovery.Renewed))]
+    public void Authentication_recovery_depends_on_the_generation_and_retry_budget(
+        string? current, bool mayRetry, string expected)
+        => Assert.Equal(expected, CodexCredential.DecideRecovery("original", current, mayRetry).ToString());
+
     [Fact]
-    public async Task LegacyCodexHomeMigratesAndSecondHeavyWaitsWhileChatUsesEntryOne()
+    public void A_failed_marker_write_cannot_confirm_invalidation_or_leave_a_partial_marker()
+    {
+        var home = Directory.CreateDirectory(Path.Combine(_root, ".codex")).FullName;
+        var auth = Path.Combine(home, "auth.json");
+        File.WriteAllText(auth, Guid.NewGuid().ToString("N"));
+        using var probe = Pool.TryCodexProbe(1);
+        var credential = probe!.CaptureCodexCredential()!;
+        var marker = Directory.CreateDirectory(Path.Combine(home, ".studio-sign-in-invalid"));
+        var logs = new List<string>();
+        Assert.ThrowsAny<IOException>(() => credential.HandleFailure(true, logs.Add));
+        Assert.Empty(logs);
+        Assert.Empty(Directory.GetFiles(home, ".studio-sign-in-invalid.*"));
+        marker.Delete();
+        Assert.False(credential.HandleFailure(true, logs.Add));
+        Assert.Contains("marked invalid", Assert.Single(logs));
+        Assert.False(Pool.CodexInventory().Single().SignedIn);
+        File.Delete(auth);
+        logs.Clear();
+        Assert.False(credential.HandleFailure(true, logs.Add));
+        Assert.Contains("credential missing", Assert.Single(logs));
+    }
+
+    [Fact]
+    public void A_refresh_during_status_preserves_the_new_sign_in()
+    {
+        var home = Directory.CreateDirectory(Path.Combine(_root, ".codex")).FullName;
+        var auth = Path.Combine(home, "auth.json");
+        File.WriteAllText(auth, "{}");
+        using var probe = Pool.TryCodexProbe(1);
+        Assert.Equal(1, Pool.CodexInventory().Single().PlacesInUse);
+        var credential = probe!.CaptureCodexCredential()!;
+        File.WriteAllText(auth + ".next", Guid.NewGuid().ToString("N"));
+        File.Move(auth + ".next", auth, overwrite: true);
+        var logs = new List<string>();
+        Assert.False(credential.HandleFailure(false, logs.Add));
+        Assert.Contains("no further retry", Assert.Single(logs));
+        Assert.True(Pool.CodexInventory().Single().SignedIn);
+    }
+
+    [Fact]
+    public async Task LegacyCodexHomeMigratesAndFourthHeavyWaitsWhileChatUsesEntryOne()
     {
         var legacy = Directory.CreateDirectory(Path.Combine(_root, ".codex")).FullName;
         File.WriteAllText(Path.Combine(legacy, "auth.json"), "{}");
@@ -19,6 +77,13 @@ public sealed class ProviderProcessAdmissionTests : IDisposable
         Assert.True(File.Exists(Path.Combine(legacy, "auth.json")));
         using var first = await Pool.AcquireAsync("codex", true, null, CancellationToken.None);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        Assert.Null(Pool.ReserveCodexSignIn(1));
+        Assert.Equal(1, Pool.CodexInventory().Single().PlacesInUse);
+        using var secondHeavy = await Pool.AcquireAsync("codex", true, null, timeout.Token);
+        var partial = Pool.CodexInventory().Single();
+        Assert.Equal((2, 3, false), (partial.PlacesInUse, partial.PlaceLimit, partial.Full));
+        using var third = await Pool.AcquireAsync("codex", true, null, timeout.Token);
+        Assert.True(Pool.CodexInventory().Single().Full);
         string? reason = null;
         var waiting = Pool.AcquireAsync("codex", true, value => reason = value, timeout.Token);
         Assert.Equal(ProviderProcessAdmission.CodexBusy, reason);
@@ -28,6 +93,49 @@ public sealed class ProviderProcessAdmissionTests : IDisposable
         first.Dispose();
         using var second = await waiting;
         Assert.Equal(chat.SourceHome, second.SourceHome);
+    }
+
+    [Fact]
+    public async Task Legacy_worker_holds_exactly_one_place_and_renewal_needs_all_three()
+    {
+        var home = Directory.CreateDirectory(Path.Combine(_root, ".codex")).FullName;
+        File.WriteAllText(Path.Combine(home, "auth.json"), "{}");
+        using var legacy = File.Open(Path.Combine(home, ".studio-heavy.lock"), FileMode.Create, FileAccess.ReadWrite, FileShare.None);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        using var second = await Pool.AcquireAsync("codex", true, null, deadline.Token);
+        using var third = await Pool.AcquireAsync("codex", true, null, deadline.Token);
+        Assert.Null(Pool.TryCodexProbe(1));
+        legacy.Dispose();
+        second.Dispose();
+        Assert.Null(Pool.ReserveCodexSignIn(1));
+        third.Dispose();
+        using var renewal = Pool.ReserveCodexSignIn(1);
+        Assert.NotNull(renewal);
+        Assert.Equal(3, Pool.CodexInventory().Single().PlacesInUse);
+        Assert.Null(Pool.TryCodexProbe(1));
+    }
+
+    [Fact]
+    public void Failed_entry_creation_does_not_publish_a_home_or_advance_its_number()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var home = Directory.CreateDirectory(Path.Combine(_root, ".codex")).FullName;
+        var config = Path.Combine(home, "config.toml");
+        File.WriteAllText(config, "fixture");
+        var pool = Path.Combine(_root, ".codex-sign-ins");
+        Directory.CreateDirectory(pool);
+        // A non-directory occupying the chosen path fails publication after the copy.
+        var blocked = Path.Combine(pool, "2");
+        File.WriteAllText(blocked, "occupied");
+        Assert.ThrowsAny<IOException>(() => Pool.ReserveCodexSignIn(0));
+        Assert.Single(Pool.CodexHomes());
+        Assert.Empty(Directory.GetDirectories(pool, ".creating-*"));
+        Assert.Equal("occupied", File.ReadAllText(blocked));
+        File.Delete(blocked);
+        using var created = Pool.ReserveCodexSignIn(0);
+        Assert.Equal(blocked, created!.SourceHome);
+        Assert.Equal("fixture", File.ReadAllText(Path.Combine(blocked, "config.toml")));
+        Assert.Equal(3, Pool.CodexInventory().Single(item => item.Id == 2).PlacesInUse);
     }
 
     [Fact]
@@ -41,6 +149,10 @@ public sealed class ProviderProcessAdmissionTests : IDisposable
         using var first = await Pool.AcquireAsync("codex", true, null, timeout.Token);
         using var second = await Pool.AcquireAsync("codex", true, null, timeout.Token);
         Assert.NotEqual(first.SourceHome, second.SourceHome);
+        using var third = await Pool.AcquireAsync("codex", true, null, timeout.Token);
+        Assert.Equal(first.SourceHome, third.SourceHome);
+        using var fourth = await Pool.AcquireAsync("codex", true, null, timeout.Token);
+        Assert.Equal(second.SourceHome, fourth.SourceHome);
         var root = Path.Combine(_root, "contexts");
         using (var context = TaskCleanContextStore.Acquire("codex", "task", _root, root, sourceHome: first.SourceHome))
             Assert.Equal("{\"entry\":1}", File.ReadAllText(Path.Combine(context.HomePath, "auth.json")));
@@ -55,7 +167,8 @@ public sealed class ProviderProcessAdmissionTests : IDisposable
         var home = Directory.CreateDirectory(Path.Combine(_root, ".codex")).FullName;
         var auth = Path.Combine(home, "auth.json");
         File.WriteAllText(auth, "{}");
-        ProviderProcessAdmission.MarkCodexSignInInvalid(home);
+        using (var probe = Pool.TryCodexProbe(1))
+            Assert.False(probe!.CaptureCodexCredential()!.HandleFailure(false, _ => { }));
         Assert.False(Pool.CodexInventory().Single().SignedIn);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         string? reason = null;
@@ -127,5 +240,8 @@ public sealed class ProviderProcessAdmissionTests : IDisposable
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => unlimited);
     }
 
-    public void Dispose() => Directory.Delete(_root, recursive: true);
+    public void Dispose()
+    {
+        if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);
+    }
 }

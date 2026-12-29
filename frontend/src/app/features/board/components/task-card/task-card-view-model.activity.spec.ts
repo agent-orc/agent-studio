@@ -125,12 +125,12 @@ describe('compact reason of a sign-in wait (AGT-5481)', () => {
       outcomeIssue: { kind: 'ProductFailure', label: 'Product failure' } as TaskInfo['outcomeIssue'],
       liveStatus: { attempt: 2, activeStep: null, nextSteps: [], queue: {
         kind: 'runner', state: 'capacity-wait', reasonCode: 'codex-sign-in-busy',
-        reason: 'All Codex sign-ins on this host are in use.', since } },
+        reason: 'All places for Codex sign-ins on this host are in use.', since } },
     });
     expect(buildCompactReason(waiting, null, false)).toEqual({
       tone: 'neutral', detail: null,
       label: `Waiting for a free sign-in since ${clock(Date.parse(since))}`,
-      note: 'All Codex sign-ins on this host are in use.',
+      note: 'All places for Codex sign-ins on this host are in use.',
     });
     expect(buildCompactReason({ ...waiting, liveStatus: null }, null, true)?.label).toBe('Product failure');
   });

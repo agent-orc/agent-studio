@@ -10,6 +10,18 @@ public class RunnerOptionsTests
     private (RunnerOptions Options, string? TaskKey, bool Once, bool Help) Parse(string[] args)
         => RunnerTestOptions.Parse(args, name => _environment.GetValueOrDefault(name));
 
+    [Theory]
+    [InlineData("0")]
+    [InlineData("7")]
+    [InlineData("three")]
+    public void Invalid_Codex_limit_stops_startup(string value)
+    {
+        _environment["RUNNER_CODEX_RUNS_PER_SIGN_IN"] = value;
+        var error = Assert.Throws<ArgumentException>(() => Parse(["--poll"]));
+        Assert.Contains("RUNNER_CODEX_RUNS_PER_SIGN_IN", error.Message);
+        Assert.Contains("1 to 6", error.Message);
+    }
+
     [Fact]
     public void Certificate_mode_starts_with_no_bearer_file()
     {

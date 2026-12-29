@@ -284,7 +284,7 @@ release without spending another retry.
 ## Codex sign-in admission and the ten-minute wait
 
 AGT-5481: `POST /api/runner/claim` offers a coding card with a Codex route only
-to a runner whose host has a free, valid Codex sign-in. `CodexSignInGate` reads
+to a runner whose host has a free place on a valid Codex sign-in. `CodexSignInGate` reads
 the `codex-sign-in:<id>` entries of the last capability report and the active
 leases of the host, and `CodexSignInAdmissionPolicy` decides. Coding leases
 record their provider in `signInPool`; a lease without this field counts by the
@@ -292,6 +292,28 @@ CLI of its card. Codex agent reviews on the host count too. A refused card stays
 in Ready with code `codex-sign-in-busy` or `codex-sign-in-required` and pickup
 hold `sign-in-wait`, and the claim goes on with the next card. A runner that
 reports no such entry claims as before.
+
+Each host uses its own sign-ins. Each entry has three places by default.
+`RUNNER_CODEX_RUNS_PER_SIGN_IN` accepts 1 through 6. A report carries nullable
+`placesInUse` and `placeLimit` on each entry. An older entry without counts
+has one place, occupied when its signal is `busy`. New runners report `busy`
+only at the limit. Both capability handlers reject incomplete pairs, limits outside
+1 through 6, usage outside zero through the limit, and a `busy` signal inconsistent
+with the counts before replacing a report. Only Codex sign-in entries carry the
+pair. The Task Server stores both counts across restarts. The gate sums valid
+limits and compares that sum with the greater of active leases and reported
+occupancy plus leases acquired after the report. Execution Hosts disables
+renewal as soon as one place is in use. A full host reports that all places for
+its Codex sign-ins are in use. Coding slots, CPU and memory still apply.
+
+The runner selects the least occupied valid entry, breaking ties by entry
+number. The first place uses `.studio-heavy.lock`, and places 2 through 6 use
+`.studio-heavy-2.lock` through `.studio-heavy-6.lock` as configured. A status
+probe reserves one place. Device login reserves every place on the selected
+entry. Task, probe and review homes require an `auth.json` symbolic link to
+the entry. A worker compares the credential at launch with the file after
+an authentication failure. It retries once after a concurrent renewal, or
+excludes the unchanged credential until a fresh sign-in.
 
 The detached worker writes its wait to `provider-admission.json` in its worker
 directory. The lease heartbeat sends it as `capacityWait` (reason and start

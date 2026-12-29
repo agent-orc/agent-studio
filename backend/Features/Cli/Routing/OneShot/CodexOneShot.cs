@@ -53,7 +53,6 @@ public sealed class CodexOneShot : ICliOneShot
                 "Remote runner required: host Codex one-shot execution is disabled in the networked profile.",
                 requestedAt, DateTime.UtcNow);
         var timeout = request.Timeout ?? DefaultTimeout;
-        var executable = GenericCliExecutionService.ResolveExecutable(_configuration["CodexCli:Path"] ?? "codex");
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
 
@@ -68,43 +67,66 @@ public sealed class CodexOneShot : ICliOneShot
                 request.RequiresHeavyProcess, reason => _logger.LogInformation("Codex capacity wait: {Reason}", reason), ct);
             timeoutCts.CancelAfter(timeout);
             var imagePaths = MaterializeInlineImages(request.InlineImages, out imageDirectory);
-            var psi = BuildStartInfo(executable, request, imagePaths);
+            var psi = BuildStartInfo(request, imagePaths);
             if ((request.Lookup?.CodexHome ?? admission.SourceHome) is { } sourceHome)
             {
                 if (request.RequiresHeavyProcess)
                 {
-                    var runner = new CliRunner(new CliOptions { CodexPath = executable });
+                    var runner = new CliRunner(new CliOptions { CodexPath = psi.FileName });
                     cleanContext = runner.Get(CliTypes.Codex).AcquireCleanContext(sourceHome);
+                    TaskCleanContextStore.BindCodexCredential(sourceHome, cleanContext.TempHome);
                     foreach (var pair in cleanContext.EnvOverrides) psi.Environment[pair.Key] = pair.Value;
                 }
                 else psi.Environment["CODEX_HOME"] = sourceHome;
             }
-            process = HostCliSpawnGuard.Start(psi, !SecurityProfiles.IsLocal(_configuration), CliTypes.Codex);
-            if (process == null)
-                return Record(request, CliOneShotResult.SpawnFailure("Process.Start returned null", requestedAt, DateTime.UtcNow));
+            async Task<(int ExitCode, string Stdout, string Stderr)?> ExecuteAsync()
+            {
+                process = HostCliSpawnGuard.Start(psi, !SecurityProfiles.IsLocal(_configuration), CliTypes.Codex);
+                if (process == null)
+                    return null;
 
-            capture?.Started();
-            var observer = request.OutputLineObserver;
-            var stdoutTask = capture is not null
-                ? capture.ReadOutputAsync(process.StandardOutput, timeoutCts.Token, onLine: observer)
-                : observer is not null
-                    ? ModelInvocationCapture.ReadLinesAsync(process.StandardOutput, observer, timeoutCts.Token)
-                    : process.StandardOutput.ReadToEndAsync(timeoutCts.Token);
-            var stderrTask = process.StandardError.ReadToEndAsync(timeoutCts.Token);
-            await process.StandardInput.WriteAsync(request.Prompt.AsMemory(), timeoutCts.Token).ConfigureAwait(false);
-            await process.StandardInput.FlushAsync(timeoutCts.Token).ConfigureAwait(false);
-            process.StandardInput.Close();
+                capture?.Started();
+                var observer = request.OutputLineObserver;
+                var stdoutTask = capture is not null
+                    ? capture.ReadOutputAsync(process.StandardOutput, timeoutCts.Token, onLine: observer)
+                    : observer is not null
+                        ? ModelInvocationCapture.ReadLinesAsync(process.StandardOutput, observer, timeoutCts.Token)
+                        : process.StandardOutput.ReadToEndAsync(timeoutCts.Token);
+                var stderrTask = process.StandardError.ReadToEndAsync(timeoutCts.Token);
+                await process.StandardInput.WriteAsync(request.Prompt.AsMemory(), timeoutCts.Token).ConfigureAwait(false);
+                await process.StandardInput.FlushAsync(timeoutCts.Token).ConfigureAwait(false);
+                process.StandardInput.Close();
 
-            await process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
-            var stdout = await stdoutTask.ConfigureAwait(false);
-            var stderr = await stderrTask.ConfigureAwait(false);
-            var result = ParseOutput(process.ExitCode, stdout, stderr, request.Model, requestedAt, DateTime.UtcNow,
-                _usageParser, _modelRegistry);
+                await process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
+                var stdout = await stdoutTask.ConfigureAwait(false);
+                var stderr = await stderrTask.ConfigureAwait(false);
+                return (process.ExitCode, stdout, stderr);
+            }
+
+            var mayRetry = true;
+            CliOneShotResult result;
+            while (true)
+            {
+                timeoutCts.Token.ThrowIfCancellationRequested();
+                var credential = request.Lookup?.CodexHome is null ? admission.CaptureCodexCredential() : null;
+                if (await ExecuteAsync() is not { } output)
+                    return Record(request, CliOneShotResult.SpawnFailure("Codex process startup returned no process", requestedAt, DateTime.UtcNow));
+                if (credential?.ShouldRetry(output.ExitCode, output.Stdout, output.Stderr, mayRetry,
+                        outcome => _logger.LogInformation("{Outcome}", outcome)) != true)
+                {
+                    result = ParseOutput(output.ExitCode, output.Stdout, output.Stderr, request.Model, requestedAt,
+                        DateTime.UtcNow, _usageParser, _modelRegistry);
+                    break;
+                }
+                mayRetry = false;
+                process?.Dispose();
+                process = null;
+            }
             if (!result.Ok)
             {
                 _logger.LogWarning(
-                    "codex_one_shot_failed source={Source} job={JobId} model={Model} exit={ExitCode} error={Error}",
-                    request.Source, request.JobId, request.Model, result.ExitCode, result.Error);
+                    "codex_one_shot_failed source={Source} job={JobId} model={Model} exit={ExitCode}",
+                    request.Source, request.JobId, request.Model, result.ExitCode);
             }
             else
             {
@@ -146,6 +168,12 @@ public sealed class CodexOneShot : ICliOneShot
             admission?.Dispose();
             TryDeleteImageDirectory(imageDirectory);
         }
+    }
+
+    private ProcessStartInfo BuildStartInfo(CliOneShotRequest request, IReadOnlyList<string> imagePaths)
+    {
+        var executable = GenericCliExecutionService.ResolveExecutable(_configuration["CodexCli:Path"] ?? "codex");
+        return BuildStartInfo(executable, request, imagePaths);
     }
 
     internal static ProcessStartInfo BuildStartInfo(

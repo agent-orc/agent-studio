@@ -108,6 +108,7 @@ public static class CleanContextPreparer
         }
         catch (Exception ex)
         {
+            if (cliType == CliTypes.Codex) throw;
             logger?.LogWarning(
                 ex,
                 "Could not acquire stable clean-context home for {Cli}; falling back to shared",

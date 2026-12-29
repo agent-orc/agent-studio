@@ -289,6 +289,20 @@ internal sealed class OneShotJobAdmission(RunnerOptions options, TaskServerClien
                      request.Cli, request.Model, request.ThinkingLevel))
             start.ArgumentList.Add(flag);
         if (request.Cli == "codex") start.ArgumentList.Add("-");
+        var lease = reservedAdmission ?? admission;
+        var credential = lease?.CaptureCodexCredential();
+        var result = await RunProcessAsync(start, request, onStarted, observeStdout, ct);
+        if (credential?.ShouldRetry(result.ExitCode, result.StdOut, result.StdErr, true, log) != true) return result;
+        ct.ThrowIfCancellationRequested();
+        credential = lease!.CaptureCodexCredential();
+        result = await RunProcessAsync(start, request, onStarted, observeStdout, ct);
+        credential?.ShouldRetry(result.ExitCode, result.StdOut, result.StdErr, false, log);
+        return result;
+    }
+
+    private static async Task<ProcessResult> RunProcessAsync(ProcessStartInfo start, OneShotJobRequest request,
+        Action? onStarted, Action<ReadOnlyMemory<byte>>? observeStdout, CancellationToken ct)
+    {
         using var process = Process.Start(start) ?? throw new InvalidOperationException("Provider CLI did not start.");
         onStarted?.Invoke();
         try

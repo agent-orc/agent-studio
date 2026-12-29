@@ -463,7 +463,12 @@ public sealed class DeviceLoginPoller(TaskServerClient client, Action<string> lo
             }
             if (result.Result == "completed" && accepted)
             {
-                if (codexSourceHome is not null) File.Delete(Path.Combine(codexSourceHome, ".studio-sign-in-invalid"));
+                if (codexSourceHome is not null)
+                {
+                    File.Delete(Path.Combine(codexSourceHome, ".studio-sign-in-invalid"));
+                    // The follow-up status check takes one place of its own.
+                    signIn?.Dispose();
+                }
                 RunnerModelAcceptanceProbe.Shared.Invalidate(claim.Provider);
                 if (claim.Provider == "codex" && (claim.CodexEntryId is null or 1))
                     await ProviderAuthProbe.Shared.RefreshAsync(codexBinary, ct);

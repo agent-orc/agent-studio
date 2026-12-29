@@ -1,6 +1,7 @@
 namespace AgentRunner;
 
 using System.Globalization;
+using AgentStudio.CliHosting;
 using AgentStudio.TaskServer.Contracts;
 
 /// <summary>
@@ -549,6 +550,7 @@ public sealed class RunnerOptions
     /// </summary>
     public static (RunnerOptions Options, string? TaskKey, bool Once, bool Help) Parse(string[] args)
     {
+        ProviderProcessAdmission.ParseCodexLimit(Variable(ProviderProcessAdmission.CodexLimitSetting));
         var overrides = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         string? positional = null;
         var once = true;

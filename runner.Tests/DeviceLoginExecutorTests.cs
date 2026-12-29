@@ -12,6 +12,29 @@ namespace AgentRunner.Tests;
 public sealed class DeviceLoginExecutorTests
 {
     [Fact]
+    public async Task Verification_uses_an_isolated_home_linked_to_the_reserved_entry()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var home = Directory.CreateTempSubdirectory("codex-verification-").FullName;
+        try
+        {
+            var auth = Path.Combine(home, "auth.json");
+            var observed = Path.Combine(home, "observed");
+            File.WriteAllText(auth, Guid.NewGuid().ToString("N"));
+            var binary = Path.Combine(home, "fake-codex");
+            ExecutableScript.Write(binary, $"""
+                #!/bin/sh
+                readlink "$CODEX_HOME/auth.json" > '{observed}'
+                exit 1
+                """);
+
+            Assert.False(await CodexPoolProbe.VerifyAsync(binary, home, default));
+            Assert.Equal(auth, File.ReadAllText(observed).Trim());
+        }
+        finally { Directory.Delete(home, recursive: true); }
+    }
+
+    [Fact]
     public async Task Runner_claims_reports_instructions_and_completes_over_the_outbound_channel()
     {
         if (OperatingSystem.IsWindows()) return;

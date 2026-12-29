@@ -46,12 +46,12 @@ internal sealed class CodexSignInGate(
             && servesProject(report.RunnerId, report.RunnerName) && Decide(report).Admit);
         var here = decision.Reason == CodexSignInAdmissionPolicy.RequiredReason
             ? $"No Codex sign-in on {own.HostId} is valid"
-            : $"All Codex sign-ins on {own.HostId} are in use";
+            : $"All places for Codex sign-ins on {own.HostId} are in use";
         return (decision.Reason, free is not null
-            ? $"{here}. {free.HostId} has a free Codex sign-in and can take the card."
+            ? $"{here}. {free.HostId} has a free place for Codex and can take the card."
             : decision.Reason == CodexSignInAdmissionPolicy.RequiredReason
                 ? $"{here}. Sign in to Codex on that host."
-                : "All Codex sign-ins on the connected hosts are in use.");
+                : "All places for Codex sign-ins on the connected hosts are in use.");
     }
 
     private CodexSignInDecision Decide(CodexSignInReport report)

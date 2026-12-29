@@ -239,7 +239,7 @@ Clean context is implemented with a relocated config home, not a CLI flag. The h
 | CLI | Support | Host environment | Seed policy |
 |---|---|---|---|
 | Claude | clean or shared | `CLAUDE_CONFIG_DIR` | Managed clean homes use the daemon credential and omit `.credentials.json`. Studio-local clean homes link `.credentials.json`. Both copy `settings.json` and exclude user memory and project history. |
-| Codex | clean or shared | `CODEX_HOME` | Link `auth.json`; copy `config.toml`; exclude history and prior rollouts. |
+| Codex | clean or shared | `CODEX_HOME` | Create a symbolic link to the selected entry’s `auth.json`; copy `config.toml`; exclude history and prior rollouts. |
 | Antigravity, persisted as `gemini` | shared only | none documented for `agy` | No isolated-home claim is made. |
 
 **Storage and resume boundary.** [`TaskCleanContextStore`](../../../cli-hosting/TaskCleanContextStore.cs) is the one path and seed implementation used by the local backend and standalone Agent Host. Windows homes live under `%USERPROFILE%\.atp\clean-context\`; Linux homes live under `$XDG_STATE_HOME/agent-studio/clean-context/`, falling back to `~/.local/state/agent-studio/clean-context/`. `AGENT_STUDIO_CLEAN_CONTEXT_ROOT` or backend `CleanContext:Root` may select another persistent, non-temporary root. Each CLI/task pair receives a SHA-256-keyed directory with an ownership marker. The task id is not exposed in the path, and another task cannot adopt a home whose marker does not match.
@@ -248,7 +248,7 @@ The home survives attempt teardown and backend or Agent Host restart. A continue
 
 **CAR bridge.** CAR owns a clean home for one process, while Studio needs the task boundary above. Both local and remote CAR consumers therefore acquire the shared host lease, ask CAR to run in `shared` mode, and pass `CLAUDE_CONFIG_DIR` or `CODEX_HOME` in `CliRunRequest.ExtraEnvironment`. CAR still owns the launch but does not create a second process-scoped home. The upstream public lease seam remains tracked in PROJ-011 as `public-clean-context-lease`; hosts must not duplicate the path composition while that package boundary remains.
 
-Where the seed policy links credentials, link creation falls back to copying when the filesystem cannot support the link, with a warning that concurrent refresh protection is reduced for that run. Managed Claude clean homes remove old native credentials on reuse. Claude rotates its refresh token and can replace the credential file, so managed coding requires an environment credential even in shared mode.
+Studio binds Codex task, probe and review homes to the absolute path of the selected entry’s `auth.json`. On reuse it replaces old hard links and copies. After a native sign-out it removes stale task credentials. The device login verification probe uses a temporary linked home while the sign-in reservation is held. CodingAgentRunner 0.10.0 can seed a hard link in a process home. Studio replaces that seed before launch. A failed symbolic link stops startup with the name of the link. Atomic replacement of the target is visible from every home. The Claude seed policy can still copy credentials when linking fails. Managed Claude clean homes remove old native credentials on reuse. Claude rotates its refresh token and can replace the credential file, so managed coding requires an environment credential even in shared mode.
 
 Context mode resolution remains task override, then project setting, then the `clean` default, narrowed to `shared` for Antigravity. Disposing an attempt lease refreshes the task home's last-use marker without deleting rollout state. Retention deletion is bounded, ownership-checked, best-effort per directory, and idempotent.
 
@@ -352,30 +352,34 @@ The order matters: establish the CAR protocol contract and deterministic fixture
 
 ## Subscription process admission
 
-The runner leases a host-local Codex sign-in for each heavy coding or review
-process. The sign-in pool is adjacent to the native Codex home, in
-`<CODEX_HOME>-sign-ins/<entry-number>`. Entry 1 preserves the existing login and
-native path for chat. Additional entries have their own `auth.json` and may
-inherit only `config.toml`. An occupied pool reports `codex-sign-in-busy`.
-The worker selects the source home before acquiring its clean context. Card
-continuations preserve the Studio task home and atomically rebind its credential
-from the selected source. Short-lived CAR review contexts use
-`ICliDriver.AcquireCleanContext(sourceHome)`.
-Execution Hosts consumes informational `codex-sign-in:<entry-number>` capability
-entries, with `credentialHealth` reporting `valid` or `invalid` and `signal`
-reporting `busy`, `ok` or `signed-out`. An invalid credential digest excludes
-that entry from heavy work until its credential changes.
+Each host owns its Codex sign-ins in `<CODEX_HOME>-sign-ins/<entry-number>`.
+Entry 1 preserves the native login path for chat. Additional entries have their own
+`auth.json` and may inherit only `config.toml`. A new entry appears in the
+inventory after its configuration is ready. A heavy coding or review process
+takes one of three places by default. The operator can set
+`RUNNER_CODEX_RUNS_PER_SIGN_IN` from 1 to 6. The least occupied valid entry wins,
+with ties going to the lowest entry number. Host slots still limit total work.
+A status probe takes one place. Adding or renewing a sign-in reserves all places
+of that entry. A renewal fails if any place is occupied.
 
-A coding card with a Codex route is claimed only on a host with a free, valid
-sign-in entry. The Studio backend counts the active Codex runs and Codex agent
-reviews of the host, and adds every claim since the last capability report to
-the entries that report calls busy. Two claims within one report therefore
-never take the same entry. When no entry is free, the host is offered the next
-card that it can start. The Codex card keeps its place in Ready, and its
-waiting reason says that all Codex sign-ins on the connected hosts are in use,
-or names the connected host that has a free one. A runner that advertises no
-`codex-sign-in:<entry-number>` capability is not checked. A card that runs on a
-workspace provider account takes no entry. The rule is
+The runner reports `codex-sign-in:<entry-number>` with `placesInUse` and
+`placeLimit`. Both counts must be present together on a Codex sign-in entry.
+Usage ranges from zero to the configured limit of 1 through 6. The server
+rejects malformed or contradictory counts before replacing the last report.
+Execution Hosts shows the count and enables renewal only at zero.
+`credentialHealth` reports `valid` or `invalid`. The `signal` is `busy` when
+full, `ok` when usable and `signed-out` when login is required. Older runners
+report one place implicitly. The host compares the selected credential before
+launch and after an authentication failure. If it changed, the worker retries
+once on the same entry. An unchanged credential is excluded until it changes.
+The runner logs the entry number and outcome.
+
+The backend sums places on valid entries. It counts active Codex coding and
+review leases and adds claims since the last report to reported occupancy.
+When all places are in use, the host can take the next eligible card. The
+waiting card keeps its position in Ready. A runner that advertises no
+`codex-sign-in:<entry-number>` capability keeps claiming as before. Workspace
+provider accounts use no subscription places. The rule is
 `CodexSignInAdmissionPolicy`.
 
 A claimed run can still find no free process slot (`codex-sign-in-busy`,

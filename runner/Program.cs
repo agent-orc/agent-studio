@@ -257,7 +257,19 @@ if (podSlot is not null)
         Environment.SetEnvironmentVariable(key, value);
 }
 
-var (options, taskKey, once, help) = RunnerOptions.Parse(args);
+RunnerOptions options;
+string? taskKey;
+bool once;
+bool help;
+try
+{
+    (options, taskKey, once, help) = RunnerOptions.Parse(args);
+}
+catch (ArgumentException ex) when (ex.ParamName == ProviderProcessAdmission.CodexLimitSetting)
+{
+    Console.Error.WriteLine(ex.Message);
+    return 2;
+}
 if (!help) ProviderProcessAdmission.ForHost().MigrateLegacyCodexHome();
 
 void Log(string message) => Console.Error.WriteLine($"[{DateTime.UtcNow:HH:mm:ss}] [agent-host] {message}");
@@ -295,7 +307,13 @@ ProviderAuthProbe.Shared.UseLauncher(
     {
         var invocation = ProviderAuthProbe.LowPriorityInvocation(fileName, arguments);
         var provider = RunnerCapabilityProbe.Provider(fileName);
+        var pool = provider == "codex" ? ProviderProcessAdmission.ForHost() : null;
+        using var statusPlace = pool?.TryCodexProbe(1);
+        if (pool is not null && statusPlace is null && File.Exists(Path.Combine(pool.EntryOne, "auth.json")))
+            return new ProcessResult(1, "", "Codex status probe deferred because all places are in use.");
         using var context = authProbeContexts.Acquire(provider);
+        if (provider == "codex" && context is null)
+            return new ProcessResult(1, "", "Codex auth.json symbolic link unavailable for status probe.");
         var environment = context?.Environment.ToDictionary(kv => kv.Key, kv => (string?)kv.Value)
             ?? new Dictionary<string, string?>();
         // A device sign-in probes its unverified Claude token in this child only (AGT-3225).
@@ -319,9 +337,12 @@ ProviderAuthProbe.Shared.UseRealRequest(
     async (fileName, statusArguments, ct) =>
     {
         var provider = RunnerCapabilityProbe.Provider(fileName);
+        using var probePlace = provider == "codex" ? ProviderProcessAdmission.ForHost().TryCodexProbe(1) : null;
+        if (provider == "codex" && probePlace is null)
+            return new ProcessResult(1, "", "Codex request probe deferred because no sign-in place is available.");
         using var context = authProbeContexts.Acquire(provider);
         if (context is null)
-            return new ProcessResult(1, "", "probe isolation unavailable");
+            return new ProcessResult(1, "", "provider probe clean context or credential link unavailable");
         var selection = CliSelection.Resolve(options, new RunSpecDto(CliType: provider));
         if (!string.Equals(selection.FileName, fileName, StringComparison.Ordinal))
             return new ProcessResult(1, "", "configured CLI mismatch");
@@ -357,7 +378,7 @@ ProviderAuthProbe.Shared.UseRealRequest(
                         CleanContextKey: ProviderAuthProbe.CleanContextIdentity),
                     worker,
                     (_, _) => { },
-                    stopToken: deadline);
+                    stopToken: deadline, borrowedCleanContext: context);
             },
             ct);
     },
@@ -382,7 +403,13 @@ string? ModelProbeCredentialGeneration(string provider)
            ?? environmentCredentialGeneration;
 }
 RunnerModelAcceptanceProbe.Shared.Configure(
-    (provider, model, ct) => ModelAcceptanceProbeProcess.RunAsync(options, authProbeContexts, provider, model, ct),
+    async (provider, model, ct) =>
+    {
+        using var place = provider == "codex" ? ProviderProcessAdmission.ForHost().TryCodexProbe(1) : null;
+        if (provider == "codex" && place is null)
+            return new ProcessResult(1, "", "Codex model probe deferred because no sign-in place is available.");
+        return await ModelAcceptanceProbeProcess.RunAsync(options, authProbeContexts, provider, model, ct);
+    },
     ModelProbeCredentialGeneration,
     quotaRefused: (provider, result, retry) =>
     {
@@ -733,6 +760,7 @@ static void PrintUsage()
           --cli-type <type>       Default provider            (RUNNER_CLI_TYPE, claude|codex)
           --claude-cli <bin>      Claude card binary           (RUNNER_CLAUDE_CLI_BIN)
           --codex-cli <bin>       Codex card/chat binary       (RUNNER_CODEX_CLI_BIN)
+          RUNNER_CODEX_RUNS_PER_SIGN_IN                        Heavy Codex runs per sign-in (1 to 6, default 3)
           --auth-token-file <p>   Protected credential file  (RUNNER_AUTH_TOKEN_FILE)
           --host-certificate-file <p>
                                   Private host identity PEM (RUNNER_HOST_CERTIFICATE_FILE)
