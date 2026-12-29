@@ -636,6 +636,24 @@ sudo npm install --global --prefix /usr/local \
 npx playwright install --with-deps chromium
 ```
 
+## Link to one host
+
+`#/workspace/settings/remote-hosts?host=<host id or client id>` opens the
+Execution Hosts page with that host selected. On a narrow screen it opens the
+host detail instead of the list. One more parameter unfolds a section of the
+host and scrolls it into view:
+
+| Parameter | Section |
+|---|---|
+| `section=credentials` | Credentials, with **Add Codex sign-in** for an owner |
+| `view=telemetry` | System load |
+| `link=<kind>` | Connection |
+| `capability=<key>` | Capabilities, at that capability |
+
+**Add Codex sign-in** needs a host that reports at least one
+`codex-sign-in:<entry-number>` capability. The Credentials section says so when
+the host reports none.
+
 ## CLI versions and updates
 
 Execution Hosts lists Codex CLI, Claude Code, and any agy installation
@@ -758,9 +776,12 @@ AGT-3689 added the `differs` state and the review image identity.
 
 Cards graded off Stable (AGT-3845): when a review role grades a card while it
 does not run the Stable build, the grade report records a `workerReleaseStable`
-sentence. Execution Hosts lists every card whose newest Remote Review grade
-carries one, with a link to the card
-(`GET /api/v1/management/host-releases/off-stable-grades`). On a Human Review
+sentence. Execution Hosts counts every card whose newest Remote Review grade
+carries one, in a folded line below the hosts
+(`GET /api/v1/management/host-releases/off-stable-grades`). Opened, the line
+lists the cards that are not accepted or archived, newest grade first and 20 at
+a time, with a link to each card; accepted and archived cards are only counted.
+On a Human Review
 card the same sentence shows next to the acceptance controls with
 **Review again on the current build**, which reviews every aspect of the same
 delivery again (`POST /api/tasks/{id}/content-review?scope=full`). The card
