@@ -2,6 +2,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
+import type { PostMergeCoverage } from '../../../../models/task.model';
 import { ProjectOperationsComponent } from './project-operations';
 import { ratio, type ProjectOperations } from './project-operations.model';
 
@@ -87,31 +88,45 @@ describe('ProjectOperationsComponent', () => {
     expect(alert?.textContent).toContain('2 occupied slots');
   });
 
-  it('warns while develop moved without a post-merge run and clears once a run reports', async () => {
+  it('keeps an overdue nightly separate from the missing post-merge warning across refreshes', async () => {
     const fixture = TestBed.createComponent(ProjectOperationsComponent);
     fixture.componentRef.setInput('projectName', 'demo');
     fixture.detectChanges();
     const requests = TestBed.inject(HttpTestingController);
     const host = fixture.nativeElement as HTMLElement;
-    const coverage = {
+    const coverage: PostMergeCoverage = {
       project: 'demo', strategy: 'fast', state: 'missing', developTipSha: 'a'.repeat(40),
       lastReportedTipSha: null, lastReportedAtUtc: null, missing: true,
       message: 'No post-merge run was ever reported for demo, while develop moved to aaaaaaaaaaaa.',
     };
-    requests.match('/api/develop-states').forEach(request => request.flush([]));
-    requests.expectOne('/api/projects/demo/testing').flush({ strategy: 'fast', postMergeCoverage: coverage });
-    requests.expectOne('/api/projects/demo/deploy/operations').flush(snapshot);
-    await fixture.whenStable();
+    async function respond(postMergeCoverage: PostMergeCoverage) {
+      requests.match('/api/develop-states').forEach(request => request.flush([]));
+      requests.expectOne('/api/projects/demo/testing').flush({ strategy: 'fast', postMergeCoverage });
+      requests.expectOne('/api/projects/demo/deploy/operations').flush(snapshot);
+      await fixture.whenStable();
+    }
+    await respond(coverage);
     const warning = () => host.querySelector('[data-testid="operations-post-merge-warning"]');
     expect(warning()?.textContent).toContain('No post-merge run was ever reported for demo');
     expect(warning()?.querySelector('a')?.getAttribute('href')).toBe('#/projects/demo/settings/review');
 
     fixture.componentInstance.load('demo');
-    requests.match('/api/develop-states').forEach(request => request.flush([]));
-    requests.expectOne('/api/projects/demo/testing').flush({ strategy: 'fast',
-      postMergeCoverage: { ...coverage, state: 'current', missing: false, message: 'covered' } });
-    requests.expectOne('/api/projects/demo/deploy/operations').flush(snapshot);
-    await fixture.whenStable();
+    const current: PostMergeCoverage = { ...coverage, state: 'current', missing: false, message: 'covered' };
+    const overdue = { ...current, lastNightlyResultAtUtc: '2026-10-19T02:15:00Z', nightlyOverdue: true };
+    await respond(overdue);
+    expect(fixture.componentInstance.postMergeCoverage()).toEqual(overdue);
+    expect(warning()).toBeNull();
+
+    fixture.componentInstance.load('demo');
+    await respond({ ...current, lastNightlyResultAtUtc: null, nightlyOverdue: false });
+    expect(fixture.componentInstance.postMergeCoverage()?.nightlyOverdue).toBe(false);
+    expect(fixture.componentInstance.postMergeCoverage()?.lastNightlyResultAtUtc).toBeNull();
+    expect(warning()).toBeNull();
+
+    fixture.componentInstance.load('demo');
+    await respond(current);
+    expect(fixture.componentInstance.postMergeCoverage()?.nightlyOverdue).toBeUndefined();
+    expect(fixture.componentInstance.postMergeCoverage()?.lastNightlyResultAtUtc).toBeUndefined();
     expect(warning()).toBeNull();
   });
 

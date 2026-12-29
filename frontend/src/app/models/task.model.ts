@@ -2677,6 +2677,8 @@ export interface PostMergeCoverage {
   developTipSha: string | null;
   lastReportedTipSha: string | null;
   lastReportedAtUtc: string | null;
+  lastNightlyResultAtUtc?: string | null;
+  nightlyOverdue?: boolean;
   message: string;
   missing: boolean;
 }

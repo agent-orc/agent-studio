@@ -2573,11 +2573,16 @@ admission kept a changed branch waiting longer than its window. An admitted
 window clears its pending observation. These facts do not change a test verdict
 or create a repair card.
 
-Nightly routine checks are eligible from 02:15 until 06:15 UTC, retried each
-minute until admitted. A terminal nightly receipt for that UTC date prevents a
-second run, including after host restart. Nightly checks run even if an affected
-window already made the tip green. Release suite policy is separate. Test runs
-remain sequential within the host scheduler; all windows precede nightly work.
+The host polls each minute. Routine nightly checks normally follow windows
+between 02:15 and 06:15 UTC. From 02:15 UTC a green or red nightly result
+whose run started more than 24 hours ago gives that project the next free
+turn, also after 06:15. Admission still requires available slots, memory and
+load within the host limit. While the overdue nightly runs, a due local
+window waits. After two starts without a result the next overdue attempt
+waits until the next UTC date. The host reads stored receipts after restart.
+See [nightly admission and testing status](../../system/contracts/post-merge-api.md#nightly-admission-and-testing-status).
+Nightly checks run even if an affected window already made the tip green.
+Release suite policy is separate. Test runs remain sequential on the host.
 Observation has a two-minute deadline per project; execution retains the legacy
 three-hour window and twelve-hour nightly service limits.
 The server's existing exact-tip run fencing prevents competing executors from
