@@ -86,7 +86,7 @@ test('the card detail follows a quick change through its short check, Beta and b
     const startedAt = new Date(Date.now() - 95_000).toISOString();
     const states = [{ state: 'prepared', atUtc: startedAt }];
     let record: Record<string, unknown> = {
-      state: 'waiting', states: [{ state: 'waiting', atUtc: startedAt }], reason: 'Five quick changes are still being tested.',
+      state: 'waiting', states: [{ state: 'waiting', atUtc: startedAt }], reason: 'Beta would be 89 % sure. The next full check comes first.',
     };
     await page.route(new RegExp(`/api/v1/projects/[^/]+/tasks/${id}(\\?|$)`), (route) => projectMark(route, id));
     await page.route(new RegExp(`/api/tasks/${id}/details/overview`), (route) => projectMark(route, id));
@@ -99,7 +99,7 @@ test('the card detail follows a quick change through its short check, Beta and b
     await page.goto(`/?job=${encodeURIComponent(id)}&watchPath=${encodeURIComponent(watchPath.path)}`);
     const state = page.getByTestId('quick-change-state');
     await expect(state).toHaveText('Quick change is waiting', { timeout: 30_000 });
-    await expect(page.getByTestId('quick-change-reason')).toHaveText('Five quick changes are still being tested.');
+    await expect(page.getByTestId('quick-change-reason')).toHaveText('Beta would be 89 % sure. The next full check comes first.');
     await expect(page.getByTestId('quick-change-time')).toHaveCount(0);
     await capture(page, 'waiting');
     record = { state: 'checking', states, check: { pictures: [] } };

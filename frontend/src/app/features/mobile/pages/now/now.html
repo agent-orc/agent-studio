@@ -76,6 +76,19 @@
       }
     </div>
 
+    @if (sureness(); as rows) {
+      <h2 class="m-section">Quick changes</h2>
+      @if (rows.length > 0) {
+        <div class="m-list" data-testid="mobile-now-quick-changes">
+          @for (row of rows; track row.name) {
+            <div class="m-row"><div><h3>{{ row.name }}</h3><p class="now-figure"><b>{{ row.sure }}</b></p><p class="now-figure">{{ row.open }}</p></div></div>
+          }
+        </div>
+      } @else {
+        <p class="m-card" data-testid="mobile-now-quick-changes">Not available right now.</p>
+      }
+    }
+
     <article class="m-card" data-testid="mobile-now-days">
       <p class="m-meta">Finished cards, last 7 days</p>
       @if (now.days) {

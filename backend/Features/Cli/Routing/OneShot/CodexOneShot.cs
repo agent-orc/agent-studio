@@ -168,9 +168,10 @@ public sealed class CodexOneShot : ICliOneShot
         };
         psi.ArgumentList.Add("exec");
         psi.ArgumentList.Add("--experimental-json");
-        if (string.Equals(request.Source, "orchestrator-chat", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(request.Source, "orchestrator-chat", StringComparison.OrdinalIgnoreCase)
+            || request.Source == AdHocUsageSources.ToneSample)
         {
-            // Chat is a read-only Q&A surface and may legitimately run from a
+            // Chat, also the tone samples of a member, is a read-only Q&A surface and may legitimately run from a
             // non-repository fallback directory. Git trust is not a useful
             // boundary here, while the default Codex gate rejects the turn
             // before the model can answer.

@@ -851,6 +851,10 @@ public sealed partial class DeployService
             if (request.BetaReleaseBy == BetaReleaseModes.ReleaseManager
                 && (request.DeployClass ?? _store.ReadSettings(name).DeployClass) == DeployClasses.K3)
                 return DeployOutcome<DeploySettingsResponse>.Invalid(BetaReleasePolicy.OwnerOnlyClass);
+            var current = _store.ReadSettings(name);
+            if (new QuickChangeLimits(request.QuickChangeGoal ?? current.QuickChangeGoal,
+                    request.QuickChangeHoldLine ?? current.QuickChangeHoldLine).Refusal() is { } refusal)
+                return DeployOutcome<DeploySettingsResponse>.Invalid(refusal);
             var saved = _store.SaveSettings(name, request, actor.Id, _clock.GetUtcNow().UtcDateTime);
             if (saved.HoldAutomatic) StopHeldBetaRelease(name);
             return DeployOutcome<DeploySettingsResponse>.Ok(WithNote(name, saved));

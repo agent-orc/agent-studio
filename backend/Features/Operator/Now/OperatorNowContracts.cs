@@ -16,7 +16,20 @@ public sealed record OperatorNowResponse(DateTime At, string TimeZone, NowHealth
     /// Null for a caller without installation access, or when it is unavailable.
     /// </summary>
     public int? Recoveries { get; init; }
+
+    /// <summary>
+    /// How sure the live version of each target with quick changes is (AGT-5585),
+    /// the least sure first. Null when it is unavailable.
+    /// </summary>
+    public IReadOnlyList<NowSureness>? QuickChanges { get; init; }
 }
+
+/// <param name="Target">Beta or Master.</param>
+/// <param name="Percent">Null until Studio counted the changes for the first time after its start.</param>
+/// <param name="Open">Quick changes whose tests are not known yet.</param>
+/// <param name="Estimate">There are too few changes to measure how often one has a fault.</param>
+/// <param name="LastFullCheckAt">Null when no full check gave a result yet.</param>
+public sealed record NowSureness(string Project, string Target, int? Percent, int Open, bool Estimate, DateTime? LastFullCheckAt);
 
 /// <param name="State"><c>good</c>, <c>slow</c> or <c>broken</c>: the worst open problem.</param>
 /// <param name="Problems">At most three, worst first.</param>

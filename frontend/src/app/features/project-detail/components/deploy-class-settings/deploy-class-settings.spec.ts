@@ -77,6 +77,40 @@ describe('DeployClassSettingsComponent', () => {
     http.verify();
   });
 
+  it('saves the goal and the hold line, and shows why the server refuses them', () => {
+    const settings = { deployClass: 'K2', holdAutomatic: false, quickChanges: 'beta', quickChangesNote: null, betaReleaseBy: 'owner' };
+    const { fixture, http, host } = render({ ...settings, quickChangeGoal: 95, quickChangeHoldLine: 90, canEdit: true });
+    const goal = host.querySelector<HTMLInputElement>('#quick-change-goal')!;
+    const holdLine = host.querySelector<HTMLInputElement>('#quick-change-hold-line')!;
+    const save = () => {
+      host.querySelector('button')!.click();
+      fixture.detectChanges();
+    };
+    expect([goal.value, holdLine.value]).toEqual(['95', '90']);
+    goal.value = '';
+    save();
+    http.expectNone(url);
+    expect(host.textContent).toContain('Enter the goal and the hold line as whole numbers from 50 to 99.');
+
+    goal.value = '93';
+    holdLine.value = '93';
+    save();
+    const refused = http.expectOne(url);
+    expect(refused.request.body).toMatchObject({ quickChangeGoal: 93, quickChangeHoldLine: 93 });
+    refused.flush({ error: 'The hold line of quick changes must be lower than the goal.' }, { status: 400, statusText: 'Bad Request' });
+    fixture.detectChanges();
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe('The hold line of quick changes must be lower than the goal.');
+    expect(goal.value).toBe('93');
+
+    holdLine.value = '88';
+    save();
+    http.expectOne(url).flush({ ...settings, quickChangeGoal: 93, quickChangeHoldLine: 88 });
+    fixture.detectChanges();
+    expect([goal.value, holdLine.value]).toEqual(['93', '88']);
+    expect(host.textContent).toContain('Deploy settings saved.');
+    http.verify();
+  });
+
   it.each(['off', 'beta', 'beta-and-master'])('warns that the program of Agent Studio is missing with quick changes %s', quickChanges => {
     const offline = 'Quick changes need the program studio-quick on the Studio host.';
     const { http, host, quick } = render({
@@ -89,10 +123,12 @@ describe('DeployClassSettingsComponent', () => {
 
   it('shows the quick changes value read-only to a person who is not the Owner', () => {
     const { http, host, quick } = render({
-      deployClass: 'K2', holdAutomatic: false, quickChanges: 'beta', quickChangesNote: note, canEdit: false,
+      deployClass: 'K2', holdAutomatic: false, quickChanges: 'beta', quickChangesNote: note, quickChangeGoal: 95, quickChangeHoldLine: 90, canEdit: false,
     });
     expect(quick.value).toBe('beta');
     expect(quick.disabled).toBe(true);
+    expect(host.querySelector<HTMLInputElement>('#quick-change-goal')?.disabled).toBe(true);
+    expect(host.querySelector<HTMLInputElement>('#quick-change-hold-line')?.disabled).toBe(true);
     expect(host.textContent).toContain(note);
     expect(host.querySelector('button')).toBeNull();
     http.verify();

@@ -51,7 +51,7 @@ public sealed class VisualReviewDesignRulesTests : IDisposable
         var rules = DesignReviewReferences.LoadSoftRules(RepoRoot());
 
         Assert.Null(rules.Problem);
-        Assert.Equal(Enumerable.Range(13, 16).Select(n => $"DR-{n}"), rules.Rules.Select(rule => rule.Id));
+        Assert.Equal(Enumerable.Range(13, 17).Select(n => $"DR-{n}"), rules.Rules.Select(rule => rule.Id));
         Assert.Contains(rules.Rules, rule => rule.Id == "DR-23" && rule.Statement.Contains("radius scale"));
     }
 
@@ -107,6 +107,9 @@ public sealed class VisualReviewDesignRulesTests : IDisposable
         Assert.Contains("## Studio soft design rules (docs/quality/design/studio-design-rules.md)", prompt);
         Assert.Contains("- DR-23: Corners follow the six-step radius scale; no pill control shapes.", prompt);
         Assert.Contains("- DR-28: ", prompt);
+        var panelRule = Assert.Single(DesignReviewReferences.LoadSoftRules(_repository).Rules, rule => rule.Id == "DR-29");
+        Assert.StartsWith("Tables, lists and charts sit on a panel.", panelRule.Statement);
+        Assert.Contains($"- DR-29: {panelRule.Statement}", prompt);
         Assert.DoesNotContain("- DR-1: ", prompt);
         Assert.Contains("- Image 1: board", prompt);
         Assert.Contains("- Image 2 (reference): docs/design/reference/taskboard-light.png (Taskboard, light theme; "
