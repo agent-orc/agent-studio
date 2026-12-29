@@ -118,7 +118,10 @@ start.
 A delegated host continues to report `test-envelope=worker`. A dedicated
 Linux coding daemon without delegation can report `test-envelope=container`
 when its own cgroup v2 directory supplies a positive finite `memory.max` and
-a process list. `RUNNER_POST_MERGE_DEDICATED` defaults to false. The container
+a readable `cgroup.procs` on a read-only mount. The list must include the daemon
+and expose process identities in its PID namespace. If cleanup cannot be
+established at startup, the capability reports `unavailable` with the reason
+in `detail`. `RUNNER_POST_MERGE_DEDICATED` defaults to false. The container
 requests placement only while coding slots are occupied. Before starting or
 resuming execution the daemon checks for active work and pending claims under
 the same lock that admits coding. It closes claims for the check and releases
@@ -353,11 +356,17 @@ command, retry or reference run started and the runner wrote nothing else into
 the work folder since. Journal writes do not count. A digest that was given up
 is calculated again. A restarted runner always calculates the digest before it
 reuses a checkpoint. The runner stops leftover processes in a command's cgroup
-and its compiler server before it takes that digest. For a container the local
-journal records the command's compilation ID before launch. Recovery checks
-the container process list for this marker even if a child changed directory
-or started a new session. Older journals without the ID use the existing
-workspace cleanup. Superseded journals are
+and its compiler server before it takes that digest. For a dedicated container the
+local journal records the compilation ID and the existing process IDs and
+kernel start times before launch. Cleanup and recovery compare these identities
+with the read-only cgroup process list. A detached child remains in that
+cgroup even after clearing its environment or starting a new session. Before recovery
+uses the saved process list, the runner waits for coding slots and pending
+claims to drain and closes new coding claims through cleanup. This also applies
+when a placement-only grant permits delivery of a stored result. A busy host
+or failed sweep leaves the journal in flight for retry before delivery.
+Older journals with only the compilation ID use the saved marker. Journals
+without the ID use workspace cleanup. Superseded journals are
 archived and their owned work and short temp directories are removed. A fresh
 run sweeps abandoned work folders and their owned short temp directories
 without following links.

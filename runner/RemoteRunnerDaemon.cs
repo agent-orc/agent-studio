@@ -171,10 +171,11 @@ public sealed class RemoteRunnerDaemon
         var dedicated = _options is { Role: "coding", PostMergeEnabled: true, PostMergeDedicated: true };
         var delegated = envelopeAvailable
             || dedicated && !_options.WorkerEnvelopeEnabled && PostMergeEnvelopeProbe.TestEnvelopeKind() == "worker";
-        _options.CheckContainer = PostMergeContainer.Detect(delegated, dedicated);
+        _options.CheckContainer = PostMergeContainer.Detect(delegated, dedicated, out var cleanupRefusal);
         var postMergeAvailable = envelopeAvailable || _options.CheckContainer is not null;
         if (!postMergeAvailable)
-            _client.PostMergeEnvelopeRefusal = AgentStudio.TaskServer.Contracts.PostMergeClaimProtocol.EnvelopeUnavailable;
+            _client.PostMergeEnvelopeRefusal = cleanupRefusal
+                ?? AgentStudio.TaskServer.Contracts.PostMergeClaimProtocol.EnvelopeUnavailable;
         string clientId;
         try
         {
