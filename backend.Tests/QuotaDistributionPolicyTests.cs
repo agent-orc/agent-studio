@@ -144,4 +144,46 @@ public sealed class QuotaDistributionPolicyTests
         Assert.Equal(Now.AddHours(7), hold.Until);
     }
 
+    [Theory]
+    [InlineData(14, "normal")]
+    [InlineData(81, "near-limit")]
+    [InlineData(85, "blocked")]
+    public void Window_without_a_projection_is_known_and_receives_work_up_to_its_ceiling(double used, string state)
+    {
+        // The Claude window is near its limit, so its card moves to Codex while Codex is open.
+        var card = Card("card") with
+        {
+            StoredRoute = Route("claude"), Equivalents = [new(Route("codex"), true)],
+            Fit = new("card", "codex", [], "fixture", [])
+        };
+        var facts = new DistributionFacts([Window("claude", "Weekly", 82, 33, 92), Window("codex", "Weekly", used, 144.5, null)],
+            [card], [], [], new(10), Now);
+
+        var result = QuotaDistributionPolicy.Decide(facts);
+
+        Assert.Equal(state, result.Windows[1].State);
+        Assert.DoesNotContain(result.RefusedCandidates, refusal => refusal.Reason is "single-provider" or "target-unknown");
+        Assert.Equal(state == "normal", result.AllowedMoves.Any(move => move.Kind == "card-move" && move.Target!.Route.CliType == "codex"));
+        Assert.Equal(state != "normal", result.RefusedCandidates.Any(refusal => refusal.Reason == "target-not-open"));
+    }
+
+    [Fact]
+    public void Window_without_a_projection_is_never_the_reason_to_move_before_a_reset()
+    {
+        var facts = Facts(Card("card"), Card("bound") with { StoredRoute = Route("claude"), Equivalents = [] });
+        Assert.Contains(QuotaDistributionPolicy.Decide(facts).AllowedMoves, move => move.Reason == "use-before-reset");
+
+        // Points are left in the last hours, but the weekly window has no projection.
+        var weekly = facts with { Windows = [facts.Windows[0] with { UsedPct = 40, ProjectedAtResetPct = null }, ..facts.Windows.Skip(1)] };
+        var result = QuotaDistributionPolicy.Decide(weekly);
+        Assert.Equal("normal", result.Windows[0].State);
+        Assert.DoesNotContain(result.AllowedMoves, move => move.Reason == "use-before-reset" || move.Kind == "allowance");
+
+        // A used five-hour window without a projection does not open the cap allowance either.
+        var shortWindow = facts with { Windows = [facts.Windows[0], facts.Windows[1] with { ProjectedAtResetPct = null }, facts.Windows[2]] };
+        Assert.DoesNotContain(QuotaDistributionPolicy.Decide(shortWindow).AllowedMoves,
+            move => move.Reason == "use-before-reset" || move.Kind == "allowance");
+        var unused = shortWindow with { Windows = [facts.Windows[0], shortWindow.Windows[1] with { UsedPct = 0 }, facts.Windows[2]] };
+        Assert.Contains(QuotaDistributionPolicy.Decide(unused).AllowedMoves, move => move.Kind == "allowance");
+    }
 }
