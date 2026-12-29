@@ -415,7 +415,7 @@ Each item has `kind`, `runnerId`, `runnerName`, `project`, `taskKey`, `code`,
   the same values the card's `remoteDispatchRejection` records (for example
   `completion-pending`, `earlier-run-still-leased`, `host-capability-missing`,
   `quota-admission`, `claude-parallel-cap`, `project-concurrency-full`,
-  `parallel-conflict`).
+  `parallel-conflict`, `runner-version-outdated`).
 - `lease-refused`: the scan chose the card and the lease authority refused the
   lease (`completion-pending`, `claude-parallel-cap`, or `lease-acquire-refused`).
 - `starvation`: a fleet-wide summary of the starvation watchdog, written when

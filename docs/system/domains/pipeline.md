@@ -3346,7 +3346,9 @@ comparison before Quality Studio's verdict contract can decide a review.
 - `backend/Features/TestRuns/`: the separate project test-run lifecycle. These
   runs belong to commits rather than cards and expose planned order, scope,
   host, state, result, duration, and derived card attachments through
-  `GET /api/projects/{project}/test-runs`. They do not replace per-task pipeline
+  `GET /api/projects/{project}/test-runs`. The same project reader can query
+  [full check history](../contracts/filesystem.md#project-test-history-reads)
+  for post-merge, batch and release evidence. They do not replace per-task pipeline
   step telemetry. Task-scoped Remote Review evidence keeps command proof and
   semantic review outcomes separate: `review-build-tests` is derived only from
   the report's build-tests verdict rows, while a blocking semantic verdict is
@@ -3819,12 +3821,16 @@ comparison before Quality Studio's verdict contract can decide a review.
   The source estimate counts xUnit cases, including inline theory rows and
   one row per runtime data attribute. A case costs 2.4 seconds when its class
   or a base class starts a server host and 0.2 seconds otherwise (measurements
-  on 28 December 2026). Class filters run merged partial classes. A match in
-  a helper part alone selects its test sources. Long filters split across
-  commands. The measurement pilot uses the same ranking and time limit.
+  on 28 December 2026). Class filters run merged partial classes and nested
+  classes. Each nested class contributes cases at its own rate to the file
+  estimate. A match in a helper part alone selects its test sources. Long
+  filters split across commands. The measurement pilot uses the same ranking
+  and time limit.
   The selection audit lists selected and deferred paths with their estimates.
-  The review report carries both counts, the estimated total and the limit in
-  the suite selection reasons. Deferred tests run in the post-merge routine suite.
+  The review report gives a count and an estimated duration for each group
+  alongside the limit. In shadow mode the selected total includes every
+  optional file retained by prior filters, even when it exceeds the pilot limit.
+  Deferred tests run in the post-merge routine suite.
   The default adds the eligible pilot checks and preserves existing class
   selections. The log compares the two scopes on each delivery.
   `RemoteReview:UseBudgetedDotNetScope=true` enables replacement of the prior

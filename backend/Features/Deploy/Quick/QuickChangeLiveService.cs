@@ -23,6 +23,11 @@ public sealed class QuickChangeLiveService(DeployService deploy, DeployStore sto
     private readonly object _gate = new();
     private readonly Dictionary<(string Project, string CardKey), (string ReleaseId, DateTime AtUtc)> _notInBeta = [];
 
+    internal QuickChangeRecord? Undo(QuickChangeService quick, string project, string key, string name, string[] above)
+    {
+        lock (_gate) return QuickRollback.Request(store, quick, project, key, name, above);
+    }
+
     internal static string DidNotStart(string target)
         => $"The {QuickReleasePolicy.NameOf(target)} did not start with this change. Studio puts the version before back.";
 
@@ -49,7 +54,7 @@ public sealed class QuickChangeLiveService(DeployService deploy, DeployStore sto
     private void Advance(string project)
     {
         NoteBeta(project);
-        var open = Records(project).Where(record => record.State is QuickChangeStates.CheckGreen or QuickChangeStates.Live).ToArray();
+        var open = Records(project).Where(record => record.State is QuickChangeStates.CheckGreen or QuickChangeStates.Live || QuickRollback.Pending(record)).ToArray();
         if (open.Length == 0) return;
         var cards = scanner.ScanAllJobsWithArchive()
             .Where(card => string.Equals(card.ProjectName, project, StringComparison.OrdinalIgnoreCase))
@@ -58,10 +63,10 @@ public sealed class QuickChangeLiveService(DeployService deploy, DeployStore sto
         foreach (var record in open.Where(record => record.State == QuickChangeStates.CheckGreen)) Follow(record);
         foreach (var record in Records(project).Where(record => record is { State: QuickChangeStates.Live, Reason: null }))
             Watch(record, cards[record.CardKey].FirstOrDefault());
-        foreach (var record in Records(project).Where(record => record is { State: QuickChangeStates.Live, Reason: not null }))
+        foreach (var record in Records(project).Where(QuickRollback.Pending))
             TakeBack(record);
         // A change that is on its way out must not become the base of the next one at the same target.
-        var leaving = Records(project).Where(record => record is { State: QuickChangeStates.Live, Reason: not null })
+        var leaving = Records(project).Where(QuickRollback.Pending)
             .Select(record => record.Target).ToHashSet(StringComparer.Ordinal);
         foreach (var record in Records(project).Where(record => record.State == QuickChangeStates.CheckGreen
                      && !leaving.Contains(record.Target)))
@@ -127,16 +132,9 @@ public sealed class QuickChangeLiveService(DeployService deploy, DeployStore sto
     /// </summary>
     private void TakeBack(QuickChangeRecord root)
     {
-        if (Records(root.Project).First(record => record.CardKey == root.CardKey).State != QuickChangeStates.Live) return;
-        var affected = new List<(QuickChangeRecord Record, string Reason)> { (root, root.Reason!) };
-        var live = Records(root.Project).Where(record => record.State is QuickChangeStates.Live or QuickChangeStates.Tested).ToArray();
-        for (var i = 0; i < affected.Count; i++)
-        {
-            var below = affected[i].Record;
-            affected.AddRange(live.Where(record => affected.All(item => item.Record.CardKey != record.CardKey)
-                    && string.Equals(record.BaseCommit, below.QuickCommit, StringComparison.OrdinalIgnoreCase)).ToArray()
-                .Select(record => (record, QuickChangeWatchPolicy.BuiltOn(below.CardKey))));
-        }
+        var records = Records(root.Project).ToArray();
+        if (!records.Any(record => record.CardKey == root.CardKey && QuickRollback.Pending(record))) return;
+        var affected = QuickRollback.Affected(root, records);
         var result = deploy.TakeBackQuickReleases(root.Project, affected.Select(item => item.Record.Live!.ReleaseId!).ToHashSet(),
             root.Live!.PreviousReleaseId!, $"Quick change {root.CardKey} taken back: {root.Reason}");
         if (result is { Kind: DeployOutcomeKind.Ok, Value: null })

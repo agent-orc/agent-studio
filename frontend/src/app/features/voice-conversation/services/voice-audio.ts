@@ -4,6 +4,8 @@ import { SPOKEN_RATE, speechEncoder, speechSamples } from '../models/voice-pcm';
 /** Open microphone and loudspeaker of one conversation. */
 export interface VoiceAudioLine {
   mute(muted: boolean): void;
+  /** Stops the microphone and the loudspeaker, or lets both go on where they stopped. Going on needs a tap. */
+  pause(paused: boolean): void;
   /** Plays a spoken part after the parts before it. */
   play(base64: string): void;
   /** Drops what was not played yet. */
@@ -59,14 +61,27 @@ export class VoiceAudio {
     context.createMediaStreamSource(microphone).connect(worklet).connect(context.destination);
     const [track] = microphone.getAudioTracks();
     track.onended = () => events.lost();
-    // `enabled` below is the person's own mute and sends neither of the two.
+    // `enabled` below, for a mute or a pause, sends neither of the two.
     track.onmute = () => events.interrupted(true);
     track.onunmute = () => events.interrupted(false);
     const queue = new Set<AudioBufferSourceNode>();
     let end = 0;
+    let silent = false;
+    let paused = false;
+    const listen = () => { track.enabled = !silent && !paused; };
     return {
       // A muted track goes on as silence, which keeps the connection open.
-      mute: muted => { track.enabled = !muted; },
+      mute: muted => {
+        silent = muted;
+        listen();
+      },
+      pause: now => {
+        paused = now;
+        listen();
+        // Without a sound output that goes on, the conversation would only seem to run.
+        if (now) void context.suspend().catch(() => undefined);
+        else void context.resume().catch(() => events.lost());
+      },
       play: base64 => {
         const samples = speechSamples(base64);
         if (!samples.length) return;

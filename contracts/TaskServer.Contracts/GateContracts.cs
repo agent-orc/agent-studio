@@ -256,7 +256,11 @@ public sealed record GateCommandEvidence(
     string OutputSha256,
     string OutputExcerpt,
     DateTime StartedAt,
-    DateTime FinishedAt);
+    DateTime FinishedAt)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public FullCheckReport? Report { get; init; }
+}
 
 public sealed record GateReport(
     string Outcome,

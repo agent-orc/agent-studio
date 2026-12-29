@@ -3,7 +3,7 @@ import { DestroyRef, Injectable, computed, effect, inject, signal, untracked } f
 import { firstValueFrom } from 'rxjs';
 import { RoundPlayerService } from '../../round-player';
 import {
-  VOICE_SERVICE, readMessage, setupMessage, speechMessage, toolAnswer, typedMessage, type ToolCall,
+  VOICE_SERVICE, readMessage, setupMessage, speechEndMessage, speechMessage, toolAnswer, typedMessage, type ToolCall,
 } from '../models/voice-wire';
 import { ScreenLock } from './screen-lock';
 import { VoiceAudio, type VoiceAudioLine } from './voice-audio';
@@ -86,6 +86,8 @@ export class VoiceConversation {
   readonly ending = signal('');
   readonly problem = signal('');
   readonly muted = signal(false);
+  /** The conversation is open, but nothing is heard or spoken until {@link resume}. */
+  readonly paused = signal(false);
   readonly lines = signal<readonly VoiceLine[]>([]);
   readonly notes = signal<readonly VoiceNote[]>([]);
   readonly proposals = signal<readonly VoiceProposal[]>([]);
@@ -142,6 +144,7 @@ export class VoiceConversation {
     this.ending.set('');
     this.problem.set('');
     this.muted.set(false);
+    this.paused.set(false);
     this.denied.set(false);
     this.interrupted.set(false);
     this.mark();
@@ -155,6 +158,7 @@ export class VoiceConversation {
       });
       if (run !== this.run) return line.close();
       this.line = line;
+      if (this.paused()) line.pause(true);
       // The wait for the person's permission does not count.
       this.startedAt.set(Date.now());
       const session = await firstValueFrom(this.http.post<VoiceSession>(
@@ -179,6 +183,7 @@ export class VoiceConversation {
     this.socket = null;
     this.line = null;
     this.open.clear();
+    this.paused.set(false);
     this.speaking.set(false);
     this.heardAt.set(null);
     this.ending.set(ending);
@@ -201,6 +206,22 @@ export class VoiceConversation {
   toggleMute(): void {
     this.muted.update(muted => !muted);
     this.line?.mute(this.muted());
+  }
+
+  /** Sends no more speech from this moment on, also when the conversation still connects. */
+  pause(): void {
+    if (this.phase() === 'idle' || this.paused()) return;
+    this.paused.set(true);
+    this.line?.pause(true);
+    if (this.phase() === 'live' && this.socket?.readyState === WebSocket.OPEN) this.socket.send(speechEndMessage());
+  }
+
+  /** Call it directly from a tap: a phone starts the sound again only for one. */
+  resume(): void {
+    if (!this.paused()) return;
+    this.mark();
+    this.paused.set(false);
+    this.line?.pause(false);
   }
 
   type(text: string): void {
@@ -290,7 +311,8 @@ export class VoiceConversation {
 
   private speak(run: number, speech: string): void {
     // Google takes speech only after it has accepted the setup.
-    if (run === this.run && this.phase() === 'live' && this.socket?.readyState === WebSocket.OPEN) this.socket.send(speechMessage(speech));
+    if (run !== this.run || this.paused() || this.phase() !== 'live') return;
+    if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(speechMessage(speech));
   }
 
   /** Adds words to the line a speaker is on, or starts one. */
@@ -318,7 +340,8 @@ export class VoiceConversation {
     }
     if (this.phase() !== 'live') return;
     if (!this.line?.playing()) this.speaking.set(false);
-    if (this.lookups.running() || this.line?.playing()) this.lastSign = this.now();
+    // A paused answer waits for the person, which counts as silence.
+    if (this.lookups.running() || this.line?.playing() && !this.paused()) this.lastSign = this.now();
     if (this.elapsedMs() >= LONGEST_MS) this.end('The conversation ended after ten minutes.');
     else if (this.now() - this.lastSign >= SILENCE_MS) this.end('The conversation ended after 90 seconds of silence.');
   }

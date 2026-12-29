@@ -110,7 +110,7 @@ public sealed class FullCheckEvidence(ProjectRegistry projects, PostMergeRunStor
         return check;
     }
 
-    private static bool IsFull(PostMergeRunRecord run)
+    internal static bool IsFull(PostMergeRunRecord run)
         => run.Kind == "nightly" || run.SuiteSelection is { OmittedSuites.Count: 0 };
 
     /// <summary>

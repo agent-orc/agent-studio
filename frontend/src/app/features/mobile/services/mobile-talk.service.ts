@@ -9,7 +9,7 @@ import type { TalkPerson, TalkTopic } from '../models/talk-topic';
 import { ListenPlayerService } from './listen-player.service';
 import { MobileRouteService } from './mobile-route.service';
 
-/** A short look at another app or a message does not end the conversation; a locked phone is away for longer. */
+/** A short look at another app or a message only pauses the conversation; a locked phone is away for longer. */
 const AWAY_MS = 5000;
 /** A phone takes the microphone away for a moment when the page comes back; a call keeps it. */
 const INTERRUPTED_MS = 2000;
@@ -23,7 +23,8 @@ type TalkWay = 'talk' | 'write';
 
 /**
  * The conversation of the phone view (AGT-5595). A tap on any page starts it, so it lives beside the pages; it ends
- * when the page `#/m/talk` closes, when the phone is locked and when a call takes the microphone.
+ * when the page `#/m/talk` closes, when the phone is locked and when a call takes the microphone. A hidden page sends
+ * no speech, and after a short time away only a tap goes on.
  */
 @Injectable()
 export class MobileTalkService {
@@ -124,6 +125,8 @@ export class MobileTalkService {
     this.visible.set(visible);
     clearTimeout(this.awayTimer);
     if (!visible) {
+      // At once, because nobody knows yet whether the phone is locked.
+      this.voice.pause();
       this.hiddenAt = this.voice.phase() === 'idle' ? null : Date.now();
       if (this.hiddenAt !== null) this.awayTimer = setTimeout(() => this.leave(), AWAY_MS);
       return;

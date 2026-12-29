@@ -17,6 +17,7 @@ internal sealed record PresentationSampleAnswer(string? Text, string? Error);
 internal sealed record PresentationSample(string Question, string Facts, PresentationSampleAnswer Current, PresentationSampleAnswer Draft,
     SampleComparison? Comparison);
 
+/// <summary>The tokens of the calls that ended in time. The usage of the workspace gets a later call from its own transport.</summary>
 internal sealed record PresentationSampleResult(long Tokens, IReadOnlyList<PresentationSample> Samples);
 
 /// <summary>
@@ -64,23 +65,29 @@ internal sealed class PresentationSamples(ITeamMemberPresentations presentations
 
         async Task<PresentationSampleResult> RunAsync()
         {
+            // The calls may run on after the answer, so EndAsync disposes this one.
+            var stop = new CancellationTokenSource();
             string? empty = null;
+            Task<(PresentationSampleAnswer Answer, long Tokens)>[] calls = [];
             try
             {
                 using var limit = new CancellationTokenSource(Limit, clock);
-                using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct, limit.Token);
+                using var ended = CancellationTokenSource.CreateLinkedTokenSource(ct, limit.Token);
                 // Codex runs here in its read-only sandbox and finds no project. Claude gets an empty folder of its own.
                 empty = Directory.CreateTempSubdirectory("studio-tone-sample-").FullName;
                 using var attribution = ModelInvocationPublisher.Attribute(new("team-member", workspaceId, project?.Id, null,
                     Guid.NewGuid().ToString("N"), personId, TeamMember: instanceId));
                 // A host may answer one after another. In this order the first questions have both answers when the time ends.
-                var answers = await Task.WhenAll(Questions.SelectMany(sample => notes.Select(note =>
+                calls = Questions.SelectMany(sample => notes.Select(note =>
                     AskAsync(model, new(route.CliType, route.Model, Prompt(member, note, sample.Facts, sample.Question))
                     {
                         IsExplicitPin = true, ThinkingLevel = route.ThinkingLevel, Timeout = Limit, WorkingDirectory = empty,
                         ClaudeMaxOutputTokens = route.CliType == CliTypes.Claude ? MaxOutputTokens : null,
                         Source = AdHocUsageSources.ToneSample, Project = project?.DisplayName, WorkspaceId = workspaceId, ActorId = personId,
-                    }, stop.Token))).ToArray());
+                    }, stop.Token))).ToArray();
+                // At the time limit the try is over, even while a call takes longer to stop.
+                await Task.WhenAny(Task.WhenAll(calls), Task.Delay(Timeout.InfiniteTimeSpan, ended.Token));
+                var answers = calls.Select(call => call.IsCompletedSuccessfully ? call.Result : (Answer: new(null, TimeLimit), Tokens: 0)).ToArray();
                 return new(answers.Sum(answer => answer.Tokens), Questions.Select((sample, index) =>
                 {
                     var (current, draft) = (answers[index * 2].Answer, answers[index * 2 + 1].Answer);
@@ -91,9 +98,23 @@ internal sealed class PresentationSamples(ITeamMemberPresentations presentations
             finally
             {
                 _trying.TryRemove(personId, out _);
-                if (empty is not null) Remove(empty);
+                _ = EndAsync(calls, stop, empty);
             }
         }
+    }
+
+    /// <summary>Stops the calls that still run and cleans up after the last one. Nobody waits for it, and AskAsync never throws.</summary>
+    private async Task EndAsync(Task[] calls, CancellationTokenSource stop, string? folder)
+    {
+        var all = Task.WhenAll(calls);
+        try
+        {
+            if (!all.IsCompleted) await stop.CancelAsync();
+        }
+        catch (AggregateException error) { logger.LogWarning(error, "tone-sample-stop-failed"); }
+        await all;
+        stop.Dispose();
+        if (folder is not null) Remove(folder);
     }
 
     private void Remove(string folder)

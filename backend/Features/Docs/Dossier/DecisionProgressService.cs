@@ -25,23 +25,27 @@ public sealed class DecisionProgressService(ProjectDocsService docs, TaskScanner
     TimelineLog timeline, DeployService deploy, ProductStateService productState, GoalService goals,
     ILogger<DecisionProgressService> logger)
 {
-    /// <summary>The document with the progress of every confirmed decision entry.</summary>
+    /// <summary>
+    /// The document with the progress of every confirmed decision entry, and with the responsible member
+    /// for the confirmed answers that stand only in the page.
+    /// </summary>
     public WorkbenchListItem Describe(string projectName, WorkbenchListItem document)
     {
-        var answers = Answers(document).Where(answer => answer.Entry is not null).ToArray();
-        if (answers.Length == 0) return document;
+        var answers = Answers(document);
+        if (answers.Count == 0) return document;
         var project = ResolveTaskProject(projects, scanner, projectName, null, allowLegacyProjectAlias: true).Project;
         var live = new Lazy<Func<string, bool?>>(() => project is null ? _ => null : DeployedNow(project.Name));
         var planner = new Lazy<string?>(() => Planner(projectName, document));
-        var byEntry = answers.ToDictionary(answer => answer.Entry!, answer =>
+        var byEntry = answers.Where(answer => answer.Entry is not null).ToDictionary(answer => answer.Entry!, answer =>
         {
             var cards = Cards(answer, project?.WatchPath, live);
             return DecisionProgressPolicy.Of(cards, cards.Count == 0 ? planner.Value : null);
         }, ReferenceEqualityComparer.Instance);
         return document with
         {
-            DecisionEntries = document.DecisionEntries!.Select(entry =>
+            DecisionEntries = document.DecisionEntries?.Select(entry =>
                 byEntry.TryGetValue(entry, out var progress) ? entry with { Progress = progress } : entry).ToArray(),
+            PlannedBy = answers.Any(answer => answer.Entry is null) ? planner.Value : null,
         };
     }
 

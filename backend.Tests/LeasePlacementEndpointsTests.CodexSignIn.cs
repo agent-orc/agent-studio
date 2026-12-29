@@ -2,8 +2,11 @@ extern alias Runner;
 
 using System.Net.Http.Json;
 using System.Text.Json.Nodes;
+using AgentStudio.Cli;
 using AgentStudio.Runner;
 using AgentStudio.RunnerProtocol;
+using AgentStudio.Shared;
+using AgentStudio.Tasks;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -27,6 +30,129 @@ public sealed partial class LeasePlacementEndpointsTests
 
     /// <summary>The clock of the server under test, so a report is fresh when the claim reads it.</summary>
     private TimeProvider? _hostClock;
+
+    [Theory]
+    [InlineData(CliTypes.Claude, ModelIds.ClaudeOpus56, CliTypes.Codex, ModelIds.Gpt62Sol)]
+    [InlineData(CliTypes.Codex, ModelIds.Gpt62Sol, CliTypes.Claude, ModelIds.ClaudeOpus56)]
+    [InlineData(CliTypes.Codex, ModelIds.Gpt62Sol, CliTypes.Codex, ModelIds.Gpt62Sol)]
+    [InlineData(CliTypes.Claude, ModelIds.ClaudeOpus56, null, null)]
+    public async Task Immediate_claim_uses_the_continue_route_or_keeps_the_card_route(
+        string previousCli, string previousModel, string? cliType, string? model)
+    {
+        SeedReviewedRound(previousCli, previousModel);
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId);
+        await PrepareSignInHostAsync(client, http, factory);
+        await AdvertiseRoundHostAsync(http, client, "ok");
+
+        await ContinueReviewedRoundAsync(factory, http, cliType, model);
+        var claim = await ClaimWithSuccessfulPreflightAsync(client, Claim("round"));
+
+        Assert.Equal("LP-ROUND", KeyOf(claim));
+        Assert.Equal((cliType ?? previousCli, model ?? previousModel, cliType is null ? "medium" : "high"),
+            (claim.RunSpec!.CliType, claim.RunSpec.Model, claim.RunSpec.ThinkingLevel));
+        Assert.Equal("Check the result again.", claim.RunSpec.FollowUp!.Prompt.Trim());
+        if (cliType is null) return;
+
+        // A redelivery reads the consumed prompt from disk. Even a leftover
+        // quota marker from the last run must not change the already granted run.
+        QuotaFallbackMarker.Write(Path.Combine(_watchPath, TaskStates.Progress, "LP-ROUND"),
+            new QuotaFallbackRecord { CliType = previousCli, Model = previousModel, ThinkingLevel = "medium" });
+        var replay = await client.ClaimAsync(Claim("round"), CancellationToken.None);
+        Assert.Equal(claim.Lease!.AttemptId, replay.Lease!.AttemptId);
+        Assert.Equal((cliType, model, "high"), (replay.RunSpec!.CliType, replay.RunSpec.Model, replay.RunSpec.ThinkingLevel));
+        Assert.Equal(claim.RunSpec.FollowUp.Prompt, replay.RunSpec.FollowUp!.Prompt);
+    }
+
+    [Theory]
+    [InlineData(CliTypes.Codex)]
+    [InlineData(CliTypes.Claude)]
+    public async Task Continue_checks_capacity_on_the_requested_provider(string cli)
+    {
+        var codex = cli == CliTypes.Codex;
+        if (codex) SeedReviewedRound(CliTypes.Claude, ModelIds.ClaudeOpus56);
+        else SeedReviewedRound(CliTypes.Codex, ModelIds.Gpt62Sol);
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId);
+        await PrepareSignInHostAsync(client, http, factory);
+        await AdvertiseRoundHostAsync(http, client, codex ? "busy" : "ok");
+        if (!codex)
+        {
+            factory.Services.GetRequiredService<ModelSelectionPolicyStore>().SetClaudeParallelLimit(1, _ => { });
+            var leases = factory.Services.GetRequiredService<RunLeaseService>();
+            Assert.True(leases.TryAcquire(new RunLeaseAcquireRequest("OTHER-1", SecondRunner, "other",
+                "other-host", 1, "remote", 600), null, new ProviderLeaseUse(CliTypes.Claude, null)).Granted);
+        }
+
+        await ContinueReviewedRoundAsync(factory, http, cli, codex ? ModelIds.Gpt62Sol : ModelIds.ClaudeOpus56);
+        var result = await client.ClaimAsync(Claim("held"), CancellationToken.None);
+
+        Assert.Equal(RClaimStatus.Empty, result.Status);
+        Assert.Null(QuotaFallbackMarker.TryRead(Path.Combine(_watchPath, TaskStates.Ready, "LP-ROUND")));
+        var card = await TaskAsync(http, "LP-ROUND");
+        Assert.Equal(TaskStates.Ready, (string?)card["state"]);
+        if (codex) Assert.Equal(AllInUse, (string?)card["waitingReason"]);
+        else Assert.Contains(ClaudeParallelCap.Code, (string?)card["waitingReason"], StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(true, System.Net.HttpStatusCode.Conflict, "card-route-refused")]
+    [InlineData(false, System.Net.HttpStatusCode.BadRequest, "invalid-continue-route")]
+    public async Task Refused_route_does_not_queue_the_prompt_or_promote_the_card(
+        bool busy, System.Net.HttpStatusCode status, string error)
+    {
+        SeedReviewedRound(CliTypes.Claude, ModelIds.ClaudeOpus56);
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        http.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+        var scanner = factory.Services.GetRequiredService<TaskScannerService>();
+        var card = Assert.IsType<TaskInfo>(scanner.FindJob("LP-ROUND", _watchPath));
+        using var mark = busy ? LeaseEndpoints.TryEnterCardAdmission(card, "another route edit", out _) : null;
+        if (busy) Assert.NotNull(mark);
+
+        await ContinueReviewedRoundAsync(factory, http, CliTypes.Codex,
+            busy ? ModelIds.Gpt62Sol : ModelIds.ClaudeOpus56, status, error);
+
+        var current = scanner.FindJob("LP-ROUND", _watchPath)!;
+        Assert.Equal(TaskStates.HumanReview, current.State);
+        Assert.Equal((CliTypes.Claude, ModelIds.ClaudeOpus56), (current.CliType, current.Model));
+        Assert.Null(current.PendingIntent);
+        Assert.NotNull(QuotaFallbackMarker.TryRead(current.FolderPath));
+    }
+
+    private void SeedReviewedRound(string cli, string model)
+    {
+        SeedTask(TaskStates.HumanReview, "LP-ROUND");
+        var folder = Path.Combine(_watchPath, TaskStates.HumanReview, "LP-ROUND");
+        PatchCard(folder, card =>
+        {
+            card["cliType"] = cli;
+            card["agent"] = cli;
+            card["model"] = model;
+            card["thinkingLevel"] = "medium";
+        });
+        SessionContinuationLedgerStore.Append(folder, new Contract.SessionContinuationLedgerEntry(
+            "run_earlier", "LP-ROUND", cli, "repo", "/worktree", "branch", null, null, null, null,
+            "fixture-session", "fresh-run", null, false, 0, null, null, null, null, null,
+            new DateTime(2026, 12, 28, 3, 0, 0, DateTimeKind.Utc), Model: model, ThinkingLevel: "medium"));
+        QuotaFallbackMarker.Write(folder, new QuotaFallbackRecord { CliType = cli, Model = model, ThinkingLevel = "medium" });
+    }
+
+    private async Task ContinueReviewedRoundAsync(WebApplicationFactory<Program> factory, HttpClient http,
+        string? cliType, string? model, System.Net.HttpStatusCode expected = System.Net.HttpStatusCode.Accepted,
+        string? error = null)
+    {
+        var scanner = factory.Services.GetRequiredService<TaskScannerService>();
+        Assert.True(factory.Services.GetRequiredService<TaskRunnerService>()
+            .EnsureRunner(scanner.GetWatchPaths().Single(entry => entry.Name == ProjectName)));
+        using var response = await http.PostAsJsonAsync($"/api/tasks/LP-ROUND/continue?project={ProjectName}",
+            new { prompt = "Check the result again.", cliType, model, thinkingLevel = cliType is null ? null : "high" });
+        Assert.Equal(expected, response.StatusCode);
+        if (error is not null)
+            Assert.Equal(error, (string?)JsonNode.Parse(await response.Content.ReadAsStringAsync())!["error"]);
+    }
 
     [Fact]
     public async Task One_sign_in_carries_one_codex_card_and_the_host_gets_the_next_claude_card()
@@ -266,7 +392,22 @@ public sealed partial class LeasePlacementEndpointsTests
     }
 
     /// <summary>One Codex sign-in entry per signal; no signal is a runner that does not report its sign-ins.</summary>
-    private async Task AdvertiseSignInsAsync(HttpClient http, RClient client, string runnerId, params string[] signals)
+    private Task AdvertiseSignInsAsync(HttpClient http, RClient client, string runnerId, params string[] signals)
+        => AdvertiseHostAsync(http, client, runnerId, [], signals);
+
+    private Task AdvertiseRoundHostAsync(HttpClient http, RClient client, string signal)
+        => AdvertiseHostAsync(http, client, RunnerId,
+        [
+            new(Contract.CapabilityProtocol.CliExecution(CliTypes.Claude), "cli-execution", "ready",
+                Version: Contract.ClaudeCliRelease.MinimumVersionForModel(ModelIds.ClaudeOpus56)),
+            new(Contract.CapabilityProtocol.CliExecution(CliTypes.Codex), "cli-execution", "ready",
+                Version: Contract.CodexCliRelease.Gpt62MinimumVersion),
+            new(Contract.CapabilityProtocol.ModelAcceptance(CliTypes.Claude, ModelIds.ClaudeOpus56), "model-acceptance", "ready"),
+            new(Contract.CapabilityProtocol.ModelAcceptance(CliTypes.Codex, ModelIds.Gpt62Sol), "model-acceptance", "ready"),
+        ], [signal]);
+
+    private async Task AdvertiseHostAsync(HttpClient http, RClient client, string runnerId,
+        Contract.AdvertisedCapabilityDto[] capabilities, string[] signals)
     {
         var now = _hostClock!.GetUtcNow().UtcDateTime;
         string[] keys =
@@ -281,7 +422,8 @@ public sealed partial class LeasePlacementEndpointsTests
         (await http.PutAsJsonAsync($"/api/v1/runners/{runnerId}/capabilities", new Contract.CapabilityAdvertisementRequest(
             runnerId, client.RunnerInstanceId, Contract.CapabilityProtocol.CurrentSchemaVersion,
             now, 180, now.Ticks,
-            keys.Select(key => new Contract.AdvertisedCapabilityDto(key, "executor", "ready"))
+            capabilities.UnionBy(keys.Select(key => new Contract.AdvertisedCapabilityDto(key, "executor", "ready")),
+                    capability => capability.Key)
                 .Concat(signals.Select((signal, index) => new Contract.AdvertisedCapabilityDto(
                     $"codex-sign-in:{index + 1}", "codex-sign-in", "ready", Identity: $"{index + 1}", Signal: signal,
                     CredentialHealth: signal == "signed-out" ? "invalid" : "valid"))).ToArray())))

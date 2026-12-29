@@ -311,9 +311,10 @@ public sealed class FollowUpAdmissionServiceTests : IDisposable
     }
 
     [Theory]
-    [InlineData(TaskStates.Ready)]
-    [InlineData(TaskStates.Progress)]
-    public async Task RunnableLanes_ReachTheRunner_InsteadOfTheAdmissionQueue(string lane)
+    [InlineData(TaskStates.Ready, null)]
+    [InlineData(TaskStates.Progress, null)]
+    [InlineData(TaskStates.Ready, "high")]
+    public async Task RunnableLanes_ReachTheRunner_InsteadOfTheAdmissionQueue(string lane, string? level)
     {
         // The admission must stay out of the way of the ordinary local path. To
         // prove the follow-up got past it without spawning a CLI on the test
@@ -329,6 +330,7 @@ public sealed class FollowUpAdmissionServiceTests : IDisposable
 
         var response = await harness.Service.ContinueJobAsync(
             "runnable", "Carry on.", _watchPath,
+            thinkingLevelOverride: level,
             reason: "Retry after the other task completes.",
             triggeredBy: "desktop-client");
 
@@ -337,6 +339,7 @@ public sealed class FollowUpAdmissionServiceTests : IDisposable
         var saved = ReadIntent(Path.Combine(_watchPath, TaskStates.Ready, "runnable"));
         Assert.NotNull(saved);
         Assert.Equal("operator desktop-client", saved!.TriggeredBy);
+        Assert.Equal(level is not null, saved.UseCardRoute);
         Assert.Equal("Retry after the other task completes.", saved.TriggerReason);
     }
 
@@ -692,12 +695,42 @@ public sealed class FollowUpAdmissionServiceTests : IDisposable
         Assert.Equal("intent A", ReadIntent(folder)!.Prompt);
     }
 
+    [Fact]
+    public async Task Failed_round_publication_leaves_the_card_in_review_and_retry_publishes_the_route_with_the_prompt()
+    {
+        const string slug = "route-retry";
+        WriteJob(slug, TaskStates.HumanReview);
+        var folder = Path.Combine(_watchPath, TaskStates.HumanReview, slug);
+        QuotaFallbackMarker.Write(folder, new QuotaFallbackRecord { CliType = CliTypes.Claude });
+        var writer = new FailingPendingIntentWriter { Fail = true };
+        var harness = Build(fileWriter: writer);
+        Task<ContinueJobResponse> Continue() => harness.Service.ContinueJobAsync(slug, "Check the round.", _watchPath,
+            cliTypeOverride: CliTypes.Codex, modelOverride: ModelIds.Gpt62Sol, thinkingLevelOverride: "high");
+
+        var failure = await Assert.ThrowsAsync<TaskOperationException>(Continue);
+        Assert.Equal(500, failure.Status);
+        Assert.Null(ReadIntent(folder));
+        Assert.NotNull(QuotaFallbackMarker.TryRead(folder));
+        Assert.False(Directory.Exists(Path.Combine(_watchPath, TaskStates.Ready, slug)));
+
+        writer.Fail = false;
+        Assert.Equal("queued", (await Continue()).Status);
+        var ready = Path.Combine(_watchPath, TaskStates.Ready, slug);
+        Assert.Null(QuotaFallbackMarker.TryRead(ready));
+        var recovered = Build().Scanner.FindJob(slug, _watchPath)!;
+        Assert.Equal((CliTypes.Codex, ModelIds.Gpt62Sol, "high"),
+            (recovered.CliType, recovered.Model, recovered.ThinkingLevel));
+        Assert.True(recovered.PendingIntent?.UseCardRoute);
+        Assert.Equal("Check the round.", recovered.PendingIntent!.Prompt);
+    }
+
     private sealed class FailingPendingIntentWriter : IAtomicJsonFileWriter
     {
         public bool Fail { get; set; }
         public void Write(string path, string content)
         {
-            if (Fail) throw new IOException("Injected pending-intent publication failure.");
+            if (Fail && Path.GetFileName(path) == "pending-intent.json")
+                throw new IOException("Injected pending-intent publication failure.");
             new AtomicJsonFileWriter().ReplaceExisting(path, content);
         }
     }
