@@ -1384,8 +1384,21 @@ adapter. It creates or reuses `Repair red test: <test>` first in Preparation,
 puts a waiting Ready repair first too, and selects the configured model tier
 for the decision's rung within the economy mode. Review, active coding and
 settled lanes retain their owner. Two consecutive covering passes on tips that
-contain the repair lift the entry. Unselected suites and unknown ancestry do
-not count. The runner supplies suite commands, per-command suite IDs (also for shards
+contain the repair lift the entry. A line stop ends by the same rule: two
+consecutive covering passes in the standard envelope, on tips that contain the
+repair, emit `ResolveLineStop`. A run without a verdict for the single test
+covers it through the suite of the test:
+
+- A base suite runs without being selected, so it never appears in
+  `selectedSuites`. The run covers it when it holds an executed verdict of that
+  suite (AGT-5690). The category recorded on the incident or on a test verdict
+  decides what a base suite is, not its name.
+- Any other suite must be selected and have a verdict.
+
+The suite passed when all its verdicts have exit code 0. A failed suite, a
+missing envelope and unknown ancestry do not count. A stop that was stored
+before a change of this rule needs no edit: the next receipt or the periodic
+check evaluates it again from the retained receipts. The runner supplies suite commands, per-command suite IDs (also for shards
 whose filters are rewritten) and optional bisect parent results so the host can verify coverage and regression evidence mechanically.
 Until RT-6 provides measured canary/reference comparisons, RT-3's run-owned
 envelope is the working standard-envelope assumption. Explicit negative

@@ -751,14 +751,21 @@ public sealed partial class PostMergeIncidentService
     {
         var state = _store.Read(project.Id);
         observations ??= state.Runs;
-        var incident = (state.Incidents ?? []).LastOrDefault(item => item.RepairCardId == entry.Card);
+        // One repair card can serve tests of several suites; the incident of this test names its suite.
+        var repaired = (state.Incidents ?? []).Where(item => item.RepairCardId == entry.Card).ToArray();
+        var suite = entry.SuiteId ?? (repaired.LastOrDefault(item => item.TestId == entry.Test)
+            ?? repaired.LastOrDefault())?.SuiteId;
+        var baseSuite = suite is not null && ((state.Incidents ?? []).Any(item => item.SuiteId == suite
+                && item.SuiteCategory == ProjectTestSuiteCategories.Base)
+            || observations.Any(run => run.TestVerdicts?.Any(test => test.SuiteId == suite
+                && test.SuiteCategory == ProjectTestSuiteCategories.Base) == true));
         var runs = observations.Concat(current is null ? [] : [current]).DistinctBy(run => run.Id)
             .Where(run => run.FinishedAtUtc >= entry.StartedAtUtc && run.Status is "green" or "red" or "inconclusive")
             .OrderByDescending(run => run.FinishedAtUtc);
         var result = new List<(string, RedTestLiftRun)>();
         foreach (var run in runs)
         {
-            if (MeasuredResult(run, entry.Test, entry.SuiteId ?? incident?.SuiteId) is not { } outcome) continue;
+            if (MeasuredResult(run, entry.Test, suite, baseSuite) is not { } outcome) continue;
             result.Add((run.Id, new(outcome, !run.HasMissingEnvelopeEvidence() && EnvelopeMatches(run,
                 observations.FirstOrDefault(previous => previous.Id == entry.EvidenceRunIds.FirstOrDefault())),
                 ContainsRepair(project, entry.Card, run.TipSha))));
@@ -768,8 +775,11 @@ public sealed partial class PostMergeIncidentService
         return result;
     }
 
-    /// <summary>The run's result for one test, or null when the run did not cover it.</summary>
-    private static RedTestResult? MeasuredResult(PostMergeRunRecord run, string testId, string? suite)
+    /// <summary>
+    /// The run's result for one test, or null when the run did not cover it. Base suites run without being
+    /// selected, so an executed verdict covers a <paramref name="baseSuite"/>; any other suite must be selected.
+    /// </summary>
+    private static RedTestResult? MeasuredResult(PostMergeRunRecord run, string testId, string? suite, bool baseSuite = false)
     {
         var test = run.TestVerdicts?.FirstOrDefault(test => test.Test == testId);
         var selected = run.SuiteSelection;
@@ -778,8 +788,8 @@ public sealed partial class PostMergeIncidentService
         var suiteVerdicts = run.Verdicts.Where(verdict => suite is not null && verdict.SuiteId == suite
             || verdict.SuiteId is null && command is not null && (verdict.Command == command
                 || verdict.Command.StartsWith(command + " ", StringComparison.Ordinal))).ToArray();
-        var covered = test is not null || suite is not null
-            && selected?.SelectedSuites.Contains(suite, StringComparer.Ordinal) == true && suiteVerdicts.Length > 0;
+        var covered = test is not null || suite is not null && suiteVerdicts.Length > 0
+            && (baseSuite || selected?.SelectedSuites.Contains(suite, StringComparer.Ordinal) == true);
         if (!covered) return null;
         return test is not null ? Result(test.Attempts.LastOrDefault(attempt => attempt.Sha == run.TipSha
                 && attempt.Phase is PostMergeRunPhases.Initial or PostMergeRunPhases.Repeat)?.Result)
