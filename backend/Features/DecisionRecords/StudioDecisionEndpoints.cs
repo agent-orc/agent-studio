@@ -20,10 +20,10 @@ internal static class StudioDecisionEndpoints
     {
         var records = app.MapGroup(Prefix);
         records.MapGet("/team-changes", (HttpContext context, StudioDecisionStore store,
-            ProjectRegistry projects, AccessSecurityStore security) =>
+            ProjectRegistry projects, AccessSecurityStore security, StudioDesignReferrals referrals) =>
         {
             var owner = StudioDecisionContext.Owner(context, security) is not null;
-            return Results.Ok(TeamEntries(context, store, projects, owner));
+            return Results.Ok(TeamEntries(context, store, projects, owner, referrals));
         }).RequirePermission(IamPermissions.ProjectRead);
 
         // AGT-4976: the decision log filter "Changes": change and team-change records, newest first.
@@ -223,7 +223,7 @@ internal static class StudioDecisionEndpoints
     }
 
     internal static IReadOnlyList<TeamDecisionEntry> TeamEntries(AccessViewer viewer, StudioDecisionStore store,
-        ProjectRegistry projects, bool owner)
+        ProjectRegistry projects, bool owner, StudioDesignReferrals referrals)
     {
         var seen = owner ? store.SeenTeamChanges() : [];
         var team = store.TeamDecisions(approvals: owner)
@@ -250,10 +250,9 @@ internal static class StudioDecisionEndpoints
             .Where(record => record.Status == StudioDecisionStatuses.Open && CanRead(viewer, record, projects))
             .Select(record => new TeamDecisionEntry(record.Id, record.Question, record.Timeline[0].Kind, record.Timeline[0].AtUtc, true, 0, null)
                 { Status = record.Status, AddresseeKind = "owner" });
-        var design = (owner ? store.OpenDesignDecisions() : [])
-            .Where(record => CanRead(viewer, record, projects)
-                && record.Timeline[0].DesignGrounds is { Shadow: false }
-                && record.Status == StudioDecisionStatuses.Open && record.EscalatedToOwner())
+        var design = (owner
+                ? referrals.Current(store.OpenDesignDecisions().Where(record => CanRead(viewer, record, projects)))
+                : [])
             .Select(record => new TeamDecisionEntry(record.Id, record.Question, DesignReviewDecisions.GroundsStep,
                 record.Timeline[0].AtUtc, true, 0, null)
                 { Status = record.Status, AddresseeKind = "owner" });
