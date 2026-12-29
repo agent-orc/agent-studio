@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using AgentRunner;
+using AgentStudio.TaskServer.Contracts;
 using AgentStudio.TestSupport;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
@@ -82,6 +83,44 @@ public sealed class PostMergeCommandDeadlineTests : IDisposable
         Assert.Equal("Post-merge test command exceeded its time limit.", timeout.Message);
         Assert.True(started.Elapsed < TimeSpan.FromSeconds(20), $"The command took {started.Elapsed}.");
         Assert.False(failSafe.IsCancellationRequested);
+    }
+
+    [SkippableTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public async Task Command_failure_survives_an_unreadable_process_list_during_cleanup(bool deadline)
+    {
+        PlatformGate.LinuxOnly("uses a simulated cgroup v2 process list");
+        var list = Path.Combine(_root, "cgroup.procs");
+        File.WriteAllText(list, Environment.ProcessId.ToString());
+        var host = new RunnerOptions
+        {
+            ServerUrl = "http://test/", RunnerId = "runner", RunnerName = "fixture",
+            Hostname = "host", BackendName = "fixture", WorkDir = _root, BaseBranch = "main",
+            PostMergeDedicated = true, CheckContainer = new PostMergeContainer(_root),
+        };
+        using var output = new StringWriter();
+        var worker = new PostMergeRunCommand(new("demo", _root, "http://test/", "develop", "origin", "unused",
+            "window", 1, TimeSpan.Zero, 1, [], false), output, _clock, _http, hostOptions: host);
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var run = worker.RunCommand("touch started && exec sleep 60", TestEnvelope.EmptyEnvironment, stop.Token);
+        try
+        {
+            while (!File.Exists(Path.Combine(_root, "started")))
+            {
+                if (run.IsCompleted) await run;
+                await Task.Delay(20, stop.Token);
+            }
+            File.Delete(list);
+            if (deadline) _clock.Advance(PostMergeDeadline.CommandLimit);
+            else stop.Cancel();
+            Exception primary = deadline
+                ? await Assert.ThrowsAsync<TimeoutException>(() => run)
+                : await Assert.ThrowsAnyAsync<OperationCanceledException>(() => run);
+            Assert.IsType<FileNotFoundException>(primary.Data["ContainerCleanup"]);
+        }
+        finally { stop.Cancel(); }
     }
 
     private PostMergeRunCommand Worker(TextWriter output, TimeSpan? outputDrainLimit = null,

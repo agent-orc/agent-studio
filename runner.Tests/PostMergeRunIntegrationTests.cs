@@ -11,6 +11,7 @@ using Xunit;
 
 namespace AgentRunner.Tests;
 
+[Collection(HostProcessReapCollection.Name)]
 public sealed class PostMergeRunIntegrationTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "post-merge-integration-" + Guid.NewGuid().ToString("N"));
@@ -21,9 +22,10 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
     public async Task Dedicated_read_only_container_runs_a_suite_and_reaps_its_detached_child()
     {
         PlatformGate.LinuxOnly("uses a read-only cgroup v2 mount");
-        var container = PostMergeContainer.Detect(delegated: false, dedicated: true);
-        Skip.If(container is null || !File.ReadLines("/proc/self/mountinfo").Any(line =>
-            line.Contains(" /sys/fs/cgroup ro,", StringComparison.Ordinal)), "Requires a finite read-only container.");
+        Skip.If(!File.ReadLines("/proc/self/mountinfo").Any(line =>
+            line.Contains(" /sys/fs/cgroup ro,", StringComparison.Ordinal))
+            || TestCommandEnvelope.MemoryLimitBytes("/sys/fs/cgroup") is not > 0, "Requires a finite read-only container.");
+        var container = Assert.IsType<PostMergeContainer>(PostMergeContainer.Detect(delegated: false, dedicated: true));
         const string suite = """
             test "$TEST_ENVELOPE_CGROUP" = container && test -d "$HOME" && test -d "$TMPDIR" || exit 1
             node -e '
@@ -36,7 +38,12 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
                 assert.equal(journal.containerCommandId.replaceAll("-", ""), process.env.SharedCompilationId)
               })
             ' || exit 1
-            setsid sleep 300 </dev/null >/dev/null 2>&1 & echo $! > child.pid
+            setsid env -i sh -c 'echo $$ > child.pid; exec /bin/sleep 120' </dev/null >/dev/null 2>&1 &
+            for attempt in 1 2 3 4 5 6 7 8 9 10; do
+              [ -s child.pid ] && break
+              sleep 0.1
+            done
+            test -s child.pid
             """;
         var fixture = DurableFixture(routine: suite, suiteOnly: true);
         var checkout = Path.Combine(_root, "durable");

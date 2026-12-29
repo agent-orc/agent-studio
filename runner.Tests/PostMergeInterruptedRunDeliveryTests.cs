@@ -107,14 +107,15 @@ public sealed partial class PostMergeInterruptedRunDeliveryTests : IDisposable
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task LeftoverProcessesStopBeforeTheResultIsDelivered(bool container)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task LeftoverProcessesStopBeforeTheResultIsDelivered(bool container, bool snapshot)
     {
         if (!OperatingSystem.IsLinux()) return;
         using var studio = await StudioAsync();
         Guid? commandId = container ? Guid.NewGuid() : null;
-        Interrupted(studio, "window", terminal: true, inFlight: true, containerCommandId: commandId);
+        var journal = Interrupted(studio, "window", terminal: true, inFlight: true, containerCommandId: commandId);
         var start = new ProcessStartInfo("sleep", "300") { WorkingDirectory = Checkout };
         RunnerOptions? options = null;
         if (commandId is { } id)
@@ -127,19 +128,40 @@ public sealed partial class PostMergeInterruptedRunDeliveryTests : IDisposable
             };
             // A detached child can leave both the checkout and the command temp root.
             start.WorkingDirectory = _root;
-            start.Environment[TestEnvelope.CompilationId] = id.ToString("N");
+            if (snapshot)
+            {
+                var processes = Path.Combine(_root, "cgroup.procs");
+                File.WriteAllText(processes, Environment.ProcessId.ToString());
+                journal.ContainerProcesses = options.CheckContainer.Snapshot();
+                File.WriteAllText(JournalPath, JsonSerializer.Serialize(journal, new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+                File.Delete(processes);
+                start.Environment.Clear();
+            }
+            else start.Environment[TestEnvelope.CompilationId] = id.ToString("N");
         }
         using var leftover = Process.Start(start)!;
         try
         {
             if (container)
             {
+                var list = Path.Combine(_root, "cgroup.procs");
+                if (snapshot)
+                {
+                    // A placement-only grant cannot sweep the live coding workload.
+                    File.WriteAllText(list, leftover.Id.ToString());
+                    await Scheduler(studio, realCommands: true, options: options).TickAsync(default);
+                    Assert.False(leftover.HasExited);
+                    Assert.True(File.Exists(JournalPath));
+                    Assert.NotNull(studio.Store.Read(ProjectId).ActiveRun);
+                    File.Delete(list);
+                    _occupied = 0;
+                }
                 // A failed enumeration must leave the evidence available for another recovery pass.
                 await Scheduler(studio, realCommands: true, options: options).TickAsync(default);
                 Assert.NotNull(studio.Store.Read(ProjectId).ActiveRun);
                 Assert.True(File.Exists(JournalPath));
                 Assert.False(leftover.HasExited);
-                File.WriteAllText(Path.Combine(_root, "cgroup.procs"), leftover.Id.ToString());
+                File.WriteAllText(list, leftover.Id.ToString());
             }
             var stoppedAtDelivery = false;
             studio.OnReceipt = () => stoppedAtDelivery = leftover.WaitForExit(TimeSpan.FromSeconds(5));
