@@ -143,7 +143,7 @@ internal sealed class OneShotJobAdmission(RunnerOptions options, TaskServerClien
                     throw new InvalidOperationException("One-shot capacity update rejected by claim authority.");
             }
             using var admission = heavy
-                ? await (processAdmission ?? ProviderProcessAdmission.ForHost()).AcquireAsync(request.Cli, true,
+                ? await (processAdmission ?? ProviderProcessAdmission.ForHost(log: log)).AcquireAsync(request.Cli, true,
                     reason => { waited = true; log($"one-shot-job-capacity-wait job={work.JobId} reason={reason}"); },
                     shutdown, (reason, ct) => UpdateCapacityAsync(reason, ct))
                 : null;
@@ -216,7 +216,7 @@ internal sealed class OneShotJobAdmission(RunnerOptions options, TaskServerClien
     {
         var heavy = request.Heavy || SelectionConsumers.IsReview(request.Ledger?.Consumer);
         using var admission = reservedAdmission is null
-            ? await (processAdmission ?? ProviderProcessAdmission.ForHost()).AcquireAsync(request.Cli, heavy,
+            ? await (processAdmission ?? ProviderProcessAdmission.ForHost(log: log)).AcquireAsync(request.Cli, heavy,
                 heavy ? reason => log($"one-shot-job-capacity-wait reason={reason}") : null, ct)
             : null;
         var start = new ProcessStartInfo

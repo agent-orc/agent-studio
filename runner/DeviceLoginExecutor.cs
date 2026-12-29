@@ -390,7 +390,7 @@ public sealed class DeviceLoginPoller(TaskServerClient client, Action<string> lo
             ProviderProcessLease? reservation = null;
             if (claim.Provider == "codex")
             {
-                try { reservation = ProviderProcessAdmission.ForHost().ReserveCodexSignIn(claim.CodexEntryId ?? 1); }
+                try { reservation = ProviderProcessAdmission.ForHost(log: log).ReserveCodexSignIn(claim.CodexEntryId ?? 1); }
                 catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException)
                 {
                     await CompleteAsync(claim.Handle, new("failed", "The Codex sign-in entry could not be opened."));

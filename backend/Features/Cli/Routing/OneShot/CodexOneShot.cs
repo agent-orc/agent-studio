@@ -63,7 +63,8 @@ public sealed class CodexOneShot : ICliOneShot
         string? imageDirectory = null;
         try
         {
-            admission = await ProviderProcessAdmission.ForHost().AcquireAsync(CliTypes.Codex,
+            admission = await ProviderProcessAdmission.ForHost(
+                log: message => _logger.LogInformation("{Message}", message)).AcquireAsync(CliTypes.Codex,
                 request.RequiresHeavyProcess, reason => _logger.LogInformation("Codex capacity wait: {Reason}", reason), ct);
             timeoutCts.CancelAfter(timeout);
             var imagePaths = MaterializeInlineImages(request.InlineImages, out imageDirectory);

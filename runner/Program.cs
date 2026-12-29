@@ -270,7 +270,12 @@ catch (ArgumentException ex) when (ex.ParamName == ProviderProcessAdmission.Code
     Console.Error.WriteLine(ex.Message);
     return 2;
 }
-if (!help) ProviderProcessAdmission.ForHost().MigrateLegacyCodexHome();
+if (!help)
+{
+    var signIns = ProviderProcessAdmission.ForHost(log: Log);
+    signIns.MigrateLegacyCodexHome();
+    signIns.SeparateCodexCredentials();
+}
 
 void Log(string message) => Console.Error.WriteLine($"[{DateTime.UtcNow:HH:mm:ss}] [agent-host] {message}");
 
@@ -307,7 +312,7 @@ ProviderAuthProbe.Shared.UseLauncher(
     {
         var invocation = ProviderAuthProbe.LowPriorityInvocation(fileName, arguments);
         var provider = RunnerCapabilityProbe.Provider(fileName);
-        var pool = provider == "codex" ? ProviderProcessAdmission.ForHost() : null;
+        var pool = provider == "codex" ? ProviderProcessAdmission.ForHost(log: Log) : null;
         using var statusPlace = pool?.TryCodexProbe(1);
         if (pool is not null && statusPlace is null && File.Exists(Path.Combine(pool.EntryOne, "auth.json")))
             return new ProcessResult(1, "", "Codex status probe deferred because all places are in use.");
@@ -337,7 +342,7 @@ ProviderAuthProbe.Shared.UseRealRequest(
     async (fileName, statusArguments, ct) =>
     {
         var provider = RunnerCapabilityProbe.Provider(fileName);
-        using var probePlace = provider == "codex" ? ProviderProcessAdmission.ForHost().TryCodexProbe(1) : null;
+        using var probePlace = provider == "codex" ? ProviderProcessAdmission.ForHost(log: Log).TryCodexProbe(1) : null;
         if (provider == "codex" && probePlace is null)
             return new ProcessResult(1, "", "Codex request probe deferred because no sign-in place is available.");
         using var context = authProbeContexts.Acquire(provider);
@@ -405,7 +410,7 @@ string? ModelProbeCredentialGeneration(string provider)
 RunnerModelAcceptanceProbe.Shared.Configure(
     async (provider, model, ct) =>
     {
-        using var place = provider == "codex" ? ProviderProcessAdmission.ForHost().TryCodexProbe(1) : null;
+        using var place = provider == "codex" ? ProviderProcessAdmission.ForHost(log: Log).TryCodexProbe(1) : null;
         if (provider == "codex" && place is null)
             return new ProcessResult(1, "", "Codex model probe deferred because no sign-in place is available.");
         return await ModelAcceptanceProbeProcess.RunAsync(options, authProbeContexts, provider, model, ct);

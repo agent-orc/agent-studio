@@ -1,12 +1,13 @@
 using System.Runtime.InteropServices;
 
-namespace AgentRunner;
+namespace AgentStudio.CliHosting;
 
 // The statx ABI uses fixed offsets across Linux architectures.
 [StructLayout(LayoutKind.Explicit, Size = 256)]
 internal struct LinuxFileMetadata
 {
     [FieldOffset(0)] public uint Mask;
+    [FieldOffset(16)] public uint Links;
     [FieldOffset(20)] public uint Owner;
     [FieldOffset(24)] public uint Group;
     [FieldOffset(28)] public ushort Mode;

@@ -311,9 +311,11 @@ number. The first place uses `.studio-heavy.lock`, and places 2 through 6 use
 `.studio-heavy-2.lock` through `.studio-heavy-6.lock` as configured. A status
 probe reserves one place. Device login reserves every place on the selected
 entry. Task, probe and review homes require an `auth.json` symbolic link to
-the entry. A worker compares the credential at launch with the file after
-an authentication failure. It retries once after a concurrent renewal, or
-excludes the unchanged credential until a fresh sign-in.
+the entry. At runner start and before a place is taken, an entry whose
+`auth.json` has more than one hard link gets a file of its own, but only while
+all its places are free. A worker compares the credential at launch with the
+file after an authentication failure. It retries once after a concurrent
+renewal, or excludes the unchanged credential until a fresh sign-in.
 
 The detached worker writes its wait to `provider-admission.json` in its worker
 directory. The lease heartbeat sends it as `capacityWait` (reason and start

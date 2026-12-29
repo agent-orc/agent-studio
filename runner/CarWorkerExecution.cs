@@ -147,7 +147,8 @@ internal static class CarWorkerExecution
 
             // A provider probe supplies its own context. Production coding and review
             // workers acquire a sign-in before creating or reopening task state.
-            var pool = processAdmission ?? ProviderProcessAdmission.ForHost(cleanContextUserHome);
+            var pool = processAdmission ?? ProviderProcessAdmission.ForHost(cleanContextUserHome,
+                message => append("system", $"[runner] {message}"));
             DateTime? waitingSince = null;
             void Waiting(string reason)
             {

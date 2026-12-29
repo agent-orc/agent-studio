@@ -1,12 +1,16 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.CliHosting;
 
 /// <summary>Host-local process admission. OS file handles release reservations when a worker exits.</summary>
-public sealed class ProviderProcessAdmission(string codexHome, string claudeHome, TimeProvider? clock = null, int codexLimit = 3)
+public sealed class ProviderProcessAdmission(string codexHome, string claudeHome, TimeProvider? clock = null, int codexLimit = 3,
+    Action<string>? log = null)
 {
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
+    private readonly Action<string> _log = log ?? Console.Error.WriteLine;
+    private readonly ConcurrentDictionary<int, bool> _reportedLinkFailures = new();
 
     public DateTime UtcNow => _clock.GetUtcNow().UtcDateTime;
 
@@ -17,20 +21,25 @@ public sealed class ProviderProcessAdmission(string codexHome, string claudeHome
 
     public const string CodexLimitSetting = "RUNNER_CODEX_RUNS_PER_SIGN_IN";
 
+    private const int MaximumCodexLimit = 6;
+
+    /// <summary>Lets a test observe or interrupt a replacement before its rename.</summary>
+    internal Action? BeforeCredentialPublishForTests { get; init; }
+
     public static int ParseCodexLimit(string? value)
     {
         if (value is null) return 3;
-        if (int.TryParse(value, out var limit) && limit is >= 1 and <= 6) return limit;
+        if (int.TryParse(value, out var limit) && limit is >= 1 and <= MaximumCodexLimit) return limit;
         throw new ArgumentException("Expected an integer from 1 to 6.", CodexLimitSetting);
     }
 
-    public static ProviderProcessAdmission ForHost(string? userHome = null)
+    public static ProviderProcessAdmission ForHost(string? userHome = null, Action<string>? log = null)
     {
         var home = userHome ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         return new(
             (userHome is null ? Environment.GetEnvironmentVariable("CODEX_HOME") : null) ?? Path.Combine(home, ".codex"),
             (userHome is null ? Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR") : null) ?? Path.Combine(home, ".claude"),
-            codexLimit: ParseCodexLimit(Environment.GetEnvironmentVariable(CodexLimitSetting)));
+            codexLimit: ParseCodexLimit(Environment.GetEnvironmentVariable(CodexLimitSetting)), log: log);
     }
 
     private string PoolDirectory => codexHome.TrimEnd(Path.DirectorySeparatorChar) + "-sign-ins";
@@ -99,6 +108,7 @@ public sealed class ProviderProcessAdmission(string codexHome, string claudeHome
                 ?? throw new ArgumentException("Unknown Codex sign-in entry.", nameof(entryId));
         }
         CreatePrivateDirectory(home);
+        SeparateCodexCredential(entryId, home);
         var handles = new List<FileStream>();
         try
         {
@@ -116,6 +126,69 @@ public sealed class ProviderProcessAdmission(string codexHome, string claudeHome
                 foreach (var handle in handles) handle.Dispose();
         }
     }
+
+    /// <summary>
+    /// Runner start: give every entry whose <c>auth.json</c> still has hard links from task homes a
+    /// file of its own. An entry in use is left for the next start of a process.
+    /// </summary>
+    public void SeparateCodexCredentials()
+    {
+        foreach (var (id, home) in CodexHomes())
+            if (Directory.Exists(home)) SeparateCodexCredential(id, home);
+    }
+
+    /// <summary>
+    /// Replaces a hard-linked credential only while this call holds all places of the entry. A
+    /// process from before the update can run on a task home with a hard link to the old file. It
+    /// holds a place, so its file stays shared with the entry until it ends: it keeps its access,
+    /// and a token it refreshes is still the token of the entry. Later, unused homes keep the old
+    /// file. Their copy is never read back, and a reused home is linked to the entry again.
+    /// </summary>
+    private void SeparateCodexCredential(int id, string home)
+    {
+        var places = new List<FileStream>();
+        try
+        {
+            var auth = SharedCredentialFile.Resolve(Path.Combine(home, "auth.json"));
+            var temporary = SharedCredentialFile.TemporaryPath(auth);
+            if (SharedCredentialFile.CountLinks(auth) <= 1 && !File.Exists(temporary)) return;
+            // A worker started under a higher limit can hold a place above the present one.
+            for (var index = 0; index < MaximumCodexLimit; index++)
+                if (TryPlace(home, index) is { } place) places.Add(place);
+            var before = SharedCredentialFile.CountLinks(auth);
+            var separation = DecideSeparation(before, places.Count);
+            if (separation == Separation.Wait) return;
+            File.Delete(temporary);
+            if (separation == Separation.RemoveLeftover) return;
+            if (SharedCredentialFile.TryReplaceWithOwnFile(auth, BeforeCredentialPublishForTests))
+                _log($"Codex sign-in {id}: auth.json now has a file of its own, hard links before {before}, after {SharedCredentialFile.CountLinks(auth)}.");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // The rename is the only change to auth.json, so the entry has a complete file on every
+            // path. The next start of a process repeats the check.
+            if (_reportedLinkFailures.TryAdd(id, true))
+                _log($"Codex sign-in {id}: the hard-link check of auth.json did not finish ({ex.GetType().Name}).");
+        }
+        finally
+        {
+            foreach (var place in places) place.Dispose();
+        }
+    }
+
+    internal enum Separation { Wait, RemoveLeftover, Replace }
+
+    /// <summary>
+    /// A replacement holds all places. With at least one place in hand no other replacement runs,
+    /// so a temporary file is the rest of an interrupted one.
+    /// </summary>
+    internal static Separation DecideSeparation(uint links, int heldPlaces)
+        => heldPlaces switch
+        {
+            0 => Separation.Wait,
+            MaximumCodexLimit when links > 1 => Separation.Replace,
+            _ => Separation.RemoveLeftover,
+        };
 
     private static FileStream? TryPlace(string home, int index)
         => TryLock(Path.Combine(home, index == 0 ? ".studio-heavy.lock" : $".studio-heavy-{index + 1}.lock"));
@@ -142,6 +215,7 @@ public sealed class ProviderProcessAdmission(string codexHome, string claudeHome
 
     private ProviderProcessLease? TryOnePlace(string home, int id)
     {
+        SeparateCodexCredential(id, home);
         for (var index = 0; index < codexLimit; index++)
         {
             var handle = TryPlace(home, index);
