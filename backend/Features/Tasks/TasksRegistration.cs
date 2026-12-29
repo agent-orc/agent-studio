@@ -69,6 +69,7 @@ internal static class TasksRegistration
         registrations.AddSingleton<DecisionCardService>();
         registrations.AddSingleton<AgentStudio.DecisionRecords.StudioVersionCapture>();
         registrations.AddSingleton<AgentStudio.DecisionRecords.StudioDecisionStore>();
+        registrations.AddSingleton<AgentStudio.DecisionRecords.StudioDesignReferrals>();
         registrations.AddSingleton<AgentStudio.DecisionRecords.StudioVersionReader>();
         registrations.AddSingleton<AgentStudio.DecisionRecords.StudioDecisionCostService>();
 
