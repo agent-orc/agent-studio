@@ -59,7 +59,7 @@ const SURENESS: NowResponse = {
   ...HEALTHY,
   quickChanges: [
     { project: 'Website', target: 'Beta', percent: 90, open: 5, estimate: true, lastFullCheckAt: '2026-12-26T22:10:00Z' },
-    { project: 'Agent Studio', target: 'Master', percent: 97, open: 3, estimate: false, lastFullCheckAt: '2026-12-27T08:15:00Z' },
+    { project: 'Agent Studio', target: 'Master', percent: 97, open: 3, estimate: false, lastFullCheckAt: '2026-12-27T08:15:00Z', coveredDays: 23 },
     { project: 'Shop', target: 'Beta', percent: 100, open: 0, estimate: true, lastFullCheckAt: null },
   ],
 };
@@ -351,7 +351,7 @@ test('says how sure the live versions with quick changes are (AGT-5585)', async 
   await page.clock.runFor(20_000);
   await expect(section.locator('.m-row')).toHaveText([
     /Website, Beta\s*90 % sure, estimate\s*5 open changes\. Last full check on Saturday, 23:10\./,
-    /Agent Studio, Master\s*97 % sure\s*3 open changes\. Last full check today at 09:15\./,
+    /Agent Studio, Master\s*97 % sure, test runs of 23 days\s*3 open changes\. Last full check today at 09:15\./,
     /Shop, Beta\s*100 % sure, estimate\s*No open change\. No full check yet\./,
   ]);
   await expectFits(page);

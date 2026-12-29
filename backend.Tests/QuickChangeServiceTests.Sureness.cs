@@ -111,8 +111,41 @@ public sealed partial class QuickChangeServiceTests
                 [new(QuickChangeStates.Live, Now)]));
     }
 
-    /// <summary>200 changes on develop with a full check; two of them had a confirmed fault.</summary>
-    private void OnePercent()
+    [Fact]
+    public async Task Two_hundred_checked_changes_with_two_faults_are_one_percent_when_the_first_check_does_not_say_where_it_began()
+    {
+        StaticBeta();
+        OnePercent(firstCheckNamesItsStart: false);
+        Open(5);
+
+        // The estimate of 2 percent would hold the sixth change.
+        await LiveAsync("QC-6");
+
+        Assert.Equal((94, 6, 0), (Beta.Percent, Beta.Open, Beta.Waiting));
+    }
+
+    [Fact]
+    public void When_the_kept_runs_are_younger_than_sixty_days_the_figure_names_their_period()
+    {
+        StaticBeta();
+        OnePercent(firstCheckNamesItsStart: false);
+        _clock.Advance(TimeSpan.FromDays(30));
+        Assert.Equal((200, 30), (Figures.Read(Project)!.Rate!.Changes, Figures.Read(Project)!.Rate!.CoveredDays));
+
+        // More runs than Studio keeps push out the two that covered the 30 days.
+        var tip = Git("rev-parse", "develop").Trim();
+        for (var i = 0; i < 512; i++) TestRun("later-" + i, tip, "green", omitted: "integration");
+        _clock.Advance(TimeSpan.FromDays(7));
+
+        Assert.Equal(7, Figures.Read(Project)!.Rate!.CoveredDays);
+    }
+
+    /// <summary>
+    /// 200 changes on develop with a full check; two of them had a confirmed fault.
+    /// Without a named start the first change has a check of its own, and that run
+    /// does not say where its changes begin.
+    /// </summary>
+    private void OnePercent(bool firstCheckNamesItsStart = true)
     {
         var from = Git("rev-parse", "develop").Trim();
         var import = string.Concat(Enumerable.Range(1, 200).Select(i =>
@@ -133,6 +166,7 @@ public sealed partial class QuickChangeServiceTests
         var changes = Git("rev-list", from + "..develop").Split('\n', StringSplitOptions.RemoveEmptyEntries);
         Assert.Equal(200, changes.Length);
 
+        if (!firstCheckNamesItsStart) TestRun("first", changes[^1], "green");
         var started = _clock.GetUtcNow();
         var run = new PostMergeRunRecord("history", Project, "nightly", changes[0], from, null, null, 0, ["true"], [], "running", started, null);
         Assert.NotNull(Tests.Record(ProjectId, run));

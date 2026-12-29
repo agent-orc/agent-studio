@@ -2,8 +2,11 @@
 export interface QuickChangeFigureView {
   goal: number;
   holdLine: number;
-  /** Null until Studio counted the changes for the first time after its start. */
-  rate: { percent: number; changes: number; faults: number; estimate: boolean } | null;
+  /**
+   * Null until Studio counted the changes for the first time after its start. `coveredDays` is set when the kept
+   * test runs cover less than 60 days; absent in an older answer.
+   */
+  rate: { percent: number; changes: number; faults: number; estimate: boolean; coveredDays?: number | null } | null;
   lastFullCheckAtUtc: string | null;
   /** Empty while quick changes are off and none is open. */
   targets: QuickChangeTargetFigure[];

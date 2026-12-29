@@ -50,6 +50,14 @@ export class ProjectQuickChangeFigureComponent {
     return (view?.targets ?? []).map(target => ({ ...target, state: state(target, view!.goal), changes: changes(target) }));
   });
 
+  /** What the figure rests on when that is less than 60 days of measured changes. */
+  protected readonly basis = computed(() => {
+    const rate = this.view()?.rate;
+    const days = rate?.coveredDays;
+    return [rate?.estimate ? 'estimate' : '', days ? `test runs of ${days} ${days === 1 ? 'day' : 'days'}` : '']
+      .filter(Boolean).join(', ');
+  });
+
   constructor() {
     effect(() => {
       const project = this.project();
