@@ -19,9 +19,9 @@ namespace AgentStudio.Tests;
 
 /// <summary>
 /// Focused runtime census of the known Git read violators (AGT-3321, Git facts
-/// S1, step 3). Each scenario boots a fresh host over the shared 3,000-card
-/// <see cref="GitFactsBoardFixture"/>, clears the process-wide toplevel cache,
-/// and issues the requests the Studio sends for that family. A per-host
+/// S1, step 3). The scenarios run over the shared 3,000-card
+/// <see cref="GitFactsBoardFixture"/>. Each one clears the process-wide toplevel
+/// cache and issues the requests the Studio sends for its family. A per-host
 /// <see cref="IGitReadRequestObserver"/> captures every GET with its route
 /// template and Git commands.
 ///
@@ -32,16 +32,40 @@ namespace AgentStudio.Tests;
 /// the census marks <c>measured-zero</c> start no Git, and that every frozen
 /// exception route is exercised. The census hosts boot quietly
 /// (<see cref="GitReadCensusHost.QuietBoot"/>, AGT-3567): without the one-time
-/// repair sweeps and the run-liveness adoption, so each of the 26 host starts
-/// scans the board once instead of three times. Neither starts a request.
+/// repair sweeps and the run-liveness adoption, so each host scans the board
+/// once instead of three times. Neither starts a request.
 /// Set <c>GIT_READ_CENSUS_OUT</c> to a file to
 /// append one JSON line of evidence per request (method, route template,
 /// scenario, spawns, commands, owner, removal slice).</para>
 /// </summary>
 [Collection(GitFactsCollection.Name)]
 [Trait("Category", "Guard")]
-public sealed class GitReadSpawnCensusTests(GitFactsBoardFixture board, ITestOutputHelper output)
+public sealed class GitReadSpawnCensusTests(GitFactsBoardFixture board, ITestOutputHelper output,
+    GitReadSpawnCensusTests.PublishedCatalogue catalogue)
+    : IClassFixture<GitReadSpawnCensusTests.PublishedCatalogue>
 {
+    // Only the published, read-only catalogue is common. GetCold still boots
+    // a separate host for each first read. A checkout change, branch pin or
+    // background producer needs its own host and observer.
+    public sealed class PublishedCatalogue(GitFactsBoardFixture board) : IAsyncLifetime
+    {
+        private GitReadCensusHost? _host;
+
+        public Task InitializeAsync() => Task.CompletedTask;
+
+        internal GitReadCensusHost ForScenario()
+        {
+            _host ??= new GitReadCensusHost(board, settings: GitReadCensusHost.QuietBoot);
+            _host.ClearRecords();
+            return _host;
+        }
+
+        public async Task DisposeAsync()
+        {
+            if (_host is not null) await _host.DisposeAsync();
+        }
+    }
+
     public static TheoryData<string> Scenarios
     {
         get
@@ -58,7 +82,9 @@ public sealed class GitReadSpawnCensusTests(GitFactsBoardFixture board, ITestOut
     {
         var scenario = GitReadSpawnScenarios.All.Single(candidate => candidate.Name == name);
         GitReadCensusHost.ResetToplevelCache(board);
-        await using var host = new GitReadCensusHost(board, settings: GitReadCensusHost.QuietBoot);
+        await using var isolated = scenario.PublishedCatalogue
+            ? null : new GitReadCensusHost(board, settings: GitReadCensusHost.QuietBoot);
+        var host = isolated ?? catalogue.ForScenario();
         await scenario.Run(host);
         GitReadCensusEvidence.Append(scenario, host.Records);
 
@@ -95,7 +121,8 @@ public sealed class GitReadSpawnCensusTests(GitFactsBoardFixture board, ITestOut
 
 /// <summary>One family's requests and the route templates they may reach.</summary>
 public sealed record GitReadSpawnScenario(
-    string Name, string Family, IReadOnlySet<string> Routes, Func<GitReadCensusHost, Task> Run);
+    string Name, string Family, IReadOnlySet<string> Routes, Func<GitReadCensusHost, Task> Run,
+    bool PublishedCatalogue = false);
 
 /// <summary>
 /// The measured scenarios. Their declared routes are the census's evidence for
@@ -275,7 +302,7 @@ public static class GitReadSpawnScenarios
                     await host.Get($"{project}/wiki/revisions/{host.Board.ReviewCommits[1]}/{page}");
                 }
             }),
-        Scenario("Focus graph: cold and published catalogue", "R13",
+        CatalogueScenario("Focus graph: cold and published catalogue", "R13",
             [Wiki + "/focus-graph"],
             async host =>
             {
@@ -286,7 +313,7 @@ public static class GitReadSpawnScenarios
                 using var response = await host.Get(url);
                 Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             }),
-        Scenario("Brief decision list: cold and published catalogue", "R13",
+        CatalogueScenario("Brief decision list: cold and published catalogue", "R13",
             ["/api/operator/attention/brief"],
             async host =>
             {
@@ -296,7 +323,7 @@ public static class GitReadSpawnScenarios
                 using var response = await host.Get("/api/operator/attention/brief");
                 Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             }),
-        Scenario("Phone page of a card: cold and published catalogue", "R13",
+        CatalogueScenario("Phone page of a card: cold and published catalogue", "R13",
             ["/api/operator/cards/{key}/brief"],
             async host =>
             {
@@ -308,7 +335,7 @@ public static class GitReadSpawnScenarios
                 using var response = await host.Get(url);
                 Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             }),
-        Scenario("Team view: cold and published catalogue", "R13",
+        CatalogueScenario("Team view: cold and published catalogue", "R13",
             ["/api/workspaces/{id}/team-members/brief", "/api/workspaces/{id}/team-members/brief/archive",
              "/api/workspaces/{id}/team-members/brief/goals/{projectId}/{key}",
              "/api/workspaces/{id}/team-members/brief/members/{instanceId}"],
@@ -527,6 +554,9 @@ public static class GitReadSpawnScenarios
     public static readonly IReadOnlySet<string> Routes =
         All.SelectMany(scenario => scenario.Routes).ToHashSet(StringComparer.Ordinal);
 
+    private static GitReadSpawnScenario CatalogueScenario(string name, string family, string[] routes, Func<GitReadCensusHost, Task> run)
+        => Scenario(name, family, routes, run) with { PublishedCatalogue = true };
+
     private static GitReadSpawnScenario Scenario(string name, string family, string[] routes, Func<GitReadCensusHost, Task> run)
         => new(name, family, routes.ToHashSet(StringComparer.Ordinal), run);
 
@@ -610,6 +640,7 @@ public sealed class GitReadCensusHost : IAsyncDisposable
     public HttpClient Client => _client;
     public string ProjectId { get; }
     public IReadOnlyList<GitReadRequestRecord> Records => _observer.Records.ToArray();
+    internal void ClearRecords() => _observer.Records.Clear();
 
     public string TaskUrl(string id, string resource, string extraQuery = "")
         => $"/api/tasks/{id}{(resource.Length == 0 ? "" : "/" + resource)}{Board.Query}{extraQuery}";

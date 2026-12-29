@@ -488,6 +488,16 @@ and the legacy `POST /api/runner/lease/release` (`RunLeaseReleaseRequest`).
 | `runner-salvage-failed` | The prelaunch worktree salvage failed before an agent process started. |
 | `runner-results-handling-failed` | Preparing or repairing the task results directory failed before launch. |
 
+Before the coding worker starts, the runner requests each distinct attachment
+named by the round. HTTP 404 adds one log entry with the card key and file name
+and one sentence to the CLI prompt per missing file. The runner continues with
+the other files. Any other download error stops launch. For an unexpected
+preparation error the durable runner sends
+`runner-environment-preparation-failed` and a short diagnostic on the fenced
+release. The legacy runner sends `EnvironmentFailure` and the reason on
+completion. Both use the budget above. Stop requests, lost leases, shutdown,
+and typed refusals keep their existing handling.
+
 When the project reader refuses an unsupported field, schema version, or required
 capability during preparation, the runner sends
 `outcome: "project-definition-incompatible"` and includes the parser finding in
@@ -636,6 +646,24 @@ sudo npm install --global --prefix /usr/local \
 npx playwright install --with-deps chromium
 ```
 
+## Link to one host
+
+`#/workspace/settings/remote-hosts?host=<host id or client id>` opens the
+Execution Hosts page with that host selected. On a narrow screen it opens the
+host detail instead of the list. One more parameter unfolds a section of the
+host and scrolls it into view:
+
+| Parameter | Section |
+|---|---|
+| `section=credentials` | Credentials, with **Add Codex sign-in** for an owner |
+| `view=telemetry` | System load |
+| `link=<kind>` | Connection |
+| `capability=<key>` | Capabilities, at that capability |
+
+**Add Codex sign-in** needs a host that reports at least one
+`codex-sign-in:<entry-number>` capability. The Credentials section says so when
+the host reports none.
+
 ## CLI versions and updates
 
 Execution Hosts lists Codex CLI, Claude Code, and any agy installation
@@ -758,9 +786,12 @@ AGT-3689 added the `differs` state and the review image identity.
 
 Cards graded off Stable (AGT-3845): when a review role grades a card while it
 does not run the Stable build, the grade report records a `workerReleaseStable`
-sentence. Execution Hosts lists every card whose newest Remote Review grade
-carries one, with a link to the card
-(`GET /api/v1/management/host-releases/off-stable-grades`). On a Human Review
+sentence. Execution Hosts counts every card whose newest Remote Review grade
+carries one, in a folded line below the hosts
+(`GET /api/v1/management/host-releases/off-stable-grades`). Opened, the line
+lists the cards that are not accepted or archived, newest grade first and 20 at
+a time, with a link to each card; accepted and archived cards are only counted.
+On a Human Review
 card the same sentence shows next to the acceptance controls with
 **Review again on the current build**, which reviews every aspect of the same
 delivery again (`POST /api/tasks/{id}/content-review?scope=full`). The card

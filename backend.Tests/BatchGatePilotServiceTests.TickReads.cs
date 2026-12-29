@@ -232,6 +232,9 @@ public sealed class BatchGatePilotTickReadTests(ITestOutputHelper output) : Batc
     // parents whose child ended red or abandoned.
     private void AddSettledHistory(BatchGateStore store, BatchGateManifest template)
     {
+        // Seed the same thousand real manifests and journals. These ticks measure
+        // directory scans and parses, with no power failure during history setup.
+        AgentStudio.Infrastructure.Persistence.AtomicJsonFileWriter.SuspendDiskFlushForTests();
         for (var index = 0; index < StandaloneBatches; index++)
             Settle(store, template with { BatchId = Guid.NewGuid().ToString("N") }, BatchPhase.Abandoned);
         for (var index = 0; index < IsolatedParents; index++)

@@ -83,7 +83,8 @@ public static class IamEndpoints
             AgentStudio.QualityStudio.QualityStudioRevokeOutbox revokes) =>
             AccessSecurityEndpoints.Execute(() =>
             {
-                store.RemoveBinding(id, Require(context, store, IamPermissions.AccessManage));
+                var actor = RequirePerson(context, store, IamPermissions.AccessManage);
+                store.RemoveBinding(id, actor.User.Id, actor);
                 RevokeUsers(store, revokes);
                 return Results.NoContent();
             })).RequirePermission(IamPermissions.AccessManage);

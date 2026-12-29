@@ -6,6 +6,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using AgentStudio.Projects;
 using AgentStudio.Pipeline;
+using AgentStudio.Security;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.Extensions.Logging.Abstractions;
 using AgentStudio.Prompts;
@@ -71,9 +72,6 @@ public partial class ProjectRunner
     private static readonly Regex CompactTokenValueRegex = new(
         @"(?<value>\d+(?:[.,]\d+)?)\s*(?<suffix>[kKmM])?",
         RegexOptions.Compiled);
-    private static readonly Regex AbortEvidenceCredentialRegex = new(
-        @"(?i)(?:sk-[a-z0-9_-]{12,}|gh[opusr]_[a-z0-9_]{12,}|(?:api[_-]?key|access[_-]?token|authorization|password|secret)\s*[:=]\s*\S+)",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
     private static readonly Regex GitMutationCommandRegex = new(
         @"(?:^|[`""'\s>$:])git\s+(?:-C\s+\S+\s+)?(?:commit|push)\b",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
@@ -8664,12 +8662,12 @@ public partial class ProjectRunner
     }
 
     /// <summary>Joins the tail of the live CLI output for abort-review evidence.</summary>
-    private static string BuildCliOutputTail(List<CliOutputLine> lines, int maxLines = 60)
+    internal static string BuildCliOutputTail(List<CliOutputLine> lines, int maxLines = 60)
     {
         if (lines == null || lines.Count == 0) return "(no CLI output captured)";
         var start = Math.Max(0, lines.Count - maxLines);
         var window = string.Join("\n", lines.Skip(start).Select(l =>
-            AbortEvidenceCredentialRegex.Replace(l.Text ?? string.Empty, "[omitted: secret]")));
+            CredentialPattern.Credential.Replace(l.Text ?? string.Empty, "[omitted: secret]")));
         const int maxBytes = 8 * 1024;
         if (Encoding.UTF8.GetByteCount(window) <= maxBytes) return window;
         window = window[^Math.Min(window.Length, maxBytes)..];

@@ -1,0 +1,10 @@
+[Unit]
+Description=Start the installed Studio server unit for the requested commit
+
+[Service]
+Type=oneshot
+ExecStart=/opt/agent-studio-deploy/current/deploy/compose/scripts/studio-quick --dispatch
+TimeoutStartSec=95min
+ProtectSystem=strict
+ReadWritePaths=/var/lib/agent-studio-quick
+NoNewPrivileges=true

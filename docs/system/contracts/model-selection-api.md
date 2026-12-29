@@ -297,6 +297,25 @@ longer known. A move that has already ended is returned unchanged with HTTP
 The Operations Distribution view lists the `active` records under
 "Review steps" and offers this undo.
 
+## Quota outlook evidence (AGT-5553)
+
+`GET /api/cli/quota/outlook` and the `readings` of a distribution round rate
+each window's reading in `evidence`. A missing projection is a separate fact:
+`projectedAtResetPct` and `unusedAtResetPoints` are null and
+`projectionWarning` says why.
+
+| `evidence` | Meaning | Projection |
+|---|---|---|
+| `fresh` | The reading is confirmed and current. | Present, or null with the warning `Too early in the window for a projection.` in the first quarter of the window. Without a reset time or a known window length the warning is `Insufficient evidence for a projection.` |
+| `suspicious` | The reading is not confirmed: the reset time moved before a reset was observed or conflicts with the observed window start, or a usage drop awaits its confirmation probe. | Null. |
+| `stale` | The reading is no longer current or its window has reset. | Null. |
+| `missing` | The window has no usage value. | Null. |
+
+`headroomPoints`, `resetAt` and `hoursToReset` stay available without a
+projection. Admission and claims do not read this value. They keep their own
+projection check, which ignores a window this young and records its
+`projectionWarning` as before.
+
 ## Distribution rounds and the mode switch (AGT-5246)
 
 The workspace policy (`model-selection-policy.json`) holds
@@ -328,7 +347,10 @@ and allowances. A round moves at most 10 routes. It evaluates
 `QuotaDistributionPolicy` and then `QuotaDistributionRoundPolicy`.
 
 - Fewer than two providers with fresh readings skip the round with reason
-  `single-provider`, as on a Codex-only installation. A skipped round writes
+  `single-provider`, as on a Codex-only installation. A confirmed reading
+  counts as fresh from the start of a window, also while the window is too
+  young for a projection (see
+  [Quota outlook evidence](#quota-outlook-evidence-agt-5553)). A skipped round writes
   no decision record. Consecutive skips for the same reason share one round
   file and count `repeats`.
 - `shadow` writes the decision record with `applied: false` and applies

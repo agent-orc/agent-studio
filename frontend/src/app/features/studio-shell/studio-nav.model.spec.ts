@@ -101,7 +101,7 @@ describe('Increment 3 shell mapping (AGT-5019)', () => {
 
   it('lists Improvements first under Insights while the item still opens Cycle time (AGT-5423)', () => {
     const insights = studioNavItem('insights');
-    expect(insights.views.map(view => view.label)).toEqual(['Improvements', 'Cycle time', 'Token usage', 'Graph']);
+    expect(insights.views.map(view => view.label)).toEqual(['Improvements', 'Builds & tests', 'Cycle time', 'Token usage', 'Graph']);
     expect(insights.views[0].target).toEqual({ kind: 'hub', section: 'improvements' });
     expect(insights.operatorOnly).toBe(true);
     expect(studioNavStartTarget('insights')).toEqual({ kind: 'hub', section: 'cycle-time' });

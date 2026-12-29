@@ -147,9 +147,107 @@ class Quick:
         return job
 
     def report(self, job, state, reason=None):
-        self.call("POST", f"/api/instance/quick/{quote(job['id'], safe='')}/report", {
+        body = {
             "state": state, "currentSiteSha256": deploy.live_target(self.web_live), "reason": reason,
-        }).close()
+        }
+        if job.get("serverCommit") and state == "succeeded":
+            body["serverCommit"] = job["serverCommit"]
+        self.call("POST", f"/api/instance/quick/{quote(job['id'], safe='')}/report", body).close()
+
+    def server(self, job):
+        """Persist the handoff before letting the path unit see it. Resume the same ID after a stop."""
+        if not re.fullmatch(r"[a-f0-9]{32}", job["id"]):
+            raise Refusal("Invalid server job ID.")
+        commit = deploy.revision(job["serverCommit"])
+        deploy.revision(job["previousServerCommit"])
+        if job["kind"] == "switch" and job["previousServerCommit"] != job["baseCommit"]:
+            raise Refusal("The trial belongs to a different live version.")
+        folder = self.state / job["id"]
+        step = folder / "result.json"
+        if (folder / "started").exists() and not (folder / "ended").exists() and not (self.state / "pending").exists():
+            raise Unavailable("The server job has no final receipt.")
+        if not step.exists():
+            if deploy.live_target(self.web_live) != job["previousSiteSha256"]:
+                raise Refusal("The web link changed before the server handoff.")
+            if job["siteSha256"] and job["siteSha256"] != job["previousSiteSha256"]:
+                self.provide(job, job["siteSha256"])
+                previous = job["previousSiteSha256"]
+                if previous and (self.web_live / previous).is_dir():
+                    carry_open_tabs(self.web_live / previous, self.web_live / job["siteSha256"])
+            try:
+                with (self.journal / "lock").open("rb") as lock:
+                    self.take(lock)
+                    self.report(job, "switching")
+            except Busy as busy:
+                self.report(job, "busy", str(busy))
+                return False
+            folder.mkdir(mode=0o700, exist_ok=True)
+            check = job.get("shortCheck")
+            if job["kind"] == "switch":
+                if not check or not check["runId"] or not check["steps"] or any(
+                        item["result"] != "passed" for item in check["steps"]):
+                    raise Refusal("The short check is not green.")
+                url = f"/api/instance/quick/{job['id']}/bundle"
+                with self.call("GET", url) as response, (folder / "commit.bundle").open("wb") as stream:
+                    shutil.copyfileobj(response, stream)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+            deploy.write_catalog_file(step, {
+                "commit": commit, "result": "green" if check else "restore",
+                "steps": check["steps"] if check else [], "runId": check["runId"] if check else None,
+                "previous": job["previousServerCommit"], "kind": job["kind"],
+            })
+        # The path unit consumes this file. The step files and final receipt survive an API outage.
+        request = self.state / "pending"
+        if not request.exists() and not (folder / "ended").exists():
+            deploy.write_catalog_file(request, {"id": job["id"], **json.loads(step.read_text())})
+        for name in ("trial", "waiting", "restart"):
+            if (folder / "cancelled").exists():
+                break
+            if not (folder / name).exists():
+                break
+            ack = folder / (name + ".sent")
+            if not ack.exists():
+                try:
+                    self.report(job, name)
+                except JobClosed:
+                    if name != "restart":
+                        raise
+                    deploy.write_catalog_file(folder / "cancelled", {"reason": "The check changed before the restart."})
+                    break
+                deploy.write_catalog_file(ack, {"sent": True})
+        if not (folder / "ended").exists() or request.exists():
+            return False
+        # Re-read health after a stop. A successful unit exit alone is insufficient.
+        with self.call("GET", "/healthz") as health:
+            if health.status != 200:
+                return False
+            live = health.headers.get("X-Agent-Studio-Commit")
+        if live == commit:
+            receipt = json.loads((folder / "ended").read_text())
+            if receipt["result"] != "success":
+                raise Unavailable("The new image is visible but the server job needs recovery.")
+            if not (folder / "restart.sent").exists():
+                raise Unavailable("The switch needs recovery before confirmation.")
+            with (self.journal / "lock").open("rb") as lock:
+                try:
+                    self.take(lock)
+                except Busy:
+                    return False
+                if job["siteSha256"] != job["previousSiteSha256"]:
+                    deploy.set_live_link(self.web_live, job["siteSha256"])
+                    try:
+                        self.verify(job["siteSha256"])
+                    except Refusal as error:
+                        # Keep the durable receipt until both parts are confirmed.
+                        raise Unavailable(str(error)) from error
+                self.report(job, "succeeded")
+        elif live == job["previousServerCommit"]:
+            self.report(job, "failed", "The server switch did not finish. The previous version is healthy.")
+        else:
+            raise Unavailable("Waiting for the healthy server and its commit.")
+        shutil.rmtree(folder)
+        return True
 
     def finish(self, job, state, reason=None):
         """The last report. Without it Studio hands the job out again, which is safe."""
@@ -171,6 +269,12 @@ class Quick:
         job = self.claim()
         if job is None:
             return False
+        if job.get("serverCommit"):
+            try:
+                return self.server(job)
+            except Refusal as error:
+                self.finish(job, "failed", str(error))
+                return True
         try:
             try:
                 # Read-only: the lock belongs to studio-deploy, whose folder this program cannot write.
@@ -291,7 +395,34 @@ class Quick:
             time.sleep(1)
 
 
+def dispatch(state):
+    """Only the fixed template can be started. No strings from a job become shell input."""
+    import subprocess
+    request = state / "pending"
+    job = json.loads(request.read_text())
+    commit = deploy.revision(job["commit"])
+    if not re.fullmatch("[0-9a-f]{32}", job["id"]):
+        raise ValueError("invalid server job")
+    folder = state / job["id"]
+    if folder.parent != state or folder.is_symlink():
+        raise ValueError("invalid job directory")
+    # Keep pending until the service has ended. A repeated start after a host restart is safe.
+    if not (folder / "ended").exists():
+        code = subprocess.run(["systemctl", "start", f"studio-quick-server@{commit}.service"],
+                              timeout=5400, check=False).returncode
+        if not (folder / "ended").exists():
+            raise RuntimeError(f"server unit ended without a receipt ({code})")
+    request.unlink(missing_ok=True)
+    return 0
+
+
 def main():
+    if sys.argv[1:] == ["--receipt"]:
+        folder = deploy.short_job(os.environ["STUDIO_QUICK_COMMIT"])
+        deploy.write_catalog_file(folder / "ended", {"result": os.environ["SERVICE_RESULT"]})
+        return 0
+    if sys.argv[1:] == ["--dispatch"]:
+        return dispatch(Path("/var/lib/agent-studio-quick"))
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, required=True, help="configuration of studio-deploy")
     parser.add_argument("--web-live", type=Path, required=True, help="folder with the versions and the link")

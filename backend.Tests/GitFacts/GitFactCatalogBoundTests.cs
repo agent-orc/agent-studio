@@ -28,6 +28,41 @@ public sealed class GitFactCatalogBoundTests : IDisposable
     }
 
     [Fact]
+    public void Batch_reads_cross_the_chunk_boundary_and_keep_repository_and_full_SHA_matching()
+    {
+        var commits = Enumerable.Range(0, 520).Select(Commit).ToList();
+        var store = StoreWith(commits, new Dictionary<string, IReadOnlyList<string>>());
+        var shas = commits.Select(commit => commit.Sha.ToUpperInvariant()).ToArray();
+
+        var read = store.ReadCommits(Repo, shas).ToDictionary(commit => commit.Sha);
+
+        Assert.Equal(commits.Count, read.Count);
+        foreach (var commit in commits) Assert.Equal(Json(commit), Json(read[commit.Sha]));
+        Assert.Empty(store.ReadCommits("another", shas));
+        Assert.Empty(store.ReadCommits(Repo, [shas[0][..12]]));
+    }
+
+    [Fact]
+    public void Known_commit_prefix_must_stay_unique_even_after_eviction()
+    {
+        var catalog = new GitRepositoryFactCatalog(_ => throw new InvalidOperationException("Unexpected fact read"),
+            limits: Limits(commitBytes: 1));
+        var first = Commit(0xab0);
+        var other = Commit(0xab1);
+        var prefix = first.Sha[..7].ToUpperInvariant();
+        catalog.AddCommit(first);
+        Assert.True(catalog.HasCommit(prefix));
+        catalog.AddAbbreviation(prefix, first.Sha);
+        catalog.AddCommit(other);
+        Assert.False(catalog.HasCommit(prefix));
+        Assert.Null(catalog.Commit(prefix));
+        Assert.True(catalog.HasCommit(first.Sha.ToUpperInvariant()));
+        Assert.True(catalog.HasCommit(other.Sha[..12]));
+        Assert.False(catalog.HasCommit(Sha(0xab2)));
+        Assert.Equal(0, catalog.CommitCount);
+    }
+
+    [Fact]
     public void Commits_stay_within_the_budget_and_an_evicted_commit_reads_back_from_the_store()
     {
         var commits = Enumerable.Range(0, 40).Select(Commit).ToList();
@@ -150,6 +185,9 @@ public sealed class GitFactCatalogBoundTests : IDisposable
         var commits = Assert.Single(readings, reading => reading.Cache == "proj:commits");
         Assert.Equal(nameof(GitRepositoryFactCatalog), commits.Owner);
         Assert.Equal(1, commits.Entries);
+        var known = Assert.Single(readings, reading => reading.Cache == "proj:known-commits");
+        Assert.Equal(1, known.Entries);
+        Assert.True(known.EstimatedBytes > 0);
         Assert.Equal(GitFactCatalogLimits.Default.CommitBytes, commits.LimitBytes);
         Assert.Contains(readings, reading => reading.Cache == "proj:ranges");
     }

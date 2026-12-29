@@ -147,7 +147,6 @@
     "[\"src/app/features/project-detail/components/project-steering-docs-section/project-steering-docs-section.scss\",\".psd__usage-head\",\"text-transform\",\"uppercase\"]": 1,
     "[\"src/app/features/project-detail/components/project-style-guides-panel/project-style-guides-panel.scss\",\".style-guides__kicker\",\"text-transform\",\"uppercase\"]": 1,
     "[\"src/app/features/project-detail/components/project-supervisor-section/project-supervisor-section.scss\",\".psup__sub\",\"text-transform\",\"uppercase\"]": 1,
-    "[\"src/app/features/project-detail/components/project-test-runs-panel/project-test-runs-panel.scss\",\".test-runs__eyebrow,\\ndt\",\"text-transform\",\"uppercase\"]": 1,
     "[\"src/app/features/project-detail/components/project-url-context-header/project-url-context-header.scss\",\"&__label\",\"text-transform\",\"uppercase\"]": 1,
     "[\"src/app/features/project-detail/components/project-url-preview-tab/_project-url-preview-tab.layout.scss\",\"&__eyebrow\",\"text-transform\",\"uppercase\"]": 1,
     "[\"src/app/features/project-detail/components/project-url-preview-tab/_project-url-preview-tab.layout.scss\",\"dt\",\"text-transform\",\"uppercase\"]": 1,

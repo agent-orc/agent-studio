@@ -64,7 +64,30 @@ public sealed class TaskAttachmentMaterializerTests
         finally { Directory.Delete(root, recursive: true); }
     }
 
-    private sealed class CropHandler(byte[] crop) : HttpMessageHandler
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Missing_input_does_not_hide_the_next_file_or_repeat_its_notice(bool durable)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "runner-missing-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(Path.Combine(root, ".git"));
+        var handler = new CropHandler([42], HttpStatusCode.NotFound);
+        try
+        {
+            using var http = new HttpClient(handler) { BaseAddress = new Uri("http://task-server") };
+            using var client = new TaskServerClient(http, "runner-1", usesDurableTaskServer: durable);
+            var missing = new List<string>();
+            var paths = await TaskAttachmentMaterializer.MaterializeAsync(client, "FIX-1",
+                "Read attachments/missing.md twice: attachments/missing.md and attachments/input.txt",
+                root, 1024, CancellationToken.None, missing.Add);
+            Assert.Equal("missing.md", Assert.Single(missing));
+            Assert.Equal(new byte[] { 42 }, await File.ReadAllBytesAsync(Assert.Single(paths)));
+            Assert.Equal(2, handler.Paths.Count);
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    private sealed class CropHandler(byte[] crop, HttpStatusCode firstStatus = HttpStatusCode.OK) : HttpMessageHandler
     {
         public List<string> Paths { get; } = [];
 
@@ -72,7 +95,7 @@ public sealed class TaskAttachmentMaterializerTests
             HttpRequestMessage request, CancellationToken cancellationToken)
         {
             Paths.Add(request.RequestUri!.AbsolutePath);
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            return Task.FromResult(new HttpResponseMessage(Paths.Count == 1 ? firstStatus : HttpStatusCode.OK)
             {
                 Content = new ByteArrayContent(crop),
             });
