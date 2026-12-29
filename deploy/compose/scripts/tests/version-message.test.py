@@ -123,7 +123,7 @@ class TextTests(unittest.TestCase):
                      "See ~/notes.", "Set BATCH_LIMIT to 3.", "Cards:ReaderLanguage is new.", "Uses limit=30.", "Uses limit = 30.",
                      "The value is S3CRET-value.", "Open https://studio.", "Answers on 10.0.0.12.", "Changes docs/start/README.",
                      "Edits compose.yaml.", "Use --force.", "Ask agent@kori.", "Hello <!channel>.", r"In C:\data.",
-                     "Security__Profile is on."):
+                     "Security__Profile is on.", "Files moved to data/archive."):
             with self.subTest(text=text):
                 self.assertFalse(is_plain(text, private))
                 message = live_message({**LIVE, "content": content(card(text, title=text), card(text, title="A fine title"),
