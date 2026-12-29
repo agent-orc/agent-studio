@@ -369,7 +369,11 @@ public sealed record PostMergeRunSummary(string Id, string Kind, string Status, 
     DateTimeOffset StartedAtUtc, string? ExecutionHost);
 
 /// <summary>Registry-derived execution target for post-merge admission.</summary>
-public sealed record PostMergeProjectTarget(string ProjectId, string Project, string RepositoryUrl, string Branch);
+public sealed record PostMergeProjectTarget(string ProjectId, string Project, string RepositoryUrl, string Branch)
+{
+    /// <summary>Poll order hint. The host checks stored results again under the project grant.</summary>
+    public bool NightlyPriority { get; init; }
+}
 
 /// <summary>Fetched branch facts, reported even when execution admission is closed.</summary>
 public sealed record PostMergeWindowObservation(string TipSha, DateTimeOffset? OpenedAtUtc,

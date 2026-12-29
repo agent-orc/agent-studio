@@ -25,7 +25,7 @@ Use the returned stable `projectId` as `{project}`.
 
 | Method and suffix | Runner scope | Request and response |
 |---|---|---|
-| `GET` (prefix itself) | `runner.claim` | No body. `200` with an array of `{projectId, project, repositoryUrl, branch}`, where `project` is the display name. Only bound, non-archived fast or balanced projects with a repository locator are offered. An ineligible coding instance receives an empty array. Projects whose live version is [below its goal](../../operations/quick-changes.md#the-full-check-comes-first) come first (AGT-5585); take work in this order. |
+| `GET` (prefix itself) | `runner.claim` | No body. `200` with an array of `{projectId, project, repositoryUrl, branch, nightlyPriority}`, where `project` is the display name. Only bound, non-archived fast or balanced projects with a repository locator are offered. An ineligible coding instance receives an empty array. Projects whose live version is [below its goal](../../operations/quick-changes.md#the-full-check-comes-first) come first (AGT-5585); preserve this order within a priority group. The optional boolean `nightlyPriority` defaults to false when omitted by older servers. It gives the runner a cross-project polling hint from the most recent coverage refresh. Recheck the receipts under the grant before execution. |
 | `POST /{project}/claim` | `runner.claim` | Send `{repositoryUrl, branch, readTip, occupiedSlots, loadPerCore, recoveryOwner?, placementOnly?, maxLoadPerCore?, dedicated?}`. The locator and branch must match discovery, `readTip` is the 40-hex commit from a successful authenticated branch probe, `occupiedSlots` is a nonnegative integer counting the claiming runner's own coding slots (AGT-5344), and `loadPerCore` is a nonnegative number or null. Supply `recoveryOwner` only when resuming a local receipt journal. The optional boolean `placementOnly` defaults to false. The optional `maxLoadPerCore` is the claiming host's own load limit from 0.1 to 4.0 and defaults to 0.5; a value outside the range is refused. The optional boolean `dedicated` defaults to false, see [Dedicated host](#dedicated-host-and-load-limit). `200` returns `{id, expiresAtUtc, placementOnly}`. `204` means no grant, including contention or failed admission. `404` means the project is unavailable to the caller or has no eligible target. |
 | `POST /{project}/grant` | `runner.lease` | No body. `200` returns the same grant ID and permissions with a renewed expiry. A stale or missing grant, stale registration or an unavailable envelope returns `409`. |
 | `POST /{project}/grant?release=true` | `runner.lease` | No body. `204` releases the current grant or acknowledges a stale or repeated release without affecting its successor. |
@@ -131,6 +131,31 @@ waits for:
 The dedicated host's own reason replaces the general one, because it names the
 condition on the host that will run the check. `pendingWindow.hostId` names the
 coding host that reported the window, and is null in older records.
+
+## Nightly admission and testing status
+
+From 02:15 UTC until the end of the UTC day, a project is overdue if its
+latest green or red nightly started more than 24 hours ago. Use the start
+time even for a run that finished on a later date. A project without a
+result uses the routine schedule. Ordinary nightlies start from 02:15
+inclusive to 06:15 exclusive, after windows, and yield to a due local window.
+
+An overdue nightly takes the next available turn after active work. A due
+window waits with an admission reason naming the nightly. The host can admit
+the nightly during a window reservation or its yield, subject to the same
+load, memory, coding share and slot checks. Waiting for admission, gate
+placement and receipt replay consume no starts. A green or red result closes
+that UTC date. An inconclusive receipt permits one more overdue start, up to two
+per project and UTC start date across restarts. A pending gate requirement
+survives the limit. Window work can proceed after the limit.
+
+`GET /api/projects/{project}/testing` returns the latest published
+`postMergeCoverage`. Its additive `lastNightlyResultAtUtc` field is the UTC
+start of the latest green or red nightly, nullable when none is known.
+`nightlyOverdue` is a boolean and remains true after the retry limit while
+the result is overdue. Projects outside post-merge testing and projects
+awaiting initial evaluation report false. Older responses can omit both
+fields. Existing strategy writes and coverage states keep their meanings.
 
 ## Window updates and run history
 
@@ -328,7 +353,7 @@ logs the whole time the reservation was held and the bound that ended it,
 `(bound 10 minutes)` or `(bound 50 minutes)`:
 `post-merge project=<id>: coding reservation yielded after 10 minutes without a start (bound 10 minutes), waiting for: <condition>; coding work resumes until <time>, the window keeps its place`.
 After either bound the host takes coding work again for 50 minutes and does not
-start a nightly run. The window stays pending, is polled first and starts in that
+start a routine nightly run. The window stays pending, is polled first among windows and starts in that
 time when its conditions allow. After that time it reserves again.
 
 The existing project coverage attention fact includes elapsed age and the latest

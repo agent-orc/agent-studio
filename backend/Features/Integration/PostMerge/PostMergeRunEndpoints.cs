@@ -48,7 +48,7 @@ public static class PostMergeRunEndpoints
                 run.TipSha, run.StartedAtUtc, run.ExecutionHost)).ToArray());
         });
         app.MapGet("/api/runner/post-merge/projects", async (HttpContext context, ProjectRegistry registry,
-            ProjectSettingsService settings, IFullCheckPriority priority) =>
+            ProjectSettingsService settings, IFullCheckPriority priority, PostMergeCoverageService coverage) =>
         {
             RunnerCapabilitySnapshotDto? host = null;
             if (!PostMergeWindowClaims.IsLocalManual(context))
@@ -62,6 +62,7 @@ public static class PostMergeRunEndpoints
             // AGT-5585: a host takes the projects in this order, so the next free place goes to the first one with work.
             return Results.Ok(registry.List().Where(project => PostMergeWindowClaims.Allows(context, registry, project, host))
                 .Select(project => PostMergeWindowClaims.Target(project, settings)).OfType<PostMergeProjectTarget>()
+                .Select(target => target with { NightlyPriority = coverage.Read(target.Project)?.NightlyPriority == true })
                 .OrderByDescending(target => priority.ComesFirst(target.Project)).ToArray());
         });
         app.MapPost("/api/runner/post-merge/projects/{project}/claim", async (string project, PostMergeClaimRequest request,
