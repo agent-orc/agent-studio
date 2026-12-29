@@ -182,11 +182,14 @@ function baselineHistory(file) {
 
 // Browser findings live in the mocked spec. Share the static lint's history
 // check so a new finding cannot be hidden by editing the JSON in the same change.
-function panelCounts(pages) {
+function panelCounts(pages, legacy = false) {
   const counts = {};
   for (const [page, findings] of Object.entries(pages)) {
+    // Older revisions stored page@width and the complete comparison message.
+    const scope = legacy ? page.replace(/^[^/]+\//, '') : page;
     for (const finding of findings) {
-      const key = page + ' ' + finding;
+      const kind = legacy && finding.startsWith('left edge ') ? 'left edge' : finding;
+      const key = scope + ' ' + kind;
       counts[key] = (counts[key] ?? 0) + 1;
     }
   }
@@ -194,9 +197,11 @@ function panelCounts(pages) {
 }
 
 export function panelBaselineGrowth(pages, references) {
-  const counts = panelCounts(pages);
-  return references.flatMap(previous => exceeding(counts, panelCounts(previous))
-    .map(line => 'DR-29 baseline grew: ' + line));
+  return references.flatMap(previous => {
+    const legacy = Object.keys(previous).every(page => !page.includes('/'));
+    return exceeding(panelCounts(pages, legacy), panelCounts(previous, legacy))
+      .map(line => 'DR-29 baseline grew: ' + line);
+  });
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
