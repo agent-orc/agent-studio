@@ -15,6 +15,7 @@
       <button type="button" class="btn btn--ghost" data-testid="mobile-update-reload" (click)="updates.reload()">Reload</button>
     </p>
   }
+  <app-mobile-player />
   @if (!subPage()) {
     <nav class="m-tabs" aria-label="Pages" data-testid="mobile-tabs">
       @for (page of pages; track page.id) {

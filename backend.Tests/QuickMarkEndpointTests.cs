@@ -55,6 +55,38 @@ public sealed class QuickMarkEndpointTests : IDisposable
         Assert.Equal("master", rows[2].GetProperty("details").GetProperty("previousTarget").GetString());
     }
 
+    private const string Wishes = "/api/projects/demo/deploy/quick-changes";
+
+    [Fact]
+    public async Task A_repeated_wish_is_one_marked_card_before_Ready_and_leaves_the_running_card_alone()
+    {
+        Seed("QM-10");
+        await using var factory = Factory(QuickChangeModes.Beta);
+        using var client = Client(factory);
+        var owner = Owner(factory);
+        // Seed the active run after startup, which recovers abandoned Progress cards.
+        var scanner = factory.Services.GetRequiredService<TaskScannerService>();
+        Seed("QM-11", TaskStates.Progress);
+        scanner.InvalidateCache();
+        Assert.Equal(TaskStates.Progress, scanner.FindJob("QM-11")!.State);
+        var wish = new { requestId = "wish-12", target = "beta", text = "Fix the phone heading" };
+        var first = await Send(client, owner, HttpMethod.Post, Wishes, wish);
+        Assert.True(first.Status == HttpStatusCode.OK, $"{first.Status}: {first.Body}");
+        var key = first.Body.GetProperty("key").GetString()!;
+        Assert.Equal(key, (await Send(client, owner, HttpMethod.Post, Wishes, wish)).Body.GetProperty("key").GetString());
+        var ready = scanner.ScanAllJobs().Where(card => card.State == TaskStates.Ready).OrderBy(card => card.Order).ToArray();
+        Assert.Equal(2, ready.Length);
+        Assert.Equal(key, ready[0].Key ?? ready[0].Id);
+        Assert.Equal(wish.text, File.ReadAllText(Path.Combine(ready[0].FolderPath, "prompt.md")));
+        Assert.Equal("beta", ready[0].Quick?.Target);
+        Assert.Equal(TaskModes.Coding, ready[0].Mode);
+        var snapshot = await Send(client, owner, HttpMethod.Get, "/api/projects/demo/deploy/quick-wishes", null);
+        Assert.Equal(HttpStatusCode.OK, snapshot.Status);
+        Assert.Equal(key, Assert.Single(snapshot.Body.GetProperty("cards").EnumerateArray()).GetProperty("key").GetString());
+        Assert.Equal("beta", Assert.Single(snapshot.Body.GetProperty("targets").EnumerateArray()).GetProperty("target").GetString());
+        Assert.Equal(TaskStates.Progress, scanner.FindJob("QM-11")!.State);
+    }
+
     [Theory]
     [InlineData(TaskStates.AutoReview, null)]
     [InlineData(TaskStates.Ready, ReviewSubjectStore.FileName)]
@@ -94,6 +126,19 @@ public sealed class QuickMarkEndpointTests : IDisposable
         var master = await Mark(client, developer, "QM-3", "master");
         Assert.Equal(HttpStatusCode.Forbidden, master.Status);
         Assert.Equal("quick-deploy-right-required", master.Body.GetProperty("error").GetString());
+        var allowed = await Send(client, developer, HttpMethod.Get, "/api/projects/demo/deploy/quick-wishes", null);
+        Assert.Equal(HttpStatusCode.OK, allowed.Status);
+        Assert.Equal("beta", Assert.Single(allowed.Body.GetProperty("targets").EnumerateArray()).GetProperty("target").GetString());
+        var store = factory.Services.GetRequiredService<DeployStore>();
+        store.SaveQuickChange(new(Project, "QM-3", "master", null, null, null, QuickChangeStates.Live, null,
+            [new(QuickChangeStates.Live, DateTime.UnixEpoch)]));
+        foreach (var user in new[] { product, developer })
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, (await Send(client, user, HttpMethod.Post, Wishes,
+                new { text = "Edit the button", target = "master", requestId = "forbidden" })).Status);
+            Assert.Equal(HttpStatusCode.Forbidden, (await Send(client, user, HttpMethod.Post, Wishes + "/QM-3/undo", null)).Status);
+        }
+        Assert.Null(Assert.Single(store.ReadQuickChanges(Project)).Reason);
         Assert.Empty(Rows(folder));
 
         Assert.Equal(HttpStatusCode.OK, (await Mark(client, developer, "QM-3", "beta")).Status);

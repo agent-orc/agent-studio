@@ -126,9 +126,11 @@ case "${PW_E2E_PROFILE:-standard}" in
     export Security__Profile=networked
     export Security__TrustedProxyAddresses=127.0.0.1
     export Security__BootstrapCode="${PW_E2E_WORKSPACE##*/}-owner-code"
-    if [[ "${PW_E2E_PROFILE}" == networked-checkout || "${PW_E2E_PROFILE}" == networked-checkout-later ]]; then
+    if [[ "${PW_E2E_PROFILE}" != networked-monolith ]]; then
       source "${REPO_ROOT}/scripts/networked-https-e2e-key.sh"
       e2e_networked_https_key_prepare
+    fi
+    if [[ "${PW_E2E_PROFILE}" == networked-checkout || "${PW_E2E_PROFILE}" == networked-checkout-later ]]; then
       source "${REPO_ROOT}/scripts/first-run-e2e-fixture.sh"
       first_run_prepare
     fi
@@ -233,12 +235,12 @@ case "${PW_E2E_PROFILE:-standard}" in
       export Security__Profile=networked
       export Security__TrustedProxyAddresses=127.0.0.1
       export Security__BootstrapCode="${PW_E2E_WORKSPACE##*/}-owner-code"
+      source "${REPO_ROOT}/scripts/networked-https-e2e-key.sh"
+      e2e_networked_https_key_prepare
     fi
     if [[ "${PW_E2E_PROFILE}" == team-editor ]]; then
       export DOTNET_ENVIRONMENT=Testing ASPNETCORE_ENVIRONMENT=Testing
       export Hiring__LocalTrialEndpoint="http://127.0.0.1:${PW_E2E_HIRING_PROVIDER_PORT:?}/responses"
-      source "${REPO_ROOT}/scripts/networked-https-e2e-key.sh"
-      e2e_networked_https_key_prepare
     fi
     ;;
   first-run)
@@ -250,12 +252,18 @@ case "${PW_E2E_PROFILE:-standard}" in
   deploy-lifecycle)
     source "${REPO_ROOT}/scripts/deploy-lifecycle-e2e-fixture.sh"
     deploy_lifecycle_prepare
+    # The Owner registers a second factor, whose secret is sealed with this key.
+    source "${REPO_ROOT}/scripts/networked-https-e2e-key.sh"
+    e2e_networked_https_key_prepare
     ;;
   concept-remote)
     source "${REPO_ROOT}/scripts/first-run-e2e-fixture.sh"
     first_run_prepare
     source "${REPO_ROOT}/scripts/concept-e2e-fixture.sh"
     concept_e2e_prepare
+    # The Owner registers a second factor, whose secret is sealed with this key.
+    source "${REPO_ROOT}/scripts/networked-https-e2e-key.sh"
+    e2e_networked_https_key_prepare
     ;;
   *) echo "Unknown PW_E2E_PROFILE: ${PW_E2E_PROFILE}" >&2; exit 2 ;;
 esac

@@ -29,6 +29,18 @@ export async function setTheme(page: Page, theme: Theme): Promise<void> {
 }
 
 /**
+ * `setTheme` for a screenshot: waits until the colours have stopped changing.
+ * An inherited colour can start a further transition, so this asks until none
+ * runs. Endless animations, such as a spinner, do not count.
+ */
+export async function setSettledTheme(page: Page, theme: Theme): Promise<void> {
+  await setTheme(page, theme);
+  await expect.poll(() => page.evaluate(() => document.getAnimations().filter(animation =>
+    animation.playState === 'running' && Number.isFinite(animation.effect?.getComputedTiming().endTime)).length),
+  { message: `the ${theme} theme settles` }).toBe(0);
+}
+
+/**
  * A dev-only NG0919 global error dialog (a circular-dep artifact that only
  * appears under `ng serve`, never in the stable/prod build) can paint over an
  * overlay and intercept pointer events. Dismiss it if present so it neither

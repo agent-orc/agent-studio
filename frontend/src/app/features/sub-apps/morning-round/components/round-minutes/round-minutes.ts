@@ -38,7 +38,7 @@ export class RoundMinutesComponent {
     const sent = rows.filter(row => row.result?.kind === 'sent').length;
     if (rows.length === 0) return `No question of ${this.project().name} or its workspace is open.`;
     if (sent === rows.length) return 'The answers are recorded where each question came from.';
-    return sent > 0 ? 'What was not sent stays open in Decisions.' : 'Check them once, then send them together. An open one stays in Decisions.';
+    return sent > 0 ? 'What was not sent stays open.' : 'Check them once, then send them together. An open one keeps waiting.';
   });
   protected readonly sendLabel = computed(() => `Send ${counted(this.answers.toSend().length, 'answer', 'answers')}`);
   /** "Send" stays until the first answers went out, and as long as one can be sent. */
@@ -46,6 +46,10 @@ export class RoundMinutesComponent {
     || this.rows().length > 0 && this.rows().every(entry => entry.row.result === null));
   /** The answer the next confirmation covers. */
   protected readonly confirming = computed(() => this.answers.sending() ? null : this.answers.toConfirm()[0] ?? null);
+  protected readonly confirmTarget = computed(() => {
+    const result = this.confirming()?.result;
+    return result?.kind === 'waits' ? result.target : null;
+  });
   protected readonly confirmTitle = computed(() => {
     const count = this.answers.toConfirm().length;
     return count === 1 ? 'One answer needs your second factor.' : `${count} answers need your second factor, one after the other.`;

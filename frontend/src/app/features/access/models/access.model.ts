@@ -285,6 +285,18 @@ function scopeOrder(scope: IamScope, projects: readonly AccessProject[]): string
   return scope.kind === 'project' ? `1:${project}:0` : `1:${project}:1:${scope.environment ?? ''}`;
 }
 
+export function roleName(overview: AccessOverview | null, id: string): string {
+  return overview?.roles.find(role => role.id === id)?.displayName ?? id;
+}
+
+export function projectNames(projects: readonly string[] | null | undefined, known: readonly AccessProject[]): string {
+  const list = projects ?? [];
+  if (list.includes(ALL_RUNNER_PROJECTS)) return 'All projects';
+  if (list.length === 0) return 'No project';
+  const names = new Map(known.map(project => [project.id.toLowerCase(), project.displayName]));
+  return list.map(project => names.get(project.toLowerCase()) ?? project).join(', ');
+}
+
 export function principalName(kind: IamPrincipalKind, id: string, overview: AccessOverview | null): string {
   if (!overview) return id;
   if (kind === 'user') return overview.users.find(user => user.id === id)?.displayName ?? id;

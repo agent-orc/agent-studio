@@ -11,6 +11,7 @@ using AgentStudio.Cli;
 using AgentStudio.Clients;
 using AgentStudio.Host;
 using AgentStudio.Magazine;
+using AgentStudio.MorningRound;
 using AgentStudio.TeamMembers;
 using AgentStudio.Pipeline;
 using AgentStudio.Quota;
@@ -199,8 +200,7 @@ public abstract partial class TeamMemberEndpointsTests : IDisposable
 
     private protected async Task<HttpClient> OwnerClientAsync(WebApplicationFactory<Program> factory)
     {
-        var client = factory.CreateClient(new WebApplicationFactoryClientOptions
-        { BaseAddress = new Uri("https://studio.test"), HandleCookies = true });
+        var client = factory.CreateStepUpClient();
         client.DefaultRequestHeaders.Add("Origin", "https://studio.test");
         var response = await client.PostAsJsonAsync("/api/auth/login", new
         {
@@ -291,6 +291,8 @@ public abstract partial class TeamMemberEndpointsTests : IDisposable
                 if (hostInventory is not null)
                     services.AddHttpClient(TaskServerPlaneProxy.ClientName, client =>
                         client.BaseAddress = new Uri("https://task-server.test")).ConfigurePrimaryHttpMessageHandler(hostInventory);
+                // Test hosts start no product service. This one waits at the stop for what a round still writes into the workspace.
+                services.AddHostedService(provider => provider.GetRequiredService<MorningRoundService>());
                 configureServices?.Invoke(services);
             });
         });

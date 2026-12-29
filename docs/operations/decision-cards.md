@@ -113,6 +113,54 @@ Only this outcome starts cards. The outcomes `feature-spawn`, `rework` and
 `archive` and the document register
 (`POST /api/projects/{project}/dossiers/{id}/decisions`) do not.
 
+### How far the cards of an answer are
+
+The document detail (`GET /api/projects/{project}/workbenches/{id}`) carries
+`progress` on every confirmed entry of `decisionEntries` (AGT-5557). It is
+computed when the document is read and never stored:
+
+```json
+{
+  "step": "in-work",
+  "cards": [{ "key": "AGT-12", "title": "Export job", "lane": "5e-escalated", "live": false }],
+  "heldBy": { "key": "AGT-12", "title": "Export job", "reason": "escalated", "sentence": "The backup disk is full." }
+}
+```
+
+`cards` are the cards of the chosen option. The first row that applies gives
+`step`:
+
+| `step` | Meaning |
+|---|---|
+| `live` | Every card runs in every production environment of the project now, by the same projection as the card badges. A rollback takes the step back. |
+| `checked` | Every card is in `6-completed`, or was archived from there. A project without a production environment ends here. |
+| `in-work` | At least one card has started a run. |
+| `decided` | No card has started, or the answer names no card, as an answer in own words does. |
+
+- `live` of a card is `null` without a production environment, for a card that
+  has not started, and while the delivery records cannot be read.
+- `heldBy` is the first card that waits for a person, with one sentence:
+  `escalated`, `waits-for-person` (Human Review, a parked card, a run that ended
+  without a result or asks a question, an open decision card) or `brief-refused`
+  (findings of the [brief check](../system/contracts/brief-check.md)). It is `null` when nothing is
+  held.
+- `plannedBy` is the responsible member of the document's goal. It is present
+  only for an answer without cards.
+- A key without a card has neither title nor lane. It keeps the answer below
+  `checked`.
+- A question that stands only in the page has no entry, so it cannot name cards
+  and has no `progress`. The surfaces show it as decided without a card. While
+  such a question has a confirmed answer, `workbench.plannedBy` of the document
+  detail names the responsible member of the goal; it is absent otherwise, and
+  when the goal has no such member.
+
+The decision rail shows the four steps "Decided", "In work", "Checked" and
+"Live" under the answer, the held card, and the cards to open below. An answer
+without cards shows "No card yet." and who plans it. The
+[goal page](goals.md) adds one line with the counts above the decisions, and
+the phone page Decide shows the step of the answers of the last seven days
+([brief list](operator-api.md#read-what-waits-for-you)).
+
 ## Reminders and API
 
 An unanswered decision is due after three days by default if no due date was

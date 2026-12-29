@@ -191,6 +191,101 @@ public sealed partial class TeamMemberEndpointsTeamChangeTests : TeamMemberEndpo
             new TeamEditorDraft(team with { NamingStrategy = JsonSerializer.SerializeToElement("V1") }, version)));
     }
 
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task The_Owner_reads_the_last_ten_changes_of_look_and_voice()
+    {
+        using var factory = BuildFactory();
+        var project = RegisterAlpha(factory);
+        using var owner = await OwnerClientAsync(factory);
+        var route = $"/api/projects/{project.Id}/team";
+        var member = await CreateNoteTeamMember(owner, $"/api/workspaces/{project.WorkspaceId}/team-members/instances",
+            new("quality-lead", new(TeamMemberPlaces.Project, project.Id)));
+        var team = new TeamDefinition(1, [member.InstanceId!], [], []);
+
+        Assert.Empty(await Versions());
+        Assert.False((await ReadOk(owner.PostAsync(route + "/load", null))).GetProperty("savesPresentation").GetBoolean());
+        Write(factory, true);
+        Assert.True((await ReadOk(owner.PostAsync(route + "/load", null))).GetProperty("savesPresentation").GetBoolean());
+
+        var version = await Publish(team, null);
+        Assert.Empty(await Versions());
+        for (var number = 1; number <= 11; number++)
+        {
+            var settings = new Dictionary<string, TeamMemberSettings> { [member.InstanceId!] = new(Presentation: new($"Line {number}")) };
+            version = await Publish(team with { PresentationStyle = new("birds"), MemberSettings = settings }, version);
+            // A change of something else is no version of the look.
+            if (number == 11) await Publish(team with { PresentationStyle = new("birds"), MemberSettings = settings, WeeklyBudgetUsd = 3 }, version);
+        }
+
+        var versions = await Versions();
+        Assert.Equal(10, versions.Length);
+        Assert.Equal(Enumerable.Range(2, 10).Reverse().Select(number => $"Line {number}"),
+            versions.Select(row => row.GetProperty("members").GetProperty(member.InstanceId!).GetProperty("line").GetString()));
+        Assert.Equal((version, "birds"), (versions[0].GetProperty("version").GetString(), versions[0].GetProperty("style").GetProperty("set").GetString()));
+        var state = await ReadOk(owner.PostAsync(route + "/load", null));
+        Assert.All(versions, row => Assert.Equal(state.GetProperty("owner").GetString(), row.GetProperty("person").GetString()));
+        Assert.All(versions, row => Assert.Equal(DateTimeKind.Utc, row.GetProperty("atUtc").GetDateTime().Kind));
+
+        using (var viewer = Viewer(factory, project))
+        {
+            using var history = await viewer.PostAsync(route + "/presentation/versions", null);
+            Assert.Equal(HttpStatusCode.Forbidden, history.StatusCode);
+            using var load = await viewer.PostAsync(route + "/load", null);
+            Assert.Equal(HttpStatusCode.Forbidden, load.StatusCode);
+            using var publish = await viewer.PostAsJsonAsync(route + "/publish", new TeamEditorDraft(team, version));
+            Assert.Equal(HttpStatusCode.Forbidden, publish.StatusCode);
+        }
+        using var unknown = await owner.PostAsync("/api/projects/PROJ-404/team/presentation/versions", null);
+        Assert.Equal(HttpStatusCode.NotFound, unknown.StatusCode);
+
+        async Task<JsonElement[]> Versions() =>
+            (await ReadOk(owner.PostAsync(route + "/presentation/versions", null))).GetProperty("versions").EnumerateArray().ToArray();
+        async Task<string?> Publish(TeamDefinition draft, string? baseVersion) =>
+            (await ReadOk(owner.PostAsJsonAsync(route + "/publish", new TeamEditorDraft(draft, baseVersion)))).GetProperty("version").GetString();
+    }
+
+    /// <summary>
+    /// AGT-5648: a stored portrait made the data repository refuse every later commit, so no voice reached the chat.
+    /// Outside MachineBound on purpose: the card review runs it.
+    /// </summary>
+    [Fact]
+    public async Task A_published_team_file_with_a_portrait_gives_the_chat_its_style_note()
+    {
+        using var factory = BuildFactory();
+        var project = RegisterAlpha(factory);
+        using var owner = await OwnerClientAsync(factory);
+        var member = await CreateNoteTeamMember(owner, $"/api/workspaces/{project.WorkspaceId}/team-members/instances",
+            new("quality-lead", new(TeamMemberPlaces.Project, project.Id)));
+        var data = factory.Services.GetRequiredService<StudioDataRepository>();
+        var presentations = factory.Services.GetRequiredService<ITeamMemberPresentations>();
+        var scope = new TeamScope(project.WorkspaceId, project.Id);
+        var name = TeamPortrait.NameOf(TeamPortraitTests.Picture);
+
+        var bare = new TeamDefinition(1, [member.InstanceId!], [], []);
+        var version = Store(null, scope.Path, JsonSerializer.Serialize(bare, TeamDefinition.Json));
+        Assert.Null(Note());
+
+        version = Store(version, TeamPortrait.PathFor(project.WorkspaceId, name), TeamPortraitTests.Picture);
+        var styled = bare with
+        {
+            MemberSettings = new Dictionary<string, TeamMemberSettings>
+            {
+                [member.InstanceId!] = new(Presentation: new(Voice: "Calm and short.", AnswerLength: new(1, 2), Portrait: name)),
+            },
+        };
+        version = Store(version, scope.Path, JsonSerializer.Serialize(styled, TeamDefinition.Json));
+        Assert.Equal("Wording: Calm and short. Answer in one line. " + TeamMemberStyleNote.Limits, Note());
+
+        Store(version, scope.Path, JsonSerializer.Serialize(bare, TeamDefinition.Json));
+        Assert.Null(Note());
+
+        string? Note() => presentations.For(project.WorkspaceId, project.Id)
+            .StyleNote(member.InstanceId!, TeamMemberPlaceOfAnswer.Chat);
+        string Store(string? expected, string path, string content) =>
+            data.Write(expected, new Dictionary<string, string?> { [path] = content }, StudioDataAuthor.Studio, "Test change")!;
+    }
+
     private static void Write(WebApplicationFactory<Program> factory, bool on) =>
         factory.Services.GetRequiredService<IConfiguration>()[TeamPresentationPolicy.WriteSetting] = on ? "true" : "false";
 

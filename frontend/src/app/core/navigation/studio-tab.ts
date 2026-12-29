@@ -200,7 +200,7 @@ interface JournalPageTab { kind: 'welcome'; page: 'journal'; projectName?: strin
  */
 export const RUN_AREA_VIEWS = {
   development: ['overview', 'completed', 'hosts', 'usage', 'security'],
-  delivery: ['environments', 'flow', 'history', 'runbooks'],
+  delivery: ['environments', 'flow', 'history', 'runbooks', 'studio-version'],
   operations: ['overview', 'infrastructure', 'monitoring', 'security', 'incidents', 'recovery', 'distribution', 'backups'],
 } as const;
 export type RunArea = keyof typeof RUN_AREA_VIEWS;

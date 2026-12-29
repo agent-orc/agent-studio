@@ -1,6 +1,6 @@
 # Studio outage watch and host service report
 
-Version: 2026-12-22 (AGT-5350)
+Version: 2026-12-28 (AGT-5350, AGT-5539)
 
 On 22 December 2026 the power supply of runner-01 failed at 11:44Z and the
 host stayed off until 12:15Z. The board, its alarms and its messages all run
@@ -32,9 +32,26 @@ Studio server that takes over.
 | Interval and timeout | 60 s and 10 s (`STUDIO_WATCH_INTERVAL_SECONDS`, `STUDIO_WATCH_TIMEOUT_SECONDS`) |
 | Opening | 5 failed checks in a row (`STUDIO_WATCH_FAILURE_THRESHOLD`). The outage starts at the first failed check of that streak, so it is noticed within five minutes. A single failed check sends nothing. |
 | Symptoms | `no-connection`, `timeout`, or `http-<status>`, collected over the whole outage. The last error text is kept as the detail. |
+| Planned switch | No outage opens for 10 minutes after the last successful check if Studio announced a switch in it. See [Planned switch](#planned-switch). |
 | Closing | The first successful check closes the outage. Its time is the end of the outage. |
 | Messages | One `studio-outage-opened` and one `studio-outage-closed` message per outage, on every configured channel |
 | Restart | The watcher writes its state to `STUDIO_WATCH_STATE_FILE` after every step. A restarted watcher keeps an open outage open and does not send the opening message again. |
+
+### Planned switch
+
+A [deploy](studio-deploy.md#messages-about-a-version) closes integration admission at least 90 seconds before
+it replaces the server. From then on the health route answers with the header
+`X-Agent-Studio-Planned-Switch: true`. When Studio then stops answering, the
+watcher counts the failed checks as usual but opens no outage in the first 10
+minutes after its last successful check. If Studio is still away after that,
+the outage opens at once and starts at the first failed check. A successful
+check without the header ends the pause.
+
+So a switch of one minute sends no alarm, and one of 11 minutes does. An
+outage that is not planned is reported after five failed checks as before. With
+`STUDIO_WATCH_INTERVAL_SECONDS` above 90 the watcher can miss the header. The
+watcher needs an `agent-host` release with this rule. An older one ignores the
+header.
 
 ### Message channels
 
@@ -52,8 +69,30 @@ at start and keeps running. A message that a channel did not take, such as a
 webhook answering 5xx or a full disk, stays queued and is retried on the next
 check. After a day it is dropped from the queue with a line in the journal.
 
-**Owner step:** the owner chooses the message channel and its address before
-the watcher goes live. Until then, leave `STUDIO_WATCH_WEBHOOK_URL` unset.
+#### Owner step: choose the chat
+
+The Owner names one chat that accepts a webhook and gives its address to the
+operator. Until then, leave both places below empty. Outages are then only in
+the log and on the operations page, and messages about new versions appear only
+in Studio.
+
+The address goes to two hosts, because each of them reports what the other one
+cannot:
+
+1. On KORI, for outages: set `STUDIO_WATCH_WEBHOOK_URL` in
+   `/etc/agent-runner/studio-watch.env` and restart `agent-studio-watch.service`.
+2. On the Studio host, for [messages about new versions](studio-deploy.md#messages-about-a-version):
+   write the address as the only line of a file that the account of the deploy
+   service can read.
+
+   ```sh
+   sudo install -m 0640 -o root -g studio-deploy /dev/null /etc/agent-studio/studio-deploy-webhook
+   sudoedit /etc/agent-studio/studio-deploy-webhook
+   ```
+
+   Then set `"messages": {"webhookFile": "/etc/agent-studio/studio-deploy-webhook"}`
+   in `/etc/agent-studio/studio-deploy.json`. No restart is needed. The next
+   message goes to the chat, and older ones are not sent again.
 
 ### Handover to Studio
 

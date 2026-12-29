@@ -79,7 +79,7 @@
       @if (tab() === 'departments') {
         <app-departments-view [workspaces]="[selected]" [workspaceRows]="departmentMap()" (reloadRequested)="reload()" />
       } @else if (ready()) {
-        <app-team-roster [workspace]="selected" [cards]="cards()" [standstill]="standstill()" [team]="rosterTeam()" [departmentIds]="departmentIds()"
+        <app-team-roster [workspace]="selected" [cards]="cards()" [standstill]="standstill()" [team]="rosterTeam()" [looks]="looks()" [departmentIds]="departmentIds()"
           [view]="tab() === 'members' ? 'members' : 'chart'" [owner]="owner()" [modelCategories]="modelCategories()"
           [verification]="verification()" [disabled]="busy()" (openMember)="openView.emit($event)"
           (saved)="saved.emit()" (failed)="failed.emit($event)" />

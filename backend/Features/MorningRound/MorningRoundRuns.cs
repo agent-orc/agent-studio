@@ -12,7 +12,7 @@ internal sealed record RoundStart(string? RunId, string? Refusal = null, RoundRu
 /// </summary>
 internal sealed class MorningRoundRuns(RoundRunStore store, MorningRoundService rounds, RoundSessions sessions, RoundGrounds grounds,
     RoundSkills skills, TeamMemberActivationStore activations, TeamMemberSchedulingService scheduling, TeamMemberSweepCoordinator sweeps,
-    TeamMemberOccurrenceService occurrences, ProjectRegistry projects, TimeProvider clock, ILogger<MorningRoundRuns> logger)
+    TeamMemberOccurrenceService occurrences, ITeamMemberPresentations presentations, ProjectRegistry projects, TimeProvider clock, ILogger<MorningRoundRuns> logger)
 {
     internal const string InvalidScope = "invalid-scope";
     internal const string UnknownMember = "unknown-member";
@@ -163,13 +163,14 @@ internal sealed class MorningRoundRuns(RoundRunStore store, MorningRoundService 
             return (member.Fail(TeamMemberClaimSkip.NoProjectInScope, Now), false);
         var reference = Reference(project, run, member.Step);
         if (sessions.Has(member.InstanceId, reference)) return (member, true);
+        var style = presentations.For(project.WorkspaceId, project.Id).StyleNote(member.InstanceId, TeamMemberPlaceOfAnswer.Round);
         if (member.Step is { } step)
         {
             var others = Texts(project, run.Date).Where(other => other.InstanceId != member.InstanceId).ToArray();
             if (await grounds.CollectForObjectionAsync(project, activation, others, ct) is not { } read) return (member, false);
             sessions.Offer(member.InstanceId, reference, new(project.Id, project.DisplayName, run.Date, read.Facts, read.Material)
             {
-                Prompt = RoundSessions.ObjectionPrompt(step, read.Material.Language),
+                Prompt = RoundSessions.ObjectionPrompt(step, read.Material.Language, style),
             });
             return (member, true);
         }
@@ -181,7 +182,7 @@ internal sealed class MorningRoundRuns(RoundRunStore store, MorningRoundService 
         var own = skills.For(project, member.RoleId);
         sessions.Offer(member.InstanceId, reference, new(project.Id, project.DisplayName, run.Date, collected.Facts, collected.Material)
         {
-            Prompt = RoundSessions.Prompt(own, collected.Material.Language),
+            Prompt = RoundSessions.Prompt(own, collected.Material.Language, style),
         });
         return (member with { Skills = own.Select(skill => skill.Name).ToArray(), Values = collected.Values }, true);
     }

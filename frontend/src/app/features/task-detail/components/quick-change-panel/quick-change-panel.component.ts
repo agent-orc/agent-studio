@@ -6,9 +6,9 @@ import { formatCompactDateTime } from '../../../../services/format.util';
 import { clearVisibleInterval, setVisibleInterval } from '../../../../utils/visible-interval';
 import { formatDuration } from '../prompt-pane/overview-pane/overview-pane-formatters';
 
-type QuickChangeState = 'prepared' | 'refused' | 'checking' | 'check-green' | 'check-red' | 'live' | 'tested' | 'taken-back';
+type QuickChangeState = 'waiting' | 'prepared' | 'refused' | 'checking' | 'check-green' | 'check-red' | 'live' | 'tested' | 'taken-back';
 
-/** One quick change with its short check and its switch in Beta. Mirrors backend `QuickChangeRecord`. */
+/** One quick change with its short check and its switch in Beta or Master. Mirrors backend `QuickChangeRecord`. */
 export interface QuickChange {
   state: QuickChangeState;
   target?: 'beta' | 'master';
@@ -18,33 +18,40 @@ export interface QuickChange {
     failedStep?: string | null;
     pictures: { name: string; width: number }[];
   } | null;
-  live?: { atUtc: string; address: string } | null;
+  /** The Master of Studio itself has no address (AGT-5570). */
+  live?: { atUtc: string; address?: string | null } | null;
+  /** Only for Master: when a Beta version that contains the change went live. */
+  inBeta?: { atUtc: string } | null;
 }
 
 const VIEWS: Readonly<Record<QuickChangeState, { tone: StatusTone; text: string }>> = {
+  waiting: { tone: 'neutral', text: 'Quick change is waiting' },
   prepared: { tone: 'running', text: 'Quick change prepared' },
   refused: { tone: 'warning', text: 'No quick change. The card continues as a normal card.' },
   checking: { tone: 'running', text: 'Short check is running' },
   'check-green': { tone: 'success', text: 'Short check passed' },
   'check-red': { tone: 'danger', text: 'Short check failed. The card continues as a normal card.' },
-  live: { tone: 'running', text: 'Live in Beta, tests are still running' },
-  tested: { tone: 'success', text: 'Live in Beta, all tests passed' },
+  live: { tone: 'running', text: 'Live, tests are still running' },
+  tested: { tone: 'success', text: 'Live, all tests passed' },
   'taken-back': { tone: 'warning', text: 'Taken back' },
 };
+
+const targetOf = (change: QuickChange): 'Beta' | 'Master' => change.target === 'master' ? 'Master' : 'Beta';
 
 /** The state in one sentence; the time and the reason belong to it. */
 function textOf(change: QuickChange): string {
   if (change.state === 'taken-back' && change.reason) return `Taken back: ${change.reason}`;
-  return change.state === 'live' && change.live
-    ? `Live in Beta since ${formatCompactDateTime(change.live.atUtc)}, tests are still running`
-    : VIEWS[change.state].text;
+  if (change.state === 'tested') return `Live in ${targetOf(change)}, all tests passed`;
+  if (change.state !== 'live') return VIEWS[change.state].text;
+  const since = change.live ? ` since ${formatCompactDateTime(change.live.atUtc)}` : '';
+  return `Live in ${targetOf(change)}${since}, tests are still running`;
 }
 
 const REFRESH_MS = 5_000;
 
 /**
- * AGT-5566, AGT-5567: how far the quick change of a card came, the pictures of
- * its short check and the link to the Beta. Reads only cards with the quick
+ * AGT-5566, AGT-5567, AGT-5570, AGT-5571: how far the quick change of a card came, the pictures of
+ * its short check and the link to the Beta or Master. Reads only cards with the quick
  * mark and stops asking once nothing changes by itself any more.
  */
 @Component({
@@ -74,11 +81,14 @@ export class QuickChangePanelComponent {
     const change = this.change();
     const view = change ? VIEWS[change.state] : null;
     if (!change || !view) return null;
-    const seconds = Math.floor((this.now() - Date.parse(change.states[0]?.atUtc)) / 1000);
+    // The time before a free place is no time of the quick change itself.
+    const started = change.states.find(entry => entry.state !== 'waiting');
+    const seconds = started ? Math.floor((this.now() - Date.parse(started.atUtc)) / 1000) : NaN;
     return {
       ...view,
       text: textOf(change),
-      beta: change.live?.address ?? null,
+      link: change.live?.address ? { address: change.live.address, text: `Open ${targetOf(change)}` } : null,
+      inBeta: change.inBeta ? `In Beta since ${formatCompactDateTime(change.inBeta.atUtc)}` : null,
       started: Number.isFinite(seconds) ? `Started ${formatDuration(Math.max(0, seconds))} ago` : null,
       failedStep: change.check?.failedStep ?? null,
       reason: change.state === 'taken-back' ? null : change.reason ?? null,
@@ -110,9 +120,11 @@ export class QuickChangePanelComponent {
   private isOpen(): boolean {
     const change = this.change();
     if (!change) return !isTerminalTaskState(this.lane());
-    // A passed check goes on to Beta by itself; Master has no switch yet.
-    return change.state === 'prepared' || change.state === 'checking' || change.state === 'live'
-      || change.state === 'check-green' && change.target === 'beta';
+    // A passed check goes live by itself, and a change of the Master reaches the Beta later.
+    // Studio itself has no Beta; its changes have no address.
+    return change.state === 'waiting' || change.state === 'prepared' || change.state === 'checking' || change.state === 'live'
+      || change.state === 'check-green'
+      || change.state === 'tested' && change.target === 'master' && !change.inBeta && !!change.live?.address;
   }
 
   private load(): void {

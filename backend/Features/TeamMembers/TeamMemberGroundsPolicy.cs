@@ -1,4 +1,5 @@
 using AgentStudio.DecisionRecords;
+using AgentStudio.Operator;
 using System.Security.Cryptography;
 using System.Text.Json;
 
@@ -9,6 +10,8 @@ public static class TeamMemberGroundsPolicy
 {
     internal const int DecisionGroundsPercent = 10;
     private const int RecentDecisionCount = 10;
+    /// <summary>A long comment beside a chosen option must not push the option out of the small share.</summary>
+    private const int ChosenOptionReasonLimit = 200;
 
     internal static (IReadOnlyList<TeamMemberGroundDecisionV1>? Decisions, int Bytes) DecisionGrounds(
         IEnumerable<TeamMemberDecisionV1> decisions, int groundsBudget, JsonSerializerOptions json,
@@ -27,7 +30,7 @@ public static class TeamMemberGroundsPolicy
         foreach (var row in ordered)
         {
             var entry = new TeamMemberGroundDecisionV1(row.Id, row.Kind, row.Title,
-                row.OwnerDecision?.Outcome ?? row.State, row.OwnerDecision?.Reason);
+                row.OwnerDecision?.Outcome ?? row.State, GroundReason(row.OwnerDecision)) { ChosenOption = row.OwnerDecision?.ChosenOption };
             var cost = JsonSerializer.SerializeToUtf8Bytes(entry, json).Length + (selected.Count == 0 ? 0 : 1);
             if (bytes + cost > budget || omitted?.Count > omittedBefore)
             {
@@ -40,6 +43,9 @@ public static class TeamMemberGroundsPolicy
         }
         return selected.Count == 0 ? (null, 0) : (selected, bytes);
     }
+
+    private static string? GroundReason(TeamMemberDecisionOutcomeV1? decision)
+        => decision?.ChosenOption is null ? decision?.Reason : DecisionShortText.Cut(decision.Reason, ChosenOptionReasonLimit);
 
     internal static (IReadOnlyList<TeamMemberGroundNoteV1>? Notes, int Bytes) NoteGrounds(
         IEnumerable<TeamMemberNoteView> notes, IReadOnlyList<string> areas, DateOnly today,
@@ -151,6 +157,8 @@ public static class TeamMemberGroundsPolicy
             ["quality-lead"] = [("review.rounds", ["review", "round"]), ("tests.gaps", ["test", "flaky"]),
                 ("review.evidence", ["evidence", "proof"])],
             ["design-lead"] = [("frontend.visual", ["ui", "visual", "screen", "style", "theme", "design"])],
+            [PerformanceEngineerRole.Id] = [(PerformanceEngineerRole.Area,
+                ["speed", "performance", "slow", "fast", "latency", "page", "frontend"])],
             ["product-manager"] = [("product.roadmap", ["roadmap", "goal"]),
                 ("dossiers.decisions", ["decision", "dossier", "concept"]), ("board.backlog", ["backlog", "outcome"])],
             ["documentation-editor"] = [("docs.drift", ["doc", "readme", "guide"]),

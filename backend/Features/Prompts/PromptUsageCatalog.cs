@@ -73,6 +73,14 @@ internal static class PromptUsageCatalog
         {
             new PromptUsageRef("SummaryGenerationService", "GenerateShortVersionAsync", "Writes the plain-language introduction to an open card."),
         },
+        ["morning-round-voice.md"] = new[]
+        {
+            new PromptUsageRef("VoiceSessionService", "StartAsync", "Instructs the voice conversation of the Owner with one team member."),
+        },
+        ["phone-voice.md"] = new[]
+        {
+            new PromptUsageRef("VoiceSessionService", "StartAsync", "Instructs a voice conversation that starts on a page of the phone view."),
+        },
         ["summary-protocol.md"] = new[]
         {
             new PromptUsageRef("SummaryGenerationService", "Generate", "Produces the run summary and the closing evidence assessment."),
@@ -123,6 +131,10 @@ internal static class PromptUsageCatalog
         ["mode-framing-web.md"] = new[]
         {
             new PromptUsageRef("RuntimePromptService", "RenderModeFraming", "Web-access framing injected via {{mode_framing}}."),
+        },
+        ["mode-framing-web-readonly.md"] = new[]
+        {
+            new PromptUsageRef("RuntimePromptService", "RenderModeFraming", "Tool limits of a research run with web access, injected via {{mode_framing}}."),
         },
         ["code-review-step.md"] = new[]
         {

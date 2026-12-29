@@ -1,4 +1,5 @@
 import type {
+  DecisionProgress,
   DocumentDecisionEntry,
   DocumentOptionCard,
   WorkbenchDecisionComment,
@@ -60,6 +61,8 @@ export interface DecisionState {
   /** The comment shown with the choice: the own one, else the recorded one. It never shortens or changes the recorded one. */
   note: string | null;
   status: DecisionStatus;
+  /** How far the cards of the recorded answer are; null without an answer, or when the server did not say it. */
+  progress: DecisionProgress | null;
 }
 
 export interface DecisionCounts {
@@ -101,7 +104,7 @@ export function decisionStates(document: WorkbenchDocument,
       options: point.options.map(option => ({
         ...option, recommended: recommended.has(option.id), starts: entry?.optionCards?.[option.id] ?? [],
       })), inline: true,
-    }, entry, recorded.get(point.id), recordedBy, own.get(point.id), picked.includes(point.id));
+    }, entry, recorded.get(point.id), recordedBy, own.get(point.id), picked.includes(point.id), workbench.plannedBy);
   });
 
   for (const entry of entries.filter(candidate => !used.has(candidate))) {
@@ -123,7 +126,7 @@ type Question = Pick<DecisionState, 'questionId' | 'kind' | 'title' | 'question'
 
 function state(question: Question, entry: DocumentDecisionEntry | undefined,
   response: WorkbenchDecisionResponse | undefined, recordedBy: string,
-  own: WorkbenchDecisionResponse | undefined, picked: boolean): DecisionState {
+  own: WorkbenchDecisionResponse | undefined, picked: boolean, plannedBy?: string | null): DecisionState {
   let confirmed: string[] | null = null;
   let confirmedBy: string | null = null;
   let confirmedNote: string | null = null;
@@ -154,7 +157,25 @@ function state(question: Question, entry: DocumentDecisionEntry | undefined,
     recommendation: entry?.recommendation?.trim() || null,
     reason: entry?.rationale?.trim() || null,
     choice, confirmed, confirmedBy, confirmedNote, comments, note, status,
+    progress: confirmed && progressOf(question, entry, confirmed, plannedBy),
   };
+}
+
+/**
+ * Only an entry can name cards. An answer without any is decided; one that names cards never claims to have none.
+ * `plannedBy` is the member the document names for an answer without an entry.
+ */
+function progressOf(question: Question, entry: DocumentDecisionEntry | undefined, confirmed: readonly string[],
+  plannedBy?: string | null): DecisionProgress | null {
+  const starts = question.options.some(option => confirmed.includes(option.id) && option.starts.length > 0);
+  return entry?.progress ?? (starts ? null : { step: 'decided', cards: [], heldBy: null, ...(!entry && plannedBy ? { plannedBy } : {}) });
+}
+
+/** "4 decided, 1 in work, 1 live": every confirmed answer, and those of them at the two steps a person waits for. */
+export function progressSummary(states: readonly DecisionState[]): string {
+  const confirmed = states.filter(item => item.status === 'confirmed');
+  const at = (step: DecisionProgress['step']) => confirmed.filter(item => item.progress?.step === step).length;
+  return `${confirmed.length} decided, ${at('in-work')} in work, ${at('live')} live`;
 }
 
 export function decisionCounts(states: readonly DecisionState[]): DecisionCounts {

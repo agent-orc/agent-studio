@@ -125,7 +125,7 @@ describe('AccessOperatorApprovalsComponent', () => {
     await fixture.whenStable();
     fixture.detectChanges();
     expect(approvals.decide).not.toHaveBeenCalled();
-    expect(byTestId('access-approvals-awaiting')?.textContent).toContain('Enter your second factor below to deny this request: Save secret DEPLOY_VALUE for project PROJ-001.');
+    expect(byTestId('access-approvals-awaiting')?.textContent).toContain('You confirm: deny Change secrets for studio-operator: Save secret DEPLOY_VALUE for project PROJ-001.');
 
     fixture.componentInstance.onVerified();
     await fixture.whenStable();
@@ -154,7 +154,7 @@ describe('AccessOperatorApprovalsComponent', () => {
     await fixture.whenStable();
     fixture.detectChanges();
     expect(approvals.decideMany).not.toHaveBeenCalled();
-    expect(byTestId('access-approvals-awaiting')?.textContent).toContain('to confirm 2 requests');
+    expect(byTestId('access-approvals-awaiting')?.textContent).toContain('You confirm: approve these 2 requests: Delete data, Change secrets.');
 
     fixture.componentInstance.onVerified();
     await fixture.whenStable();
@@ -162,8 +162,6 @@ describe('AccessOperatorApprovalsComponent', () => {
     expect(approvals.decideMany).toHaveBeenCalledExactlyOnceWith(
       [{ id: 'apr_wait', note: '' }, { id: 'apr_web', note: 'Rotation agreed' }], 'approve');
     expect(approvals.decide).not.toHaveBeenCalled();
-    // The step-up was spent: the next second-factor decision asks again.
-    expect(fixture.componentInstance.factorFresh()).toBe(false);
     expect(fixture.componentInstance.selected().size).toBe(0);
   });
 

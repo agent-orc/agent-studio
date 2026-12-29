@@ -43,7 +43,7 @@
 
   @if (offer(); as proposed) {
     <p class="item__note" data-testid="morning-round-ask-offer"><span>{{ proposed.question }}</span>
-      <button type="button" class="btn" data-testid="morning-round-ask-continue" (click)="takeOffer()">{{ proposed.options[0].label }}</button></p>
+      <button type="button" class="btn" data-testid="morning-round-ask-continue" (click)="takeOffer()">{{ offerLabel() }}</button></p>
   }
 
   @switch (ask().state) {

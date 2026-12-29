@@ -46,7 +46,8 @@ internal static class RunnerRegistration
         registrations.AddSingleton<ITeamChatDecisionCoordinator>(sp => sp.GetRequiredService<TeamDecisionCoordinator>());
         registrations.AddSingleton(sp => new ChatMemberProposals(sp.GetRequiredService<ITeamChatDecisionCoordinator>(),
             sp.GetRequiredService<ChatActionService>(), sp.GetRequiredService<StudioDecisionStore>(),
-            sp.GetRequiredService<PeoplePartnerReviews>(), sp.GetRequiredService<ChatOpinionService>));
+            sp.GetRequiredService<PeoplePartnerReviews>(), sp.GetRequiredService<ChatConfigurationChanges>(),
+            sp.GetRequiredService<ChatOpinionService>));
         registrations.AddSingleton<ChatRecipientResolver>();
         registrations.AddSingleton(sp => new ChatHandovers(sp.GetRequiredService<ChatRecipientResolver>(),
             sp.GetRequiredService<TeamDefinitionReader>()));

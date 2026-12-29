@@ -89,6 +89,7 @@ describe('WorkbenchOverviewComponent', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    history.replaceState(null, '', '/');
     document.querySelectorAll('.app-tooltip-overlay').forEach(element => element.remove());
   });
 
@@ -108,6 +109,7 @@ describe('WorkbenchOverviewComponent', () => {
     expect(oldReference.request.body).toEqual({ keys: ['DEMO-1'] });
 
     TestBed.inject(DossierCatalogueService).invalidate();
+    fixture.detectChanges();
     const updated = item('release', 'active');
     updated.workbench.sourceTaskKeys = ['DEMO-2'];
     http.expectOne('/api/workbenches').flush(overview([updated]));

@@ -74,6 +74,71 @@ public sealed partial class TeamMemberEndpointsOccurrenceTests
         Assert.DoesNotContain("studio-mark", runner.Prompt);
     }
 
+    /// <summary>
+    /// AGT-5551: a question to the whole team asks the chief of staff for a short answer with a handover; the colleague
+    /// is asked by the tap only, under the same contract, and the Studio chat answers without a chief of staff.
+    /// </summary>
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task Question_to_the_team_is_answered_by_the_chief_of_staff_and_handed_to_a_colleague_on_the_tap()
+    {
+        using var factory = BuildFactory(configureServices: services =>
+        {
+            var artifact = new ReleaseArtifactIdentity("fixture", "1", "fixture", "fixture-commit", "fixture");
+            services.AddSingleton(new BuildIdentity(1, "Studio", "fixture", "1", "fixture-commit", false,
+                null, "fixture", artifact, artifact));
+        });
+        var services = factory.Services;
+        var project = RegisterAlpha(factory);
+        using var owner = await OwnerClientAsync(factory);
+        var collection = $"/api/workspaces/{project.WorkspaceId}/team-members/instances";
+        var chief = await CreateNoteTeamMember(owner, collection, new("chief-of-staff", new(TeamMemberPlaces.Workspace, project.WorkspaceId)));
+        var quality = await CreateNoteTeamMember(owner, collection, new("quality-lead", new(TeamMemberPlaces.Project, project.Id)));
+        _clock.SetUtcNow(new[] { chief.ShadowUntil, quality.ShadowUntil }.Max().AddDays(1));
+
+        const string mark = "\n\n```studio-mark\n{\"mark\": \"proven\", \"sources\": [{\"kind\": \"card\", \"ref\": \"FIX-31\"}]}\n```";
+        var runner = new MemberChatRunner
+        {
+            Reply = "Two bugs are open.\n\n```studio-handover\n{\"to\": \"" + quality.Handle
+                + "\", \"reason\": \"Quality knows both bugs.\", \"summary\": \"Which bug first?\"}\n```" + mark,
+        };
+        var config = new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?> { ["TaskRepository"] = _workspace }).Build();
+        var chat = new OrchestratorChatService(TokenTestServices.Pricing(), services.GetRequiredService<OrchestratorChat>(), runner,
+            services.GetRequiredService<GlobalOrchestratorSessionStore>(),
+            services.GetRequiredService<GlobalOrchestratorBootstrap>(), services.GetRequiredService<TaskScannerService>(),
+            config, NullLogger<OrchestratorChatService>.Instance,
+            recipients: services.GetRequiredService<ChatRecipientResolver>(),
+            memberGrounds: services.GetRequiredService<ChatMemberGrounds>(),
+            handovers: services.GetRequiredService<ChatHandovers>());
+        Assert.True(OrchestratorContextKey.TryParse("project:alpha", out var context));
+        var page = new ChatNavigationContext(PageRef: "apps/morning-round/alpha/all", PageTitle: "Morning round: the whole team",
+            PageExcerpt: "Quality lead: Two new bugs. (proven; sources: card FIX-31)");
+        Task<OrchestratorChatTurn> Send(string text, ChatRecipientChoice? recipient, ChatHandoverChoice? handover = null) =>
+            chat.SendAsync("alpha", project.StorageLocation,
+                new(text, Attachments: null, NavigationContext: page, Recipient: recipient, Handover: handover), "sender", context, default);
+
+        var answered = await Send("Which bug first?", new(chief.InstanceId));
+        Assert.Equal((chief.InstanceId, "Two bugs are open.", "proven", quality.InstanceId),
+            (answered.MemberInstanceId, answered.Text, answered.Mark?.Mark, answered.Handover?.ToInstanceId));
+        var instructions = InstructionsOf(runner.Prompt);
+        Assert.Contains("Members you may hand over to: " + quality.Handle, instructions);
+        Assert.EndsWith(ChatRoundTurn.TeamInstructions + ChatMarkParser.Instructions + "\n", instructions);
+        Assert.Contains("pageExcerpt: Quality lead: Two new bugs. (proven; sources: card FIX-31)", runner.Prompt);
+        Assert.Contains("it is the start page of the morning round", runner.Prompt);
+
+        runner.Reply = "FIX-31 goes first." + mark;
+        var taken = await Send($"Continue with {quality.Handle}.", null, new(answered.Id));
+        Assert.Equal((quality.InstanceId, "FIX-31 goes first.", "proven"), (taken.MemberInstanceId, taken.Text, taken.Mark?.Mark));
+        Assert.Contains(ChatRoundTurn.TeamInstructions, InstructionsOf(runner.Prompt));
+
+        runner.Reply = "Studio answers.";
+        var studio = await Send("And today?", new(null));
+        Assert.Equal((null, "Studio answers."), (studio.MemberInstanceId, studio.Text));
+        Assert.Contains("Answer in at most five short sentences.", runner.Prompt);
+        Assert.DoesNotContain("studio-handover", runner.Prompt[..runner.Prompt.IndexOf("=== CONVERSATION CONTINUITY", StringComparison.Ordinal)]);
+    }
+
     private static string InstructionsOf(string prompt)
     {
         var start = prompt.IndexOf("=== TEAM MEMBER ===", StringComparison.Ordinal);

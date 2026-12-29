@@ -28,7 +28,8 @@ public interface ICliExecutionService
         string? permissionMode = null,
         string? contextMode = null,
         IReadOnlyDictionary<string, string>? environment = null,
-        CancellationToken ct = default);
+        CancellationToken ct = default,
+        string? webAccess = null);
 
     /// <summary>
     /// Whether this adapter can isolate its persistent state for a
@@ -79,6 +80,12 @@ public interface ICliExecutionService
     bool SendInput(string jobKey, string input);
 
     List<CliOutputLine> GetOutput(string jobKey);
+
+    /// <summary>
+    /// The lines of <see cref="GetOutput"/> with the run they belong to and the
+    /// number of their first line, so a caller can ask for later lines only.
+    /// </summary>
+    CliOutputSnapshot GetOutputSnapshot(string jobKey) => CliOutputSnapshots.Persisted(GetOutput(jobKey));
 
     /// <summary>
     /// Called by the runner once the per-run JSONL has been merged into the

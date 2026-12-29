@@ -1,3 +1,5 @@
+using AgentStudio.Integration;
+
 namespace AgentStudio.Deploy;
 
 internal static class DeployRegistration
@@ -20,6 +22,7 @@ internal static class DeployRegistration
         registrations.AddSingleton<InstanceDeployService>();
         registrations.AddSingleton<StudioVersionStore>();
         registrations.AddSingleton<StudioVersionService>();
+        registrations.AddSingleton<StudioVersionMessages>();
         registrations.AddSingleton<ProdPromotionService>();
         registrations.AddSingleton<ReleaseVerdictRunner>();
         if (!publicDemoExecutionProfile && !hostEnvironment.IsEnvironment("Test") && !hostEnvironment.IsEnvironment("Testing"))
@@ -45,10 +48,14 @@ internal static class DeployRegistration
         registrations.AddSingleton<RunbookVerifier>();
         registrations.AddSingleton<RunbookService>();
         registrations.AddSingleton<QuickChangeLiveVersion>();
+        registrations.AddSingleton<MissingQuickChanges>();
+        registrations.AddSingleton<QuickChangeFigures>();
+        registrations.AddSingleton<IFullCheckPriority>(sp => sp.GetRequiredService<QuickChangeFigures>());
         registrations.AddSingleton<QuickChangeService>();
         registrations.AddSingleton<QuickCheckService>();
         registrations.AddSingleton<QuickChangeEvidence>();
         registrations.AddSingleton<QuickChangeLiveService>();
+        registrations.AddSingleton<QuickMasterService>();
         if (!publicDemoExecutionProfile && !hostEnvironment.IsEnvironment("Test") && !hostEnvironment.IsEnvironment("Testing"))
             registrationOrder.Add(395, () => registrations.AddHostedService<QuickChangeWorker>());
         registrations.AddSingleton<BetaReleaseService>();

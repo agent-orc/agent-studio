@@ -493,7 +493,7 @@ internal sealed partial class DecisionDeskReadModel(
 
     internal static bool IsFinished(TaskInfo card) => card.State is TaskStates.Completed or TaskStates.Archive;
 
-    private static string TaskUrl(ProjectRecord project, TaskInfo card, string path)
+    internal static string TaskUrl(ProjectRecord project, TaskInfo card, string path)
         => "/api/tasks/" + Uri.EscapeDataString(card.Id) + (path.Length == 0 ? "" : "/" + path)
             + "?project=" + Uri.EscapeDataString(project.Id);
 

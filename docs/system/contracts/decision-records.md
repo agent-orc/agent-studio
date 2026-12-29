@@ -284,9 +284,18 @@ The Decision Desk links to that page from its queue, receipts and journal.
   the open record's options. The handler requires record read access,
   `workspace.administer` and an active human Owner session. It records
   the choice once and returns the current record on a retry of the same
-  choice. The
+  choice. For `member.presentation.set` only `reject` is available here.
+  If approval is running, rejection returns 409 `decision-changed` with a
+  message that approval is running. A completed rejection prevents a later
+  approval from publishing the team file. The
   [chat proposal contract](../../concepts/orchestrator-chat.md#team-member-proposal-decisions-agt-5100)
   defines the chat projection and refusal responses.
+- `GET /api/decision-records/{id}/chat-proposal` returns the chat proposal of
+  a `member.presentation.set` decision, with the request for its change
+  preview. It needs `workspace.administer`. A record without such a proposal
+  returns 404. The
+  [look and voice of a member](../../concepts/orchestrator-chat.md#own-look-and-voice-of-a-member-agt-5580)
+  describes how it is decided.
 - A second opinion asked in the chat opens one record with a
   `team-chat-opinion` step, the question, its listed options (or `yes`, `no`
   and `conditional`) and the addressed member. Its idempotency key is the chat
@@ -376,7 +385,7 @@ cannot settle the delivery. Existing records omit `acceptanceGrounds`.
 
 The installation decision store writes one `team-change` record for each completed hire, retirement or team publication. The first timeline step holds `teamChange` with the workspace, project, operation, before and after evidence, weekly cost change in USD, and relevant member or team versions. The timeline step also carries the reason and the identity of the Owner or team top. Older records omit the team fields.
 
-`GET /api/decision-records/team-changes` returns the visible Decision Desk rows with `id`, `question`, `kind`, `atUtc`, `pinned`, `weeklyCostChangeUsd` and optional hiring `approval`. The Owner sees unacknowledged team-top changes and open hiring approvals pinned above other rows. Opening a team-top change as Owner sends `POST /api/decision-records/{id}/seen`; it returns 204 and records the acknowledgement for the installation. For the Owner, `GET /api/runner/orchestrator-feed` returns `teamEntries` with one decision row per recent team-top change, including the `decisionId` used by the detail link.
+`GET /api/decision-records/team-changes` returns the visible Decision Desk rows with `id`, `question`, `kind`, `atUtc`, `pinned`, `weeklyCostChangeUsd` and optional hiring `approval`. The Owner sees unacknowledged team-top changes, open hiring approvals and open proposals of a member for its own look and voice (`team-chat-proposal`, for the Owner only) pinned above other rows. Opening a team-top change as Owner sends `POST /api/decision-records/{id}/seen`; it returns 204 and records the acknowledgement for the installation. For the Owner, `GET /api/runner/orchestrator-feed` returns `teamEntries` with one decision row per recent team-top change, including the `decisionId` used by the detail link.
 
 An open `team-hire-approval` step includes `teamHireApproval` with the team, shortlist, candidate, estimated weekly cost, current weekly cost and team budget. `POST /api/decision-records/{id}/approve-team-hire` uses that record ID, needs a human Owner with activation step-up, takes an optional body `{ "reason": "..." }` with a comment of up to 4,000 characters that is stored with the approval, and returns the settled decision after activation and onboarding. A repeated approval returns the settled record.
 

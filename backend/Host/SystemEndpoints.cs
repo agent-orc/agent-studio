@@ -58,18 +58,20 @@ public static class SystemEndpoints
         // code this process actually loaded.
         var buildIdentity = app.Services.GetRequiredService<BuildIdentity>();
         BuildIdentity ReadBuildIdentity() => buildIdentity;
-        object About() {
+        object About(AgentStudio.Deploy.QuickMasterService quick) {
             var identity = ReadBuildIdentity();
             return new {
                 identity.SchemaVersion, identity.Application, identity.Tag,
                 identity.Version, identity.Commit, identity.Dirty,
                 identity.BuiltAt, deployedAt = identity.BuiltAt,
                 identity.Integrity, identity.CodingAgentRunner,
-                identity.CodingAgentChat, identity.Legacy
+                identity.CodingAgentChat, identity.Legacy,
+                // AGT-5570: set only while a quick change makes the interface differ from the server.
+                interfaceCommit = quick.InterfaceCommit()
             };
         }
-        app.MapGet("/api/system/version", () => Results.Ok(About()));
-        app.MapGet("/api/system/about", () => Results.Ok(About()));
+        app.MapGet("/api/system/version", (AgentStudio.Deploy.QuickMasterService quick) => Results.Ok(About(quick)));
+        app.MapGet("/api/system/about", (AgentStudio.Deploy.QuickMasterService quick) => Results.Ok(About(quick)));
 
         app.MapGet("/api/system/execution-infrastructure", (IConfiguration config,
             AgentStudio.Gates.GateSlotUsageTracker gateSlots,
@@ -172,8 +174,14 @@ public static class SystemEndpoints
         // active checkouts, on-disk worktrees, and
         // enriched commits so the tree can distinguish integration / feature /
         // task / runner state and hand a browsed SHA to the shared diff renderer.
-        app.MapGet("/api/git/inventory", (string project, ProjectGitGraphService graph) =>
-            Results.Ok(graph.BuildInventory(project)));
+        // view=branches answers only the branch names, for a branch picker (AGT-5641).
+        app.MapGet("/api/git/inventory", (string project, string? view, ProjectGitGraphService graph) =>
+            view switch
+            {
+                null or "" => Results.Ok(graph.BuildInventory(project)),
+                "branches" => Results.Ok(GitBranchNamesResponse.From(graph.BuildInventory(project))),
+                _ => Results.BadRequest(new { error = "Unknown inventory view." }),
+            });
 
         // Older graph rows are paged from the same bounded background snapshot.
         // Page size is clamped in GitService and every row is enriched through the same
@@ -277,13 +285,17 @@ public static class SystemEndpoints
             return Results.Ok();
         });
 
-        app.MapGet("/healthz", (HttpContext context, PublishedArtifactSha published,
+        app.MapGet("/healthz", (HttpContext context, PublishedArtifactSha published, MergeIntoDevelopRunner integration,
             IConfiguration configuration, AgentStudio.Security.NetworkedLoginAddressHealth loginAddressHealth) =>
         {
             var identity = ReadBuildIdentity();
             context.Response.Headers["X-Agent-Studio-Tag"] = identity.Tag;
             if (published.Value is not null)
                 context.Response.Headers["X-Agent-Studio-Commit"] = published.Value;
+            // AGT-5539: a deploy closes integration admission before it replaces the server. The outage watch
+            // on the second host reads this and waits with its alarm.
+            if (integration.IsSpeculativeAdmissionHeld)
+                context.Response.Headers[AgentStudio.TaskServer.Contracts.HostRecoveryRoutes.PlannedSwitchHeader] = "true";
             IResult result = AgentStudio.Security.SecurityProfiles.IsNetworked(configuration) && !loginAddressHealth.Healthy
                 ? Results.Problem("A login resolved to a trusted proxy or private address.", statusCode: 503)
                 : Results.Ok("ok");

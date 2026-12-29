@@ -58,6 +58,13 @@ history documents are shortened first. `project` and the access rules work as in
 the full list. Without `view`, or with any other value, the answer is the full
 list described next.
 
+**Index.** `GET /api/workbenches?view=index` answers what every Studio page needs
+to name, link and count documents (AGT-5641): `{ count, items: [...] }` in the
+order of the full list. Each item has `projectName`, `id`, `key`, `title`,
+`status`, `stateLabel`, `column`, `phase`, `pattern`, `valid`, `entryPath`,
+`updatedAtUtc` and `openDecisionCount`, with the same values as in the full
+list. `project` and the access rules work as in the full list.
+
 **Derived state.** The list (`GET /api/workbenches`,
 `GET /api/projects/{project}/workbenches`) and detail
 (`GET /api/projects/{project}/workbenches/{id}`) endpoints return per document
@@ -177,6 +184,7 @@ unter `app/` und werden nur zusammen mit Code geändert.
 | [windows-process-spawn-safety.md](windows-process-spawn-safety.md) | Windows console-allocation behavior, mandatory .NET and Node spawn flags, redirected-stream draining, and repository guard tests. |
 | [temp-and-cache-hygiene.md](temp-and-cache-hygiene.md) | Who owns what an agent host writes outside its workspaces: the per-process suite temp root, the review executor's per-command temp purge, the product-owned preparation cache with its age and size bounds, and the supported reset for each (AGT-2858). |
 | [api-stalls.md](api-stalls.md) | API stalls on a real-size workspace: the load harness, the measured causes, numbers before and after, the `api-stall` warning and the Operations stall panel (AGT-3369). |
+| [page-speed.md](page-speed.md) | The main pages measured in a browser after each deploy of Studio: values, limits, setup, `GET /api/diagnostics/page-speed`, stored results and the attention item (AGT-5639). |
 | [api-memory.md](api-memory.md) | API memory: the 6 December 2026 OOM, the causes fixed, the measured footprint against the container limit, the 70 % `api-memory-pressure` warning and the production heap-dump procedure (AGT-4744); the 7 December 2026 allocation churn, the `api-memory-churn` warning, the production-shaped load test, the churn diagnosis method and the GC settings decision (AGT-4797); the finding for a cache without effect (AGT-5414). |
 | [journal.md](journal.md) | The page Journal: what changed, what the team learned and what waits; where each entry comes from, the read model and its routes (AGT-5599). |
 | [improvements.md](improvements.md) | Daily list "where the time goes": route, table of losses, window, minutes per finished card, recording (AGT-5421); the loss a card should reduce and the check after its deploy (AGT-5422); the lesson of a closed check (AGT-5598); the Improvement scout (AGT-5424); the faults that the tests of a card did not find (AGT-5584). |

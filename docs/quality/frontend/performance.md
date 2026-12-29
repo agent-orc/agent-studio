@@ -85,10 +85,13 @@ These are non-negotiable. If a PR violates one, push back without ceremony.
 
   ```ts
   if (typeof document !== 'undefined' && document.hidden) {
-    this.pollTimeout = setTimeout(poll, 2000);
+    this.pollTimeout = setTimeout(poll, POLL_INTERVAL_MS);
     return;
   }
   ```
+
+  It reads every 2 seconds, and every 5 seconds from 500 lines on. After the
+  run ends it reads once more, so the last lines are not lost.
 
 ### Lifecycle of detail panes
 
@@ -125,10 +128,15 @@ These are non-negotiable. If a PR violates one, push back without ceremony.
   shape on open. Don't grow the polled payload to "save a request"
   later - the second request for detail-only data is cheaper than
   every poll paying for it.
-- Cursor/delta APIs land in Cycle 5 for output / bus / tool-calls /
-  runtime streams. Until then, `cli-output-poll` returns the full
-  rolling buffer; the cap on the frontend side is the
-  `polledOutput.set(...)` call inside the component.
+- `cli-output-poll` sends the position of its last answer and appends the
+  lines it gets back (see
+  [Task output after a position](../../system/domains/tasks.md#task-output-after-a-position-agt-5642)).
+  An empty answer leaves its signal alone. Cursor/delta APIs for bus /
+  tool-calls / runtime streams are still open.
+  The cap on the frontend side is the `polledOutput` update inside the
+  service. An answer with the same lines keeps the array, and
+  `parseActivityLog` remembers its result per array: views share the result
+  and must not change it.
 - Optimistic UI is fine when the user clicks something (drag-and-drop,
   CLI-type select, model select). The `JobService` already maintains a
   300-1500 ms suppression window for the next poll so the optimistic

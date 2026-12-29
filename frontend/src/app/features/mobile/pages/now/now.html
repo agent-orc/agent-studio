@@ -25,13 +25,17 @@
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
       </a>
     }
+    @if (!offline() && !fromCopy()) { <app-quick-wish [phone]="true" [projects]="projectNames()" (available)="followChanges()" /> }
     <div class="m-list" data-testid="mobile-now-technology">
       @for (row of technology(); track row.name) {
-        <div class="m-row m-row--slim">
+        <div class="m-row m-row--slim" [class.m-open]="row.servers">
           <div>
-            <h2 class="now-technology">{{ row.name }}</h2>
+            <h2 class="now-technology">
+              @if (row.servers) { <a [appMobileLink]="serversRoute.page" [subPath]="serversRoute.subPath">{{ row.name }}</a> } @else { {{ row.name }} }
+            </h2>
             <p><app-status-indicator [tone]="row.tone" [label]="row.text" [compact]="true" [wrap]="true" /></p>
           </div>
+          @if (row.servers) { <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg> }
         </div>
       }
     </div>
@@ -54,6 +58,10 @@
               </div>
               <p>{{ row.line }}</p>
             </div>
+            <a class="now-row__card" appMobileLink="card" [subPath]="[row.card.key]" [attr.aria-label]="'Open the card: ' + row.card.title"
+               data-testid="mobile-now-card-page">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+            </a>
           </div>
         }
       </div>
@@ -68,6 +76,19 @@
         <div class="m-row"><div><h3>Recovery</h3><p data-testid="mobile-now-recovery">{{ line }}</p></div></div>
       }
     </div>
+
+    @if (sureness(); as rows) {
+      <h2 class="m-section">Quick changes</h2>
+      @if (rows.length > 0) {
+        <div class="m-list" data-testid="mobile-now-quick-changes">
+          @for (row of rows; track row.name) {
+            <div class="m-row"><div><h3>{{ row.name }}</h3><p class="now-figure"><b>{{ row.sure }}</b></p><p class="now-figure">{{ row.open }}</p></div></div>
+          }
+        </div>
+      } @else {
+        <p class="m-card" data-testid="mobile-now-quick-changes">Not available right now.</p>
+      }
+    }
 
     <article class="m-card" data-testid="mobile-now-days">
       <p class="m-meta">Finished cards, last 7 days</p>

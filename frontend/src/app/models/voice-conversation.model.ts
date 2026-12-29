@@ -1,0 +1,12 @@
+/** The voice conversation of a project (AGT-5520): the answer of `GET` and `PUT` on its setting. */
+export interface VoiceConversationState {
+  readonly enabled: boolean;
+  /** Whether the server has a Google key; the key itself never leaves it. */
+  readonly keyStored: boolean;
+  /** Only the Owner changes the setting and talks. */
+  readonly canEdit: boolean;
+}
+
+export function voiceConversationUrl(projectName: string): string {
+  return `/api/projects/${encodeURIComponent(projectName)}/voice-conversation`;
+}

@@ -30,6 +30,18 @@
       </select>
       @if (current.quickChangesNote) { <p settingHint data-testid="quick-changes-note">{{ current.quickChangesNote }}</p> }
     </sui-setting-row>
+    @if (current.quickChangeGoal !== undefined) {
+      <sui-setting-row label="Goal for quick changes (percent)" controlId="quick-change-goal"
+                       hint="How sure the live version should be. Below this value the full check gets the next free place.">
+        <input #goal id="quick-change-goal" type="number" min="50" max="99" step="1" [value]="current.quickChangeGoal"
+               [disabled]="!current.canEdit || saving()" />
+      </sui-setting-row>
+      <sui-setting-row label="Hold line for quick changes (percent)" controlId="quick-change-hold-line"
+                       hint="A quick change waits when the live version would be less sure than this. Lower than the goal.">
+        <input #holdLine id="quick-change-hold-line" type="number" min="50" max="99" step="1" [value]="current.quickChangeHoldLine"
+               [disabled]="!current.canEdit || saving()" />
+      </sui-setting-row>
+    }
     <sui-setting-row [hint]="current.canEdit ? '' : 'You need permission to change deploy approval.'">
       @if (message()) { <p settingHint role="status">{{ message() }}</p> }
       @if (error()) { <p settingHint class="setting-row__error" role="alert">{{ error() }}</p> }

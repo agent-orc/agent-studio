@@ -80,6 +80,7 @@
         </sui-setting-row>
       </sui-setting-group>
       <app-morning-round-speech-settings [projectName]="projectName()" />
+      <app-daily-update-settings [projectName]="projectName()" />
       <app-project-detail [projectName]="projectName()" view="settings" settingsTopic="general" />
     }
     @case ('settings/repository') {
@@ -125,6 +126,7 @@
         }
       </sui-setting-group>
       <app-project-detail [projectName]="projectName()" view="settings" settingsTopic="agents" />
+      <app-voice-conversation-settings [projectName]="projectName()" />
       <section data-testid="studio-cli-permission-modes" aria-label="CLI permission modes">
         <app-project-detail [projectName]="projectName()" view="cli" />
       </section>

@@ -1,0 +1,36 @@
+<app-mobile-talk-button [topic]="teamTopic()" label="Talk to the team" />
+@if (members().length > 0) {
+  <div class="m-list">
+    @for (row of members(); track row.member.id) {
+      <div class="m-row m-row--face m-open" data-testid="team-member">
+        <app-mobile-face size="mid" [role]="row.face" [name]="row.member.name" />
+        <div>
+          <h3><a appMobileLink="team" [subPath]="row.path">{{ row.member.name }}@if (row.role) { <span>{{ row.role }}</span> }</a></h3>
+          @if (row.stopped; as state) {
+            <p class="m-meta"><app-status-indicator [compact]="true" [tone]="state.tone" [label]="state.label" /></p>
+          }
+          <p class="m-clamp">{{ row.text }}</p>
+        </div>
+        @if (row.topic) { <app-mobile-talk-button [topic]="row.topic" [small]="true" /> }
+        @else { <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg> }
+      </div>
+    }
+  </div>
+} @else {
+  <app-mobile-state kind="empty" message="There is no member yet. The owner adds members on the desktop." />
+}
+@if (permission(); as state) {
+  <div class="m-list">
+    <div class="m-row" data-testid="team-permission">
+      <div>
+        <h3>Permission of the team</h3>
+        <p class="m-meta"><app-status-indicator [compact]="true" [tone]="state.tone" [label]="state.label" /></p>
+      </div>
+    </div>
+  </div>
+}
+<h2 class="m-section">What the team did</h2>
+<app-mobile-team-results [results]="results()" [members]="brief().members" />
+@if (more() > 0) {
+  <button type="button" class="btn" data-testid="team-more" (click)="all.set(true)">Show {{ more() }} more</button>
+}

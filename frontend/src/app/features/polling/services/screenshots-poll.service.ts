@@ -17,7 +17,10 @@ export class ScreenshotsPollService extends TaskBackgroundPoller<TaskScreenshots
 
   protected readonly intervalMs = 10_000;
 
-  readonly screenshots = signal<TaskScreenshot[]>([]);
+  /** An unchanged answer keeps the array, so the conversation is not rebuilt. */
+  readonly screenshots = signal<TaskScreenshot[]>([], {
+    equal: (a, b) => JSON.stringify(a) === JSON.stringify(b),
+  });
   readonly loadError = signal(false);
 
   protected fetch(jobId: string, watchPath: string): Observable<TaskScreenshotsResponse | null> {

@@ -1,11 +1,11 @@
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { test, expect, type Page, type Route } from '@playwright/test';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
 import { openSidebarItem } from '../helpers/studio-nav';
 import { openPane } from '../helpers/task-panes';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
-import { exampleDecisionDocument } from '../../src/app/features/goals/testing/goal-page.fixture';
+import { exampleDecisionDocument, exampleProgressDocument } from '../../src/app/features/goals/testing/goal-page.fixture';
 import { fixtureMilestoneList } from '../../src/app/features/progress-story/testing/milestone-fixtures';
 
 /**
@@ -337,6 +337,41 @@ test.describe('Concept and held Accept in Human review (AGT-3704)', () => {
     }
   });
 
+  // AGT-5557. PICTURE_STAGE=before takes the pictures of a build without the feature and checks nothing else.
+  for (const width of [1440, 390]) {
+    test(`the Dossier reader shows how far the cards of every answer are at ${width} px`, async ({ page }) => {
+      const stage = process.env['PICTURE_STAGE'] === 'before' ? 'before' : 'after';
+      const document = exampleProgressDocument();
+      const { workbench } = document;
+      const fixture: Fixture = { ...CONCEPT, dossierPath: workbench.entryPath! };
+      // Tall enough to show every answer in one picture.
+      await page.setViewportSize({ width, height: 1900 });
+      await mockApplication(page, fixture, route => json(route, {}));
+      await page.route('**/api/workbenches?project=**', route => json(route, { items: [{ projectName: 'fixture', workbench }], count: 1 }));
+      await page.route(`**/api/projects/*/workbenches/${workbench.id}`, route => json(route, document));
+      await page.route('**/promote-concept**', route => json(route, { source: { decisions: [], tasks: [] }, items: [], promoted: [] }));
+      await openCoreFirst(page, fixture);
+
+      const rail = page.getByTestId('dossier-decision-rail');
+      await expect(rail.getByTestId('dossier-rail-item')).toHaveCount(5, { timeout: 15_000 });
+      if (stage === 'after') {
+        await expect(rail.getByTestId('decision-progress-step')).toHaveText(
+          ['Step 1 of 4: Decided', 'Step 2 of 4: In work', 'Step 3 of 4: Checked', 'Step 4 of 4: Live']);
+        await expect(rail.getByTestId('decision-progress-no-card')).toHaveText('No card yet. Harper plans it.');
+        await rail.locator('[data-question-id="window"]').getByTestId('decision-progress-toggle').click();
+        await expect(rail.getByTestId('decision-progress-card')).toHaveCount(2);
+      }
+      expect(await rail.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(false);
+      expect(await page.evaluate(() => window.document.documentElement.scrollWidth <= window.document.documentElement.clientWidth)).toBe(true);
+      if (RESULTS_DIR) mkdirSync(path.join(RESULTS_DIR, 'decision-progress'), { recursive: true });
+      for (const value of ['light', 'dark'] as const) {
+        await theme(page, value);
+        if (RESULTS_DIR) await rail.screenshot({ animations: 'disabled',
+          path: path.join(RESULTS_DIR, 'decision-progress', `reader-${stage}-${width}-${value}.png`) });
+      }
+    });
+  }
+
   test('a held Accept names the reason next to it and accepts with a written owner override', async ({ page }) => {
     const traffic = await mockApplication(page, PENDING, route => json(route, {}));
     await openCoreFirst(page, PENDING);
@@ -559,12 +594,12 @@ function refuseOnce(): (route: Route) => Promise<void> {
   };
 }
 
+/** The pictures of AGT-3873 stay in the checkout: JOB_RESULTS_DIR belongs to the card whose run repeats this spec. */
 async function fullShot(page: Page, name: string): Promise<void> {
-  if (!RESULTS_DIR) return;
   // Keep the Accept hover tooltip out of the evidence.
   await page.mouse.move(1, 1);
   await page.getByTestId('cac-tooltip').first().waitFor({ state: 'hidden', timeout: 3_000 }).catch(() => undefined);
-  const dir = path.join(RESULTS_DIR, 'agt3873');
+  const dir = path.join('test-results', 'agt3873');
   mkdirSync(dir, { recursive: true });
   await page.screenshot({ path: path.join(dir, name) });
 }
@@ -595,6 +630,9 @@ async function expectToastClear(page: Page, toast: ReturnType<Page['getByTestId'
 
 test.describe('Refused Accept offers its next step where it is named (AGT-3873)', () => {
   test.use({ serviceWorkers: 'block' });
+  test.afterAll(() => {
+    if (RESULTS_DIR) expect(existsSync(path.join(RESULTS_DIR, 'agt3873')), 'another card delivers these pictures').toBe(false);
+  });
 
   for (const { width, theme: value } of VARIANTS) {
     test(`toolbar Accept: the form opens in place, the toast and banner carry the actions (${width} ${value})`, async ({ page }) => {

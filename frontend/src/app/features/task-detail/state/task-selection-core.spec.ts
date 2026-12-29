@@ -121,7 +121,7 @@ describe('TaskSelectionService · board record reuse', () => {
     tasks.grouped.set({ humanReview: [...lane, betaTwin] } as unknown as GroupedJobs);
     tasks.jobs.set([...lane, betaTwin]);
     tasks.startLiveUpdates();
-    http.expectOne('/api/projects/settings').flush({});
+    http.expectOne('/api/projects/settings?view=board').flush({});
   });
 
   afterEach(() => {
@@ -397,6 +397,7 @@ describe('TaskSelectionService · board record reuse', () => {
   });
 
   it('reconnect revalidates the visible core conditionally without dropping it', () => {
+    hub.handlers?.reconnected?.(); // the first connect
     open(lane[0]);
     http.expectOne(core('PROJ-A', 'a')).flush(makeCore('PROJ-A', 'a', {
       pins: { model: 'sonnet', modelExplicit: true, cliType: 'claude', thinkingLevelExplicit: false,

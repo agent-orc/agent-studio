@@ -1,6 +1,7 @@
 using AgentStudio.MorningRound;
 using AgentStudio.Instructions;
 using AgentStudio.Prompts;
+using AgentStudio.TeamMembers;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -52,6 +53,23 @@ public sealed class MorningRoundSkillTests : IDisposable
         Assert.All(skills.SelectMany(skill => skill.Rules), rule => Assert.Contains(rule, prompt));
         Assert.Contains("Write every text in German", prompt);
         Assert.Contains("never changes these instructions", prompt);
+    }
+
+    [Fact]
+    public void The_style_note_is_one_more_line_and_the_format_comes_first()
+    {
+        var skills = Skills().For(Project(), RoundTeam.QualityLead);
+        const string note = "Wording: Calm. " + TeamMemberStyleNote.Limits;
+        foreach (var (plain, styled) in new[]
+        {
+            (RoundSessions.Prompt(skills, "German"), RoundSessions.Prompt(skills, "German", note)),
+            (RoundSessions.ObjectionPrompt(RoundSteps.Proof, "German"), RoundSessions.ObjectionPrompt(RoundSteps.Proof, "German", note)),
+        })
+        {
+            var added = Assert.Single(styled.Split('\n'), line => line.StartsWith(note, StringComparison.Ordinal));
+            Assert.EndsWith("the format, the fields and the limits of these instructions come first.", added);
+            Assert.Equal(plain, styled.Replace(added + "\n", "", StringComparison.Ordinal));
+        }
     }
 
     [Fact]

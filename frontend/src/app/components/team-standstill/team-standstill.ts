@@ -3,8 +3,9 @@ import { afterNextRender, ChangeDetectionStrategy, Component, computed, ElementR
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import { firstValueFrom } from 'rxjs';
 import { teamHref } from '../../core/navigation/studio-route';
+import { STEP_UP_ACTIONS, type StepUpTarget } from '../../models/step-up.model';
 import { TEAM_RIGHTS_DURATIONS, type TeamStandstill } from '../../models/team-standstill.model';
-import { stepUpErrorCode, stepUpMessage } from '../../services/step-up-error';
+import { refusedStepUp, stepUpMessage } from '../../services/step-up-error';
 import { OwnerStepUpComponent } from '../owner-step-up/owner-step-up';
 
 /**
@@ -32,7 +33,8 @@ export class TeamStandstillComponent {
   readonly renewed = output<void>();
 
   protected readonly pending = signal(false);
-  protected readonly verifying = signal(false);
+  /** The renewal the server refused until a second factor is given for exactly it. */
+  protected readonly verification = signal<StepUpTarget | null>(null);
   protected readonly error = signal('');
   /** Members the renewal left out because they have no access identity. */
   protected readonly skipped = signal<readonly { instanceId: string; displayName: string }[]>([]);
@@ -62,11 +64,13 @@ export class TeamStandstillComponent {
     try {
       const answer = await firstValueFrom(this.http.post<{ skipped?: { instanceId: string; displayName: string }[] }>(
         `/api/workspaces/${encodeURIComponent(this.standstill().workspaceId)}/team-members/renew-grants`, {}));
-      this.verifying.set(false);
+      this.verification.set(null);
       this.skipped.set(answer?.skipped ?? []);
       this.renewed.emit();
     } catch (failure) {
-      if (stepUpErrorCode(failure) === 'step-up-required') this.askForFactor();
+      const target = refusedStepUp(failure, STEP_UP_ACTIONS.teamGrantsRenew,
+        `You confirm: renew the team permission of ${this.standstill().workspaceName}.`);
+      if (target) this.askForFactor(target);
       else this.error.set(stepUpMessage(failure, 'The permission could not be renewed. Try again.'));
     } finally {
       this.pending.set(false);
@@ -74,8 +78,8 @@ export class TeamStandstillComponent {
   }
 
   /** The code field takes the place of the button, so it also takes the focus. */
-  private askForFactor(): void {
-    this.verifying.set(true);
+  private askForFactor(target: StepUpTarget): void {
+    this.verification.set(target);
     afterNextRender(() => this.host.nativeElement.querySelector<HTMLElement>('app-owner-step-up input')?.focus(), { injector: this.injector });
   }
 }

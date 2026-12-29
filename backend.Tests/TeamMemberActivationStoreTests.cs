@@ -692,8 +692,7 @@ public sealed class TeamMemberActivationStoreTests : IDisposable
         var session = _security.Login("first.owner", Password, "team-member-tests", SecondFactorCodes.CurrentTotp(_totpSecret, Now)).SessionToken;
         var owner = _security.AuthenticateSession(session)!;
         _clock.Advance(TimeSpan.FromSeconds(30));
-        _security.VerifyStepUp(owner, SecondFactorCodes.CurrentTotp(_totpSecret, Now));
-        return owner;
+        return _security.ConfirmStepUp(owner, StepUpActions.TeamMemberChange, SecondFactorCodes.CurrentTotp(_totpSecret, Now));
     }
 
     private HumanPrincipal Admin()

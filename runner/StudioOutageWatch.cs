@@ -82,6 +82,9 @@ public sealed record StudioWatchOptions
 public sealed record StudioCheckResult(bool Healthy, string? Symptom, string? Detail)
 {
     public static StudioCheckResult Ok { get; } = new(true, null, null);
+
+    /// <summary>Studio is about to replace its own server (AGT-5539).</summary>
+    public bool PlannedSwitch { get; init; }
 }
 
 /// <summary>A message about an outage that still has channels to reach.</summary>
@@ -104,6 +107,8 @@ public sealed class StudioWatchState
     public DateTimeOffset? StreakStartedAt { get; set; }
     public List<string> StreakSymptoms { get; set; } = [];
     public string? StreakLastDetail { get; set; }
+    /// <summary>The last successful check, if Studio announced a planned switch in it.</summary>
+    public DateTimeOffset? PlannedSwitchSeenAt { get; set; }
     public StudioOutageRecord? Open { get; set; }
     public List<StudioOutageNotice> PendingNotices { get; set; } = [];
     public List<StudioOutageRecord> PendingHandovers { get; set; } = [];
@@ -114,15 +119,20 @@ public sealed class StudioWatchState
 /// failed checks opens one outage that starts at the first failure of the
 /// streak; the first successful check closes it. Opening and closing each
 /// queue one notice for every channel; closing also queues the handover.
+/// After a planned switch was announced no outage opens for <see cref="PlannedSwitchPause"/>.
 /// </summary>
 public static class StudioOutageTracker
 {
+    /// <summary>Counted from the last successful check, so a longer switch always opens an outage.</summary>
+    public static readonly TimeSpan PlannedSwitchPause = TimeSpan.FromMinutes(10);
+
     /// <param name="newOutageId">Id the outage gets if this check opens one; the caller supplies it so the rules stay deterministic.</param>
     public static void Observe(StudioWatchState state, StudioCheckResult result, DateTimeOffset now,
         StudioWatchOptions options, IReadOnlyList<string> channels, string newOutageId)
     {
         if (result.Healthy)
         {
+            state.PlannedSwitchSeenAt = result.PlannedSwitch ? now : null;
             if (state.Open is { } open)
             {
                 var closed = open with { EndedAt = now };
@@ -153,7 +163,8 @@ public static class StudioOutageTracker
             };
             return;
         }
-        if (state.ConsecutiveFailures < options.FailureThreshold) return;
+        if (state.ConsecutiveFailures < options.FailureThreshold
+            || now - state.PlannedSwitchSeenAt < PlannedSwitchPause) return;
 
         var opened = new StudioOutageRecord(
             newOutageId,
@@ -322,7 +333,7 @@ public sealed class StudioOutageWatcher
         {
             using var response = await _health.GetAsync(_options.HealthUrl, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
             return response.IsSuccessStatusCode
-                ? StudioCheckResult.Ok
+                ? StudioCheckResult.Ok with { PlannedSwitch = response.Headers.Contains(HostRecoveryRoutes.PlannedSwitchHeader) }
                 : new StudioCheckResult(false, StudioOutageSymptoms.HttpStatus((int)response.StatusCode),
                     $"HTTP {(int)response.StatusCode} {response.ReasonPhrase}".Trim());
         }

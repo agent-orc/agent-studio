@@ -295,6 +295,18 @@ public static class GitReadSpawnScenarios
                 using var response = await host.Get("/api/operator/attention/brief");
                 Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             }),
+        Scenario("Phone page of a card: cold and published catalogue", "R13",
+            ["/api/operator/cards/{key}/brief"],
+            async host =>
+            {
+                // OperatorNowEndpointTests.CardBrief reads a card that names a document under the same strict guard.
+                var url = $"/api/operator/cards/{GitFactsBoardFixture.IntegratedReview}/brief";
+                await host.GetCold(url);
+                host.Services.GetRequiredService<AgentStudio.Docs.ProjectDocsService>()
+                    .PreloadWikiContent(GitFactsBoardFixture.ProjectName);
+                using var response = await host.Get(url);
+                Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            }),
         Scenario("Team view: cold and published catalogue", "R13",
             ["/api/workspaces/{id}/team-members/brief", "/api/workspaces/{id}/team-members/brief/archive",
              "/api/workspaces/{id}/team-members/brief/goals/{projectId}/{key}",
@@ -392,6 +404,31 @@ public static class GitReadSpawnScenarios
                 host.Services.GetRequiredService<AgentStudio.Deploy.ProductStateService>().Refresh(project);
                 host.Services.GetRequiredService<AgentStudio.Docs.ProjectDocsService>().PreloadWikiContent(project);
                 await host.Get(url + "&documents=missing-document&releases=true");
+            }),
+        Scenario("Figure of the quick changes: the changes are counted outside the request (AGT-5585)", "Quick changes",
+            [Wiki + "/deploy/quick-changes/figure", "/api/operator/now", "/api/runner/post-merge/projects",
+             "/api/runner/post-merge/projects/{project}"],
+            async host =>
+            {
+                var at = host.Services.GetRequiredService<TimeProvider>().GetUtcNow().AddMinutes(-5);
+                var run = new AgentStudio.TaskServer.Contracts.PostMergeRunRecord("figure", GitFactsBoardFixture.ProjectName, "nightly",
+                    host.Board.MoveDevelop("figure"), null, null, null, 0, ["true"], [], "running", at, null);
+                var runs = host.Services.GetRequiredService<AgentStudio.Integration.PostMergeRunStore>();
+                Assert.NotNull(runs.Record(host.ProjectId, run));
+                Assert.NotNull(runs.Record(host.ProjectId, run with { Status = "green", FinishedAtUtc = at, Verdicts = [new("true", 0, false)] }));
+                host.Services.GetRequiredService<AgentStudio.Deploy.DeployStore>().SaveQuickChange(new(GitFactsBoardFixture.ProjectName,
+                    "FIGURE-1", "beta", null, null, null, "live", null, [new("live", at.UtcDateTime)]));
+                var figure = $"/api/projects/{GitFactsBoardFixture.ProjectName}/deploy/quick-changes/figure";
+                Assert.Equal(JsonValueKind.Null, (await host.GetJson(figure))!.Value.GetProperty("rate").ValueKind);
+                for (var i = 0; i < 100 && (await host.GetJson(figure))!.Value.GetProperty("rate").ValueKind == JsonValueKind.Null; i++)
+                    await Task.Delay(100);
+                Assert.True((await host.GetJson(figure))!.Value.GetProperty("rate").GetProperty("changes").GetInt32() > 0);
+                foreach (var url in new[] { "/api/operator/now", "/api/runner/post-merge/projects",
+                             "/api/runner/post-merge/projects/" + GitFactsBoardFixture.ProjectName })
+                {
+                    using var response = await host.Get(url);
+                    Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+                }
             }),
         Scenario("Publishing reads: status, panel, stored-run probe", "Inventory boundary: publishing",
             ["/api/projects/{project}/publish-status", "/api/projects/{project}/publish/{targetId}/panel",

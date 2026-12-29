@@ -200,17 +200,22 @@ public static partial class TaskCrudEndpoints
         {
             StudioBoardWindow? window = null;
             HashSet<string>? requestedCards = null;
+            var brief = false;
             if (context.Items.ContainsKey(StudioV1LegacyRouteAlias.OriginalPathItem))
             {
                 var query = context.Request.Query;
                 var expand = query["expand"].ToString();
                 var full = query["full"].ToString();
                 var references = query["card"];
+                var view = query["view"].ToString();
+                brief = view == "brief";
                 var fullBoard = bool.TryParse(full, out var value) && value;
                 if (!StudioBoardWindow.TryParse(expand, BoardCardSummary.SortedGroupedLanes.Select(lane => lane.Name), out var paging)
                     || (full.Length > 0 && !bool.TryParse(full, out _))
                     || references.Count > StudioBoardWindow.PageSize
-                    || (references.Count > 0 && (fullBoard || expand.Length > 0)))
+                    || (references.Count > 0 && (fullBoard || expand.Length > 0))
+                    || (view.Length > 0 && !brief)
+                    || (brief && (fullBoard || expand.Length > 0 || references.Count > 0)))
                     return Results.BadRequest(new { error = "Invalid board paging parameters." });
 
                 if (references.Count > 0)
@@ -221,6 +226,7 @@ public static partial class TaskCrudEndpoints
             var viewVariant = requestedCards is not null
                 ? "&cards=" + string.Join(',', requestedCards.Order(StringComparer.OrdinalIgnoreCase).Select(Uri.EscapeDataString))
                 : window is not null ? "&window=" + window : "";
+            if (brief) viewVariant += "&view=brief";
 
             using var work = scanner.BeginIndexWork("board-grouped");
             using var gitTelemetry = GitProcessTelemetry.BeginRequest(
@@ -245,7 +251,7 @@ public static partial class TaskCrudEndpoints
                     if (restoredBoard.Grouped(context, ProjectVisible(context, projects), includeFixtures == true,
                             legacyReviewLane,
                             $"tasks/grouped?fixtures={includeFixtures == true}&legacyReviewLane={legacyReviewLane}&completedSummary={completedSummary == true}{viewVariant}",
-                            completedSummary == true, window, requestedCards)
+                            completedSummary == true, window, requestedCards, brief)
                         is { } restored)
                     {
                         context.Response.Headers["X-Board-Source"] = BoardSourceSetting.Format(boardSource.Mode);
@@ -345,7 +351,7 @@ public static partial class TaskCrudEndpoints
                 }
                 return TaskSwitchTrace.Run("body.serialize", () => BoardCardSummary.SerializeGrouped(lanes, gitFreshness.GitStateAt, gitFreshness.Stale,
                     job => completedSummary == true && job.State == TaskStates.Completed
-                        ? BoardCardSummary.SerializeCompleted(job) : BoardCardSummary.Serialize(job), window));
+                        ? BoardCardSummary.SerializeCompleted(job) : BoardCardSummary.Serialize(job), window, brief));
             }
             BoardReadBody body;
             using (TaskSwitchTrace.Span("body"))

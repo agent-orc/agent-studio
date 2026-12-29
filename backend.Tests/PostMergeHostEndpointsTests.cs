@@ -241,6 +241,23 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
         Assert.Equal(["one", "two"], targets!.Select(target => target.Project).Order().ToArray());
         Assert.Equal("trunk", targets.Single(target => target.Project == "two").Branch);
         Assert.Equal("https://example.invalid/one.git", targets.Single(target => target.Project == "one").RepositoryUrl);
+        // AGT-5585: three open quick changes are 94 percent sure by the estimate, below the goal of 95.
+        async Task<PostMergeProjectState> StateOfOne() => (await client.GetFromJsonAsync<PostMergeProjectState>("/api/runner/post-merge/projects/one"))!;
+        var last = targets[^1].Project;
+        var quick = factory.Services.GetRequiredService<AgentStudio.Deploy.DeployStore>();
+        foreach (var name in new[] { last, "one" })
+        {
+            for (var i = 1; i <= 3; i++)
+            {
+                quick.SaveQuickChange(new(name, "OPEN-" + i, "beta", null, null, null, "live", null, [new("live", _clock.GetUtcNow().UtcDateTime)]));
+                targets = await client.GetFromJsonAsync<PostMergeProjectTarget[]>("/api/runner/post-merge/projects");
+                if (name == last) Assert.Equal(i == 3, targets![0].Project == last);
+            }
+        }
+        Assert.Equal((1, PostMergeWindowSuiteModes.Routine), ((await StateOfOne()).WindowMaxMerges, (await StateOfOne()).WindowSuites));
+        quick.SaveQuickChange(new("one", "OPEN-1", "beta", null, null, null, "tested", null, [new("tested", _clock.GetUtcNow().UtcDateTime)]));
+        Assert.NotEqual(1, (await StateOfOne()).WindowMaxMerges);
+        Assert.Equal(PostMergeWindowSuiteModes.Affected, (await StateOfOne()).WindowSuites);
         var now = _clock.GetUtcNow();
         var observation = new PostMergeWindowObservation(new string('a', 40), now.AddMinutes(-31), now, 30, "1 occupied slots");
         using var response = await client.PostAsJsonAsync("/api/runner/post-merge/projects/one/window", observation);
@@ -838,6 +855,101 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
         }
         using var released = await runner.PostAsync(route + "/grant?release=true", null);
         Assert.Equal(HttpStatusCode.NoContent, released.StatusCode);
+    }
+
+    /// <summary>
+    /// AGT-5652: a busy host may deliver the terminal result of its own active run with a
+    /// placement-only grant, also before the takeover bound. Every other run write stays refused.
+    /// </summary>
+    [Fact]
+    public async Task PlacementOnlyGrantSettlesOnlyTheActiveRunOfItsHostAndCustody()
+    {
+        using var factory = CreateIsolatedFactory(networked: true);
+        var project = Register(factory.Services, "settle");
+        var store = factory.Services.GetRequiredService<PostMergeRunStore>();
+        var hostIds = new List<string>();
+        using var host = Coding("busy-host");
+        using var peer = Coding("other-host");
+        var route = $"/api/runner/post-merge/projects/{project.Id}";
+        var target = Assert.Single((await host.GetFromJsonAsync<PostMergeProjectTarget[]>("/api/runner/post-merge/projects"))!);
+        var owner = Guid.NewGuid().ToString("N");
+        var request = new PostMergeClaimRequest(target.RepositoryUrl, target.Branch, new string('a', 40), 0, 0.1);
+        var running = new PostMergeRunRecord("interrupted", project.DisplayName, "nightly", request.ReadTip, null, null, null, 1,
+            ["test"], [], "running", _clock.GetUtcNow(), null);
+        await GrantAsync(host, request, placementOnly: false);
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(host, running, owner, 0));
+        await ReleaseAsync(host);
+
+        // Without the custody owner the claim keeps waiting for the active run.
+        var busy = request with { PlacementOnly = true };
+        using (var refused = await peer.PostAsJsonAsync(route + "/claim", busy with { RecoveryOwner = owner }))
+            Assert.Equal(HttpStatusCode.NoContent, refused.StatusCode);
+        using (var refused = await host.PostAsJsonAsync(route + "/claim", busy))
+            Assert.Equal(HttpStatusCode.NoContent, refused.StatusCode);
+        await GrantAsync(host, busy with { RecoveryOwner = owner }, placementOnly: true);
+
+        var terminal = running with { Status = "inconclusive", FinishedAtUtc = _clock.GetUtcNow(), Reason = "grant renewal failed" };
+        Assert.Equal(HttpStatusCode.Conflict, await PostAsync(host, terminal, Guid.NewGuid().ToString("N"), 1));
+        Assert.Equal(HttpStatusCode.Conflict, await PostAsync(host, terminal, owner, 2));
+        Assert.Equal(HttpStatusCode.Conflict, await PostAsync(host, terminal, owner, 0));
+        Assert.Equal(HttpStatusCode.Conflict, await PostAsync(host, terminal with { Id = "another" }, owner, 1));
+        Assert.Equal(HttpStatusCode.Conflict, await PostAsync(host, terminal with { Status = "skipped" }, owner, 1));
+        Assert.Equal(HttpStatusCode.Conflict, await PostAsync(host, running, owner, 1));
+        Assert.Equal(HttpStatusCode.Conflict, await PostAsync(host, running, owner, 1, "renew"));
+        Assert.Equal("interrupted", store.Read(project.Id).ActiveRun!.Id);
+        Assert.Empty(store.Read(project.Id).Runs);
+
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(host, terminal, owner, 1));
+        var state = store.Read(project.Id);
+        Assert.Null(state.ActiveRun);
+        Assert.Equal("inconclusive", Assert.Single(state.Runs).Status);
+        await ReleaseAsync(host);
+
+        // A run of another host is not this host's to settle, even with matching custody.
+        await GrantAsync(peer, request, placementOnly: false);
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(peer, running with { Id = "foreign" }, owner, 0));
+        await ReleaseAsync(peer);
+        _clock.Advance(TimeSpan.FromHours(15));
+        foreach (var id in hostIds) Advertise(factory, id, null);
+        await GrantAsync(host, busy, placementOnly: true);
+        Assert.Equal(HttpStatusCode.Conflict, await PostAsync(host, terminal with { Id = "foreign" }, owner, 1));
+        Assert.Equal("foreign", store.Read(project.Id).ActiveRun!.Id);
+
+        HttpClient Coding(string name)
+        {
+            var client = RunnerClient(factory, name, [project.Id],
+                [RunnerScopes.Claim, RunnerScopes.Lease, RunnerScopes.Completion], out var id);
+            hostIds.Add(id);
+            client.DefaultRequestHeaders.Add(PostMergeClaimProtocol.InstanceHeader, "test-instance");
+            return client;
+        }
+
+        async Task GrantAsync(HttpClient client, PostMergeClaimRequest claim, bool placementOnly)
+        {
+            using var response = await client.PostAsJsonAsync(route + "/claim", claim);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var grant = (await response.Content.ReadFromJsonAsync<PostMergeGrant>())!;
+            Assert.Equal(placementOnly, grant.PlacementOnly);
+            client.DefaultRequestHeaders.Remove(PostMergeClaimProtocol.GrantHeader);
+            client.DefaultRequestHeaders.Add(PostMergeClaimProtocol.GrantHeader, grant.Id);
+        }
+
+        async Task ReleaseAsync(HttpClient client)
+        {
+            using var released = await client.PostAsync(route + "/grant?release=true", null);
+            Assert.Equal(HttpStatusCode.NoContent, released.StatusCode);
+        }
+
+        async Task<HttpStatusCode> PostAsync(HttpClient client, PostMergeRunRecord run, string custodyOwner, long fence,
+            string? operation = null)
+        {
+            using var message = new HttpRequestMessage(HttpMethod.Post, route + "/runs") { Content = JsonContent.Create(run) };
+            message.Headers.Add("X-Post-Merge-Owner", custodyOwner);
+            message.Headers.Add("X-Post-Merge-Fence", fence.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            if (operation is not null) message.Headers.Add("X-Post-Merge-Operation", operation);
+            using var response = await client.SendAsync(message);
+            return response.StatusCode;
+        }
     }
 
     /// <summary>AGT-5583: a dedicated host's request keeps the window from other hosts for five minutes.</summary>

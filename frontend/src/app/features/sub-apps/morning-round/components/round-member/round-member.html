@@ -65,6 +65,8 @@
     <p class="notice" data-testid="morning-round-texts-failed">The texts of the round could not be read. <button type="button" class="btn" (click)="retry()">Try again</button></p>
   }
 
+  @if (member(); as person) { <app-round-talk [seat]="seat()" [member]="person" [project]="project()" [text]="text()" /> }
+
   @if (board(); as figures) {
     <app-round-key-figures [figures]="figures.key" />
     @if (widgets().length) {
@@ -87,13 +89,13 @@
         @if (spoken()) {
           <section #listenCard class="listen" tabindex="-1" aria-labelledby="round-listen-title" data-testid="morning-round-listen-card">
             <h2 id="round-listen-title">Listen to {{ member()!.name }}</h2>
-            <app-member-player [project]="project().name" [instanceId]="member()!.id" [name]="member()!.name" />
+            <app-member-player [project]="project().name" [instanceId]="member()!.id" [name]="member()!.name" [portrait]="portrait()" />
           </section>
         }
         @if (shown.questions.length) { <app-round-prepared [name]="member()!.name" [text]="shown" [context]="sources()" (opened)="noteOpened($event)" /> }
       }
       @if (asked(); as person) {
-        <app-round-ask [member]="person" [project]="project()" [sentence]="text()?.headline ?? report()?.sentence ?? ''" [opened]="openedAnswers()" />
+        <app-round-ask [member]="person" [project]="project()" [excerpt]="excerpt()" />
       }
       <section class="decisions" aria-labelledby="round-decisions-title" data-testid="morning-round-decisions">
         <h2 id="round-decisions-title">{{ questions().length > 1 ? 'Your decisions' : 'Your decision' }}</h2>
@@ -104,7 +106,7 @@
           <p class="decisions__hint">{{ answers.state() === 'ready' ? 'No decision waits for you here.' : answers.state() === 'loading' ? 'Loading the questions' : 'The questions could not be read' }}</p>
         }
         @if (member(); as person) {
-          <a class="link" data-testid="morning-round-team-questions" [href]="memberHref()">Questions {{ person.name }} asks in own reports are on the Team page</a>
+          <a class="link" data-testid="morning-round-team-questions" [href]="memberHref()">Proposals and objections of {{ person.name }} are on the Team page</a>
         }
       </section>
     </div>

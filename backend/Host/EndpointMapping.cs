@@ -93,8 +93,10 @@ public static class EndpointMapping
         app.MapOperatorEndpoints();
         app.MapOperatorCapacityEndpoints();
         app.MapOperatorNowEndpoints();
+        app.MapOperatorCardBriefEndpoints();
         app.MapOperatorPushEndpoints();
         app.MapProjectBriefEndpoints();
+        app.MapServersBriefEndpoints();
         AgentStudio.Journal.JournalEndpoints.MapJournalEndpoints(app);
         app.MapCodingCapacityEndpoints();
         app.MapClaimDecisionEndpoints();
@@ -183,6 +185,7 @@ public static class EndpointMapping
         AgentStudio.Speech.GeminiEndpoints.MapGeminiEndpoints(app);
         AgentStudio.MorningRound.RoundSpeechEndpoints.MapRoundSpeechEndpoints(app);
         AgentStudio.Speech.SpeechEndpoints.MapSpeechEndpoints(app);
+        AgentStudio.DailyUpdate.DailyUpdateEndpoints.MapDailyUpdateEndpoints(app);
         AgentStudio.Benchmarks.BenchRunEndpoints.MapBenchRunEndpoints(app);
         AgentStudio.TeamMembers.DesignWalkEndpoints.MapDesignWalkEndpoints(app);
         AgentStudio.TeamMembers.ChangeImpactEndpoints.MapChangeImpactEndpoints(app);
@@ -218,6 +221,7 @@ public static class EndpointMapping
         app.MapDeployRecordEndpoints();
         app.MapStudioVersionStartEndpoints();
         app.MapInstanceDeployEndpoints();
+        app.MapQuickMasterEndpoints();
         app.MapProdPromotionEndpoints();
         app.MapStudioReleasesEndpoints();
         app.MapProductStateEndpoints();
@@ -250,6 +254,7 @@ public static class EndpointMapping
         app.MapApiStallEndpoints();
         app.MapApiLatencyEndpoints();
         app.MapApiMemoryEndpoints();
+        app.MapPageSpeedEndpoints();
         app.MapCpuSampleEndpoints();
         if (SecurityProfiles.IsLocal(app.Configuration)) app.MapInternalProbeEndpoints();
         app.MapTitleGenerationEndpoints();

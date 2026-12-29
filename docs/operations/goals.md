@@ -823,6 +823,13 @@ without controls, and so does everybody once the document is `decided`,
 `documented` or `archived`, because the confirm route takes no answer then. A
 document without questions shows no decisions.
 
+One line above the decisions counts "N decided, N in work, N live" (AGT-5557):
+all confirmed answers, and those whose cards are at these two steps. Each
+confirmed answer shows its
+[steps up to live](decision-cards.md#how-far-the-cards-of-an-answer-are) and its
+cards. An answer without cards says "No card yet. NAME plans it." with the
+responsible member of the goal.
+
 Below them stands the page itself (AGT-5554): the title of its document, the
 document in the sandboxed report frame and the link **Open document**. A goal
 without a page shows nothing in this place. The phone page of the goal
@@ -832,8 +839,9 @@ wait, with a link that walks through these questions in Decide, and shows
 opens the document in the phone reader; `GET
 /api/workspaces/{w}/team-members/brief/goals/{projectId}/{key}` names it in
 `page` (`project`, `key`, `title`) and omits the field without one. The phone
-Team page lists the open goals; its link **Archive** opens `#/m/team/archive`
-with the ended goals of the workspace, their result, person and date.
+Team page lists the open goals on its tab Goals (`#/m/team/goals`); the link
+**Archive** there opens `#/m/team/archive` with the ended goals of the workspace,
+their result, person and date.
 
 **Cards by milestone** (U3, AGT-5289) lists the cards whose `goal.key` names
 the goal, read from the full board, under their `goal.milestone` in due-date

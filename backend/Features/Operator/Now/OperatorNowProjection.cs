@@ -21,6 +21,8 @@ internal static class NowSteps
     public const string Coding = "coding";
     public const string Review = "review";
     public const string Merge = "merge";
+    /// <summary>Only on the card page (AGT-5587); running work never has it.</summary>
+    public const string Finished = "finished";
 }
 
 /// <summary>The active card with the facts that tell its step.</summary>
@@ -39,6 +41,7 @@ internal static partial class OperatorNowProjection
     public const int MaxRunning = 20;
     public const int MaxProblems = 3;
     public const int DayCount = 7;
+    public const int MaxSureness = 10;
     /// <summary>The answer stays below 20 KB; the margin is spare.</summary>
     public const int MaxBytes = 19_500;
 
@@ -249,6 +252,14 @@ internal static partial class OperatorNowProjection
     /// <summary>Recoveries a person has to decide; trivial metadata sidecars are left out, as in the Studio's status bar.</summary>
     public static int Recoveries(IEnumerable<PendingCrashRecovery> pending)
         => pending.Count(item => item.Classification != CrashRecoveryClassifications.Trivial);
+
+    /// <summary>One row per target with quick changes, the least sure first; at most <see cref="MaxSureness"/>.</summary>
+    public static IReadOnlyList<NowSureness> Sureness(IEnumerable<(string Project, QuickChangeFigureView? Figure)> projects)
+        => projects.Where(row => row.Figure is not null)
+            .SelectMany(row => row.Figure!.Targets.Select(target => new NowSureness(Cut(row.Project, 60), target.Name, target.Percent,
+                target.Open, row.Figure.Rate?.Estimate == true, row.Figure.LastFullCheckAtUtc?.UtcDateTime, row.Figure.Rate?.CoveredDays)))
+            .OrderBy(row => row.Percent ?? 100).ThenByDescending(row => row.Open)
+            .ThenBy(row => row.Project, StringComparer.OrdinalIgnoreCase).Take(MaxSureness).ToArray();
 
     // ---- Text and size ----------------------------------------------------
 

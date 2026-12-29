@@ -26,6 +26,8 @@ public sealed class DeployStore
     };
     private readonly JsonSerializerOptions _line = new(JsonSerializerDefaults.Web);
 
+    internal event Action<string>? QuickChangeSaved;
+
     public DeployStore(IConfiguration configuration) => _configuration = configuration;
 
     public IReadOnlyList<Release> ReadReleases(string project)
@@ -223,7 +225,10 @@ public sealed class DeployStore
     }
 
     private sealed record StoredDeploySettings(string DeployClass, bool HoldAutomatic, IReadOnlyList<DeployAuditEntry> Changes,
-        string? QuickChanges = null, string? BetaReleaseBy = null);
+        string? QuickChanges = null, string? BetaReleaseBy = null, int? QuickChangeGoal = null, int? QuickChangeHoldLine = null)
+    {
+        public QuickChangeLimits Limits() => QuickChangeLimits.Effective(QuickChangeGoal, QuickChangeHoldLine);
+    }
 
     private StoredDeploySettings LoadSettings(string project)
     {
@@ -238,8 +243,9 @@ public sealed class DeployStore
     {
         var settings = LoadSettings(project);
         var deployClass = DeployClasses.Effective(settings.DeployClass);
+        var limits = settings.Limits();
         return new(deployClass, settings.HoldAutomatic, QuickChangeModes.Effective(settings.QuickChanges),
-            BetaReleaseModes.Effective(settings.BetaReleaseBy, deployClass));
+            BetaReleaseModes.Effective(settings.BetaReleaseBy, deployClass), limits.Goal, limits.HoldLine);
     }
 
     /// <summary>
@@ -275,14 +281,17 @@ public sealed class DeployStore
             var quick = request.QuickChanges ?? oldQuick;
             var oldReleaseBy = BetaReleaseModes.Effective(old.BetaReleaseBy, oldClass);
             var releaseBy = BetaReleaseModes.Effective(request.BetaReleaseBy ?? oldReleaseBy, deployClass);
-            var saved = new DeploySettingsResponse(deployClass, held, quick, releaseBy);
-            if (oldClass == deployClass && old.HoldAutomatic == held && oldQuick == quick && oldReleaseBy == releaseBy)
-                return saved;
+            var oldLimits = old.Limits();
+            var limits = new QuickChangeLimits(request.QuickChangeGoal ?? oldLimits.Goal, request.QuickChangeHoldLine ?? oldLimits.HoldLine);
+            var saved = new DeploySettingsResponse(deployClass, held, quick, releaseBy, limits.Goal, limits.HoldLine);
+            if (oldClass == deployClass && old.HoldAutomatic == held && oldQuick == quick && oldReleaseBy == releaseBy
+                && oldLimits == limits) return saved;
 
             var entry = new DeployAuditEntry(now, actor, "deploy-settings-changed", null, null, null,
                 $"Deploy class {oldClass} to {deployClass}. Automatic hold {old.HoldAutomatic} to {held}. "
-                + $"Quick changes {oldQuick} to {quick}. Beta release by {oldReleaseBy} to {releaseBy}.");
-            WriteSettings(project, new(deployClass, held, [.. old.Changes, entry], quick, releaseBy));
+                + $"Quick changes {oldQuick} to {quick}. Beta release by {oldReleaseBy} to {releaseBy}. "
+                + $"Quick change goal {oldLimits.Goal} to {limits.Goal}. Hold line {oldLimits.HoldLine} to {limits.HoldLine}.");
+            WriteSettings(project, new(deployClass, held, [.. old.Changes, entry], quick, releaseBy, limits.Goal, limits.HoldLine));
             return saved;
         }
     }
@@ -322,13 +331,20 @@ public sealed class DeployStore
     }
 
     /// <summary>Adds the record of a card, or replaces it: a card has one quick change.</summary>
-    public void SaveQuickChange(QuickChangeRecord record)
+    public void SaveQuickChange(QuickChangeRecord record) => SaveQuickChange(record, _ => true);
+
+    /// <summary>
+    /// Saves only while the stored record of the card, or null, still passes
+    /// <paramref name="expected"/>. Returns whether it did (AGT-5568).
+    /// </summary>
+    public bool SaveQuickChange(QuickChangeRecord record, Func<QuickChangeRecord?, bool> expected)
     {
         lock (_quickChangeGate)
         {
             var records = ReadQuickChanges(record.Project).ToList();
             var index = records.FindIndex(item =>
                 string.Equals(item.CardKey, record.CardKey, StringComparison.OrdinalIgnoreCase));
+            if (!expected(index < 0 ? null : records[index])) return false;
             if (index < 0) records.Add(record);
             else records[index] = record;
             var root = ProjectRoot(record.Project);
@@ -336,6 +352,8 @@ public sealed class DeployStore
             var path = Path.Combine(root, "quick-changes.json");
             DurableFile.Write(path, stream => JsonSerializer.Serialize(stream, records, _json));
         }
+        QuickChangeSaved?.Invoke(record.Project);
+        return true;
     }
 
     /// <summary>

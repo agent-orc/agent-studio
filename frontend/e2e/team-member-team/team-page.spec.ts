@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { captureDecisionSurface, releaseDecision, stubDecisionDetail } from '../fixtures/decision-record';
 import { contrastRatio } from '../helpers/contrast';
 import { mockPortraits } from '../helpers/member-portraits';
+import { purposeOf } from '../helpers/step-up';
 import { sampleColours, setTheme } from '../helpers/theme';
 import type { InstallationCost, InstallationDetail, InstallationRole } from '../../src/app/features/team-member-team/installation-team/installation-team.model';
 import { openAreaView } from '../helpers/studio-nav';
@@ -755,6 +756,12 @@ const openTeamMember = async (page: Page, id = 'mira') => {
   await openMemberDetails(page);
   await expect(page.getByTestId('team-member-page')).toBeVisible();
 };
+/** The name opens the menu of the member and selects it; Escape leaves its details. */
+const selectInList = async (page: Page, name: string | RegExp) => {
+  await page.getByTestId('team-members-list').getByRole('button', { name }).click();
+  await expect(page.getByTestId('member-menu-panel')).toBeVisible();
+  await page.keyboard.press('Escape');
+};
 const openTab = (page: Page, name: string) => page.getByTestId('team-member-tabs').getByRole('button', { name }).click();
 
 // The literal pre-token shorthand was invalid and left the browser button font intact.
@@ -814,7 +821,8 @@ test('Steering previews the scoped mandate and confirms with Owner verification'
     ],
   } }));
   await page.route('**/api/auth/step-up', route => {
-    expect(route.request().postDataJSON()).toEqual({ code: '123456' });
+    expect(route.request().postDataJSON()).toMatchObject({ code: '123456', purpose: { action: 'team-member.change',
+      path: `/api/workspaces/${workspace.id}/team-members/steering/activate`, body: '{"steeringConfirmation":"scope-confirmation"}' } });
     verified = true;
     return route.fulfill({ status: 204 });
   });
@@ -851,6 +859,7 @@ test('Steering previews the scoped mandate and confirms with Owner verification'
   const confirm = preview.getByRole('button', { name: 'Confirm Steering activation' });
   await confirm.click();
   await expect(page.getByRole('alert')).toContainText('Verify again');
+  await expect(page.getByTestId('step-up-action')).toContainText('You confirm: activate Steering in');
   await page.getByLabel('Authenticator or recovery code').fill('123456');
   await page.getByRole('button', { name: 'Verify code' }).click();
   await expect(page.getByLabel('Authenticator or recovery code')).toHaveCount(0);
@@ -876,7 +885,7 @@ test('Owner verification for team member activation follows the server response'
     return route.fulfill({ status: 400, json: {} });
   });
   await page.route('**/api/auth/step-up', route => {
-    expect(route.request().postDataJSON()).toEqual({ code: '123456' });
+    expect(route.request().postDataJSON()).toMatchObject({ code: '123456', purpose: { action: 'team-member.change', method: 'POST', body: '{}' } });
     verified = true;
     verifications++;
     return route.fulfill({ status: 204 });
@@ -892,9 +901,11 @@ test('Owner verification for team member activation follows the server response'
   const catalogue = page.getByRole('region', { name: 'Agent roles', exact: true });
   const activate = catalogue.getByRole('button', { name: 'Activate in workspace', exact: true });
   await expect(catalogue.getByRole('button', { name: 'Use passkey' })).toHaveCount(0);
-  await expect(catalogue.getByRole('button', { name: 'Verify code' })).toBeDisabled();
+  // The dialog opens for the refused action and names it; there is none before.
+  await expect(catalogue.getByTestId('step-up-action')).toHaveCount(0);
   await activate.first().click();
   await expect(page.getByRole('alert')).toContainText('Verify again');
+  await expect(catalogue.getByTestId('step-up-action')).toContainText('You confirm: activate ');
   expect(passkeyRequests).toBe(0);
   mkdirSync(resultDir, { recursive: true });
   for (const theme of ['light', 'dark'] as const) {
@@ -1247,7 +1258,7 @@ test('shows project member names, renames by the owner and finds the old name', 
       await group.scrollIntoViewIfNeeded();
       await page.screenshot({ path: join(resultDir, `naming-team-${size}-${theme}.png`) });
 
-      await group.getByRole('button', { name: 'Quinn (Quality)' }).click();
+      await selectInList(page, 'Quinn (Quality)');
       await openMemberDetails(page);
       const heading = page.getByRole('heading', { name: 'Quinn · Quality lead · AGT', exact: true });
       await expect(heading).toBeVisible();
@@ -1261,7 +1272,7 @@ test('shows project member names, renames by the owner and finds the old name', 
     }
   }
 
-  await group.getByRole('button', { name: 'River (Quality)' }).click();
+  await selectInList(page, 'River (Quality)');
   await openMemberDetails(page);
   await expect(page.getByText('Website review gap')).toBeVisible();
   await expect(page.getByText('AGT review gap')).toHaveCount(0);
@@ -1429,6 +1440,7 @@ test('People shows the saved chart, selects members, and opens existing Team wor
   const lastTier = await chart.getByTestId('team-node-jules').boundingBox();
   expect(lastTier!.y + lastTier!.height).toBeLessThan(870);
   await expect(details.getByRole('link', { name: 'Decision records' })).toHaveAttribute('href', '#/decisions/log');
+  // A confirmation belongs to one named action, so the code field appears with the refused action.
   await expect(view.getByLabel('Authenticator or recovery code')).toHaveCount(0);
   await expect(view.getByTestId('team-stop-all')).toHaveCount(0);
 
@@ -1453,7 +1465,7 @@ test('People shows the saved chart, selects members, and opens existing Team wor
   await openMembersList(page);
   const list = view.getByTestId('team-members-list');
   await expect(list.getByRole('row')).toHaveCount(11);
-  await list.getByRole('button', { name: 'Mara (Architecture lead)', exact: true }).click();
+  await selectInList(page, 'Mara (Architecture lead)');
   await expect(details.getByRole('heading', { name: 'Mara', exact: true })).toBeVisible();
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(page, theme);
@@ -1603,9 +1615,14 @@ for (const [size, viewport] of [['1440x900', { width: 1440, height: 900 }], ['39
     await page.route('**/api/versions/history/team/ws-demo', route => route.fulfill({ json: { kind: 'team', id: 'ws-demo', current: 'a',
       entries: [{ version: 'a', number: 6, atUtc: '2026-12-21T12:00:00Z', change: null }] } }));
     let verified = false;
+    let purpose = purposeOf('team-grants.renew', '/api/workspaces/ws-demo/team-members/renew-grants', {});
     let renewals = 0;
     let stops = 0;
-    await page.route(url => url.pathname.endsWith('/auth/step-up'), route => { verified = true; return route.fulfill({ status: 204 }); });
+    await page.route(url => url.pathname.endsWith('/auth/step-up'), route => {
+      expect(route.request().postDataJSON()).toEqual({ code: '123456', purpose });
+      verified = true;
+      return route.fulfill({ status: 204 });
+    });
     await page.route('**/team-members/renew-grants', route => {
       if (!verified) return route.fulfill({ status: 403, json: { error: 'step-up-required' } });
       renewals++;
@@ -1649,6 +1666,7 @@ for (const [size, viewport] of [['1440x900', { width: 1440, height: 900 }], ['39
     }
 
     await permission.getByRole('button', { name: 'Renew for 7 days' }).click();
+    await expect(permission.getByTestId('step-up-action')).toContainText('You confirm: renew the team permission of ');
     await permission.getByLabel('Authenticator or recovery code').fill('123456');
     await permission.screenshot({ path: join(resultDir, `team-manage-code-${size}--mocked.png`) });
     await permission.getByRole('button', { name: 'Verify and renew' }).click();
@@ -1658,7 +1676,9 @@ for (const [size, viewport] of [['1440x900', { width: 1440, height: 900 }], ['39
 
     verified = false;
     const duration = permission.getByLabel('How long the team permission lasts');
+    purpose = purposeOf('team-grants.duration', '/api/workspaces/ws-demo/team-members/grant-duration', { duration: 'until-ended' }, 'PUT');
     await duration.selectOption('until-ended');
+    await expect(permission.getByTestId('step-up-action')).toContainText('lasts: Until I end them.');
     await permission.getByLabel('Authenticator or recovery code').fill('123456');
     await expect(duration).toHaveValue('until-ended');
     pausedPermissions = [{ instanceId: members[0].id, pausedAtUtc: '2026-12-27T09:00:00Z' }];
@@ -1835,9 +1855,9 @@ for (const shape of ['flat', 'levels', 'mixed'] as const) {
     // Keyboard focus is visible on a card.
     await page.setViewportSize({ width: 1440, height: 900 });
     await expect(chart.getByTestId('team-chart-line')).not.toHaveCount(0);
-    await chart.getByTestId('team-node-mara').focus();
+    await chart.getByTestId('team-node-mara').getByTestId('member-button').focus();
     await page.keyboard.press('Tab');
-    await expect(chart.locator('[data-member-id]:focus-visible')).toHaveCSS('outline-width', '2px');
+    await expect(chart.locator('[data-member-id]:has(:focus-visible)')).toHaveCSS('outline-width', '2px');
     await page.screenshot({ path: join(resultDir, `team-chart-${shape}-focus.png`) });
     expect(errors).toEqual([]);
   });
@@ -1851,7 +1871,9 @@ test('the People chart shows the picture of the team file, and the monogram with
   const looks: Record<string, string> = { mara: portraits.first, noa: portraits.second, avery: portraits.missing };
   const roles = chartRoles().map(role => ({ ...role, activation: { ...role.activation,
     ...(looks[role.id] ? { presentation: { line: 'A line of the round.', portraitUrl: looks[role.id] } } : {}) } }));
-  await page.route('**/api/workspaces/ws-demo/team/load', route => route.fulfill({ json: teamState(roles, chartShapes.levels) }));
+  const team = teamState(roles, chartShapes.levels);
+  await page.route('**/api/workspaces/ws-demo/team/load', route => route.fulfill({ json: { ...team, definition: { ...team.definition,
+    presentationStyle: { set: 'flowers' }, memberSettings: { mara: { presentation: { answerLength: { chat: 2, alert: 2 } } } } } } }));
   await page.route('**/api/projects/PROJ-002/team/load', route => route.fulfill({ json: teamState([], []) }));
   await page.route('**/api/workspaces/ws-demo/team-members', route => route.fulfill({
     json: { teamMembers: roles, instances: roles.map(role => role.activation) } }));
@@ -1868,6 +1890,11 @@ test('the People chart shows the picture of the team file, and the monogram with
   await expect(inspector.locator('.initials')).toHaveText('QU');
   await chart.getByTestId('team-node-mara').click();
   await expect(inspector.getByTestId('member-picture')).toHaveAttribute('src', portraits.first);
+  // AGT-5550: the last row of the panel leads to the page "Look and voice" of this member.
+  const look = inspector.getByTestId('team-member-look');
+  await expect(look).toHaveText('Look and voiceFlowers · Short');
+  await expect(look).toHaveAttribute('href', /#\/apps\/look-and-voice\/ws-demo\/mara$/);
+  expect(await look.evaluate(row => row === row.closest('aside')!.lastElementChild)).toBe(true);
   mkdirSync(resultDir, { recursive: true });
   for (const [width, height] of [[1440, 900], [390, 844]]) {
     await page.setViewportSize({ width, height });
@@ -1876,6 +1903,10 @@ test('the People chart shows the picture of the team file, and the monogram with
     for (const theme of ['light', 'dark'] as const) {
       await setTheme(page, theme);
       await page.screenshot({ path: join(resultDir, `team-look-${width}-${theme}.png`) });
+      // The whole panel of a member, also below the fold.
+      await page.setViewportSize({ width, height: 2400 });
+      await inspector.screenshot({ path: join(resultDir, `team-look-panel-${width}-${theme}.png`) });
+      await page.setViewportSize({ width, height });
     }
   }
 });
@@ -2313,7 +2344,7 @@ test('shared decision record links from team member memory and the log pages in 
     return route.fulfill({ json: { entries: [entry], nextBefore: before ? null : 2 } });
   });
 
-  await page.getByRole('button', { name: 'Quality · Website' }).click();
+  await page.getByTestId('team-node-prs_proj-003').click();
   await openMemberDetails(page);
   await expect(page.getByText('Website review gap')).toBeVisible();
   for (const [size, width] of [['desktop', 1280], ['phone', 390]] as const) {
@@ -2536,7 +2567,7 @@ test('Release manager page shows the deploy knowledge file or the create hint, a
     run('run-3', 'stage', 'failed', '2026-12-16T09:00:00Z', null),
   ] }));
   await openMembersList(page);
-  await page.getByTestId('team-members-list').getByRole('button', { name: /^Rhea/ }).click();
+  await selectInList(page, /^Rhea/);
   await openMemberDetails(page);
   const section = page.getByTestId('release-manager-knowledge');
   await expect(section.getByTestId('release-knowledge-hint')).toHaveText('No deploy knowledge yet');
@@ -2606,7 +2637,7 @@ test('Platform shows its workspace duties and proposed environment repository ch
     await setTheme(page, 'light');
   };
   await openMembersList(page);
-  await page.getByTestId('team-members-list').getByRole('button', { name: /^Platform/ }).click();
+  await selectInList(page, /^Platform/);
   await openMemberDetails(page);
   const tabs = page.getByTestId('team-member-tabs');
   await tabs.getByRole('button', { name: 'Feed', exact: true }).click();

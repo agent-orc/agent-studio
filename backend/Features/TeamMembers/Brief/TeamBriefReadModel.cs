@@ -43,7 +43,7 @@ internal sealed partial class TeamBriefReadModel(TeamMemberActivationStore activ
             view.Projects.SelectMany(project => Goals(view, project)).OrderBy(goal => goal.Kind == TeamBriefGoalKinds.Limit)
                 .ThenBy(goal => Order(goal.State)).ThenBy(goal => goal.Since ?? DateTime.MaxValue)
                 .ThenBy(goal => goal.Key, StringComparer.Ordinal).ToArray(),
-            view.Members.Select(member => Member(view, member, last.GetValueOrDefault(member.InstanceId!)))
+            view.Members.Select(member => Member(view, member, last.GetValueOrDefault(member.InstanceId!)) with { Chat = Chat(view, member) })
                 .OrderBy(member => member.Name, StringComparer.OrdinalIgnoreCase).ToArray(),
             results.Take(ActivityLimit).Select(result => result.Resolve()).ToArray());
     }
@@ -88,15 +88,20 @@ internal sealed partial class TeamBriefReadModel(TeamMemberActivationStore activ
         var results = Results(view, [member]).Take(MemberResults).Select(result => result.Resolve()).ToArray();
         var budget = scheduling.Budget(view.WorkspaceId, view.Now, quota.Snapshot(view.WorkspaceId).Limits?.ModelTokensPerWeek,
             view.Members).TeamMembers.GetValueOrDefault(member.InstanceId!);
-        // The chat answers in the context of one project: the member's own, or the first it covers.
-        var project = member.State != TeamMemberStates.Active ? null
-            : member.Place is { Kind: TeamMemberPlaces.Project } place ? view.Projects.FirstOrDefault(row => row.Id == place.Id)
-            : view.Projects.FirstOrDefault(row => TeamMemberGroundsPolicy.AllowsProject(member, row.Id, row.DisplayName));
         return new(Member(view, member, results.FirstOrDefault()), view.Text.Sentence(member.Descriptor.Charter), results,
             new(budget?.UsedTokens ?? 0, budget?.AllowanceTokens ?? member.Allowance.TokensPerWeek))
         {
-            Chat = project is not null && member.Handle is { } handle ? new(handle, project.DisplayName) : null,
+            Chat = Chat(view, member),
         };
+    }
+
+    /// <summary>The chat answers in the context of one project: the member's own, or the first it covers.</summary>
+    private static TeamBriefChat? Chat(TeamView view, TeamMemberActivationV1 member)
+    {
+        var project = member.State != TeamMemberStates.Active ? null
+            : member.Place is { Kind: TeamMemberPlaces.Project } place ? view.Projects.FirstOrDefault(row => row.Id == place.Id)
+            : view.Projects.FirstOrDefault(row => TeamMemberGroundsPolicy.AllowsProject(member, row.Id, row.DisplayName));
+        return project is not null && member.Handle is { } handle ? new(handle, project.DisplayName) : null;
     }
 
     private TeamView View(HttpContext context, string workspaceId)
@@ -116,6 +121,7 @@ internal sealed partial class TeamBriefReadModel(TeamMemberActivationStore activ
             standing.StopReason ?? TeamStandings.Working)
         {
             LastRun = last is null ? null : new(last.At, last.Text),
+            Session = Running(view, member) is { } run ? new(run.At, run.Kind) { Target = run.Target } : null,
             // A planned time of a member that does not work would be a promise nobody keeps.
             NextRunAt = standing.Works ? TeamMemberSchedulingService.NextWake(view.WorkspaceId, member,
                 view.Receipts(scheduling), view.Now, TeamMemberSchedulingService.WorkspaceZone(settings, view.WorkspaceId))?.AtUtc : null,
@@ -136,6 +142,7 @@ internal sealed partial class TeamBriefReadModel(TeamMemberActivationStore activ
         var row = new TeamBriefGoal(project.Id, project.DisplayName, goal.Key, view.Text.Title(goal.Title),
             limit ? TeamBriefGoalKinds.Limit : TeamBriefGoalKinds.Goal, standing.State) { Since = standing.SinceUtc };
         string? Title(string? text) => view.Text.Title(text) is { Length: > 0 } title ? title : null;
+        var wait = standing.Waits.FirstOrDefault(wait => Title(wait.Title) is not null);
         return limit
             ? row with { Check = Title(goal.Check?.What), Threshold = Title(goal.Threshold?.Value), Trend = goal.LastReport?.Trend }
             : row with
@@ -144,7 +151,9 @@ internal sealed partial class TeamBriefReadModel(TeamMemberActivationStore activ
                 StepsDone = goal.Milestones.Count(step => step.State == "reached"),
                 Next = Title(goal.Milestones.Where(step => step.State == "planned")
                     .OrderBy(step => step.Due, StringComparer.Ordinal).FirstOrDefault()?.Title),
-                WaitsFor = Title(standing.Waits.FirstOrDefault(wait => wait.Title is not null)?.Title),
+                WaitsFor = Title(wait?.Title),
+                WaitsForKeys = wait?.Keys,
+                Responsible = goal.Responsible,
             };
     }
 

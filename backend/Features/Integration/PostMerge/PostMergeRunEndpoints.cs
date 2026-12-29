@@ -48,7 +48,7 @@ public static class PostMergeRunEndpoints
                 run.TipSha, run.StartedAtUtc, run.ExecutionHost)).ToArray());
         });
         app.MapGet("/api/runner/post-merge/projects", async (HttpContext context, ProjectRegistry registry,
-            ProjectSettingsService settings) =>
+            ProjectSettingsService settings, IFullCheckPriority priority) =>
         {
             RunnerCapabilitySnapshotDto? host = null;
             if (!PostMergeWindowClaims.IsLocalManual(context))
@@ -59,8 +59,10 @@ public static class PostMergeRunEndpoints
                     return Results.Ok(Array.Empty<PostMergeProjectTarget>());
                 host = eligible;
             }
+            // AGT-5585: a host takes the projects in this order, so the next free place goes to the first one with work.
             return Results.Ok(registry.List().Where(project => PostMergeWindowClaims.Allows(context, registry, project, host))
-                .Select(project => PostMergeWindowClaims.Target(project, settings)).OfType<PostMergeProjectTarget>().ToArray());
+                .Select(project => PostMergeWindowClaims.Target(project, settings)).OfType<PostMergeProjectTarget>()
+                .OrderByDescending(target => priority.ComesFirst(target.Project)).ToArray());
         });
         app.MapPost("/api/runner/post-merge/projects/{project}/claim", async (string project, PostMergeClaimRequest request,
             HttpContext context, ProjectRegistry registry, ProjectSettingsService settings, PostMergeRunStore store,
@@ -141,7 +143,8 @@ public static class PostMergeRunEndpoints
           .AddEndpointFilter(PostMergeWindowClaims.AuthorizeWriteAsync);
         app.MapGet("/api/runner/post-merge/projects/{project}", (string project,
             ProjectRegistry registry, PostMergeRunStore store, ProjectSettingsService settings, PostMergeIncidentService incidents,
-            HttpContext context, TimeProvider clock, bool? runtimeReaders, StudioRuntimeReaders readers) =>
+            HttpContext context, TimeProvider clock, bool? runtimeReaders, StudioRuntimeReaders readers,
+            IFullCheckPriority priority) =>
         {
             var record = registry.FindByIdOrDisplayName(project) ?? registry.FindByShortCode(project);
             if (record is null || !PostMergeWindowClaims.Allows(context, registry, record)) return Results.NotFound();
@@ -160,6 +163,9 @@ public static class PostMergeRunEndpoints
                     // AGT-3965: fast selects the affected routine suites, balanced every routine suite.
                     WindowSuites = TestingStrategies.WindowSuites(strategy),
                 };
+            // AGT-5585: the next window starts with the first merge and runs every routine suite, so it is a full check.
+            if (TestingStrategies.ExpectsPostMergeRuns(strategy) && priority.ComesFirst(record.DisplayName))
+                state = state with { WindowMaxMerges = 1, WindowSuites = PostMergeWindowSuiteModes.Routine };
             return Results.Ok(state with
             {
                 Quarantines = incidents.ActiveQuarantines(record), Holds = incidents.ActiveHolds(record),
@@ -176,7 +182,7 @@ public static class PostMergeRunEndpoints
         }).AddEndpointFilter(PostMergeWindowClaims.SerializeAsync)
           .AddEndpointFilter(PostMergeWindowClaims.AuthorizeWriteAsync);
         app.MapPost("/api/runner/post-merge/projects/{project}/runs", async (string project,
-            PostMergeRunRecord run, ProjectRegistry registry, PostMergeRunStore store,
+            PostMergeRunRecord run, ProjectRegistry registry, PostMergeRunStore store, TestRuns.FullCheckRecorder history,
             PostMergeIncidentService incidents, HttpContext context, TimeProvider clock, IBatchGateSubjectAuthority gates) =>
         {
             var record = registry.FindByIdOrDisplayName(project) ?? registry.FindByShortCode(project);
@@ -206,7 +212,7 @@ public static class PostMergeRunEndpoints
                 || run.FurtherFailures is { } further && (run.Failure is null || further.Count > 64
                     || further.Any(item => item is null || !ValidFailure(item)))
                 || run.Verdicts.Any(verdict => verdict.DurationMs < 0)
-                || !ValidRt3Evidence(run))
+                || !ValidRt3Evidence(run) || !TestRuns.FullCheckPolicy.ValidReports(run))
                 return Results.BadRequest(new { error = "invalid post-merge run" });
             var owner = context.Request.Headers["X-Post-Merge-Owner"].FirstOrDefault();
             var fenceText = context.Request.Headers["X-Post-Merge-Fence"].FirstOrDefault();
@@ -240,6 +246,7 @@ public static class PostMergeRunEndpoints
             var redacted = run with
             {
                 ExecutionHost = grant?.HostId ?? run.ExecutionHost,
+                Reports = null,
                 HostEnvelopeUnavailable = null,
                 Verdicts = run.Verdicts.Select(verdict => verdict with
                 { OutputTail = verdict.OutputTail is null ? null : CredentialRedactor.Redact(verdict.OutputTail),
@@ -257,13 +264,26 @@ public static class PostMergeRunEndpoints
                 && store.ReadReceiptEvidence(record.Id).Runs.FirstOrDefault(stored => stored.Id == run.Id) is { } prior
                 && System.Text.Json.JsonSerializer.Serialize(prior with { HostEnvelopeUnavailable = null })
                     == System.Text.Json.JsonSerializer.Serialize(redacted))
+            {
+                if (!history.PostMerge(record.Id, prior, run.Reports))
+                    return HistoryUnavailable();
                 return Results.Ok(store.Read(record.Id) with { Quarantines = incidents.ActiveQuarantines(record), Holds = incidents.ActiveHolds(record) });
+            }
             if (state is null && PostMergeRunStore.HasBlankCommandEvidence(safe))
                 return Results.BadRequest(new { error = "invalid post-merge run" });
             if (state is not null && owner is not null && store.ReadCustody(record.Id) is { } custody)
                 context.Response.Headers["X-Post-Merge-Fence"] = custody.Fence.ToString(System.Globalization.CultureInfo.InvariantCulture);
             if (state is not null)
-                incidents.Apply(record, state.Runs.LastOrDefault(receipt => receipt.Id == safe.Id) ?? safe);
+            {
+                var recorded = true;
+                if (safe.Status == "running" && state.Runs.LastOrDefault() is
+                    { Status: "inconclusive", Reason: PostMergeRunStore.ExpiredCustodyReason } interrupted)
+                    recorded = history.PostMerge(record.Id, interrupted, null);
+                var accepted = state.Runs.LastOrDefault(receipt => receipt.Id == safe.Id) ?? safe;
+                incidents.Apply(record, accepted);
+                if (!recorded || !history.PostMerge(record.Id, accepted, run.Reports))
+                    return HistoryUnavailable();
+            }
             if (state is null)
                 context.Response.Headers[PostMergeClaimProtocol.RefusalHeader] = "Run receipt does not match active or recorded custody.";
             return state is null ? Results.Conflict(new { error = "post-merge run already claimed or stale" })
@@ -285,6 +305,9 @@ public static class PostMergeRunEndpoints
 
     // RT-3 (AGT-3988) receipt fields. All are optional, so receipts of older
     // runners stay valid; present fields are bounded and use the shared vocabulary.
+    private static IResult HistoryUnavailable() => Results.Problem(
+        "Run accepted. Retry the same receipt to complete test history.", statusCode: StatusCodes.Status503ServiceUnavailable);
+
     private static bool ValidRt3Evidence(PostMergeRunRecord run)
     {
         if (run.TestVerdicts is { } tests && (tests.Count > 256 || tests.Any(test => test is null

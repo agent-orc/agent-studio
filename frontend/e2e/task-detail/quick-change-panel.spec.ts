@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import type { Page, Route } from '@playwright/test';
 import { test, expect } from '../fixtures/dev-backend';
 import { api } from '../helpers/api';
-import { setTheme } from '../helpers/theme';
+import { setSettledTheme } from '../helpers/theme';
 
 test.setTimeout(180_000);
 
@@ -11,7 +11,7 @@ const PASSED = 'Short check passed';
 const FAILED = 'Short check failed. The card continues as a normal card.';
 
 /**
- * AGT-5566, AGT-5567: the card detail shows how far a quick change came. A quick change
+ * AGT-5566, AGT-5567, AGT-5571: the card detail shows how far a quick change came. A quick change
  * needs a live version and a gate host, which the e2e backend has not, so the
  * mark is projected onto the real overview read and the record is answered here.
  */
@@ -38,9 +38,10 @@ async function capture(page: Page, name: string): Promise<void> {
     await expect(panel).toBeVisible();
     await panel.scrollIntoViewIfNeeded();
     for (const theme of ['light', 'dark'] as const) {
-      await setTheme(page, theme);
+      await setSettledTheme(page, theme);
       if (evidence) await page.screenshot({ path: join(evidence, `quick-change-${name}-${width}-${theme}.png`) });
     }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     const box = await panel.boundingBox();
     expect(box!.x + box!.width).toBeLessThanOrEqual(width);
     // Name and width of a picture stay on one line, also below a narrow picture.
@@ -52,7 +53,7 @@ async function capture(page: Page, name: string): Promise<void> {
   await page.setViewportSize({ width: 1440, height: 900 });
 }
 
-test('the card detail follows a quick change through its short check, Beta and back', async ({ page, devBackend }) => {
+test('the card detail follows a quick change through its short check, Beta and back, and in Master', async ({ page, devBackend }) => {
   void devBackend;
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -84,7 +85,9 @@ test('the card detail follows a quick change through its short check, Beta and b
 
     const startedAt = new Date(Date.now() - 95_000).toISOString();
     const states = [{ state: 'prepared', atUtc: startedAt }];
-    let record: Record<string, unknown> = { state: 'checking', states, check: { pictures: [] } };
+    let record: Record<string, unknown> = {
+      state: 'waiting', states: [{ state: 'waiting', atUtc: startedAt }], reason: 'Beta would be 89 % sure. The next full check comes first.',
+    };
     await page.route(new RegExp(`/api/v1/projects/[^/]+/tasks/${id}(\\?|$)`), (route) => projectMark(route, id));
     await page.route(new RegExp(`/api/tasks/${id}/details/overview`), (route) => projectMark(route, id));
     await page.route(/\/deploy\/quick-changes\/[^/]+$/, (route) => route.fulfill({ json: record }));
@@ -95,7 +98,12 @@ test('the card detail follows a quick change through its short check, Beta and b
 
     await page.goto(`/?job=${encodeURIComponent(id)}&watchPath=${encodeURIComponent(watchPath.path)}`);
     const state = page.getByTestId('quick-change-state');
-    await expect(state).toHaveText('Short check is running', { timeout: 30_000 });
+    await expect(state).toHaveText('Quick change is waiting', { timeout: 30_000 });
+    await expect(page.getByTestId('quick-change-reason')).toHaveText('Beta would be 89 % sure. The next full check comes first.');
+    await expect(page.getByTestId('quick-change-time')).toHaveCount(0);
+    await capture(page, 'waiting');
+    record = { state: 'checking', states, check: { pictures: [] } };
+    await expect(state).toHaveText('Short check is running', { timeout: 15_000 });
     await expect(page.getByTestId('quick-change-time')).toContainText(/^Started \d+m( \d+s)? ago$/);
     await capture(page, 'running');
 
@@ -126,6 +134,29 @@ test('the card detail follows a quick change through its short check, Beta and b
     await page.reload();
     await expect(state).toHaveText('Taken back: The build and test gate of this card is red.', { timeout: 30_000 });
     await capture(page, 'taken-back');
+
+    const master = { ...live, address: 'https://www.example/' };
+    record = { state: 'live', target: 'master', states, check: { pictures: shown }, live: master };
+    await page.reload();
+    await expect(state).toHaveText(/^Live in Master since .+, tests are still running$/, { timeout: 30_000 });
+    await expect(page.getByRole('link', { name: 'Open Master' })).toHaveAttribute('href', master.address);
+    await expect(page.getByTestId('quick-change-in-beta')).toHaveCount(0);
+    await capture(page, 'master-live');
+    record = { ...record, state: 'tested', inBeta: { releaseId: 'r2', atUtc: new Date().toISOString() } };
+    await expect(state).toHaveText('Live in Master, all tests passed', { timeout: 15_000 });
+    await expect(page.getByTestId('quick-change-in-beta')).toHaveText(/^In Beta since .+$/);
+    await capture(page, 'master-in-beta');
+
+    // AGT-5570: in Agent Studio itself the change waits for the program on its host, and Master has no link.
+    record = { state: 'check-green', target: 'master', states, check: { pictures: shown }, reason: 'A deploy is running.' };
+    await page.reload();
+    await expect(state).toHaveText(PASSED, { timeout: 30_000 });
+    await expect(page.getByTestId('quick-change-reason')).toHaveText('A deploy is running.');
+    await capture(page, 'studio-master-waits');
+    record = { state: 'live', target: 'master', states, check: { pictures: shown }, live: { atUtc: live.atUtc, address: null } };
+    await expect(state).toHaveText(/^Live in Master since .+, tests are still running$/, { timeout: 15_000 });
+    await expect(page.getByTestId('quick-change-link')).toHaveCount(0);
+    await capture(page, 'studio-master-live');
 
     record = {
       state: 'check-red', states, reason: 'The step "pages" of the short check failed.',

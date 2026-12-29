@@ -207,7 +207,7 @@ async function installRoutes(page: Page, executionPuts: unknown[]): Promise<void
   }));
   await page.route(/\/api\/tasks\/[^/?]+\/(session-events|runs)(\?|$)/, route =>
     json(route, route.request().url().includes('/runs') ? { runs: [] } : { events: [], sessionChain: [] }));
-  await page.route('**/api/projects/settings', route => json(route, {
+  await page.route('**/api/projects/settings*', route => json(route, {
     [PROJECT]: { pickupMode: 'auto', executionLocation: 'local', localCodingAdmitted: false, repositoryVisibility: null, integrationBranch: 'develop' },
   }));
   await page.route('**/api/system/readiness', route => json(route, {

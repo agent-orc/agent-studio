@@ -5,10 +5,11 @@ import { SettingGroupComponent } from '@studio/ui/components/setting-group/setti
 import { StudioIconComponent } from '@studio/ui/components/studio-icon/studio-icon.component';
 import { map } from 'rxjs';
 import { withRouteSegment } from '../../../../core/navigation/url-hash.util';
+import { lookHref } from '../../../../domain/team/team-presentation';
 import { nextRunText, roundSettings, type RoundSettings } from '../../../../models/morning-round-settings.model';
 import { NowTickService } from '../../../../services/now-tick.service';
 
-/** The card "Team" of the general settings: whether the morning round runs by itself, with the way to its page. For the Owner. */
+/** The card "Team" of the general settings: the ways to the pages of the team, and whether the morning round runs by itself. For the Owner. */
 @Component({
   selector: 'app-team-settings-card',
   imports: [SettingGroupComponent, StudioIconComponent],
@@ -40,4 +41,5 @@ export class TeamSettingsCardComponent {
   });
   /** The address names the project, so the page opens with this one. */
   protected readonly href = computed(() => withRouteSegment(window.location.hash, `/apps/morning-round/${encodeURIComponent(this.projectId())}/setup`));
+  protected readonly lookHref = computed(() => lookHref(this.projectId()));
 }

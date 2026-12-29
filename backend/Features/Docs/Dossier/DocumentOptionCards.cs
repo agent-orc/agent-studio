@@ -42,6 +42,12 @@ internal static partial class DocumentOptionCards
         return result.Count == 0 ? null : result;
     }
 
+    /// <summary>The keys of the cards that the given options start, each once.</summary>
+    internal static IReadOnlyList<string> Keys(DocumentDecisionEntry? entry, IEnumerable<string> optionIds) =>
+        entry?.OptionCards is not { } map ? []
+            : optionIds.SelectMany(option => map.GetValueOrDefault(option) ?? []).Select(card => card.Key)
+                .Distinct(StringComparer.Ordinal).ToArray();
+
     /// <summary>The first option of the stored map that <paramref name="options"/> no longer lists.</summary>
     internal static string? MissingOption(JsonObject entry, IReadOnlyDictionary<string, string> options) =>
         (entry[Property] as JsonObject)?.Select(pair => pair.Key).FirstOrDefault(option => !options.ContainsKey(option));

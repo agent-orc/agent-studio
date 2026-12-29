@@ -78,6 +78,7 @@ public sealed partial class DeployService
     /// <summary>Failed Production runs whose failure card exists or was attempted in this process.</summary>
     private readonly HashSet<string> _failureCardsHandled = new(StringComparer.Ordinal);
     private readonly AgentStudio.Benchmarks.BenchRunStore? _benchRuns;
+    private readonly MissingQuickChanges? _missingQuickChanges;
     private readonly Dictionary<string, (string Signature, DeliveryLaneResponse Value)> _deliveryLaneCache =
         new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, (string Signature, DeliveryColumnsResponse Value)> _deliveryColumnCache =
@@ -97,8 +98,9 @@ public sealed partial class DeployService
         AgentStudio.Projects.HealthCheckStore? health = null,
         IncidentActions? incidentActions = null, TestQuarantineStore? postMergeQuarantines = null,
         IDeployResponsibleMembers? responsibleMembers = null, DeployClassEvidence? classEvidence = null, DeployRecordStore? deployRecords = null,
-        AgentStudio.Benchmarks.BenchRunStore? benchRuns = null)
+        AgentStudio.Benchmarks.BenchRunStore? benchRuns = null, MissingQuickChanges? missingQuickChanges = null)
     {
+        _missingQuickChanges = missingQuickChanges;
         _benchRuns = benchRuns;
         _responsibleMembers = responsibleMembers;
         _deployRecords = deployRecords;
@@ -309,6 +311,10 @@ public sealed partial class DeployService
             if (newest?.Id != newestSeen?.Id && OrderRejection(repo, newest, id, commit,
                     current.Any(item => item.Release.Id == id)) is { } raced)
                 return DeployOutcome<Release>.Conflict(raced.Error, raced.Reason);
+            // Under the lock, so that no quick change goes live between this look and the Staging job.
+            if (!directProduction && benchmarkLifecycle is null
+                && QuickChangesMissing(project, EnvironmentKinds.Staging, commit) is { } missing)
+                return DeployOutcome<Release>.Conflict(missing, DeployRefusalReasons.QuickChangesMissing);
             var now = _clock.GetUtcNow().UtcDateTime;
             var (record, created) = FindOrCreateRelease(project, id, commit, [artifact], declarations, definition,
                 channel?.Name ?? ReleaseSnapshot.DefaultChannel, lifecycle, repo, integrated, now, preDeliveryVerdict);
@@ -585,6 +591,9 @@ public sealed partial class DeployService
         if (decision.Forbidden)
             decision = StandardLifecyclePolicy.Decide(Facts(project, snapshot, release, environment, intent,
                 approve: false, actor, excludeRunId: null, tenant: null));
+        if (decision.Outcome != LifecycleOutcome.Reject
+            && QuickChangesMissing(project, environment.Kind, release.CommitSha, forRead: true) is { } missing)
+            return new(environment.Id, action, release.Id, release.Version, false, false, missing);
         return new(environment.Id, action, release.Id, release.Version, decision.Outcome != LifecycleOutcome.Reject,
             decision.Outcome == LifecycleOutcome.AwaitApproval, decision.Reason);
     }
@@ -842,6 +851,10 @@ public sealed partial class DeployService
             if (request.BetaReleaseBy == BetaReleaseModes.ReleaseManager
                 && (request.DeployClass ?? _store.ReadSettings(name).DeployClass) == DeployClasses.K3)
                 return DeployOutcome<DeploySettingsResponse>.Invalid(BetaReleasePolicy.OwnerOnlyClass);
+            var current = _store.ReadSettings(name);
+            if (new QuickChangeLimits(request.QuickChangeGoal ?? current.QuickChangeGoal,
+                    request.QuickChangeHoldLine ?? current.QuickChangeHoldLine).Refusal() is { } refusal)
+                return DeployOutcome<DeploySettingsResponse>.Invalid(refusal);
             var saved = _store.SaveSettings(name, request, actor.Id, _clock.GetUtcNow().UtcDateTime);
             if (saved.HoldAutomatic) StopHeldBetaRelease(name);
             return DeployOutcome<DeploySettingsResponse>.Ok(WithNote(name, saved));
@@ -849,7 +862,15 @@ public sealed partial class DeployService
     }
 
     private DeploySettingsResponse WithNote(string project, DeploySettingsResponse settings)
-        => settings with { QuickChangesNote = QuickChangeModes.Note(settings.QuickChanges, Beta(project)) };
+        => settings with
+        {
+            // No deploy job switches the Master of the running Studio; the program studio-quick does (AGT-5570).
+            // Its note does not depend on the setting, so the Owner sees a missing program before switching quick changes on.
+            QuickChangesNote = _instance?.IsSource(project) != true
+                ? QuickChangeModes.Note(settings.QuickChanges,
+                    Declared(project, QuickMarkTargets.Beta), Declared(project, QuickMarkTargets.Master))
+                : _instance.QuickProgramAsks ? null : QuickMasterPolicy.NoProgram,
+        };
 
     private DeploySettingsResponse SettingsFor(string project)
         => _store.ReadSettings(ResolveDeploySettingsProject(project) ?? project);
@@ -1259,6 +1280,9 @@ public sealed partial class DeployService
                 approve: true, actor, excludeRunId: run.Id, tenant: run.Tenant)
                 with { ClassDecision = admission?.Decision });
             if (decision.Outcome == LifecycleOutcome.Reject) return Rejected(decision);
+            if (intent != DeployIntent.Rollback && run.Tenant is null
+                && QuickChangesMissing(project, environment.Kind, release.CommitSha) is { } missing)
+                return DeployOutcome<Deployment>.Conflict(missing, DeployRefusalReasons.QuickChangesMissing);
 
             var now = _clock.GetUtcNow().UtcDateTime;
             var guided = guidedFailure ?? run.GuidedFailure;
@@ -1528,6 +1552,9 @@ public sealed partial class DeployService
         if (tenant is not null && !target.TenantTargets.ContainsKey(tenant))
             return DeployOutcome<Deployment>.Invalid($"Tenant '{tenant}' has no target in {environment.Name} for this release.");
         var admission = ProductionAdmission(project, snapshot, record, environment, tenant);
+        // Taking a quick change back returns to the version that was live before it. That asks nobody and no hold stops it.
+        if (takesBackQuickChange && admission is not null)
+            admission = new(admission.DeployClass, new(DeployClassOutcome.Start), null);
         if (admission is null && _classEvidence is not null && _classEvidence.Check(project, release) is null)
             return DeployOutcome<Deployment>.Conflict("A green check for this commit is required.");
         // A class-based approval is a separate Owner decision on the pending request.
@@ -1538,6 +1565,10 @@ public sealed partial class DeployService
         if (takesBackQuickChange) facts = facts with { IsRollbackTarget = true };
         var decision = StandardLifecyclePolicy.Decide(facts);
         if (decision.Outcome == LifecycleOutcome.Reject) return Rejected(decision);
+        // A rollback is always possible. A quick change is never live at a tenant.
+        if (intent != DeployIntent.Rollback && tenant is null
+            && QuickChangesMissing(project, environment.Kind, release.CommitSha) is { } missing)
+            return DeployOutcome<Deployment>.Conflict(missing, DeployRefusalReasons.QuickChangesMissing);
 
         var trigger = intent switch
         {
@@ -1621,6 +1652,11 @@ public sealed partial class DeployService
         var deployClass = recordedClass ?? settings.DeployClass;
         var release = record.Release;
         var check = _classEvidence.Check(project, release);
+        // AGT-5571: the short check takes the place of the full check, and the stored choice of the Owner that of the approval.
+        if (release.Quick is { } quick)
+            return new(settings.DeployClass, check is null ? new(DeployClassOutcome.Refuse, QuickReleasePolicy.NotChecked)
+                : QuickReleasePolicy.SettingsRefusal(settings, quick.Target) is { } refusal
+                    ? new(DeployClassOutcome.Refuse, refusal) : new(DeployClassOutcome.Start), null);
         DeploymentRecord? stage = null;
         IReadOnlyList<string> backups = [];
         if (check is not null && deployClass == DeployClasses.K2)
@@ -2182,7 +2218,7 @@ public sealed partial class DeployService
         if (settings.DeployClass is DeployClasses.K1 or DeployClasses.K3)
         {
             // The latest release is eligible directly after its green check, even
-            // when the project declares no Stage environment. A quick release never goes to Production.
+            // when the project declares no Stage environment. A quick release goes live only through its card.
             var record = snapshot.RecordList.LastOrDefault(item => item.Release.Quick is null);
             var environment = snapshot.Environments.FirstOrDefault(item => item.Kind == EnvironmentKinds.Production);
             if (record is null || environment is null || snapshot.Runs.Any(item => item.EnvironmentId == environment.Id

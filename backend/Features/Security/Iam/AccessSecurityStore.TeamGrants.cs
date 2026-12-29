@@ -42,7 +42,10 @@ public sealed partial class AccessSecurityStore
             var accounts = members.Select(member => member.Account).OfType<ServiceAccount>().ToList();
             var skippedIds = members.Where(member => member.Account is null).Select(member => member.Id).ToList();
             if (duration is null && accounts.Count == 0) throw TeamMemberPrincipalNotFound();
-            ConsumeStepUpLocked(next, owner);
+            if (duration is null)
+                ConsumeStepUpLocked(next, owner, StepUpActions.TeamGrantsRenew, "Verify a second factor before renewing the team grants.");
+            else
+                ConsumeStepUpLocked(next, owner, StepUpActions.TeamGrantDurationChange, "Verify a second factor before changing how long the team grants last.");
             var now = Now;
             var previous = TeamGrantDurationLocked(next, workspaceId);
             if (duration is not null)

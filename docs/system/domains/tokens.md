@@ -497,7 +497,7 @@ participant `agent:remote-runner:{attempt}`, `modelPriced: false` and
 
 | Reason | Meaning |
 |---|---|
-| `no-usage-reported` | The log holds no provider usage frame for the attempt, for example a mechanical fallback stopped before Codex finished its first turn. |
+| `no-usage-reported` | The log holds no provider usage frame for the attempt, for example a mechanical fallback stopped before Codex finished its first turn, or a continued session reports the same running total as before the attempt. |
 | `no-usage-parser` | No usage parser is registered for the run CLI. |
 | `usage-not-summarized` | Usage frames were found but could not be summarized. |
 
@@ -516,6 +516,26 @@ Rows written before markers have no `unpricedReason` and load unchanged.
 
 Deep review in `shadow` mode records a decision only (`dispatched: false`)
 and starts no run, so it has no usage to record.
+
+## Continued sessions count only added tokens (AGT-5646)
+
+Claude reports `modelUsage` as a running total of the whole session, and a
+continued attempt resumes the same session. `RemoteTokenReceiptService` keeps
+the latest snapshot per session and model inside the window of the attempt.
+It then subtracts the last snapshot of the same session and model that the
+card log holds before that window:
+
+- The receipt stores the difference in input, output, cache read and cache
+  write. Reasoning tokens are subtracted when both snapshots report them.
+- When any of these counters was higher before, the CLI started a new count,
+  and the receipt stores the new snapshot unchanged.
+- When none of the four counters grew, the model gets no usage row. An
+  attempt without any row gets the `no-usage-reported` marker.
+- A new session id, a frame without a session id and per-turn usage such as
+  Codex `turn.completed` are stored unchanged.
+
+Receipts stored before this rule keep their numbers, so a finished card with
+continued attempts can still show the earlier tokens more than once.
 
 ## Remote receipt replay and missing cache evidence (AGT-3973)
 

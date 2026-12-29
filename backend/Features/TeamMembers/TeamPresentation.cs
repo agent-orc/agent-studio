@@ -12,7 +12,7 @@ namespace AgentStudio.TeamMembers;
 internal sealed record TeamPresentationStyle(string Set,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] TeamPeopleStyle? People = null)
 {
-    internal static readonly string[] Sets = ["flowers", "toys", "patterns", "people"];
+    internal static readonly string[] Sets = ["flowers", "birds", "animals", "toys", "patterns", "people"];
 
     [JsonExtensionData] public Dictionary<string, JsonElement>? Unknown { get; init; }
 }
@@ -61,14 +61,20 @@ internal sealed record TeamMemberTone(
     [JsonExtensionData] public Dictionary<string, JsonElement>? Unknown { get; init; }
 }
 
-/// <summary>Answer length per place, 1 (one line) to 4 (full). Only the round may be empty.</summary>
+/// <summary>
+/// Answer length per place, 1 (one line) to 4 (full). An empty round leaves the length to the round; an empty
+/// report, as in every file written before AGT-5611, counts as <see cref="DefaultReport"/>.
+/// </summary>
 internal sealed record TeamMemberAnswerLength(int Chat, int Alert,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Round = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Round = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Report = null)
 {
+    internal const int DefaultReport = 4;
+
     [JsonExtensionData] public Dictionary<string, JsonElement>? Unknown { get; init; }
 }
 
-/// <summary>The spoken voice. Studio stores it and does not speak yet.</summary>
+/// <summary>The spoken voice and its speed in the morning round. Studio stores the pitch and does not use it.</summary>
 internal sealed record TeamMemberSpeech(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Voice = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] decimal? Rate = null,
@@ -84,6 +90,10 @@ internal static class TeamPresentationPolicy
 
     /// <summary>The configuration key of the installation setting that lets Studio write these fields.</summary>
     internal const string WriteSetting = "TeamPresentation:Write";
+
+    /// <summary>One line of 1 to <paramref name="limit"/> characters. A control character could break out of the line the text stands on, also in the member instructions.</summary>
+    internal static bool IsLine(string value, int limit) =>
+        !string.IsNullOrWhiteSpace(value) && value.Length <= limit && !value.Any(character => char.IsControl(character) || character is '\u2028' or '\u2029');
 
     /// <summary>Limits as errors, fields this version does not know as warnings.</summary>
     internal static IReadOnlyList<TeamDefinitionIssue> CheckLimits(TeamDefinition team)
@@ -174,6 +184,7 @@ internal static class TeamPresentationPolicy
             check.Range("answerLength.chat", length.Chat, 1, 4);
             check.Range("answerLength.alert", length.Alert, 1, 4);
             check.Range("answerLength.round", length.Round, 1, 4);
+            check.Range("answerLength.report", length.Report, 1, 4);
             check.Unknown("answerLength.", length.Unknown);
         }
         if (presentation.Speech is { } speech)
@@ -189,10 +200,9 @@ internal static class TeamPresentationPolicy
     {
         internal void Refuse(string rule) => Issues.Add(new("error", Code, $"{Subject} {rule}", Members));
 
-        // A control character could break out of the line the text stands on, also in the member instructions.
         internal void Text(string field, string? value, int limit)
         {
-            if (value is not null && (string.IsNullOrWhiteSpace(value) || value.Length > limit || value.Any(IsBreak)))
+            if (value is not null && !IsLine(value, limit))
                 Refuse($"needs one line of 1 to {limit} characters as {field}.");
         }
 
@@ -210,13 +220,11 @@ internal static class TeamPresentationPolicy
                 Issues.Add(new("warning", "presentation-unknown-field",
                     $"{Subject} has the field '{Root}.{prefix}{name}', which this Studio version does not know. It is kept.", Members));
         }
-
-        private static bool IsBreak(char character) => char.IsControl(character) || character is '\u2028' or '\u2029';
     }
 }
 
 /// <summary>The places a member writes in, each with its own answer length.</summary>
-public enum TeamMemberPlaceOfAnswer { Chat, Alert, Round }
+public enum TeamMemberPlaceOfAnswer { Chat, Alert, Round, Report }
 
 internal static class TeamMemberStyleNote
 {
@@ -229,6 +237,7 @@ internal static class TeamMemberStyleNote
         {
             TeamMemberPlaceOfAnswer.Chat => presentation?.AnswerLength?.Chat,
             TeamMemberPlaceOfAnswer.Alert => presentation?.AnswerLength?.Alert,
+            TeamMemberPlaceOfAnswer.Report => presentation?.AnswerLength is { } answer ? answer.Report ?? TeamMemberAnswerLength.DefaultReport : null,
             _ => presentation?.AnswerLength?.Round,
         };
         var size = length switch

@@ -9,6 +9,7 @@ import { TeamWorkComponent } from '../team-work/team-work';
 import { TeamManageComponent, type TeamManageTarget } from '../team-manage/team-manage';
 import { NO_TEAM_RIGHTS, teamRights, type TeamRights, type TeamRightsList } from '../team-rights.model';
 import type { TeamStandstill } from '../../../models/team-standstill.model';
+import { TeamMemberRoleUpdateComponent } from '../team-member-role-update/team-member-role-update';
 import { TeamMemberNameFormComponent } from '../team-member-name-form/team-member-name-form';
 import { RelatedLayoutComponent } from '../../focus-graph/related-layout/related-layout';
 import { DatePipe, DecimalPipe, NgTemplateOutlet, TitleCasePipe } from '@angular/common';
@@ -19,11 +20,12 @@ import { firstValueFrom, forkJoin } from 'rxjs';
 import { AuthService } from '../../../services/auth.service';
 import { InstallationTeamComponent } from '../installation-team/installation-team';
 import { OwnerStepUpComponent } from '../../../components/owner-step-up/owner-step-up';
+import { STEP_UP_ACTIONS, type StepUpAction, type StepUpTarget } from '../../../models/step-up.model';
+import { refusedStepUp, stepUpErrorCode, stepUpMessage } from '../../../services/step-up-error';
 import { TeamPoolComponent } from '../team-pool/team-pool';
 import { FirstLoadComponent } from '../../../components/first-load/first-load';
 import { ReadStatus, type FirstLoadRead } from '../../../utils/first-load';
 import { ProjectLookupService } from '../../../services/project-lookup.service';
-import { stepUpErrorCode, stepUpMessage } from '../../../services/step-up-error';
 import type { RegistryWorkspaceListItem } from '../../../models/task.model';
 import { StudioTabStateService } from '../../studio-shell/services/studio-tab-state.service';
 import { OrchestratorPanelStateService } from '../../orchestrator/state/orchestrator-panel-state.service';
@@ -45,7 +47,7 @@ import { TeamMemberCharterSummaryComponent } from '../team-member-charter-summar
 import { EnvironmentProposalPathsComponent } from '../environment-proposal-paths/environment-proposal-paths';
 import { ReleaseManagerKnowledgeComponent } from '../release-manager-knowledge/release-manager-knowledge';
 import { TeamMemberSessionsComponent } from '../team-member-sessions/team-member-sessions';
-import { manageActions } from './manage-actions';
+import { manageActions, type TeamActionOptions } from './manage-actions';
 import { steeringActivation } from './steering-activation';
 import { teamMemberSections } from './team-member-sections';
 import { TeamMemberStatsTemplateDirective } from './team-member-stats-template.directive';
@@ -63,7 +65,7 @@ const CONTROL_LABELS: Readonly<Record<string, string>> = { pause: 'Pause', resum
 interface PendingChange { request: ChangePreviewRequest; label: string; save: (previewId: string) => void }
 
 @Component({ selector: 'app-team-member-team-view', standalone: true,
-  imports: [TeamPoolComponent, FirstLoadComponent, TeamOverviewComponent, TeamWorkComponent, TeamManageComponent, TeamTemplateCatalogComponent, SkillLibraryComponent, TeamEditorComponent, TeamEvaluationComponent, TeamMemberNameFormComponent, RelatedLayoutComponent, InstallationTeamComponent, NgTemplateOutlet, TeamMemberStatsTemplateDirective, OwnerStepUpComponent, GuardianReviewComponent, DatePipe, DecimalPipe, LoadingSurfaceComponent, SegmentedControlComponent, WeeklyIssueViewComponent, DispatchReviewComponent, TeamMemberReportCardComponent, TeamMemberReportContentComponent, AgentRoleCatalogueComponent, TeamMemberInstructionsComponent, ReleaseManagerKnowledgeComponent, TeamMemberCharterSummaryComponent, EnvironmentProposalPathsComponent, StatusIndicatorComponent, TitleCasePipe, GoalsViewComponent, WorkspaceGoalsComponent, TeamMemberMemoryComponent, TeamMemberProfileComponent, DepartmentsViewComponent, ChangePreviewComponent, TeamMemberSettingsComponent, TeamMemberHandoverComponent, TeamMemberSessionsComponent, TeamMemberControlsComponent], templateUrl: './team-member-team-view.html', styleUrl: './team-member-team-view.scss',
+  imports: [TeamPoolComponent, FirstLoadComponent, TeamOverviewComponent, TeamWorkComponent, TeamManageComponent, TeamTemplateCatalogComponent, SkillLibraryComponent, TeamEditorComponent, TeamEvaluationComponent, TeamMemberNameFormComponent, RelatedLayoutComponent, InstallationTeamComponent, NgTemplateOutlet, TeamMemberStatsTemplateDirective, OwnerStepUpComponent, GuardianReviewComponent, DatePipe, DecimalPipe, LoadingSurfaceComponent, SegmentedControlComponent, WeeklyIssueViewComponent, DispatchReviewComponent, TeamMemberReportCardComponent, TeamMemberReportContentComponent, AgentRoleCatalogueComponent, TeamMemberInstructionsComponent, ReleaseManagerKnowledgeComponent, TeamMemberCharterSummaryComponent, EnvironmentProposalPathsComponent, StatusIndicatorComponent, TitleCasePipe, GoalsViewComponent, WorkspaceGoalsComponent, TeamMemberMemoryComponent, TeamMemberProfileComponent, DepartmentsViewComponent, ChangePreviewComponent, TeamMemberSettingsComponent, TeamMemberHandoverComponent, TeamMemberSessionsComponent, TeamMemberControlsComponent, TeamMemberRoleUpdateComponent], templateUrl: './team-member-team-view.html', styleUrl: './team-member-team-view.scss',
   changeDetection: ChangeDetectionStrategy.OnPush })
 export class TeamMemberTeamViewComponent {
   readonly editorProject = computed(() => teamEditorProject(this.teamMemberId()));
@@ -94,6 +96,7 @@ export class TeamMemberTeamViewComponent {
     return id?.startsWith('installation:') ? id.slice('installation:'.length) : null;
   });
   readonly selectedWorkspaces = computed(() => this.workspaces().filter(w => w.id === this.workspaceId()));
+  private readonly workspaceName = computed(() => this.selectedWorkspaces()[0]?.displayName ?? 'this workspace');
   readonly teamMemberId = input<string | null>(null);
   /** The tab of the Team page; the address carries it (`?tab=manage`). */
   readonly pageTab = input<TeamPageTab>('work');
@@ -118,18 +121,18 @@ export class TeamMemberTeamViewComponent {
   /** The failure of a header control; it shows below the buttons of the member it belongs to. */
   readonly controlError = signal('');
   readonly busy = signal('');
-  readonly showVerification = signal(true);
+  readonly verification = signal<StepUpTarget | null>(null);
   readonly rights = signal<TeamRights>(NO_TEAM_RIGHTS);
   readonly standstill = signal<TeamStandstill | null>(null);
   readonly entries = signal<TeamMemberEntry[]>([]);
   readonly agentRoles = signal<TeamMemberEntry[]>([]);
   readonly items = signal<TeamMemberItem[]>([]);
   readonly reports = signal<TeamMemberReport[]>([]);
-  readonly steering = steeringActivation({ http: this.http, workspaceId: this.workspaceId, owner: this.installationOwner,
-    busy: this.busy, error: this.error, failed: (failure, fallback) => this.actionFailed(failure, fallback),
-    activated: () => { this.showVerification.set(true); this.load(); } });
-  readonly manage = manageActions({ workspaceId: this.workspaceId, entries: this.entries,
-    action: (path, key, rollback, stepUp, body, method) => this.action(path, key, rollback, undefined, body, stepUp, method) });
+  readonly steering = steeringActivation({ http: this.http, workspaceId: this.workspaceId, workspaceName: this.workspaceName,
+    owner: this.installationOwner, busy: this.busy, error: this.error,
+    failed: (failure, fallback, what) => this.actionFailed(failure, fallback, what), activated: () => this.load() });
+  readonly manage = manageActions({ workspaceId: this.workspaceId, workspaceName: this.workspaceName, entries: this.entries,
+    action: (path, key, options) => this.action(path, key, options) });
   readonly reportRatings = signal<TeamMemberReportRating[]>([]);
   readonly budget = signal<TeamMemberBudget | null>(null);
   private readonly lookup = inject(ProjectLookupService);
@@ -292,10 +295,10 @@ export class TeamMemberTeamViewComponent {
     return this.workspaces().find(workspace => workspace.id === place.id)?.displayName ?? place.id;
   }
 
+  private projectName(id: string): string { return this.guardianProjects().find(project => project.id === id)?.displayName ?? id; }
   teamMemberPlace(instance: TeamMemberInstance | null): string {
     if (!instance?.place) return '';
-    if (instance.place.kind === 'project')
-      return 'Project ' + (this.guardianProjects().find(project => project.id === instance.place?.id)?.displayName ?? instance.place.id);
+    if (instance.place.kind === 'project') return 'Project ' + this.projectName(instance.place.id);
     return 'Workspace ' + (this.workspaces().find(workspace => workspace.id === instance.place?.id)?.displayName ?? instance.place.id);
   }
 
@@ -303,11 +306,10 @@ export class TeamMemberTeamViewComponent {
     this.busy.set('Create Team member'); this.error.set('');
     try {
       await firstValueFrom(this.http.post<TeamMemberInstance>(`/api/workspaces/${encodeURIComponent(this.workspaceId())}/team-members/instances`, {
-        roleId: selection.roleId, place: { kind: 'project', id: selection.projectId },
-        copyFromInstanceId: selection.copyFromInstanceId,
+        roleId: selection.roleId, place: { kind: 'project', id: selection.projectId }, copyFromInstanceId: selection.copyFromInstanceId,
       }));
       this.load();
-    } catch (failure) { this.actionFailed(failure, 'The Team member could not be created.'); }
+    } catch (failure) { this.actionFailed(failure, 'The Team member could not be created.', `add a ${this.roleLabel(selection.roleId)} to ${this.projectName(selection.projectId)}`); }
     finally { this.busy.set(''); }
   }
 
@@ -327,7 +329,7 @@ export class TeamMemberTeamViewComponent {
         { displayName }));
       this.load();
     } catch (failure) { this.actionFailed(failure, stepUpErrorCode(failure) === 'team-member-name-taken'
-      ? 'This name has already been used in this team.' : 'The team member could not be renamed.'); }
+      ? 'This name has already been used in this team.' : 'The team member could not be renamed.', `rename the team member to ${displayName}`); }
     finally { this.busy.set(''); }
   }
 
@@ -370,12 +372,12 @@ export class TeamMemberTeamViewComponent {
   /** The pages below Team lead back to People; Work links to them and Back in the browser returns to it. */
   open(id: string | null): void { this.tabs.open({ kind: 'team', teamMemberId: id, ...(id ? {} : { tab: 'people' }), workspaceId: this.workspaceId() }); this.sections.selection.set('feed'); }
   /** Returns the answer of the server, or null when the action failed or the workspace changed meanwhile. */
-  async action<T = unknown>(path: string, key: string, rollback?: () => void, previewId?: string, body: object = {},
-    stepUp?: () => void, method: 'POST' | 'PUT' = 'POST'): Promise<T | null> {
+  async action<T = unknown>(path: string, key: string, options: TeamActionOptions = {}): Promise<T | null> {
+    const { rollback, previewId, body = {}, method = 'POST', what = key, stepUpAction = STEP_UP_ACTIONS.teamMemberChange, stepUp } = options;
     const workspace = this.workspaceId();
     if (!workspace) return null;
     const member = this.current() && key in CONTROL_LABELS ? this.teamMemberId() : null;
-    this.busy.set(key); this.error.set(''); this.controlError.set('');
+    this.busy.set(key); this.error.set(''); this.controlError.set(''); this.verification.set(null);
     try {
       const answer = await firstValueFrom(this.http.request<T>(method, `/api/workspaces/${encodeURIComponent(workspace)}/team-members/${path}`,
         { body, headers: changePreviewHeaders(previewId) }));
@@ -387,21 +389,20 @@ export class TeamMemberTeamViewComponent {
     } catch (failure) {
       if (workspace !== this.workspaceId()) return null;
       rollback?.();
-      if (stepUp && stepUpErrorCode(failure) === 'step-up-required') { stepUp(); return null; }
+      const target = refusedStepUp(failure, stepUpAction, `You confirm: ${what}.`);
+      if (stepUp && target) { stepUp(target); return null; }
       const label = member ? CONTROL_LABELS[key] : key;
-      this.actionFailed(failure, rollback ? `${label} failed. The previous state has been restored.` : `${label} failed. Try again.`,
-        member && member === this.teamMemberId() ? this.controlError : this.error);
+      this.actionFailed(failure, rollback ? `${label} failed. The previous state has been restored.` : `${label} failed. Try again.`, what,
+        member && member === this.teamMemberId() ? this.controlError : this.error, stepUpAction);
       return null;
     } finally { this.busy.set(''); }
   }
-  actionFailed(failure: unknown, fallback: string, target = this.error): void {
-    if (stepUpErrorCode(failure) === 'step-up-required') this.showVerification.set(true);
-    target.set(stepUpMessage(failure, fallback));
+  /** `what` completes "You confirm: …" when the change needs a second factor; `shown` is where the message appears. */
+  actionFailed(failure: unknown, fallback: string, what: string, shown = this.error, stepUp: StepUpAction = STEP_UP_ACTIONS.teamMemberChange): void {
+    this.verification.set(refusedStepUp(failure, stepUp, `You confirm: ${what}.`));
+    shown.set(stepUpMessage(failure, fallback));
   }
-  verificationCompleted(): void {
-    this.showVerification.set(false);
-    this.error.set(''); this.controlError.set('');
-  }
+  verificationCompleted(): void { this.verification.set(null); this.error.set(''); this.controlError.set(''); }
   async decide(item: TeamMemberItem, outcome: 'accepted' | 'rejected' | 'deferred' | 'resolved' | 'changed', reason?: string): Promise<void> {
     const before = this.items();
     this.items.set(before.map(row => row.id === item.id ? { ...row, state: outcome } : row));
@@ -423,12 +424,13 @@ export class TeamMemberTeamViewComponent {
     const path = verb === 'activate' && instance?.instanceId && entry.id === instance.instanceId
       ? `instances/${encodeURIComponent(instance.instanceId)}`
       : encodeURIComponent(entry.id);
-    void this.action(`${path}/${verb}`, verb, undefined, previewId);
+    const revision = verb === 'adopt' ? `revision ${entry.adoptableRevision} of ` : '';
+    void this.action(`${path}/${verb}`, verb, { previewId, what: `${verb} ${revision}${entry.title}` });
   }
   /** AGT-4984: a retirement hands over notes, goals and relations as chosen, after its consequences are shown. */
   retire(entry: TeamMemberEntry, handover: Handover): void {
-    void this.action(`${encodeURIComponent(entry.id)}/retire`, 'retire', undefined, handover.previewId,
-      { successor: handover.successor, relations: handover.relations });
+    void this.action(`${encodeURIComponent(entry.id)}/retire`, 'retire', { previewId: handover.previewId,
+      body: { successor: handover.successor, relations: handover.relations }, what: `retire ${entry.title}` });
   }
   /** AGT-4977: adopting a new Agent role revision shows its consequences first. */
   reviewChange(entry: TeamMemberEntry, verb: 'adopt'): void {

@@ -1117,6 +1117,10 @@ public sealed class WorkbenchCatalogueService
             || !decision.TryGetProperty("responses", out var responses)) return [];
         var recorded = responses.Deserialize<List<WorkbenchDecisionResponse>>(
             new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? [];
+        // A receipt written before AGT-5557 has one time for all of its answers.
+        if (recorded.TrueForAll(response => response.AnsweredAt is null))
+            recorded = recorded.ConvertAll(response => !response.IsAnswered ? response
+                : response with { AnsweredAt = OptionalString(decision, "confirmedAt") });
         // A receipt written before AGT-5555 names one person and time for all of its comments.
         return recorded.ConvertAll(response =>
             string.IsNullOrWhiteSpace(response.Comment) || response.CommentEntries is { Count: > 0 } ? response
@@ -1693,6 +1697,12 @@ public record WorkbenchListItem(string Id, string Title, string Summary, string 
     public IReadOnlyList<DocumentDecisionEntry>? DecisionEntries { get; init; }
     public string? DecisionRevision { get; init; }
     public List<WorkbenchDecisionResponse> RecordedResponses { get; init; } = [];
+    /// <summary>
+    /// The responsible member of the goal, for the confirmed answers that stand only in the page and so have
+    /// no entry with a progress (AGT-5557). Only the document detail sets it.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? PlannedBy { get; init; }
     public WorkbenchDocumentationProjection? Documentation { get; init; }
     public WorkbenchReviewProjection? Review { get; init; }
     /// <summary>

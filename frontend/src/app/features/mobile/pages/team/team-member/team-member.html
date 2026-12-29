@@ -1,25 +1,54 @@
-<app-mobile-page [title]="title()" [lead]="view()?.detail?.purpose ?? null" [context]="view()?.member?.role ?? 'Member'" [back]="true"
+<app-mobile-page [title]="title()" [lead]="view()?.member?.role ?? null" context="Member" [back]="true"
                  (backRequest)="back()" data-testid="mobile-page-team-member">
   @if (view(); as view) {
+    <app-mobile-face mobileTop class="m-above-title" size="big" [role]="view.face" [name]="view.member.name" />
+  }
+  @if (view(); as view) {
+    <p data-testid="team-member-purpose">{{ view.detail.purpose }}</p>
     <article class="m-card" data-testid="team-member-state">
       <p class="m-meta"><app-status-indicator [compact]="true" [tone]="view.state.tone" [label]="view.state.label" /></p>
-      <h2>{{ view.next }}</h2>
+      <h2>{{ view.work ?? view.next }}</h2>
+      @if (view.work) { <p>{{ view.next }}</p> }
     </article>
     <article class="m-card" data-testid="team-member-budget">
-      <p class="m-meta">Weekly budget: {{ view.budget }} percent used</p>
-      <div class="m-bar" role="progressbar" aria-label="Weekly budget" aria-valuemin="0" aria-valuemax="100" [attr.aria-valuenow]="view.budget">
-        <i [style.width.%]="view.budget"></i>
-      </div>
+      @if (view.budget !== null) {
+        <p class="m-meta">Weekly budget: {{ view.budget }} percent used</p>
+        <div class="m-bar" role="progressbar" aria-label="Weekly budget" aria-valuemin="0" aria-valuemax="100"
+             [attr.aria-valuenow]="view.bar" [attr.aria-valuetext]="view.budget + ' percent used'">
+          <i [style.width.%]="view.bar"></i>
+        </div>
+      } @else {
+        <p class="m-meta">Weekly budget: Not measured</p>
+      }
     </article>
-    <p class="m-section">Last results</p>
+    <h2 class="m-section">Last results</h2>
     <app-mobile-team-results [results]="view.detail.results" />
-    @if (!view.chat) { <p class="m-meta" data-testid="team-member-silent">{{ view.member.name }} cannot answer in the chat now.</p> }
+    @if (goals(); as goals) {
+      <h2 class="m-section">Responsible for</h2>
+      @if (goals.length > 0) {
+        <div class="m-list">
+          @for (row of goals; track row.goal.project + row.goal.key) {
+            <div class="m-row m-open" data-testid="team-member-goal">
+              <div>
+                <h3><a appMobileLink="team" [subPath]="['goal', row.goal.project, row.goal.key]">{{ row.goal.title }}</a></h3>
+                <p class="m-meta"><app-status-indicator [compact]="true" [tone]="row.state.tone" [label]="row.state.label" /><span>{{ row.steps }}</span></p>
+              </div>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+            </div>
+          }
+        </div>
+      } @else {
+        <app-mobile-state kind="empty" [message]="view.member.name + ' is responsible for no goal now.'" />
+      }
+    }
+    @if (!view.person) { <p class="m-meta" data-testid="team-member-silent">{{ view.member.name }} cannot answer in the chat now.</p> }
   } @else if (state() === 'gone') {
     <app-mobile-state kind="empty" message="This member is not in the team any more." />
   } @else {
     <app-mobile-state [kind]="$any(state())" (retry)="load()" />
   }
-  @if (view()?.chat) {
-    <button mobileActions type="button" class="btn btn--primary" data-testid="team-member-write" (click)="write()">Write to {{ title() }}</button>
+  @if (topic(); as topic) { <app-mobile-talk-button mobileActions [topic]="topic" [primary]="true" /> }
+  @if (view()?.person) {
+    <button mobileActions type="button" class="btn" [class.btn--primary]="!topic()" [class.btn--ghost]="!!topic()" data-testid="team-member-write" (click)="write()">Write to {{ title() }}</button>
   }
 </app-mobile-page>

@@ -43,7 +43,8 @@ public static class DeployClassPolicy
 }
 
 public sealed record DeploySettingsResponse(string DeployClass, bool HoldAutomatic, string QuickChanges,
-    string BetaReleaseBy)
+    string BetaReleaseBy, int QuickChangeGoal = QuickChangeLimits.DefaultGoal,
+    int QuickChangeHoldLine = QuickChangeLimits.DefaultHoldLine)
 {
     /// <summary>Set for a read of the settings; it depends on the declared Beta.</summary>
     public string? QuickChangesNote { get; init; }
@@ -51,7 +52,7 @@ public sealed record DeploySettingsResponse(string DeployClass, bool HoldAutomat
 
 /// <summary>An omitted value keeps the stored one.</summary>
 public sealed record DeploySettingsRequest(string? DeployClass, bool? HoldAutomatic, string? QuickChanges = null,
-    string? BetaReleaseBy = null);
+    string? BetaReleaseBy = null, int? QuickChangeGoal = null, int? QuickChangeHoldLine = null);
 
 /// <summary>The choices Studio stores when it creates a project.</summary>
 public sealed record DeployProjectChoices(string QuickChanges, string BetaReleaseBy)

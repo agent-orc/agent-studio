@@ -32,6 +32,7 @@ internal static partial class TeamMembersRegistration
         registrations.AddSingleton<TeamDefinitionReader>();
         registrations.AddSingleton<ITeamMemberChatModels, TeamMemberChatModels>();
         registrations.AddSingleton<ITeamMemberPresentations, TeamMemberPresentations>();
+        registrations.AddSingleton<PresentationSamples>();
         registrations.AddTeamDecisions();
         registrations.AddChronicler(publicDemoExecutionProfile, registrationOrder);
         registrations.AddSingleton<TeamChangeLog>();
@@ -63,6 +64,8 @@ internal static partial class TeamMembersRegistration
             registrationOrder.Add(1435, () => registrations.AddHostedService<TeamMemberNotesWorker>());
         if (!publicDemoExecutionProfile)
             registrationOrder.Add(1434, () => registrations.AddHostedService<TeamMemberRunNowWorker>());
+        if (!publicDemoExecutionProfile)
+            registrationOrder.Add(1433, () => registrations.AddHostedService<TeamMemberRoleUpdateWorker>());
         registrations.AddSingleton<TeamMemberItemStore>();
         registrations.AddSingleton<TeamMemberManagerService>();
         registrations.AddSingleton<TeamMemberProposalLifecycle>();
@@ -70,6 +73,13 @@ internal static partial class TeamMembersRegistration
         registrations.AddSingleton<TeamMemberHistory>();
         registrations.AddSingleton<TeamBriefReadModel>();
         registrations.AddSingleton<AgentStudio.Deploy.IDeployResponsibleMembers, ReleaseManagerResponsibility>();
+        // AGT-5640: the page speed measurements and the deploys of Studio for the Performance engineer.
+        registrations.AddSingleton(sp => new PerformanceEngineerSources(
+            sp.GetRequiredService<AgentStudio.Diagnostics.PageSpeedHistory>(),
+            AgentStudio.Diagnostics.PageSpeedPolicy.Load(), () => sp.GetRequiredService<AgentStudio.Diagnostics.PageSpeedService>().SetUp,
+            () => sp.GetRequiredService<AgentStudio.Deploy.DeployRecordStore>().Records(),
+            () => sp.GetRequiredService<ProjectRegistry>()
+                .FindByIdOrDisplayName(sp.GetRequiredService<AgentStudio.Deploy.InstanceDeployService>().SourceProject)));
         registrations.AddSingleton<DepartmentSources>();
         registrations.AddSingleton<TeamMemberGoals>();
         registrations.AddSingleton<TeamMemberGoalDecisionStore>();

@@ -157,6 +157,7 @@ describe('Studio route contract', () => {
       [{ kind: 'welcome', page: 'delivery', view: 'environments' }, '/delivery'],
       [{ kind: 'welcome', page: 'delivery', view: 'flow' }, '/delivery/flow'],
       [{ kind: 'welcome', page: 'delivery', view: 'history' }, '/delivery/history'],
+      [{ kind: 'welcome', page: 'delivery', view: 'studio-version' }, '/delivery/studio-version'],
       [{ kind: 'welcome', page: 'operations', view: 'infrastructure' }, '/operations/infrastructure'],
       [{ kind: 'welcome', page: 'operations', view: 'security' }, '/operations/security'],
       [{ kind: 'welcome', page: 'operations', view: 'incidents' }, '/operations/incidents'],

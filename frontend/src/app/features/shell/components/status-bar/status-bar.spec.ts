@@ -87,6 +87,8 @@ describe('StatusBarComponent first state (AGT-5403)', () => {
 });
 
 describe('StatusBarComponent CLI repair note', () => {
+  afterEach(() => history.replaceState(null, '', '/'));
+
   it('uses zero space for completed repairs and shows active failures', async () => {
     await TestBed.configureTestingModule({
       imports: [StatusBarComponent],

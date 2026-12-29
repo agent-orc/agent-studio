@@ -53,6 +53,16 @@ public sealed class ProjectGitGraphBranchMatchingTests
         Assert.Equal(["delta-id"], Keys(result["runner/host-a/AGT-12"]));
     }
 
+    [Fact]
+    public void Branch_names_repeat_the_inventory_in_its_order()
+    {
+        var inventory = new GitProjectInventory("Demo", "/repo", true, "main", [],
+            [Branch("main") with { Upstream = "origin/main" }, Branch("feature/alpha")], [], null);
+
+        Assert.Equal([new GitBranchName("main", "origin/main"), new GitBranchName("feature/alpha", null)],
+            GitBranchNamesResponse.From(inventory).Branches);
+    }
+
     private static string[] Keys(List<GitTaskBadge> cards) => cards.Select(card => card.TaskKey).ToArray();
 
     private static TaskInfo Card(string id, string key, string? provenanceBranch = null) => new()

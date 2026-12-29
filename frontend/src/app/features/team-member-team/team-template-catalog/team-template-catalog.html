@@ -66,8 +66,8 @@
                       }
                     </select>
                   </label>
-                  @if (verification()) {
-                    <app-owner-step-up [disabled]="!!busy()" (verified)="verification.set(false)" />
+                  @if (verification(); as purpose) {
+                    <app-owner-step-up [purpose]="purpose" [disabled]="!!busy()" (verified)="verification.set(null); error.set('')" />
                   }
                   <button type="submit" class="btn btn--primary" [appPendingButton]="busy() === 'place'"
                     [disabled]="!destination() || !!busy()">Place team</button>

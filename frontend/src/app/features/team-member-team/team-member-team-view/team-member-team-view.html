@@ -10,8 +10,8 @@
 @if (installationRole(); as role) {
   <app-installation-team [selected]="role" (selectRole)="openInstallationRole($event)" (back)="open(null)" />
 } @else {
-<ng-template #verification>
-  @if (showVerification()) { <app-owner-step-up [disabled]="!!busy()" (verified)="verificationCompleted()" /> }
+<ng-template #verificationControls>
+  @if (verification(); as purpose) { <app-owner-step-up [purpose]="purpose" [disabled]="!!busy()" (verified)="verificationCompleted()" /> }
 </ng-template>
   @if (teamMemberId() && !workspaceGoals()) {
   <header class="team-header" [class.team-header--goals]="goalsProject()">
@@ -30,9 +30,9 @@
       }
     </div>
     @if (!departments() && current(); as person) {
-      <app-team-member-controls [person]="person" [workspaceId]="workspaceId()" [busy]="!!busy()" [error]="controlError()" [verification]="verification"
-        (asked)="ask()" (changed)="change(person, $event)" (retired)="pendingRetire.set(person)"
-        (runRequested)="controlError.set('')" (runFailed)="actionFailed($event, 'Run now failed. Try again.', controlError)" />
+      <app-team-member-controls [person]="person" [workspaceId]="workspaceId()" [busy]="!!busy()" [error]="controlError()" [verification]="verificationControls"
+        (asked)="ask()" (changed)="change(person, $event)" (retired)="pendingRetire.set(person)" (runRequested)="controlError.set('')"
+        (runFailed)="actionFailed($event, 'Run now failed. Try again.', 'run ' + (person.activation?.name ?? person.title) + ' now', controlError)" />
     }
     @if (memoryEndpoint(); as endpoint) { <app-team-member-profile [endpoint]="endpoint" [refresh]="current()?.activation" /> }
   </header>
@@ -65,7 +65,7 @@
   } @else if (teamMemberId() === 'roles') {
     @if (loadedWorkspace() === workspaceId() && workspaceId()) {
       <app-agent-role-catalogue [roles]="agentRoles()" [entries]="entries()" [projects]="guardianProjects()"
-        [owner]="installationOwner()" [busy]="!!busy()" [verification]="verification" [preview]="steering.current()"
+        [owner]="installationOwner()" [busy]="!!busy()" [verification]="verificationControls" [preview]="steering.current()"
         (activated)="change($event, 'activate')" (researchRequested)="researchTeamMember.set($event)"
         (projectCreated)="createProjectTeamMember($event)" (steeringPreviewed)="steering.load()"
         (steeringConfirmed)="steering.confirm()" />
@@ -73,17 +73,17 @@
   } @else if (!teamMemberId()) {
     <app-team-overview [workspaces]="workspaces()" [workspaceId]="workspaceId()" [ready]="loadedWorkspace() === workspaceId() && !!workspaceId()"
       [page]="pageTab()" [owner]="installationOwner()" [cards]="cards()"
-      [modelCategories]="modelCategories()" [verification]="verification" [busy]="!!busy()" [refresh]="overviewRefresh()"
+      [modelCategories]="modelCategories()" [verification]="verificationControls" [busy]="!!busy()" [refresh]="overviewRefresh()"
       [rights]="rights()" [standstill]="standstill()" (continueRights)="continueRights()" (workspaceChanged)="changeWorkspace($event)" (pageChanged)="showPage($event)" (openView)="open($event)" (saved)="load()"
-      (failed)="actionFailed($event, 'Model settings could not be saved.')">
+      (failed)="actionFailed($event.failure, 'Model settings could not be saved.', 'change the settings of ' + $event.member)">
       @if (pageTab() === 'work' && workspaceId()) {
         <app-team-work [workspaceId]="workspaceId()" [portraits]="portraits()" [refresh]="overviewRefresh()" [duration]="rights().duration" [busy]="!!busy()"
-          [renewing]="manage.pending() === 'renew'" [verifying]="manage.verifying() === 'renew'" [renewal]="manage.renewal()" (renew)="manage.run('renew')" />
+          [renewing]="manage.pending() === 'renew'" [verifying]="manage.verifying()" [renewal]="manage.renewal()" (renew)="manage.run('renew')" />
       }
       @if (pageTab() === 'manage' && selectedWorkspaces()[0]; as workspace) {
         <app-team-manage [workspace]="workspace" [owner]="installationOwner()" [ready]="loadedWorkspace() === workspaceId()"
           [memberCount]="servingCount()" [roleCount]="agentRoles().length" [rights]="rights()" [chosenDuration]="manage.chosenDuration()"
-          [totals]="totals()" [read]="teamRead()" [members]="reviewMembers()" [verification]="verification" [busy]="!!busy()"
+          [totals]="totals()" [read]="teamRead()" [members]="reviewMembers()" [busy]="!!busy()"
           [pending]="manage.pending()" [verifying]="manage.verifying()" [renewal]="manage.renewal()" [refresh]="overviewRefresh()"
           (openView)="openManaged($event)" (run)="manage.run($event)" (durationChosen)="manage.saveDuration($event)" (changed)="load()" />
       }
@@ -110,7 +110,7 @@
     </nav>
     @switch (sections.selected()) {
       @case ('notes') {
-        @if (noteEndpoint(); as endpoint) { <app-team-member-memory [endpoint]="endpoint" section="notes" [preferenceId]="workspaceId() + ':' + (current()?.activation?.instanceId ?? '')" [copyProjects]="copyProjects()" [copyBusy]="!!busy()" [verification]="verification" (copyRequested)="copyTeamMember($event)" /> }
+        @if (noteEndpoint(); as endpoint) { <app-team-member-memory [endpoint]="endpoint" section="notes" [preferenceId]="workspaceId() + ':' + (current()?.activation?.instanceId ?? '')" [copyProjects]="copyProjects()" [copyBusy]="!!busy()" [verification]="verificationControls" (copyRequested)="copyTeamMember($event)" /> }
       }
       @case ('decisions') {
         @if (memoryEndpoint(); as endpoint) { <app-team-member-memory [endpoint]="endpoint" [instanceId]="current()?.activation?.instanceId ?? undefined" section="decisions" /> }
@@ -172,8 +172,8 @@
             @if (sheet(); as record) { <div><strong>{{ record.rank }}</strong><p>{{ record.eligibility }} · Experience {{ record.experience | number:'1.1-1' }}</p></div> }</div>
           @if ((person.id !== 'steering' || person.source !== 'catalogue') && person.activation?.state !== 'retired' && person.activation) {
             <app-team-member-settings [person]="person" [workspaceId]="workspaceId()" [modelCategories]="modelCategories()"
-              [disabled]="!!busy()" [verification]="verification" (saved)="load(); loadSheet(workspaceId(), person.id)"
-              (failed)="actionFailed($event, 'Attributes could not be saved.')" />
+              [disabled]="!!busy()" [verification]="verificationControls" (saved)="load(); loadSheet(workspaceId(), person.id)"
+              (failed)="actionFailed($event.failure, 'Attributes could not be saved.', 'change the settings of ' + $event.member)" />
           }
           @if (sheet(); as record) {
             @if (record.value; as value) {
@@ -219,8 +219,10 @@
           <app-team-member-name-form [name]="instance.name ?? instance.displayName ?? person.title"
             [busy]="!!busy()" (renamed)="renameTeamMember(instance, $event)" />
         }
-        @if ((person.id !== 'steering' || person.source !== 'catalogue') && person.activation?.state !== 'retired' && person.adoptableRevision) { <ng-container *ngTemplateOutlet="verification" /><button type="button" [disabled]="!!busy()" (click)="reviewChange(person, 'adopt')">Adopt revision {{ person.adoptableRevision }}</button> }
-        <h2>Revision history</h2><ul>@for (event of person.activation?.history ?? []; track $index) { <li>{{ event.at | date:'medium' }} · {{ event.action }} · {{ event.descriptorRevision }}</li> }</ul>
+        @let adoptable = (person.id !== 'steering' || person.source !== 'catalogue') && person.activation?.state !== 'retired' ? person.adoptableRevision : null;
+        <app-team-member-role-update [revision]="adoptable" [fields]="person.needsOwner" [history]="person.activation?.history ?? []">
+          @if (adoptable) { <ng-container *ngTemplateOutlet="verificationControls" /><button type="button" [disabled]="!!busy()" (click)="reviewChange(person, 'adopt')">Adopt revision {{ adoptable }}</button> }
+        </app-team-member-role-update>
         <app-team-member-instructions [teamMemberId]="person.activation?.roleId ?? person.id" /></section> }
       @case ('history') { <div class="team-list">@for (event of person.activation?.history ?? []; track $index) { <div class="team-row"><span>{{ event.at | date:'medium' }}</span><strong>{{ event.action }}</strong><span>{{ event.state }}</span></div> } @empty { <p class="team-message">No history yet.</p> }</div> }
     }

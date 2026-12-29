@@ -9,8 +9,10 @@ namespace AgentStudio.Integration;
 /// <summary>Queues T3 on the same durable authority that gate workers claim.</summary>
 public sealed class PostMergeGateScheduler(IBatchGateSubjectAuthority gates, PostMergeRunStore store,
     ProjectRegistry projects, ProjectSettingsService settings, TimeProvider clock, GateCapacitySettings? capacity = null,
-    PostMergeIncidentService? incidents = null)
+    PostMergeIncidentService? incidents = null, IFullCheckPriority? priority = null)
 {
+    internal const string FreshRunReason = "The live version with open quick changes is less sure than the goal.";
+
     private readonly SemaphoreSlim _queue = new(1);
 
     public Task<PostMergePlacement> PlaceAsync(ProjectRecord project, string tip,
@@ -18,7 +20,7 @@ public sealed class PostMergeGateScheduler(IBatchGateSubjectAuthority gates, Pos
         => PlaceAsync(project, work, new PostMergeVerification(tip, work.Kind), ct);
 
     private async Task<PostMergePlacement> PlaceAsync(ProjectRecord project, PostMergeGateWork work,
-        PostMergeVerification? requested, CancellationToken ct)
+        PostMergeVerification? requested, CancellationToken ct, bool requeue = false)
     {
         await _queue.WaitAsync(ct);
         try
@@ -46,7 +48,7 @@ public sealed class PostMergeGateScheduler(IBatchGateSubjectAuthority gates, Pos
                 {
                     var covered = status.Subject.Plan.PostMerge is { } descriptor
                         && required.IsCoveredBy(new(status.Subject.ExpectedSha, descriptor.Kind));
-                    if (gateTakesWindow && covered)
+                    if (gateTakesWindow && covered && !(requeue && status.Phase == GateStates.Queued))
                         return new("gate", status.Phase == GateStates.Queued ? "waiting for gate capacity"
                             : $"gate {status.Phase} on {status.ActiveHost ?? "an assigned host"}", existing);
                     if (!MonolithTransitionAdapter.PostMergeMaySupersede(status.Phase)
@@ -95,8 +97,12 @@ public sealed class PostMergeGateScheduler(IBatchGateSubjectAuthority gates, Pos
     public async Task MaintainAsync(CancellationToken ct)
     {
         var hosts = await gates.PostMergeHostsAsync(ct);
+        var first = projects.List().Where(project => !project.Archived && priority?.ComesFirst(project.DisplayName) == true)
+            .Select(project => project.Id).ToHashSet(StringComparer.Ordinal);
+        var firstQueuedAt = await LastQueuedAsync(first, ct);
         foreach (var project in projects.List().Where(project => !project.Archived))
         {
+            var requeue = false;
             var guard = store.ClaimLock(project.Id);
             await guard.WaitAsync(ct);
             try
@@ -116,7 +122,12 @@ public sealed class PostMergeGateScheduler(IBatchGateSubjectAuthority gates, Pos
                         store.SetGateSubject(project.Id, null);
                         state = store.Read(project.Id);
                     }
+                    else requeue = !first.Contains(project.Id) && status.Phase == GateStates.Queued
+                        && status.Subject.CreatedAt < firstQueuedAt;
                 }
+                if (first.Contains(project.Id) && LacksFullCheck(state)
+                    && TestingStrategies.ExpectsPostMergeRuns(TestingStrategies.Resolve(settings.Get(project.DisplayName))))
+                    state = store.RequestFreshRun(project.Id, "Studio", FreshRunReason, clock.GetUtcNow());
                 if (state.PendingWindow is null && state.NightlyRequiredTipSha is null && state.FreshRun is null) continue;
                 var reason = !hosts.Gate && !hosts.Coding ? "no connected execution host"
                     : RemoteProjectRepositoryResolver.ResolveRepositoryUrl(project) is null ? "no repository configured"
@@ -135,10 +146,33 @@ public sealed class PostMergeGateScheduler(IBatchGateSubjectAuthority gates, Pos
                     var branch = settings.Get(project.DisplayName).IntegrationBranch;
                     await PlaceAsync(project,
                         new(project.DisplayName, string.IsNullOrWhiteSpace(branch) ? "develop" : branch, "window"),
-                        requested: null, ct);
+                        requested: null, ct, requeue);
                 }
             }
             finally { guard.Release(); }
         }
     }
+
+    /// <summary>
+    /// AGT-5585: when the last waiting check of the projects that come first was
+    /// queued. Gate hosts take the oldest one, so an older check of another
+    /// project that still waits is queued again behind it.
+    /// </summary>
+    private async Task<DateTime?> LastQueuedAsync(IReadOnlySet<string> projectIds, CancellationToken ct)
+    {
+        DateTime? last = null;
+        foreach (var id in projectIds)
+            if (store.Read(id).GateSubjectId is { } subjectId && await gates.GetAsync(subjectId, ct) is { Phase: GateStates.Queued } status
+                && !(status.Subject.CreatedAt <= last)) last = status.Subject.CreatedAt;
+        return last;
+    }
+
+    /// <summary>
+    /// The last merge window left out a suite and no full check started since. A
+    /// full check that gave no result counts, so one window asks for one check only.
+    /// </summary>
+    private static bool LacksFullCheck(PostMergeProjectState state)
+        => state is { PendingWindow: null, NightlyRequiredTipSha: null, FreshRun: null, ActiveRun: null, GateSubjectId: null }
+            && state.Runs.LastOrDefault(run => run is { Kind: "window", Status: "green" or "red" }) is { } window
+            && !state.Runs.Any(run => run.Status is not "skipped" && run.StartedAtUtc >= window.StartedAtUtc && FaultRatePolicy.IsFull(run));
 }

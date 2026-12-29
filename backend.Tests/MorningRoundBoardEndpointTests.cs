@@ -122,6 +122,33 @@ public sealed class MorningRoundBoardEndpointTests : IDisposable
         Assert.Equal(["1", "–", "1"], await Questions(client));
     }
 
+    [Fact]
+    public async Task The_question_of_a_member_counts_in_its_own_workspace_with_its_name_and_deadline()
+    {
+        using var factory = Factory(SecurityProfiles.Networked);
+        var project = Seed(factory);
+        var items = factory.Services.GetRequiredService<TeamMemberItemStore>();
+        var other = factory.Services.GetRequiredService<WorkspaceRegistry>().Create("Elsewhere").Id;
+        void Ask(string workspace, string title) => items.Upsert(workspace, "quality-lead", "quality-lead", "run", new(TeamMemberItemKinds.DecisionRequest,
+            title, "Without an answer nothing changes.", null, [], 3, 3, 0.8, title, Now.AddHours(3), Options: ["A", "B"], RecommendedOption: "A"), 0, Now.AddHours(-1));
+        Ask(project.WorkspaceId, "Which test comes first?");
+        Ask(other, "A question of another workspace");
+        // Only the signed-in Owner can answer, so nobody else gets these questions.
+        var owner = factory.Services.GetRequiredService<AccessSecurityStore>().Bootstrap(new BootstrapRequest("first.owner", "correct horse battery staple!", null));
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://studio.test"), HandleCookies = false });
+        client.DefaultRequestHeaders.Add("Cookie", $"{AccessSecurityStore.SessionCookieName}={owner.SessionToken}");
+
+        Assert.Equal(3, (await Json(client, "/api/operator/attention/brief")).GetProperty("items").EnumerateArray()
+            .Count(item => item.GetProperty("group").GetString() == "questions"));
+        var chief = Member(await Json(client, Route), "chief-of-staff");
+        Assert.Equal("2", chief.GetProperty("key")[0].GetProperty("value").GetString());
+        var clock = chief.GetProperty("widgets").EnumerateArray().Single(widget => widget.GetProperty("id").GetString() == "decision-clock").ToString();
+        Assert.Contains("answers due today", clock);
+        Assert.Contains("Which test comes first?", clock);
+        Assert.Contains("\"quality-lead\"", clock);
+        Assert.DoesNotContain("another workspace", clock);
+    }
+
     private static async Task<string?[]> Questions(HttpClient client)
         => [.. Member(await Json(client, Route), "chief-of-staff").GetProperty("comparison").GetProperty("rows")[0].GetProperty("values").EnumerateArray().Select(value => value.GetString())];
 
@@ -165,6 +192,54 @@ public sealed class MorningRoundBoardEndpointTests : IDisposable
         await rounds.RoundEnd;
         var last = figures.Read(project.WorkspaceId, project.Id, today, today)!.Values;
         Assert.Equal((0, 1), (last[RoundFigureKeys.SystemsRunning], last[RoundFigureKeys.OpenQuestions]));
+    }
+
+    [Fact]
+    public async Task A_stop_waits_for_the_values_of_a_round_that_just_ended()
+    {
+        using var factory = Factory(stopsRounds: true);
+        var (project, rounds, source) = EndRoundWithAnOpenSource(factory);
+
+        var stop = rounds.StopAsync(default);
+        Assert.False(stop.IsCompleted);
+        Assert.False(Directory.Exists(Figures(project)));
+        source.SetException(new RoundNotMeasuredException("No goals."));
+        await stop;
+
+        Assert.Equal("2026-12-28.json", Path.GetFileName(Assert.Single(Directory.GetFiles(Figures(project)))));
+    }
+
+    [Fact]
+    public async Task A_stopped_host_writes_no_values_when_a_source_answers_too_late()
+    {
+        var factory = Factory(stopsRounds: true);
+        var (project, rounds, source) = EndRoundWithAnOpenSource(factory);
+
+        var disposal = factory.DisposeAsync().AsTask();
+        while (!disposal.IsCompleted)
+        {
+            _clock.Advance(TimeSpan.FromSeconds(1));
+            await Task.Delay(10);
+        }
+        await disposal;
+        source.SetException(new RoundNotMeasuredException("No goals."));
+        await rounds.RoundEnd;
+
+        Assert.False(Directory.Exists(Figures(project)));
+    }
+
+    /// <summary>Ends a round of today while the read of the goals is still open.</summary>
+    private static (ProjectRecord Project, MorningRoundService Rounds, TaskCompletionSource<GoalFacts> Source) EndRoundWithAnOpenSource(
+        WebApplicationFactory<Program> factory)
+    {
+        var project = Project(factory);
+        var source = new TaskCompletionSource<GoalFacts>(TaskCreationOptions.RunContinuationsAsynchronously);
+        factory.Services.GetRequiredService<RoundReadingCache>().Start("goals|" + project.Id, "The goals", Now, fresh: true, () => source.Task);
+        var rounds = factory.Services.GetRequiredService<MorningRoundService>();
+        foreach (var role in RoundWidgetCatalog.Roles)
+            Assert.True(rounds.WriteState(project, new DateOnly(2026, 12, 28), role.RoleId, null, RoundMemberStates.NotStaffed));
+        Assert.False(rounds.RoundEnd.IsCompleted);
+        return (project, rounds, source);
     }
 
     [Fact]
@@ -399,7 +474,7 @@ public sealed class MorningRoundBoardEndpointTests : IDisposable
         return folder;
     }
 
-    private WebApplicationFactory<Program> Factory(string profile = SecurityProfiles.Local)
+    private WebApplicationFactory<Program> Factory(string profile = SecurityProfiles.Local, bool stopsRounds = false)
     {
         foreach (var lane in TaskStates.All) Directory.CreateDirectory(Path.Combine(Board, lane));
         // A work tree, so that Studio finds the root of the repository in its files and starts no Git.
@@ -426,6 +501,7 @@ public sealed class MorningRoundBoardEndpointTests : IDisposable
             host.ConfigureTestServices(services =>
             {
                 TestHostFactory.RemoveBackgroundHostedServices(services);
+                if (stopsRounds) services.AddHostedService(provider => provider.GetRequiredService<MorningRoundService>());
                 services.RemoveAll<AccessSecurityStore>();
                 services.AddSingleton(provider => LowCostPasswordHashes.Store(provider));
                 services.RemoveAll<PostMergeRunStore>();
