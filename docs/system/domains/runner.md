@@ -3879,7 +3879,12 @@ progress window debounces normal serial queue processing, including snapshots
 between claim polls. The snapshot published by
 `GET /api/runner/queue-starvation` includes the latest successful claim time,
 the stalled-progress verdict, and whether any returned card has rejection
-evidence. The board mentions a latest rejection only when that evidence exists.
+evidence. The banner at the top of Studio groups the returned cards by
+`blockReasonCode`, else `lastRejection.code`. Its headline names the largest
+group and a second line the others. `queue-wait-reasons.ts` in the banner
+component holds one sentence per code, whether a person has to act, and the
+place to act (the host in Remote hosts, or the card). A code without an entry
+there shows the server's reason text, so add the entry together with a new code.
 The watchdog emits the rate-limited `remote-ready-starvation` warning event and
 clears the acute signal when claim progress, the queue, or capacity recovers.
 For aged Ready cards without a more specific refusal, a current coding

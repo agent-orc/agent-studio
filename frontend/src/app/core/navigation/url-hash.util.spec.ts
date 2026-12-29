@@ -8,6 +8,11 @@ import {
 } from './url-hash.util';
 
 describe('url-hash.util', () => {
+  it('drops the check id and the test history together while preserving board state', () => {
+    expect(withRouteSegment('#/projects/NORTH/builds-tests?view=tests&test=17&name=loads&run=first&filters=a',
+      '/projects/NORTH/builds-tests?view=red')).toBe('#/projects/NORTH/builds-tests?view=red&filters=a');
+  });
+
   describe('hashSegments', () => {
     it('splits a composite hash and drops empty parts', () => {
       expect(hashSegments('#/workspace/settings&filters=a&&diff')).toEqual([

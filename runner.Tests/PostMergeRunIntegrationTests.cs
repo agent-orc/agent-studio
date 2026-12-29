@@ -5,6 +5,7 @@ using AgentRunner;
 using AgentStudio.Integration;
 using AgentStudio.TestSupport;
 using Microsoft.Extensions.Time.Testing;
+using AgentStudio.OrchestrationDecisions;
 using AgentStudio.TaskServer.Contracts;
 using Xunit;
 
@@ -1146,8 +1147,10 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
         var worker = DurableWorker(http, executed, executor: Command, clock: clock);
         var execution = worker.ExecuteJournalAsync(fixture.Journal, CancellationToken.None);
         await begun.Task;
-        clock.Advance(TimeSpan.FromSeconds(30));
-        await Assert.ThrowsAsync<HttpRequestException>(() => execution);
+        // AGT-5677: a refused connection is tried again until the custody is about to expire.
+        clock.Advance(PostMergeCustodyPolicy.LeaseDuration - PostMergeRenewalPolicy.SafetyMargin);
+        var failure = await Assert.ThrowsAsync<TimeoutException>(() => execution);
+        Assert.StartsWith("run custody renewal failed: attempts: 1, last success 90 s ago", failure.Message);
         Assert.True(worker.ReadJournal().InFlight);
         Assert.NotNull(new PostMergeRunStore(fixture.StoreRoot).Read("PROJ-002").ActiveRun);
         fixture.Transport.RejectRenewal = false;
@@ -1156,6 +1159,93 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
         Assert.Null(settled.ActiveRun);
         Assert.Equal("inconclusive", Assert.Single(settled.Runs).Status);
         Assert.Equal(["build"], executed);
+    }
+
+    [Fact]
+    public async Task TheCustodyOfASuppliedJournalCountsFromItsRecordedStart()
+    {
+        var fixture = DurableFixture();
+        using var http = fixture.Http;
+        fixture.Transport.RejectRenewal = true;
+        // The run started a minute ago, so 60 of the 120 seconds are left and the margin of the rest is 15.
+        var clock = new FakeTimeProvider(Now.AddMinutes(1));
+        var begun = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var worker = DurableWorker(http, [], clock: clock, executor: async (_, ct) =>
+        {
+            begun.SetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            return (0, false, "");
+        });
+        var execution = worker.ExecuteJournalAsync(fixture.Journal, default);
+        await begun.Task.WaitAsync(TimeSpan.FromSeconds(60));
+        clock.Advance(TimeSpan.FromSeconds(45));
+
+        var failure = await Assert.ThrowsAsync<TimeoutException>(() => execution.WaitAsync(TimeSpan.FromSeconds(60)));
+        Assert.StartsWith("run custody renewal failed: attempts: 1, last success 45 s ago", failure.Message);
+        Assert.True(clock.GetUtcNow() < Now + PostMergeCustodyPolicy.LeaseDuration);
+    }
+
+    [Theory]
+    // The whole command is repeated, or only its failed test; the repeat passes or fails again.
+    [InlineData("suite", true)]
+    [InlineData("suite", false)]
+    [InlineData("dotnet test a.csproj --no-build", true)]
+    [InlineData("dotnet test a.csproj --no-build", false)]
+    public async Task ARepeatedVerdictKeepsItsSuiteInTheTerminalReceipt(string command, bool recovers)
+    {
+        var fixture = DurableFixture(routine: command);
+        using var http = fixture.Http;
+        var calls = new List<string>();
+        Task<(int, bool, string)> Execute(string executed, CancellationToken _)
+        {
+            calls.Add(executed);
+            return Task.FromResult(executed == "build" || recovers && calls.Count > 2
+                ? (0, false, "") : (1, false, "  Failed Product.Tests.One [1 ms]"));
+        }
+        await DurableWorker(http, calls, executor: Execute).ExecuteJournalAsync(fixture.Journal, default);
+
+        Assert.Equal(command != "suite", calls[2].Contains("--filter", StringComparison.Ordinal));
+        var receipt = Assert.Single(new PostMergeRunStore(fixture.StoreRoot).Read("PROJ-002").Runs);
+        Assert.Equal(recovers ? "green" : "red", receipt.Status);
+        var verdict = Assert.Single(receipt.Verdicts, verdict => verdict.Command == command);
+        Assert.True(verdict.Retried);
+        Assert.Equal("routine", verdict.SuiteId);
+        Assert.Equal(recovers ? null : "routine", receipt.Failure?.SuiteId);
+    }
+
+    [Fact]
+    public async Task InterruptedRunWithShardsDeliversTheResultsOfItsFinishedCommands()
+    {
+        const string command = "dotnet test a.csproj --no-build";
+        var fixture = DurableFixture(nightly: true, routine: command);
+        using var http = fixture.Http;
+        var shardRoot = Path.Combine(Path.GetTempPath(), "post-merge-" + fixture.Journal.Started.Id);
+        try
+        {
+            var night = 0;
+            Task<(int, bool, string)> Execute(string executed, CancellationToken _)
+            {
+                if (executed.EndsWith("--list-tests", StringComparison.Ordinal))
+                    return Task.FromResult((0, false, string.Join('\n', Enumerable.Range(0, 20).Select(index => $"  A.Type{index}.Test"))));
+                if (executed == "night" && ++night == 1) throw new InjectedRestart();
+                return Task.FromResult(executed.Contains("shard-0", StringComparison.Ordinal) || executed.Contains("--filter", StringComparison.Ordinal)
+                    ? (1, false, "  Failed A.Type0.Test [1 ms]") : (0, false, ""));
+            }
+            var worker = DurableWorker(http, [], executor: Execute);
+            await Assert.ThrowsAsync<InjectedRestart>(() => worker.ExecuteJournalAsync(fixture.Journal, default));
+
+            Assert.Equal(1, await DurableWorker(http, [], executor: Execute).ExecuteJournalAsync(null, default));
+
+            var state = new PostMergeRunStore(fixture.StoreRoot).Read("PROJ-002");
+            Assert.Null(state.ActiveRun);
+            var receipt = Assert.Single(state.Runs);
+            Assert.Equal("inconclusive", receipt.Status);
+            Assert.Equal(["build", "shard-0", "shard-1"], receipt.Verdicts.Select(verdict => verdict.SuiteId is null
+                ? verdict.Command : verdict.Command[verdict.Command.IndexOf("shard-", StringComparison.Ordinal)..].Split('.')[0]));
+            Assert.Equal([0, 1, 0], receipt.Verdicts.Select(verdict => verdict.ExitCode));
+            Assert.Equal(["A.Type0.Test"], receipt.Verdicts[1].FailedTests);
+        }
+        finally { if (Directory.Exists(shardRoot)) Directory.Delete(shardRoot, recursive: true); }
     }
 
     [Fact]
@@ -1392,7 +1482,8 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
             ReceiptDelay = (_, _) => Task.CompletedTask,
         };
 
-    private (HttpClient Http, DurableTransport Transport, PostMergeHostJournal Journal, string StoreRoot) DurableFixture(string? lint = null, bool nightly = false)
+    private (HttpClient Http, DurableTransport Transport, PostMergeHostJournal Journal, string StoreRoot) DurableFixture(string? lint = null, bool nightly = false,
+        string? routine = null)
     {
         var checkout = Path.Combine(_root, "durable");
         Directory.CreateDirectory(checkout);
@@ -1408,11 +1499,19 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
             run = run with { Kind = "nightly", Commands = ["build", "suite", "night"],
                 SuiteSelection = new(["routine", "night"], [], []) };
         }
+        if (routine is not null)
+        {
+            // The expected duration gives the routine suite two shards in a nightly run.
+            definition = definition with { TestSuites = [new("routine", "routine", 720, routine), .. definition.TestSuites.Skip(1)],
+                Commands = definition.Commands with { Test = [routine] } };
+            run = run with { Id = Guid.NewGuid().ToString("N"), Commands = [.. run.Commands.Select(item => item == "suite" ? routine : item)],
+                Envelope = new(new('a', 16), new('b', 16), "worker", null, 2, null, "routine=auto,night=1", 0, null) };
+        }
         var owner = Guid.NewGuid().ToString("N");
         var storeRoot = Path.Combine(_root, "store");
         var store = new PostMergeRunStore(storeRoot);
         store.Record("PROJ-002", run, owner, 0, Now);
-        var journal = new PostMergeHostJournal(run, PostMergeProjectState.Empty("demo"), definition, 1, owner) { Fence = 1 };
+        var journal = new PostMergeHostJournal(run, PostMergeProjectState.Empty("demo"), definition, routine is null ? 1 : 2, owner) { Fence = 1 };
         var transport = new DurableTransport(storeRoot);
         return (new HttpClient(transport) { BaseAddress = new Uri("http://test/") }, transport, journal, storeRoot);
     }

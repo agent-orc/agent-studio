@@ -874,7 +874,11 @@ content digest (including ignored outputs and detached HEAD) and command inputs
 New command checkpoints use the envelope's configuration fields. The receipt also
 records the initial and peak host load for diagnostics.
 An incomplete command or changed workspace settles as `inconclusive`, retaining
-finished evidence, rather than attributing a product regression. Such a receipt
+finished evidence, rather than attributing a product regression. The receipt
+keeps the command, exit code and failed test names of every finished command.
+For a finished suite with shards it also carries the shard count and the suite
+commands, without which Studio refuses the receipt (AGT-5677). Shards of a suite
+that was still running are not part of it. Such a receipt
 does not advance the completed-window tip. Raw inconclusive evidence remains
 under `.post-merge-evidence/`. The command home stays in the checkout. New runs
 share a short, owner-checked temp directory across commands and restarts

@@ -56,13 +56,16 @@ function isRouteSegment(segment: string): boolean {
 
 const ROUTE_QUERY_KEYS = new Set(['view', 'level', 'overlay', 'env', 'focus', 'page', 'folder', 'host', 'link', 'node', 'workspace', 'issue', 'report', 'section', 'dossier', 'board']);
 
+const CHECK_QUERY_KEYS = new Set(['view', 'run', 'test', 'name']);
+
 function routeParts(segments: readonly string[]): { route: string; start: number; end: number } | null {
   const start = segments.findIndex(isRouteSegment);
   if (start < 0) return null;
   let end = start + 1;
   let route = segments[start];
   if (route.includes('?')) {
-    const keys = route.split('?', 1)[0].endsWith('/graph')
+    const path = route.split('?', 1)[0];
+    const keys = /\/(?:builds-tests|test-quality|test-runs)$/.test(path) ? CHECK_QUERY_KEYS : path.endsWith('/graph')
       ? new Set<string>(GRAPH_QUERY_KEYS) : ROUTE_QUERY_KEYS;
     while (end < segments.length && !isRouteSegment(segments[end]) &&
       keys.has(segments[end].split('=', 1)[0]) && segments[end].includes('=')) {

@@ -14,6 +14,12 @@ const PROJECTS: readonly ProjectHubRouteProject[] = [
 ];
 
 describe('Project Hub URL contract', () => {
+  it.each(['test-quality', 'test-runs'])('keeps test detail on the retired %s rail', section => {
+    const target = parseProjectHubRoute('#/projects/PROJ-002/' + section + '?view=tests&test=17&name=loads&filters=a', PROJECTS);
+    expect(target?.section).toBe('builds-tests');
+    expect(target?.query).toBe('?view=tests&test=17&name=loads');
+  });
+
   it('builds an id-based canonical route with an optional rail', () => {
     expect(projectHubRoute('proj-002', 'overview')).toBe('/projects/PROJ-002');
     expect(projectHubRoute('PROJ-002', 'wiki')).toBe('/projects/PROJ-002/wiki');
