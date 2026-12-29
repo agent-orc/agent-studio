@@ -11,7 +11,7 @@ public sealed record HeldQuarantineCheckFacts(string QuarantineId, string Test,
 
 /// <summary>What the project's develop check does now, for the newest develop tip.</summary>
 public sealed record DevelopCheckFacts(bool RunActive, bool WindowPending, bool CheckQueued, bool DevelopStopped,
-    bool UsesPostMergeRuns, int RequestsForTip);
+    bool UsesPostMergeRuns, int RequestsForTip, bool EvidenceCurrent);
 
 /// <summary>
 /// AGT-5683: when Studio itself asks for the develop check that a held quarantine still needs. The rule
@@ -36,10 +36,26 @@ public static class TestQuarantineCheckPolicy
     public static IReadOnlyList<HeldQuarantineCheckFacts> Request(DevelopCheckFacts develop,
         IReadOnlyList<HeldQuarantineCheckFacts> held)
         => develop is { RunActive: false, WindowPending: false, CheckQueued: false, DevelopStopped: false,
-                UsesPostMergeRuns: true, RequestsForTip: < MaximumRequestsPerTip }
+                UsesPostMergeRuns: true, EvidenceCurrent: true, RequestsForTip: < MaximumRequestsPerTip }
             ? held.Where(item => item.TipContainsRepair && AwaitedCheck(item.CoveringRuns) is not null
                 && !FailedWithRepair(item.CoveringRuns)).ToArray()
             : [];
+
+    /// <summary>A queued check can serve a hold only on a tip with its repair.</summary>
+    public static bool Requested(PostMergeProjectState state, PostMergeQuarantineCheck check)
+    {
+        // Match the check that PostMergeVerification.ForPlacement will place first.
+        if (state.NightlyRequiredTipSha is { } nightly) return check.RepairTips.Contains(nightly);
+        if (state.FreshRun is { } fresh)
+        {
+            if (!check.RepairTips.Contains(state.PendingWindow?.TipSha ?? fresh.TipSha)) return false;
+            var request = state.QuarantineCheckRequests.LastOrDefault(item =>
+                item.TipSha == fresh.TipSha && item.RequestedAtUtc == fresh.RequestedAtUtc);
+            return request is null || request.QuarantineIds.Contains(check.QuarantineId);
+        }
+
+        return state.PendingWindow is { } window && WindowPending(window) && check.RepairTips.Contains(window.TipSha);
+    }
 
     /// <summary>The sentence a held card shows about the check it waits for.</summary>
     public static string Describe(int? awaitedCheck, bool repairInTip, bool running, bool requested)
