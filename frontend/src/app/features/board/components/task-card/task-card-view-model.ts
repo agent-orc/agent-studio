@@ -1685,6 +1685,8 @@ export interface CompactReason {
   detail: string | null;
   /** Visible second line below the label. */
   note?: string | null;
+  /** Show the whole label on several lines instead of cutting it at the card's edge. */
+  wrap?: boolean;
 }
 
 /** Pick one current reason for a compact card. The lane facts own escalations. */
@@ -1703,6 +1705,8 @@ export function buildCompactReason(job: TaskInfo, stalled: StalledTaskState | nu
     return { tone: dependencyTone(dependency.tone), label: dependency.label, detail: dependency.tooltip };
   }
   const label = (job.plainReason ?? job.waitingReason)?.trim();
+  // AGT-5675: this reason ends with who can change it, so the card shows it in full.
+  if (label && job.pickupHold?.mechanism === 'runner-project-binding') return { tone: 'warning' as const, label, detail: null, wrap: true };
   if (label) return { tone: 'neutral' as const, label, detail: label };
   return running ? { tone: 'running' as const, label: resultUploadHeadline(job) ?? 'Running', detail: null } : null;
 }

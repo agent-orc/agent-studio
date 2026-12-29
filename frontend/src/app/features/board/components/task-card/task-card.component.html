@@ -80,12 +80,13 @@
   @if (compact()) {
     @if (compactReason(); as reason) {
       <app-status-indicator class="task-card__compact-reason" [tone]="reason.tone" [label]="reason.label"
-                            [detail]="reason.detail" [compact]="true" testId="task-card-compact-reason" />
+                            [detail]="reason.detail" [compact]="true" [wrap]="reason.wrap ?? false" testId="task-card-compact-reason" />
       @if (reason.note) { <p class="task-card__compact-note" data-testid="task-card-compact-note">{{ reason.note }}</p> }
     } @else if (job().state === '4-auto-review') {
       <app-post-processing-activity [job]="job()" />
     }
     <app-release-wait-link [task]="job()" />
+    <app-runner-access-link [task]="job()" />
   } @else {
     @if (!showManualPickupStatus()) {
       <app-card-waiting-line [task]="job()" />
@@ -95,6 +96,7 @@
       <app-task-live-status [task]="job()" [dense]="compact()" />
     }
     <app-release-wait-link [task]="job()" />
+    <app-runner-access-link [task]="job()" />
     @if (job().betterCandidates; as note) {
       <app-better-candidate-lines class="task-card__better-candidates" [note]="note" prefix="" />
     }

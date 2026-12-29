@@ -290,6 +290,7 @@ public sealed class EnvironmentFlowService(TaskScannerService scanner, TimelineL
         PickupHoldMechanisms.ClaudeParallelCap => "Claude slots",
         PickupHoldMechanisms.PickupPolicy => "Pickup policy",
         PickupHoldMechanisms.GoalPaused => "Goal paused",
+        PickupHoldMechanisms.RunnerProjectBinding => "Runner access",
         _ => "Pickup hold",
     };
 

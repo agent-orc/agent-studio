@@ -135,3 +135,13 @@ describe('compact reason of a sign-in wait (AGT-5481)', () => {
     expect(buildCompactReason({ ...waiting, liveStatus: null }, null, true)?.label).toBe('Product failure');
   });
 });
+
+describe('compact reason of a missing runner access (AGT-5675)', () => {
+  it('is shown in full, because its end names who can change it', () => {
+    const reason = "coding is not allowed to work in Schulatlas. The Owner can add the project on the runner's access page.";
+    const held = task({ state: '2-ready', waitingReason: reason, liveStatus: null,
+      pickupHold: { mechanism: 'runner-project-binding', reason, sinceUtc: '', unsatisfiable: true, resolutions: [] } });
+    expect(buildCompactReason(held, null, false)).toEqual({ tone: 'warning', label: reason, detail: null, wrap: true });
+    expect(buildCompactReason({ ...held, pickupHold: null }, null, false)).toEqual({ tone: 'neutral', label: reason, detail: reason });
+  });
+});
