@@ -32,10 +32,17 @@ internal sealed class OneShotJobAdmission(RunnerOptions options, TaskServerClien
                     await WaitAsync(PollInterval, shutdown);
                     continue;
                 }
+                using var admission = options.CheckContainer?.TryClaimCoding();
+                if (options.CheckContainer is not null && admission is null)
+                {
+                    await WaitAsync(PollInterval, shutdown);
+                    continue;
+                }
                 var work = await client.ClaimOneShotJobAsync(options.RunnerId, shutdown);
                 if (_route.Clear()) log("one-shot-job-poll-restored");
                 if (work is null)
                 {
+                    admission?.Dispose();
                     await WaitAsync(PollInterval, shutdown);
                     continue;
                 }

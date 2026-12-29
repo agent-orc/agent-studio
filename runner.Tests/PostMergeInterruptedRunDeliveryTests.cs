@@ -106,27 +106,57 @@ public sealed partial class PostMergeInterruptedRunDeliveryTests : IDisposable
         Assert.Empty(_commands);
     }
 
-    [Fact]
-    public async Task LeftoverProcessesStopBeforeTheResultIsDelivered()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LeftoverProcessesStopBeforeTheResultIsDelivered(bool container)
     {
         if (!OperatingSystem.IsLinux()) return;
         using var studio = await StudioAsync();
-        Interrupted(studio, "window", terminal: true, inFlight: true);
-        using var leftover = Process.Start(new ProcessStartInfo("sleep", "300") { WorkingDirectory = Checkout })!;
+        Guid? commandId = container ? Guid.NewGuid() : null;
+        Interrupted(studio, "window", terminal: true, inFlight: true, containerCommandId: commandId);
+        var start = new ProcessStartInfo("sleep", "300") { WorkingDirectory = Checkout };
+        RunnerOptions? options = null;
+        if (commandId is { } id)
+        {
+            options = new RunnerOptions
+            {
+                ServerUrl = "http://studio/", RunnerId = "runner", RunnerName = "fixture",
+                Hostname = Studio.HostId, BackendName = "fixture", WorkDir = _root, BaseBranch = "main",
+                PostMergeDedicated = true, CheckContainer = new PostMergeContainer(_root),
+            };
+            // A detached child can leave both the checkout and the command temp root.
+            start.WorkingDirectory = _root;
+            start.Environment[TestEnvelope.CompilationId] = id.ToString("N");
+        }
+        using var leftover = Process.Start(start)!;
         try
         {
+            if (container)
+            {
+                // A failed enumeration must leave the evidence available for another recovery pass.
+                await Scheduler(studio, realCommands: true, options: options).TickAsync(default);
+                Assert.NotNull(studio.Store.Read(ProjectId).ActiveRun);
+                Assert.True(File.Exists(JournalPath));
+                Assert.False(leftover.HasExited);
+                File.WriteAllText(Path.Combine(_root, "cgroup.procs"), leftover.Id.ToString());
+            }
             var stoppedAtDelivery = false;
             studio.OnReceipt = () => stoppedAtDelivery = leftover.WaitForExit(TimeSpan.FromSeconds(5));
-            await Scheduler(studio, realCommands: true).TickAsync(default);
+            await Scheduler(studio, realCommands: true, options: options).TickAsync(default);
             Assert.True(stoppedAtDelivery);
             Assert.Null(studio.Store.Read(ProjectId).ActiveRun);
         }
-        finally { if (!leftover.HasExited) leftover.Kill(); }
+        finally
+        {
+            if (!leftover.HasExited) leftover.Kill();
+            await leftover.WaitForExitAsync();
+        }
     }
 
-    private PostMergeHostScheduler Scheduler(Studio studio, bool realCommands = false)
+    private PostMergeHostScheduler Scheduler(Studio studio, bool realCommands = false, RunnerOptions? options = null)
         => new(() => new HttpClient(studio, disposeHandler: false) { BaseAddress = new Uri("http://studio/") },
-            Path.Combine(_root, "state"), () => 4, [], _clock, () => new(0.1, _occupied), _logs.Enqueue)
+            Path.Combine(_root, "state"), () => 4, [], _clock, () => new(0.1, _occupied), _logs.Enqueue, options)
         {
             CodingCapacityReserved = value => _reservation = value,
             MemoryRefusal = () => _memory,
@@ -137,7 +167,8 @@ public sealed partial class PostMergeInterruptedRunDeliveryTests : IDisposable
             },
         };
 
-    private PostMergeHostJournal Interrupted(Studio studio, string kind, bool terminal, bool inFlight = false)
+    private PostMergeHostJournal Interrupted(Studio studio, string kind, bool terminal, bool inFlight = false,
+        Guid? containerCommandId = null)
     {
         var started = new PostMergeRunRecord("interrupted", "demo", kind, new string('a', 40), null, null, Now.AddHours(-1),
             1, ["suite"], [], "running", Now.AddHours(-1), null)
@@ -149,7 +180,7 @@ public sealed partial class PostMergeInterruptedRunDeliveryTests : IDisposable
             new Dictionary<string, string>(), null, null, null, null, null);
         var journal = new PostMergeHostJournal(started, PostMergeProjectState.Empty("demo"), definition, 1, owner)
         {
-            Fence = 1, InFlight = inFlight,
+            Fence = 1, InFlight = inFlight, ContainerCommandId = containerCommandId,
             Terminal = terminal ? started with { Status = "inconclusive", FinishedAtUtc = Now.AddMinutes(-30),
                 Reason = "grant renewal failed: 502 (Bad Gateway)" } : null,
         };

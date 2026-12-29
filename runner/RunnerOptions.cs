@@ -28,6 +28,7 @@ public sealed class RunnerOptions
 
     /// <summary>AGT-5583: this host is set aside for the post-merge check. Other hosts leave the windows to it.</summary>
     public bool PostMergeDedicated { get; init; }
+    internal PostMergeContainer? CheckContainer { get; set; }
 
     /// <summary>Stable per-runner identity used as the lease owner (fencing is per task, not per pid).</summary>
     public required string RunnerId { get; init; }

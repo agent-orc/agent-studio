@@ -843,6 +843,53 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task Container_scheduler_checks_limits_and_closes_claims_for_the_entire_suite()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        var project = (await CreateProjectsAsync())[0];
+        using var host = new FakeHost([project]);
+        var role = new PostMergeContainer(_root);
+        var options = Options(1.5, dedicated: true);
+        options.CheckContainer = role;
+        string? Detail() => Assert.Single(RunnerCapabilityProbe.Advertise(options, false),
+            item => item.Key == CapabilityProtocol.CodingPostMerge).Detail;
+        var limit = Path.Combine(_root, "memory.max");
+        File.WriteAllText(limit, "8192");
+        File.WriteAllText(Path.Combine(_root, "cgroup.procs"), "");
+        var occupied = 1;
+        var executions = 0;
+        var scheduler = new PostMergeHostScheduler(() => Client(host), _root, () => 5, [], new FakeTimeProvider(Now.AddHours(5)),
+            () => new(0.1, occupied), _ => { }, options)
+        {
+            CommandExecutor = (_, _) =>
+            {
+                Assert.Null(role.TryClaimCoding());
+                executions++;
+                return Task.FromResult((0, false, ""));
+            },
+        };
+        Assert.Equal("test-envelope=container", Detail());
+        await scheduler.TickAsync(default);
+        Assert.True(Assert.Single(host.Claims).PlacementOnly);
+        Assert.Empty(host.Runs);
+        occupied = 0;
+        await scheduler.TickAsync(default);
+        Assert.StartsWith("test-envelope=unavailable; ", Detail());
+        Assert.Contains("8192", Detail());
+        Assert.Contains(WorkerResourceEnvelope.FullSuiteFallbackBytes.ToString(), Detail());
+        Assert.Empty(host.Runs);
+        File.WriteAllText(limit, WorkerResourceEnvelope.FullSuiteFallbackBytes.ToString());
+        await scheduler.TickAsync(default);
+        Assert.False(host.Claims.Last().Dedicated);
+        Assert.Equal("test-envelope=container", Detail());
+        await scheduler.TickAsync(default);
+        Assert.True(executions > 0);
+        Assert.Contains(host.Runs, receipt => receipt is { Status: "green", Envelope.CgroupKind: "container" });
+        using var next = role.TryClaimCoding();
+        Assert.NotNull(next);
+    }
+
     private RunnerOptions Options(double limit, bool dedicated = false) => new()
     {
         ServerUrl = "http://fake/", RunnerId = "runner-id", RunnerName = "fixture", Hostname = "heavy-host",

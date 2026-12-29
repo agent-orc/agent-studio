@@ -497,10 +497,22 @@ test.describe('Execution Hosts settings section', () => {
   for (const { status, label, capabilityDetail, reason } of [
     { status: 'unavailable', label: 'Excluded', capabilityDetail: 'Worker resource envelope unavailable.',
       reason: 'Worker resource envelope unavailable.' },
-    { status: 'ready', label: 'Enabled', capabilityDetail: 'test-envelope=worker; PROJ-002 grant renewal (409): Window grant expired.',
+    { status: 'ready', label: 'Enabled', capabilityDetail: 'test-envelope=worker',
+      reason: 'worker envelope' },
+    { status: 'ready', label: 'Enabled', capabilityDetail: 'test-envelope=unavailable; container memory.max=8589934592 bytes, plan requires 17179869184 bytes',
+      reason: 'container memory.max=8589934592 bytes, plan requires 17179869184 bytes' },
+    { status: 'ready', label: 'Enabled', capabilityDetail: 'test-envelope=container; PROJ-002 grant renewal (409): Window grant expired.',
       reason: 'PROJ-002 grant renewal (409): Window grant expired.' },
   ]) {
-    test(`shows after-merge capacity reason when coding status is ${status}`, async ({ page }) => {
+    test(`shows after-merge capacity for ${capabilityDetail}`, async ({ page }) => {
+      await page.route('**/api/v1/management/credential-view', route => route.fulfill({
+        json: { role: 'owner', generatedAt: new Date().toISOString(), accountNotices: [], rows: [] },
+      }));
+      const errors: string[] = [];
+      page.on('pageerror', error => errors.push(error.message));
+      page.on('console', entry => {
+        if (entry.type() === 'error') errors.push(entry.location().url + ' ' + entry.text());
+      });
       await stubGroupedHostApis(page, false, false, { status, detail: capabilityDetail });
       await page.goto('/#/workspace/settings/environment');
       const panel = page.getByTestId('remote-hosts-panel');
@@ -513,12 +525,29 @@ test.describe('Execution Hosts settings section', () => {
       const capacity = detail.getByTestId('remote-host-detail-section-capacity');
       await expect(capacity.getByTestId('remote-host-post-merge-refusal')).toContainText(reason);
       await expect(capacity.getByTestId('remote-host-post-merge-refusal')).not.toContainText('test-envelope=');
+      if (!capabilityDetail.includes('container')) {
+        expect(errors).toEqual([]);
+        return;
+      }
+      const sizing = capabilityDetail.startsWith('test-envelope=unavailable');
+      if (!sizing) await expect(capacity.getByTestId('remote-host-post-merge-refusal')).toContainText('container envelope');
+      const phase = sizing ? 'limit' : 'after';
       const output = process.env.JOB_RESULTS_DIR ?? SHOT_DIR;
       mkdirSync(output, { recursive: true });
-      for (const theme of ['light', 'dark'] as const) {
-        await setTheme(page, theme);
-        await capacity.screenshot({ path: join(output, `after-merge-${status}-${theme}.png`) });
+      for (const width of [1440, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        for (const theme of ['light', 'dark'] as const) {
+          await setTheme(page, theme);
+          const bounds = await capacity.evaluate((element) => ({
+            overflow: element.scrollWidth - element.clientWidth,
+            pageOverflow: document.documentElement.scrollWidth - window.innerWidth,
+          }));
+          expect(bounds.overflow).toBeLessThanOrEqual(1);
+          expect(bounds.pageOverflow).toBeLessThanOrEqual(1);
+          await capacity.screenshot({ path: join(output, `host-${phase}-${width}-${theme}.png`) });
+        }
       }
+      expect(errors).toEqual([]);
     });
   }
 
