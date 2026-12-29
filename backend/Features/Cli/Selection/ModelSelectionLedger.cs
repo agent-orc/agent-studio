@@ -62,6 +62,7 @@ public sealed class LoggingModelSelectionLedger : IModelSelectionLedger
                 : new ModelSelectionRoute(entry.To.CliType, entry.To.Model, entry.To.ThinkingLevel),
             Rule = entry.Rule,
             Reason = entry.Reason,
+            Dial = entry.Dial,
             Quota = quota is null ? null : new ModelSelectionQuota(entry.From.CliType,
                 quota.Window ?? projection?.WindowLabel, quota.UsedPct ?? projection?.CurrentUsedPct, projection?.CapPct, projection?.ProjectedUsedPct,
                 projection?.ResetAt is { } reset ? new DateTimeOffset(DateTime.SpecifyKind(reset, DateTimeKind.Utc)) : null, null, quota.WindowPaces)
@@ -93,7 +94,8 @@ public sealed class LoggingModelSelectionLedger : IModelSelectionLedger
             entry.Equivalence.CatalogueVersion, null, entry.Equivalence.Source),
         null, entry.ReturnToPrimaryAt?.UtcDateTime)
     {
+        Dial = entry.Dial,
         QuotaSubscriptionKey = entry.Quota?.SubscriptionKey,
-        AccountQuota = entry.AccountQuota
+        AccountQuota = entry.AccountQuota,
     };
 }

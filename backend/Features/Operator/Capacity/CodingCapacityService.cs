@@ -29,7 +29,8 @@ public sealed class CodingCapacityService(TaskScannerService scanner, ProjectSet
     ClientIdentityStore clients, V1ReviewExecutorRegistry executors, QuotaService quota,
     IModelSelectionService selection, OverlapDispatchGuard dispatch, CapacityIdleTracker idle,
     TaskListGitProjectionCache gitProjection, ProjectRegistry? registry = null, RunLeaseService? leases = null,
-    CodingCapacityWaitReader? waitReader = null, HostStartAdmission? hostStarts = null)
+    CodingCapacityWaitReader? waitReader = null, HostStartAdmission? hostStarts = null,
+    ModelQualificationService? qualification = null)
     : IOperatorDecisionFactSource
 {
     public IReadOnlyList<string> Types { get; } = [OperatorDecisionTypes.CapacityUnderused, OperatorDecisionTypes.ChainHeadHolding];
@@ -72,9 +73,9 @@ public sealed class CodingCapacityService(TaskScannerService scanner, ProjectSet
             var plans = assigned.Select(host =>
             {
                 if (host.InstanceId is null)
-                    return (Forecast: OperatorCapacityEndpoints.Forecast(selection, null, task, board.Live, now),
+                    return (Forecast: OperatorCapacityEndpoints.Forecast(selection, qualification, task, board.Live, now),
                         Blocks: CapacityClaimability.HostBlocks(host, repository, now));
-                var call = CodingSelectionCalls.For(task, task.ProjectName, host.Used, now, null, preview: true);
+                var call = CodingSelectionCalls.For(task, task.ProjectName, host.Used, now, qualification, preview: true);
                 var decision = selection.Select(call with
                 {
                     Request = call.Request with { Host = new SelectionHost(host.Name) },
@@ -94,7 +95,7 @@ public sealed class CodingCapacityService(TaskScannerService scanner, ProjectSet
             }).ToArray();
             var best = plans.FirstOrDefault(plan => !plan.Forecast.Plan.IsDeferred && plan.Blocks.Count == 0);
             if (best.Forecast is null) best = plans.FirstOrDefault();
-            var forecast = best.Forecast ?? OperatorCapacityEndpoints.Forecast(selection, null, task, board.Live, now);
+            var forecast = best.Forecast ?? OperatorCapacityEndpoints.Forecast(selection, qualification, task, board.Live, now);
             var blocks = CapacityClaimability.Blocks(task, project, hosts,
                 board.AutomationReferences, integration, forecast,
                 ProjectExecutionPolicy.EvaluateProjectSlot(occupancy, task.ProjectName, project), dispatch.Presentation(task));

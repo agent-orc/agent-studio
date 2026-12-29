@@ -2,6 +2,8 @@ using System.Reflection;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using AgentStudio.TaskServer.Contracts;
+using DialCli = TokenEconomy.DialCli;
+using EffortDial = TokenEconomy.EffortDial;
 
 namespace AgentStudio.ModelRouting;
 
@@ -47,6 +49,7 @@ public sealed record ModelRoutingPolicyDocument
 
 public sealed record ModelRoutingRecommendation
 {
+    public DialSelection? Dial { get; init; }
     public string PolicyVersion { get; init; } = "";
     public string PolicyWikiPath { get; init; } = "";
     public string TaskType { get; init; } = "";
@@ -96,6 +99,75 @@ public sealed class ModelRoutingPolicyRegistry
                 policy.TaskTypeDefaults, StringComparer.OrdinalIgnoreCase),
         };
     }
+
+    public static bool UsesDial(string? provider)
+        => CliTypes.Normalize(provider) is CliTypes.Codex or CliTypes.Claude;
+
+    public ModelRoutingRecommendation RecommendCard(TaskInfo card, string prompt, bool economyMode,
+        CliModelCatalog? catalogue = null)
+    {
+        var cli = CliTypes.Normalize(card.CliType);
+        var size = EstimatedSize(card);
+        if (!UsesDial(cli))
+            return Recommend(card.TaskType, catalogue ?? throw new ArgumentNullException(nameof(catalogue)),
+                economyMode, card.Title, prompt, size);
+
+        var floor = CorrectnessFloor(card.TaskType, card.Title, prompt);
+        // A bug has a baseline floor even when the prompt contains no correctness signal.
+        var critical = floor is not null && floor.Rank >= Tier("sol-medium").Rank;
+        var type = TaskTypes.Normalize(card.TaskType);
+        var large = size == TaskComplexity.Large;
+        var workClass = (critical, card.Mode is TaskModes.Research or TaskModes.Concept, type, large) switch
+        {
+            (true, _, _, _) => "hard",
+            (_, true, _, _) => "research",
+            (_, _, TaskTypes.Chore, false) => "mechanical",
+            _ => "feature-logic",
+        };
+        var conditions = new List<string>();
+        if (critical) conditions.Add("correctness-critical");
+        if (workClass != "research" && type == TaskTypes.Chore && !DocumentationOnly(card, prompt))
+            conditions.Add("code-change");
+
+        var dial = EffortDial.Default;
+        var provider = cli == CliTypes.Codex ? DialCli.Codex : DialCli.Claude;
+        var position = economyMode ? 25 : dial.DefaultPosition;
+        var rung = dial.Pick(position, workClass, provider, conditions).Rung;
+        if (large && workClass == "feature-logic"
+            && dial.Escalate(workClass, provider, rung.Id) is { } next && dial.IsSelectable(next))
+            rung = next;
+        string? level = rung.Effort.ToString().ToLowerInvariant();
+        var model = rung.ModelId;
+        if (floor is not null && !RouteMeetsFloor(model, level, floor))
+        {
+            var vendor = cli == CliTypes.Claude ? floor.VendorOverrides.GetValueOrDefault("anthropic") : null;
+            model = vendor?.Model ?? floor.Model;
+            level = vendor?.ThinkingLevel ?? floor.ThinkingLevel;
+        }
+        var version = typeof(EffortDial).Assembly.GetName().Version!.ToString(3);
+        var evidence = new DialSelection(version, workClass, position, rung.Id);
+        return new ModelRoutingRecommendation
+        {
+            Dial = evidence,
+            PolicyVersion = Policy.Version,
+            PolicyWikiPath = Policy.WikiPath,
+            TaskType = type,
+            Tier = rung.Id,
+            Model = model,
+            ThinkingLevel = level,
+            EconomyMode = economyMode,
+            CorrectnessFloorTier = floor?.Id,
+            Reason = evidence.Explain(cli, model, level),
+        };
+    }
+
+    private static readonly Regex DocumentationScope = new(
+        @"\b(?:docs?|documentation|config(?:uration)?)\s*[- ]only\b|\bonly (?:touch|edit|update|change) (?:the )?(?:docs?|documentation|config(?:uration)?)\b",
+        RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
+
+    private static bool DocumentationOnly(TaskInfo card, string prompt)
+        => card.Tags.Any(tag => tag is "docs-only" or "config-only" or "configuration-only")
+            || DocumentationScope.IsMatch(card.Title) || DocumentationScope.IsMatch(prompt);
 
     public ModelRoutingRecommendation Recommend(
         string? taskType,

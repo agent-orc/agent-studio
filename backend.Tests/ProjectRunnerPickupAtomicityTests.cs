@@ -7,6 +7,8 @@ using Microsoft.Extensions.Logging.Abstractions;
 using AgentStudio.TestSupport;
 using AgentStudio.TaskServer.Contracts;
 using Xunit;
+using EffortDial = TokenEconomy.EffortDial;
+using DialCli = TokenEconomy.DialCli;
 
 namespace AgentStudio.Tests;
 
@@ -357,6 +359,47 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
         Assert.Equal(ModelPinAdmissionPolicy.RejectionCode,
             taskJson.RootElement.GetProperty(RemoteDispatchRejectionStore.FieldName)
                 .GetProperty("code").GetString());
+    }
+
+    [Theory, Trait("Category", "MachineBound")]
+    [MemberData(nameof(ModelQualificationTests.FreshCards), MemberType = typeof(ModelQualificationTests))]
+    public async Task Local_spawn_replaces_the_stored_preview(string cli, string type, string mode,
+        string title, string workClass, string condition, bool large)
+    {
+        const string slug = "waiting";
+        WriteJob(TaskStates.Ready, slug, cliType: cli, model: cli == "codex" ? "gpt-6-sol" : "claude-sonnet-5");
+        var path = Path.Combine(_watchPath, TaskStates.Ready, slug, "task.json");
+        var card = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        card["thinkingLevelExplicit"] = false;
+        card["thinkingLevel"] = "max";
+        card["taskType"] = type;
+        card["title"] = title;
+        card["mode"] = mode;
+        card["estimatedSize"] = large ? "large" : "small";
+        File.WriteAllText(path, card.ToJsonString());
+
+        var qualification = new ModelQualificationService(new ModelRoutingPolicyRegistry(), new FixedRoutingMode(),
+            new JsonlAppender(), NullLogger<ModelQualificationService>.Instance);
+        var host = new FailingCliService(installedVersion: "2.1.400")
+        {
+            CliType = cli,
+            Catalogue = cli == CliTypes.Claude ? ClaudeModelDiscovery.FallbackCatalog(includeVersionGated: true)
+                : CodexModelDiscovery.FallbackCatalog("ready"),
+        };
+        var runner = BuildRunner(host, modelSelection: new FloorInspectingSelection(), modelQualification: qualification);
+        var attempt = await runner.StartJobManualAsync(slug, CancellationToken.None);
+
+        var provider = cli == CliTypes.Codex ? DialCli.Codex : DialCli.Claude;
+        var dial = EffortDial.Default;
+        var pick = dial.Pick(50, workClass, provider, condition.Length == 0 ? [] : [condition]);
+        var rung = large ? dial.Escalate(workClass, provider, pick.Rung.Id)! : pick.Rung;
+        var model = type == TaskTypes.Bug && cli == CliTypes.Claude ? ModelIds.ClaudeSonnet56 : rung.ModelId;
+        Assert.True(host.StartCalled, $"{attempt.Rejection?.Reason}: {attempt.Rejection?.Message}");
+        Assert.Equal((model, rung.Effort.ToString().ToLowerInvariant()), host.LaunchRoute);
+        var receipt = Directory.EnumerateFiles(_watchPath, ModelQualificationService.LogFileName, SearchOption.AllDirectories);
+        using var record = JsonDocument.Parse(Assert.Single(File.ReadAllLines(Assert.Single(receipt))));
+        Assert.Equal(rung.Id, record.RootElement.GetProperty("dial").GetProperty("rungId").GetString());
+        Assert.Equal(model, record.RootElement.GetProperty("selectedModel").GetString());
     }
 
     [Fact]
@@ -967,7 +1010,9 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
             _installedVersion = installedVersion;
         }
 
-        public string CliType => CliTypes.Claude;
+        public string CliType { get; init; } = CliTypes.Claude;
+        public CliModelCatalog? Catalogue { get; init; }
+        public (string? Model, string? Thinking) LaunchRoute { get; private set; }
         public bool StartCalled { get; private set; }
         public bool PickupLockExistedAtStart { get; private set; }
 
@@ -1003,6 +1048,7 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
             string? webAccess = null)
         {
             StartCalled = true;
+            LaunchRoute = (model, thinkingLevel);
             EnvironmentAtStart = environment;
             PackagesVisibleAtStart = environment is not null
                                      && environment.TryGetValue("NUGET_PACKAGES", out var packages)
@@ -1030,7 +1076,7 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
         public void SetWatchdogState(string jobKey, WatchdogState state) { }
         public void ReattachOnStartup() { }
         public Task<CliModelCatalog> GetModelCatalogAsync(bool forceRefresh = false, CancellationToken ct = default)
-            => Task.FromResult(new CliModelCatalog { Models = [], Source = "fake", FetchedAt = DateTime.UtcNow });
+            => Task.FromResult(Catalogue ?? new CliModelCatalog { Models = [], Source = "fake", FetchedAt = DateTime.UtcNow });
         public bool IsCompatibleSessionName(string? sessionName) => true;
 
         public event Action<string, CliOutputLine>? OnOutput;

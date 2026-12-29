@@ -1,4 +1,5 @@
 using AgentStudio.Cli;
+using AgentStudio.ModelRouting;
 using AgentStudio.Pipeline;
 using AgentStudio.Shared;
 using AgentStudio.TaskServer.Contracts;
@@ -16,16 +17,40 @@ internal static class CodingSelectionCalls
     internal const string ExecutionPath = "local-coding-launch";
 
     internal static bool HasHardPin(TaskInfo info)
-        => info.PinMode == "hard" || info.PendingIntent?.UseCardRoute == true;
+        => info.PinMode is "hard" or "strict" || info.PendingIntent?.UseCardRoute == true;
+
+    internal static bool IsPinned(TaskInfo info)
+        => HasHardPin(info) || info.ModelExplicit && !string.IsNullOrWhiteSpace(info.Model);
+
+    internal static ModelFallbackInfo? PendingRoute(TaskInfo info)
+        => IsPinned(info) ? null : info.PendingIntent?.ModelFallback;
 
     internal static ModelSelectionCall For(TaskInfo info, string project, int occupiedSlots,
-        DateTime nowUtc, Func<ModelRoutingTier?>? correctnessFloor, bool preview = false)
+        DateTime nowUtc, ModelQualificationService? qualification, bool preview = false)
     {
-        var pending = info.PendingIntent?.ModelFallback;
-        var (cli, model, thinking) = ProjectRunner.RequestedRoute(
-            info.CliType, info.Model, info.ThinkingLevel, pending);
-        var hardPin = HasHardPin(info);
-        var preference = !hardPin && info.PreferenceExpiresAt > nowUtc;
+        var pinned = IsPinned(info);
+        var pending = PendingRoute(info);
+        var continuation = ContinuationFor(info);
+        var prompt = new Lazy<string>(() => ProjectRunner.ReadPromptText(Path.Combine(info.FolderPath, "prompt.md")));
+        var decision = pending is null && continuation is null && !pinned
+            ? qualification?.ForStart(info, prompt.Value) : null;
+        var (cli, model, thinking) = ProjectRunner.RequestedRoute(info.CliType,
+            decision?.SelectedModel ?? info.Model, decision?.SelectedThinkingLevel ?? info.ThinkingLevel, pending);
+        if (qualification is not null && (pinned || pending is not null || continuation is not null))
+        {
+            var source = pinned ? "task-override" : pending is not null ? "pending-switch" : "continuation";
+            decision = ModelQualificationDecision.Retained(info, source,
+                continuation?.SessionCli ?? CliTypes.Normalize(cli), continuation?.SessionModel ?? model,
+                continuation?.SessionThinkingLevel ?? thinking);
+        }
+        var pins = new SelectionPins(cli, model, thinking,
+            HasHardPin(info) ? SelectionPinMode.Hard : SelectionPinMode.Preference);
+        if (!pinned && pending is null && continuation is null && info.PreferenceExpiresAt > nowUtc)
+            pins = pins with
+            {
+                Model = info.PreferenceModel ?? pins.Model,
+                ThinkingLevel = info.PreferenceThinkingLevel ?? pins.ThinkingLevel,
+            };
         return new ModelSelectionCall(
             new SelectionRequest
             {
@@ -35,25 +60,23 @@ internal static class CodingSelectionCalls
                 TaskMode = info.Mode,
                 Project = project,
                 TaskKey = CardKey(info),
-                Pins = new SelectionPins(
-                    cli,
-                    pending is not null ? model : preference ? info.PreferenceModel ?? info.Model : info.Model,
-                    pending is not null ? thinking : preference
-                        ? info.PreferenceThinkingLevel ?? info.ThinkingLevel : info.ThinkingLevel,
-                    hardPin ? SelectionPinMode.Hard : SelectionPinMode.Preference),
-                IsExplicitPin = info.ModelExplicit,
-                Continuation = ContinuationFor(info),
+                Pins = pins,
+                IsExplicitPin = pinned || pending is not null,
+                Continuation = continuation,
                 TaskType = info.TaskType,
             },
             ExecutionPath,
             occupiedSlots,
-            CorrectnessFloor: correctnessFloor,
-            Preview: preview);
+            CorrectnessFloor: qualification is null ? null : () => qualification.CorrectnessFloor(info, prompt.Value),
+            Preview: preview)
+        {
+            Qualification = decision,
+        };
     }
 
     internal static SelectionContinuation? ContinuationFor(TaskInfo info)
     {
-        if (HasHardPin(info) || info.PendingIntent?.ModelFallback is not null
+        if (IsPinned(info) || info.PendingIntent?.ModelFallback is not null
             || SessionContinuationLedgerStore.PeekFreshReason(info.FolderPath) is not null)
             return null;
         return LastSessionRoute(info);

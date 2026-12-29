@@ -439,12 +439,11 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
     }
 
     /// <summary>
-    /// AGT-5503: a card without a model pin on a host that advertised no CLI
-    /// gets a quota plan that names no model. The refusal then names the CLI;
-    /// it used to dereference the missing model and answer 500.
+    /// AGT-5503: a card without a preview gets a concrete automatic route.
+    /// A host with no CLI still names the missing CLI in its refusal.
     /// </summary>
     [Fact]
-    public async Task Claim_whose_quota_plan_names_no_model_is_refused_by_its_missing_cli()
+    public async Task Claim_without_a_saved_model_names_the_missing_cli_before_the_automatic_model()
     {
         SeedTask(TaskStates.Ready, "LP-NO-MODEL");
         using var factory = BuildFactory();
@@ -541,7 +540,9 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
             new(Contract.CapabilityProtocol.RepositoryAccess, "source"),
             new(Contract.CapabilityProtocol.Disk, "foundation"),
             new(Contract.CapabilityProtocol.TaskServerConnectivity, "foundation"),
-            new(Contract.CapabilityProtocol.CliExecution(CliTypes.Claude), "cli-execution", "ready"),
+            new(Contract.CapabilityProtocol.CliExecution(CliTypes.Claude), "cli-execution", "ready",
+                Version: Contract.ClaudeCliRelease.MinimumVersionForModel(ModelIds.ClaudeOpus56)),
+            new(Contract.CapabilityProtocol.ModelAcceptance(CliTypes.Claude, ModelIds.ClaudeOpus56), "model-acceptance", "ready"),
             new(Contract.CapabilityProtocol.ProviderAuthentication(CliTypes.Claude), "provider-auth", "ready"),
         };
         if (platformClass is not null)

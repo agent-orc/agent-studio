@@ -1003,22 +1003,19 @@ public partial class ProjectRunner
     /// </summary>
     private QuotaAdmissionPlan PlanQuotaAdmission(TaskInfo info)
     {
-        var pending = info.PendingIntent?.ModelFallback;
-        var (cli, model, thinking) = RequestedRoute(
-            info.CliType, info.Model, info.ThinkingLevel, pending);
-        var plan = _modelSelection?.Select(CodingSelectionCalls.For(
-               info, ProjectName, _activeRuns.Count, DateTime.UtcNow,
-               _modelQualification is null ? null : () =>
-                   _modelQualification.CorrectnessFloor(info,
-                       ReadPromptText(Path.Combine(info.FolderPath, "prompt.md"))))).Admission
+        var call = CodingSelectionCalls.For(info, ProjectName, _activeRuns.Count, DateTime.UtcNow, _modelQualification);
+        var pins = call.Request.Pins;
+        var plan = _modelSelection?.Select(call).Admission
            ?? QuotaAdmissionPlanner.Plan(
-               cli, model, thinking,
+               pins.CliType, pins.Model, pins.ThinkingLevel,
                _quotaFallback, _quotaCaps,
                c => string.IsNullOrWhiteSpace(c) ? null : _quotaService.GetCachedFor(c!),
                DateTime.UtcNow,
                _activeRuns.Count,
                _quotaWaitPolicy?.Resolve(_projectSettings.Get(ConfiguredName)));
-        var route = ApplyPendingModelRoute(plan, pending);
+        if (plan.Qualification is null && call.Qualification is { } qualification)
+            plan = plan with { Qualification = qualification.ForLaunch(plan.CliType, plan.Model, plan.ThinkingLevel) };
+        var route = ApplyPendingModelRoute(plan, CodingSelectionCalls.PendingRoute(info));
         return route.ShouldLaunch && _localRunClaims?.ClaudeRefusal(route.CliType) is { } refusal
             ? ClaudeParallelCap.Hold(route, refusal) : route;
     }
@@ -1728,7 +1725,7 @@ public partial class ProjectRunner
             // switch/throttle/wait decision is emitted (de-duplicated per job) so
             // the load-steering is never silent.
             var providerLimit = ActiveProviderLimit(
-                candidate.Info.PendingIntent?.ModelFallback?.CliType ?? candidate.Info.CliType,
+                CodingSelectionCalls.PendingRoute(candidate.Info)?.CliType ?? candidate.Info.CliType,
                 DateTime.UtcNow);
             if (providerLimit is not null)
             {
@@ -2972,7 +2969,7 @@ public partial class ProjectRunner
             var modelAdmission = await EvaluateModelPinAdmissionAsync(
                 cli,
                 route?.Model ?? info.Model,
-                info.ModelExplicit || route?.IsFallback == true,
+                CodingSelectionCalls.IsPinned(info) || route?.IsFallback == true,
                 ct);
             if (!modelAdmission.IsAllowed)
             {
@@ -3128,13 +3125,13 @@ public partial class ProjectRunner
             ModelQualificationDecision? qualification = null;
             if (_modelQualification != null)
             {
-                // Qualification is the input choice for the card's primary
-                // CLI. Quota fallback remains a separate admission concern
-                // and may still replace this selection for the one run below.
-                qualification = await QualifyModelAsync(info, promptPath, GetCliFor(info), ct);
+                // Record the same admitted route the CLI receives, including a provider fallback.
+                qualification = await QualifyModelAsync(info, promptPath, GetCliFor(info), admissionPlan, ct);
             }
             var runModel = route?.Model ?? qualification?.SelectedModel ?? info.Model;
-            var runThinkingLevel = route?.ThinkingLevel ?? qualification?.SelectedThinkingLevel ?? info.ThinkingLevel;
+            var runThinkingLevel = route is not null
+                ? route.ThinkingLevel
+                : qualification?.SelectedThinkingLevel ?? info.ThinkingLevel;
             // Resolve prompt-shaping pre-steps before acquiring the pickup lock
             // or the in-memory run claim. The enrichment report is the durable
             // admission record for the exact prompt that will be dispatched.
@@ -5586,7 +5583,7 @@ public partial class ProjectRunner
     /// </summary>
     private TaskInfo ApplyAutoModelMigration(TaskInfo info)
     {
-        if (_modelMigrationCatalog == null || info.PinMode is "hard" or "strict"
+        if (_modelMigrationCatalog == null || CodingSelectionCalls.HasHardPin(info)
             || CodexRoutingPolicy.IsSupersededSolPreference(info.Model)) return info;
 
         var autoApplyEnabled = _orchestratorDefaults?.WorkspaceForProject(ProjectName).AutoApplyModelMigrations ?? true;
@@ -5619,20 +5616,21 @@ public partial class ProjectRunner
         TaskInfo info,
         string promptPath,
         ICliExecutionService cli,
+        QuotaAdmissionPlan admission,
         CancellationToken ct)
     {
         if (_modelQualification == null) return null;
         var startedAt = DateTime.UtcNow;
         try
         {
-            var prompt = File.Exists(promptPath)
-                ? await File.ReadAllTextAsync(promptPath, ct)
-                : string.Empty;
-            var catalogue = await cli.GetModelCatalogAsync(false, ct);
-            var history = _scanner.ScanAllAutomationJobs()
-                .Where(task => string.Equals(task.ProjectName, info.ProjectName, StringComparison.OrdinalIgnoreCase))
-                .ToList();
-            var decision = _modelQualification.Qualify(info, prompt, catalogue, history, startedAt);
+            var decision = admission.Qualification;
+            if (decision is null)
+            {
+                var catalogue = ModelRoutingPolicyRegistry.UsesDial(info.CliType)
+                    ? null : await cli.GetModelCatalogAsync(false, ct);
+                decision = _modelQualification.Qualify(info, ReadPromptText(promptPath), catalogue, [], startedAt)
+                    .ForLaunch(admission.CliType, admission.Model, admission.ThinkingLevel);
+            }
 
             if (_pipelineLog != null)
             {

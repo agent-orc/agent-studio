@@ -26,6 +26,8 @@ public sealed record ModelSelectionCall(
     Func<string?, QuotaSnapshot?>? SnapshotOverride = null,
     string? TeamMemberCategory = null)
 {
+    public ModelQualificationDecision? Qualification { get; init; }
+
     /// <summary>The selection call behind a legacy admission request (adapter until MS-6).</summary>
     public static ModelSelectionCall FromAdmission(QuotaAdmissionRequest request)
     {
@@ -269,7 +271,8 @@ public sealed class ModelSelectionService : IModelSelectionService
         if (request.StepId is not null)
             projectOverride = projectOverride?.ByStep?.GetValueOrDefault(request.StepId) ?? projectOverride;
         var preferred = projectOverride?.Primary ?? consumerPolicy?.Primary?.ToSelectionRoute();
-        if (!teamMember && !request.IsExplicitPin && preferred is not null)
+        if (!teamMember && !request.IsExplicitPin && call.Qualification is null
+            && request.Continuation is null && preferred is not null)
             request = request with { Pins = new SelectionPins(preferred.CliType, preferred.Model,
                 preferred.ThinkingLevel, request.Pins.Mode) };
         if (projectOverride?.PinMode == "hard")
@@ -435,6 +438,15 @@ public sealed class ModelSelectionService : IModelSelectionService
                 observed is null ? null : observed.FetchedAt + _quota.AdmissionTtl(observed)) };
         }
         // Temporary distribution selections must not enter fallback hysteresis.
+        var qualification = call.Qualification?.ForLaunch(result.Route.CliType, result.Route.Model, result.Route.ThinkingLevel);
+        if (qualification?.Dial is not null && result.ShouldLaunch)
+        {
+            var reason = result.IsFallback
+                ? $"{qualification.Reason.TrimEnd('.')} after a switch ({result.Reason.TrimEnd('.')})."
+                : qualification.Reason;
+            qualification = qualification with { Reason = reason };
+            result = result with { Reason = reason };
+        }
         var entry = result.Rule == "team-distribution"
             ? new SelectionLedgerEntry(ModelSelectionLedger.NewId(), now, SelectionLedgerKinds.Selected,
                 request.Consumer, request.Host?.HostId, request.Project, request.PipelineType, request.StepId, request.TaskKey,
@@ -471,6 +483,8 @@ public sealed class ModelSelectionService : IModelSelectionService
         {
             entry = entry with
             {
+                Dial = qualification?.Dial,
+                Reason = qualification?.Dial is not null && result.ShouldLaunch ? qualification.Reason : entry.Reason,
                 FromPricePerMTok = facts.PricePerMTok(entry.From.Model),
                 ToPricePerMTok = facts.PricePerMTok(entry.To.Model),
                 AdmissionOutcome = result.Outcome,
@@ -520,6 +534,7 @@ public sealed class ModelSelectionService : IModelSelectionService
 
         var admission = QuotaAdmissionPlan.From(result) with
         {
+            Qualification = qualification,
             BetterCandidates = _betterCandidates.FindRoute(
                 result.Route.Model,
                 result.Route.ThinkingLevel,

@@ -29,10 +29,10 @@ namespace AgentStudio.Tests;
 public class CreateTaskByProjectHandleTests : IDisposable
 {
     [Theory]
-    [InlineData(true, "large", "sol-high", "high")]
-    [InlineData(false, "small", "sol-medium", "medium")]
+    [InlineData(true, "large", "high")]
+    [InlineData(false, "small", "medium")]
     public async Task Creation_and_intake_route_from_the_same_registered_tags(
-        bool registered, string expectedSize, string expectedTier, string expectedThinking)
+        bool registered, string expectedSize, string expectedThinking)
     {
         const string prompt = "Add a daily token rollup card to the project header. Acceptance: chip shows totals.";
         using var host = new TestHostFactory();
@@ -80,11 +80,28 @@ public class CreateTaskByProjectHandleTests : IDisposable
 
         Assert.Equal(registered, created.Tags.Contains("size-large"));
         Assert.Equal(expectedSize, afterIntake.EstimatedSize);
-        Assert.Equal(expectedTier, qualified.PolicyTier);
+        Assert.Equal("feature-logic", qualified.Dial?.WorkClass);
         Assert.Equal(ModelIds.Gpt62Sol, created.Model);
         Assert.Equal(expectedThinking, created.ThinkingLevel);
         Assert.Equal(created.Model, qualified.SelectedModel);
         Assert.Equal(created.ThinkingLevel, qualified.SelectedThinkingLevel);
+
+        var route = $"/api/tasks/{jobId}/route?project=DEMO";
+        using var pin = await client.PutAsJsonAsync(route, new { cliType = "codex", model = ModelIds.Gpt62Astra, thinkingLevel = "high" });
+        pin.EnsureSuccessStatusCode();
+        Assert.True(scanner.FindJob(jobId, _watchPath)!.ModelExplicit);
+        using var invalid = await client.PutAsJsonAsync(route, new { cliType = "codex", pinMode = "auto", model = ModelIds.Gpt62Astra });
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, invalid.StatusCode);
+        using var automatic = await client.PutAsJsonAsync(route, new { cliType = "codex", pinMode = "auto" });
+        automatic.EnsureSuccessStatusCode();
+        var cleared = scanner.FindJob(jobId, _watchPath)!;
+        Assert.False(cleared.ModelExplicit);
+        Assert.False(cleared.ThinkingLevelExplicit);
+        Assert.True(string.IsNullOrEmpty(cleared.Model));
+        Assert.True(string.IsNullOrEmpty(cleared.ThinkingLevel));
+        var call = AgentStudio.Runner.CodingSelectionCalls.For(cleared, Project, 0, DateTime.UnixEpoch,
+            services.GetRequiredService<ModelQualificationService>());
+        Assert.Equal((created.Model, created.ThinkingLevel), (call.Request.Pins.Model, call.Request.Pins.ThinkingLevel));
     }
 
     [Fact]
@@ -118,7 +135,7 @@ public class CreateTaskByProjectHandleTests : IDisposable
     }
 
     [Fact]
-    public async Task Active_preference_recommends_equivalent_for_new_card_without_rewriting_a_pin()
+    public async Task Preference_keeps_the_dial_route_when_no_equivalent_is_published()
     {
         var config = BuildConfig();
         var clock = new FakeTimeProvider(new DateTimeOffset(2030, 11, 4, 12, 0, 0, TimeSpan.Zero));
@@ -160,7 +177,7 @@ public class CreateTaskByProjectHandleTests : IDisposable
 
         (await client.PutAsJsonAsync("/api/cli/quota/fallback-preference",
             new { cliType = CliTypes.Claude, preferFallback = true })).EnsureSuccessStatusCode();
-        // The published pair maps Sonnet/high to Sol/medium.
+        // Token Economy publishes no cross-provider equivalent for Opus 5.6 high.
         (await client.PostAsJsonAsync("/api/tasks", new
         {
             title = "New while conserving", watchPath = _watchPath,
@@ -169,9 +186,9 @@ public class CreateTaskByProjectHandleTests : IDisposable
 
         var created = scanner.FindJob("new-while-conserving", _watchPath);
         Assert.NotNull(created);
-        Assert.Equal(CliTypes.Codex, created.CliType);
-        Assert.Equal(ModelIds.Gpt62Sol, created.Model);
-        Assert.Equal("medium", created.ThinkingLevel);
+        Assert.Equal(CliTypes.Claude, created.CliType);
+        Assert.Equal(ModelIds.ClaudeOpus56, created.Model);
+        Assert.Equal("high", created.ThinkingLevel);
         Assert.Equal(pinBefore, File.ReadAllText(pinFile));
     }
     private readonly string _workspace;

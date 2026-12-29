@@ -1379,8 +1379,10 @@ public static partial class TaskCrudEndpoints
         {
             if (req is null || !CliTypes.IsValid(req.CliType))
                 return Results.BadRequest(new { error = "invalid-cli-type", message = $"cliType must be one of {string.Join(", ", CliTypes.All)}." });
-            if (req.PinMode is not ("preference" or "hard"))
-                return Results.BadRequest(new { error = "invalid-pin-mode", message = "pinMode must be preference or hard." });
+            if (req.PinMode is not ("preference" or "hard" or "auto"))
+                return Results.BadRequest(new { error = "invalid-pin-mode", message = "pinMode must be preference, hard or auto." });
+            if (req.PinMode == "auto" && (req.Model is not null || req.ThinkingLevel is not null))
+                return Results.BadRequest(new { error = "invalid-auto-route", message = "Omit model and thinkingLevel for automatic routing." });
             watchPath = ResolveWatchPath(projects, project, watchPath);
             // Like the move route: an operator API token holds the card's attention lease and sends its revision.
             if (context.RequestServices.GetRequiredService<TaskScannerService>().FindJob(jobId, watchPath) is not { } card)
@@ -2163,11 +2165,11 @@ public static partial class TaskCrudEndpoints
             improvement = decision.Improvement;
         }
 
-        var modelExplicit = req.ModelExplicit ?? !string.IsNullOrWhiteSpace(req.Model);
-        var thinkingExplicit = req.ThinkingLevelExplicit ?? !string.IsNullOrWhiteSpace(req.ThinkingLevel);
+        var modelExplicit = !string.IsNullOrWhiteSpace(req.Model) && req.ModelExplicit != false;
+        var thinkingExplicit = !string.IsNullOrWhiteSpace(req.ThinkingLevel) && req.ThinkingLevelExplicit != false;
         var requestedCli = mutations.ResolveCreationCli(req);
         var clientRoute = mutations.ResolveCreationClientRoute(req, requestedCli);
-        if (clientRoute.Model is not null && !modelExplicit
+        if (!ModelRoutingPolicyRegistry.UsesDial(requestedCli) && clientRoute.Model is not null && !modelExplicit
             && (!thinkingExplicit || req.ThinkingLevel is not null))
         {
             req = req with
@@ -2185,17 +2187,17 @@ public static partial class TaskCrudEndpoints
             {
                 // AGT-3709: a cold catalogue starts the CLI in a PTY; create
                 // never waits for that and answers from the registry instead.
-                var catalogue = await RequestPathModelCatalogue.GetAsync(cliRouter, requestedCli!, ct);
-                var estimatedSize = modelRouting.EstimateSizeFromSavedTags(req.Tags) == ModelRoutingPolicyRegistry.LargeEstimate
-                    ? TaskComplexity.Large
-                    : TaskComplexity.Small;
-                var recommendation = modelRouting.Recommend(
-                    req.TaskType,
-                    catalogue,
-                    routingMode.EconomyMode,
-                    req.Title,
-                    req.PromptMarkdown,
-                    estimatedSize);
+                var catalogue = ModelRoutingPolicyRegistry.UsesDial(requestedCli)
+                    ? null : await RequestPathModelCatalogue.GetAsync(cliRouter, requestedCli!, ct);
+                var recommendation = modelRouting.RecommendCard(new TaskInfo
+                {
+                    CliType = requestedCli,
+                    Title = req.Title,
+                    TaskType = TaskTypes.Normalize(req.TaskType),
+                    Mode = TaskModes.Normalize(req.Mode),
+                    Tags = req.Tags ?? [],
+                    EstimatedSize = modelRouting.EstimateSizeFromSavedTags(req.Tags),
+                }, req.PromptMarkdown ?? "", routingMode.EconomyMode, catalogue);
                 var effectiveModel = modelExplicit ? req.Model : recommendation.Model;
                 var effectiveThinking = thinkingExplicit
                     ? req.ThinkingLevel

@@ -1,4 +1,5 @@
 using AgentStudio.TaskServer.Contracts;
+
 namespace AgentStudio.ModelRouting;
 
 public enum TaskComplexity
@@ -70,6 +71,49 @@ public sealed class CatalogueModelEconomyAdvisor : IModelEconomyAdvisor
 
 public sealed record ModelQualificationDecision
 {
+    public DialSelection? Dial { get; init; }
+
+    internal static ModelQualificationDecision Retained(TaskInfo card, string source, string cli,
+        string? model, string? thinking) => new()
+    {
+        At = DateTime.UtcNow,
+        JobId = card.Id,
+        Project = card.ProjectName,
+        TaskType = card.TaskType,
+        CliType = cli,
+        RecommendedModel = model ?? "",
+        RecommendedThinkingLevel = thinking,
+        SelectedModel = model ?? "",
+        SelectedThinkingLevel = thinking,
+        SelectionSource = source,
+        Reason = RetainedReason(source, cli, model, thinking),
+        CatalogueSource = "card",
+    };
+
+    private static string RetainedReason(string source, string cli, string? model, string? thinking)
+    {
+        var choice = source switch
+        {
+            "continuation" => "the continued session",
+            "pending-switch" => "the queued switch",
+            _ => "the card override",
+        };
+        return $"Studio used {choice} to select {cli}/{model ?? "default"} at {thinking ?? "default"} effort.";
+    }
+
+    public ModelQualificationDecision ForLaunch(string cli, string? model, string? thinking)
+    {
+        if (CliType == cli && SelectedModel == model && SelectedThinkingLevel == thinking) return this;
+        return this with
+        {
+            CliType = cli,
+            SelectedModel = model ?? SelectedModel,
+            SelectedThinkingLevel = thinking,
+            Reason = Dial?.Explain(cli, model, thinking) ?? (CatalogueSource == "card"
+                ? RetainedReason(SelectionSource, cli, model, thinking) : Reason),
+        };
+    }
+
     public DateTime At { get; init; }
     public string Event { get; init; } = "decision";
     public string DecisionId { get; init; } = Guid.NewGuid().ToString("N");
@@ -137,24 +181,20 @@ public sealed class ModelQualificationService
     public ModelQualificationDecision Qualify(
         TaskInfo task,
         string prompt,
-        CliModelCatalog catalogue,
+        CliModelCatalog? catalogue,
         IReadOnlyList<TaskInfo> projectHistory,
         DateTime? nowUtc = null)
     {
         _ = projectHistory;
-        var recommendation = _policy.Recommend(
-            task.TaskType,
-            catalogue,
-            _routingMode.EconomyMode,
-            task.Title,
-            prompt,
-            ModelRoutingPolicyRegistry.EstimatedSize(task));
-        var complexity = recommendation.Tier switch
-        {
-            "luna-medium" => TaskComplexity.Small,
-            "terra-medium" => TaskComplexity.Medium,
-            _ => TaskComplexity.Large,
-        };
+        var recommendation = _policy.RecommendCard(task, prompt, _routingMode.EconomyMode, catalogue);
+        var complexity = recommendation.Dial is not null
+            ? ModelRoutingPolicyRegistry.EstimatedSize(task)
+            : recommendation.Tier switch
+            {
+                "luna-medium" => TaskComplexity.Small,
+                "terra-medium" => TaskComplexity.Medium,
+                _ => TaskComplexity.Large,
+            };
         var surface = recommendation.CorrectnessFloorTier switch
         {
             "sol-high" => "correctness-critical",
@@ -162,23 +202,26 @@ public sealed class ModelQualificationService
             _ => "task-type convention",
         };
 
-        var modelExplicit = task.ModelExplicit;
-        var thinkingExplicit = task.ThinkingLevelExplicit;
-        var pin = CodexRoutingPolicy.UpgradePreference(new SelectionPins(task.CliType, task.Model, task.ThinkingLevel,
-            task.PinMode is "hard" or "strict" ? SelectionPinMode.Hard : SelectionPinMode.Preference));
-        var selectedModel = modelExplicit && !string.IsNullOrWhiteSpace(pin.Model)
-            ? pin.Model
+        var modelExplicit = (task.ModelExplicit || task.PinMode is "hard" or "strict")
+            && !string.IsNullOrWhiteSpace(task.Model);
+        var thinkingExplicit = (task.ThinkingLevelExplicit || task.PinMode is "hard" or "strict")
+            && !string.IsNullOrWhiteSpace(task.ThinkingLevel);
+        var selectedModel = modelExplicit
+            ? task.Model!
             : recommendation.Model;
         var selectedThinking = thinkingExplicit
             ? CodexRoutingPolicy.IsGpt62(selectedModel)
-                ? CodexRoutingPolicy.ResolveThinkingLevel(pin.ThinkingLevel) : pin.ThinkingLevel
+                ? CodexRoutingPolicy.ResolveThinkingLevel(task.ThinkingLevel) : task.ThinkingLevel
             : string.Equals(selectedModel, recommendation.Model, StringComparison.OrdinalIgnoreCase)
                 ? recommendation.ThinkingLevel
                 : ModelMetadataRegistry.ResolveThinkingLevel(task.CliType, selectedModel, recommendation.ThinkingLevel);
-        var source = modelExplicit || thinkingExplicit
+        var source = modelExplicit || (thinkingExplicit && recommendation.Dial is null)
             ? "task-override"
+            : recommendation.Dial is not null ? "effort-dial"
             : recommendation.EconomyDowngraded ? "policy-economy" : "policy";
-        var reason = $"{recommendation.Reason}; " +
+        var reason = source == "effort-dial"
+            ? recommendation.Dial!.Explain(CliTypes.Normalize(task.CliType), selectedModel, selectedThinking)
+            : $"{recommendation.Reason}; " +
                      (source == "task-override"
                          ? $"card override wins, selected {selectedModel} at {selectedThinking ?? "model default"}"
                          : $"selected policy recommendation; expected saving about {recommendation.EstimatedSavingsPercent}% vs top rung");
@@ -190,6 +233,7 @@ public sealed class ModelQualificationService
             Project = task.ProjectName,
             CliType = CliTypes.Normalize(task.CliType),
             TaskType = task.TaskType,
+            Dial = source == "effort-dial" ? recommendation.Dial : null,
             PolicyVersion = recommendation.PolicyVersion,
             PolicyTier = recommendation.Tier,
             PolicyWikiPath = recommendation.PolicyWikiPath,
@@ -206,9 +250,12 @@ public sealed class ModelQualificationService
             SelectionSource = source,
             EstimatedSavingsPercent = source == "task-override" ? 0 : recommendation.EstimatedSavingsPercent,
             Reason = reason,
-            CatalogueSource = catalogue.Source ?? "unknown",
+            CatalogueSource = recommendation.Dial is not null ? "effort-dial" : catalogue?.Source ?? "unknown",
         };
     }
+
+    public ModelQualificationDecision? ForStart(TaskInfo task, string prompt)
+        => ModelRoutingPolicyRegistry.UsesDial(task.CliType) ? Qualify(task, prompt, null, []) : null;
 
     /// <summary>Hard floor for a local launch, using the same policy as a remote claim.</summary>
     public ModelRoutingTier? CorrectnessFloor(TaskInfo task, string prompt)

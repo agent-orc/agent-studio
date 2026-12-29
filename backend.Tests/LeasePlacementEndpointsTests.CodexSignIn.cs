@@ -393,10 +393,17 @@ public sealed partial class LeasePlacementEndpointsTests
 
     /// <summary>One Codex sign-in entry per signal; no signal is a runner that does not report its sign-ins.</summary>
     private Task AdvertiseSignInsAsync(HttpClient http, RClient client, string runnerId, params string[] signals)
-        => AdvertiseHostAsync(http, client, runnerId, [], signals);
+        => AdvertiseHostAsync(http, client, runnerId,
+        [
+            .. CurrentCodingRoutes(),
+            new(Contract.CapabilityProtocol.ModelAcceptance(CliTypes.Codex, ModelIds.Gpt6Sol), "model-acceptance", "ready"),
+            new(Contract.CapabilityProtocol.ModelAcceptance(CliTypes.Claude, ModelIds.ClaudeSonnet5), "model-acceptance", "ready"),
+        ], signals);
 
     private Task AdvertiseRoundHostAsync(HttpClient http, RClient client, string signal)
-        => AdvertiseHostAsync(http, client, RunnerId,
+        => AdvertiseHostAsync(http, client, RunnerId, CurrentCodingRoutes(), [signal]);
+
+    private static Contract.AdvertisedCapabilityDto[] CurrentCodingRoutes() =>
         [
             new(Contract.CapabilityProtocol.CliExecution(CliTypes.Claude), "cli-execution", "ready",
                 Version: Contract.ClaudeCliRelease.MinimumVersionForModel(ModelIds.ClaudeOpus56)),
@@ -404,7 +411,7 @@ public sealed partial class LeasePlacementEndpointsTests
                 Version: Contract.CodexCliRelease.Gpt62MinimumVersion),
             new(Contract.CapabilityProtocol.ModelAcceptance(CliTypes.Claude, ModelIds.ClaudeOpus56), "model-acceptance", "ready"),
             new(Contract.CapabilityProtocol.ModelAcceptance(CliTypes.Codex, ModelIds.Gpt62Sol), "model-acceptance", "ready"),
-        ], [signal]);
+        ];
 
     private async Task AdvertiseHostAsync(HttpClient http, RClient client, string runnerId,
         Contract.AdvertisedCapabilityDto[] capabilities, string[] signals)

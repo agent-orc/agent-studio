@@ -39,7 +39,7 @@ public sealed class CodingSelectionContinuationTests
                 Ts = DateTime.UnixEpoch, Cli = "codex", Model = "gpt-6-sol", ThinkingLevel = "medium",
                 CapturedSessionId = "fixture-session",
             }, new JsonSerializerOptions(JsonSerializerDefaults.Web)) + "\n");
-            var info = new TaskInfo { FolderPath = folder, SessionName = "fixture-session",
+            var info = new TaskInfo { FolderPath = folder, SessionName = "fixture-session", ModelExplicit = false,
                 CliType = "claude", Model = "claude-sonnet-5", ThinkingLevel = "high",
                 PinMode = hardPin ? "hard" : "preference" };
             var continuation = CodingSelectionCalls.ContinuationFor(info);

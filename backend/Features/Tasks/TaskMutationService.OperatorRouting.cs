@@ -35,19 +35,25 @@ public partial class TaskMutationService
         {
             if (busy) return new CardRouteWrite(CardRouteWriteStatus.Running);
             var cli = CliTypes.Normalize(cliType);
-            var normalizedModel = ModelMetadataRegistry.NormalizeForCli(cli, model);
-            var level = ModelMetadataRegistry.ResolveThinkingLevel(cli, normalizedModel, thinkingLevel);
+            var normalizedModel = pinMode == "auto" ? null : ModelMetadataRegistry.NormalizeForCli(cli, model);
+            var level = pinMode == "auto" ? null : ModelMetadataRegistry.ResolveThinkingLevel(cli, normalizedModel, thinkingLevel);
             var from = new CardRouteValue(current.CliType, current.Model, current.ThinkingLevel, current.PinMode);
             var fields = new Dictionary<string, object>
             {
                 ["cliType"] = cli,
                 ["agent"] = cli,
                 ["model"] = normalizedModel ?? "",
-                ["modelExplicit"] = !string.IsNullOrWhiteSpace(model),
+                ["modelExplicit"] = pinMode != "auto" && !string.IsNullOrWhiteSpace(model),
                 ["thinkingLevel"] = level ?? "",
-                ["thinkingLevelExplicit"] = !string.IsNullOrWhiteSpace(thinkingLevel),
+                ["thinkingLevelExplicit"] = pinMode != "auto" && !string.IsNullOrWhiteSpace(thinkingLevel),
                 ["pinMode"] = pinMode,
             };
+            if (pinMode == "auto")
+            {
+                fields["preferenceModel"] = "";
+                fields["preferenceThinkingLevel"] = "";
+                fields["preferenceExpiresAt"] = DateTime.UnixEpoch;
+            }
             // A new CLI cannot resume the previous CLI's session.
             if (!string.Equals(cli, current.CliType, StringComparison.OrdinalIgnoreCase)) fields["sessionName"] = "";
             if (!WriteRouteWithSessionChoice(current, cli, fields)) return new CardRouteWrite(CardRouteWriteStatus.Refused);
