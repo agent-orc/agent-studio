@@ -4,6 +4,12 @@ internal enum DeviceAdmission { Allow, Queue, Confirm, Refuse }
 
 internal static class ConfirmingDevicePolicy
 {
+    internal static bool VerifiedSecurityKey(IEnumerable<StudioPasskey> registrations, string? verifiedKeyId)
+        => verifiedKeyId is not null && registrations.Any(key => key.Id == verifiedKeyId && key.DeviceBound);
+
+    internal static bool CanReadRequest(bool sameOwner, bool sameSession, bool crossSessionAccess)
+        => sameOwner && (sameSession || crossSessionAccess);
+
     /// <summary>A decision on a queued request always needs a live, matching request and current trust.</summary>
     internal static DeviceAdmission Decide(string action, bool protectedOperation, bool protectionEnabled,
         bool trusted, bool recoveryCode, bool confirming, bool matchesRequest)
