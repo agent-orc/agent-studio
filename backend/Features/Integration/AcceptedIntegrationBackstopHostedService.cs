@@ -277,19 +277,17 @@ public sealed class AcceptedIntegrationBackstopHostedService : BackgroundService
     private static bool IsPotentialAlertLane(TaskInfo job)
         => job.State is TaskStates.Completed or TaskStates.Archive;
 
-    private (bool Exists, DateTime RecordedAt) ResolveAcceptanceRecord(
+    internal (bool Exists, DateTime RecordedAt) ResolveAcceptanceRecord(
         TaskInfo job,
         PipelineStepExecution? lastMergeAttempt)
     {
         // Only an acceptance-stage start counts as the acceptance record; the
         // integrate-on-delivery start (stage pre-human-review) precedes Human
         // Review and would make a later acceptance look older than it is.
-        var integrationStarted = _timeline is null
-            ? null
-            : TaskIntegrationRecordDetector.LatestAcceptanceStarted(
-                _timeline.ReadAll(job.FolderPath));
-        if (integrationStarted is not null)
-            return (true, integrationStarted.Ts.ToUniversalTime());
+        // The alert asks this for every accepted card on each sweep, so the
+        // answer is kept while the card's timeline is unchanged (AGT-5681).
+        if (_timeline?.ReadDerived(job.FolderPath, TaskIntegrationRecordDetector.LastAcceptanceStart) is { } startedAt)
+            return (true, startedAt);
 
         var mergeRecordedAt = lastMergeAttempt?.StartedAt ?? lastMergeAttempt?.CompletedAt;
         if (mergeRecordedAt is { } recordedAt)

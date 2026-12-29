@@ -108,6 +108,10 @@ public static class TaskIntegrationRecordDetector
                 StringComparison.Ordinal))
             .OrderByDescending(item => item.Ts)
             .FirstOrDefault();
+
+    /// <summary>When the acceptance integration of one card last started (UTC), kept while its timeline is unchanged.</summary>
+    internal static readonly LogDerivation<TimelineEvent, DateTime?> LastAcceptanceStart =
+        new("last-acceptance-start", events => LatestAcceptanceStarted(events)?.Ts.ToUniversalTime(), _ => 24);
 }
 
 /// <summary>

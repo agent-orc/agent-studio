@@ -558,6 +558,7 @@ a missing file is never kept.
 | `ProjectThroughputService` | Completion anchors of the card (`CompletionAnchors.PerCard`) |
 | `DispatchLeaseScheduler`, `DispatchReviewService` | Time of the last integration receipt; the review also takes the lane moves |
 | `PipelineHealthService.BuildLaneDrainHealth` | Lane moves of the card (`TimelineLog.LaneMoves`) |
+| `AcceptedIntegrationBackstopHostedService.RefreshAlert` | Time of the last acceptance start (`TaskIntegrationRecordDetector.LastAcceptanceStart`) |
 | Weekly hold reporting (`TimelineLog.ReadIntegrationWaitHistory`) | The integration wait and receipt events |
 | Token readers of the bus (a query with `kind=token-usage`) | The `token-usage` messages of an older day |
 | Team member receipt check (`TeamMemberOccurrenceService`) | Occurrence key, id and state of each message of an older day |

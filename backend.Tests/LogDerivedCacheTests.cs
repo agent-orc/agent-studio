@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using AgentStudio.Diagnostics;
 using AgentStudio.Dispatch;
+using AgentStudio.Integration;
 using AgentStudio.Pipeline;
 using AgentStudio.Projects;
 using AgentStudio.Runner;
@@ -60,12 +61,12 @@ public sealed class LogDerivedCacheTests : IDisposable
         try { Directory.Delete(_root, recursive: true); } catch { /* best-effort */ }
     }
 
-    public static TheoryData<string> Services => ["throughput", "lane-drain", "integration-receipts", "integration-waits"];
+    public static TheoryData<string> Services => ["throughput", "lane-drain", "integration-receipts", "integration-waits", "acceptance-alert"];
 
     public static TheoryData<string, string> ServicesAndChanges()
     {
         var data = new TheoryData<string, string>();
-        foreach (string service in (string[])["throughput", "lane-drain", "integration-receipts", "integration-waits"])
+        foreach (string service in (string[])["throughput", "lane-drain", "integration-receipts", "integration-waits", "acceptance-alert"])
             foreach (var change in (string[])["truncated", "replaced", "rewritten"]) data.Add(service, change);
         return data;
     }
@@ -91,7 +92,7 @@ public sealed class LogDerivedCacheTests : IDisposable
     public void After_one_append_the_next_pass_reads_only_that_log(string service)
     {
         var before = Pass(service, _timeline);
-        File.AppendAllText(LogPath(3), Line(Reopened(3)) + Line(Completed(3, minutesAgo: 2)) + Line(Integrated(minutesAgo: 1)));
+        File.AppendAllText(LogPath(3), Line(Reopened(3)) + Line(Started(minutesAgo: 3)) + Line(Completed(3, minutesAgo: 2)) + Line(Integrated(minutesAgo: 1)));
         Touch(3);
         var read = _logs.BytesRead;
 
@@ -117,7 +118,7 @@ public sealed class LogDerivedCacheTests : IDisposable
                 break;
             case "replaced":
                 var replacement = Path.Combine(_root, "replacement.jsonl");
-                File.WriteAllText(replacement, string.Concat(Rows(5).Append(Reopened(5))
+                File.WriteAllText(replacement, string.Concat(Rows(5).Append(Reopened(5)).Append(Started(minutesAgo: 2))
                     .Append(Completed(5, minutesAgo: 1)).Append(Integrated(minutesAgo: 1)).Select(Line)));
                 File.Move(replacement, path, overwrite: true);
                 break;
@@ -125,6 +126,7 @@ public sealed class LogDerivedCacheTests : IDisposable
                 // The same length with other rows, as a repair of the file leaves it.
                 File.WriteAllText(path, File.ReadAllText(path)
                     .Replace(TimelineEventKinds.LaneChanged, new string('k', TimelineEventKinds.LaneChanged.Length))
+                    .Replace(TimelineEventKinds.IntegrationStarted, new string('k', TimelineEventKinds.IntegrationStarted.Length))
                     .Replace(TimelineEventKinds.IntegrationSucceeded, new string('k', TimelineEventKinds.IntegrationSucceeded.Length)));
                 Assert.Equal(length, LogLength(5));
                 break;
@@ -169,6 +171,18 @@ public sealed class LogDerivedCacheTests : IDisposable
     }
 
     [Fact]
+    public void The_last_acceptance_start_ignores_the_integration_before_human_review()
+    {
+        var derive = TaskIntegrationRecordDetector.LastAcceptanceStart.Derive;
+        var onDelivery = Started(minutesAgo: 1) with
+            { Details = new() { ["stage"] = RemoteDeliveryIntegrationCoordinator.PreHumanReviewStage } };
+
+        Assert.Equal(Now.AddMinutes(-3), derive([Started(minutesAgo: 3), Started(minutesAgo: 9), onDelivery]));
+        Assert.Null(derive([onDelivery, Integrated(minutesAgo: 1)]));
+        Assert.Null(derive([]));
+    }
+
+    [Fact]
     public void A_missing_log_is_never_kept_and_a_new_one_is_read()
     {
         File.Delete(LogPath(0));
@@ -209,7 +223,7 @@ public sealed class LogDerivedCacheTests : IDisposable
         Assert.Throws<IOException>(() => cache.Get(LogPath(0), lines, () => throw new IOException("locked")));
 
         Assert.Equal(0, cache.Usage().Entries);
-        Assert.Equal(43, cache.Get(LogPath(0), lines, () => File.ReadAllLines(LogPath(0))));
+        Assert.Equal(44, cache.Get(LogPath(0), lines, () => File.ReadAllLines(LogPath(0))));
         Assert.Equal(1, cache.Usage().Entries);
     }
 
@@ -297,8 +311,15 @@ public sealed class LogDerivedCacheTests : IDisposable
         "integration-receipts" => JsonSerializer.Serialize(Folders()
             .Select(folder => timeline.ReadDerived(folder, DispatchReviewService.LastIntegrationReceipt))),
         "integration-waits" => JsonSerializer.Serialize(Folders().Select(folder => timeline.ReadIntegrationWaitHistory(folder))),
+        "acceptance-alert" => JsonSerializer.Serialize(Folders()
+            .Select(folder => Backstop(timeline).ResolveAcceptanceRecord(new TaskInfo { FolderPath = folder }, null))
+            .Select(record => new { record.Exists, record.RecordedAt })),
         _ => throw new ArgumentOutOfRangeException(nameof(service), service, null),
     };
+
+    // Resolving the acceptance record uses the timeline alone; the other collaborators stay unused.
+    private static AcceptedIntegrationBackstopHostedService Backstop(TimelineLog timeline) => new(null!, null!, null!, null!, null!,
+        new ConfigurationBuilder().Build(), NullLogger<AcceptedIntegrationBackstopHostedService>.Instance, timeline: timeline);
 
     private string Fresh(string service)
     {
@@ -314,12 +335,15 @@ public sealed class LogDerivedCacheTests : IDisposable
         for (var row = 0; row < 40; row++)
             yield return new TimelineEvent { Ts = Now.AddHours(-2), Kind = "note", Actor = "system", Summary = new string('x', 250) };
         yield return Move(TaskStates.AutoReview, TaskStates.HumanReview, minutesAgo: 45);
+        yield return Started(minutesAgo: 41);
         yield return Integrated(minutesAgo: 40);
         yield return Completed(card, minutesAgo: 30 + card);
     }
 
     private static TimelineEvent Reopened(int card) => Move(TaskStates.Completed, TaskStates.Progress, minutesAgo: 29 - card);
     private static TimelineEvent Completed(int card, int minutesAgo) => Move(TaskStates.HumanReview, TaskStates.Completed, minutesAgo);
+    private static TimelineEvent Started(int minutesAgo) => new()
+        { Ts = Now.AddMinutes(-minutesAgo), Kind = TimelineEventKinds.IntegrationStarted, Actor = "system", Summary = "started" };
     private static TimelineEvent Integrated(int minutesAgo) => new()
         { Ts = Now.AddMinutes(-minutesAgo), Kind = TimelineEventKinds.IntegrationSucceeded, Actor = "system", Summary = "integrated" };
     private static TimelineEvent Move(string from, string to, int minutesAgo) => new()

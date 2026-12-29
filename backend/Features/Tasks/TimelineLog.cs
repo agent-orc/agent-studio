@@ -43,8 +43,8 @@ public sealed class TimelineLog : IDisposable, AgentStudio.Diagnostics.IBoundedC
 
     /// <summary>
     /// Limits of the results derived per card (AGT-5681): one result per card
-    /// and derivation, mostly under one kilobyte. The four derivations over
-    /// about 5,600 cards keep some 22,000 results.
+    /// and derivation, mostly under one kilobyte. The five derivations over
+    /// about 5,600 cards keep some 28,000 results.
     /// </summary>
     internal const long DefaultDerivedBudgetBytes = 64L * 1024 * 1024;
     internal const int DefaultDerivedEntries = 131_072;
