@@ -125,6 +125,26 @@ public sealed class AgentMessageBusDerivedDayTests : IDisposable
         Assert.False(Published($"occurrence-{OlderDays}", id: "item-0"));
     }
 
+    [Theory]
+    [InlineData(null, """{"id":"item","state":"completed"}""")]
+    [InlineData("", """{"id":"item","state":"completed"}""")]
+    [InlineData("key", null)]
+    [InlineData("key", "[1]")]
+    [InlineData("key", "\"item\"")]
+    [InlineData("key", "{}")]
+    [InlineData("key", """{"id":7,"state":null}""")]
+    public void A_message_without_a_key_or_a_text_id_or_state_is_no_receipt(string? key, string? payload)
+        => Assert.Null(TeamMemberOccurrenceService.PublishedReceipt.Of(WithPayload(key, payload)));
+
+    [Fact]
+    public void A_receipt_keeps_the_one_field_that_is_text()
+    {
+        Assert.Equal(new("key", "item", null),
+            TeamMemberOccurrenceService.PublishedReceipt.Of(WithPayload("key", """{"id":"item","state":3}""")));
+        Assert.Equal(new("key", null, "completed"),
+            TeamMemberOccurrenceService.PublishedReceipt.Of(WithPayload("key", """{"state":"completed"}""")));
+    }
+
     [Fact]
     public void A_token_read_with_a_start_opens_only_the_days_from_it_on()
     {
@@ -196,6 +216,9 @@ public sealed class AgentMessageBusDerivedDayTests : IDisposable
 
     private static AgentMessage Receipt(int day, int index, string occurrence, string state) => Message(day, index, "artifact")
         with { CorrelationId = occurrence, Payload = JsonSerializer.SerializeToElement(new { id = "item-" + day, state }) };
+
+    private static AgentMessage WithPayload(string? key, string? payload) => Message(0, 0, "artifact")
+        with { CorrelationId = key, Payload = payload is null ? null : JsonSerializer.Deserialize<JsonElement>(payload) };
 
     private static AgentMessage Message(int day, int index, string kind) => new()
     {

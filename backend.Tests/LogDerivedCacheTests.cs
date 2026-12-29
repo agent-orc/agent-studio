@@ -138,6 +138,37 @@ public sealed class LogDerivedCacheTests : IDisposable
     }
 
     [Fact]
+    public void Lane_moves_keep_the_ledger_order_and_an_unnamed_lane_is_null()
+    {
+        var at = Now.AddMinutes(-5);
+        var moves = TimelineLog.LaneMoves.Derive(
+        [
+            Move(TaskStates.HumanReview, TaskStates.Completed, minutesAgo: 1),
+            Integrated(minutesAgo: 2),
+            new() { Ts = at, Kind = TimelineEventKinds.LaneChanged, Details = null },
+            new() { Ts = at, Kind = TimelineEventKinds.LaneChanged, Details = new() { ["to"] = TaskStates.Ready } },
+        ]);
+
+        Assert.Equal(
+        [
+            new TimelineLog.LaneMove(Now.AddMinutes(-1), TaskStates.HumanReview, TaskStates.Completed),
+            new TimelineLog.LaneMove(at, null, null),
+            new TimelineLog.LaneMove(at, null, TaskStates.Ready),
+        ], moves);
+        Assert.True(TimelineLog.LaneMoves.EstimateBytes(moves) > 0);
+    }
+
+    [Fact]
+    public void The_last_integration_receipt_is_the_latest_time_or_null_without_one()
+    {
+        var derive = DispatchReviewService.LastIntegrationReceipt.Derive;
+
+        Assert.Equal(new DateTimeOffset(Now.AddMinutes(-2)), derive([Integrated(minutesAgo: 2), Integrated(minutesAgo: 9)]));
+        Assert.Null(derive([Move(TaskStates.HumanReview, TaskStates.Completed, minutesAgo: 1)]));
+        Assert.Null(derive([]));
+    }
+
+    [Fact]
     public void A_missing_log_is_never_kept_and_a_new_one_is_read()
     {
         File.Delete(LogPath(0));
