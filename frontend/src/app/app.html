@@ -1,3 +1,9 @@
+@if (restart.visible()) {
+  <div class="server-restart" role="alert">
+    <sui-status-indicator tone="warning" [compact]="true" [wrap]="true"
+                          label="Studio restarts for about one minute" />
+  </div>
+}
 <!-- AGT-5394, AGT-5495: while the address names a sub-app (`#/apps/...`) or the phone view (`#/m/...`) its root replaces the shell; the desktop does not start. -->
 @if (auth.studioAllowed() && !noProjectAccess() && shellReplaced()) {
   <div class="app-shell-replacement" [attr.data-testid]="subApps.active() ? 'app-sub-app' : 'app-phone'">

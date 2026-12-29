@@ -53,8 +53,18 @@ export class RunningChangeComponent {
   readonly normal = computed(() => ['refused', 'check-red'].includes(this.state()));
   readonly live = computed(() => ['live', 'tested'].includes(this.state()));
   readonly pending = computed(() => this.live() && !!this.record()?.reason);
-  readonly current = computed(() => this.pending() ? { label: 'Undo in progress', tone: 'running' as const }
-    : status[this.state()] ?? status['waiting']);
+  readonly current = computed(() => {
+    const job = this.record()?.job;
+    if (job?.state === 'switching') {
+      switch (job.step) {
+        case 'trial': return { label: 'Trial start', tone: 'running' as const };
+        case 'waiting': return { label: 'Waiting for a quiet moment', tone: 'running' as const };
+        case 'restart': return { label: 'Restart', tone: 'warning' as const };
+      }
+    }
+    return this.pending() ? { label: 'Undo in progress', tone: 'running' as const }
+      : status[this.state()] ?? status['waiting'];
+  });
   readonly address = computed(() => {
     const address = this.record()?.live?.address;
     if (!address) return this.target() === 'Master' ? '/' : null;
@@ -80,7 +90,8 @@ export class RunningChangeComponent {
     if (this.busy() || this.pending() || !this.live()) return;
     const above = this.item().above;
     const others = above.length ? ` This also takes back ${above.join(', ')}.` : '';
-    if (!window.confirm(`Restore the version before ${this.key()} on ${this.target()}?${others} The cards stay in review and integration.`)) return;
+    const restart = this.item().restartsOnUndo ? ' Studio restarts once more for about one minute.' : '';
+    if (!window.confirm(`Restore the version before ${this.key()} on ${this.target()}?${others}${restart} The cards stay in review and integration.`)) return;
     this.busy.set(true);
     this.error.set('');
     this.http.post(`${this.url()}/undo`, { above }).pipe(takeUntilDestroyed(this.destroy)).subscribe({

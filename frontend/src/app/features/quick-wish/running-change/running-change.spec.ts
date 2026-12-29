@@ -22,7 +22,7 @@ describe('RunningChangeComponent', () => {
     const fixture = TestBed.createComponent(RunningChangeComponent);
     const record = state.includes('-ready') || state.includes('-progress') ? null
       : { cardKey: card.key, target: 'beta', state, states: [{ state, atUtc: at }], ...extra };
-    fixture.componentRef.setInput('item', { card: { ...card, state }, record, above: ['WEB-2', 'WEB-3'] });
+    fixture.componentRef.setInput('item', { card: { ...card, state }, record, above: ['WEB-2', 'WEB-3'], restartsOnUndo: false });
     fixture.componentRef.setInput('project', 'Website');
     fixture.detectChanges();
     return fixture;
@@ -34,6 +34,21 @@ describe('RunningChangeComponent', () => {
       const fixture = show(state);
       expect(fixture.nativeElement.querySelector('[aria-current="step"]').textContent).toBe(step);
     });
+
+  it('announces the current server step once and clears it after the switch', () => {
+    const fixture = show('check-green', { server: true });
+    const view = fixture.componentInstance;
+    const status = fixture.nativeElement.querySelector('[aria-live="polite"]') as HTMLElement;
+    for (const [step, text] of [['trial', 'Trial start'], ['waiting', 'Waiting for a quiet moment'], ['restart', 'Restart']]) {
+      fixture.componentRef.setInput('item', { ...view.item(), record: { ...view.record(), job: { state: 'switching', step } } });
+      fixture.detectChanges();
+      expect(status.textContent.trim()).toBe(text);
+    }
+    fixture.componentRef.setInput('item', { ...view.item(), record: { ...view.record(), state: 'live', live,
+      job: { state: 'succeeded', step: 'restart' } } });
+    fixture.detectChanges();
+    expect(status.textContent.trim()).toBe('Live');
+  });
 
   it.each(['refused', 'check-red'])('%s keeps the card and the reason', state => {
     const element = show(state, { reason: 'Missing page' }).nativeElement;

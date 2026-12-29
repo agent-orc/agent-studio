@@ -127,9 +127,9 @@ Each of them stops the attempt before a container changes. In step 9 the setting
 | --- | --- |
 | Account `studio-deploy` | The account that owns `web-live` and the journal. |
 | Write `web-live` | One folder per version and the link `current`. |
-| Write its own state folder `/var/lib/agent-studio-quick` | The download of one version. |
+| Write its own state folder `/var/lib/agent-studio-quick` | Downloads, the pending server job, check results and delivery receipts. |
 | Read `/etc/agent-studio/studio-deploy.json` and the deploy lock in `journalDirectory` | `studioUrl`, and to never run beside a deploy or a preparation. |
-| `STUDIO_QUICK_TOKEN` from `/etc/agent-studio/studio-quick.env`, owner root, mode `0600` | The three routes of the program. |
+| `STUDIO_QUICK_TOKEN` from `/etc/agent-studio/studio-quick.env`, owner root, mode `0600` | Claim, bundle, site and report. |
 | Outgoing HTTPS to `studioUrl` | Jobs, built files, the check after the switch. |
 
 It uses no Docker and no sudo rule. The unit hides the Docker socket from the program, because the account needs it for deploys. Everything else on the host is read-only for it.
@@ -168,9 +168,51 @@ It uses no Docker and no sudo rule. The unit hides the Docker socket from the pr
 
 4. Set **Quick changes** in the deploy settings of Agent Studio to **Beta and Master**.
 
-To stop quick changes, run `sudo systemctl disable --now studio-quick.service`. A job that runs ends first. A quick change that is live then stays live until the next normal deploy, also when it turns red. To take it back by hand, stop the program and remove the link with `sudo -u studio-deploy rm /srv/agent-studio/data/web-live/current`. To end the access as well, revoke the token with `DELETE /api/instance/deploy/reporter-tokens/<id>`.
+To stop the reporter, run `sudo systemctl disable --now studio-quick.service`. A job that runs ends first. A quick change that is live then stays live until the next normal deploy, also when it turns red. To take back an interface change by hand, stop the program and remove the link with `sudo -u studio-deploy rm /srv/agent-studio/data/web-live/current`. To end the access as well, revoke the token with `DELETE /api/instance/deploy/reporter-tokens/<id>`.
 
-A deploy that starts during a job stops with `another deploy, preparation or quick change is running`. A job takes a few seconds, so start the deploy again.
+A deploy that starts during a job stops with `another deploy, preparation or quick change is running`. Wait for the job to finish before starting the deploy again.
+
+### Install the units for quick server changes
+
+**Owner step.** First update the [installed scripts](#install-or-update-the-unit)
+and start [studio-quick.service](#install-the-program-for-quick-changes).
+Install the path unit, its dispatcher and the service template from the same
+checkout on the Studio host. Enable the path unit only. It starts the dispatcher
+when a request arrives. The dispatcher validates the full commit and starts
+`studio-quick-server@<commit>.service`.
+
+```sh
+sudo install -m 0644 deploy/systemd/studio-quick-server.path \
+  deploy/systemd/studio-quick-server-dispatch.service \
+  deploy/systemd/studio-quick-server@.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now studio-quick-server.path
+systemctl status studio-quick-server.path
+```
+
+Check that the path is active and waiting. In the installation project's deploy
+settings, set **What may go quickly** to **Also small server changes**. The
+[server rule](../quick-changes.md#quick-server-changes) admits up to five files
+including tests, with server code only in eligible `.cs` files below
+`backend/Features/`. Security, Deploy, Git, sign-in, rights, deletion, stored
+records, route mappings and packages always go through full review first.
+Another server card waits for the full result or the return to the previous version.
+
+**Handoff and recovery.** The reporter keeps its Docker socket restriction.
+It writes the job, checked bundle, short result and acknowledgements under
+`/var/lib/agent-studio-quick/<id>/` and publishes `pending` last. The template runs
+the installed `studio-deploy --server-only --commit <sha40> --short-check /var/lib/agent-studio-quick/pending`
+as `studio-deploy`. It builds the API, starts it on a copy, waits for a quiet
+moment and waits for Studio to acknowledge the restart notice before switching.
+Expect one interruption of about one minute. The reporter retries through an
+outage and confirms health and the commit before it reports success.
+
+Undo and a red result use the same template with the previous healthy version
+from the deploy journal. Wait for the second restart. If a job stalls, inspect
+the reporter and template journals and the receipt in its state folder. Keep
+the pending request and receipts for recovery. To turn the option off, first
+choose **Interface and texts** and let any live server change finish its full
+check or return to its previous version before stopping the path unit.
 
 ## Prepare a version on the server
 
@@ -491,7 +533,7 @@ Do this once. Without steps 1 and 2 the next switch is refused, and nothing chan
 
 ## Switch only the server
 
-`--server-only` builds and switches only the API container. Use it for a small server change that cannot wait for the full chain. The web container, the engine, the runners, the gate worker and the review host keep their versions. A person starts it on the Studio host:
+`--server-only` builds and switches only the API container. Use it for a small server change that cannot wait for the full chain. The web container, the engine, the runners, the gate worker and the review host keep their versions. The [quick server unit](#install-the-units-for-quick-server-changes) runs this command for an eligible card. A person can also start it on the Studio host:
 
 ```sh
 sudo -H --preserve-env=STUDIO_DEPLOY_TOKEN -u studio-deploy \

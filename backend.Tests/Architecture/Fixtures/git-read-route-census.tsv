@@ -177,6 +177,7 @@
 /api/host/filesystems	free	-	-	-
 /api/hosts/{id}/operations/{attemptId}	free	-	-	-
 /api/instance/deploy/reporter-tokens/	free	-	-	-
+/api/instance/quick/{id}/bundle	reachable	gap	Deploy and environments	Git bundle of the checked local quick commit
 /api/instance/quick/{id}/site	free	-	-	-
 /api/integrations/quality-studio/connection	free	-	-	-
 /api/integrations/quality-studio/open	free	-	-	-
@@ -561,6 +562,7 @@
 /api/system/gate-slots	free	-	-	-
 /api/system/readiness	free	-	-	-
 /api/system/host-recovery	free	-	-	-
+/api/system/restart	free	-	-	-
 /api/system/version	free	-	-	-
 /api/tags/	free	-	-	-
 /api/tasks/	free	-	-	-

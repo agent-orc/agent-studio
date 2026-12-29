@@ -16,6 +16,15 @@ public static class QuickMasterEndpoints
             !IsAllowed(context, security) ? Unauthorized()
                 : quick.Claim() is { } job ? Results.Ok(job) : Results.NoContent());
 
+        app.MapGet(Path + "/{id}/bundle", (HttpContext context, string id, QuickMasterService quick,
+            AccessSecurityStore security, AgentStudio.Git.GitService git) =>
+        {
+            if (!IsAllowed(context, security)) return Unauthorized();
+            if (quick.ServerSource(id) is not { } change) return Results.NotFound();
+            return git.QuickBundle(change.Project, change.CardKey, change.QuickCommit!, change.CheckedServerBase!) is { } bundle
+                ? Results.Stream(bundle, "application/octet-stream") : Results.Conflict();
+        });
+
         app.MapGet(Path + "/{id}/site", (HttpContext context, string id, QuickMasterService quick, AccessSecurityStore security) =>
         {
             if (!IsAllowed(context, security)) return Unauthorized();
@@ -48,7 +57,7 @@ public static class QuickMasterEndpoints
         return segments.Length switch
         {
             1 => HttpMethods.IsPost(method) && Is(segments[0], "claim"),
-            2 => HttpMethods.IsPost(method) && Is(segments[1], "report") || HttpMethods.IsGet(method) && Is(segments[1], "site"),
+            2 => HttpMethods.IsPost(method) && Is(segments[1], "report") || HttpMethods.IsGet(method) && (Is(segments[1], "site") || Is(segments[1], "bundle")),
             _ => false,
         };
     }

@@ -24,6 +24,8 @@ export function quickWishFlow(width: 390 | 1440, open: (page: Page, theme: 'ligh
       const errors: string[] = [];
       page.on('pageerror', error => errors.push(error.message));
       let stage = '';
+      let server = false;
+      let step: 'trial' | 'waiting' | 'restart' | null = null;
       let created = 0;
       let undone = 0;
       let reloaded = false;
@@ -31,10 +33,11 @@ export function quickWishFlow(width: 390 | 1440, open: (page: Page, theme: 'ligh
       const card = { key: 'WEB-83', title, state: '2-ready', quick: { target: 'beta', at: date } };
       const newer = { ...card, key: 'WEB-84', title: 'Update the timetable', quick: { target: 'beta', at: new Date().toISOString() } };
       const record = () => ({
-        cardKey: card.key, target: 'beta', state: stage, states: [{ state: 'checking', atUtc: date }],
+        server, job: step && { state: 'switching', step }, cardKey: card.key, target: server ? 'master' : 'beta',
+        state: stage, states: [{ state: 'checking', atUtc: date }],
         reason: stage === 'taken-back' ? 'Undone by Alex' : null,
         check: { pictures: [{ name: 'wide.png', width: 1440 }, { name: 'phone.png', width: 390 }] },
-        live: stage === 'checking' ? null : { atUtc: new Date(Date.parse(date) + 257_000).toISOString(), address: 'https://beta.example.org' },
+        live: ['checking', 'check-green'].includes(stage) ? null : { atUtc: new Date(Date.parse(date) + 257_000).toISOString(), address: 'https://beta.example.org' },
       });
       const wide = await preview(page, 1440);
       const phone = await preview(page, 390);
@@ -101,9 +104,25 @@ export function quickWishFlow(width: 390 | 1440, open: (page: Page, theme: 'ligh
       await expect(wish.getByRole('img')).toHaveCount(2);
       await wish.locator('img').evaluateAll(images => Promise.all(images.map(image => (image as HTMLImageElement).decode())));
       await capture('live');
+      const warning = wish.getByText('Undo restarts Studio once more for about one minute.', { exact: true });
+      await expect(warning).toHaveCount(0);
+      server = true;
+      stage = 'check-green';
+      for (const [phase, label] of [['trial', 'Trial start'], ['waiting', 'Waiting for a quiet moment'], ['restart', 'Restart']] as const) {
+        step = phase;
+        notify!();
+        await expect(wish.getByText(label, { exact: true })).toBeVisible();
+        await expect(wish.getByText('Short check passed')).toHaveCount(0);
+        if (phase === 'waiting') await capture('waiting');
+      }
+      step = null;
+      stage = 'live';
+      notify!();
+      await expect(warning).toBeVisible();
+      await capture('server');
       let questions = 0;
       page.removeAllListeners('dialog');
-      page.on('dialog', async dialog => { questions++; await dialog.accept(); });
+      page.on('dialog', async dialog => { questions++; expect(dialog.message()).toContain('Studio restarts once more'); await dialog.accept(); });
       const undo = wish.getByRole('button', { name: 'Undo', exact: true });
       if (width === 390) expect((await undo.boundingBox())!.height).toBeGreaterThanOrEqual(44);
       await undo.click();

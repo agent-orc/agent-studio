@@ -142,6 +142,8 @@ import { MediaLightboxService } from '@studio/ui/services/media-lightbox.service
 import { RecoverySignInNoticeComponent } from './components/recovery-sign-in-notice/recovery-sign-in-notice.component';
 import { TerminalSignInRouteService } from './features/access/runtime';
 import { TerminalSignInConfirmComponent } from './features/access/lazy';
+import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { ServerRestartService } from './services/server-restart.service';
 import { PublicDemoBannerComponent } from './components/public-demo-banner/public-demo-banner.component';
 import { UpdateClientService } from './services/update.service';
 import { MagazineOwnerNotificationService } from './features/magazine/magazine-owner-notification.service';
@@ -194,6 +196,7 @@ import { SubAppRootComponent } from './features/sub-apps/lazy';
     NotificationStackComponent,
     MediaLightboxComponent,
     PublicDemoBannerComponent,
+    StatusIndicatorComponent,
     RecoverySignInNoticeComponent,
     TerminalSignInConfirmComponent,
     E2ECleanupDialogComponent,
@@ -252,6 +255,7 @@ export class App implements OnInit, OnDestroy {
   readonly mobileRoute = inject(MobileRouteService);
   /** A sub-app or the phone view owns the window and the address; the desktop is not running. */
   readonly shellReplaced = computed(() => this.subApps.active() || this.mobileRoute.active());
+  readonly restart = inject(ServerRestartService);
   readonly shellAccess = inject(ShellAccessService);
   private readonly projectLookup = inject(ProjectLookupService);
   private readonly firstRunLaunch = inject(FirstRunLaunchService);

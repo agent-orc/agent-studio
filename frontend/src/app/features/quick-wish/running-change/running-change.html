@@ -6,7 +6,7 @@
     <time>{{ elapsed() }}</time>
   </header>
   <div aria-live="polite">
-    <app-status-indicator [label]="current().label" [tone]="current().tone" [wrap]="true" />
+    <sui-status-indicator [label]="current().label" [tone]="current().tone" [wrap]="true" />
   </div>
   @if (record()?.reason; as reason) { <p>{{ reason }}</p> }
   @if (normal()) {
@@ -33,6 +33,7 @@
           </div>
         }
       }
+      @if (item().restartsOnUndo && !pending()) { <p>Undo restarts Studio once more for about one minute.</p> }
       @if (item().above.length) { <p>Undo also takes back {{ item().above.join(', ') }}.</p> }
       <div class="actions">
         @if (address(); as link) { <a [href]="link" target="_blank" rel="noopener">Open {{ target() }}</a> }

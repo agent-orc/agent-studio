@@ -6,6 +6,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { serverMessage } from '../../services/project-deploy-data.service';
 import type { DeployClass } from '../../state/deploy-area.model';
 
+type QuickScope = 'interface' | 'interface-and-server';
 type QuickChanges = 'off' | 'beta' | 'beta-and-master';
 type BetaReleaseBy = 'owner' | 'release-manager';
 
@@ -13,6 +14,8 @@ interface DeploySettings {
   deployClass: DeployClass;
   holdAutomatic: boolean;
   quickChanges: QuickChanges;
+  quickScope?: QuickScope;
+  isStudio?: boolean;
   quickChangesNote: string | null;
   betaReleaseBy: BetaReleaseBy;
   /** In percent; an older server has neither value. */
@@ -41,6 +44,7 @@ export class DeployClassSettingsComponent {
   protected readonly ownerOnly = computed(() => (this.pickedClass() ?? this.settings()?.deployClass) === 'K3');
   protected readonly releaseBy = computed<BetaReleaseBy>(() => this.ownerOnly() ? 'owner'
     : this.pickedReleaseBy() ?? this.settings()?.betaReleaseBy ?? 'owner');
+  protected readonly scope = signal<QuickScope>('interface');
   /** Absent while the server has no such settings. */
   private readonly goalField = viewChild<ElementRef<HTMLInputElement>>('goal');
   private readonly holdLineField = viewChild<ElementRef<HTMLInputElement>>('holdLine');
@@ -79,6 +83,7 @@ export class DeployClassSettingsComponent {
     this.message.set('');
     this.http.put<Omit<DeploySettings, 'canEdit'>>(this.url(project), {
       deployClass, holdAutomatic, quickChanges, betaReleaseBy: this.releaseBy(), ...limits,
+      ...(current.isStudio ? { quickScope: this.scope() } : {}),
     })
       .pipe(takeUntilDestroyed(this.destroy)).subscribe({
         next: value => {
@@ -97,6 +102,7 @@ export class DeployClassSettingsComponent {
 
   private show(settings: DeploySettings): void {
     this.settings.set(settings);
+    this.scope.set(settings.quickScope ?? 'interface');
     this.pickedClass.set(null);
     this.pickedReleaseBy.set(null);
   }
