@@ -33,6 +33,7 @@ export default defineConfig({
       '**/board/board-line-icons.spec.ts',
       '**/board/ready-runner-wait-reasons.spec.ts',
       '**/board/capacity-wait-card.spec.ts',
+      '**/board/runner-binding-hold.spec.ts',
       '**/board/card-host-capability-and-dossier-chip.spec.ts',
       '**/dossier-item-links.spec.ts',
       '**/task-detail/pipeline-column-headers.spec.ts',

@@ -1,0 +1,4 @@
+@if (resolution(); as way) {
+  <button type="button" data-testid="runner-access-link" title="Open the Projects section of the runner's access page"
+    (click)="open($event)">{{ way.label }}</button>
+}

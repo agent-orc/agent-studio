@@ -394,6 +394,29 @@ public sealed class RemoteQueueStarvationPolicyTests
         Assert.Equal(["AGT-4791", "AGT-4797", "AGT-4800"], snapshot.Items.Select(item => item.TaskKey).Order(StringComparer.Ordinal));
     }
 
+    // AGT-5675: SCH-1 waited from 28 December with "no claim refusal recorded".
+    [Theory]
+    [InlineData(2)]
+    [InlineData(0)]
+    public void A_project_no_assigned_runner_allows_is_the_named_cause_at_once(int availableSlots)
+    {
+        var task = ReadyTask(1);
+        var binding = new RunnerBindingBlock("demo", [new("runner-01", "hosting-01-coding")]);
+        var snapshot = RemoteQueueStarvationPolicy.Evaluate(Now, TimeSpan.FromMinutes(30), [task],
+            _ => RemoteSettings(), TaskReferenceIndex.Build([task]), [Runner(availableSlots, 0, lastClaimMinutesAgo: 1)],
+            bindingBlockForProject: project => project == "demo" ? binding : null);
+        var logger = new CapturingLogger();
+        new RemoteQueueStarvationWatchdog(null!, null!, null!, new ConfigurationBuilder().Build(), logger)
+            .PublishLogTransition(new RemoteQueueStarvationSnapshot(), snapshot, Now);
+
+        Assert.True(snapshot.Active);
+        Assert.Equal(PickupHoldMechanisms.RunnerProjectBinding, Assert.Single(snapshot.Items).BlockReasonCode);
+        Assert.True(RemoteQueueStarvationVisibility.Project(snapshot, snapshot.Items, []).Active);
+        var warning = Assert.Single(logger.Entries, entry => entry.Level == LogLevel.Warning).Message;
+        Assert.Contains($"AGT-1: {binding.Reason}", warning, StringComparison.Ordinal);
+        Assert.DoesNotContain(RemoteQueueStarvationCauses.NoRefusalRecorded, warning, StringComparison.Ordinal);
+    }
+
     private static (TaskInfo[] Tasks, TaskReferenceIndex References) PassedOverLane(int claimableWaitingMinutes)
     {
         TaskInfo Card(string key, int order, int waitingMinutes, RemoteDispatchRejection? rejection = null)

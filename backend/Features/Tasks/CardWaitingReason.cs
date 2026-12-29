@@ -8,6 +8,10 @@ public static class CardWaitingReason
     public static TaskInfo Attach(TaskInfo task)
     {
         var waiting = Select(task);
+        // AGT-5675: the local queue still counts this card, so its position carries the reason.
+        if (task is { PickupHold: { Mechanism: PickupHoldMechanisms.RunnerProjectBinding } binding,
+                LiveStatus: { Queue: { Kind: "runner" } queue } live })
+            task = task with { LiveStatus = live with { Queue = queue with { ReasonCode = binding.Mechanism, Reason = binding.Reason } } };
         var stored = task.State == TaskStates.Escalated ? task.ParkedBlocker?.Reason : waiting;
         return task with { WaitingReason = waiting, PlainReason = stored is null ? null : PlainReason.Of(stored) };
     }
@@ -38,6 +42,8 @@ public static class CardWaitingReason
                 return $"waits for {target.Key} ({state})";
             }
         }
+        // The claim filters the project before any refusal, so an older refusal does not hold the card.
+        if (task.PickupHold is { Mechanism: PickupHoldMechanisms.RunnerProjectBinding } binding) return binding.Reason;
         if (task.RemoteDispatchRejection is { Code: "host-disk-pressure" } disk) return disk.Reason;
         // AGT-4774: no pickup hold covers an earlier attempt's pending completion.
         if (task.RemoteDispatchRejection is { IsCompletionPending: true } pending

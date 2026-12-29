@@ -147,3 +147,11 @@ describe('goal-paused hold (AGT-5281)', () => {
     expect(holdHeadline('goal-paused')).toBe('Held while its goal is paused');
   });
 });
+
+describe('runner-project-binding hold (AGT-5675)', () => {
+  it('names the runner access in the lane split and on the card', () => {
+    expect(readyWaitReason({ ...ready('a'), pickupHold: hold('runner-project-binding') }))
+      .toEqual({ kind: 'hold', code: 'runner-project-binding', label: 'runner access' });
+    expect(holdHeadline('runner-project-binding')).toBe('Not picked · runner not allowed in the project');
+  });
+});

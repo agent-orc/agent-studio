@@ -3889,6 +3889,11 @@ reason and start time. A held runner contributes zero available slots, and
 its hold can explain starvation even when the fleet reports zero free slots.
 A recorded `completion-pending` refusal is a block cause like host disk
 pressure: the card's `causes=` entry reads `completion-pending: <reason>`.
+A project that the credential of no assigned live runner allows is a block with
+code `runner-project-binding` at once, also without free slots, and its
+`causes=` entry is the sentence of the
+[pickup hold](../../concepts/pickup-hold-visibility.md#2-the-card-names-the-state-not-only-the-wait)
+(AGT-5675).
 A claim refusal that holds on the next poll (`linked-integration-conflict`,
 `host-capability-missing`, or `lease-acquire-refused` with `Held:`, see
 `RemoteClaimDurableRefusal`) marks a passed-over queue as soon as a live Runner
