@@ -37,6 +37,29 @@ public sealed partial class QuickChangeServiceTests
     private QuickChangeRecord Change => _factory!.Services.GetRequiredService<QuickChangeService>().Record(Project, "QC-1")!;
 
     [Fact]
+    public async Task An_empty_selection_records_check_red_without_a_host_job()
+    {
+        var prepared = PrepareWithScript();
+        Store.SaveQuickChange(prepared with { Server = true });
+        Gates.Register(Host, Host, runKinds: Kinds);
+        Checks.StartOpen();
+        await UntilAsync(() => Change.Check?.RunId is { } offered && Gates.RunState(offered) == PullGateRunState.Queued);
+        var claim = Gates.Claim(Host, runKinds: Kinds)!;
+        const string reason = "Studio selected no affected tests for this server change.";
+        Gates.Complete(Host, claim.RunId, claim.Lease, new RemoteGateResponse(1, claim.RunId, Invocation(claim).BundleSha256,
+            new BuildTestGateResult(BuildTestGateVerdict.Fail, 1, 0, "", reason, false, false)
+            {
+                ExpectedSha = prepared.QuickCommit, TestedSha = prepared.QuickCommit,
+                FailureKind = BuildTestGateFailureKind.Code, FailedStepKind = VerifyCommandKind.Test,
+            }));
+        await SettleAsync(TimeSpan.FromSeconds(1));
+        AssertRed(reason, "affected");
+        Assert.Null(Change.Job);
+        Assert.Null(Change.Live);
+        await AssertNoSecondRunAsync();
+    }
+
+    [Fact]
     public async Task A_red_affected_test_ends_the_server_path_before_any_host_job()
     {
         var prepared = PrepareWithScript();
