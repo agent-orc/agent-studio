@@ -322,7 +322,8 @@ internal static class TaskEndpointHelpers
                 AllowsLocalCoding: runners.AllowsLocalCoding,
                 SuggestedRemoteRunnerId: runners.SuggestedRemoteRunnerId,
                 DenyAllLocalRuns: runners.DenyAllLocalRuns,
-                GoalPickup: runners.GoalPickup(job)))
+                GoalPickup: runners.GoalPickup(job),
+                RunnerBinding: runners.RunnerBinding(job.ProjectName)))
             : null;
         var dispatch = runners.DispatchPresentation(job);
         if (pickupHold is null && dispatch is { Admit: false })

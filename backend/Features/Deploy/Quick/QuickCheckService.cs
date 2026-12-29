@@ -75,7 +75,10 @@ public sealed class QuickCheckService(DeployStore store, TaskScannerService scan
             }
 
             var files = outcome.RunId is { } finished ? outputs.Read(finished) : QuickCheckFiles.None;
-            End(record, QuickCheckPolicy.Decide(commit, outcome, files), files);
+            var verdict = QuickCheckPolicy.Decide(commit, outcome, files);
+            if (record.Server && verdict.Green && !QuickCheckPolicy.ServerStepsPassed(files.Steps))
+                verdict = new("The short check did not build the server and run its affected tests.", "affected");
+            End(record, verdict, files);
             if (outcome.RunId is { } done) transport.Release(done);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)

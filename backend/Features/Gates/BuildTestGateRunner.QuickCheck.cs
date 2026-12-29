@@ -66,12 +66,34 @@ public sealed partial class BuildTestGateRunner
             var output = Path.Combine(temporary.Temp, "quick-output");
             Directory.CreateDirectory(output);
             var plan = VerifyCommandPlanner.PlanAtRevision(workspace.Path, null, workspace.TestedSha);
+            var server = "";
+            if (request.ExpectedSha is { } commit && Directory.Exists(Path.Combine(workspace.Path, "backend", "Features")))
+            {
+                var diff = await RunGitAsync(repository, ["diff-tree", "--no-commit-id", "--name-only", "-r",
+                    "--no-renames", commit + "^", commit], infrastructure, ct).ConfigureAwait(false);
+                if (diff.ExitCode != 0)
+                    return Finish(InfrastructureFailure(BuildTestGateFailureKind.MissingSource,
+                        "The short check could not read the changed paths.", diff.StandardError));
+                var paths = diff.StandardOutput.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+                if (paths.Any(path => path.StartsWith("backend/Features/", StringComparison.Ordinal)))
+                {
+                    var commands = ServerTests(workspace.Path, plan, paths);
+                    if (commands.Length == 0)
+                        return Finish(new BuildTestGateResult(BuildTestGateVerdict.Fail, 1, 0, "",
+                            "Studio selected no affected tests for this server change.", false, false)
+                        {
+                            FailureKind = BuildTestGateFailureKind.Code,
+                            FailedStepKind = VerifyCommandKind.Test,
+                        });
+                    server = $"QUICK_SERVER_TESTS={RemoteGateTransport.Quote(string.Join("\n", commands))} ";
+                }
+            }
             var ring = new RingOutput(MaxOutputLines);
             var budget = new GateContentionBudget(limit) { AllowExtension = false, Stages = StageContext(request, plan) };
             var process = await RunShellAsync(workspace.Path,
                 $"{QuickCheckRuns.OutputVariable}={RemoteGateTransport.Quote(output)} "
                 + (warmCopy is null ? "" : $"{QuickWarmCopy.DirectoryVariable}={RemoteGateTransport.Quote(warmCopy)} ")
-                + QuickCheckRuns.Command,
+                + server + QuickCheckRuns.Command,
                 VerifyCommandShell.Bash, budget, TimeSpan.Zero, ring, ct, "verification", preparation,
                 verification: QuickCheckCommand(plan)).ConfigureAwait(false);
             await CollectQuickOutputAsync(output, artifacts, ct).ConfigureAwait(false);
@@ -108,6 +130,17 @@ public sealed partial class BuildTestGateRunner
     /// The script builds the interface, so it takes the reservation and the
     /// variables of the largest build the project declares.
     /// </summary>
+    internal static string[] ServerTests(string workspace, VerifyPlan plan, IReadOnlyList<string> paths)
+    {
+        var selection = TestSelectionPlanner.Plan(workspace, plan, paths, null, QuickCheckRuns.Kind,
+            TestExecutionLevels.WorkPackage, new DotNetReferenceSelection());
+        // A short check never widens to an entire project. Unbounded selection goes the normal way.
+        var tests = selection.Commands.Where(command => command.Kind == VerifyCommandKind.Test
+            && command.Command.StartsWith("dotnet test ", StringComparison.Ordinal))
+            .Select(command => command.Command).ToArray();
+        return tests.All(command => command.Contains("FullyQualifiedName~", StringComparison.Ordinal)) ? tests : [];
+    }
+
     private static VerifyCommand QuickCheckCommand(VerifyPlan plan)
     {
         var build = plan.Commands.Where(command => command.Kind == VerifyCommandKind.Build)

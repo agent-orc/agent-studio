@@ -17,8 +17,8 @@ public sealed class TaskListProjectFilterEndpointTests : IClassFixture<TaskListP
     private readonly ITestOutputHelper _output;
     private readonly string _workspace = Path.Combine(
         Path.GetTempPath(), "task-list-project-filter-" + Guid.NewGuid().ToString("N"));
-    private readonly string _alphaPath;
-    private readonly string _betaPath;
+    private string AlphaPath => Path.Combine(_workspace, "alpha");
+    private string BetaPath => Path.Combine(_workspace, "beta");
 
     public sealed class ListHost() : BoardTestHost("task-list-projects-", "Alpha Project", "Beta Project")
     {
@@ -36,10 +36,12 @@ public sealed class TaskListProjectFilterEndpointTests : IClassFixture<TaskListP
     {
         _output = output;
         _list = list;
-        _alphaPath = Path.Combine(_workspace, "alpha");
-        _betaPath = Path.Combine(_workspace, "beta");
-        SeedTask(_alphaPath, "alpha-task", "Alpha task");
-        SeedTask(_betaPath, "beta-task", "Beta task");
+    }
+
+    private void SeedPrivateProjects()
+    {
+        SeedTask(AlphaPath, "alpha-task", "Alpha task");
+        SeedTask(BetaPath, "beta-task", "Beta task");
     }
 
     public void Dispose()
@@ -88,13 +90,14 @@ public sealed class TaskListProjectFilterEndpointTests : IClassFixture<TaskListP
     [Fact]
     public async Task List_AttributesFixtureFilterRowsToItsReader()
     {
+        SeedPrivateProjects();
         await using var factory = BuildFactory(readerDiagnostics: true);
         using var client = CreateClient(factory);
         var cache = factory.Services.GetRequiredService<TaskIndexCache>();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         await cache.WaitForFirstPublicationAsync(timeout.Token);
         var project = factory.Services.GetRequiredService<ProjectRegistry>()
-            .FindByStorageLocation(_alphaPath)!;
+            .FindByStorageLocation(AlphaPath)!;
         var path = $"/api/tasks?project={Uri.EscapeDataString(project.Id)}";
 
         using var filtered = await client.GetAsync(path);
@@ -121,7 +124,8 @@ public sealed class TaskListProjectFilterEndpointTests : IClassFixture<TaskListP
     [Fact]
     public async Task Slim_list_omits_decision_options_and_detail_overview_restores_them()
     {
-        var folder = Path.Combine(_alphaPath, TaskStates.Ready, "alpha-task");
+        SeedPrivateProjects();
+        var folder = Path.Combine(AlphaPath, TaskStates.Ready, "alpha-task");
         File.WriteAllText(Path.Combine(folder, "task.json"), JsonSerializer.Serialize(new
         {
             id = "alpha-task", title = "Choose a plan", state = TaskStates.Ready,
@@ -137,7 +141,7 @@ public sealed class TaskListProjectFilterEndpointTests : IClassFixture<TaskListP
         await using var factory = BuildFactory();
         using var client = CreateClient(factory);
         var project = factory.Services.GetRequiredService<ProjectRegistry>()
-            .FindByStorageLocation(_alphaPath)!;
+            .FindByStorageLocation(AlphaPath)!;
         using var list = await client.GetAsync($"/api/tasks?project={Uri.EscapeDataString(project.Id)}");
         list.EnsureSuccessStatusCode();
         var listBytes = await list.Content.ReadAsByteArrayAsync();
@@ -168,12 +172,13 @@ public sealed class TaskListProjectFilterEndpointTests : IClassFixture<TaskListP
     [Trait("Category", "MachineBound")]
     public async Task Warm_board_responses_on_235_card_fixture()
     {
+        SeedPrivateProjects();
         for (var i = 1; i < 235; i++)
-            SeedTask(_alphaPath, $"alpha-{i:D3}", $"Representative card {i:D3}");
+            SeedTask(AlphaPath, $"alpha-{i:D3}", $"Representative card {i:D3}");
         await using var factory = BuildFactory();
         using var client = CreateClient(factory);
         var project = factory.Services.GetRequiredService<ProjectRegistry>()
-            .FindByStorageLocation(_alphaPath)!;
+            .FindByStorageLocation(AlphaPath)!;
         var listPath = $"/api/tasks?project={Uri.EscapeDataString(project.Id)}";
         var groupedPath = "/api/tasks/grouped?includeLegacyReviewLane=false";
         foreach (var (name, path) in new[] { ("list", listPath), ("grouped", groupedPath) })
@@ -200,11 +205,11 @@ public sealed class TaskListProjectFilterEndpointTests : IClassFixture<TaskListP
                     ["TaskRepository"] = _workspace,
                     ["TaskIndexCache:ReaderDiagnostics"] = readerDiagnostics.ToString(),
                     ["WatchPaths:0:Name"] = "Alpha Project",
-                    ["WatchPaths:0:Path"] = _alphaPath,
-                    ["WatchPaths:0:RootPath"] = _alphaPath,
+                    ["WatchPaths:0:Path"] = AlphaPath,
+                    ["WatchPaths:0:RootPath"] = AlphaPath,
                     ["WatchPaths:1:Name"] = "Beta Project",
-                    ["WatchPaths:1:Path"] = _betaPath,
-                    ["WatchPaths:1:RootPath"] = _betaPath,
+                    ["WatchPaths:1:Path"] = BetaPath,
+                    ["WatchPaths:1:RootPath"] = BetaPath,
                 }));
         });
 

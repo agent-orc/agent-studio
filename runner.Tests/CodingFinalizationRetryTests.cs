@@ -108,7 +108,7 @@ public sealed class CodingFinalizationRetryTests : IDisposable
 
     [SkippableFact]
     [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
-    public async Task Transport_failure_before_the_durable_result_uses_the_existing_failure_path()
+    public async Task Prompt_transport_failure_before_launch_reports_a_preparation_failure()
     {
         PlatformGate.LinuxOnly("the runner fixture uses the Linux detached-worker boundary");
 
@@ -124,26 +124,58 @@ public sealed class CodingFinalizationRetryTests : IDisposable
 
         using var client = Client(server, options);
         using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(90));
-        var daemon = new RemoteRunnerDaemon(options, client, logs.Enqueue, IdleHost.Sample);
-        var run = daemon.RunAsync(stop.Token);
-
-        await WaitForLogAsync(
-            logs,
-            line => line.Contains("slot failed:", StringComparison.Ordinal)
-                    && line.Contains("ResponseEnded", StringComparison.Ordinal),
-            stop.Token);
-
-        await stop.CancelAsync();
-        try { await run.WaitAsync(TimeSpan.FromSeconds(20)); }
-        catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
-
+        var runner = new RemoteTaskRunner(options, client, logs.Enqueue);
+        Assert.Equal(1, await runner.RunClaimedAsync(lease.TaskKey, lease, stop.Token));
+        Assert.Contains("ResponseEnded", Assert.Single(server.CompletionBodies));
+        Assert.Equal("EnvironmentFailure", Assert.Single(server.CompletedOutcomes));
         Assert.DoesNotContain(
             logs,
             line => line.Contains("coding-finalization-deferred", StringComparison.Ordinal)
                     || line.Contains("coding-finalization-redrive", StringComparison.Ordinal));
         Assert.Empty(new RunnerStateStore(options.StateDir).LoadAll());
         Assert.Equal(1, server.ReleaseCount);
-        Assert.Equal(0, server.CompletionCount);
+    }
+
+    [SkippableTheory]
+    [InlineData(HttpStatusCode.NotFound)]
+    [InlineData(HttpStatusCode.InternalServerError)]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public async Task Attachment_response_controls_cli_start_and_failed_claim_reporting(HttpStatusCode status)
+    {
+        PlatformGate.LinuxOnly("The worker fixture uses a shell CLI.");
+        var origin = Path.Combine(_root, "origin.git");
+        await CreateOriginAsync(origin, Path.Combine(_root, "seed"));
+        var capture = Path.Combine(_root, "cli-input");
+        var options = Options(origin, workerSetup: $"cat > '{capture}'; cat attachments/available.txt >> '{capture}'; ");
+        var lease = Lease(options);
+        var server = new RestartingTaskServer(lease, refuseCompletions: 0, attachmentStatus: status);
+        using var client = Client(server, options);
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        var logs = new ConcurrentQueue<string>();
+        var runner = new RemoteTaskRunner(options, client, logs.Enqueue);
+        var spec = new RunSpecDto(
+            ModeFraming: "Read attachments/missing.md and attachments/available.txt. See attachments/missing.md.");
+        var exit = await runner.RunClaimedAsync(lease.TaskKey, lease, stop.Token, runSpec: spec);
+
+        if (status == HttpStatusCode.NotFound)
+        {
+            Assert.True(File.Exists(capture), string.Join(" | ", logs));
+            var input = await File.ReadAllTextAsync(capture);
+            Assert.Contains("available bytes", input);
+            Assert.Contains("missing.md is unavailable", input);
+            Assert.Single(logs, line => line.Contains(lease.TaskKey) && line.Contains("missing.md"));
+            Assert.Equal(0, exit);
+            Assert.Equal("Done", Assert.Single(server.CompletedOutcomes));
+            return;
+        }
+
+        Assert.Equal(1, exit);
+        Assert.False(File.Exists(capture));
+        Assert.DoesNotContain(logs, line => line.Contains("detached worker started"));
+        Assert.Equal("EnvironmentFailure", Assert.Single(server.CompletedOutcomes));
+        var body = JsonNode.Parse(Assert.Single(server.CompletionBodies))!;
+        Assert.Contains($"attachment 'missing.md' failed with {(int)status}", body["reason"]!.GetValue<string>());
     }
 
     [SkippableFact]
@@ -587,7 +619,8 @@ public sealed class CodingFinalizationRetryTests : IDisposable
         HttpStatusCode? artifactResponseStatus = null,
         bool rejectArtifactsAfterCompletion = false,
         bool loseFirstArtifactAcknowledgement = false,
-        bool rejectLaunch = false) : HttpMessageHandler
+        bool rejectLaunch = false,
+        HttpStatusCode? attachmentStatus = null) : HttpMessageHandler
     {
         private readonly object _gate = new();
         private int _claimCount;
@@ -623,6 +656,11 @@ public sealed class CodingFinalizationRetryTests : IDisposable
             var body = request.Content is null
                 ? string.Empty
                 : await request.Content.ReadAsStringAsync(cancellationToken);
+
+            if (path == $"/api/tasks/{initialLease.TaskKey}/attachments/missing.md" && attachmentStatus is { } status)
+                return new HttpResponseMessage(status);
+            if (path == $"/api/tasks/{initialLease.TaskKey}/attachments/available.txt")
+                return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("available bytes") };
 
             if (path == $"/api/tasks/{initialLease.TaskKey}/files/prompt.md")
             {

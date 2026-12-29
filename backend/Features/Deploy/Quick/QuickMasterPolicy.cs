@@ -9,6 +9,10 @@ namespace AgentStudio.Deploy;
 /// </summary>
 public static class QuickMasterPolicy
 {
+    public static bool HoldsServer(QuickChangeRecord record) => record.Server
+        && (record.State is QuickChangeStates.Prepared or QuickChangeStates.Checking or QuickChangeStates.CheckGreen
+            or QuickChangeStates.Live || QuickRollback.Pending(record));
+
     public const string NoProgram = "Quick changes need the program studio-quick on the Studio host.";
     public const string DeployRunning = "A deploy is running.";
     public const string VersionUnknown = "Studio does not know which version is live in Master.";
@@ -40,6 +44,12 @@ public static class QuickMasterPolicy
             .OrderBy(record => record.Live!.AtUtc).ToList();
         var changes = new List<QuickChangeRecord>();
         var commit = serverCommit;
+        // A server switch keeps the web link. Walk down through the stored server
+        // versions first, then follow the quick commits up through the interface.
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        while (commit is not null && seen.Add(commit)
+               && candidates.FindLast(record => record.Server && Same(record.QuickCommit, commit)) is { } server)
+            commit = server.Live!.PreviousServerCommit ?? server.BaseCommit;
         while (commit is not null && candidates.FindLast(record => Same(record.BaseCommit, commit)) is { } next)
         {
             candidates.Remove(next);

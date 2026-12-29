@@ -230,6 +230,63 @@ public sealed class DistributionRoundTests : IDisposable
             fixture.Rounds.DispatchTerms(Project, _clock.GetUtcNow()).Holds.Count));
     }
 
+    /// <summary>
+    /// AGT-5553: Claude at 80 percent and Codex at 14 percent of their weekly windows, read through the outlook.
+    /// </summary>
+    private static DistributionFacts EarlyCodex(Func<QuotaSnapshot, QuotaSnapshot> codex)
+    {
+        QuotaSnapshot Reading(string provider, string account, double used, double elapsed)
+        {
+            var start = Start - elapsed * TimeSpan.FromDays(7);
+            return new()
+            {
+                CliType = provider, SubscriptionKey = account, FetchedAt = Start.AddMinutes(-3),
+                Windows = [new QuotaWindow { Label = "Weekly", UsedPct = used, ObservedStartAt = start, ResetAt = start.AddDays(7) }],
+            };
+        }
+        var windows = QuotaOutlook.Compute([Reading("claude", Account, 60, 0.80), codex(Reading("codex", CodexAccount, 9, 0.14))],
+            new Caps(), 10, Start, TimeSpan.FromMinutes(10));
+        return new(windows, [ReadyCard("TST-1", "claude", "codex", 1, "codex")], [], [], new(CardMoveService.MaxMoves), Start);
+    }
+
+    private sealed class Caps : IQuotaCapTable
+    {
+        public int GetCap(string cliType, string windowLabel) => QuotaCapDefaults.CapPct;
+    }
+
+    [Fact]
+    public void DistributionRound_runs_while_one_provider_window_is_too_young_for_a_projection()
+    {
+        var fixture = Backend(EarlyCodex(codex => codex), QuotaDistributionModes.Shadow);
+
+        var round = Assert.IsType<DistributionRound>(fixture.Rounds.Run(DistributionRoundService.ScheduleTrigger));
+
+        Assert.NotEqual(DistributionRoundStatus.Skipped, round.Status);
+        Assert.Null(round.SkipReason);
+        Assert.NotNull(round.DecisionRecordId);
+        Assert.Equal(["normal", "normal"], round.Windows.Select(window => window.State));
+        var move = Assert.Single(round.ChosenMoves);
+        Assert.Equal(("card-move", "TST-1", "fit-match"), (move.Action.Kind, move.Action.Subject, move.Action.Reason));
+        Assert.Empty(fixture.Applier.Applied);
+    }
+
+    [Theory]
+    [InlineData("moved-reset")]
+    [InlineData("unconfirmed-drop")]
+    public void DistributionRound_skips_when_the_second_reading_is_not_confirmed(string conflict)
+    {
+        var facts = EarlyCodex(codex => conflict == "moved-reset"
+            ? codex with { Windows = [codex.Windows[0] with { ResetAt = codex.Windows[0].ResetAt!.Value.AddHours(5) }] }
+            : codex with { Suspicious = true });
+        Assert.Equal("suspicious", facts.Windows[1].Evidence);
+
+        var round = Assert.IsType<DistributionRound>(Backend(facts, QuotaDistributionModes.Shadow)
+            .Rounds.Run(DistributionRoundService.ScheduleTrigger));
+
+        Assert.Equal(DistributionRoundStatus.Skipped, round.Status);
+        Assert.Equal(QuotaDistributionRoundPolicy.SingleProvider, round.SkipReason);
+    }
+
     [Fact]
     public void DistributionRound_replays_15_December_in_rules_mode_with_every_move_ending_at_the_reset()
     {

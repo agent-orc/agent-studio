@@ -232,12 +232,78 @@ that is already allowed to edit that project's checkout.
   list. `StepUpPurposeGuardTests` lists every caller that spends a
   confirmation and fails for one without a catalogued action. The standalone
   Task Server keeps its own step-up, which is not bound to an action.
+- **Confirming devices for the Owner (AGT-5470, Owner decision 27 December 2026).**
+  In the networked Studio, open **Access > Sessions** on a browser you control.
+  Select **Mark this browser** and verify a second factor. A browser keeps its
+  authority across sign-ins for that Owner until removal or cookie loss. Studio
+  issues an opaque random value in the host-only `__Host-agentstudio-confirming`
+  cookie with Secure, HttpOnly, SameSite=Strict and Path=/ over HTTPS. Only its
+  hash enters the identity store. Removing the device invalidates the hash
+  immediately, including for a verification already given. Use the date and
+  current-browser label under Sessions to identify a browser. Keep recovery codes
+  offline. Marking a further browser requires confirmation by a marked browser,
+  a security key, or a one-use recovery code. A browser waiting to be marked
+  holds a candidate cookie that gains authority only on confirmation.
+
+  With neither a confirming device nor a known security key, existing second-factor
+  rules apply. Access reports this state. Once either exists, the Owner verifies
+  protected changes on a marked browser or with a security key in any session.
+  A security key is a WebAuthn credential with backup eligibility and backup state
+  clear at both registration and signed assertion. A synchronized passkey or an
+  older registration without that information qualifies as an ordinary factor.
+  A code given on a different browser cannot spend a marked browser's step-up.
+
+  The server list is `ConfirmingDevicePolicy`. It covers API and service account
+  token issuance, role bindings and role-bearing memberships, people and accounts
+  created with access, widening or restoring user access, password resets,
+  authenticator and passkey registration, replacement and removal, and confirming
+  device changes. It also covers approving any of the following operator operations,
+  including in a bulk approval, and changing their confirmation levels.
+  `access.change`, `grant.change`, `catalogue.change`, `secrets.change`,
+  `keys.rotate`, `host.enrollment`, `data.delete`. Other approvals keep their
+  usual level. Revoking tokens or ending sessions, pausing work and operating the
+  kill switch never need a confirming device.
+
+  **Requests from another browser.** After a valid ordinary step-up, the
+  attempted change returns 409 `confirming-device-required` with “Confirm this
+  on your confirming device.” It spends the verification and records the exact
+  action for 15 minutes. Open **Access > Waiting requests** and reload on the
+  confirming device. Check the target, parameters and deadline, select
+  **Confirm request**, then verify a fresh factor. The confirming browser sends
+  the original request. One-time credentials and factor setup appear there.
+  Studio binds the request to the same user, action and digest, checks the
+  current authority and spends the request under the identity-store lock. An
+  expired, used or untrusted decision returns 409 `confirmation-ended`.
+  The queue lives in process memory, so a restart or an ended initiating session
+  cancels the request. Start again if needed. No pending body enters the audit
+  log or the access-state file. With 128 queued requests or a body over 65,536
+  characters, Studio returns 429 `confirmation-limit`. Confirm directly on a
+  confirming device in that case.
+
+  **API for Sessions and Waiting requests.** All routes require the active
+  Owner's session. Mutations use the usual CSRF proof and a fresh step-up for
+  the exact request. Existing clients omit the optional `purpose.confirmationId`
+  on `POST /api/auth/step-up` or `POST /api/auth/passkeys/step-up-options`.
+  An invalid id format returns 400 `confirmation-id-invalid` before verification.
+  To confirm a waiting action, set it to the waiting row's 32-digit hexadecimal `id`, use that
+  row's `action`, `method`, `path`, `query` and exact `body` in the purpose, then
+  repeat the original HTTP request with the same content. Confirmation admits
+  one execution through the original handler. The result uses its usual format.
+
+  | Method and route | Details |
+  |---|---|
+  | `GET /api/auth/confirming-devices` | Returns `devices` (id, markedAt, current), `hasSecurityKey`, `factors` (id, name, securityKey) and `requests` (id, action, method, path, query, body, operation, expiresAt). A marked browser sees the Owner's queue. Other browsers see requests of their own session. |
+  | `POST /api/auth/confirming-devices` | Send `{}` with `device.mark`. The first browser may use a second factor alone. A later remote confirmation activates the initiating browser's candidate hash. Success returns 204. |
+  | `DELETE /api/auth/confirming-devices/{id}` | Use a device id from the overview with `device.remove`. Returns 204 or 404 for an unknown or removed id. |
+  | `DELETE /api/auth/factors/{id}` | Use a factor id from the overview with `factor.remove`. Returns 204, 404 for an unknown factor or 409 `last-factor` if no other registered factor would remain. |
+  | `DELETE /api/auth/iam/bindings/{id}` | Once protection is enabled the Owner confirms `role-binding.remove`. Removing a role through user or group updates uses the matching user or group step-up action. |
+
 - **Creating or widening access needs a fresh second factor (AGT-5465).** The
   store method that saves the change spends the step-up, after it has checked
   the request, so a refused request creates nothing and an invalid one costs no
   confirmation. Without a step-up the answer is 403 `step-up-required`, with one
-  for another request 403 `step-up-other-action`. Taking access away needs none,
-  so an emergency never waits for a code.
+  for another request 403 `step-up-other-action`. Emergency stops and revocations stay available. The confirming-device
+  rule above also covers removing role bindings for a protected Owner.
 
   | Change | Route | Step-up action |
   |---|---|---|
@@ -255,7 +321,7 @@ that is already allowed to edit that project's checkout.
   | New runner credential | `POST /api/auth/runners/{id}/credentials`, management command `runner-credential-rotate` | `runner.credential.issue` |
   | More projects for a runner | `PUT /api/auth/runners/{id}/projects` | `runner.projects.add` |
   | Automatic credential renewal turned on | `PUT /api/auth/runners/{id}/renewal` | `runner.renewal.enable` |
-  | None: revoking a token, session, credential, code or standing grant; removing a binding, member, group, agent or account; disabling a user; less access or fewer projects; renewal off; the kill switch | the matching `DELETE`, `PUT`, `revoke` and `end-all` routes | |
+  | None: revoking a token, session, credential, code or standing grant; removing a binding or member without device protection, removing a group, agent or account; disabling a user; less access or fewer projects; renewal off; the kill switch | the matching `DELETE`, `PUT`, `revoke` and `end-all` routes | |
 
   Ending the sessions of another user keeps the `session.revoke` step-up of the
   person's row; in an emergency, disabling that user ends them without one. The
@@ -303,8 +369,9 @@ that is already allowed to edit that project's checkout.
 - Adding or replacing an authenticator or passkey on an account with an existing
   factor requires a fresh, session-bound step-up for that setup. It admits the
   start of the setup and its completion. A recovery-code sign-in grants
-  one factor enrollment within five minutes and Studio displays the number of
-  remaining codes. Factor binding, replacement, recovery-code use, and recovery
+  one factor enrollment within five minutes when device protection is off.
+  With protection enabled, use a recovery code to mark a replacement browser
+  first. Studio displays the number of remaining codes. Factor binding, replacement, recovery-code use, and recovery
   code regeneration are recorded in the IAM audit with actor, session, and time.
   The Owner sees factor presence and last change for each user in Access, along
   with the factor activity history.
@@ -1836,7 +1903,9 @@ decide the route family; the binding decides which work inside it.
 - **Projects.** In the monolith, the enrollment code names the projects
   (`POST /api/auth/runner-enrollments` with `projects`; `*` grants all, an
   empty list grants none). The Owner changes them with
-  `PUT /api/auth/runners/{id}/projects` or in Settings > Access. On the Task
+  `PUT /api/auth/runners/{id}/projects` or in Settings > Access. A Ready card
+  whose project none of its live runners may work in names them and links the
+  Owner to that page. On the Task
   Server the projects are the host's project policy
   (`PUT /api/v1/hosts/{hostId}/project-policy`). With authentication on, a host
   without a policy holds no project; an empty claim names

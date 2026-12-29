@@ -1,7 +1,9 @@
 import { DatePipe } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-marker/disclosure-marker.component';
 import { laneName } from '../../../../models/lane-presentation';
+import { TaskState } from '../../../../models/task.model';
 import { TaskReferenceNavigationService } from '../../../../services/task-reference-navigation.service';
 
 /** Mirrors backend `OffStableGradedCard`. */
@@ -18,15 +20,20 @@ export interface OffStableGradedCard {
   notice: string;
 }
 
+/** Rows shown at first and added by each press of the button. */
+const PAGE_SIZE = 20;
+
 /**
  * AGT-3845: the cards whose latest Remote Review grade came from a review role
  * that did not run the Stable build, with a link to each card. Each card's
  * detail offers a fresh review on the current build. Absent when there is none.
+ * AGT-5680: folded by default. Accepted and archived cards need no action, so
+ * they are counted and never listed.
  */
 @Component({
   selector: 'app-off-stable-grades',
   standalone: true,
-  imports: [DatePipe],
+  imports: [DatePipe, DisclosureMarkerComponent],
   templateUrl: './off-stable-grades.html',
   styleUrl: './off-stable-grades.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -35,6 +42,15 @@ export class OffStableGradesComponent {
   private readonly http = inject(HttpClient);
   private readonly navigation = inject(TaskReferenceNavigationService);
   readonly cards = signal<readonly OffStableGradedCard[]>([]);
+  readonly expanded = signal(false);
+  private readonly limit = signal(PAGE_SIZE);
+  /** Cards that can still get a fresh review, in the server's order: newest grade first. */
+  private readonly openCards = computed(() => this.cards()
+    .filter(card => card.lane !== TaskState.Completed && card.lane !== TaskState.Archive));
+  readonly shownCards = computed(() => this.openCards().slice(0, this.limit()));
+  readonly settledCount = computed(() => this.cards().length - this.openCards().length);
+  /** How many rows the next press adds; 0 hides the button. */
+  readonly nextCount = computed(() => Math.min(PAGE_SIZE, this.openCards().length - this.shownCards().length));
   readonly laneName = laneName;
 
   constructor() {
@@ -44,6 +60,8 @@ export class OffStableGradesComponent {
       error: () => this.cards.set([]),
     });
   }
+
+  showMore(): void { this.limit.update(limit => limit + PAGE_SIZE); }
 
   openCard(event: MouseEvent, taskKey: string): void {
     event.preventDefault();

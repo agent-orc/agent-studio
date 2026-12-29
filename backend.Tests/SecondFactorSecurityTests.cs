@@ -418,8 +418,12 @@ public sealed class SecondFactorSecurityTests
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
 
-    [Fact]
-    public void Passkey_assertion_checks_challenge_signature_and_counter()
+    [Theory]
+    [InlineData(false, false, true)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, true, false)]
+    public void Passkey_assertion_checks_challenge_signature_and_counter(bool registrationBackup, bool assertionBackup, bool securityKey)
     {
         var root = Path.Combine(Path.GetTempPath(), "second-factor-" + Guid.NewGuid().ToString("N"));
         try
@@ -438,6 +442,7 @@ public sealed class SecondFactorSecurityTests
             var idEncoded = WebAuthnProofs.Encode(id);
             var registerChallenge = store.BeginPasskeyRegistration(principal);
             var registrationData = RegistrationData(key.ExportParameters(false), id, rpId);
+            if (registrationBackup) registrationData[32] |= 0x08;
             var registration = new PasskeyRegistrationProof(idEncoded,
                 ClientData("webauthn.create", registerChallenge, origin), WebAuthnProofs.Encode(registrationData), "Test passkey");
             store.RegisterPasskey(principal, registration, origin, rpId);
@@ -455,11 +460,13 @@ public sealed class SecondFactorSecurityTests
                 new StepUpPurpose(StepUpActions.SessionRevoke, "sha256:revoke-sessions"));
             var stepClientData = ClientData("webauthn.get", stepChallenge, origin);
             var stepAuthenticatorData = AssertionData(rpId, 2);
+            if (assertionBackup) stepAuthenticatorData[32] |= 0x08;
             var stepSigned = stepAuthenticatorData.Concat(SHA256.HashData(WebAuthnProofs.Decode(stepClientData))).ToArray();
             var stepSignature = key.SignData(stepSigned, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence);
             store.VerifyPasskeyStepUp(store.AuthenticateSession(login.SessionToken)!,
                 new PasskeyAssertionProof(idEncoded, stepClientData, WebAuthnProofs.Encode(stepAuthenticatorData),
                     WebAuthnProofs.Encode(stepSignature)), origin, rpId);
+            Assert.Equal(securityKey, store.AuthenticateSession(login.SessionToken)!.Session.VerifiedKeyId == idEncoded);
             var revoking = store.AuthenticateSession(login.SessionToken)! with { RequestDigest = "sha256:revoke-sessions" };
             Assert.Equal("step-up-other-action", Assert.Throws<SecurityOperationException>(
                 () => store.RevokeOtherSessions(revoking with { RequestDigest = "sha256:other-request" }, login.User.Id)).Code);
@@ -468,6 +475,57 @@ public sealed class SecondFactorSecurityTests
                 () => store.RevokeOtherSessions(revoking, login.User.Id)).Code);
             Assert.Equal("passkey-challenge-expired", Assert.Throws<SecurityOperationException>(
                 () => store.Login("viewer", password, "client", requireSecondFactor: true, passkey: proof, origin: origin, rpId: rpId)).Code);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Only_a_security_key_confirms_from_an_unmarked_browser(bool synchronized)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "device-proof-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var store = NewStore(root);
+            var bootstrap = store.Bootstrap(new BootstrapRequest("owner", "pass phrase " + Guid.NewGuid().ToString("N"), "Owner"));
+            var owner = store.AuthenticateSession(bootstrap.SessionToken)!;
+            using var key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+            const string rpId = "studio.test";
+            const string origin = "https://studio.test";
+            var id = RandomNumberGenerator.GetBytes(20);
+            var registration = RegistrationData(key.ExportParameters(false), id, rpId);
+            if (synchronized) registration[32] |= 0x08;
+            var challenge = store.BeginPasskeyRegistration(owner);
+            store.RegisterPasskey(owner, new PasskeyRegistrationProof(WebAuthnProofs.Encode(id),
+                ClientData("webauthn.create", challenge, origin), WebAuthnProofs.Encode(registration), "Test key"), origin, rpId);
+            var count = 0u;
+            HumanPrincipal Verify(string action)
+            {
+                var purpose = new StepUpPurpose(action, "sha256:protected-request");
+                var assertion = store.BeginPasskeyStepUp(owner, purpose);
+                var client = ClientData("webauthn.get", assertion, origin);
+                var data = AssertionData(rpId, ++count);
+                if (synchronized) data[32] |= 0x08;
+                var signature = key.SignData([.. data, .. SHA256.HashData(WebAuthnProofs.Decode(client))],
+                    HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence);
+                store.VerifyPasskeyStepUp(owner, new PasskeyAssertionProof(WebAuthnProofs.Encode(id), client,
+                    WebAuthnProofs.Encode(data), WebAuthnProofs.Encode(signature)), origin, rpId);
+                return owner with { RequestDigest = purpose.Digest, ConfirmationContent = new(null, "POST", "/api/auth/confirming-devices") };
+            }
+            store.MarkDevice(Verify(StepUpActions.DeviceMark), PasswordSecretHasher.HashSecret(PasswordSecretHasher.RandomToken()));
+            var another = Verify(StepUpActions.DeviceMark);
+            if (synchronized)
+            {
+                var refused = Assert.Throws<SecurityOperationException>(() => store.MarkDevice(another, PasswordSecretHasher.HashSecret(PasswordSecretHasher.RandomToken())));
+                Assert.Equal("confirming-device-required", refused.Code);
+                Assert.Single(store.ConfirmingDevices(owner).Devices);
+            }
+            else
+            {
+                store.MarkDevice(another, PasswordSecretHasher.HashSecret(PasswordSecretHasher.RandomToken()));
+                Assert.Equal(2, store.ConfirmingDevices(owner).Devices.Count);
+            }
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }

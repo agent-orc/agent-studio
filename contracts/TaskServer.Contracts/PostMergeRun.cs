@@ -254,6 +254,10 @@ public sealed record PostMergeProjectState(
     /// request consumes it.
     /// </summary>
     public PostMergeFreshRunRequest? FreshRun { get; init; }
+    /// <summary>AGT-5683: the fresh runs Studio asked for to end held quarantines, oldest first and bounded.</summary>
+    public IReadOnlyList<PostMergeQuarantineCheckRequest> QuarantineCheckRequests { get; init; } = [];
+    /// <summary>AGT-5683: the check each active held quarantine waits for, as of the last maintenance pass.</summary>
+    public IReadOnlyList<PostMergeQuarantineCheck> QuarantineChecks { get; init; } = [];
     /// <summary>AGT-4760: owner lifts of a develop stop caused by an environment fault, oldest first.</summary>
     public IReadOnlyList<PostMergeStopLift> StopLifts { get; init; } = [];
     public int QuarantinedCount => Quarantines.Count;
@@ -304,6 +308,16 @@ public sealed record PostMergeFreshRunRequest(string TipSha, DateTimeOffset Requ
 {
     public string? LiftedRunId { get; init; }
 }
+
+/// <summary>AGT-5683: one fresh run of <see cref="TipSha"/> that serves every named held quarantine.</summary>
+public sealed record PostMergeQuarantineCheckRequest(string TipSha, DateTimeOffset RequestedAtUtc, string Reason,
+    IReadOnlyList<string> QuarantineIds);
+
+/// <summary>
+/// AGT-5683: <see cref="AwaitedCheck"/> is 1 or 2, or null when both passed. <see cref="RepairTips"/> are the known develop tips
+/// (the newest and the one a run measures) that contain the repair.
+/// </summary>
+public sealed record PostMergeQuarantineCheck(string QuarantineId, int? AwaitedCheck, IReadOnlyList<string> RepairTips);
 
 /// <summary>
 /// AGT-4760: the audit record of "Lift develop stop: environment fault". The red receipt itself
