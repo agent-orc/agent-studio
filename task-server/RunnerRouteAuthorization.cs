@@ -116,7 +116,7 @@ public static class RunnerRouteAuthorization
         => context.Items.TryGetValue(CardLifecycleOnlyItem, out var value) && value is true;
 
     public static TaskDto LifecycleOnly(TaskDto task)
-        => task with { Title = string.Empty, Body = null, Mode = null, MagazineDeliverable = null };
+        => task with { Title = string.Empty, Body = null, Mode = null, MagazineDeliverable = null, RemoteClaimFailure = null };
 
     /// <summary>The credential role check of a claim route, or null when admitted.</summary>
     public static async Task<IResult?> ClaimRefusalAsync(HttpContext context, TaskServerStore store, string claimRole)

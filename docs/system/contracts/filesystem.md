@@ -714,6 +714,8 @@ Each job folder uses this structure:
   .metadata/        # Application-owned sidecars (pipeline-execution.json, files.json, ...)
                     # Optional: .metadata/prompts.jsonl (raw step-call prompts)
                     # Optional: .metadata/spawned-tasks.jsonl (task-spawner dedup ledger, AGT-2028)
+  .gate-failure-clear-pending
+                    # Optional: a passing gate requested cleanup after follow-up delivery
   attachments/      # Input files supplied with the task
   intake/
     enriched-context.md
@@ -727,6 +729,16 @@ Each job folder uses this structure:
     cli-output.log.1
                     # Optional previous 10 MiB tail; ignored by workspace Git
 ```
+
+A failed gate writes `gate-failure.md` in the `attachments` folder. A passing gate
+clears that receipt unless a queued or claimed follow-up references it. In that
+case the card keeps the cleanup marker through lane moves and claim rollback.
+After the worker acknowledges the follow-up prompt or Studio drops the round,
+Studio deletes the receipt and marker once the last reference is gone. If cleanup
+fails after the round was consumed, the marker stays with the card.
+Startup reconciliation retries under the same lock as the intent writers.
+An unreadable round retains the receipt. A new failure cancels cleanup of the
+previous receipt before replacing it.
 
 All backend writers route durable CLI text through `CliOutputLogFile`. The
 active `cli-output.log` and its single `.1` rotation are each limited to 10 MiB.
