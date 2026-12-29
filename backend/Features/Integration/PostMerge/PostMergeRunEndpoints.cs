@@ -1,4 +1,5 @@
 using AgentStudio.Registry;
+using AgentStudio.Runner;
 using AgentStudio.Tasks;
 using AgentStudio.Security;
 using AgentStudio.TaskServer.Contracts;
@@ -48,7 +49,7 @@ public static class PostMergeRunEndpoints
                 run.TipSha, run.StartedAtUtc, run.ExecutionHost)).ToArray());
         });
         app.MapGet("/api/runner/post-merge/projects", async (HttpContext context, ProjectRegistry registry,
-            ProjectSettingsService settings, IFullCheckPriority priority, PostMergeCoverageService coverage) =>
+            ProjectSettingsService settings, IFullCheckPriority priority, PostMergeRunStore store, TimeProvider clock) =>
         {
             RunnerCapabilitySnapshotDto? host = null;
             if (!PostMergeWindowClaims.IsLocalManual(context))
@@ -60,9 +61,13 @@ public static class PostMergeRunEndpoints
                 host = eligible;
             }
             // AGT-5585: a host takes the projects in this order, so the next free place goes to the first one with work.
+            var now = clock.GetUtcNow();
             return Results.Ok(registry.List().Where(project => PostMergeWindowClaims.Allows(context, registry, project, host))
                 .Select(project => PostMergeWindowClaims.Target(project, settings)).OfType<PostMergeProjectTarget>()
-                .Select(target => target with { NightlyPriority = coverage.Read(target.Project)?.NightlyPriority == true })
+                .Select(target => target with
+                {
+                    NightlyPriority = MonolithTransitionAdapter.PostMergeNightly(store.Read(target.ProjectId), now).TakesPriority,
+                })
                 .OrderByDescending(target => priority.ComesFirst(target.Project)).ToArray());
         });
         app.MapPost("/api/runner/post-merge/projects/{project}/claim", async (string project, PostMergeClaimRequest request,
