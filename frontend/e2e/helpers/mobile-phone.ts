@@ -1,5 +1,5 @@
 /** Shared by the specs of the phone view `#/m/<page>`: a mocked backend, the phone sizes and the checks every page has to pass. */
-import { expect, type Page, type Route } from '@playwright/test';
+import { expect, type Locator, type Page, type Route } from '@playwright/test';
 import { mkdirSync } from 'fs';
 import * as path from 'path';
 import { fixtureMilestoneList } from '../../src/app/features/progress-story/testing/milestone-fixtures';
@@ -116,15 +116,15 @@ export async function expectNoHorizontalOverflow(page: Page, label: string, scro
 }
 
 /** Screenshots go to `JOB_RESULTS_DIR/<folder>/`. */
-export function phoneCapture(folder: string): (page: Page, name: string) => Promise<void> {
+export function phoneCapture(folder: string): (page: Page, name: string, part?: Locator) => Promise<void> {
   const root = process.env.JOB_RESULTS_DIR?.trim() ? path.resolve(process.env.JOB_RESULTS_DIR) : path.resolve('test-results');
-  return async (page, name) => {
+  return async (page, name, part) => {
     mkdirSync(path.join(root, folder), { recursive: true });
     // The sheet rises for 0.22 s; capture its resting place.
     await page.evaluate(() => Promise.all(document.getAnimations()
       .filter(animation => animation.effect?.getComputedTiming().iterations !== Infinity)
       // An animation that is replaced meanwhile has nothing left to wait for.
       .map(animation => animation.finished.catch(() => undefined))));
-    await page.screenshot({ path: path.join(root, folder, `${name}.png`) });
+    await (part ?? page).screenshot({ path: path.join(root, folder, `${name}.png`) });
   };
 }

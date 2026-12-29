@@ -275,7 +275,7 @@ a chat.
   missing `voice` is a member without a style text. `projectId` names the project
   whose team file counts, without it the project the member is placed in. The
   stored answer length of the chat applies to all answers.
-- Answer: `tokens`, the sum of all calls that reported their usage, and three
+- Answer: `tokens`, the sum of all calls that reported their usage in time, and three
   `samples`. Each has `question`, `facts`, `current` and `draft` with `text` or
   `error` (`time-limit`, `no-quota`, `no-host`, `model-failed`), and `comparison`
   with `sameFacts`, `missingInCurrent` and `missingInDraft`. `comparison` is null
@@ -288,10 +288,11 @@ a chat.
   empty folder. Claude gets no tools. Codex has no switch for that: it keeps the
   read-only sandbox of the chat, and the instructions forbid tools.
 - Limits: six answers, 60 seconds for all of them together, one try at a time per
-  person. A host that takes one call after another may leave the last answers with
-  `time-limit`; such a call can still end on the host and use tokens that the
-  answer does not count. The usage of the workspace has the calls under the
-  source `tone-sample`.
+  person. At 60 seconds the route answers with what is there and marks each missing
+  answer with `time-limit`, also when a call takes longer to stop; the next try can
+  start at once. Such a call can still end later and use tokens that `tokens` does
+  not count, and the page says so next to the number. The usage of the workspace
+  has the calls that reported their usage under the source `tone-sample`.
 - Refusals: 400 `invalid-voice`; 404 `workspace-not-found`, `project-not-found` or
   `team-member-instance-not-found`; 409 `team-member-retired`, `samples-running`
   or `sample-model-unsupported`, when the chat model cannot answer without a chat.

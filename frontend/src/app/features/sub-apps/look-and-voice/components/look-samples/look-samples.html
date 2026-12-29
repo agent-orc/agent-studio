@@ -12,7 +12,7 @@
     @if (asking(); as name) { <p data-testid="look-samples-asking">{{ name }} is answering. This takes up to 60 seconds.</p> }
     @else if (shown(); as last) {
       @if (last.problem) { <p class="problem" data-testid="look-samples-problem">{{ last.problem }}</p> }
-      @else { <p data-testid="look-samples-tokens">This try used <span class="number">{{ last.tokens }}</span> tokens.</p> }
+      @else { <p data-testid="look-samples-tokens">This try used <span class="number">{{ last.tokens }}</span> tokens.@if (last.ranOver) { Answers that took longer than 60 seconds are not counted.}</p> }
       @if (last.changed) { <p data-testid="look-samples-changed">The style text has changed since this try.</p> }
     }
   </div>
