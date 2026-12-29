@@ -569,6 +569,28 @@ one `LogDerivation` in a static field and call `TimelineLog.ReadDerived`. The
 derivation may depend only on the rows of the log. A result that also depends on
 the time or on settings is computed from the kept answer on each read.
 
+To see which background readers cause the misses, before and after the change:
+
+```sh
+scripts/api-stall-load/caller-measurement.sh --out caller-measurement.md
+```
+
+It publishes the checkout twice, once with the readers above reverted, and runs
+both APIs side by side on copies of one generated project (400 cards, a week of
+timelines, live dispatch) whose logs do not fit in the caches. No client sends
+requests, so only the hosted services read, on their own timers. The table holds
+the misses per caller in a window of 15 minutes, the longest timer among the
+readers that walk all cards. The run takes about 20 minutes. It does not cover
+readers that only requests start, such as `ProjectThroughputService`, or the
+team member receipt check, because the project has no active team member.
+
+On 29 December 2026 the changed readers caused 89.8 % of the timeline reads
+(3,555 of 3,958) and all 21 reads of older message days before the change, and
+none after it. `DispatchLeaseScheduler` alone was 88.0 %: with live dispatch it
+asks every card about once a minute. The largest reader left is
+`AcceptedIntegrationBackstopHostedService`, one read per completed or archived
+card every 15 minutes.
+
 ## Bounded caches (AGT-4799)
 
 On 7 December 2026 the operator measured the live API (`a01bcc72c1`) at a
