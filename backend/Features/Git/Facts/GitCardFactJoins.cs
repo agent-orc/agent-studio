@@ -15,16 +15,16 @@ internal static class GitCardFactJoins
     /// <see cref="TaskCommitsAggregator"/> folds them.
     /// </summary>
     internal static TaskCommitsAggregate Commits(TaskInfo info, IReadOnlyList<RunRecord> runs,
-        GitPublishedFacts facts, ICollection<GitFactWork> misses)
+        GitPublishedFacts facts, ICollection<GitFactWork> misses, bool orderingOnly = false)
     {
-        var trailer = Infos(facts.RunCommits.GetValueOrDefault(info.Id) ?? [], facts, misses);
+        var trailer = Infos(facts.RunCommits.GetValueOrDefault(info.Id) ?? [], facts, misses, orderingOnly);
         return TaskCommitsAggregator.Aggregate(info, runs,
-            (before, after) => RangeCommits(before, after, facts, misses), trailer);
+            (before, after) => RangeCommits(before, after, facts, misses, orderingOnly), trailer);
     }
 
     /// <summary>The commits of <c>before..after</c> from the stored range, or a miss.</summary>
     internal static List<GitCommitInfo> RangeCommits(string before, string after, GitPublishedFacts facts,
-        ICollection<GitFactWork> misses)
+        ICollection<GitFactWork> misses, bool orderingOnly = false)
     {
         if (!IsSha(before) || !IsSha(after) || string.Equals(before, after, StringComparison.OrdinalIgnoreCase)) return [];
         var shas = facts.Catalog.Range(GitCommitRangeKeys.Sha(before, after));
@@ -33,7 +33,7 @@ internal static class GitCardFactJoins
             misses.Add(new GitRangeWork(before, after));
             return [];
         }
-        return Infos(shas, facts, misses);
+        return Infos(shas, facts, misses, orderingOnly);
     }
 
     /// <summary>
@@ -221,8 +221,21 @@ internal static class GitCardFactJoins
     }
 
     private static List<GitCommitInfo> Infos(IEnumerable<string> shas, GitPublishedFacts facts,
-        ICollection<GitFactWork> misses)
-        => Facts(shas, facts, misses).Select(fact => fact.ToCommitInfo()).ToList();
+        ICollection<GitFactWork> misses, bool orderingOnly = false)
+    {
+        if (!orderingOnly) return Facts(shas, facts, misses).Select(fact => fact.ToCommitInfo()).ToList();
+
+        // The default diff uses only the ordered SHAs. Keep exactly the same
+        // range, trailer and attribution fold without loading commit file lists.
+        var order = new List<GitCommitInfo>();
+        foreach (var sha in shas)
+        {
+            if (facts.Catalog.ResolveCommit(sha) is { } commit)
+                order.Add(new GitCommitInfo(commit.Sha, Short(commit.Sha), commit.AuthorDateUtc, "", "", 0, 0, 0));
+            else if (!facts.Catalog.IsMissing(sha)) misses.Add(new GitCommitWork(sha));
+        }
+        return order;
+    }
 
     private static string SimplifyStatus(string status)
         => string.IsNullOrWhiteSpace(status) ? "?" : status[0] is 'A' or 'D' or 'M' ? status[..1] : "M";

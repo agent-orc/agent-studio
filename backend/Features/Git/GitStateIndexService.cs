@@ -1021,7 +1021,7 @@ public sealed class GitStateIndexService : BackgroundService
             if (state.Disposed) return "disposed";
             state.FactsGeneration = stored ? state.StoreGeneration : state.FactsGeneration + 1;
             _projectionCache.SetSnapshot(state.WatchPath, projection, gitStateAt, input.Version);
-            if (pass is not null) _cardFacts!.Publish(pass, state.FactsGeneration, gitStateAt);
+            if (pass is not null) _cardFacts!.Publish(pass, state.FactsGeneration, gitStateAt, stored);
             state.LastIndexedAt = gitStateAt;
             state.LastPublishedInput = input;
             state.LastSweepSignature = input.Refs;
