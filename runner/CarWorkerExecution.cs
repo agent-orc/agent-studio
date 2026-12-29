@@ -134,10 +134,57 @@ internal static class CarWorkerExecution
         }
         return unchanged ? result : Refuse(AgyReadOnlyCheckout.Violation, "The agent changed the read-only checkout.", launchFailed: false);
 
-        Task<(ProcessResult Result, bool TimedOut, bool LaunchFailed)> RunTurnAsync()
-            => RunCoreAsync(cliType, spec, workerDirectory, append, optionsCustomizer, cleanContextRoot, extraCliArguments,
-                stopToken, unattendedCoding, cleanContextUserHome, onContextFallback, prepareLinuxProcess,
-                onLinuxProcessStarted, stopLinuxProcess, borrowedCleanContext, statusGuard, processAdmission);
+        async Task<(ProcessResult Result, bool TimedOut, bool LaunchFailed)> RunTurnAsync()
+        {
+            if (spec.ProviderFederation is null && cliType == CliSelection.ClaudeCli
+                && (unattendedCoding || CliContextModes.Normalize(spec.ContextMode) == CliContextModes.Clean)
+                && ProviderCredentialMonitor.Inspect("claude", cleanContextUserHome).SignInKind
+                    == ProviderCredentialMonitor.InteractiveClaudeFile)
+            {
+                append("system", ProviderAccessClassifier.InteractiveClaudeUnsupported);
+                return (new ProcessResult(1, "", ProviderAccessClassifier.InteractiveClaudeUnsupported), false, false);
+            }
+
+            // A provider probe supplies its own context. Production coding and review
+            // workers acquire a sign-in before creating or reopening task state.
+            var pool = processAdmission ?? ProviderProcessAdmission.ForHost(cleanContextUserHome,
+                message => append("system", $"[runner] {message}"));
+            DateTime? waitingSince = null;
+            void Waiting(string reason)
+            {
+                append("system", $"[runner] capacity wait: {reason}");
+                waitingSince ??= pool.UtcNow;
+                if (unattendedCoding)
+                    ProviderAdmissionState.Write(workerDirectory, new(new RunCapacityWaitDto(reason, waitingSince.Value)));
+            }
+            ProviderProcessLease? acquired;
+            try
+            {
+                acquired = (optionsCustomizer is null || processAdmission is not null) && borrowedCleanContext is null
+                    && spec.ProviderFederation is null && spec.RunId != ProviderAuthProbe.CleanContextIdentity
+                    ? await pool.AcquireAsync(cliType, heavy: true,
+                        Waiting, stopToken, maximumWait: spec.SignInWaitLimitSeconds is { } seconds ? TimeSpan.FromSeconds(seconds) : null)
+                    : null;
+            }
+            catch (ProviderProcessWaitExpiredException ex)
+            {
+                append("system", $"[runner] {RunCapacityWaitReasons.Expired}: {ex.Message}");
+                return (new ProcessResult(125, "", ex.Message) { RunnerFailureReason = RunCapacityWaitReasons.Expired }, false, true);
+            }
+            // Hold the same entry across both launches even if another entry becomes idle.
+            using var admission = acquired;
+            if (unattendedCoding) ProviderAdmissionState.Write(workerDirectory, new(Wait: null));
+            var retry = false;
+            var attempt = await StartAsync(() => retry = true);
+            if (!retry || stopToken.IsCancellationRequested) return attempt;
+            return await StartAsync(null);
+
+            Task<(ProcessResult Result, bool TimedOut, bool LaunchFailed)> StartAsync(Action? retryOnRefresh)
+                => RunCoreAsync(cliType, spec, workerDirectory, append, admission, retryOnRefresh,
+                    optionsCustomizer, cleanContextRoot, extraCliArguments, stopToken, unattendedCoding,
+                    cleanContextUserHome, onContextFallback, prepareLinuxProcess, onLinuxProcessStarted,
+                    stopLinuxProcess, borrowedCleanContext, statusGuard);
+        }
 
         (ProcessResult Result, bool TimedOut, bool LaunchFailed) Refuse(string reason, string detail, bool launchFailed)
         {
@@ -157,7 +204,7 @@ internal static class CarWorkerExecution
         var result = await RunCoreAsync(
             CliSelection.GeminiCli, new DetachedJobSpec(executable, [], checkout, prompt, worker, 30, CliSelection.GeminiCli,
                 PermissionMode: CliPermissionModes.WorkspaceWrite, ContextMode: CliContextModes.Shared),
-            worker, (_, _) => { }, stopToken: ct);
+            worker, (_, _) => { }, null, null, stopToken: ct);
         return result.Result;
     }
 
@@ -166,6 +213,8 @@ internal static class CarWorkerExecution
         DetachedJobSpec spec,
         string workerDirectory,
         Action<string, string> append,
+        ProviderProcessLease? admission,
+        Action? retryOnRefresh,
         Func<CliOptions, CliOptions>? optionsCustomizer = null,
         string? cleanContextRoot = null,
         IReadOnlyList<string>? extraCliArguments = null,
@@ -177,8 +226,9 @@ internal static class CarWorkerExecution
         Action? onLinuxProcessStarted = null,
         Action<RunStopReason>? stopLinuxProcess = null,
         TaskCleanContextLease? borrowedCleanContext = null,
-        StatusCommandGuard? statusGuard = null, ProviderProcessAdmission? processAdmission = null)
+        StatusCommandGuard? statusGuard = null)
     {
+        var sourceHome = cliType == CliSelection.CodexCli ? admission?.SourceHome : null;
         var runId = string.IsNullOrWhiteSpace(spec.RunId)
             ? Path.GetFileName(Path.TrimEndingDirectorySeparator(workerDirectory))
             : spec.RunId!;
@@ -211,45 +261,23 @@ internal static class CarWorkerExecution
         var runner = new CliRunner(options, logger, new WorkerRunLogPathProvider(workerDirectory));
         var driver = runner.Get(cliType == CliSelection.GeminiCli ? "agy" : cliType);
 
-        if (spec.ProviderFederation is null && cliType == CliSelection.ClaudeCli
-            && (unattendedCoding || CliContextModes.Normalize(spec.ContextMode) == CliContextModes.Clean)
-            && ProviderCredentialMonitor.Inspect("claude", cleanContextUserHome).SignInKind
-                == ProviderCredentialMonitor.InteractiveClaudeFile)
-        {
-            append("system", ProviderAccessClassifier.InteractiveClaudeUnsupported);
-            return (new ProcessResult(1, "", ProviderAccessClassifier.InteractiveClaudeUnsupported), false, false);
-        }
-
-        // A provider probe supplies its own context. Production coding and review
-        // workers acquire a sign-in before creating or reopening task state.
-        var pool = processAdmission ?? ProviderProcessAdmission.ForHost(cleanContextUserHome);
-        DateTime? waitingSince = null;
-        void Waiting(string reason)
-        {
-            append("system", $"[runner] capacity wait: {reason}");
-            waitingSince ??= pool.UtcNow;
-            if (unattendedCoding)
-                ProviderAdmissionState.Write(workerDirectory, new(new RunCapacityWaitDto(reason, waitingSince.Value)));
-        }
-        ProviderProcessLease? acquired;
+        CliCleanContextLease? review = null;
         try
         {
-            acquired = (optionsCustomizer is null || processAdmission is not null) && borrowedCleanContext is null
-                && spec.ProviderFederation is null && spec.RunId != ProviderAuthProbe.CleanContextIdentity
-                ? await pool.AcquireAsync(cliType, heavy: true,
-                    Waiting, stopToken, maximumWait: spec.SignInWaitLimitSeconds is { } seconds ? TimeSpan.FromSeconds(seconds) : null)
-                : null;
+            if (sourceHome is not null && !unattendedCoding)
+            {
+                review = driver.AcquireCleanContext(sourceHome);
+                TaskCleanContextStore.BindCodexCredential(sourceHome, review.TempHome);
+            }
         }
-        catch (ProviderProcessWaitExpiredException ex)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
         {
-            append("system", $"[runner] {RunCapacityWaitReasons.Expired}: {ex.Message}");
-            return (new ProcessResult(125, "", ex.Message) { RunnerFailureReason = RunCapacityWaitReasons.Expired }, false, true);
+            review?.Dispose();
+            const string reason = "Cannot create the Codex review auth.json symbolic link.";
+            append("system", $"[runner] {reason}");
+            return (new ProcessResult(125, "", reason), false, true);
         }
-        using var admission = acquired;
-        if (unattendedCoding) ProviderAdmissionState.Write(workerDirectory, new(Wait: null));
-        var sourceHome = cliType == CliSelection.CodexCli ? admission?.SourceHome : null;
-        using var processContext = sourceHome is not null && !unattendedCoding
-            ? driver.AcquireCleanContext(sourceHome) : null;
+        using var processContext = review;
         var cleanContext = borrowedCleanContext;
         if (cliType != CliSelection.GeminiCli && spec.ProviderFederation is null && cleanContext is null
             && processContext is null
@@ -425,6 +453,7 @@ internal static class CarWorkerExecution
             };
 
             captureResume = request.ResumeSessionId;
+            var credential = admission?.CaptureCodexCredential();
             var (run, error) = await driver.StartAsync(request, stopToken);
             if (run is null)
             {
@@ -481,14 +510,17 @@ internal static class CarWorkerExecution
             if (tokenLimit)
                 return (new ProcessResult(124, stdout.ToString(), "Resumed mechanical token ceiling reached"), true, false);
             captureInterrupted = exitCode != 0;
-            if (sourceHome is not null && ProviderAccessClassifier.ClassifyRun(exitCode,
-                    stdout.ToString(), stderr.ToString()).Kind == ProviderAccessEvidenceKind.AuthenticationFailure)
-                ProviderProcessAdmission.MarkCodexSignInInvalid(sourceHome);
+            var output = stdout.ToString();
+            var errors = stderr.ToString();
+            if (credential?.ShouldRetry(exitCode, output, errors,
+                    retryOnRefresh is not null && !stopToken.IsCancellationRequested,
+                    message => append("system", message)) == true)
+                retryOnRefresh?.Invoke();
             return (
                 new ProcessResult(
                     exitCode,
-                    stdout.ToString(),
-                    stderr.ToString(),
+                    output,
+                    errors,
                     recordsSignals ? signalRecorder?.ReadRecordedSignal(exitCode) : null),
                 false,
                 LaunchFailed: Volatile.Read(ref processStarted) == 0 || info.ProcessId <= 0);

@@ -4662,6 +4662,14 @@
           <td>The attachment request returned 404. The runner logged the exception locally. Lease recovery returned the card to Ready, leading to 19 claims in 50 minutes until the operator restored the file.</td>
           <td>Studio defers cleanup until delivery or discard. A 404 adds a notice to the prompt. Other start failures spend the existing preparation budget, which ends repeated failures in Escalated.</td>
         </tr>
+        <tr id="case-agt-5688-codex-renewal">
+          <td>2026-12-29</td>
+          <td><code>AGT-5688</code><br><span class="small">codex-renewal</span></td>
+          <td>The fixture CLI exited with an authentication failure after a concurrent credential refresh.</td>
+          <td>Two processes can attempt to use the same refresh token while one replaces the credential file.</td>
+          <td>The host retries once on the same entry when the credential changed. A second failure ends the run.
+            Only an unchanged failed generation receives an invalid marker. The successful retry returns its own result.</td>
+        </tr>
       </tbody>
     </table>
 

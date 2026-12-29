@@ -17,6 +17,8 @@ A persisted rollout decision takes precedence over its `Orchestration:Transition
 
 Task Server bootstrap reads `LISTEN_URL`, `STORE_PATH`, `BACKUP_PATH`, and `AUTH` ahead of their `TaskServer:` counterparts. These deployment variables appear on their own rows. The runner image starts the host in `--poll` mode.
 
+`RUNNER_CODEX_RUNS_PER_SIGN_IN` sets the number of heavy Codex processes per sign-in on a host. The default is 3. Use an integer from 1 to 6 on every service that shares that pool. Any other value stops runner startup. Host coding and review slots still apply.
+
 `Quota:TtlSeconds` (10 minutes) is how long a Claude or Codex host reading counts for admission near a limit. A reading counts for 45 minutes when every window reports a percentage and every percentage is below 70. An unconfirmed reading, for example after a run reported a usage limit, never gets the 45 minutes. A failed try leaves the last good reading valid until its own end. Both limits of the longer time are constants in [HostQuotaCoordinator.cs](../../contracts/TaskServer.Contracts/HostQuotaCoordinator.cs). Hosts still refresh a reading 150 seconds before `Quota:TtlSeconds` ends, after 7.5 minutes by default.
 
 `Read in many places` in the Source column marks a setting with more than 12 source files, and `Differs by caller` in the Default column marks a setting with more than 6 different fallbacks.
@@ -491,6 +493,7 @@ Task Server bootstrap reads `LISTEN_URL`, `STORE_PATH`, `BACKUP_PATH`, and `AUTH
 | <code>Runner:SteerTimeout:Enabled</code> | <code>true</code> | Default | Default | Default | [SteerTimeoutMonitor.cs](../../backend/Features/Runner/SteerTimeoutMonitor.cs), [SteerTimeoutMonitorHostedService.cs](../../backend/Features/Runner/SteerTimeoutMonitorHostedService.cs) |
 | <code>Runner:SteerTimeout:IntervalSeconds</code> | <code>20</code> | Default | Default | Default | [SteerTimeoutMonitorHostedService.cs](../../backend/Features/Runner/SteerTimeoutMonitorHostedService.cs) |
 | <code>Runner:SteerTimeout:TimeoutSeconds</code> | <code>120</code> | Default | Default | Default | [SteerTimeoutMonitor.cs](../../backend/Features/Runner/SteerTimeoutMonitor.cs) |
+| <code>RUNNER_CODEX_RUNS_PER_SIGN_IN</code> | <code>unset</code> | Default | Default | Default | [ProviderProcessAdmission.cs](../../cli-hosting/ProviderProcessAdmission.cs) |
 | <code>RUNNER_WORKDIR</code> | <code>unset</code> | Default | Default | Default | [QualityStudioRegistrationService.cs](../../backend/Features/QualityStudio/QualityStudioRegistrationService.cs) |
 | <code>RunnerLinks</code> | <code>[]</code> | Default | Default | Default | [ConnectivityManifestLoader.cs](../../backend/Features/Management/Connectivity/ConnectivityManifestLoader.cs), [LinkSupervisor.cs](../../backend/Features/Management/RunnerLinks/LinkSupervisor.cs), [appsettings.json](../../backend/appsettings.json) |
 | <code>RuntimeCompatibility:ArtifactRoot</code> | <code>unset</code> | <code>/run/runtime-compatibility</code> | Default | Default | [RuntimeCompatibilityStartupCheck.cs](../../backend/Features/Integration/IntegrationVerification/RuntimeCompatibilityStartupCheck.cs), [RuntimeRegistration.cs](../../backend/Features/Runtime/RuntimeRegistration.cs) |
@@ -808,6 +811,7 @@ Task Server bootstrap reads `LISTEN_URL`, `STORE_PATH`, `BACKUP_PATH`, and `AUTH
 | <code>RUNNER_CLIENT_ID</code> | <code>""</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
 | <code>RUNNER_CODEX_CLI_BIN</code> | <code>"codex"</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
 | <code>RUNNER_CODEX_IMAGE_TASKS</code> | <code>unset</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
+| <code>RUNNER_CODEX_RUNS_PER_SIGN_IN</code> | <code>unset</code> | Default | Default | Default | Default | [ProviderProcessAdmission.cs](../../cli-hosting/ProviderProcessAdmission.cs), [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
 | <code>RUNNER_CODEX_WEB_TASKS</code> | <code>unset</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
 | <code>RUNNER_COMMAND_SILENCE_WATCHDOG_SECONDS</code> | <code>600</code> | Default | Default | Default | Default | [DurableReviewProcess.cs](../../runner/DurableReviewProcess.cs), [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
 | <code>RUNNER_COMPOSE_SCENARIO_MIN_FREE_PERCENT</code> | <code>10</code> | Default | Default | Default | Default | [RunnerOptions.cs](../../runner/RunnerOptions.cs) |
@@ -932,6 +936,7 @@ Task Server bootstrap reads `LISTEN_URL`, `STORE_PATH`, `BACKUP_PATH`, and `AUTH
 | <code>OWNER_BOOTSTRAP_CODE</code> | <code>unset</code> | Default | Default | Default | [TaskServerBootstrapOptions.cs](../../task-server/TaskServerBootstrapOptions.cs) |
 | <code>OWNER_BOOTSTRAP_CODE_FILE</code> | <code>unset</code> | <code>/run/agent-studio-secrets/owner_bootstrap_code</code> | Default | <code>@OWNER_BOOTSTRAP_CODE_FILE@</code> | [TaskServerBootstrapOptions.cs](../../task-server/TaskServerBootstrapOptions.cs) |
 | <code>Quota:TtlSeconds</code> | <code>600</code> | Default | Default | Default | [Program.cs](../../task-server/Program.cs) |
+| <code>RUNNER_CODEX_RUNS_PER_SIGN_IN</code> | <code>unset</code> | Default | Default | Default | [ProviderProcessAdmission.cs](../../cli-hosting/ProviderProcessAdmission.cs) |
 | <code>STORE_PATH</code> | <code>unset</code> | <code>/var/lib/agent-orchestrator/store</code> | <code>/var/lib/agent-orchestrator/store</code> | <code>@STORE_PATH@</code> | [TaskServerBootstrapOptions.cs](../../task-server/TaskServerBootstrapOptions.cs) |
 | <code>STUDIO_AUTH_TOKEN</code> | <code>unset</code> | Default | Default | Default | [TaskServerBootstrapOptions.cs](../../task-server/TaskServerBootstrapOptions.cs) |
 | <code>STUDIO_AUTH_TOKEN_FILE</code> | <code>unset</code> | <code>/run/agent-studio-secrets/studio/studio_token</code> | <code>/run/secrets/studio_token</code> | <code>@STUDIO_AUTH_TOKEN_FILE@</code> | [TaskServerBootstrapOptions.cs](../../task-server/TaskServerBootstrapOptions.cs) |

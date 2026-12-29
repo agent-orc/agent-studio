@@ -221,7 +221,7 @@ public sealed class TaskLiveStatusProjection(
 
     private static string CapacityWaitSentence(string reason) => reason switch
     {
-        RunCapacityWaitReasons.CodexSignInBusy => "All Codex sign-ins on this host are in use.",
+        RunCapacityWaitReasons.CodexSignInBusy => "All places for Codex sign-ins on this host are in use.",
         RunCapacityWaitReasons.CodexSignInRequired => "No Codex sign-in on this host is valid.",
         RunCapacityWaitReasons.ClaudeParallelCap => "The host runs its maximum number of Claude processes.",
         _ => $"The host has no free sign-in ({reason}).",

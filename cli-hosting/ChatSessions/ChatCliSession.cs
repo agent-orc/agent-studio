@@ -59,7 +59,9 @@ internal sealed class CarChatCliSessionFactory(Func<CliOptions> options, ILogger
             if (cliType == CarCliTypes.Codex)
             {
                 var driver = runner.Get(CarCliTypes.Codex);
-                lease = request.CodexHome is { } home ? driver.AcquireCleanContext(home) : driver.AcquireCleanContext();
+                var source = request.CodexHome ?? AgentStudio.CliHosting.ProviderProcessAdmission.ForHost().EntryOne;
+                lease = driver.AcquireCleanContext(source);
+                AgentStudio.CliHosting.TaskCleanContextStore.BindCodexCredential(source, lease.TempHome);
             }
             var session = await runner.OpenSessionAsync(new CliSessionRequest
             {

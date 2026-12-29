@@ -208,7 +208,7 @@ public partial class GenericCliExecutionService
             networked: !SecurityProfiles.IsLocal(_configuration),
             admit: durableSpawner is null && CarOptionsCustomizer is null && CarAfterSpawnForTest is null ? startInfo =>
             {
-                var admission = ProviderProcessAdmission.ForHost();
+                var admission = ProviderProcessAdmission.ForHost(log: message => _logger.LogInformation("{Message}", message));
                 if (CliType == CliTypes.Codex) admission.MigrateLegacyCodexHome();
                 var lease = admission.AcquireAsync(CliType, heavy: true,
                     reason => _logger.LogInformation("CLI capacity wait: {Reason}", reason), ct).GetAwaiter().GetResult();

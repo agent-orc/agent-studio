@@ -4627,6 +4627,7 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
                 var key = capability.Key.Trim().ToLowerInvariant();
                 if (key.Length == 0 || string.IsNullOrWhiteSpace(capability.Category))
                     throw new ArgumentException("Capability key and category are required.");
+                capability.ValidateSignInPlaces();
                 return new Contract.CapabilityHealthDto(
                     key,
                     capability.Category.Trim().ToLowerInvariant(),
@@ -4659,7 +4660,8 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
                     ServiceAvailability: request.CredentialHealthVersion == 2 ? capability.ServiceAvailability : null,
                     CredentialHealth: request.CredentialHealthVersion == 2 ? capability.CredentialHealth : null,
                     Since: capability.Since,
-                    StatusSessionActive: capability.StatusSessionActive);
+                    StatusSessionActive: capability.StatusSessionActive,
+                    PlacesInUse: capability.PlacesInUse, PlaceLimit: capability.PlaceLimit);
             })
             .GroupBy(capability => capability.Key, StringComparer.Ordinal)
             .Select(group => group.Last())
@@ -5752,7 +5754,7 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
                     item.Codex!.AdvertisedAt,
                     item.Entries.Select(entry => new AgentStudio.OrchestrationDecisions.CodexSignInEntry(
                         Valid: entry.CredentialHealth != "invalid" && entry.Signal != "signed-out",
-                        Busy: entry.Signal == "busy")).ToArray()))
+                        Busy: entry.Signal == "busy", PlacesInUse: entry.PlacesInUse, PlaceLimit: entry.PlaceLimit)).ToArray()))
                 .ToArray();
         }
     }

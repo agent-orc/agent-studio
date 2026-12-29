@@ -172,7 +172,7 @@ describe('RemoteQueueStarvationBannerComponent', () => {
   describe('waiting reasons', () => {
     const SIGN_IN_BUSY = {
       code: 'codex-sign-in-busy', runnerId: 'agent-runner-01', runnerName: 'agent-runner-01',
-      reason: 'All Codex sign-ins on the connected hosts are in use.',
+      reason: 'All places for Codex sign-ins on the connected hosts are in use.',
     };
     // The live response of 2026-12-29 11:20 UTC, shortened as in the card.
     const LIVE = {
@@ -232,16 +232,16 @@ describe('RemoteQueueStarvationBannerComponent', () => {
 
     it('stays calm and links nothing while seven tasks wait for a free Codex sign-in', async () => {
       const view = await render({ items: items(1, 7, SIGN_IN_BUSY) });
-      expect(view.text('notice-bar-headline')).toBe('7 tasks wait: all Codex sign-ins are in use.');
-      expect(view.text('notice-bar-detail')).toBe('Work starts when one is free. You do not have to do anything.');
+      expect(view.text('notice-bar-headline')).toBe('7 tasks wait: all places for Codex sign-ins are in use.');
+      expect(view.text('notice-bar-detail')).toBe('Work starts when a place opens. You do not have to do anything.');
       expect(view.style).toBe('calm');
       expect(view.banner.querySelectorAll('a')).toHaveLength(0);
     });
 
     it('leads with the largest group, names the other on a second line, and warns when either needs a person', async () => {
       const view = await render({ items: [...LIVE.items, ...items(1, 4, SIGN_IN_BUSY)] });
-      expect(view.text('notice-bar-headline')).toBe('4 tasks wait: all Codex sign-ins are in use.');
-      expect(view.text('notice-bar-detail')).toBe('Work starts when one is free.');
+      expect(view.text('notice-bar-headline')).toBe('4 tasks wait: all places for Codex sign-ins are in use.');
+      expect(view.text('notice-bar-detail')).toBe('Work starts when a place opens.');
       expect(view.text('notice-bar-other-groups')).toBe('Also waiting: 1 task, no host offers the model gpt-6.3-astra. '
         + 'Repair the sign-in or the model access of the host. AGT-5530');
       expect(view.style).toBe('warning');
@@ -281,11 +281,11 @@ describe('RemoteQueueStarvationBannerComponent', () => {
     it('applies the project filter to the groups and their numbers', async () => {
       const snapshot = { items: [...items(1, 5, SIGN_IN_BUSY, 'Other'), ...items(10, 2, SIGN_IN_BUSY), ...LIVE.items] };
       const view = await render(snapshot, ['agent studio']);
-      expect(view.text('notice-bar-headline')).toBe('2 tasks wait: all Codex sign-ins are in use.');
+      expect(view.text('notice-bar-headline')).toBe('2 tasks wait: all places for Codex sign-ins are in use.');
       expect(view.links('queue-wait-task').map(([key]) => key)).toEqual(['AGT-10', 'AGT-11', 'AGT-5530']);
       view.fixture.componentRef.setInput('projects', ['Other']);
       view.fixture.detectChanges();
-      expect(view.text('notice-bar-headline')).toBe('5 tasks wait: all Codex sign-ins are in use.');
+      expect(view.text('notice-bar-headline')).toBe('5 tasks wait: all places for Codex sign-ins are in use.');
       expect(view.text('notice-bar-other-groups')).toBeNull();
     });
 

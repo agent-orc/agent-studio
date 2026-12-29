@@ -366,7 +366,7 @@ internal sealed class DurableLocalCliProcess
         DurableLocalCliResult result;
         try
         {
-            var admission = ProviderProcessAdmission.ForHost();
+            var admission = ProviderProcessAdmission.ForHost(log: message => Append("system", $"[taskboard] {message}"));
             if (spec.Provider == "codex") admission.MigrateLegacyCodexHome();
             using var lease = spec.Provider is { } provider
                 ? await admission.AcquireAsync(provider, heavy: true,

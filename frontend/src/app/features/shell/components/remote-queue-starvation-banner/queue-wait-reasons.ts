@@ -82,7 +82,7 @@ const SKILL_REASON: Pick<ReasonText, 'needsPerson' | 'place'> = { needsPerson: t
 const REASONS: Readonly<Record<string, ReasonText>> = {
   // Waits that end by themselves
   'codex-sign-in-busy': { needsPerson: false,
-    cause: 'all Codex sign-ins are in use', next: 'Work starts when one is free.' },
+    cause: 'all places for Codex sign-ins are in use', next: 'Work starts when a place opens.' },
   'claude-parallel-cap': { needsPerson: false,
     cause: 'all places for Claude runs are in use', next: 'Work starts when one is free.' },
   'quota-admission': { needsPerson: false,
