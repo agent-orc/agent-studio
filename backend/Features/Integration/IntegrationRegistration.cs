@@ -25,6 +25,7 @@ internal static class IntegrationRegistration
         registrations.AddSingleton<DeliveryIntegrationQueueBoard>();
         registrations.AddSingleton<MergeIntoDevelopRunner>();
         registrations.AddSingleton<PostMergeRunStore>();
+        registrations.AddSingleton<ProjectFaultRates>();
         registrations.AddSingleton<PostMergeGateScheduler>();
         registrations.AddSingleton<IIntegrationBranchHistory, GitIntegrationBranchHistory>();
         registrations.AddSingleton<PostMergeIncidentService>();

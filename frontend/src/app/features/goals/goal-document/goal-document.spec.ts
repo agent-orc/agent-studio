@@ -11,7 +11,7 @@ import { AuthSessionState } from '../../../services/auth.service';
 import { WORKBENCH_DECISION_CHANGE_MESSAGE, WORKBENCH_DECISION_HYDRATE_MESSAGE } from '../../../services/sandboxed-html.util';
 import { WorkbenchDecisionStore } from '../../../services/workbench-decision.store';
 import { DossierReportFrameComponent } from '../../dossier-reader';
-import { exampleDecisionDocument, examplePage, examplePageDocument } from '../testing/goal-page.fixture';
+import { exampleDecisionDocument, examplePage, examplePageDocument, exampleProgressDocument } from '../testing/goal-page.fixture';
 import { GoalDocumentComponent } from './goal-document';
 
 const URL = `/api/projects/PROJ-002/workbenches/${examplePage.id}`;
@@ -133,5 +133,18 @@ describe('GoalDocumentComponent', () => {
     const { host } = await mount(document);
     expect(host.querySelector('[data-testid="goal-decisions"]')!.querySelectorAll('button, input, textarea')).toHaveLength(0);
     expect(host.querySelector('[data-testid="dossier-rail-notice"]')!.textContent).toContain('closed');
+  });
+
+  it('counts the answers above the decisions and names who plans an answer without cards', async () => {
+    const { fixture, host, row } = await mount(exampleProgressDocument());
+    const counts = host.querySelector('[data-testid="goal-decision-counts"]')!;
+    expect(counts.textContent).toBe('4 decided, 1 in work, 1 live');
+    expect(counts.nextElementSibling!.localName).toBe('app-dossier-decision-rail');
+    expect(row('old-server').querySelector('app-dossier-decision-progress')).toBeNull();
+    const words = () => row('readers').querySelector('[data-testid="decision-progress-no-card"]')!.textContent;
+    expect(words()).toBe('No card yet. Harper plans it.');
+    fixture.componentRef.setInput('planner', 'Mira');
+    fixture.detectChanges();
+    expect(words()).toBe('No card yet. Mira plans it.');
   });
 });

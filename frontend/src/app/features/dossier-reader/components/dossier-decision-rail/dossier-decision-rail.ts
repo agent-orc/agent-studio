@@ -14,6 +14,7 @@ import {
   MAX_NOTE, addedNote, allConfirmed, canConfirm, choiceLabels, decisionCounts, extendNote, markedQuestions, type DecisionState,
 } from '../../models/decision-state.model';
 import { DossierDecisionCommentsComponent } from '../dossier-decision-comments/dossier-decision-comments';
+import { DossierDecisionProgressComponent } from '../dossier-decision-progress/dossier-decision-progress';
 
 /**
  * UI-1 (UI-D2): the decision rail of a Dossier. Open questions come first, each
@@ -27,8 +28,8 @@ import { DossierDecisionCommentsComponent } from '../dossier-decision-comments/d
   selector: 'app-dossier-decision-rail',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [CommentFieldComponent, DisclosureMarkerComponent, DossierDecisionCommentsComponent, NgTemplateOutlet, PendingButtonDirective,
-    StatusIndicatorComponent],
+  imports: [CommentFieldComponent, DisclosureMarkerComponent, DossierDecisionCommentsComponent, DossierDecisionProgressComponent, NgTemplateOutlet,
+    PendingButtonDirective, StatusIndicatorComponent],
   templateUrl: './dossier-decision-rail.html',
   styleUrl: './dossier-decision-rail.scss',
 })
@@ -53,6 +54,8 @@ export class DossierDecisionRailComponent {
   readonly headingLevel = input(3);
   /** What the last confirmation did to the cards of its options. */
   readonly cardStarts = input<DecisionCardStarts | null>(null);
+  /** Who plans the cards of an answer that names none; null leaves it to the document. */
+  readonly planner = input<string | null>(null);
 
   readonly mark = output<{ questionId: string; optionIds: string[] }>();
   readonly note = output<{ questionId: string; note: string }>();

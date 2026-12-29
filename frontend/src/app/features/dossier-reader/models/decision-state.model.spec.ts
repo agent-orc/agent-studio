@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { DocumentDecisionEntry, WorkbenchDecisionResponse, WorkbenchDocument } from '../../../models/project-docs.model';
 import {
   addedNote, allConfirmed, canConfirm, changedQuestion, choiceLabels, confirmationResponses, decisionCounts, decisionStates,
-  documentSettled, extendNote, markedQuestions, reportResponses, withChoice,
+  documentSettled, extendNote, markedQuestions, progressSummary, reportResponses, withChoice,
 } from './decision-state.model';
 
 const HTML = `<!DOCTYPE html><html><body>
@@ -158,5 +158,18 @@ describe('dossier decision states', () => {
     expect(changedQuestion(before, [own('window', ['window-7'])])).toBe('window');
     expect(changedQuestion(before, [own('window', ['window-30'], 'Note')])).toBe('window');
     expect(changedQuestion(before, before)).toBeNull();
+  });
+
+  it('carries the progress of an answer and never claims that an answer with cards has none', () => {
+    const progress = { step: 'in-work' as const, cards: [{ key: 'AGT-12', live: null }], heldBy: null };
+    const answers = [own('window', ['window-7']), own('ER-D2', ['A'])];
+    const known = decisionStates(doc([{ ...ENTRY, progress }, PROOF], answers));
+    expect(known.map(item => item.progress)).toEqual([progress, { step: 'decided', cards: [], heldBy: null }]);
+    expect(progressSummary(known)).toBe('2 decided, 1 in work, 0 live');
+
+    // A server without the field sends the cards of the option only.
+    const unknown = decisionStates(doc([{ ...ENTRY, optionCards: { 'window-7': [{ key: 'AGT-12' }] } }, PROOF], [answers[0]]));
+    expect(unknown.map(item => item.progress)).toEqual([null, null]);
+    expect(progressSummary(unknown)).toBe('1 decided, 0 in work, 0 live');
   });
 });

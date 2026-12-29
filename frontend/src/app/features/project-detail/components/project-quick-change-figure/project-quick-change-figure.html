@@ -1,0 +1,44 @@
+@if (panel(); as panel) {
+  @if (panel.status === 'error') {
+    <p class="quick-figure__notice" role="status" data-testid="quick-figure-notice">Quick changes: {{ panel.message }}</p>
+  }
+}
+@if (view(); as view) {
+  <section class="quick-figure" aria-labelledby="quick-figure-title" data-testid="quick-figure">
+    <header class="quick-figure__head">
+      <h2 id="quick-figure-title">Quick changes</h2>
+      <p>How sure it is that the live version has no fault the full check would find</p>
+    </header>
+    <dl class="quick-figure__facts">
+      @for (row of rows(); track row.target) {
+        <dt>{{ row.name }}</dt>
+        <dd class="quick-figure__target" data-testid="quick-figure-target">
+          <span class="quick-figure__line">
+            @if (row.percent === null) { <span>Not counted yet</span> } @else {
+              <strong>{{ row.percent }} % sure</strong>
+              @if (view.rate?.estimate) { &ngsp;<span class="quick-figure__muted">estimate</span> }
+            }
+            @if (row.state; as state) { &ngsp;<app-status-indicator [tone]="state.tone" [label]="state.label" testId="quick-figure-state" /> }
+          </span>&ngsp;
+          <span>{{ row.changes }}</span>
+        </dd>
+      }
+      <dt>Limits</dt>
+      <dd data-testid="quick-figure-limits">Goal {{ view.goal }} %. A change waits when the figure would be below {{ view.holdLine }} %</dd>
+      <dt>Last full check</dt>
+      <dd data-testid="quick-figure-check">
+        @if (view.lastFullCheckAtUtc; as at) { <time [attr.datetime]="at">{{ at | date:'d MMM y, HH:mm' }}</time> } @else { No full check yet }
+      </dd>
+      @if (view.rate; as rate) {
+        <dt>Fault rate</dt>
+        <dd data-testid="quick-figure-rate">
+          {{ rate.percent }} %.
+          <span class="quick-figure__muted">
+            @if (rate.estimate) { An estimate until 200 changes of the last 60 days have a full check; now {{ rate.changes }} }
+            @else { {{ rate.faults }} of {{ rate.changes }} changes in the last 60 days had a fault }
+          </span>
+        </dd>
+      }
+    </dl>
+  </section>
+}

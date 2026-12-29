@@ -1082,6 +1082,8 @@ reply with its proposals. Transcripts written before CH-7 load unchanged.
   answers the stored outcome, so approving twice creates one card. An
   approval that never finished (the backend stopped) is closed as `failed`
   after 10 minutes on the next approval, never run twice.
+  One exception is
+  [`member.presentation.set`](#own-look-and-voice-of-a-member-agt-5580).
 - `POST .../proposals/{proposalId}/reject` closes a `proposed` proposal.
 - `POST .../proposals/{proposalId}/undo` deletes the Backlog card an executed
   `card.create` made, through the same draft deletion as
@@ -1248,6 +1250,7 @@ arguments, context and run ID. The names are `card.create` in Backlog →
 `card.requeue`, `dossier.document` → `dossier.set`, `document.create` →
 `dossier.create`, `document.publish` → `dossier.publish`, `document.move` →
 `dossier.move`, `goal.set` → `goal.change`, `member.model.set` →
+`team-member.change-request`, `member.presentation.set` →
 `team-member.change-request`, `agent-rule.set` → `catalogue.change`, and
 `team.edit` → `team.edit`. A draft publish uses
 `document.publish`, including when the proposed effect is a lifecycle move.
@@ -1268,7 +1271,7 @@ a different settled choice returns 409, an invalid choice returns 400, an
 unavailable record returns 404, and the handler requires an Owner session
 and workspace administration. Configuration changes use the confirmation
 described below. The decision-record route replies with `409 chat-preview-required`
-for those changes.
+for those changes except for [rejecting a look and voice proposal](#own-look-and-voice-of-a-member-agt-5580).
 
 A People partner reply can carry `people-partner` references to the open
 monthly review records from the selected team. Their existing Team workflow
@@ -1280,6 +1283,52 @@ carry the same payload. Owner options are only sent with the Owner's HTTP
 reply or transcript. Member answer text is streamed as completed messages
 after stripping proposal blocks. Older turns have no decision references and
 Studio turns keep the CH-7 behavior.
+
+### Own look and voice of a member (AGT-5580)
+
+With `member.presentation.set` a member proposes to change how it writes and
+presents itself. The fields and limits are those of
+[look and voice](../system/contracts/team-definition.md#look-and-voice).
+
+| Argument | Content |
+|---|---|
+| `reason` | Required, at most 500 characters: what the member noticed |
+| `line`, `habit` | Optional text |
+| `tone` | Optional, any of the six sliders |
+| `answerLength` | Optional, any of `chat`, `alert`, `round` |
+
+- **Only for itself.** The server takes the member from the turn. It refuses a
+  proposal that names a member or has any other argument, also `voice`,
+  `portrait` and `presentationStyle`, and one that changes nothing.
+- **When.** The member needs an entry for `team-member.change-request` in the
+  team file, and the installation must write look and voice
+  (`TeamPresentation:Write`). Otherwise the kind is not offered. The member
+  instructions say to propose only after the Owner asked for the same kind of
+  change at least three times.
+- **The Owner always decides**, whatever right the team file gives. The
+  proposal shows old value, new value and reason in the chat, in the open
+  decisions and on the page of the decision. Nothing is saved before Approve.
+- **Style text.** The server makes `voice` from tone and habit and shows it as
+  one of the changed values.
+- **Approve** needs the [change preview](../system/contracts/change-impact.md)
+  and publishes through the team editor on the team version of the proposal.
+  When the team file changed since, the answer is `409 team-version-changed`,
+  nothing is applied, and the decision closes with the step
+  `chat-proposal-not-applied`. The member can propose again at once.
+  A concurrent approval gets `409 proposal-settled`. If Studio saves the team
+  but cannot confirm the linked choice, it returns `409 decision-changed`.
+- **An approval the backend stopped in** can be approved again after 10
+  minutes. The version check keeps it from saving twice.
+- **One at a time.** A member has at most one open proposal, and none for 14
+  days after a rejection. Its next grounds hold the last decision and, after a
+  rejection, `noNewProposalBefore`.
+
+Outside the chat, `GET /api/decision-records/{id}/chat-proposal` returns the
+proposal with its preview request to the Owner. Approve and Reject go to the
+proposal routes above. `resolve-chat-proposal` accepts only `reject` for this
+kind, including when the chat no longer has the proposal. While approval is
+running, this route returns `409 decision-changed` and says the approval is
+running. If rejection finishes first, approval leaves the team file alone.
 
 ### Second opinions (AGT-5103)
 

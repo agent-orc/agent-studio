@@ -330,11 +330,12 @@ already and never refreshes the task index.
 | `version` | `name` without a commit hash, `switchedAt` and `healthy` of the last recorded switch of this server. `healthy` is null while a switch runs or when none is recorded |
 | `subscriptions` | Per AI provider with a current weekly reading: `usedPercent` of the most used weekly window and `resetsAt`. A provider without a current reading is left out |
 | `recoveries` | Number of changes the Studio found after a crash that wait for a person to decide, without the trivial metadata files. `null` when it cannot be read or the caller may not see it |
+| `quickChanges` | At most 10 rows, the least sure first, one per target with quick changes (AGT-5585): `project`, `target` (`Beta` or `Master`), `percent`, `open`, `estimate` and `lastFullCheckAt`. `percent` is null until Studio counted the changes after its start. See [How sure the live version is](quick-changes.md#how-sure-the-live-version-is) |
 | `unavailable` | Names of the parts that could not be read |
 
 A part that cannot be read is `null` and named in `unavailable`; the route still
 answers 200 with the other parts. The names are `timeZone`, `running`, `counts`,
-`days`, `health`, `version`, `subscriptions` and `recoveries`. `health` can be
+`days`, `health`, `version`, `subscriptions`, `recoveries` and `quickChanges`. `health` can be
 named and still carry a value: then some of its checks did not answer, and `good` means only
 that the others found nothing.
 
@@ -660,6 +661,13 @@ members. Notices are not part of it.
       "dueAt": "2026-12-28T00:00:00Z", "dueReason": "The question asks for an answer by then."
     }
   ],
+  "answers": [
+    {
+      "id": "PROJ-1|cluster-plan|D-1", "project": "PROJ-1", "projectName": "Agent Studio",
+      "title": "When do the wikis move?", "answer": "On a weekday evening",
+      "answeredAt": "2026-12-27T06:00:00Z", "step": "in-work"
+    }
+  ],
   "unread": 0
 }
 ```
@@ -673,11 +681,13 @@ members. Notices are not part of it.
 | `heldCards`, `choices`, `recommended` | Other cards that wait for the answer and are not finished, the number of choices and the label of the recommended one. Absent when there is none. The recommendation for finished work is in the detail only. |
 | `dueAt`, `dueReason` | The date the server knows for the answer, as UTC time, and one short sentence that says what the date means. The sources are the due date of a decision card, document question or request of a team member, the planned milestone that an open waiting card works for, the end of the team permission (also for a team that stands still) and the expiry of an operator approval; the earliest one counts. A day without a time is midnight. Both are absent when the server knows no date; the age of a question is never one. |
 | `ownerReason` | Only for a finished card that the reader, as the Owner, must accept: the reason `sentence`, `selectable` (false while the card has an open question) and `checkHref`, the page of a later green full check. |
+| `answers` | The document questions answered in the last seven days, newest first, with the [step](decision-cards.md#how-far-the-cards-of-an-answer-are) of their cards. They wait for nobody and are in no count. The live state comes from the background refresh of the delivery facts; until it has run, a live answer reads as `checked`. A project whose cards or documents cannot be read shows no answers; `unread` does not count it for this. |
 | `unread` | Projects and documents that could not be read for this answer, for example before the wiki is loaded. Their questions are missing. |
 
 The answer stays below 60 KB. With many items it shortens the titles and texts
 together, and leaves `options` out when the titles get shorter than 80
-characters; it never drops an item.
+characters; it never drops an item. Old `answers` are left out when they do not
+fit beside the items.
 
 Read a decision request in full, with `optionNotes` for what each option leads
 to, from `GET /api/workspaces/{member.workspaceId}/team-members/items/{subjectKey}`.

@@ -4,6 +4,8 @@ import type { RegistryWorkspaceListItem } from '../../models/task.model';
 import { memberParticipant } from './chat-recipient';
 import type { ChatOpinionAnswer, ChatOpinionGroup, ChatVerdict, OrchestratorChatTurn } from './models/orchestrator.model';
 
+/** Stands for a member whose opinion names nobody. */
+export const UNKNOWN_MEMBER = 'Team member';
 const OWNER: ChatParticipant = { id: 'owner', name: 'Owner', kind: 'person', avatar: { initials: 'O', colorIndex: 1 } };
 const STANCE: Record<ChatVerdict['stance'], string> = { yes: 'Yes', no: 'No', conditional: 'Conditional' };
 
@@ -80,7 +82,7 @@ function decision(group: ChatOpinionGroup) {
 }
 
 function author(answer: ChatOpinionAnswer): ChatParticipant {
-  return answer.member ? memberParticipant(answer.member) : { id: answer.role, name: 'Team member', kind: 'agent' };
+  return answer.member ? memberParticipant(answer.member) : { id: answer.role, name: UNKNOWN_MEMBER, kind: 'agent' };
 }
 
 function libraryVerdict(verdict: ChatVerdict): OpinionVerdict {

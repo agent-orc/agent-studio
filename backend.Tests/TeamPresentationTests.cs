@@ -66,6 +66,8 @@ public sealed class TeamPresentationTests
         Assert.Empty(TeamDefinitionValidator.CheckStructure(Project, team));
         Assert.True(JsonNode.DeepEquals(Valid(), JsonNode.Parse(JsonSerializer.Serialize(team, TeamDefinition.Json))));
         Assert.Empty(Check(With("m.answerLength.round", "4")));
+        Assert.Empty(Check(With("m.answerLength.report", "1")));
+        Assert.Empty(Check(With("m.answerLength.report", "4")));
         Assert.Empty(Check(With("m.line", JsonSerializer.Serialize(new string('x', 90)))));
         Assert.Empty(Check(With("m.recipe", Recipe(2048))));
     }
@@ -99,7 +101,7 @@ public sealed class TeamPresentationTests
             data.Add("m.tone." + slider, "-1", "0 to 100 as tone." + slider);
             data.Add("m.tone." + slider, "101", "0 to 100 as tone." + slider);
         }
-        foreach (var place in new[] { "chat", "alert", "round" })
+        foreach (var place in new[] { "chat", "alert", "round", "report" })
         {
             data.Add("m.answerLength." + place, "0", "1 to 4 as answerLength." + place);
             data.Add("m.answerLength." + place, "5", "1 to 4 as answerLength." + place);
@@ -128,7 +130,7 @@ public sealed class TeamPresentationTests
     [Theory]
     [InlineData("chat")]
     [InlineData("alert")]
-    public void Only_the_round_may_have_no_answer_length(string place)
+    public void The_chat_and_the_alert_need_an_answer_length(string place)
     {
         var team = Valid();
         team["memberSettings"]!["cost"]!["presentation"]!["answerLength"]!.AsObject().Remove(place);
@@ -236,6 +238,44 @@ public sealed class TeamPresentationTests
     }
 
     [Fact]
+    public void A_full_window_leaves_out_its_oldest_commit_and_reads_only_what_the_versions_need()
+    {
+        var at = new DateTime(2026, 12, 28, 8, 0, 0, DateTimeKind.Utc);
+        TeamPresentationHistory.Commit[] Commits(int count) =>
+            [.. Enumerable.Range(0, count).Select(number => new TeamPresentationHistory.Commit($"c{number}", at.AddDays(-number), "Alex"))];
+        var reads = 0;
+        // The look changed once, at c3; every older commit of the window kept the look before it.
+        TeamDefinition Read(TeamPresentationHistory.Commit commit)
+        {
+            reads++;
+            return Parse(With("m.line", int.Parse(commit.Sha[1..]) <= 3 ? "\"New\"" : "\"Old\""));
+        }
+
+        Assert.Equal(["c3"], TeamPresentationHistory.Latest(Commits(TeamPresentationHistory.MaxCommits + 1), Read).Select(version => version.Version));
+        Assert.Equal(TeamPresentationHistory.MaxCommits, reads);
+        // The whole history fits: its first commit did set the look.
+        Assert.Equal(["c3", "c199"], TeamPresentationHistory.Latest(Commits(TeamPresentationHistory.MaxCommits), Read).Select(version => version.Version));
+
+        reads = 0;
+        var versions = TeamPresentationHistory.Latest(Commits(TeamPresentationHistory.MaxCommits + 1), commit =>
+        {
+            reads++;
+            return Parse(With("m.line", $"\"{commit.Sha}\""));
+        });
+        // Each version is known when the commit before it is read.
+        Assert.Equal((10, 11), (versions.Count, reads));
+    }
+
+    [Fact]
+    public void The_spoken_round_gets_the_voice_the_speed_and_the_length_of_the_member()
+    {
+        TeamMemberPresentationLookup Lookup(JsonNode team) =>
+            new(new Dictionary<string, string> { [Project.Path] = team.ToJsonString() }, Project.WorkspaceId, Project.ProjectId);
+        Assert.Equal(("Alto", 0.5m, 3), Lookup(With("m.answerLength.round", "3")).Speech("cost"));
+        Assert.Equal((null, null, null), Lookup(Valid()).Speech("lead"));
+    }
+
+    [Fact]
     public void The_project_team_comes_before_the_workspace_team_and_counts_only_its_members()
     {
         var files = new Dictionary<string, string>
@@ -267,6 +307,10 @@ public sealed class TeamPresentationTests
         Assert.Equal("Wording: Short and dry sentences. " + TeamMemberStyleNote.Limits,
             TeamMemberStyleNote.For(presentation, TeamMemberPlaceOfAnswer.Round));
         Assert.Contains("no fact, number, right or mark", TeamMemberStyleNote.Limits);
+        // A file of an earlier version has no report length: it means the full report. Without any length there is no rule.
+        Assert.Contains("Answer in full.", TeamMemberStyleNote.For(presentation, TeamMemberPlaceOfAnswer.Report));
+        Assert.Contains("Answer in one line.", TeamMemberStyleNote.For(new(AnswerLength: new(2, 2, Report: 1)), TeamMemberPlaceOfAnswer.Report));
+        Assert.Null(TeamMemberStyleNote.For(new(Habit: "A habit"), TeamMemberPlaceOfAnswer.Report));
         // Line, tone, habit and picture never reach the model on their own.
         Assert.Null(TeamMemberStyleNote.For(new("A line", new(Warmth: 90), "A habit", Portrait: Portrait), TeamMemberPlaceOfAnswer.Chat));
         Assert.Null(TeamMemberStyleNote.For(null, TeamMemberPlaceOfAnswer.Chat));

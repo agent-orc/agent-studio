@@ -3,6 +3,7 @@ import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components
 import { goalHref, teamHref } from '../../../../core/navigation/studio-route';
 import { initial, momentText } from '../../../../domain/team/team-brief';
 import { WORKSPACE_GOALS_ROUTE } from '../../goals-view/goals.model';
+import { MemberButtonComponent } from '../../../member-menu';
 import { MemberPictureComponent } from '../../member-picture/member-picture';
 import { dayText, nameList, type WorkGoal, type WorkStep } from '../team-work.model';
 
@@ -20,7 +21,7 @@ const STEP_TEXT: Readonly<Record<StepMark, string>> = { done: 'Done', missed: 'M
 /** The goals of the team: who works on them, how far they are and what was said last. */
 @Component({
   selector: 'app-work-goal-list',
-  imports: [MemberPictureComponent, StatusIndicatorComponent],
+  imports: [MemberButtonComponent, MemberPictureComponent, StatusIndicatorComponent],
   templateUrl: './goal-list.html',
   styleUrl: './goal-list.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -38,7 +39,7 @@ export class GoalListComponent {
   protected readonly goalsHref = computed(() =>
     teamHref({ kind: 'team', teamMemberId: WORKSPACE_GOALS_ROUTE, workspaceId: this.workspaceId() }));
   protected readonly rows = computed(() => this.goals().filter(goal => goal.kind === 'goal').map(goal => ({
-    id: `${goal.project} ${goal.key}`, title: goal.title, href: goalHref({ projectName: goal.project, goalKey: goal.key }),
+    id: `${goal.project} ${goal.key}`, project: goal.project, lead: goal.lead?.member ? { id: goal.lead.member, name: goal.lead.name } : null, title: goal.title, href: goalHref({ projectName: goal.project, goalKey: goal.key }),
     state: this.state(goal), initial: initial(goal.lead?.name ?? goal.title), people: this.people(goal),
     portraitUrl: this.portraits().get(goal.lead?.member ?? ''),
     steps: steps(goal.stepList ?? [], this.now()),
@@ -50,10 +51,11 @@ export class GoalListComponent {
     return STATES[goal.state] ?? { tone: 'neutral', label: 'Unknown' };
   }
 
+  /** What stands behind the name of a lead that is a member; any other name is part of it. */
   private people(goal: WorkGoal): string {
     const helpers = (goal.contributors ?? []).map(person => person.name);
     return [
-      goal.lead ? `${goal.lead.name} leads` : 'Nobody leads yet',
+      goal.lead?.member ? 'leads' : goal.lead ? `${goal.lead.name} leads` : 'Nobody leads yet',
       helpers.length ? `${nameList(helpers)} ${helpers.length === 1 ? 'helps' : 'help'}` : '',
       goal.due ? `due ${dayText(goal.due, this.now())}` : '',
     ].filter(Boolean).join(' · ');

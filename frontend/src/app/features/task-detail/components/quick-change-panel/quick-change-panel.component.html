@@ -8,8 +8,9 @@
       <p class="quick-change__text" data-testid="quick-change-failed-step">Failed step: <strong>{{ state.failedStep }}</strong></p>
     }
     @if (state.reason) { <p class="quick-change__text" data-testid="quick-change-reason">{{ state.reason }}</p> }
-    @if (state.beta) {
-      <a class="quick-change__text" data-testid="quick-change-beta" [href]="state.beta" target="_blank" rel="noopener noreferrer">Open Beta</a>
+    @if (state.inBeta) { <p class="quick-change__text" data-testid="quick-change-in-beta">{{ state.inBeta }}</p> }
+    @if (state.link; as link) {
+      <a class="quick-change__text" data-testid="quick-change-link" [href]="link.address" target="_blank" rel="noopener noreferrer">{{ link.text }}</a>
     }
     @if (state.pictures.length > 0) {
       <ul class="quick-change__pictures" data-testid="quick-change-pictures" aria-label="Pictures of the short check">

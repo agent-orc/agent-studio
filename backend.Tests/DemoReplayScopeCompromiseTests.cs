@@ -336,12 +336,12 @@ public sealed class DemoReplayScopeCompromiseTests : IDisposable
 
     private static HttpClient NewClient(WebApplicationFactory<Program> factory, bool cookies = false)
     {
-        var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        // A cookie client plays the Studio page: the Owner confirms each enrollment, and it sends its Origin (AGT-3230).
+        var client = cookies ? factory.CreateStepUpClient(arrangeAccess: true) : factory.CreateClient(new WebApplicationFactoryClientOptions
         {
             BaseAddress = new Uri("https://studio.test"),
-            HandleCookies = cookies,
+            HandleCookies = false,
         });
-        // A cookie client plays the Studio page, which sends its Origin (AGT-3230).
         if (cookies) client.DefaultRequestHeaders.Add("Origin", "https://studio.test");
         return client;
     }

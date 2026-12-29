@@ -37,6 +37,8 @@ export class DecideListService {
 
   readonly items = computed(() => (this.answer()?.items ?? [])
     .filter(item => this.answered().get(item.occurrenceId) !== item.waitingSince));
+  /** The answers of the last seven days; no count and no walk has them. */
+  readonly recentAnswers = computed(() => this.answer()?.answers ?? []);
   readonly unread = computed(() => this.answer()?.unread ?? 0);
   /** A read that failed keeps an earlier list on the screen. */
   readonly state = computed(() => this.answer() ? 'ready' : this.failure() ?? 'loading');

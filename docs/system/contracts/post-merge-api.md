@@ -25,11 +25,11 @@ Use the returned stable `projectId` as `{project}`.
 
 | Method and suffix | Runner scope | Request and response |
 |---|---|---|
-| `GET` (prefix itself) | `runner.claim` | No body. `200` with an array of `{projectId, project, repositoryUrl, branch}`, where `project` is the display name. Only bound, non-archived fast or balanced projects with a repository locator are offered. An ineligible coding instance receives an empty array. |
+| `GET` (prefix itself) | `runner.claim` | No body. `200` with an array of `{projectId, project, repositoryUrl, branch}`, where `project` is the display name. Only bound, non-archived fast or balanced projects with a repository locator are offered. An ineligible coding instance receives an empty array. Projects whose live version is [below its goal](../../operations/quick-changes.md#the-full-check-comes-first) come first (AGT-5585); take work in this order. |
 | `POST /{project}/claim` | `runner.claim` | Send `{repositoryUrl, branch, readTip, occupiedSlots, loadPerCore, recoveryOwner?, placementOnly?, maxLoadPerCore?, dedicated?}`. The locator and branch must match discovery, `readTip` is the 40-hex commit from a successful authenticated branch probe, `occupiedSlots` is a nonnegative integer counting the claiming runner's own coding slots (AGT-5344), and `loadPerCore` is a nonnegative number or null. Supply `recoveryOwner` only when resuming a local receipt journal. The optional boolean `placementOnly` defaults to false. The optional `maxLoadPerCore` is the claiming host's own load limit from 0.1 to 4.0 and defaults to 0.5; a value outside the range is refused. The optional boolean `dedicated` defaults to false, see [Dedicated host](#dedicated-host-and-load-limit). `200` returns `{id, expiresAtUtc, placementOnly}`. `204` means no grant, including contention or failed admission. `404` means the project is unavailable to the caller or has no eligible target. |
 | `POST /{project}/grant` | `runner.lease` | No body. `200` returns the same grant ID and permissions with a renewed expiry. A stale or missing grant, stale registration or an unavailable envelope returns `409`. |
 | `POST /{project}/grant?release=true` | `runner.lease` | No body. `204` releases the current grant or acknowledges a stale or repeated release without affecting its successor. |
-| `GET /{project}` | `runner.claim` | `200` returns `PostMergeProjectState`, including pending window, active and historical receipts, test selection, quarantines and holds. A coding instance without current custody receives `409`. |
+| `GET /{project}` | `runner.claim` | `200` returns `PostMergeProjectState`, including pending window, active and historical receipts, test selection, quarantines and holds. While the live version of the project is below its goal, `windowMaxMerges` is 1 and `windowSuites` is `routine` (AGT-5585). A coding instance without current custody receives `409`. |
 
 Studio validates the probe fields against the registered target. The coding host
 performs the authenticated Git probe with its own repository credentials. After
@@ -64,8 +64,15 @@ With free coding capacity the server can grant execution custody. When coding
 capacity is unavailable and a connected post-merge gate is available, Studio
 can issue `placementOnly: true` so the owner can observe and queue work.
 A runner can explicitly request `placementOnly: true` when coding admission
-is unavailable or it is already handling a suite, even when no gate is connected. Receipts and closures from
-that grant receive `409`. When placement returns `run`, a placement-only holder
+is unavailable or it is already handling a suite, even when no gate is connected.
+While a run is active, a claim whose `recoveryOwner` is the custody owner of that
+run on the same host can receive this grant too, without waiting for the takeover
+bound (AGT-5652). Closures and run writes from a placement-only grant receive
+`409`, with one exception: Studio accepts a `green`, `red` or `inconclusive`
+receipt of the project's active run when the grant's host is its execution host
+and `X-Post-Merge-Owner` and `X-Post-Merge-Fence` match its custody. A replay
+after that receipt was recorded receives `409`; the project state then lists the
+run. When placement returns `run`, a placement-only holder
 releases the grant and defers execution to a later claim with execution
 permission. Older stored grants without `placementOnly` load with their
 original execution permissions.
@@ -145,7 +152,7 @@ the coding role's claim protocol for scheduled execution.
 | `POST /{project}/placement?kind=window` | `runner.completion` | Same observation body. `kind` is `window` by default or `nightly`. `200` returns `{executor, reason, subjectId}`. The executor is `gate` for a queued or existing gate subject, `run` for coding fallback, or `closed` for a closed obligation. The subject ID is set for gate placement. Invalid tip or kind returns `400`. |
 | `POST /{project}/close-window` | `runner.completion` | `{tipSha, closedAtUtc, reason}`. `204` closes the matching pending tip. A stale tip or invalid reason returns `409`. |
 | `POST /{project}/escalation-check` | `runner.completion` | No body. `204` acknowledges the overdue-window check. |
-| `POST /{project}/runs` | `runner.completion` | A `PostMergeRunRecord`. Existing `X-Post-Merge-Owner`, `X-Post-Merge-Fence`, and renew/recover headers still apply to exact-tip receipt custody. `200` returns project state after recording, or custody for renewal or recovery. `400` marks invalid evidence or headers and `409` marks stale or competing custody. For coding grants Studio records the registered host ID as `executionHost`. Studio also sets the optional `hostEnvelopeUnavailable` field on a terminal receipt when the registered host reports an unavailable envelope. The accepted receipt retains this observation across retries. |
+| `POST /{project}/runs` | `runner.completion` | A `PostMergeRunRecord`. Existing `X-Post-Merge-Owner`, `X-Post-Merge-Fence`, and renew/recover headers still apply to exact-tip receipt custody. `200` returns project state after recording, or custody for renewal or recovery. `400` marks invalid evidence or headers and `409` marks stale or competing custody. A placement-only grant can only deliver the terminal receipt described under [Discovery and custody](#discovery-and-custody). For coding grants Studio records the registered host ID as `executionHost`. Studio also sets the optional `hostEnvelopeUnavailable` field on a terminal receipt when the registered host reports an unavailable envelope. The accepted receipt retains this observation across retries. |
 
 Studio's project read `GET /api/projects/{project}/post-merge-runs` requires
 project read access. It returns `200` with newest-first summaries

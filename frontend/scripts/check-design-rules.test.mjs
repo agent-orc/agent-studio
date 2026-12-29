@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { check, findings, leftAccent, rawSpacing } from './check-design-rules.mjs';
+import { check, findings, leftAccent, panelBaselineGrowth, rawSpacing } from './check-design-rules.mjs';
 import { validateRules, validateRulesFile } from './design-rules-file.mjs';
 import { checkDesignSkill, checkDesignSkillFile, updateDesignSkill } from './generate-design-skill.mjs';
 
@@ -93,6 +93,16 @@ test('new debt and a grown baseline fail; removals pass', () => {
   assert.deepEqual(check([], baseline, [baseline]), []);
   assert.equal(check(rows.concat(findings('a.scss', '.b { gap: 4px; }')), baseline).length, 1);
   assert.equal(check(rows, baseline, [{ ...baseline, spacing: {} }]).length, 1);
+});
+
+test('DR-29 permits only the same page, width, element and number of occurrences', () => {
+  const table = 'on canvas table#projects';
+  const original = { 'wiki@390': [table] };
+  assert.deepEqual(panelBaselineGrowth(original, []), []);
+  assert.deepEqual(panelBaselineGrowth({}, [original]), []);
+  assert.deepEqual(panelBaselineGrowth(original, [original]), []);
+  const changed = { 'wiki@390': [table, table, 'on canvas ul#links'], 'wiki@1280': [table], 'new@390': [table] };
+  assert.equal(panelBaselineGrowth(changed, [original]).length, 4);
 });
 
 // Acceptance: a raw colour in a new component file fails the frontend lint and

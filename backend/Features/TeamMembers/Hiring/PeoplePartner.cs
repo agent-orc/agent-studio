@@ -72,7 +72,7 @@ internal sealed class PeoplePartner(TeamMemberCatalogue catalogue, TeamDefinitio
     {
         var receipts = scheduling.Receipts(scope.WorkspaceId).Where(row => row.InstanceId == member.InstanceId &&
                 row.WakeCause == "base-rhythm" && row.TriggerKinds.Contains("cadence") &&
-                row.ClaimedAtUtc >= member.ActivatedAt && row.ActivationRevision == member.ActivationRevision)
+                row.ClaimedAtUtc >= member.ActivatedAt && member.SameTerms(row.ActivationRevision))
             .Select(row => row.Key).ToHashSet(StringComparer.Ordinal);
         return reports.List(scope.WorkspaceId).Where(report => report.InstanceId == member.InstanceId &&
                 report.State == "shadow" && report.PublishedAtUtc >= member.Hiring!.ReviewFromUtc &&

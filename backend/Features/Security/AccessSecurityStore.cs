@@ -829,15 +829,16 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
         }
     }
 
-    public (StudioUser User, string TemporaryPassword) CreateUser(CreateUserRequest request, string? actingUserId = null)
+    public (StudioUser User, string TemporaryPassword) CreateUser(CreateUserRequest request, HumanPrincipal owner)
     {
+        var actingUserId = owner.User.Id;
         ValidateUsername(request.Username);
         var grants = InitialGrants(request.Role, request.Projects, request.Bindings);
         var temporary = string.IsNullOrWhiteSpace(request.TemporaryPassword) ? GenerateTemporaryPassword() : request.TemporaryPassword;
         ValidatePassword(temporary, request.Username);
         lock (_gate)
         {
-            var state = StateLocked();
+            var state = Copy(StateLocked());
             var username = NormalizeUsername(request.Username);
             if (state.Users.Any(x => x.Username == username)) throw new SecurityOperationException(409, "username-exists", "Username already exists.");
             var now = Now;
@@ -848,6 +849,7 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
                 Projects = NormalizeProjects(request.Projects), PasswordHash = _hashPassword(temporary),
                 MustChangePassword = true, CreatedAt = now, PasswordChangedAt = now
             };
+            ConsumeStepUpLocked(state, owner, StepUpActions.UserCreate, "Verify a second factor before creating a user.");
             state.Users.Add(user);
             (user, var bindings) = AddUserGrantsLocked(state, user, grants, actingUserId);
             SaveLocked(state);
@@ -856,13 +858,14 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
         }
     }
 
-    public (StudioUser User, string Token, DateTime ExpiresAt) InviteUser(InviteUserRequest request, string? actingUserId = null)
+    public (StudioUser User, string Token, DateTime ExpiresAt) InviteUser(InviteUserRequest request, HumanPrincipal owner)
     {
+        var actingUserId = owner.User.Id;
         ValidateUsername(request.Username);
         var grants = InitialGrants(request.Role, request.Projects, request.Bindings);
         lock (_gate)
         {
-            var state = StateLocked();
+            var state = Copy(StateLocked());
             var username = NormalizeUsername(request.Username);
             if (state.Users.Any(x => x.Username == username))
                 throw new SecurityOperationException(409, "username-exists", "Username already exists.");
@@ -878,6 +881,7 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
             var id = Guid.NewGuid().ToString("N");
             var token = Issued($"inv.{id}.{PasswordSecretHasher.RandomToken()}");
             var expiresAt = now.AddHours(24);
+            ConsumeStepUpLocked(state, owner, StepUpActions.UserInvite, "Verify a second factor before inviting a person.");
             state.Users.Add(user);
             (user, var bindings) = AddUserGrantsLocked(state, user, grants, actingUserId);
             state.Invitations.Add(new StudioInvitation
@@ -950,8 +954,9 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
     /// included, leaves the state untouched. Bindings change only when the
     /// legacy role, projects, or approvals differ from the current summary.
     /// </summary>
-    public StudioUser UpdateUser(string id, UpdateUserRequest request, string actingUserId)
+    public StudioUser UpdateUser(string id, UpdateUserRequest request, HumanPrincipal owner)
     {
+        var actingUserId = owner.User.Id;
         lock (_gate)
         {
             var next = Copy(StateLocked());
@@ -967,9 +972,12 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
             };
             var bindings = LegacyRoleBindings(next, user, request,
                 grant => NewBinding(IamPrincipalKind.User, id, grant, IamBindingSources.RoleAssignment, actingUserId));
+            var widens = AccessWideningPolicy.User(UserSubjectLocked(next, id), user.Disabled, disabled, next.RoleBindings.ToList(), bindings);
             var users = next.Users.Select(candidate => candidate.Id == id ? renamed : candidate).ToList();
             var previous = next.RoleBindings.Where(binding => binding.PrincipalKind == IamPrincipalKind.User && binding.PrincipalId == id).ToList();
             CommitIamLocked(next, users, bindings ?? next.RoleBindings.ToList(), next.Groups.ToList(), actingUserId);
+            if (widens)
+                ConsumeStepUpLocked(next, owner, StepUpActions.UserAccessWiden, "Verify a second factor before giving a user more access.");
             if (disabled) next.Sessions.RemoveAll(x => x.UserId == id);
             var ended = disabled && !user.Disabled
                 ? EndSessionsConfirmedByUserLocked(next, id, actingUserId, "confirming person disabled")
@@ -994,15 +1002,17 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
         }
     }
 
-    public (StudioUser User, string TemporaryPassword) ResetPassword(string id, PasswordResetRequest request, string? actingUserId = null)
+    public (StudioUser User, string TemporaryPassword) ResetPassword(string id, PasswordResetRequest request, HumanPrincipal owner)
     {
+        var actingUserId = owner.User.Id;
         var temporary = string.IsNullOrWhiteSpace(request.TemporaryPassword) ? GenerateTemporaryPassword() : request.TemporaryPassword;
         lock (_gate)
         {
-            var state = StateLocked();
+            var state = Copy(StateLocked());
             var user = state.Users.FirstOrDefault(x => x.Id == id)
                 ?? throw new SecurityOperationException(404, "user-not-found", "User not found.");
             ValidatePassword(temporary, user.Username);
+            ConsumeStepUpLocked(state, owner, StepUpActions.UserPasswordReset, "Verify a second factor before resetting a password.");
             var updated = user with { PasswordHash = _hashPassword(temporary), PasswordChangedAt = Now, MustChangePassword = true };
             state.Users[state.Users.IndexOf(user)] = updated;
             state.Sessions.RemoveAll(x => x.UserId == id);
@@ -1013,7 +1023,7 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
         }
     }
 
-    public (RunnerEnrollment Enrollment, string Code) CreateEnrollment(RunnerEnrollmentRequest request)
+    public (RunnerEnrollment Enrollment, string Code) CreateEnrollment(RunnerEnrollmentRequest request, HumanPrincipal owner)
     {
         if (string.IsNullOrWhiteSpace(request.Name)) throw new SecurityOperationException(400, "name-required", "Runner name is required.");
         var scopes = ValidateScopes(request.Scopes);
@@ -1029,7 +1039,13 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
             // SM-9: an explicit project set; none named means none granted.
             Projects = NormalizeProjects(request.Projects)
         };
-        lock (_gate) { var state = StateLocked(); state.Enrollments.Add(enrollment); SaveLocked(state); }
+        lock (_gate)
+        {
+            var state = Copy(StateLocked());
+            ConsumeStepUpLocked(state, owner, StepUpActions.RunnerEnrollmentCreate, "Verify a second factor before creating an enrollment code.");
+            state.Enrollments.Add(enrollment);
+            SaveLocked(state);
+        }
         return (enrollment, code);
     }
 
@@ -1258,11 +1274,11 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
         }
     }
 
-    public (RunnerServiceIdentity Runner, RunnerCredential Credential, string Secret) RotateRunner(string runnerId, RunnerRotateRequest request)
+    public (RunnerServiceIdentity Runner, RunnerCredential Credential, string Secret) RotateRunner(string runnerId, RunnerRotateRequest request, HumanPrincipal owner)
     {
         lock (_gate)
         {
-            var state = StateLocked();
+            var state = Copy(StateLocked());
             var runner = state.Runners.FirstOrDefault(x => x.Id == runnerId && x.RevokedAt is null)
                 ?? throw new SecurityOperationException(404, "runner-not-found", "Runner not found.");
             var scopes = ValidateScopes(request.Scopes ?? runner.Credentials.LastOrDefault(x => x.RevokedAt is null)?.Scopes);
@@ -1270,6 +1286,7 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
             if (engineIdentity != scopes.Contains(RunnerScopes.Orchestration, StringComparer.Ordinal))
                 throw new SecurityOperationException(400, "invalid-scope",
                     "Credential rotation cannot change a service principal's kind.");
+            ConsumeStepUpLocked(state, owner, StepUpActions.RunnerCredentialIssue, "Verify a second factor before issuing a runner credential.");
             // Rotation keeps the previous credential until the Owner revokes it (overlap);
             // the new one starts the default lifetime unless the request names one.
             var made = NewRunnerCredential(runnerId, scopes, request.ExpiresAt ?? DefaultRunnerCredentialExpiry());
@@ -1281,14 +1298,16 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
     }
 
     /// <summary>Replaces the projects a runner is bound to; this also ends a pre-binding notice.</summary>
-    public RunnerServiceIdentity UpdateRunnerProjects(string runnerId, IReadOnlyList<string>? projects)
+    public RunnerServiceIdentity UpdateRunnerProjects(string runnerId, IReadOnlyList<string>? projects, HumanPrincipal owner)
     {
         lock (_gate)
         {
-            var state = StateLocked();
+            var state = Copy(StateLocked());
             var runner = state.Runners.FirstOrDefault(x => x.Id == runnerId && x.RevokedAt is null)
                 ?? throw new SecurityOperationException(404, "runner-not-found", "Runner not found.");
             var updated = runner with { Projects = NormalizeProjects(projects) };
+            if (AccessWideningPolicy.RunnerProjects(runner.Projects, updated.Projects))
+                ConsumeStepUpLocked(state, owner, StepUpActions.RunnerProjectsAdd, "Verify a second factor before giving a runner more projects.");
             state.Runners[state.Runners.IndexOf(runner)] = updated;
             SaveLocked(state);
             return updated;

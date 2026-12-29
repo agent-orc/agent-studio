@@ -2539,7 +2539,8 @@ public partial class ProjectRunner
                 jobFolderPath: info.FolderPath,
                 permissionMode: permissionMode,
                 contextMode: contextMode,
-                ct: CancellationToken.None);
+                ct: CancellationToken.None,
+                webAccess: RunWebAccess.Decide(resolver.CliType, info.Mode, info.AllowWebAccess));
 
             if (execution == null)
             {
@@ -3727,6 +3728,7 @@ public partial class ProjectRunner
                 // Keep the admitted session event truthful about the fallback.
                 admittedSessionReason = why;
             }
+            var webAccess = RunWebAccess.Decide(cli.CliType, info.Mode, info.AllowWebAccess);
             // Preparation can take minutes while this run still owns its lease.
             // A stop acknowledged during that gap must win before the CLI starts.
             var startStopGate = localAuthorityTaskKey is null
@@ -3765,7 +3767,8 @@ public partial class ProjectRunner
                         permissionMode: permissionMode,
                         contextMode: contextMode,
                         environment: activeRunForSpawn?.Preparation?.Environment,
-                        ct: ct);
+                        ct: ct,
+                        webAccess: webAccess);
                 }
             }
             finally { startStopGate?.Release(); }
@@ -3871,6 +3874,7 @@ public partial class ProjectRunner
                 Cli = cli.CliType,
                 Model = execution.Model ?? runModel,
                 ThinkingLevel = execution.ThinkingLevel ?? runThinkingLevel,
+                WebAccess = webAccess,
                 ExecutionLocation = new TaskExecutionLocation
                 {
                     State = TaskExecutionStates.LocalRunning,

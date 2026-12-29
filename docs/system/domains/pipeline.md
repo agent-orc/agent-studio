@@ -525,7 +525,11 @@ The window still closes on its merge-count
 or age threshold. The fallback runs sequentially inside the existing worker
 test envelope. Its receipt retains the execution host, starting occupancy,
 starting load and peak load. Gate queue ordering uses attempt
-creation time first, with merge precedence only at the same instant. Both
+creation time first, with merge precedence only at the same instant. While the
+live version of a project is
+[below its goal](../../operations/quick-changes.md#the-full-check-comes-first)
+(AGT-5585), `PostMergeGateScheduler.MaintainAsync` queues older checks of other
+projects that still wait again behind the check of that project. Both
 authorities scan bounded pages of 32 in that order until eligible work is found,
 so later arrivals cannot indefinitely overtake either queue. The daemon keeps
 two durable flights and continues claiming while ordinary execution is active.
@@ -838,6 +842,24 @@ is current, and after successful settlement. A coding host first reacquires a
 project grant if that grant expired. It can use its persisted custody owner
 to recover its current run before the four-hour or fourteen-hour takeover
 bounds. A changed terminal receipt cannot replace recorded evidence.
+
+An interrupted run also ends on a host that stays busy (AGT-5652). A stored
+terminal result needs no coding slot: the next poll stops leftover processes of
+the run and delivers the result with a placement-only grant, for window and
+nightly runs. Studio accepts it only for the active run of the project, from
+its execution host, with the owner and fence of its custody. Every other write
+of a run still requires an execution grant. After a `5xx` answer or a connection
+error the journal stays and the next poll delivers again. If Studio had
+recorded the result and only the acknowledgement was lost, that poll reads this
+from the project state and archives the journal.
+
+A journal without a terminal result, or one whose start Studio never
+acknowledged, needs a coding slot. With a placement-only grant the host reserves
+one as for a due window, under the same bounds, and logs
+`recovery of run <id> waits for a coding slot: <reason>`. It logs again when the
+reason changes; a new number in the same reason is not a change. While another
+project's run is active, the host reports that run as the reason and reserves
+nothing. An interrupted nightly does not preempt an active nightly.
 
 Recovery reconstructs the original plan and per-test ledger from saved raw
 command results. It reuses completed commands only when the saved workspace
@@ -3787,12 +3809,26 @@ comparison before Quality Studio's verdict contract can decide a review.
   of changed types. The selector reads both sides of renames and the old side
   of deletions, groups partial classes, and excludes `MachineBound` cases.
   Process-reference checks and the fixed review base remain outside the trial
-  budget. The budget covers 32 distinct test-source files added by direct type
-  references across all affected .NET test projects. It counts matching test
-  sources for a partial class. A match in a helper part alone counts the test
-  sources it selects. If the set is larger, the pilot omits the whole optional
-  set. The selection audit and review-plan
-  log record the paths and the post-merge routine suite obligation.
+  budget. Across all affected .NET test projects, the review spends up to
+  **10 minutes of estimated test time** on optional direct references. For
+  each matching source file, add the reciprocal of the number of test files
+  that name each matched changed type. Divide that sum by one plus the
+  file's estimated minutes. Try higher scores first, breaking ties by ordinal
+  repository path. Skip files that exceed the remaining time and continue
+  through the list. Mandatory checks consume none of this allowance.
+  The source estimate counts xUnit cases, including inline theory rows and
+  one row per runtime data attribute. A case costs 2.4 seconds when its class
+  or a base class starts a server host and 0.2 seconds otherwise (measurements
+  on 28 December 2026). Class filters run merged partial classes and nested
+  classes. Each nested class contributes cases at its own rate to the file
+  estimate. A match in a helper part alone selects its test sources. Long
+  filters split across commands. The measurement pilot uses the same ranking
+  and time limit.
+  The selection audit lists selected and deferred paths with their estimates.
+  The review report gives a count and an estimated duration for each group
+  alongside the limit. In shadow mode the selected total includes every
+  optional file retained by prior filters, even when it exceeds the pilot limit.
+  Deferred tests run in the post-merge routine suite.
   The default adds the eligible pilot checks and preserves existing class
   selections. The log compares the two scopes on each delivery.
   `RemoteReview:UseBudgetedDotNetScope=true` enables replacement of the prior

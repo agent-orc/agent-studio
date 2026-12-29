@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using AgentStudio.TaskServer.Contracts;
 using AgentStudio.TestSupport;
 using CodingAgentRunner.Abstractions;
 using Microsoft.Extensions.Configuration;
@@ -203,6 +204,43 @@ public sealed class BackendCarExecutionParityTests : IDisposable
 
         using var capture = await ReadCaptureAsync(run.CapturePath);
         Assert.Equal(prompt.Length, capture.RootElement.GetProperty("stdinChars").GetInt32());
+    }
+
+    [SkippableTheory]
+    [InlineData("claude", TaskModes.Coding, false)]
+    [InlineData("claude", TaskModes.Research, false)]
+    [InlineData("claude", TaskModes.Coding, true)]
+    [InlineData("claude", TaskModes.Research, true)]
+    [InlineData("codex", TaskModes.Coding, false)]
+    [InlineData("codex", TaskModes.Research, false)]
+    [InlineData("codex", TaskModes.Coding, true)]
+    [InlineData("codex", TaskModes.Research, true)]
+    public async Task Local_launch_arguments_follow_the_web_access_of_the_card(string cli, string mode, bool allowWebAccess)
+    {
+        RequireNode();
+        var level = RunWebAccess.Decide(cli, mode, allowWebAccess);
+        var run = await StartFixtureAsync(Fixture.Load($"p1-happy-done.{cli}.fixture"), new RunSettings { WebAccess = level });
+        await run.Finished.WaitAsync(TimeSpan.FromSeconds(20));
+
+        var argv = run.Spawner.PreparedArgv!;
+        var readOnly = level == RunWebAccess.ReadOnly;
+        if (cli == CliTypes.Claude)
+        {
+            Assert.Equal(level == RunWebAccess.NoWeb, argv.Contains("--disallowedTools"));
+            Assert.Equal(!readOnly, argv.Contains("--dangerously-skip-permissions"));
+            if (readOnly)
+            {
+                AssertOption(argv, "--tools", RunWebAccess.ClaudeReadOnlyTools);
+                AssertOption(argv, "--allowedTools", $"WebSearch,WebFetch,Edit(/{run.ResultsDirectory}/**)");
+                AssertOption(argv, "--permission-mode", "dontAsk");
+            }
+        }
+        else
+        {
+            Assert.Equal(level == RunWebAccess.NoWeb, argv.Contains("web_search=\"disabled\""));
+            AssertOption(argv, "--sandbox", readOnly ? "workspace-write" : "danger-full-access");
+            Assert.Equal(readOnly, run.Spawner.PreparedWorkingDirectory == run.ResultsDirectory);
+        }
     }
 
     [SkippableFact]
@@ -630,7 +668,8 @@ public sealed class BackendCarExecutionParityTests : IDisposable
             thinkingLevel: settings.ThinkingLevel,
             jobFolderPath: jobFolder,
             permissionMode: settings.PermissionMode,
-            contextMode: CliContextModes.Shared);
+            contextMode: CliContextModes.Shared,
+            webAccess: settings.WebAccess);
 
         Assert.Null(error);
         Assert.NotNull(started);
@@ -681,6 +720,7 @@ public sealed class BackendCarExecutionParityTests : IDisposable
         IReadOnlyDictionary<string, string> fakeEnvironment) : ICliProcessSpawner
     {
         public IReadOnlyList<string>? PreparedArgv { get; private set; }
+        public string? PreparedWorkingDirectory { get; private set; }
         public IReadOnlyDictionary<string, string>? PreparedEnvironment { get; private set; }
         public Process? SpawnedProcess { get; private set; }
         public int SpawnCount => _spawnCount;
@@ -689,6 +729,7 @@ public sealed class BackendCarExecutionParityTests : IDisposable
         public CliSpawn Spawn(ProcessStartInfo startInfo)
         {
             PreparedArgv = startInfo.ArgumentList.ToList();
+            PreparedWorkingDirectory = startInfo.WorkingDirectory;
             PreparedEnvironment = startInfo.Environment
                 .Where(pair => pair.Value != null)
                 .ToDictionary(
@@ -735,6 +776,7 @@ public sealed class BackendCarExecutionParityTests : IDisposable
         public string? Model { get; init; }
         public string? ThinkingLevel { get; init; }
         public string? PermissionMode { get; init; }
+        public string? WebAccess { get; init; }
         public string? SessionName { get; init; }
         public bool ResumeSession { get; init; }
         public string? JobKey { get; init; }
