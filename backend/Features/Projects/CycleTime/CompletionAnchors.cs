@@ -10,6 +10,10 @@ public static class CompletionAnchors
         public Anchor? LastReal => Real.Count == 0 ? null : Real[^1];
     }
 
+    /// <summary>The anchors of one card, kept while its timeline is unchanged.</summary>
+    internal static readonly LogDerivation<TimelineEvent, Result> PerCard =
+        new("completion-anchors", Find, result => 120 + 56 * result.Real.Count + 8 * result.Artefacts.Count);
+
     public static Result Find(IEnumerable<TimelineEvent> events)
     {
         var real = new List<Anchor>();

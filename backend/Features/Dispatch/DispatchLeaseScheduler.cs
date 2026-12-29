@@ -52,7 +52,8 @@ public sealed class DispatchLeaseScheduler(DispatchStore store, DispatchReviewSe
             var available = state.AvailablePlanners(candidates, scoped);
             var cards = scanner.ScanAllJobsWithArchive().Where(c => !c.Fixture
                 && c.ProjectName.Equals(project, StringComparison.OrdinalIgnoreCase)).ToArray();
-            var integrated = cards.Select(c => (Card: c, At: DispatchReviewService.IntegratedAt(c, timeline.ReadAll(c.FolderPath))))
+            var integrated = cards.Select(c => (Card: c, At: DispatchReviewService.IntegratedAt(c,
+                    timeline.ReadDerived(c.FolderPath, DispatchReviewService.LastIntegrationReceipt))))
                 .Where(c => c.At is not null && c.At <= now).ToDictionary(c => c.Card.Key ?? c.Card.TaskKey, c => c.At!.Value);
             var plans = store.ReadShadow(project).ToDictionary(r => r.DecisionId);
             var admissions = store.ReadRunDecisions(project).Where(r => r.Admitted && r.Claimed)

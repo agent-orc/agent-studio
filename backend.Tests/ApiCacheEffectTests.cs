@@ -281,7 +281,9 @@ public sealed class ApiCacheEffectTests : IDisposable
     public void The_caches_named_by_the_profile_and_the_shared_log_cache_report_their_counters()
     {
         using var timeline = new TimelineLog(NullLogger<TimelineLog>.Instance);
-        var logs = Assert.Single(timeline.BoundedCaches());
+        var timelineCaches = timeline.BoundedCaches().ToArray();
+        Assert.Equal(["logs", "derived"], timelineCaches.Select(reading => reading.Cache));
+        var logs = timelineCaches[0];
         Assert.Equal((nameof(AppendOnlyLogCache), AppendOnlyLogCache.DefaultBudgetBytes), (logs.Owner, logs.LimitBytes));
         var pairs = new TestRunAncestryCache().BoundedCaches().ToArray();
         Assert.All(pairs.Prepend(logs), reading =>
