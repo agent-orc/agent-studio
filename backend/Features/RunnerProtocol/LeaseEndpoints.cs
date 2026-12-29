@@ -270,7 +270,7 @@ public static partial class LeaseEndpoints
                 var acquired = leases.GuardClaim(task,
                     repository?.DefaultBranch ?? taskProjectSettings.IntegrationBranch,
                     () => leases.TryAcquire(canonical, null,
-                        signIns.Use(req.RunnerId, ReadPersistedQuotaPlan(task)?.CliType ?? task.CliType)));
+                        signIns.Use(req.RunnerId, ReadPersistedQuotaPlan(task, task.PendingIntent)?.CliType ?? task.CliType)));
                 if (acquired.Granted && acquired.Lease is { } acquiredLease)
                     stops.RetireSuperseded(
                         leaseKey, acquiredLease.AttemptId, acquiredLease.FencingToken);
@@ -1046,6 +1046,7 @@ public static partial class LeaseEndpoints
                                 effectiveMaxParallelismAppliedAt: req.EffectiveMaxParallelismAppliedAt,
                                 claimProject: replayedProject?.Id, claimTask: replayedTask.TaskKey,
                                 claimLease: replay.Lease.LeaseId, claimAcquiredAt: replay.Lease.AcquiredAt);
+                        var replayIntent = mutations.ReadStashedPendingIntent(replayedTask.FolderPath);
                         var replayRunSpec = AddStashedFollowUp(
                             AddPersistedPromptEnrichment(
                                 BuildRunSpec(
@@ -1054,9 +1055,9 @@ public static partial class LeaseEndpoints
                                     prompts,
                                     timeline,
                                     dossierMaintenance,
-                                    ReadPersistedQuotaPlan(replayedTask), decisionReceipts, orchestratorDefaults),
+                                    ReadPersistedQuotaPlan(replayedTask, replayIntent), decisionReceipts, orchestratorDefaults),
                                 replayedTask, replay.Lease.AttemptId),
-                            mutations.ReadStashedPendingIntent(replayedTask.FolderPath),
+                            replayIntent,
                             replay.Lease.AttemptId);
                         replayRunSpec = replayRunSpec with
                         {
@@ -1383,6 +1384,7 @@ public static partial class LeaseEndpoints
                         // can still claim a codex-configured card once quota
                         // routes it to claude.
                         var pendingRoute = task.PendingIntent?.ModelFallback;
+                        var hardPin = CodingSelectionCalls.HasHardPin(task);
                         var requestedCli = pendingRoute?.CliType ?? task.CliType;
                         var requestedModel = pendingRoute?.To ?? task.Model;
                         var requestedThinking = pendingRoute?.ThinkingLevel ?? task.ThinkingLevel;
@@ -1406,12 +1408,12 @@ public static partial class LeaseEndpoints
                                 Pins = new AgentStudio.TaskServer.Contracts.SelectionPins(
                                     cli,
                                     pendingRoute is not null || executionPath == "remote-coding-claim-capacity"
-                                        ? model : task.PinMode != "hard" && task.PreferenceExpiresAt > DateTime.UtcNow
+                                        ? model : !hardPin && task.PreferenceExpiresAt > DateTime.UtcNow
                                         ? task.PreferenceModel ?? task.Model : task.Model,
                                     pendingRoute is not null || executionPath == "remote-coding-claim-capacity"
-                                        ? thinking : task.PinMode != "hard" && task.PreferenceExpiresAt > DateTime.UtcNow
+                                        ? thinking : !hardPin && task.PreferenceExpiresAt > DateTime.UtcNow
                                         ? task.PreferenceThinkingLevel ?? task.ThinkingLevel : task.ThinkingLevel,
-                                    task.PinMode == "hard" ? AgentStudio.TaskServer.Contracts.SelectionPinMode.Hard
+                                    hardPin ? AgentStudio.TaskServer.Contracts.SelectionPinMode.Hard
                                         : AgentStudio.TaskServer.Contracts.SelectionPinMode.Preference),
                                 IsExplicitPin = task.ModelExplicit,
                                 Continuation = CodingSelectionCalls.ContinuationFor(task),
@@ -1458,7 +1460,7 @@ public static partial class LeaseEndpoints
                             var choices = RejectionCandidates(modelRouting, equivalenceCatalog,
                                 requestedCli, requestedModel, requestedThinking, unauthorizedOnHost, capacityOnHost);
                             // The MS-7 hard pin waits for its requested route.
-                            foreach (var choice in task.PinMode == "hard" ? [] : choices)
+                            foreach (var choice in hardPin ? [] : choices)
                             {
                                 if (!modelRouting.RouteMeetsFloor(choice.To, choice.ThinkingLevel, floor)
                                     || capabilityRegistry.ModelAdmission(req.RunnerId.Trim(), req.CapabilityInstanceId,
@@ -4453,8 +4455,10 @@ public static partial class LeaseEndpoints
         }
     }
 
-    private static QuotaAdmissionPlan? ReadPersistedQuotaPlan(TaskInfo task)
+    private static QuotaAdmissionPlan? ReadPersistedQuotaPlan(TaskInfo task, PendingIntent? intent)
     {
+        // A restart can leave the old sidecar beside a newly published intent.
+        if (intent?.UseCardRoute == true) return null;
         var marker = QuotaFallbackMarker.TryRead(task.FolderPath);
         if (marker is null || string.IsNullOrWhiteSpace(marker.CliType)) return null;
         return new QuotaAdmissionPlan(

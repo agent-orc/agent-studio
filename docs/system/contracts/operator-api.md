@@ -30,6 +30,16 @@ is `batch-isolation-active`.
 | `modeOverride` | no | Echo of a concept or planning card's mode, to confirm an implementation-shaped prompt. |
 | `baseRef` | no | One of the card's own result refs, full (`refs/heads/...`) or short, to start from instead of the latest. |
 
+When a follow-up specifies a route, Studio saves the CLI, model and thinking
+level before moving the card to Ready. The first claim checks capacity and
+starts that round on the saved route, overriding the previous session and
+quota fallback. The round's pin expires when the runner consumes the prompt.
+Omitting all three fields keeps the card's current routing behavior.
+For a partial override Studio fills in the missing fields from the card.
+A CLI change uses the new CLI's default model when the previous model
+belongs to another provider. Studio validates an explicit thinking level
+against the selected model.
+
 A round queued for a runner claim can use the card's latest recorded result
 ref. The answer names the base the run starts from:
 
@@ -72,7 +82,9 @@ A remote round that delivers after such an edit can produce an
 | `200` | | The round started on this host (`status: started`). |
 | `202` | | The round was queued (`queued`) or saved without promotion (`saved`). |
 | `400` | `base-ref-not-on-card` | `baseRef` is not one of the card's result refs. Nothing was written. |
+| `400` | `invalid-continue-route` | Unknown CLI, a model from another provider or an unsupported thinking level. Studio refuses the request before changing the card. |
 | `409` | `base-ref-not-applicable` | `baseRef` was sent for a round that no runner claim starts. Nothing was written. |
+| `409` | `card-route-refused` | The card is running or its route could not be written. Studio refuses the requested route before queueing the prompt. |
 | `409` | `batch-isolation-active` | The card is a member of a batch under isolation; `flight` names the batch. |
 
 `GET /api/tasks/{id}/continue/base?watchPath=<project path>` answers

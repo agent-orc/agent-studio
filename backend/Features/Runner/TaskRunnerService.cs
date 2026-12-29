@@ -754,22 +754,20 @@ public class TaskRunnerService : BackgroundService
         if (roundBase.Action == ContinueRoundBaseAction.RejectNotClaimed)
             throw new TaskOperationException(roundBase.Message!, 409, roundBase.Code);
 
-        if (!string.IsNullOrWhiteSpace(cliTypeOverride) && cliTypeOverride != info.CliType)
+        var (requestedRoute, routeError) = ContinueRoutePolicy.Resolve(
+            info, cliTypeOverride, modelOverride, thinkingLevelOverride);
+        if (routeError is not null)
+            throw new TaskOperationException(routeError, 400, "invalid-continue-route");
+        var routeRequested = requestedRoute is not null;
+        if (requestedRoute is not null)
         {
-            _mutations.SetJobCliType(jobId, CliTypes.Normalize(cliTypeOverride), watchPath);
-            info = _scanner.FindJob(jobId, watchPath) ?? info;
-        }
-
-        if (!string.IsNullOrWhiteSpace(modelOverride) && modelOverride != info.Model)
-        {
-            _mutations.SetJobModel(jobId, modelOverride, watchPath);
-            info = _scanner.FindJob(jobId, watchPath) ?? info;
-        }
-
-        if (thinkingLevelOverride is not null && thinkingLevelOverride != info.ThinkingLevel)
-        {
-            _mutations.SetJobThinkingLevel(jobId, thinkingLevelOverride, watchPath);
-            info = _scanner.FindJob(jobId, watchPath) ?? info;
+            // Publish one complete route before saving the prompt or promoting the card.
+            var route = _mutations.SetJobRoute(jobId, requestedRoute.CliType, requestedRoute.Model,
+                requestedRoute.ThinkingLevel, info.PinMode, info.WatchPath, author);
+            if (route.Status != CardRouteWriteStatus.Applied)
+                throw new TaskOperationException("The card route could not be saved for this round.", 409, "card-route-refused");
+            info = _scanner.FindPublishedJob(jobId, info.WatchPath)
+                ?? throw new TaskOperationException("The updated card could not be read.", 500);
         }
 
         var normalizedMode = ContinueModes.Normalize(mode);
@@ -798,14 +796,14 @@ public class TaskRunnerService : BackgroundService
         {
             if (fixRoundBase is not null)
                 return QueueFixRoundFollowUp(info, jobId, watchPath, normalizedMode, followupPrompt, admission,
-                    author, triggerMetadata, fixRoundBase, operationId, decisionId, roundId);
+                    author, triggerMetadata, fixRoundBase, operationId, decisionId, roundId, routeRequested);
             if (roundBase is { Action: ContinueRoundBaseAction.Use, Base: { } chosen })
                 return QueueFollowUpWithBase(info, jobId, watchPath, normalizedMode, followupPrompt, admission,
                     author, triggerMetadata, chosen, roundBase.Source!,
                     folder => ContinueRoundBasePolicy.RecordOnTimeline(_timeline, folder, chosen,
-                        roundBase.Source!, normalizedMode, author, _time.GetUtcNow().UtcDateTime), operationId, replacedBase, decisionId, roundId);
+                        roundBase.Source!, normalizedMode, author, _time.GetUtcNow().UtcDateTime), operationId, replacedBase, decisionId, roundId, routeRequested);
             var queued = QueueFollowUp(info, jobId, watchPath, normalizedMode, followupPrompt, admission, author,
-                triggerMetadata, operationId, decisionId: decisionId, roundId: roundId);
+                triggerMetadata, operationId, decisionId: decisionId, roundId: roundId, useCardRoute: routeRequested);
             return roundBase is { Action: ContinueRoundBaseAction.Keep, Base: { } kept }
                 ? queued with { Base = BaseInfo(kept, roundBase.Source!) }
                 : queued;
@@ -827,7 +825,7 @@ public class TaskRunnerService : BackgroundService
             ct,
             triggerMetadata);
         var response = ShapeOutcome(outcome, info, jobId, watchPath, normalizedMode, followupPrompt, author,
-            triggerMetadata, decisionId, roundId);
+            triggerMetadata, decisionId, roundId, useCardRoute: routeRequested);
         return await ConfirmStartedRunAsync(response, info, jobId, watchPath, startedFrom, ct);
     }
 
@@ -944,7 +942,8 @@ public class TaskRunnerService : BackgroundService
         string mode,
         string prompt,
         string? author = null,
-        RunTriggerMetadata? triggerMetadata = null, string? decisionId = null, string? roundId = null)
+        RunTriggerMetadata? triggerMetadata = null, string? decisionId = null, string? roundId = null,
+        bool useCardRoute = false)
     {
         if (outcome.Execution != null)
         {
@@ -965,7 +964,7 @@ public class TaskRunnerService : BackgroundService
                 activeJobId: rej.BusyJobId,
                 watchPath: watchPath,
                 author: author,
-                triggerMetadata: triggerMetadata, decisionId: decisionId, intentId: roundId);
+                triggerMetadata: triggerMetadata, decisionId: decisionId, intentId: roundId, useCardRoute: useCardRoute);
             if (savedIntent is null)
                 throw new TaskOperationException("Could not save the follow-up intent.", 500);
 
@@ -1170,12 +1169,12 @@ public class TaskRunnerService : BackgroundService
         string? author,
         RunTriggerMetadata? triggerMetadata,
         ContinuationBaseRecord fixRoundBase,
-        string? operationId = null, string? decisionId = null, string? roundId = null)
+        string? operationId = null, string? decisionId = null, string? roundId = null, bool useCardRoute = false)
         => QueueFollowUpWithBase(info, jobId, watchPath, mode, prompt, decision, author, triggerMetadata,
             fixRoundBase, ContinueRoundBaseSources.ReviewFixRound,
             folder => ReviewFixRoundBase.RecordOnTimeline(_timeline, folder,
                 fixRoundBase, ReviewFixRoundBase.SourceOperatorContinue, _time.GetUtcNow().UtcDateTime), operationId,
-            decisionId: decisionId, roundId: roundId);
+            decisionId: decisionId, roundId: roundId, useCardRoute: useCardRoute);
 
     /// <summary>
     /// Queues a round with its base written in the card folder first, so the
@@ -1195,7 +1194,7 @@ public class TaskRunnerService : BackgroundService
         string source,
         Action<string> recordOnTimeline,
         string? operationId = null,
-        ContinuationBaseRecord? replacedBase = null, string? decisionId = null, string? roundId = null)
+        ContinuationBaseRecord? replacedBase = null, string? decisionId = null, string? roundId = null, bool useCardRoute = false)
     {
         var saved = replacedBase is null
             ? ContinuationBaseStore.Save(info.FolderPath, continuationBase)
@@ -1207,7 +1206,7 @@ public class TaskRunnerService : BackgroundService
         try
         {
             response = QueueFollowUp(info, jobId, watchPath, mode, prompt, decision, author, triggerMetadata, operationId,
-                decisionId: decisionId, roundId: roundId);
+                decisionId: decisionId, roundId: roundId, useCardRoute: useCardRoute);
         }
         catch
         {
@@ -1239,7 +1238,7 @@ public class TaskRunnerService : BackgroundService
         FollowUpAdmissionDecision decision,
         string? author = null,
         RunTriggerMetadata? triggerMetadata = null,
-        string? operationId = null, Action? beforePromote = null, string? decisionId = null, string? roundId = null, string? queueActor = null)
+        string? operationId = null, Action? beforePromote = null, string? decisionId = null, string? roundId = null, string? queueActor = null, bool useCardRoute = false)
     {
         var reason = decision.QueueReason ?? FollowUpQueueReasons.LaneNotRunnable;
         var hasPrompt = !string.IsNullOrWhiteSpace(prompt);
@@ -1252,7 +1251,7 @@ public class TaskRunnerService : BackgroundService
                 watchPath: watchPath,
                 author: author,
                 triggerMetadata: triggerMetadata, intentId: roundId ?? operationId, protectExisting: beforePromote is not null,
-                decisionId: decisionId);
+                decisionId: decisionId, useCardRoute: useCardRoute);
             if (savedIntent is null)
                 throw new TaskOperationException("Could not save the follow-up intent.", 500);
         }
