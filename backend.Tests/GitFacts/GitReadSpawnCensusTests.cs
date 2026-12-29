@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Text.Json;
 using AgentStudio.Git;
+using AgentStudio.Integration;
 using AgentStudio.Registry;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -440,7 +441,7 @@ public static class GitReadSpawnScenarios
                 var at = host.Services.GetRequiredService<TimeProvider>().GetUtcNow().AddMinutes(-5);
                 var run = new AgentStudio.TaskServer.Contracts.PostMergeRunRecord("figure", GitFactsBoardFixture.ProjectName, "nightly",
                     host.Board.MoveDevelop("figure"), null, null, null, 0, ["true"], [], "running", at, null);
-                var runs = host.Services.GetRequiredService<AgentStudio.Integration.PostMergeRunStore>();
+                var runs = host.Services.GetRequiredService<PostMergeRunStore>();
                 Assert.NotNull(runs.Record(host.ProjectId, run));
                 Assert.NotNull(runs.Record(host.ProjectId, run with { Status = "green", FinishedAtUtc = at, Verdicts = [new("true", 0, false)] }));
                 host.Services.GetRequiredService<AgentStudio.Deploy.DeployStore>().SaveQuickChange(new(GitFactsBoardFixture.ProjectName,
@@ -594,6 +595,7 @@ public sealed class GitReadCensusHost : IAsyncDisposable
                 // Hosted services reconcile lanes and warm caches in the
                 // background; the census measures requests on a quiet host.
                 services.RemoveAll<IHostedService>();
+                services.Replace(ServiceDescriptor.Singleton(new PostMergeRunStore(Path.Combine(board.Workspace, "post-merge"))));
                 if (keepGitStateIndex)
                     services.AddHostedService(provider => provider.GetRequiredService<GitStateIndexService>());
                 services.AddSingleton<IGitReadRequestObserver>(_observer);

@@ -1271,7 +1271,7 @@ a different settled choice returns 409, an invalid choice returns 400, an
 unavailable record returns 404, and the handler requires an Owner session
 and workspace administration. Configuration changes use the confirmation
 described below. The decision-record route replies with `409 chat-preview-required`
-for those changes.
+for those changes except for [rejecting a look and voice proposal](#own-look-and-voice-of-a-member-agt-5580).
 
 A People partner reply can carry `people-partner` references to the open
 monthly review records from the selected team. Their existing Team workflow
@@ -1315,6 +1315,8 @@ presents itself. The fields and limits are those of
   When the team file changed since, the answer is `409 team-version-changed`,
   nothing is applied, and the decision closes with the step
   `chat-proposal-not-applied`. The member can propose again at once.
+  A concurrent approval gets `409 proposal-settled`. If Studio saves the team
+  but cannot confirm the linked choice, it returns `409 decision-changed`.
 - **An approval the backend stopped in** can be approved again after 10
   minutes. The version check keeps it from saving twice.
 - **One at a time.** A member has at most one open proposal, and none for 14
@@ -1324,7 +1326,9 @@ presents itself. The fields and limits are those of
 Outside the chat, `GET /api/decision-records/{id}/chat-proposal` returns the
 proposal with its preview request to the Owner. Approve and Reject go to the
 proposal routes above. `resolve-chat-proposal` accepts only `reject` for this
-kind, for a decision whose chat no longer has the proposal.
+kind, including when the chat no longer has the proposal. While approval is
+running, this route returns `409 decision-changed` and says the approval is
+running. If rejection finishes first, approval leaves the team file alone.
 
 ### Second opinions (AGT-5103)
 

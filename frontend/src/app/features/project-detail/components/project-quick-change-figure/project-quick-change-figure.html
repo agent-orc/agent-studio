@@ -16,7 +16,7 @@
           <span class="quick-figure__line">
             @if (row.percent === null) { <span>Not counted yet</span> } @else {
               <strong>{{ row.percent }} % sure</strong>
-              @if (view.rate?.estimate) { &ngsp;<span class="quick-figure__muted">estimate</span> }
+              @if (basis(); as text) { &ngsp;<span class="quick-figure__muted" data-testid="quick-figure-basis">{{ text }}</span> }
             }
             @if (row.state; as state) { &ngsp;<app-status-indicator [tone]="state.tone" [label]="state.label" testId="quick-figure-state" /> }
           </span>&ngsp;
@@ -35,7 +35,7 @@
           {{ rate.percent }} %.
           <span class="quick-figure__muted">
             @if (rate.estimate) { An estimate until 200 changes of the last 60 days have a full check; now {{ rate.changes }} }
-            @else { {{ rate.faults }} of {{ rate.changes }} changes in the last 60 days had a fault }
+            @else { {{ rate.faults }} of {{ rate.changes }} changes in the last {{ rate.coveredDays === 1 ? 'day' : (rate.coveredDays ?? 60) + ' days' }} had a fault }
           </span>
         </dd>
       }

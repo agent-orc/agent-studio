@@ -200,7 +200,12 @@ public sealed class ChatActionService(
     public async Task<ChatActionOutcome> ApproveAsync(
         HttpContext context, string projectName, string watchPath, string contextKey, string id, CancellationToken ct)
     {
-        FollowDecision(store.Find(watchPath, contextKey, id), watchPath, contextKey, Now);
+        var found = store.Find(watchPath, contextKey, id);
+        var presentationId = found?.Kind == ChatActionKinds.MemberPresentationSet ? found.DecisionId : null;
+        using var claim = presentationId is null ? null : decisions?.TryClaimPresentation(presentationId);
+        if (presentationId is not null && claim is null)
+            return new(409, null, "proposal-settled", "Another request is deciding this proposal.");
+        FollowDecision(found, watchPath, contextKey, Now);
         var existing = Find(watchPath, contextKey, id);
         if (existing is null) return new(StatusCodes.Status404NotFound, null, "proposal-not-found", "Unknown chat proposal.");
         var configurationChange = ChatActionKinds.IsConfigurationChange(existing.Kind);
@@ -508,7 +513,10 @@ public sealed class ChatActionService(
             return new(status, pending, failureCode, ErrorText(result, status));
         }
         if (succeeded && ChatActionKinds.IsConfigurationChange(approved.Kind))
-            RecordChoice(approved, actor, "approve", now);
+        {
+            if (!RecordChoice(approved, actor, "approve", now) && presentation)
+                return new(409, approved, "decision-changed", "The team was saved but the approval could not be recorded.");
+        }
         else if (presentation && approved.DecisionId is { } decision)
             // An open decision would keep the member from proposing again. No choice, so the 14 days do not start.
             decisions?.ResolveOpen(decision, StudioDecisionWriter.Step("chat-proposal-not-applied", now, null, ErrorText(result, status), actor));

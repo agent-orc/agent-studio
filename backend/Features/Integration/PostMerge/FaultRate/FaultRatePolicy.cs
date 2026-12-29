@@ -15,10 +15,16 @@ internal sealed record FullCheckResult(string TipSha, DateTimeOffset AtUtc, stri
 /// <summary>What the recorded runs of a project say about its fault rate, before the changes are counted in Git.</summary>
 /// <param name="Results">Oldest first.</param>
 /// <param name="FaultMerges">The causing merge of each confirmed regression. Faults of the environment and flaky tests are left out.</param>
-internal sealed record FaultRateFacts(IReadOnlyList<FullCheckResult> Results, IReadOnlyList<string> FaultMerges)
+/// <param name="KeptSince">When the oldest run started that Studio still keeps; null without a run.</param>
+internal sealed record FaultRateFacts(IReadOnlyList<FullCheckResult> Results, IReadOnlyList<string> FaultMerges,
+    DateTimeOffset? KeptSince = null)
 {
     public static readonly FaultRateFacts None = new([], []);
 }
+
+/// <summary>First-parent commits of the integration branch up to <paramref name="Tip"/>.</summary>
+/// <param name="IncludesFrom">True when <paramref name="From"/> itself was checked in the window; otherwise the commits begin after it.</param>
+internal readonly record struct CheckedCommits(string From, bool IncludesFrom, string Tip);
 
 /// <summary>AGT-5585: the fault rate of a project over the last 60 days. Pure.</summary>
 internal static class FaultRatePolicy
@@ -52,19 +58,29 @@ internal static class FaultRatePolicy
             // A reason of a missed fault exists only for a confirmed regression (AGT-5584).
             (state.Incidents ?? []).Where(incident => incident is { MissedFault: not null, AttributedMerge: not null }
                     && !PostMergeIncidentService.IsEnvironmentFault(state, incident))
-                .Select(incident => incident.AttributedMerge!).Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
+                .Select(incident => incident.AttributedMerge!).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
+            state.Runs.Count == 0 ? null : state.Runs.Min(run => run.StartedAtUtc));
+
+    /// <summary>
+    /// The whole days the kept runs cover, at least one, when that is less than
+    /// the window; null when they cover all of it or when there is no run.
+    /// </summary>
+    internal static int? CoveredDays(FaultRateFacts facts, DateTimeOffset now)
+        => facts.KeptSince is { } since && since > now - Window ? Math.Max(1, (int)(now - since).TotalDays) : null;
 
     /// <summary>
     /// The commits whose full check gave a result in the window: after the last
-    /// result before it, up to the newest one. Null when there is no result.
-    /// <c>From</c> is null when only the tip itself is known to be checked.
+    /// result before it, up to the newest one. Without a result before the window
+    /// they begin where the first check in it began, or with the commit it checked
+    /// when the run does not say that. Null when there is no result.
     /// </summary>
-    internal static (string? From, string Tip)? Range(FaultRateFacts facts, DateTimeOffset now)
+    internal static CheckedCommits? Range(FaultRateFacts facts, DateTimeOffset now)
     {
         var first = facts.Results.FirstOrDefault(result => result.AtUtc >= now - Window);
         if (first is null) return null;
         var before = facts.Results.LastOrDefault(result => result.AtUtc < now - Window);
-        return (before?.TipSha ?? first.WindowFromSha, facts.Results[^1].TipSha);
+        var from = before?.TipSha ?? first.WindowFromSha;
+        return new(from ?? first.TipSha, from is null, facts.Results[^1].TipSha);
     }
 
     /// <summary>A change with several faults counts once.</summary>

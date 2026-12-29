@@ -34,11 +34,10 @@
   gap: var(--studio-spacing-5);
 }
 
-.journal__list {
-  display: grid;
-  gap: var(--studio-spacing-2);
-  min-width: 0;
-}
+.journal__controls,
+.journal__list { @include work.panel; }
+
+.journal__list { gap: var(--studio-spacing-2); }
 
 .journal__rows {
   margin: 0;
@@ -102,8 +101,7 @@
 
   .journal--open {
     .journal__list,
-    .journal__steps,
-    .journal__toolbar { display: none; }
+    .journal__controls { display: none; }
 
     .journal__entry { display: flex; position: static; }
     .journal__back { display: inline-flex; align-self: flex-start; }

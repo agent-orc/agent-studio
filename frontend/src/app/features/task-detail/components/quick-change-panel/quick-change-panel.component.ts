@@ -22,6 +22,7 @@ export interface QuickChange {
   live?: { atUtc: string; address?: string | null } | null;
   /** Only for Master: when a Beta version that contains the change went live. */
   inBeta?: { atUtc: string } | null;
+  waitForBeta?: boolean;
 }
 
 const VIEWS: Readonly<Record<QuickChangeState, { tone: StatusTone; text: string }>> = {
@@ -120,11 +121,10 @@ export class QuickChangePanelComponent {
   private isOpen(): boolean {
     const change = this.change();
     if (!change) return !isTerminalTaskState(this.lane());
-    // A passed check goes live by itself, and a change of the Master reaches the Beta later.
-    // Studio itself has no Beta; its changes have no address.
+    // Only the project knows whether a tested Master change can still reach Beta.
     return change.state === 'waiting' || change.state === 'prepared' || change.state === 'checking' || change.state === 'live'
       || change.state === 'check-green'
-      || change.state === 'tested' && change.target === 'master' && !change.inBeta && !!change.live?.address;
+      || change.state === 'tested' && change.waitForBeta === true;
   }
 
   private load(): void {

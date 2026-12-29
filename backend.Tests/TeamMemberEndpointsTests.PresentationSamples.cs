@@ -111,6 +111,51 @@ public sealed partial class TeamMemberEndpointsTeamChangeTests
 
     [Fact]
     [Trait("Category", "MachineBound")]
+    public async Task Calls_that_do_not_stop_at_the_deadline_hold_up_neither_the_answer_nor_the_next_try()
+    {
+        var asked = new CountdownEvent(6);
+        var stopped = new CountdownEvent(3);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var model = new SampleModel(async (request, ct) =>
+        {
+            var slow = request.Prompt.Contains(DraftVoice, StringComparison.Ordinal);
+            // The calls go on after they were told to stop, and end with an answer and its usage.
+            if (slow) ct.Register(() => stopped.Signal());
+            asked.Signal();
+            if (slow) await release.Task;
+            return Answered(Facts(request));
+        });
+        using var factory = SampleFactory(model);
+        var (owner, project, member) = await SampleTeam(factory);
+        using var _ = owner;
+
+        var first = Try(owner, project, member, DraftVoice);
+        Assert.True(await Task.Run(() => asked.Wait(TimeSpan.FromSeconds(30))));
+        var folder = model.Requests.First().WorkingDirectory!;
+        try
+        {
+            _clock.Advance(PresentationSamples.Limit);
+            var result = await ReadOk(first.WaitAsync(TimeSpan.FromSeconds(30)));
+            var samples = result.GetProperty("samples").EnumerateArray().ToArray();
+            Assert.All(samples, sample =>
+            {
+                Assert.Equal(sample.GetProperty("facts").GetString(), sample.GetProperty("current").GetProperty("text").GetString());
+                Assert.Equal(PresentationSamples.TimeLimit, sample.GetProperty("draft").GetProperty("error").GetString());
+            });
+            // The page says next to this number that answers over the time limit are not in it.
+            Assert.Equal(3 * 130, result.GetProperty("tokens").GetInt64());
+            Assert.True(await Task.Run(() => stopped.Wait(TimeSpan.FromSeconds(30))), "the calls are told to stop");
+
+            model.Answer = (request, _) => Task.FromResult(Answered(Facts(request)));
+            Assert.Equal(6 * 130, (await ReadOk(Try(owner, project, member, DraftVoice).WaitAsync(TimeSpan.FromSeconds(30)))).GetProperty("tokens").GetInt64());
+            Assert.True(Directory.Exists(folder), "a call that still runs keeps its folder");
+        }
+        finally { release.SetResult(); }
+        Assert.True(await Task.Run(() => SpinWait.SpinUntil(() => !Directory.Exists(folder), TimeSpan.FromSeconds(30))), "the last call takes the folder with it");
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
     public async Task Only_the_Owner_can_try_and_a_wrong_request_asks_no_model()
     {
         var model = new SampleModel((request, _) => Task.FromResult(Answered(Facts(request))));

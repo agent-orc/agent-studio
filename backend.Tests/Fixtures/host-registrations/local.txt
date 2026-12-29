@@ -1058,6 +1058,8 @@ AgentStudio.Telemetry.TelemetryIntakeService | Singleton | AgentStudio.Telemetry
 AgentStudio.Telemetry.TelemetryOptions | Singleton | factory -> AgentStudio.Telemetry.TelemetryOptions
 AgentStudio.Telemetry.TelemetryStore | Singleton | AgentStudio.Telemetry.TelemetryStore
 AgentStudio.Telemetry.TelemetryWriter | Singleton | AgentStudio.Telemetry.TelemetryWriter
+AgentStudio.TestRuns.FullCheckRecorder | Singleton | AgentStudio.TestRuns.FullCheckRecorder
+AgentStudio.TestRuns.FullCheckStore | Singleton | factory -> AgentStudio.TestRuns.FullCheckStore
 AgentStudio.TestRuns.TestRunService | Singleton | AgentStudio.TestRuns.TestRunService
 AgentStudio.TestRuns.TestRunStore | Singleton | AgentStudio.TestRuns.TestRunStore
 AgentStudio.Tokens.BetterCandidateUsageReportService | Singleton | AgentStudio.Tokens.BetterCandidateUsageReportService

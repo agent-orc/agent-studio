@@ -2898,7 +2898,7 @@ public partial class TaskMutationService
 
     private string? CreateJob(CreateTaskRequest req, TaskReferences? initialReferences,
         bool authenticatedTeamMember = false, MagazineDeliverableDeclaration? declaration = null, WatchPathEntry? destination = null,
-        bool createExact = false, TaskImprovement? improvement = null)
+        bool createExact = false, TaskImprovement? improvement = null, QuickMark? quick = null)
     {
         if (TaskSummaryText.IsTooLong(req.Summary) || !CardShortVersion.Valid(req.ShortVersion)) return null;
         var entry = destination ?? ResolveCreationProject(req);
@@ -3065,12 +3065,15 @@ public partial class TaskMutationService
                 }
                 Directory.CreateDirectory(jobDir);
                 var orderKey = entry.Path + "::" + targetState;
-                var residentMax = jobs
+                var laneOrders = jobs
                     .Where(job => WatchPathComparison.PathsEqual(job.WatchPath, entry.Path)
                         && job.State == targetState)
-                    .Select(job => (int?)job.Order).Max() ?? 0;
+                    .Select(job => job.Order);
+                var residentMax = laneOrders.DefaultIfEmpty().Max();
                 var nextOrder = Math.Max(residentMax, _lastCreateOrder.GetValueOrDefault(orderKey)) + 10;
-                resolvedOrder = AgentStudio.Runner.MonolithTransitionAdapter.DispatchWaveOrder(req.Order, nextOrder, req.WaveId);
+                resolvedOrder = quick is null
+                    ? AgentStudio.Runner.MonolithTransitionAdapter.DispatchWaveOrder(req.Order, nextOrder, req.WaveId)
+                    : FirstReadyOrder(laneOrders);
                 _lastCreateOrder[orderKey] = Math.Max(residentMax, resolvedOrder);
             }
         }
@@ -3130,6 +3133,7 @@ public partial class TaskMutationService
             ["agent"] = effectiveAgent,
             ["ownerClientId"] = ownerClientId
         };
+        if (quick is not null) jobJson[QuickMark.FieldName] = quick;
         if (req.TriggeredBy is { } triggeredBy)
             jobJson["triggeredBy"] = triggeredBy;
         if (TaskSummaryText.Normalize(req.Summary) is { } summary)
@@ -3520,7 +3524,7 @@ public partial class TaskMutationService
         ModelFallbackInfo? modelFallback = null,
         string? author = null,
         RunTriggerMetadata? triggerMetadata = null,
-        string? intentId = null, bool protectExisting = false, string? decisionId = null)
+        string? intentId = null, bool protectExisting = false, string? decisionId = null, bool useCardRoute = false)
     {
         var info = _scanner.FindJob(jobId, watchPath);
         if (info == null) return null;
@@ -3537,6 +3541,7 @@ public partial class TaskMutationService
             TriggerReason = triggerMetadata?.TriggerReason,
             SavedAgainstActiveJobId = activeJobId,
             ModelFallback = modelFallback,
+            UseCardRoute = useCardRoute,
         };
         try
         {
@@ -3558,6 +3563,9 @@ public partial class TaskMutationService
                 return null;
             (_keyFileWriter ?? new AtomicJsonFileWriter()).ReplaceExisting(
                 path, document.ToJsonString(_pendingIntentWriteOpts));
+            // The durable intent already supersedes the last run's quota plan.
+            // Clear the badge only after the replacement prompt is safe.
+            if (useCardRoute) QuotaFallbackMarker.Clear(info.FolderPath, _logger);
             // PendingIntent appears on TaskInfo (kanban card shows the intent),
             // so the snapshot must be invalidated for the next read to see it.
             _scanner.InvalidateCache(changedPath: path);

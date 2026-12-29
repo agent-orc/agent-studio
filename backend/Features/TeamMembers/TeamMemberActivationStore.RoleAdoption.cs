@@ -11,7 +11,9 @@ public sealed partial class TeamMemberActivationStore
     /// <summary>
     /// AGT-5654: moves every live catalogue activation of the workspace whose newer role revision
     /// changes only knowledge to that revision. State, shadow period, grants and the values the
-    /// member runs with stay. Repeating it writes nothing. Returns the members it moved.
+    /// member runs with stay. Repeating it writes nothing. Returns the members it moved. A catalogue
+    /// revision that is older, as after a rollback of Studio, or that has no known order moves no
+    /// member; the IAM audit records why.
     /// </summary>
     internal IReadOnlyList<TeamMemberActivationV1> TakeOverKnowledge(string workspaceId)
     {
@@ -22,7 +24,12 @@ public sealed partial class TeamMemberActivationStore
             var moved = new List<(TeamMemberActivationV1 Before, TeamMemberActivationV1 After, string[] Fields)>();
             foreach (var activation in state.Activations)
             {
-                if (NewerRole(state, activation) is not { } role || activation.Steering is not null) continue;
+                if (activation.Steering is not null || OtherRole(state, activation) is not { } role) continue;
+                if (role.Order != TeamMemberRoleChanges.Newer)
+                {
+                    RecordHeldRole(state.WorkspaceId, activation, role.Descriptor, role.Digest, role.Order);
+                    continue;
+                }
                 var change = RoleChange(activation, role.Descriptor);
                 if (change.Kind != TeamMemberRoleChanges.Knowledge) continue;
                 var fields = change.Fields.Select(field => field.Field).ToArray();
@@ -66,13 +73,38 @@ public sealed partial class TeamMemberActivationStore
         => NewerRole(state, activation) is { } role
             && RoleChange(activation, role.Descriptor) is { Kind: TeamMemberRoleChanges.NeedsOwner } change ? change.Fields : null;
 
-    /// <summary>The catalogue role as this live activation would run it, when that differs from what it runs.</summary>
+    /// <summary>Records once per pair of revisions why the member keeps the role it runs.</summary>
+    private void RecordHeldRole(string workspaceId, TeamMemberActivationV1 activation, TeamMemberDescriptorV1 catalogue,
+        string digest, string order)
+    {
+        try
+        {
+            _security.AppendTeamMemberAuditOnce(StudioActor, "team-member.adopt-held", workspaceId, activation.InstanceId ?? activation.TeamMemberId, new
+            {
+                source = activation.Source, descriptorRevision = activation.DescriptorRevision, descriptorDigest = activation.DescriptorDigest,
+                catalogueRevision = catalogue.Revision, catalogueDigest = digest, activationUpdated = false,
+                reason = order == TeamMemberRoleChanges.Older ? "catalogue-revision-older" : "catalogue-revision-order-unknown",
+            }, timelineActor: StudioActor);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            SilentCatch.Warn(ex, "Could not record why a team member kept its role revision. The next start tries again.");
+        }
+    }
+
+    /// <summary>The catalogue role as this live activation would run it, when its revision is newer than the one it runs.</summary>
     private (TeamMemberDescriptorV1 Descriptor, string Digest)? NewerRole(TeamMemberWorkspaceStateV1 state, TeamMemberActivationV1 activation)
+        => OtherRole(state, activation) is { Order: TeamMemberRoleChanges.Newer } role ? (role.Descriptor, role.Digest) : null;
+
+    /// <summary>The catalogue role as this live activation would run it and its order, when it differs from what the member runs.</summary>
+    private (TeamMemberDescriptorV1 Descriptor, string Digest, string Order)? OtherRole(TeamMemberWorkspaceStateV1 state,
+        TeamMemberActivationV1 activation)
     {
         if (activation.Source != TeamMemberSources.Catalogue || !IsLive(activation)
             || Catalogue(state).Find(activation.RoleId ?? activation.Descriptor.Id) is not { } entry) return null;
         var role = RoleOf(activation, entry.Descriptor, entry.Digest);
-        return role.Digest == activation.DescriptorDigest ? null : role;
+        return role.Digest == activation.DescriptorDigest ? null
+            : (role.Descriptor, role.Digest, TeamMemberRoleChanges.Order(activation.DescriptorRevision, role.Descriptor.Revision));
     }
 
     private static bool IsLive(TeamMemberActivationV1 activation)

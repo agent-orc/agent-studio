@@ -1206,8 +1206,10 @@ class Installation:
             with suppress(OSError, ValueError):
                 for line in path.read_text().splitlines():
                     value = line.partition("=")[2].strip().strip("\"'")
-                    # Words such as "true" are no secret, and texts need them.
-                    if len(value) >= 4 and not value.isalpha():
+                    # Keep short words such as "true" available to the message.
+                    if value.lower() in ("production", "staging", "development"):
+                        continue
+                    if len(value) >= (5 if value.isalpha() else 4):
                         words.add(value)
         return {word for word in words if word and word.lower() not in ("agent", "studio")}
 

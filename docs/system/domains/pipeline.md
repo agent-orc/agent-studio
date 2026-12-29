@@ -1482,6 +1482,13 @@ A review that finds develop red can open an incident and its repair card before
 any post-merge run (AGT-5621); see "Repair of a red integration branch" in
 [review.md](review.md).
 
+The runner fingerprints the sorted failing test names when available. Python
+unittest `ERROR:` and `FAIL:` headers contribute `Class.method` to that list
+and to the repair brief. Without names, the runner and the server fallback
+fingerprint the command and log excerpt after removing run-specific times,
+process IDs, temporary directories, addresses, ports and commit hashes.
+The repair keeps the original log as evidence.
+
 The project post-merge store keeps one open incident per fingerprint, and
 each incident keeps its own clock from its first red receipt; a second
 fingerprint that turns red later does not inherit the first one's age. A
@@ -3346,7 +3353,9 @@ comparison before Quality Studio's verdict contract can decide a review.
 - `backend/Features/TestRuns/`: the separate project test-run lifecycle. These
   runs belong to commits rather than cards and expose planned order, scope,
   host, state, result, duration, and derived card attachments through
-  `GET /api/projects/{project}/test-runs`. They do not replace per-task pipeline
+  `GET /api/projects/{project}/test-runs`. The same project reader can query
+  [full check history](../contracts/filesystem.md#project-test-history-reads)
+  for post-merge, batch and release evidence. They do not replace per-task pipeline
   step telemetry. Task-scoped Remote Review evidence keeps command proof and
   semantic review outcomes separate: `review-build-tests` is derived only from
   the report's build-tests verdict rows, while a blocking semantic verdict is
@@ -3819,12 +3828,16 @@ comparison before Quality Studio's verdict contract can decide a review.
   The source estimate counts xUnit cases, including inline theory rows and
   one row per runtime data attribute. A case costs 2.4 seconds when its class
   or a base class starts a server host and 0.2 seconds otherwise (measurements
-  on 28 December 2026). Class filters run merged partial classes. A match in
-  a helper part alone selects its test sources. Long filters split across
-  commands. The measurement pilot uses the same ranking and time limit.
+  on 28 December 2026). Class filters run merged partial classes and nested
+  classes. Each nested class contributes cases at its own rate to the file
+  estimate. A match in a helper part alone selects its test sources. Long
+  filters split across commands. The measurement pilot uses the same ranking
+  and time limit.
   The selection audit lists selected and deferred paths with their estimates.
-  The review report carries both counts, the estimated total and the limit in
-  the suite selection reasons. Deferred tests run in the post-merge routine suite.
+  The review report gives a count and an estimated duration for each group
+  alongside the limit. In shadow mode the selected total includes every
+  optional file retained by prior filters, even when it exceeds the pilot limit.
+  Deferred tests run in the post-merge routine suite.
   The default adds the eligible pilot checks and preserves existing class
   selections. The log compares the two scopes on each delivery.
   `RemoteReview:UseBudgetedDotNetScope=true` enables replacement of the prior

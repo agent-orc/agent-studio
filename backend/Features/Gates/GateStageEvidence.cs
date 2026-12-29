@@ -30,6 +30,8 @@ public sealed record GateStageEvidence(
 internal sealed record GateStageContext(
     string Project, VerifyPlan Plan, GateHostMemory? Memory)
 {
+    internal bool CaptureFullCheck { get; init; }
+
     internal static string ProjectKey(BuildTestGateRequest request)
         => request.ResourceProject ?? (string.IsNullOrWhiteSpace(request.Project)
             ? "repository-" + Hash(Path.GetFullPath(request.RepositoryPath))

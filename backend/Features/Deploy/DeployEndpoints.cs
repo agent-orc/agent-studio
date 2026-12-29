@@ -22,6 +22,7 @@ public static class DeployEndpoints
             DeployService deploy) => Respond(deploy.SaveDeploySettings(projectName, request, Actor(context, projectName))));
 
         project.MapBetaReleaseEndpoints();
+        project.MapQuickWishEndpoints();
 
         // AGT-5565: the quick changes of the project and how far each one came, newest first.
         project.MapGet("/quick-changes", (string projectName, QuickChangeService quick) =>
@@ -52,7 +53,7 @@ public static class DeployEndpoints
 
         // AGT-5566: the quick change of one card, 204 while there is none, and the pictures of its short check.
         project.MapGet("/quick-changes/{cardKey}", (string projectName, string cardKey, QuickChangeService quick) =>
-            quick.Record(projectName, cardKey) is { } value ? Results.Ok(value) : Results.NoContent());
+            quick.PanelRecord(projectName, cardKey) is { } value ? Results.Ok(value) : Results.NoContent());
         project.MapGet("/quick-changes/{cardKey}/pictures/{name}", (string projectName, string cardKey, string name,
             QuickChangeService quick, QuickCheckOutputStore outputs) =>
             quick.Record(projectName, cardKey)?.Check is { RunId: { } runId } check

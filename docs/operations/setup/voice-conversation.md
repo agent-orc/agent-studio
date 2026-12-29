@@ -63,6 +63,9 @@ for the project the member answers in; on a question it is the project of the qu
 
 - **Proposed answers.** On Today and on a question the member can propose an answer. The page shows it as a
   proposal with a link. Only a tap on the question itself answers it.
+- **Pause.** When the page is hidden, the browser sends no more speech from that moment on, and the
+  member stops speaking. A person who comes back within five seconds sees "Paused". The microphone
+  and the voice go on only after a tap on Continue.
 - **End.** Leaving the page ends the conversation. It also ends when the page is hidden
   for five seconds, as with a locked screen or another app, and when a call takes the
   microphone. The page then says why. Nothing is recorded, and the words are gone when the page closes.

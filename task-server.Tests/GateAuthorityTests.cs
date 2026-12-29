@@ -128,7 +128,11 @@ public sealed class GateAuthorityTests
             second.Attempt!.AttemptId,
             new SubmitGateReportRequest(secondAuthority, Report(null) with { TestedSha = new string('d', 40) }),
             "gate-b", default));
-        var acceptedReport = Report(null);
+        var green = Report(null);
+        var acceptedReport = green with
+        {
+            Commands = [green.Commands.Single() with { Report = new FullCheckReport("demo", [1, 2, 3]) }],
+        };
         var passed = await restarted.ReportGateAsync(second.Attempt!.AttemptId,
             new SubmitGateReportRequest(secondAuthority, acceptedReport), "gate-b", default);
         Assert.Equal(GateStates.Passed, passed.Phase);
@@ -137,6 +141,13 @@ public sealed class GateAuthorityTests
         var replay = await restarted.ReportGateAsync(second.Attempt!.AttemptId,
             new SubmitGateReportRequest(secondAuthority, acceptedReport), "gate-b", default);
         Assert.Equal(GateStates.Passed, replay.Phase);
+        Assert.NotNull(Assert.Single(replay.Report!.Commands).Report);
+        clock.Advance(TimeSpan.FromDays(91));
+        await restarted.ExpireGateReportsAsync(default);
+        var retained = await restarted.GetGateStatusAsync(subject.Subject.SubjectId, default);
+        Assert.Null(Assert.Single(retained!.Report!.Commands).Report);
+        Assert.Equal(GateStates.Passed, retained.Phase);
+        Assert.Equal(Sha, retained.TestedSha);
         await Assert.ThrowsAsync<TaskServerConflictException>(() => restarted.ReportGateAsync(
             second.Attempt!.AttemptId,
             new SubmitGateReportRequest(secondAuthority, Report(GateFailureClasses.ProductFailure)), "gate-b", default));

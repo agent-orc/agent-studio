@@ -9,6 +9,23 @@ namespace AgentStudio.Tests;
 public sealed class CodingSelectionContinuationTests
 {
     [Theory]
+    [InlineData("preference", null, false)]
+    [InlineData("preference", false, false)]
+    [InlineData("preference", true, true)]
+    [InlineData("hard", null, true)]
+    [InlineData("hard", false, true)]
+    public void Round_pin_applies_only_to_an_explicit_follow_up_or_a_hard_pinned_card(
+        string pinMode, bool? useCardRoute, bool expected)
+    {
+        var card = new TaskInfo
+        {
+            PinMode = pinMode,
+            PendingIntent = useCardRoute is null ? null : new PendingIntent { UseCardRoute = useCardRoute.Value },
+        };
+        Assert.Equal(expected, CodingSelectionCalls.HasHardPin(card));
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void Follow_up_prefers_the_captured_session_route_instead_of_the_cards_original_provider(bool hardPin)

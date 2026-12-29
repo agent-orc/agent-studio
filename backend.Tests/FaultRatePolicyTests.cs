@@ -64,11 +64,28 @@ public sealed class FaultRatePolicyTests
             Run("stopped", "inconclusive", Now.AddDays(-1), tip: Sha(15)),
         ]));
 
-        Assert.Equal((Sha(10), Sha(12)), FaultRatePolicy.Range(facts, Now));
+        Assert.Equal(new CheckedCommits(Sha(10), false, Sha(12)), FaultRatePolicy.Range(facts, Now));
         // Without a result before the window, the first one says where its changes begin.
-        Assert.Equal(("from", Sha(11)), FaultRatePolicy.Range(new([new(Sha(11), Now, "from")], []), Now));
-        Assert.Equal((null, Sha(11)), FaultRatePolicy.Range(new([new(Sha(11), Now, null)], []), Now));
+        Assert.Equal(new CheckedCommits("from", false, Sha(11)), FaultRatePolicy.Range(new([new(Sha(11), Now, "from")], []), Now));
+        // When it does not say that either, they begin with the commit it checked.
+        Assert.Equal(new CheckedCommits(Sha(11), true, Sha(12)),
+            FaultRatePolicy.Range(new([new(Sha(11), Now.AddDays(-9), null), new(Sha(12), Now, Sha(11))], []), Now));
         Assert.Null(FaultRatePolicy.Range(new([new(Sha(11), Now.AddDays(-61), null)], []), Now));
+    }
+
+    [Theory]
+    [InlineData(61, null)]
+    [InlineData(60, null)]
+    [InlineData(59.5, 59)]
+    [InlineData(23, 23)]
+    [InlineData(0.2, 1)]
+    public void Kept_runs_that_do_not_cover_sixty_days_say_what_they_cover(double daysAgo, int? covered)
+    {
+        // Any kept run counts, also one that left out a suite.
+        var oldest = Run("oldest", "green", Now.AddDays(-daysAgo).AddHours(1)) with { SuiteSelection = new(["unit"], ["integration"], []) };
+
+        Assert.Equal(covered, FaultRatePolicy.CoveredDays(FaultRatePolicy.Facts(State([oldest, Run("newest", "green", Now)])), Now));
+        Assert.Null(FaultRatePolicy.CoveredDays(FaultRateFacts.None, Now));
     }
 
     [Theory]
@@ -95,7 +112,7 @@ public sealed class FaultRatePolicyTests
     public void The_phone_page_lists_the_least_sure_target_first()
     {
         QuickChangeFigureView Figure(bool estimate, params QuickChangeTargetFigure[] targets)
-            => new(95, 90, new(1, 200, 2, estimate), Now, targets);
+            => new(95, 90, new(1, 200, 2, estimate, 23), Now, targets);
 
         var rows = OperatorNowProjection.Sureness(
         [
@@ -105,8 +122,8 @@ public sealed class FaultRatePolicyTests
 
         Assert.Equal(
         [
-            new("Shop", "Master", 90, 5, true, Now.UtcDateTime), new("Shop", "Beta", 92, 4, true, Now.UtcDateTime),
-            new("Website", "Beta", 100, 0, false, Now.UtcDateTime),
+            new("Shop", "Master", 90, 5, true, Now.UtcDateTime, 23), new("Shop", "Beta", 92, 4, true, Now.UtcDateTime, 23),
+            new("Website", "Beta", 100, 0, false, Now.UtcDateTime, 23),
         ], rows);
     }
 

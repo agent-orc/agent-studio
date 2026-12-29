@@ -18,7 +18,7 @@
           <li>
             <a class="quick-change__picture" [href]="picture.url" target="_blank" rel="noopener">
               <img [src]="picture.url" [alt]="picture.label + ' at ' + picture.width + ' px'" loading="lazy" decoding="async" />
-              <span class="quick-change__caption">
+              <span class="quick-change__caption" data-testid="quick-change-caption">
                 <span class="quick-change__name">{{ picture.label }}</span>
                 <span class="quick-change__time">{{ picture.width }} px</span>
               </span>

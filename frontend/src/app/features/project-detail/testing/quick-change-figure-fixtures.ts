@@ -16,3 +16,8 @@ export function quickChangeEstimateFixture(): QuickChangeFigureView {
     targets: [{ target: 'beta', name: 'Beta', percent: 90, open: 5, waiting: 1 }],
   });
 }
+
+/** The stored test runs cover less than the 60 days. */
+export function quickChangeShortPeriodFixture(): QuickChangeFigureView {
+  return quickChangeFigureFixture({ rate: { percent: 1, changes: 300, faults: 3, estimate: false, coveredDays: 23 } });
+}
