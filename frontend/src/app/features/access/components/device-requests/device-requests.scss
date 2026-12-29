@@ -1,0 +1,39 @@
+@use '../../access-controls' as access;
+
+@include access.standard;
+
+.device-request {
+  display: grid;
+  gap: var(--studio-spacing-2);
+  padding-block: var(--studio-spacing-3);
+  border-bottom: 1px solid var(--studio-border);
+  overflow-wrap: anywhere;
+}
+
+header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--studio-spacing-2);
+}
+
+button { justify-self: start; }
+
+pre { line-height: 1.55; }
+code, pre {
+  font-size: var(--studio-font-size-sm);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0;
+}
+
+code { color: var(--studio-fg-dim); }
+pre {
+  padding: var(--studio-spacing-3);
+  background: var(--studio-surface-muted);
+  border-radius: var(--studio-action-radius-sm);
+  max-height: 18rem;
+  overflow: auto;
+  overscroll-behavior-y: contain;
+}

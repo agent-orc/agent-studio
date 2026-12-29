@@ -10,11 +10,28 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
-public sealed class TaskResultEndpointTests : IDisposable
+public sealed class TaskResultEndpointTests(TaskResultEndpointTests.ArtifactHost host) : IClassFixture<TaskResultEndpointTests.ArtifactHost>
 {
-    private readonly TaskArtifactFixture _files = new();
-    private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 11, 27, 0, 0, 0, TimeSpan.Zero));
-    public void Dispose() => _files.Dispose();
+    private TaskArtifactFixture Files => _files ??= host.NewCard();
+    private TaskArtifactFixture? _files;
+    private static readonly DateTimeOffset Start = new(2026, 11, 27, 0, 0, 0, TimeSpan.Zero);
+
+    [Fact]
+    public async Task Cards_on_the_same_host_have_separate_artifact_trees()
+    {
+        var first = Files;
+        first.Write("results/nested/proof.png");
+        var second = host.NewCard();
+        Assert.NotEqual(first.Job, second.Job);
+        var scanner = host.Services.GetRequiredService<TaskScannerService>();
+        Assert.NotNull(scanner.FindJob(first.TaskId, first.Watch));
+        Assert.NotNull(scanner.FindJob(second.TaskId, second.Watch));
+        using var client = host.Factory.CreateClient();
+        using var own = await client.GetAsync(Url("results", first));
+        using var other = await client.GetAsync(Url("results", second));
+        Assert.Equal(HttpStatusCode.OK, own.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, other.StatusCode);
+    }
 
     [Theory]
     [InlineData("results", "leaf")]
@@ -29,13 +46,13 @@ public sealed class TaskResultEndpointTests : IDisposable
     {
         if (route == "attachments" && kind == "leaf")
         {
-            var outside = Path.Combine(_files.Root, "outside.png");
+            var outside = Path.Combine(Files.Root, Files.TaskId + "-outside.png");
             File.WriteAllText(outside, "harmless outside fixture");
-            Directory.CreateDirectory(Path.Combine(_files.Job, "attachments"));
-            File.CreateSymbolicLink(Path.Combine(_files.Job, "attachments", "proof.png"), outside);
+            Directory.CreateDirectory(Path.Combine(Files.Job, "attachments"));
+            File.CreateSymbolicLink(Path.Combine(Files.Job, "attachments", "proof.png"), outside);
         }
-        else _files.Link(route == "screenshot" ? "results" : route, kind);
-        using var factory = Factory();
+        else Files.Link(route == "screenshot" ? "results" : route, kind);
+        var factory = host.Factory;
         using var client = factory.CreateClient();
         using var response = await client.GetAsync(Url(route));
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
@@ -48,8 +65,8 @@ public sealed class TaskResultEndpointTests : IDisposable
     public async Task RegularArtifact_StreamsFixtureBytes(string route)
     {
         var relative = route == "attachments" ? "attachments/proof.png" : "results/nested/proof.png";
-        var path = _files.Write(relative);
-        using var factory = Factory();
+        var path = Files.Write(relative);
+        var factory = host.Factory;
         using var client = factory.CreateClient();
         using var response = await client.GetAsync(Url(route));
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -62,23 +79,23 @@ public sealed class TaskResultEndpointTests : IDisposable
     [InlineData("RESULTS-private")]
     public async Task AbsoluteSiblingScreenshot_ReturnsNotFound(string sibling)
     {
-        var path = _files.Write(sibling + "/secret.png");
-        using var factory = Factory();
+        var path = Files.Write(sibling + "/secret.png");
+        var factory = host.Factory;
         using var client = factory.CreateClient();
-        using var response = await client.GetAsync($"/api/tasks/{TaskArtifactFixture.Id}/screenshot?path={Uri.EscapeDataString(path)}&watchPath={Uri.EscapeDataString(_files.Watch)}");
+        using var response = await client.GetAsync($"/api/tasks/{Files.TaskId}/screenshot?path={Uri.EscapeDataString(path)}&watchPath={Uri.EscapeDataString(Files.Watch)}");
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
 
     [Fact]
     public async Task NestedReportLinks_KeepHtmlSandboxDispositionAndImageRangeServing()
     {
-        var report = _files.Write("results/reports/report.html");
+        var report = Files.Write("results/reports/report.html");
         File.WriteAllText(report, "<a href='proof.png'>Evidence</a>");
-        var image = _files.Write("results/reports/proof.png");
-        using var factory = Factory();
+        var image = Files.Write("results/reports/proof.png");
+        var factory = host.Factory;
         using var client = factory.CreateClient();
-        var prefix = $"/api/tasks/{TaskArtifactFixture.Id}/results/reports/";
-        var query = "?watchPath=" + Uri.EscapeDataString(_files.Watch);
+        var prefix = $"/api/tasks/{Files.TaskId}/results/reports/";
+        var query = "?watchPath=" + Uri.EscapeDataString(Files.Watch);
         using var request = new HttpRequestMessage(HttpMethod.Get, prefix + "report.html" + query);
         request.Headers.Add("Sec-Fetch-Dest", "iframe");
         request.Headers.Add("Sec-Fetch-Site", "same-origin");
@@ -101,15 +118,15 @@ public sealed class TaskResultEndpointTests : IDisposable
     [InlineData("attachments")]
     public async Task LinkedTaskFolder_ReturnsNotFound(string route)
     {
-        _files.Write("results/nested/proof.png");
-        _files.Write("attachments/proof.png");
-        using var factory = Factory();
+        Files.Write("results/nested/proof.png");
+        Files.Write("attachments/proof.png");
+        var factory = host.Factory;
         // Warm the scanner before replacing the authoritative folder with a link.
         var scanner = factory.Services.GetRequiredService<TaskScannerService>();
-        Assert.NotNull(scanner.FindJob(TaskArtifactFixture.Id, _files.Watch));
-        var moved = Path.Combine(_files.Root, "outside-task");
-        Directory.Move(_files.Job, moved);
-        Directory.CreateSymbolicLink(_files.Job, moved);
+        Assert.NotNull(scanner.FindJob(Files.TaskId, Files.Watch));
+        var moved = Path.Combine(Files.Root, Files.TaskId + "-outside-task");
+        Directory.Move(Files.Job, moved);
+        Directory.CreateSymbolicLink(Files.Job, moved);
         using var client = factory.CreateClient();
         using var response = await client.GetAsync(Url(route));
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
@@ -118,13 +135,15 @@ public sealed class TaskResultEndpointTests : IDisposable
     [Fact]
     public async Task NetworkedArtifactReads_PreserveHumanOperatorAndRevocationAdmission()
     {
-        _files.Write("results/nested/proof.png");
-        _files.Write("attachments/proof.png");
-        _files.Write("results/run.log");
-        var outside = Path.Combine(_files.Root, "outside.log");
+        using var files = new TaskArtifactFixture();
+        files.Write("results/nested/proof.png");
+        files.Write("attachments/proof.png");
+        files.Write("results/run.log");
+        var outside = Path.Combine(files.Root, "outside.log");
         File.WriteAllText(outside, "harmless outside fixture");
-        File.CreateSymbolicLink(Path.Combine(_files.Job, "results", "report.png"), outside);
-        using var factory = Factory(networked: true);
+        File.CreateSymbolicLink(Path.Combine(files.Job, "results", "report.png"), outside);
+        using var factory = new TestHostFactory().WithWebHostBuilder(builder =>
+            Configure(builder, files.Root, new FakeTimeProvider(Start), networked: true));
         using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
         { BaseAddress = new Uri("https://studio.test"), HandleCookies = false });
         var store = factory.Services.GetRequiredService<AccessSecurityStore>();
@@ -145,30 +164,30 @@ public sealed class TaskResultEndpointTests : IDisposable
 
         foreach (var route in new[] { "results", "screenshot", "attachments" })
         {
-            await Expect(Url(route), null, false, HttpStatusCode.Unauthorized);
-            await Expect(Url(route), outsider.SessionToken, false, HttpStatusCode.Forbidden);
-            await Expect(Url(route), owner.SessionToken, false, HttpStatusCode.OK);
+            await Expect(Url(route, files), null, false, HttpStatusCode.Unauthorized);
+            await Expect(Url(route, files), outsider.SessionToken, false, HttpStatusCode.Forbidden);
+            await Expect(Url(route, files), owner.SessionToken, false, HttpStatusCode.OK);
             // Attachments retain their existing runner-credential gate for service identities.
-            await Expect(Url(route), token, true,
+            await Expect(Url(route, files), token, true,
                 route == "attachments" ? HttpStatusCode.Unauthorized : HttpStatusCode.OK);
         }
         // AGT-5597: everybody who may read the card reads its pairs, nobody else.
-        await Expect(Url("picture-pairs"), null, false, HttpStatusCode.Unauthorized);
-        await Expect(Url("picture-pairs"), outsider.SessionToken, false, HttpStatusCode.Forbidden);
-        await Expect(Url("picture-pairs"), reader.SessionToken, false, HttpStatusCode.OK);
-        await Expect(Url("picture-pairs"), owner.SessionToken, false, HttpStatusCode.OK);
-        await Expect(Url("picture-pairs"), token, true, HttpStatusCode.OK);
-        await Expect(Url("results"), reader.SessionToken, false, HttpStatusCode.OK);
-        var prefix = $"/api/tasks/{TaskArtifactFixture.Id}/results/";
-        var query = "?watchPath=" + Uri.EscapeDataString(_files.Watch);
+        await Expect(Url("picture-pairs", files), null, false, HttpStatusCode.Unauthorized);
+        await Expect(Url("picture-pairs", files), outsider.SessionToken, false, HttpStatusCode.Forbidden);
+        await Expect(Url("picture-pairs", files), reader.SessionToken, false, HttpStatusCode.OK);
+        await Expect(Url("picture-pairs", files), owner.SessionToken, false, HttpStatusCode.OK);
+        await Expect(Url("picture-pairs", files), token, true, HttpStatusCode.OK);
+        await Expect(Url("results", files), reader.SessionToken, false, HttpStatusCode.OK);
+        var prefix = $"/api/tasks/{files.TaskId}/results/";
+        var query = "?watchPath=" + Uri.EscapeDataString(files.Watch);
         await Expect(prefix + "run.log" + query, reader.SessionToken, false, HttpStatusCode.Forbidden);
         await Expect(prefix + "report.png" + query, reader.SessionToken, false, HttpStatusCode.NotFound);
 
         store.EndOperatorAccess(null, OperatorKillActor.Owner(owner.User.Id));
         foreach (var route in new[] { "results", "screenshot", "attachments" })
         {
-            await Expect(Url(route), token, true, HttpStatusCode.Unauthorized);
-            await Expect(Url(route), owner.SessionToken, false, HttpStatusCode.OK);
+            await Expect(Url(route, files), token, true, HttpStatusCode.Unauthorized);
+            await Expect(Url(route, files), owner.SessionToken, false, HttpStatusCode.OK);
         }
 
         async Task Expect(string url, string? credential, bool bearer, HttpStatusCode status)
@@ -200,29 +219,48 @@ public sealed class TaskResultEndpointTests : IDisposable
         }
     }
 
-    private string Url(string route) => $"/api/tasks/{TaskArtifactFixture.Id}/" + (route switch
+    private string Url(string route) => Url(route, Files);
+
+    private static string Url(string route, TaskArtifactFixture files) => $"/api/tasks/{files.TaskId}/" + (route switch
     {
         "screenshot" => "screenshot?path=nested%2Fproof.png&",
         "attachments" => "attachments/proof.png?",
         "picture-pairs" => "picture-pairs?",
         _ => "results/nested/proof.png?",
-    }) + "watchPath=" + Uri.EscapeDataString(_files.Watch);
+    }) + "watchPath=" + Uri.EscapeDataString(files.Watch);
 
-    private WebApplicationFactory<Program> Factory(bool networked = false) => new TestHostFactory().WithWebHostBuilder(builder =>
+    public sealed class ArtifactHost() : SharedTestHost("artifact-boundary-")
     {
+        protected override void ConfigureHost(IWebHostBuilder builder)
+            => Configure(builder, Root, new FakeTimeProvider(Start), networked: false);
+
+        internal TaskArtifactFixture NewCard()
+        {
+            var files = new TaskArtifactFixture(Root, "ARTIFACT-" + Guid.NewGuid().ToString("N"));
+            Services.GetRequiredService<TaskScannerService>().InvalidateCache();
+            Services.GetRequiredService<TaskIndexCache>().ForceRefresh();
+            return files;
+        }
+    }
+
+    private static void Configure(IWebHostBuilder builder, string root, TimeProvider clock, bool networked)
+    {
+        var workspace = Path.Combine(root, "workspace");
+        var watch = Path.Combine(workspace, "projects", "test");
+        Directory.CreateDirectory(watch);
         builder.UseEnvironment("Test");
-        builder.ConfigureTestServices(services => services.AddSingleton<TimeProvider>(_clock));
+        builder.ConfigureTestServices(services => services.AddSingleton<TimeProvider>(clock));
         builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["TaskRepository"] = _files.Workspace,
+            ["TaskRepository"] = workspace,
             ["Security:Profile"] = networked ? "networked" : "local",
             ["AllowedHosts"] = "studio.test;localhost",
-            ["Secrets:KeyFile"] = Path.Combine(_files.Root, "fixture.kek"),
+            ["Secrets:KeyFile"] = Path.Combine(root, "fixture.kek"),
             ["Secrets:KeyEnvironmentVariable"] = "AGT4108_UNSET_" + Guid.NewGuid().ToString("N"),
             ["WatchPaths:0:Name"] = "test",
-            ["WatchPaths:0:Path"] = _files.Watch,
-            ["WatchPaths:0:RootPath"] = _files.Watch,
-            ["WatchPaths:0:RepositoryPath"] = _files.Watch,
+            ["WatchPaths:0:Path"] = watch,
+            ["WatchPaths:0:RootPath"] = watch,
+            ["WatchPaths:0:RepositoryPath"] = watch,
         }));
-    });
+    }
 }

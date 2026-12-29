@@ -34,8 +34,8 @@
         <dd data-testid="quick-figure-rate">
           {{ rate.percent }} %.
           <span class="quick-figure__muted">
-            @if (rate.estimate) { An estimate until 200 changes of the last 60 days have a full check; now {{ rate.changes }} }
-            @else { {{ rate.faults }} of {{ rate.changes }} changes in the last {{ rate.coveredDays === 1 ? 'day' : (rate.coveredDays ?? 60) + ' days' }} had a fault }
+            @if (rate.estimate) { An estimate until 200 changes of the last {{ period() }} have a full check; now {{ rate.changes }} }
+            @else { {{ rate.faults }} of {{ rate.changes }} changes in the last {{ period() }} had a fault }
           </span>
         </dd>
       }

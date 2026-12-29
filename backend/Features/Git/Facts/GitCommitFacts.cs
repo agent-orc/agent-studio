@@ -3,6 +3,12 @@ using System.Text;
 
 namespace AgentStudio.Git;
 
+/// <summary>The object names and timestamp needed to select and order default diffs.</summary>
+internal readonly record struct GitCommitIdentity(string Sha, string? FirstParent, DateTime AuthorDateUtc)
+{
+    internal static GitCommitIdentity From(GitCommitFact fact) => new(fact.Sha, fact.Parents.FirstOrDefault(), fact.AuthorDateUtc);
+}
+
 /// <summary>One path of a commit's first-parent diff: name-status and numstat.</summary>
 public sealed record GitCommitFileFact(string Status, string Path, string? OldPath, int Added, int Removed, bool Binary);
 

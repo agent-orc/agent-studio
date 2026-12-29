@@ -868,7 +868,11 @@ content digest (including ignored outputs and detached HEAD) and command inputs
 New command checkpoints use the envelope's configuration fields. The receipt also
 records the initial and peak host load for diagnostics.
 An incomplete command or changed workspace settles as `inconclusive`, retaining
-finished evidence, rather than attributing a product regression. Such a receipt
+finished evidence, rather than attributing a product regression. The receipt
+keeps the command, exit code and failed test names of every finished command.
+For a finished suite with shards it also carries the shard count and the suite
+commands, without which Studio refuses the receipt (AGT-5677). Shards of a suite
+that was still running are not part of it. Such a receipt
 does not advance the completed-window tip. Raw inconclusive evidence remains
 under `.post-merge-evidence/`. The command home stays in the checkout. New runs
 share a short, owner-checked temp directory across commands and restarts
@@ -1481,6 +1485,13 @@ integration path and publication lease.
 A review that finds develop red can open an incident and its repair card before
 any post-merge run (AGT-5621); see "Repair of a red integration branch" in
 [review.md](review.md).
+
+The runner fingerprints the sorted failing test names when available. Python
+unittest `ERROR:` and `FAIL:` headers contribute `Class.method` to that list
+and to the repair brief. Without names, the runner and the server fallback
+fingerprint the command and log excerpt after removing run-specific times,
+process IDs, temporary directories, addresses, ports and commit hashes.
+The repair keeps the original log as evidence.
 
 The project post-merge store keeps one open incident per fingerprint, and
 each incident keeps its own clock from its first red receipt; a second

@@ -1,18 +1,9 @@
 import { ChangeDetectionStrategy, Component, OnDestroy, OnInit, computed, inject, input, signal } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
-import type { RemoteDispatchRejection } from '../../../../models/task.model';
-import { NotificationComponent } from '@studio/ui/components/notification/notification.component';
-
-interface RemoteQueueStarvationItem {
-  taskKey: string;
-  taskId: string;
-  projectName: string;
-  title: string;
-  enteredLaneAt: string;
-  lastRejection?: RemoteDispatchRejection | null;
-  blockReasonCode?: string | null;
-  blockReason?: string | null;
-}
+import { NotificationComponent, type NotificationKind } from '@studio/ui/components/notification/notification.component';
+import { withRouteSegment } from '../../../../core/navigation/url-hash.util';
+import { NO_REASON, groupQueueWaits, type QueueWaitItem } from './queue-wait-reasons';
 
 interface RemoteQueueStarvationSnapshot {
   active: boolean;
@@ -25,7 +16,7 @@ interface RemoteQueueStarvationSnapshot {
   buildProfileGateBlockedTaskCount: number;
   oldestEnteredLaneAt: string | null;
   observedAt: string;
-  items: RemoteQueueStarvationItem[];
+  items: QueueWaitItem[];
   signal?: 'limited' | 'paused' | 'stalled' | null;
   providerLimits?: ProviderLimitStatus[];
   pickupPauses?: RunnerPickupPause[];
@@ -49,7 +40,7 @@ interface RunnerPickupPause {
 @Component({
   selector: 'app-remote-queue-starvation-banner',
   standalone: true,
-  imports: [NotificationComponent],
+  imports: [NgTemplateOutlet, NotificationComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './remote-queue-starvation-banner.html',
   styleUrl: './remote-queue-starvation-banner.scss',
@@ -70,8 +61,6 @@ export class RemoteQueueStarvationBannerComponent implements OnInit, OnDestroy {
   });
   readonly availableSlots = computed(() => this.snapshot()?.availableSlots ?? 0);
   readonly thresholdMinutes = computed(() => this.snapshot()?.thresholdMinutes ?? 0);
-  readonly hasRejections = computed(() =>
-    this.visibleItems().some(item => item.lastRejection != null));
   readonly buildProfileGateBlockedCount = computed(() =>
     this.visibleItems().filter(item => item.blockReasonCode === 'build-profile-gate').length);
   readonly providerLimits = computed(() => this.snapshot()?.providerLimits ?? []);
@@ -82,6 +71,15 @@ export class RemoteQueueStarvationBannerComponent implements OnInit, OnDestroy {
     const visible = new Set(projects.map(project => project.toLowerCase()));
     return pauses.filter(pause => visible.has(pause.projectName.toLowerCase()));
   });
+  /** AGT-5684: the visible tasks by reason; the first group is the headline. */
+  readonly waitGroups = computed(() => groupQueueWaits(this.visibleItems()));
+  readonly noReason = NO_REASON;
+  /** Only the reason groups can be calm; a limit, a pause and the build profile gate stay warnings. */
+  readonly kind = computed<NotificationKind>(() =>
+    this.providerLimits().length === 0 && this.pickupPauses().length === 0
+      && this.buildProfileGateBlockedCount() === 0 && !this.waitGroups().some(group => group.needsPerson)
+      ? 'info' : 'warning');
+  readonly claimProgressStalled = computed(() => this.snapshot()?.claimProgressStalled ?? false);
   readonly showBanner = computed(() =>
     this.providerLimits().length > 0
     || this.pickupPauses().length > 0
@@ -94,6 +92,13 @@ export class RemoteQueueStarvationBannerComponent implements OnInit, OnDestroy {
 
   cliLabel(cliType: string): string {
     return cliType.length === 0 ? 'Provider' : cliType[0].toUpperCase() + cliType.slice(1);
+  }
+
+  /** Keeps the board filters in the address; a modified click opens the plain link in a new tab. */
+  openRoute(event: MouseEvent, route: string): void {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    window.location.hash = withRouteSegment(window.location.hash, route);
   }
 
   ngOnInit(): void {
