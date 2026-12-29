@@ -1287,7 +1287,12 @@ public sealed class TaskTransitionService
         {
             var intent = task.PendingIntent;
             var stashedIntent = _mutations.ReadStashedPendingIntent(task.FolderPath);
-            if (intent is null && stashedIntent is null) continue;
+            if (intent is null && stashedIntent is null)
+            {
+                if (!DeliveryFailureEvidence.FinishDeferredClear(task.FolderPath))
+                    failures.Add($"{task.TaskKey}: gate-receipt-cleanup-failed");
+                continue;
+            }
             inspected++;
             var stashedForReconciliation = false;
             try

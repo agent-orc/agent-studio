@@ -258,6 +258,12 @@ public sealed partial class RemoteRunnerEndToEndTests
                 Detail: "fatal: not a git repository"), CancellationToken.None);
             var lane = attempt == 3 ? TaskStates.Escalated : TaskStates.Ready;
             Assert.True(Directory.Exists(Path.Combine(_watchPath, lane, TaskKey)));
+            var card = await http.GetFromJsonAsync<JsonElement>($"/api/tasks/{TaskKey}?project={ProjectName}");
+            var info = card.GetProperty("info");
+            Assert.Equal(lane, info.GetProperty("state").GetString());
+            var failedClaim = info.GetProperty("remoteClaimFailure");
+            Assert.Equal(attempt, failedClaim.GetProperty("attempts").GetInt32());
+            Assert.Contains("fatal: not a git repository", failedClaim.GetProperty("reason").GetString());
         }
 
         var status = File.ReadAllText(Path.Combine(_watchPath, TaskStates.Escalated, TaskKey, "status.md"));
