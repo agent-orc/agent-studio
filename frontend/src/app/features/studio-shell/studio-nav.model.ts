@@ -154,6 +154,7 @@ export const STUDIO_NAV_GROUPS: readonly StudioNavGroup[] = [
       // AGT-5423: Improvements is the first tab; the sidebar item still opens Cycle time.
       { ...operatorItem('insights', 'Insights',
         view('improvements', 'Improvements', { kind: 'hub', section: 'improvements' }),
+        view('builds-tests', 'Builds & tests', { kind: 'hub', section: 'builds-tests' }),
         view('cycle-time', 'Cycle time', { kind: 'hub', section: 'cycle-time' }),
         view('tokens', 'Token usage', { kind: 'hub', section: 'token-usage' }),
         view('graph', 'Graph', { kind: 'graph' })), startView: 'cycle-time' },
@@ -224,6 +225,9 @@ const HUB_RAIL_LOCATIONS: Readonly<Record<string, StudioNavLocation>> = {
   releases: { item: 'delivery', view: 'releases' },
   'studio-releases': { item: 'delivery', view: 'releases' },
   operations: { item: 'operations', view: 'project-operations' },
+  'builds-tests': { item: 'insights', view: 'builds-tests' },
+  'test-quality': { item: 'insights', view: 'builds-tests' },
+  'test-runs': { item: 'insights', view: 'builds-tests' },
   improvements: { item: 'insights', view: 'improvements' },
   'cycle-time': { item: 'insights', view: 'cycle-time' },
   'token-usage': { item: 'insights', view: 'tokens' },

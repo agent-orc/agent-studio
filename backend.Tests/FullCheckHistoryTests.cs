@@ -65,8 +65,9 @@ public sealed class FullCheckHistoryTests(ITestOutputHelper output) : IDisposabl
     {
         const string root = "/api/projects/{}/test-runs";
         var expected = RoutePermissionCatalog.Resolve("GET", root)!.Permission;
-        foreach (var route in new[] { "checks", "checks/{}", "tests", "tests/{}/history" })
+        foreach (var route in new[] { "checks", "checks/{}", "tests", "tests/{}/history", "findings", "checks/{}/cards" })
             Assert.Equal(expected, RoutePermissionCatalog.Resolve("GET", root + "/" + route)?.Permission);
+        Assert.Equal(IamPermissions.ProjectCardsWrite, RoutePermissionCatalog.Resolve("POST", root + "/findings/{}")?.Permission);
     }
 
     [Fact]
@@ -256,6 +257,155 @@ public sealed class FullCheckHistoryTests(ITestOutputHelper output) : IDisposabl
         Sweep("second");
         Assert.Equal(0, reopened.List("demo", 1, 50).Total);
         Assert.Equal(0, reopened.Statistics("demo", false, 1, 50).Total);
+    }
+
+    [Fact]
+    public async Task Findings_require_a_red_observation_and_keep_evidence_and_actions_across_reloads()
+    {
+        var store = new FullCheckStore(Database, _clock);
+        using var factory = Host(store);
+        using var client = Client(factory);
+        var project = Project(factory.Services);
+        var at = _clock.GetUtcNow();
+        void Add(string id, string commit, int minute, string outcome)
+            => store.Append(project, new(id, commit, "nightly", at, at.AddMinutes(minute), true, []),
+                [FullCheckReport.Pack("tests", [new FullCheckCase("Demo", "case", outcome, 25, "missing row")])]);
+        Add("first", Sha, 1, "failed");
+        Add("second", "another", 2, "passed");
+        Assert.Empty(store.Statistics(project, false, 1, 10, "frontend").Items);
+        Assert.Empty(store.Statistics(project, false, 1, 10, search: "absent").Items);
+        foreach (var sort in new[] { "red", "typical", "total" })
+            Assert.Single(store.Statistics(project, false, 1, 10, "tests", "demo", sort).Items);
+        var red = Assert.Single(store.Failures(project));
+        Assert.False(red.SameCommitPass);
+        Assert.Empty(store.Failures("other", red.TestId));
+        Assert.Equal(HttpStatusCode.NotFound, (await client.PostAsJsonAsync(Api + "/findings/999", new { action = "take" })).StatusCode);
+        foreach (var invalid in new[] { "0", "-1" })
+            Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync(Api + "/findings/" + invalid, new { action = "card" })).StatusCode);
+        var route = Api + "/findings/" + red.TestId;
+        Assert.Equal(HttpStatusCode.BadRequest, (await client.PostAsJsonAsync(route, new { action = "cause", cause = " " })).StatusCode);
+        var viewer = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        viewer.Items[AccessSecurityMiddleware.RequestAccessItem] = new RequestAccess(
+            new IamSubject(IamPrincipalKind.User, "reader", new HashSet<string>()), [],
+            IamPermissions.ProjectRead, (bound, requested) => bound == requested, IamRoles.Viewer);
+        var refused = TestFindingEndpoints.Update("demo", red.TestId, new("take"), viewer,
+            factory.Services.GetRequiredService<TestRunService>(), store,
+            factory.Services.GetRequiredService<AgentStudio.Tasks.TaskMutationService>(),
+            factory.Services.GetRequiredService<AgentStudio.Tasks.TaskScannerService>());
+        Assert.Equal(403, Assert.IsAssignableFrom<Microsoft.AspNetCore.Http.IStatusCodeHttpResult>(refused).StatusCode);
+        Assert.Null(Assert.Single(store.Failures(project)).Notes.TakenBy);
+        (await client.PostAsJsonAsync(route, new { action = "take" })).EnsureSuccessStatusCode();
+        (await client.PostAsJsonAsync(route, new { action = "cause", cause = "Delayed index" })).EnsureSuccessStatusCode();
+        Add("retry", Sha, 3, "passed");
+        var reopened = new FullCheckStore(Database, _clock);
+        var saved = Assert.Single(reopened.Failures(project));
+        Assert.True(saved.SameCommitPass);
+        Assert.Equal("Delayed index", saved.Notes.Cause);
+        Assert.False(string.IsNullOrEmpty(saved.Notes.TakenBy));
+        Assert.Equal(["failed", "passed", "passed"], saved.Recent);
+        Assert.Equal((at.AddMinutes(2), at.AddMinutes(3)), reopened.CheckWindow(project, "retry")!.Value);
+        var page = await client.GetFromJsonAsync<System.Text.Json.JsonElement>(Api + "/findings");
+        Assert.Equal("Flaky", page.GetProperty("items")[0].GetProperty("judgment").GetString());
+        Assert.Empty((await client.GetFromJsonAsync<string[]>(Api + "/checks/retry/cards"))!);
+    }
+
+    [Fact]
+    public async Task Creating_the_owning_card_is_repeatable_and_quarantine_expires_after_seven_days()
+    {
+        var store = new FullCheckStore(Database, _clock);
+        using var factory = Host(store);
+        using var client = Client(factory);
+        var project = Project(factory.Services);
+        var now = _clock.GetUtcNow();
+        store.Append(project, new("broken", Sha, "nightly", now.AddMinutes(-1), now, true, []),
+            [FullCheckReport.Pack("tests", [new FullCheckCase("Demo", "case", "failed", 25, "missing row")])]);
+        var failure = Assert.Single(store.Failures(project));
+        var resource = Api + "/findings/" + failure.TestId;
+        async Task<string> Create()
+        {
+            using var response = await client.PostAsJsonAsync(resource, new { action = "card" });
+            Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+            var body = await response.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+            return body.GetProperty("card").GetString()!;
+        }
+        // Simulate process loss after task publication, before the SQLite acknowledgement.
+        using (var db = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={Database};Pooling=False"))
+        {
+            db.Open();
+            using var interrupt = db.CreateCommand();
+            interrupt.CommandText = """
+                CREATE TRIGGER interrupt_notes BEFORE INSERT ON findings
+                BEGIN SELECT RAISE(ABORT, 'annotation unavailable'); END;
+                """;
+            interrupt.ExecuteNonQuery();
+            try
+            {
+                using var failed = await client.PostAsJsonAsync(resource, new { action = "card" });
+                Assert.False(failed.IsSuccessStatusCode);
+            }
+            catch (Microsoft.Data.Sqlite.SqliteException ex)
+            {
+                Assert.Contains("annotation unavailable", ex.Message);
+            }
+            Assert.Null(Assert.Single(new FullCheckStore(Database, _clock).Failures(project)).Notes.Card);
+            interrupt.CommandText = "DROP TRIGGER interrupt_notes";
+            interrupt.ExecuteNonQuery();
+        }
+        var scanner = factory.Services.GetRequiredService<AgentStudio.Tasks.TaskScannerService>();
+        var record = factory.Services.GetRequiredService<TestRunService>().ResolveProject(project)!;
+        var published = Assert.Single(scanner.ScanAutomationJobsWithArchive(record.StorageLocation),
+            item => item.CreationSource?.StartsWith("full-check:", StringComparison.Ordinal) == true);
+        var card = await Create();
+        Assert.Equal(published.Id, card);
+        Assert.Equal(card, await Create());
+        Assert.Equal(card, Assert.Single(new FullCheckStore(Database, _clock).Failures(project)).Notes.Card);
+        var current = await client.GetFromJsonAsync<System.Text.Json.JsonElement>(Api + "/findings");
+        var entry = current.GetProperty("items")[0];
+        var key = entry.GetProperty("card").GetString()!;
+        Assert.False(string.IsNullOrEmpty(entry.GetProperty("cardTitle").GetString()));
+        Assert.Equal("Not decided", entry.GetProperty("judgment").GetString());
+        var mute = await client.PostAsJsonAsync("/api/projects/demo/test-quarantines/start",
+            new AgentStudio.Gates.StartTestQuarantineRequest(entry.GetProperty("test").GetString()!, key,
+                "report-only", "full-check-1-broken", RunId: "broken", SuiteId: "tests"));
+        Assert.True(mute.IsSuccessStatusCode, await mute.Content.ReadAsStringAsync());
+        var after = await client.GetFromJsonAsync<System.Text.Json.JsonElement>(Api + "/findings");
+        Assert.Equal(now.AddDays(7), after.GetProperty("items")[0].GetProperty("mutedUntil").GetDateTimeOffset());
+        _clock.Advance(TimeSpan.FromDays(7));
+        var expired = await client.GetFromJsonAsync<System.Text.Json.JsonElement>(Api + "/findings");
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, expired.GetProperty("items")[0].GetProperty("mutedUntil").ValueKind);
+    }
+
+    [Fact]
+    public async Task A_sixty_check_overview_reads_findings_and_suite_timings_from_real_history()
+    {
+        var store = new FullCheckStore(Database, _clock);
+        using var factory = Host(store);
+        using var client = Client(factory);
+        var project = Project(factory.Services);
+        var at = _clock.GetUtcNow();
+        var report = FullCheckReport.Pack("api", Enumerable.Range(1, 200).Select(i =>
+            new FullCheckCase("Example", $"case{i}", i == 1 ? "failed" : "passed", 5, null)));
+        for (var i = 0; i < 60; i++)
+            store.Append(project, new($"check-{i}", Sha, "nightly", at, at.AddMinutes(i), true,
+                [new("test", 800)]), [report]);
+        var watch = Stopwatch.StartNew();
+        var list = await client.GetFromJsonAsync<TestPageResponse<FullCheckListResponse>>(Api + "/checks?pageSize=200");
+        var first = watch.Elapsed.TotalMilliseconds;
+        var latest = list!.Items[0];
+        Assert.Equal(60, list.Items.Count);
+        Assert.Equal(200, latest.Total);
+        Assert.Equal(1, latest.RedCount);
+        var facts = await client.GetFromJsonAsync<System.Text.Json.JsonElement>(Api + "/findings");
+        Assert.Equal(60, facts.GetProperty("items")[0].GetProperty("redCount").GetInt32());
+        var detail = await client.GetFromJsonAsync<CheckDetailResponse>(Api + "/checks/" + latest.Check.RunId);
+        Assert.Equal(1000d, Assert.Single(detail!.Suites.Items).MeasuredMs);
+        var result = $"60 stored checks, 200 cases each. First GET {first:F2} ms. Summary, findings and latest detail {watch.Elapsed.TotalMilliseconds:F2} ms.";
+        output.WriteLine(result);
+        if (Environment.GetEnvironmentVariable("JOB_RESULTS_DIR") is { } folder)
+            File.WriteAllText(Path.Combine(folder, "full-check-http.txt"), result);
+        var statistics = await client.GetFromJsonAsync<TestPageResponse<TestStatisticsResponse>>(
+            Api + "/tests?pageSize=50&sort=total&suite=&search=");
+        Assert.Equal(200, statistics!.Total);
     }
 
     [Fact]

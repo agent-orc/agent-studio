@@ -40,7 +40,7 @@ the project overlay or legacy detail component through the public barrel.
   `ProjectProductRuntimePanelComponent`: observability and runtime telemetry.
 - `ProjectSteeringDocsSectionComponent`: steering docs viewer, also embedded in
   ProjectShell.
-- `RegressionRadarComponent`: project regression signals under Test Quality.
+- `ProjectTestRunsPanelComponent`: Builds & tests, full check results, history and finding actions.
 
 **Project-shell config**:
 
