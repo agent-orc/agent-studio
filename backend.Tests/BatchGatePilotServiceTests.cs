@@ -49,7 +49,9 @@ public abstract partial class BatchGatePilotServiceTests : IDisposable
     private protected readonly ErrorLog _errors = new();
     private protected DateTimeOffset _clock = new(2026, 9, 27, 10, 0, 0, TimeSpan.Zero);
 
-    public BatchGatePilotServiceTests()
+    public BatchGatePilotServiceTests() : this("batch-gate-pilot:repo-and-origin:v1", SeedRepositoryAndOrigin) { }
+
+    private protected BatchGatePilotServiceTests(string template, Action<string> seed)
     {
         _workspace = _ownedWorkspace.Path;
         _watchPath = Path.Combine(_workspace, "projects", ProjectName);
@@ -59,7 +61,7 @@ public abstract partial class BatchGatePilotServiceTests : IDisposable
         {
             foreach (var state in TaskStates.All)
                 Directory.CreateDirectory(Path.Combine(_watchPath, state));
-            GitRepositoryTemplate.CopyTo("batch-gate-pilot:repo-and-origin:v1", _workspace, SeedRepositoryAndOrigin);
+            GitRepositoryTemplate.CopyTo(template, _workspace, seed);
         }
         catch
         {
@@ -179,7 +181,7 @@ public abstract partial class BatchGatePilotServiceTests
         {
             // One fast-import writes the commit and the remote-tracking ref a
             // fetch of the pushed result would write (AGT-3566).
-            resultSha = ImportCommit(parentSha ?? baseSha, changedFile, content ?? key + "\n",
+            resultSha = ImportCommit(_repo, parentSha ?? baseSha, changedFile, content ?? key + "\n",
                 commitMessage ?? key,
                 $"refs/remotes/origin/agent-studio/results/{key}");
             Git(_repo, "push", "-q", "origin", $"{resultSha}:{resultRef}");
@@ -201,6 +203,16 @@ public abstract partial class BatchGatePilotServiceTests
             Git(_repo, "checkout", "-q", "--detach", baseSha);
         }
 
+        return RegisterMember(factory, key, baseSha, resultSha, settleReview, deferredPlan, taskId,
+            verificationCommand, generation, initialState, integrationRef);
+    }
+
+    private protected SeededMember RegisterMember(WebApplicationFactory<Program> factory, string key,
+        string baseSha, string resultSha, bool settleReview = true, bool deferredPlan = true,
+        string? taskId = null, Contract.ReviewCommandDto? verificationCommand = null,
+        string generation = "", string initialState = TaskStates.AutoReview, string? integrationRef = null)
+    {
+        var resultRef = "refs/heads/agent-studio/results/" + key;
         var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
         var run = authority.AcquireRun(key, RepositoryId, null, "coding-runner", "coding-host",
             600, "acquire-" + key + generation).RunAttempt!;
@@ -284,7 +296,7 @@ public abstract partial class BatchGatePilotServiceTests
 
     // The commit a clean checkout of the parent plus one written file would
     // commit, without the checkout, add, commit and rev-parse processes.
-    private string ImportCommit(string parentSha, string changedFile, string content, string message, string targetRef)
+    private protected static string ImportCommit(string repo, string parentSha, string changedFile, string content, string message, string targetRef)
     {
         var body = System.Text.Encoding.UTF8.GetBytes(content);
         var subject = System.Text.Encoding.UTF8.GetBytes(message + "\n");
@@ -298,7 +310,7 @@ public abstract partial class BatchGatePilotServiceTests
         Write($"from {parentSha}\nM 100644 inline {changedFile.Replace('\\', '/')}\n");
         Write($"data {body.Length}\n"); script.Write(body);
         Write("\nget-mark :1\n");
-        return GitWithInput(_repo, script.ToArray(), "fast-import", "--quiet", "--force", "--date-format=now");
+        return GitWithInput(repo, script.ToArray(), "fast-import", "--quiet", "--force", "--date-format=now");
     }
 
     private protected BatchPlanInput BuildSnapshot(WebApplicationFactory<Program> factory,

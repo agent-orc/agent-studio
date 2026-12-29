@@ -38,6 +38,9 @@ public sealed partial class FullCheckStore(string path, TimeProvider clock)
                     run INTEGER REFERENCES checks(id) ON DELETE CASCADE, test INTEGER REFERENCES tests(id),
                     outcome INTEGER NOT NULL, ms REAL, message TEXT, PRIMARY KEY(run,test)) WITHOUT ROWID;
                 CREATE INDEX IF NOT EXISTS history ON observations(test,run);
+                CREATE TABLE IF NOT EXISTS findings (
+                    project TEXT NOT NULL, test INTEGER PRIMARY KEY REFERENCES tests(id) ON DELETE CASCADE,
+                    who TEXT, cause TEXT, card TEXT);
                 CREATE INDEX IF NOT EXISTS failures ON observations(run,test) WHERE outcome=1;
                 """;
             schema.ExecuteNonQuery();

@@ -33,7 +33,6 @@ import { ProjectCycleTimePanelComponent } from '../../../project-cycle-time';
 import { ImprovementsPageComponent } from '../../../improvements';
 import { PromptAdminPanelComponent } from '../../../orchestrator/lazy';
 import { WorkspaceScreenshotsComponent } from '../../../screenshots';
-import { RegressionRadarComponent } from '../../../regression-radar';
 import { ReleasePagesComponent } from '../../../release-pages';
 import {
   DEFAULT_PROJECT_RAIL_KEY,
@@ -61,7 +60,7 @@ const RAILS_WITH_CUSTOM_PANEL: ReadonlySet<ProjectRailKey> = new Set<ProjectRail
   'project-graph',
   'drift',
   'uxui',
-  'test-quality',
+  'builds-tests',
   'quality-studio',
   'token-usage',
   'agent-activity',
@@ -123,7 +122,6 @@ const RAILS_WITH_CUSTOM_PANEL: ReadonlySet<ProjectRailKey> = new Set<ProjectRail
     OwnershipMappingPanelComponent,
     PromptAdminPanelComponent,
     WorkspaceScreenshotsComponent,
-    RegressionRadarComponent,
     ReleasePagesComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,

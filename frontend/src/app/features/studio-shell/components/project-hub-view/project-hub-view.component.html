@@ -153,10 +153,9 @@
         (actionQueuedEvent)="onUxuiActionQueued($event)" />
     }
   }
-  @defer (when activeRail() === 'test-quality') {
-    @if (activeRail() === 'test-quality') {
+  @defer (when activeRail() === 'builds-tests') {
+    @if (activeRail() === 'builds-tests') {
       <app-project-test-runs-panel [projectName]="projectName()" />
-      <app-regression-radar scope="project" [projectName]="projectName()" />
     }
   }
   @if (activeRail() === 'quality-studio') {

@@ -21,3 +21,11 @@ export function quickChangeEstimateFixture(): QuickChangeFigureView {
 export function quickChangeShortPeriodFixture(): QuickChangeFigureView {
   return quickChangeFigureFixture({ rate: { percent: 1, changes: 300, faults: 3, estimate: false, coveredDays: 23 } });
 }
+
+/** Too few changes to measure in the short period the stored test runs cover: 0.98 to the power of 3 is 94 %. */
+export function quickChangeShortEstimateFixture(): QuickChangeFigureView {
+  return quickChangeFigureFixture({
+    rate: { percent: 2, changes: 48, faults: 1, estimate: true, coveredDays: 12 },
+    targets: [{ target: 'beta', name: 'Beta', percent: 94, open: 3, waiting: 0 }],
+  });
+}
