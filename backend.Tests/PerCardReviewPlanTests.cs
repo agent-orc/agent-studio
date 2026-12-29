@@ -908,8 +908,10 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
             argument.Contains("FullyQualifiedName~Caller9", StringComparison.Ordinal)));
         Assert.DoesNotContain(pilot.Commands, command => command.Arguments.Any(argument =>
             argument.Contains("FullyQualifiedName~Caller9", StringComparison.Ordinal)));
-        Assert.Contains(shadow.SuiteSelection!.Reasons, reason => reason.Contains("0 deferred", StringComparison.Ordinal));
-        Assert.Contains(pilot.SuiteSelection!.Reasons, reason => reason.Contains("3 deferred", StringComparison.Ordinal));
+        Assert.Contains(shadow.SuiteSelection!.Reasons, reason => reason.Contains("33 optional files (estimated 660.0 s)", StringComparison.Ordinal)
+            && reason.Contains("0 deferred to the post-merge routine suite (estimated 0.0 s)", StringComparison.Ordinal));
+        Assert.Contains(pilot.SuiteSelection!.Reasons, reason => reason.Contains("30 optional files (estimated 600.0 s)", StringComparison.Ordinal)
+            && reason.Contains("3 deferred to the post-merge routine suite (estimated 60.0 s)", StringComparison.Ordinal));
         Assert.All(new[] { shadow, pilot }, plan => Assert.Contains(plan.Commands, command =>
             command.Arguments.Any(argument => argument.Contains("FullyQualifiedName~FooServiceTests", StringComparison.Ordinal))));
     }
