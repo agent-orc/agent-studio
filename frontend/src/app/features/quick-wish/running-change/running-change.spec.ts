@@ -56,7 +56,43 @@ describe('RunningChangeComponent', () => {
     element.querySelector('button')!.click();
     expect(question).toHaveBeenCalledOnce();
     expect(question).toHaveBeenCalledWith(expect.stringContaining('WEB-2, WEB-3'));
-    TestBed.inject(HttpTestingController).expectOne({ method: 'POST', url: '/api/projects/Website/deploy/quick-changes/WEB-1/undo' }).flush({});
+    const request = TestBed.inject(HttpTestingController).expectOne({ method: 'POST', url: '/api/projects/Website/deploy/quick-changes/WEB-1/undo' });
+    expect(request.request.body).toEqual({ above: ['WEB-2', 'WEB-3'] });
+    request.flush({});
+  });
+
+  it('asks again with the refreshed keys after a conflict', () => {
+    const fixture = show('live', { live });
+    const view = fixture.componentInstance;
+    const question = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const refresh = vi.spyOn(view.refresh, 'emit');
+    const http = TestBed.inject(HttpTestingController);
+    view.undo();
+    http.expectOne(request => request.method === 'POST').flush({ message: 'Review the changes again.' },
+      { status: 409, statusText: 'Conflict' });
+    expect(refresh).toHaveBeenCalledOnce();
+    fixture.componentRef.setInput('item', { ...view.item(), above: ['WEB-4'] });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Undo also takes back WEB-4.');
+    view.undo();
+    expect(question).toHaveBeenLastCalledWith(expect.stringContaining('WEB-4'));
+    const retry = http.expectOne(request => request.method === 'POST');
+    expect(retry.request.body).toEqual({ above: ['WEB-4'] });
+    retry.flush({});
+  });
+
+  it('clears a lost Undo response when the live snapshot confirms the rollback', () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const fixture = show('live', { live });
+    const view = fixture.componentInstance;
+    view.undo();
+    TestBed.inject(HttpTestingController).expectOne(request => request.method === 'POST').error(new ProgressEvent('offline'));
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('[role="alert"]')).toBeTruthy();
+    fixture.componentRef.setInput('item', { ...view.item(), record: { ...view.record(), reason: 'Undone by Alex' } });
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Undo in progress');
+    expect(fixture.nativeElement.querySelector('[role="alert"]')).toBeNull();
   });
 
   it('leaves the live change alone on Cancel', () => {

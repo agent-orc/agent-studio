@@ -38,7 +38,7 @@
         @if (address(); as link) { <a [href]="link" target="_blank" rel="noopener">Open {{ target() }}</a> }
         <button type="button" class="studio-button studio-button--danger btn" [disabled]="busy() || pending()" (click)="undo()">Undo</button>
       </div>
-      @if (error()) { <p role="alert">{{ error() }}</p> }
+      @if (error() && !pending()) { <p role="alert">{{ error() }}</p> }
     }
   }
 </article>

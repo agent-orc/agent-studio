@@ -23,9 +23,9 @@ public sealed class QuickChangeLiveService(DeployService deploy, DeployStore sto
     private readonly object _gate = new();
     private readonly Dictionary<(string Project, string CardKey), (string ReleaseId, DateTime AtUtc)> _notInBeta = [];
 
-    internal QuickChangeRecord? Undo(QuickChangeService quick, string project, string key, string name)
+    internal QuickChangeRecord? Undo(QuickChangeService quick, string project, string key, string name, string[] above)
     {
-        lock (_gate) return QuickRollback.Request(store, quick, project, key, name);
+        lock (_gate) return QuickRollback.Request(store, quick, project, key, name, above);
     }
 
     internal static string DidNotStart(string target)

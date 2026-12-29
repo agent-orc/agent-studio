@@ -29,9 +29,9 @@ public sealed class QuickMasterService(DeployService deploy, DeployStore store, 
 
     private readonly object _gate = new();
 
-    internal QuickChangeRecord? Undo(QuickChangeService quick, string project, string key, string name)
+    internal QuickChangeRecord? Undo(QuickChangeService quick, string project, string key, string name, string[] above)
     {
-        lock (_gate) return QuickRollback.Request(store, quick, project, key, name);
+        lock (_gate) return QuickRollback.Request(store, quick, project, key, name, above);
     }
 
     /// <param name="Records">The quick changes with the target Master.</param>

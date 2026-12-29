@@ -39,6 +39,27 @@ describe('QuickWishComponent', () => {
     expect(fixture.nativeElement.querySelector('textarea')).toBeNull();
   });
 
+  it('keeps recent failures and their links after reload alongside newer work', () => {
+    const fixture = open(['beta']);
+    const now = Date.now();
+    const ago = (hours: number) => new Date(now - hours * 3600000).toISOString();
+    const changes = ['checking', 'refused', 'check-red', 'taken-back', 'refused', 'waiting'].map((state, index) => ({
+      record: {
+        cardKey: 'WEB-' + index, target: 'beta' as const, state, reason: 'Reason ' + index,
+        states: [{ state: 'prepared', atUtc: ago(index ? 30 : 1) }, { state, atUtc: ago(index === 4 ? 25 : 2) }],
+      },
+      above: [],
+    }));
+    fixture.componentInstance.snapshot.set({ project: 'Website', targets: [], cards: [], changes });
+    fixture.detectChanges();
+    const element = fixture.nativeElement as HTMLElement;
+    for (const index of [1, 2, 3, 5]) {
+      expect(element.textContent).toContain('Reason ' + index);
+      expect(element.querySelector('a[href="#/tasks/WEB-' + index + '"]')).toBeTruthy();
+    }
+    expect(element.textContent).not.toContain('Reason 4');
+  });
+
   it('submits the chosen target and shows the returned error without losing the text', () => {
     const fixture = open(['beta', 'master']);
     const control = fixture.nativeElement.querySelector('select') as HTMLSelectElement;
