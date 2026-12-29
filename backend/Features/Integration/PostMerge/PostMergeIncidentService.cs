@@ -1,5 +1,3 @@
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Registry;
@@ -409,7 +407,6 @@ public sealed partial class PostMergeIncidentService
     private static string FallbackFingerprint(PostMergeRunRecord run)
     {
         var failed = run.Verdicts.FirstOrDefault(item => item.ExitCode != 0);
-        var text = failed?.Command + "\n" + failed?.OutputTail;
-        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(text ?? run.TipSha)))[..16];
+        return FailureOutputNormalizer.PostMergeFingerprint([], failed?.Command ?? "", failed?.OutputTail ?? "");
     }
 }
