@@ -57,10 +57,10 @@ public sealed class QuickChangeService(DeployService deploy, DeployStore store, 
     internal IReadOnlyList<TaskInfo> MarkedCards(string project)
         => scanner.GetResidentIdentityFacts().Where(card => card.ProjectName == project && card.Quick is not null && card.State != TaskStates.Archive).ToArray();
 
-    internal bool StillLive(QuickChangeRecord root, IReadOnlyList<QuickChangeRecord> records)
+    internal bool StillLive(QuickChangeRecord root, IReadOnlyList<(QuickChangeRecord Record, string Reason)> stack)
     {
         var tip = live.Read(root.Project, root.Target);
-        return QuickRollback.ContainsTip(QuickRollback.Affected(root, records), tip);
+        return QuickRollback.ContainsTip(stack, tip);
     }
 
     /// <summary>

@@ -26,13 +26,15 @@ export function quickWishFlow(width: 390 | 1440, open: (page: Page, theme: 'ligh
       let stage = '';
       let created = 0;
       let undone = 0;
-      const date = '2026-12-27T09:00:00Z';
+      let reloaded = false;
+      const date = new Date(await page.evaluate(() => Date.now()) - 257_000).toISOString();
       const card = { key: 'WEB-83', title, state: '2-ready', quick: { target: 'beta', at: date } };
+      const newer = { ...card, key: 'WEB-84', title: 'Update the timetable', quick: { target: 'beta', at: new Date().toISOString() } };
       const record = () => ({
         cardKey: card.key, target: 'beta', state: stage, states: [{ state: 'checking', atUtc: date }],
         reason: stage === 'taken-back' ? 'Undone by Alex' : null,
         check: { pictures: [{ name: 'wide.png', width: 1440 }, { name: 'phone.png', width: 390 }] },
-        live: stage === 'checking' ? null : { atUtc: '2026-12-27T09:04:17Z', address: 'https://beta.example.org' },
+        live: stage === 'checking' ? null : { atUtc: new Date(Date.parse(date) + 257_000).toISOString(), address: 'https://beta.example.org' },
       });
       const wide = await preview(page, 1440);
       const phone = await preview(page, 390);
@@ -56,7 +58,8 @@ export function quickWishFlow(width: 390 | 1440, open: (page: Page, theme: 'ligh
         } }));
         await page.route('**/deploy/quick-wishes', route => route.fulfill({ json: {
           project, targets: [{ target: 'beta' }, { target: 'master' }],
-          cards: stage ? [card] : [], changes: stage ? [{ record: record(), above: [] }] : [],
+          cards: reloaded ? [newer, card] : stage ? [card] : [],
+          changes: stage ? [{ record: record(), above: [] }] : [],
         } }));
         await page.route(`**${url}`, route => {
           expect(route.request().postDataJSON()).toEqual({ text: title, target: 'beta', requestId: expect.any(String) });
@@ -68,9 +71,11 @@ export function quickWishFlow(width: 390 | 1440, open: (page: Page, theme: 'ligh
           contentType: 'image/png', body: route.request().url().endsWith('wide.png') ? wide : phone,
         }));
         await page.route(`**${url}/WEB-83/undo`, route => {
+          expect(route.request().postDataJSON()).toEqual({ above: [] });
           undone++;
           stage = 'taken-back';
-          return route.fulfill({ json: record() });
+          // The host received the request, but the phone lost the response.
+          return width === 390 && theme === 'dark' ? route.abort('failed') : route.fulfill({ json: record() });
         });
         await page.reload({ waitUntil: 'domcontentloaded' });
       });
@@ -104,7 +109,15 @@ export function quickWishFlow(width: 390 | 1440, open: (page: Page, theme: 'ligh
       await undo.click();
       await expect(wish.getByText('Undone by Alex')).toBeVisible();
       expect([created, questions, undone]).toEqual([1, 1, 1]);
-      await capture('undo');
+      reloaded = true;
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await expect(wish.getByText('WEB-84')).toBeVisible();
+      await expect(wish.getByRole('link', { name: 'WEB-83' })).toBeVisible();
+      await expect(wish.getByText('Taken back', { exact: true })).toBeVisible();
+      await expect(wish.getByText('Undone by Alex')).toBeVisible();
+      await expect(wish.getByRole('alert')).toHaveCount(0);
+      await expect(undo).toHaveCount(0);
+      await capture('after');
       expect(errors).toEqual([]);
     });
   }

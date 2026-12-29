@@ -39,10 +39,13 @@ check**. At **Live** the clock stops. Open the wide and narrow pictures at full
 size and follow the link to the live page. In the case of the Studio interface,
 open Studio again to see the new version. **All tests** follows on the normal
 review and integration path. A refusal or a red short check shows “This became
-a normal card”, the reason and a link to the card.
+a normal card”, the reason and a link to the card. Refusals, red checks and
+changes taken back stay visible for 24 hours after the last state change, even
+after a reload or a newer wish.
 
 **Undo** shows the keys of later changes that would go back too. Check the list
-and confirm once. Studio restores the version before the chosen card through
+and confirm once. If the list changes, review the refreshed list and confirm
+again. Studio restores the version before the chosen card through
 the [same rollback as a red result](#taken-back). The host must confirm the
 switch before the page shows **Taken back**. The card still goes towards
 `develop`. Close or change it there if the wish should end.
@@ -68,9 +71,12 @@ The server checks the recorded target on Undo. Missing rights return 403.
   cannot accept the wish returns 409 and a message. The 200 response contains
   `key`, `id`, `state`, `quick` and `createdAt`. Retry a lost response with the
   same project and request ID to get the same card. Use a fresh ID for a new wish.
-* `POST /quick-changes/{id}/undo` takes the returned card `key` as `id` and needs
-  no body. A missing record returns 404. A change outside the live stack returns
-  409. A 202 response returns the record with the durable reason `Undone by
+* `POST /quick-changes/{id}/undo` takes the returned card `key` as `id` and accepts
+  `{ "above": ["WEB-84"] }`. Send the exact set of keys shown in the confirmation
+  from `GET /quick-wishes`, excluding the chosen card. An omitted body or field
+  confirms an empty set. A missing record returns 404. A change outside the live
+  stack or a different set returns 409 without starting a rollback. Fetch
+  `/quick-wishes` again and ask for fresh confirmation before retrying. A 202 response returns the record with the durable reason `Undone by
   <name>`. Its state stays `live` or `tested` until the release worker or
   `studio-quick` finishes. The state then becomes `taken-back`. Repeating Undo
   returns the pending record (202) or the finished record (200) without another
