@@ -15,13 +15,17 @@ internal static class CodingSelectionCalls
 {
     internal const string ExecutionPath = "local-coding-launch";
 
+    internal static bool HasHardPin(TaskInfo info)
+        => info.PinMode == "hard" || info.PendingIntent?.UseCardRoute == true;
+
     internal static ModelSelectionCall For(TaskInfo info, string project, int occupiedSlots,
         DateTime nowUtc, Func<ModelRoutingTier?>? correctnessFloor, bool preview = false)
     {
         var pending = info.PendingIntent?.ModelFallback;
         var (cli, model, thinking) = ProjectRunner.RequestedRoute(
             info.CliType, info.Model, info.ThinkingLevel, pending);
-        var preference = info.PinMode != "hard" && info.PreferenceExpiresAt > nowUtc;
+        var hardPin = HasHardPin(info);
+        var preference = !hardPin && info.PreferenceExpiresAt > nowUtc;
         return new ModelSelectionCall(
             new SelectionRequest
             {
@@ -36,7 +40,7 @@ internal static class CodingSelectionCalls
                     pending is not null ? model : preference ? info.PreferenceModel ?? info.Model : info.Model,
                     pending is not null ? thinking : preference
                         ? info.PreferenceThinkingLevel ?? info.ThinkingLevel : info.ThinkingLevel,
-                    info.PinMode == "hard" ? SelectionPinMode.Hard : SelectionPinMode.Preference),
+                    hardPin ? SelectionPinMode.Hard : SelectionPinMode.Preference),
                 IsExplicitPin = info.ModelExplicit,
                 Continuation = ContinuationFor(info),
                 TaskType = info.TaskType,
@@ -49,7 +53,7 @@ internal static class CodingSelectionCalls
 
     internal static SelectionContinuation? ContinuationFor(TaskInfo info)
     {
-        if (info.PinMode == "hard" || info.PendingIntent?.ModelFallback is not null
+        if (HasHardPin(info) || info.PendingIntent?.ModelFallback is not null
             || SessionContinuationLedgerStore.PeekFreshReason(info.FolderPath) is not null)
             return null;
         return LastSessionRoute(info);

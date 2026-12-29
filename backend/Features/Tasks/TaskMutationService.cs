@@ -3524,7 +3524,7 @@ public partial class TaskMutationService
         ModelFallbackInfo? modelFallback = null,
         string? author = null,
         RunTriggerMetadata? triggerMetadata = null,
-        string? intentId = null, bool protectExisting = false, string? decisionId = null)
+        string? intentId = null, bool protectExisting = false, string? decisionId = null, bool useCardRoute = false)
     {
         var info = _scanner.FindJob(jobId, watchPath);
         if (info == null) return null;
@@ -3541,6 +3541,7 @@ public partial class TaskMutationService
             TriggerReason = triggerMetadata?.TriggerReason,
             SavedAgainstActiveJobId = activeJobId,
             ModelFallback = modelFallback,
+            UseCardRoute = useCardRoute,
         };
         try
         {
@@ -3562,6 +3563,9 @@ public partial class TaskMutationService
                 return null;
             (_keyFileWriter ?? new AtomicJsonFileWriter()).ReplaceExisting(
                 path, document.ToJsonString(_pendingIntentWriteOpts));
+            // The durable intent already supersedes the last run's quota plan.
+            // Clear the badge only after the replacement prompt is safe.
+            if (useCardRoute) QuotaFallbackMarker.Clear(info.FolderPath, _logger);
             // PendingIntent appears on TaskInfo (kanban card shows the intent),
             // so the snapshot must be invalidated for the next read to see it.
             _scanner.InvalidateCache(changedPath: path);
