@@ -84,7 +84,7 @@ export function exampleDecisionDocument(responses?: WorkbenchDocument['workbench
 
 /**
  * The goal's document with one answer per step (AGT-5557): no card yet, in work and held, checked,
- * live, and one question that is still open.
+ * live, and one question that is still open. The answer without a card stands only in the page.
  */
 export function exampleProgressDocument(): WorkbenchDocument {
   const base = examplePageDocument();
@@ -94,8 +94,6 @@ export function exampleProgressDocument(): WorkbenchDocument {
   const card = (key: string, title: string, lane: string, live: boolean | null = false) => ({ key, title, lane, live });
   const decisionEntries = [
     entry('old-server', 'What happens to the old server?', { keep: 'It stays for four weeks', stop: 'It stops after the move' }, null),
-    entry('readers', 'How do the readers learn about the move?', { mail: 'By mail, one week before', banner: 'By a banner' }, 'mail',
-      { step: 'decided', cards: [], heldBy: null, plannedBy: 'Harper' }),
     entry('window', 'When do the wikis move?', { weekend: 'On a weekend', weekday: 'On a weekday evening' }, 'weekday',
       { step: 'in-work', heldBy: { key: 'MEMO-42', title: 'Verify the backup restore on Stage', reason: 'escalated', sentence: 'The backup disk of Stage is full.' },
         plannedBy: null, cards: [card('MEMO-42', 'Verify the backup restore on Stage', '5e-escalated'), card('MEMO-44', 'Restore drill report', '2-ready')] }),
@@ -106,9 +104,12 @@ export function exampleProgressDocument(): WorkbenchDocument {
   ];
   return {
     ...base,
-    workbench: { ...base.workbench, status: 'decision-pending', state: 'proposed', openDecisionCount: 1, decisionEntries,
-      recordedResponses: decisionEntries.filter(item => item.selectedOption).map(item => ({
+    workbench: { ...base.workbench, status: 'decision-pending', state: 'proposed', openDecisionCount: 1, decisionEntries, plannedBy: 'Harper',
+      recordedResponses: [{ id: 'readers', selectedOption: 'mail' }, ...decisionEntries].filter(item => item.selectedOption).map(item => ({
         decisionId: item.id, kind: 'single', selectedOptionIds: [item.selectedOption!], comment: null, answeredAt: '2027-01-19T08:00:00Z' })) },
+    html: base.html.replace('</body>', `<section data-decision-id="readers" data-decision-kind="single" data-decision-label="How do the readers learn about the move?">
+      <h2>How do the readers learn about the move?</h2><label data-option-id="mail"><input type="radio" name="readers" checked>By mail, one week before</label><br>
+      <label data-option-id="banner"><input type="radio" name="readers">By a banner</label></section></body>`),
   } as WorkbenchDocument;
 }
 
