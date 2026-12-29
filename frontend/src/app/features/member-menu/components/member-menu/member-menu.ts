@@ -3,7 +3,7 @@ import { DialogComponent } from '@studio/ui/components/dialog/dialog.component';
 import { MenuComponent, type MenuItem } from '@studio/ui/components/menu/index';
 import { AuthSessionState } from '../../../../services/auth.service';
 import { MemberPlayerComponent } from '../../../round-player';
-import { inRound, memberHref, type MemberPlace, type MemberRef } from '../../models/member-place';
+import { memberHref, type MemberPlace, type MemberRef } from '../../models/member-place';
 import { MemberPlaceService } from '../../services/member-place.service';
 
 /**
@@ -36,10 +36,10 @@ export class MemberMenuComponent {
     { kind: 'row', id: 'team', label: 'Team' },
     ...(this.owner() ? [{ kind: 'row', id: 'look', label: 'Look and voice' } as const] : []),
   ]);
-  /** The member once it is found and has a place in a round. */
+  /** The member once it is found and speaks in a round. */
   protected readonly speaker = computed(() => {
     const place = this.place();
-    return place && typeof place === 'object' && place.project && inRound(place) ? { ...place, project: place.project } : null;
+    return place && typeof place === 'object' && place.project && place.speaks ? { ...place, project: place.project } : null;
   });
 
   constructor() {

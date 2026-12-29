@@ -1,7 +1,7 @@
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { STEP_NAMES } from '../../../models/card-steps';
 import { count, duration, moment } from '../../../models/moment';
-import type { NowDay, NowResponse, NowRunningCard, NowSubscription, NowVersion } from './now.model';
+import type { NowDay, NowResponse, NowRunningCard, NowSubscription, NowSureness, NowVersion } from './now.model';
 
 const PROVIDER_NAMES: Readonly<Record<string, string>> = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini' };
 
@@ -67,6 +67,20 @@ export function versionLine(version: NowVersion, now: Date, timeZone: string): s
   if (!version.switchedAt) return null;
   const at = moment(version.switchedAt, now, timeZone);
   return at.includes(',') ? `live since ${at}` : `live since today, ${at}`;
+}
+
+/** "97 % sure" or "90 % sure, estimate": no fault that the full check would find is live. */
+export function surenessLine(row: NowSureness): string {
+  if (row.percent === null) return 'Not counted yet';
+  return `${row.percent} % sure${row.estimate ? ', estimate' : ''}`;
+}
+
+/** "3 open changes. Last full check today at 09:15." */
+export function openChangesLine(row: NowSureness, now: Date, timeZone: string): string {
+  const open = row.open === 0 ? 'No open change' : count(row.open, 'open change');
+  if (!row.lastFullCheckAt) return `${open}. No full check yet.`;
+  const at = moment(row.lastFullCheckAt, now, timeZone);
+  return `${open}. Last full check ${at.includes(',') ? `on ${at}` : `today at ${at}`}.`;
 }
 
 /** The heading of Operations. `stale` is true when the answer could not be refreshed. */

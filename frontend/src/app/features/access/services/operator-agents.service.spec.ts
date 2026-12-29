@@ -1,8 +1,10 @@
 import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { provideHttpClient } from '@angular/common/http';
+import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { sessionSecurityInterceptor } from '../../../services/session-security.interceptor';
+import { StepUpRequestsService } from '../../../services/step-up-requests.service';
 import {
   oneTimeOperatorSession,
   operatorActivity,
@@ -23,7 +25,7 @@ describe('OperatorAgentsService', () => {
   let http: HttpTestingController;
 
   beforeEach(() => {
-    TestBed.configureTestingModule({ providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting()] });
+    TestBed.configureTestingModule({ providers: [provideZonelessChangeDetection(), provideHttpClient(withInterceptors([sessionSecurityInterceptor])), provideHttpClientTesting()] });
     service = TestBed.inject(OperatorAgentsService);
     http = TestBed.inject(HttpTestingController);
   });
@@ -253,5 +255,19 @@ describe('OperatorAgentsService', () => {
     expect(await disabling).toBeNull();
     expect(service.error()).toBe('Operator agent opa_ops was not found.');
     expect(service.state()).not.toBe('denied');
+  });
+
+  it('asks for a second factor before a session starts and keeps the agents when it is closed', async () => {
+    const loading = service.load();
+    http.expectOne(OPERATORS).flush(operatorAgents());
+    await loading;
+    const requests = TestBed.inject(StepUpRequestsService);
+    const starting = service.startSession('opa_ops', '', 8);
+    http.expectOne(`${OPERATORS}/opa_ops/sessions`).flush({ error: 'step-up-required' }, { status: 403, statusText: 'Forbidden' });
+    await vi.waitFor(() => expect(requests.target()?.action).toBe('operator-session.start'));
+    expect(requests.target()?.sentence).toMatch(/^You confirm: start a session of .+ for 8 hours\.$/);
+    requests.cancel();
+    expect(await starting).toBeNull();
+    expect([service.state(), service.available(), service.error()]).toEqual(['ready', true, null]);
   });
 });

@@ -1,0 +1,97 @@
+@use '../look-card' as look;
+
+@include look.buttons;
+
+:host { display: block; min-width: 0; }
+
+.samples {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--studio-spacing-3);
+  padding-block-start: var(--studio-spacing-4);
+  border-top: 1px solid var(--studio-border);
+}
+
+h3,
+h4,
+h5,
+p { margin: 0; }
+
+h3,
+h4 {
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-font-size-lg);
+  font-weight: 600;
+}
+
+h5 {
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-md);
+  font-weight: 600;
+}
+
+.quiet {
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-md);
+}
+
+.head {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: var(--studio-spacing-3) var(--studio-spacing-4);
+
+  .btn { flex: none; }
+}
+
+.state,
+.facts { font-size: var(--studio-font-size-lg); }
+
+.state:empty { display: none; }
+
+.number { font-variant-numeric: tabular-nums; }
+
+.problem { color: var(--studio-status-danger); }
+
+.row {
+  display: grid;
+  gap: var(--studio-spacing-3);
+  padding-block-start: var(--studio-spacing-3);
+  border-top: 1px solid var(--studio-border);
+}
+
+.answers {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--studio-spacing-3);
+}
+
+.answer {
+  display: grid;
+  align-content: start;
+  gap: var(--studio-spacing-1);
+  padding: var(--studio-spacing-3) var(--studio-spacing-4);
+  border-radius: 8px;
+  background: var(--studio-bg-hover);
+}
+
+// An answer may have paragraphs of its own.
+.said {
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-1) var(--studio-spacing-3);
+}
+
+@media (width < 768px) {
+  .head { flex-wrap: wrap; }
+
+  .head .btn { width: 100%; }
+
+  .answers { grid-template-columns: minmax(0, 1fr); }
+}

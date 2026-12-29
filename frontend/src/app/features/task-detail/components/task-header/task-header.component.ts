@@ -7,6 +7,7 @@ import { NotificationService } from '@studio/ui/services/notification.service';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { cardShortVersion } from '../../../../models/card-short-version';
 import type { TaskInfo } from '../../../../models/task.model';
+import { WEB_AND_CHANGES_SENTENCE, cardMayReadWebAndChangeFiles } from '../../../../domain/tasks/web-access';
 import { laneTone as laneToneFor } from '../../../../models/lane-presentation';
 import {
   cliTypeLabel, formatDateTime, formatRelativeTime, formatTokens, stateLabel, taskModeIcon, taskModeLabel,
@@ -106,6 +107,10 @@ export class TaskHeaderComponent {
     if (mode !== 'planning' && mode !== 'research' && mode !== 'concept') return null;
     return { mode, icon: taskModeIcon(mode), label: taskModeLabel(mode) };
   });
+
+  /** AGT-5655: web access together with file changes is an exception, so the page says it. */
+  readonly webAccessNotice = computed(() =>
+    cardMayReadWebAndChangeFiles(this.info()) ? WEB_AND_CHANGES_SENTENCE : null);
 
   readonly model = computed(() => this.info().execution?.model ?? this.info().model ?? null);
   readonly thinkingLevel = computed(() => buildThinkingLevelIndicator(

@@ -932,6 +932,11 @@ public class TaskRunnerPromptTests
         var webIndex = framing.IndexOf("Web access is enabled", StringComparison.Ordinal);
         Assert.InRange(readOnlyIndex, 0, researchIndex);
         Assert.InRange(researchIndex, readOnlyIndex, webIndex);
+        // AGT-5655: only a research run with web access is limited to its results folder.
+        const string limits = "it can write only its results directory";
+        Assert.Contains(limits, framing);
+        Assert.DoesNotContain(limits, Prompts().RenderModeFraming("research", allowWebAccess: false));
+        Assert.DoesNotContain(limits, Prompts().RenderModeFraming("coding", allowWebAccess: true));
     }
 
     [Fact]

@@ -101,7 +101,7 @@ public sealed class PostMergeRunStore
                 ? new PostMergeRunSummary(run.Id, run.Kind, run.Status, run.TipSha, run.StartedAtUtc, run.ExecutionHost)
                 : null;
             var evidence = new PostMergeAcceptanceEvidence(receipts, state.LastGreenSha, window, waitingSince, version, active)
-                { FullChecks = PostMergeGreenRunPolicy.FullChecks(state.Runs) };
+                { FullChecks = PostMergeGreenRunPolicy.FullChecks(state.Runs), FaultRate = FaultRatePolicy.Facts(state) };
             _acceptance[projectId] = (file.LastWriteTimeUtc, file.Length, evidence);
             return evidence;
         }
@@ -634,6 +634,10 @@ internal sealed record PostMergeAcceptanceEvidence(IReadOnlyList<PostMergeLastRe
     /// <summary>The green runs that left out no suite, newest first. Not part of <see cref="Version"/>.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public IReadOnlyList<TaskFullCheck> FullChecks { get; init; } = [];
+
+    /// <summary>AGT-5585: what the fault rate is made of. Not part of <see cref="Version"/>.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public FaultRateFacts FaultRate { get; init; } = FaultRateFacts.None;
 }
 
 public sealed record PostMergeCustody(string RunId, string Owner, long Fence, DateTimeOffset ExpiresAtUtc, string? RecoveryId = null);

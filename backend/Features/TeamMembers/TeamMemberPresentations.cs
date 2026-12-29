@@ -42,6 +42,10 @@ public sealed class TeamMemberPresentationLookup
     /// <summary>The note about wording for a place; null when the member has no voice and no answer length there.</summary>
     public string? StyleNote(string instanceId, TeamMemberPlaceOfAnswer place) => TeamMemberStyleNote.For(Find(instanceId), place);
 
+    /// <summary>The same note as if the member had <paramref name="voice"/>, or none when it is null.</summary>
+    internal string? StyleNoteWith(string instanceId, string? voice, TeamMemberPlaceOfAnswer place) =>
+        TeamMemberStyleNote.For((Find(instanceId) ?? new()) with { Voice = voice }, place);
+
     /// <summary>The voice, the speed and the length a member has in the spoken round; null for what the team file leaves open.</summary>
     internal (string? Voice, decimal? Rate, int? Parts) Speech(string instanceId)
     {

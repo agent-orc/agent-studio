@@ -96,6 +96,26 @@ describe('RunTimelineComponent (smoke)', () => {
     expect(fixture.componentInstance.triggerReportHref(reviewRun)).toContain('remote-review-grade-review_01bb.md');
   });
 
+  it.each([
+    ['no web', ['Web access', 'no web']],
+    ['web, read only', ['Web access', 'web, read only']],
+    ['web, may change files', ['Web access', 'web, may change files', 'This run may read the web and change files.']],
+    [undefined, []],
+  ])('shows the recorded web access level %s (AGT-5655)', async (webAccess, expected) => {
+    await TestBed.configureTestingModule({
+      imports: [RunTimelineComponent],
+      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(RunTimelineComponent);
+    fixture.componentRef.setInput('job', taskInfo());
+    fixture.componentRef.setInput('runs', [{ ...runRecord(1, 'start', 'completed', null, 20), webAccess }]);
+    fixture.componentInstance.toggle(1);
+    fixture.detectChanges();
+
+    const texts = (fixture.nativeElement as HTMLElement).querySelectorAll('[data-testid="run-web-access"] span');
+    expect([...texts].map((text) => text.textContent?.trim())).toEqual(expected);
+  });
+
   it('surfaces captured reissue prompt context from the run header', async () => {
     await TestBed.configureTestingModule({
       imports: [RunTimelineComponent],

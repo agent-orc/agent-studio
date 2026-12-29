@@ -235,7 +235,7 @@ public sealed class OperatorSessionScriptedTests : IDisposable
 
     private async Task<HttpClient> OwnerClientAsync(WebApplicationFactory<Program> factory)
     {
-        var client = factory.CreateStepUpClient();
+        var client = factory.CreateStepUpClient(arrangeAccess: true);
         client.DefaultRequestHeaders.Add("Origin", "https://studio.test");
         var response = await client.PostAsJsonAsync("/api/auth/login", new
         {
