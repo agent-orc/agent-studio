@@ -508,7 +508,7 @@ public sealed class MorningRoundBoardEndpointTests : IDisposable
                 services.AddSingleton(new PostMergeRunStore(Path.Combine(_root, "post-merge")));
                 services.RemoveAll<RunTimeStore>();
                 services.AddSingleton(new RunTimeStore(Path.Combine(_root, "run-time")));
-                if (profile != SecurityProfiles.Local) return;
+                // Both profiles compare the seeded deadlines with the board's current day.
                 services.RemoveAll<TimeProvider>();
                 services.AddSingleton<TimeProvider>(_clock);
             });
