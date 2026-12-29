@@ -209,6 +209,45 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
         Assert.Equal(level, LatestRun("LP-WEB-1").WebAccess);
     }
 
+    [Fact]
+    public async Task Research_card_with_web_access_waits_in_Ready_for_a_runner_that_enforces_the_level()
+    {
+        SeedTask(TaskStates.Ready, "LP-OLD-1", order: 1, allowWebAccess: true, mode: TaskModes.Research);
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId);
+        await RegisterCodingRunnerAsync(client, http, platformClass: null);
+        await AssignAsync(http, ProjectName);
+        await AddRepositoryUrlAsync(http, "https://github.com/example/lease-placement.git");
+        var ready = Path.Combine(_watchPath, TaskStates.Ready, "LP-OLD-1");
+
+        var refused = await client.ClaimAsync(Claim("old-1"), CancellationToken.None);
+
+        Assert.Equal(RClaimStatus.Empty, refused.Status);
+        Assert.True(Directory.Exists(ready));
+        var rejection = AgentStudio.Runner.RemoteDispatchRejectionStore.Read(ready);
+        Assert.Equal("runner-version-outdated", rejection?.Code);
+        var version = factory.Services.GetRequiredService<AgentStudio.Runner.StableReleaseIdentity>().Version;
+        Assert.Contains($"Update the runner to version {version}", rejection!.Reason, StringComparison.Ordinal);
+        Assert.Equal(rejection.Reason, refused.Message);
+
+        // The held card does not hold the queue: the same runner still gets other cards.
+        SeedTask(TaskStates.Ready, "LP-OLD-2", order: 2, mode: TaskModes.Research);
+        factory.Services.GetRequiredService<TaskScannerService>().InvalidateCache();
+        var other = await ClaimWithSuccessfulPreflightAsync(client, Claim("old-2"));
+        Assert.Equal("LP-OLD-2", other.JobId);
+
+        var updated = Claim("new-1") with { EnforcesWebAccess = true };
+        var claimed = await client.ClaimAsync(updated, CancellationToken.None);
+        Assert.Equal("LP-OLD-1", claimed.JobId);
+        Assert.Null(AgentStudio.Runner.RemoteDispatchRejectionStore.Read(
+            Path.Combine(_watchPath, TaskStates.Progress, "LP-OLD-1")));
+
+        // A run that already started keeps its lease when the claim is replayed without the flag.
+        var replayed = await client.ClaimAsync(updated with { EnforcesWebAccess = false }, CancellationToken.None);
+        Assert.Equal(claimed.Lease!.AttemptId, replayed.Lease?.AttemptId);
+    }
+
     private AgentStudio.Runner.RunRecord LatestRun(string key)
     {
         var log = Path.Combine(_watchPath, TaskStates.Progress, key, "logs", "session-events.jsonl");

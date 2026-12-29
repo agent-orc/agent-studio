@@ -83,7 +83,7 @@ export class RunningChangeComponent {
     if (!window.confirm(`Restore the version before ${this.key()} on ${this.target()}?${others} The cards stay in review and integration.`)) return;
     this.busy.set(true);
     this.error.set('');
-    this.http.post(`${this.url()}/undo`, {}).pipe(takeUntilDestroyed(this.destroy)).subscribe({
+    this.http.post(`${this.url()}/undo`, { above }).pipe(takeUntilDestroyed(this.destroy)).subscribe({
       next: () => { this.refresh.emit(); this.busy.set(false); },
       error: error => {
         this.error.set(error.error?.message ?? 'Could not confirm Undo. Check the live version and retry.');

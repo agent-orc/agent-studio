@@ -1,4 +1,4 @@
-import { mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { test, expect, type Page, type Route } from '@playwright/test';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
@@ -594,12 +594,12 @@ function refuseOnce(): (route: Route) => Promise<void> {
   };
 }
 
+/** The pictures of AGT-3873 stay in the checkout: JOB_RESULTS_DIR belongs to the card whose run repeats this spec. */
 async function fullShot(page: Page, name: string): Promise<void> {
-  if (!RESULTS_DIR) return;
   // Keep the Accept hover tooltip out of the evidence.
   await page.mouse.move(1, 1);
   await page.getByTestId('cac-tooltip').first().waitFor({ state: 'hidden', timeout: 3_000 }).catch(() => undefined);
-  const dir = path.join(RESULTS_DIR, 'agt3873');
+  const dir = path.join('test-results', 'agt3873');
   mkdirSync(dir, { recursive: true });
   await page.screenshot({ path: path.join(dir, name) });
 }
@@ -630,6 +630,9 @@ async function expectToastClear(page: Page, toast: ReturnType<Page['getByTestId'
 
 test.describe('Refused Accept offers its next step where it is named (AGT-3873)', () => {
   test.use({ serviceWorkers: 'block' });
+  test.afterAll(() => {
+    if (RESULTS_DIR) expect(existsSync(path.join(RESULTS_DIR, 'agt3873')), 'another card delivers these pictures').toBe(false);
+  });
 
   for (const { width, theme: value } of VARIANTS) {
     test(`toolbar Accept: the form opens in place, the toast and banner carry the actions (${width} ${value})`, async ({ page }) => {

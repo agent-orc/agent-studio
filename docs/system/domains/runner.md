@@ -4055,6 +4055,18 @@ card), promotes the card to the top of `2-ready` with transition detail
 A manual start carries no prompt, so nothing is persisted; the promotion alone
 carries the intent.
 
+An explicit continue route is written under the card's routing fence and
+published to the task index before promotion. The pending intent saves
+`useCardRoute: true` with the prompt. For that round, coding selection uses
+the card's CLI, model and thinking level as a hard pin. An older session or
+temporary model preference cannot change the provider used for admission.
+Lease replay ignores the previous quota fallback as soon as the intent is
+durable. Studio clears the fallback marker after saving the prompt and before
+promotion. The intent takes precedence if the server restarts during cleanup.
+Lease redelivery reads the pin from the same stashed intent as the prompt.
+An absent `useCardRoute` field keeps the usual selection policy for existing
+intents and follow-ups without overrides.
+
 For remote execution, Run now queues the Ready card, but the assigned runner
 claims only while project pickup is Auto. The Ready card's CURRENT line uses the
 runner-level `manual-mode` reason and offers Switch to Auto inline. A reasonless

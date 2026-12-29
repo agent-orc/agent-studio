@@ -3114,7 +3114,11 @@ records the Owner's decisions for PT-14.
 - **Activation store.** `TeamMemberActivationStore` keeps activations and forks
   per workspace in `.metadata/team-members/<workspace>.json`, written only through
   the routes below and by the takeover below. An activation stores a snapshot of
-  the descriptor it runs. A newer catalogue revision reaches it in one of two ways,
+  the descriptor it runs. Revisions are ordered as `year.month.sequence` numbers. When
+  the catalogue revision is older than the snapshot, as after a rollback of Studio, or the
+  order is unknown (the same revision with other content, or a revision in another
+  format), Studio changes nothing and records why in the IAM audit.
+  A newer catalogue revision reaches it in one of two ways,
   decided by `TeamMemberRoleChanges` on both descriptors with the Owner's settings applied:
   - **`knowledge`.** Only `title`, `charter`, `instructions` or the version of an
     already declared skill changed. Studio moves every live activation (`shadow`,
@@ -3361,6 +3365,9 @@ records the Owner's decisions for PT-14.
   `team-member.resume`, `team-member.deactivate`, `team-member.fork` or `team-member.adopt` to
   the IAM audit with target `team member:<workspace>/<teamMemberId>`. A takeover by
   Studio also appends `team-member.adopt`, with actor `studio` and `changedFields`.
+  A catalogue revision that is not newer appends `team-member.adopt-held` once per
+  pair of revisions, with both revisions and digests and the `reason`
+  `catalogue-revision-older` or `catalogue-revision-order-unknown`.
 - **Character sheet (PT-7).** `PUT .../team-members/{teamMemberId}/attributes` requires
   an Owner and fresh step-up, validates focus weights at 100 and A2 only for
   managers, and creates a new activation revision without changing the

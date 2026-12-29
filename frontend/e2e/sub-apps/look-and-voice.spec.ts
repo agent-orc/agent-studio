@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import type { SampleResult } from '../../src/app/features/sub-apps/look-and-voice/models/look-samples';
 import { LOOK, PROJECT, SAMPLES, STORED, mockLook, type LookBackend } from '../helpers/look-and-voice';
 import { PHONES, boardTraffic, chooseFullStudio, expectNoHorizontalOverflow, json, phoneCapture, setTheme } from '../helpers/mobile-phone';
 import { expectTouchTargets, unlisted } from '../helpers/morning-round';
@@ -8,12 +9,18 @@ import { mockSetup } from '../helpers/morning-round-setup';
  * AGT-5550: "Look and voice". The backend is mocked and stores what the page
  * sends. Nothing is written before "Save", and a save changes the team once.
  * Screenshots at 1440 and 390 px in light and dark go to
- * `JOB_RESULTS_DIR/look-and-voice/`.
+ * `JOB_RESULTS_DIR/look-and-voice/`, the answers of a try alone to `answers/`.
  */
 
 const START = '/#/apps/look-and-voice/PROJ-001/TMI-1';
 const MEMBERS = '[data-testid="look-members"]';
 const store = phoneCapture('look-and-voice');
+const storeAnswers = phoneCapture('answers');
+
+/** A try that ended at the time limit, with one answer that never came and one that failed. */
+const OVER_TIME: SampleResult = { tokens: 900, samples: SAMPLES.samples.map((sample, at) => at === 0 ? sample
+  : { ...sample, draft: { text: null, error: at === 1 ? 'time-limit' : 'model-failed' }, comparison: null }) };
+const OVER_TIME_TOKENS = 'This try used 900 tokens. Answers that took longer than 60 seconds are not counted.';
 
 async function open(page: Page, address = START): Promise<void> {
   await page.goto(address);
@@ -36,14 +43,17 @@ async function setSlider(page: Page, key: string, value: number): Promise<void> 
 }
 
 /** The frame scrolls inside itself, so a screenshot of everything needs a window as high as the page. */
-async function captureWhole(page: Page, name: string): Promise<void> {
+async function captureWhole(page: Page, name: string, shoot: () => Promise<void> = () => store(page, name)): Promise<void> {
   const { width, height } = page.viewportSize()!;
   const more = await page.getByTestId('sub-app-page').evaluate(area => area.scrollHeight - area.clientHeight);
   await page.setViewportSize({ width, height: height + more });
   await page.evaluate(() => Promise.all([...document.images].map(image => image.decode())));
-  await store(page, name);
+  await shoot();
   await page.setViewportSize({ width, height });
 }
+
+/** The answer rows, their indicators and the token line, large enough to read. */
+const captureAnswers = (page: Page, name: string) => captureWhole(page, name, () => storeAnswers(page, name, page.getByTestId('look-samples')));
 
 test.use({ timezoneId: 'Europe/Berlin', locale: 'en-GB', reducedMotion: 'reduce' });
 
@@ -318,14 +328,14 @@ test.describe('desktop at 1440 px', () => {
     await expect(page.getByTestId('look-samples-problem')).toHaveText('There are no answers. Your last try is still running. Wait until it has ended.');
     await expect(samples.locator('article')).toHaveCount(0);
 
-    await page.route('**/presentation/samples', route => json(route, { tokens: 900, samples: SAMPLES.samples.map((sample, at) => at === 0 ? sample
-      : { ...sample, draft: { text: null, error: at === 1 ? 'time-limit' : 'model-failed' }, comparison: null }) }), { times: 1 });
+    await page.route('**/presentation/samples', route => json(route, OVER_TIME), { times: 1 });
     await page.getByTestId('look-try').click();
     await expect(page.getByTestId('look-samples-problem')).toHaveCount(0);
     await expect(page.getByTestId('look-sample-1').getByTestId('look-sample-draft')).toContainText('No answer within 60 seconds.');
     await expect(page.getByTestId('look-sample-2').getByTestId('look-sample-draft')).toContainText('No answer. The model failed.');
     await expect(page.getByTestId('look-sample-2').getByTestId('look-sample-current')).toContainText('release 2.9');
     await expect(page.getByTestId('look-sample-2').getByTestId('look-sample-facts')).toHaveText(/Not compared/);
+    await expect(page.getByTestId('look-samples-tokens')).toHaveText(OVER_TIME_TOKENS);
     await captureWhole(page, 'samples-failed-1440--light');
 
     await page.getByTestId('look-try').click();
@@ -469,6 +479,14 @@ for (const theme of ['light', 'dark'] as const) {
       await expectNoHorizontalOverflow(page, `answers at ${width} px`, MEMBERS);
       if (width === 390) await expectTouchTargets(page, 'answers');
       await captureWhole(page, `samples-${width}--${theme}`);
+      await captureAnswers(page, `complete-${width}--${theme}`);
+
+      await page.route('**/presentation/samples', route => json(route, OVER_TIME), { times: 1 });
+      await page.getByTestId('look-try').click();
+      await expect(page.getByTestId('look-samples').getByText('Not compared')).toHaveCount(2);
+      await expect(page.getByTestId('look-samples-tokens')).toHaveText(OVER_TIME_TOKENS);
+      await expectNoHorizontalOverflow(page, `answers over the time limit at ${width} px`, MEMBERS);
+      await captureAnswers(page, `over-time-${width}--${theme}`);
       expectListed(backend);
       await context.close();
     });

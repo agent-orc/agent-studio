@@ -1482,6 +1482,13 @@ A review that finds develop red can open an incident and its repair card before
 any post-merge run (AGT-5621); see "Repair of a red integration branch" in
 [review.md](review.md).
 
+The runner fingerprints the sorted failing test names when available. Python
+unittest `ERROR:` and `FAIL:` headers contribute `Class.method` to that list
+and to the repair brief. Without names, the runner and the server fallback
+fingerprint the command and log excerpt after removing run-specific times,
+process IDs, temporary directories, addresses, ports and commit hashes.
+The repair keeps the original log as evidence.
+
 The project post-merge store keeps one open incident per fingerprint, and
 each incident keeps its own clock from its first red receipt; a second
 fingerprint that turns red later does not inherit the first one's age. A
@@ -3346,7 +3353,9 @@ comparison before Quality Studio's verdict contract can decide a review.
 - `backend/Features/TestRuns/`: the separate project test-run lifecycle. These
   runs belong to commits rather than cards and expose planned order, scope,
   host, state, result, duration, and derived card attachments through
-  `GET /api/projects/{project}/test-runs`. They do not replace per-task pipeline
+  `GET /api/projects/{project}/test-runs`. The same project reader can query
+  [full check history](../contracts/filesystem.md#project-test-history-reads)
+  for post-merge, batch and release evidence. They do not replace per-task pipeline
   step telemetry. Task-scoped Remote Review evidence keeps command proof and
   semantic review outcomes separate: `review-build-tests` is derived only from
   the report's build-tests verdict rows, while a blocking semantic verdict is

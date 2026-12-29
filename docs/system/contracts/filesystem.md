@@ -162,6 +162,86 @@ Git ancestry, so moving or completing a card cannot rewrite test evidence.
 Normal writers use `POST /api/projects/{project}/test-runs` and
 `PUT /api/projects/{project}/test-runs/{runId}`.
 
+### Full check history (AGT-5667)
+
+Studio keeps `<local state>/agentstudio/instances/<installation>/full-checks/history.sqlite`
+beside the gate ledger. The installation key follows `BatchGateStorageRoot.ForInstance`.
+SQLite uses WAL and foreign keys. A single transaction inserts one immutable
+`checks` row per registry project id and source run id, the new identities in
+`tests` and one `observations` row per check and test. A replay of that pair
+keeps the first complete transaction. The end-time index orders checks, and
+the observation key and reverse index support both directions of lookup.
+The check JSON holds the tested commit, UTC interval, trigger, completion
+flag, stage times and per-suite counts. The run id links to the original
+receipt, which owns the verdict. An empty history covers installations with
+older receipts. Existing commit-bound test runs keep their original format.
+
+Each identity uses the suite, class and case name. The frontend class is the
+spec file and the case name includes its enclosing suites. Shards share an
+identity. A failure takes precedence over a later passing attempt. Each
+observation holds a numeric outcome (0 passed, 1 failed, 2 skipped), nullable
+milliseconds and an optional failure message. The credential redactor runs
+before the 2,000-character limit. The gate ledger retention sweep also prunes
+history. It uses UTC check end times, expires passed and skipped details after
+90 days, and expires the snapshot, failed observations and unreferenced
+identities after 365 days. The scheduled Task Server retention pass removes
+claimed gate command report attachments after 90 days and keeps the receipt
+digest for replay.
+
+#### Full check receipt extensions
+
+The optional `reports` map on `POST
+/api/runner/post-merge/projects/{project}/runs` uses exact verdict commands as
+keys, including sharded invocations. Each value carries a suite and a base64
+gzip payload of test cases. The map is valid on terminal green, red and
+inconclusive receipts. Its keys must match verdict commands and each suite name
+must contain 1 to 128 characters with at least one non-space character. Invalid
+metadata returns 400 before custody or receipt changes. The runner journals the
+observations for receipt retries. Studio stores the original receipt without the
+attachment and indexes reports after accepting the terminal receipt. If indexing
+fails after receipt acceptance, Studio returns 503 and the runner retries the
+same receipt. The project and run id make a replay idempotent. Claimed batch and
+promotion hosts relay the same payload in the optional `report` field of gate
+command evidence. Bridge workers carry it in process evidence as `caseReport`.
+The gate ledger supplies the run id for batch, full base and pre-main checks.
+Targeted checks, individual card reviews, cached verdicts and skipped runs
+create no history.
+
+A fresh promotion suite may attach `check` to the existing runner-authorized
+`PUT /api/runner/release-suite-verdicts`. It includes `runId`, `startedAtUtc`,
+`finished` and `stages` with `name`, `durationMs`, optional `suite` and optional
+base64 gzip `report` (TRX or frontend Vitest JSON). The run id has 1 to 80 ASCII
+letters, digits, underscores or hyphens. The start must be present and at or
+before the end. The list permits up to 256 stages. Each stage needs a nonblank
+name up to 256 characters and a nonnegative duration. A report requires a
+nonblank suite up to 128 characters. Invalid metadata returns 400 before
+publication. The existing candidate, digest and release-scope checks apply.
+Studio forwards the verdict fields to Task Server and consumes the attachment
+after that write succeeds. A 200 response returns the accepted verdict. A 202
+response carries the same body when only the verdict write succeeded. The
+promotion script retries once with the identical body and run id on 202 and logs
+a warning if history is still unavailable. Reusing a verdict skips collection.
+Older workers can omit all these additions. A missing or unreadable report
+yields suite status `no result` and supplies no verdict. A reported suite uses
+`reported`.
+
+#### Project test history reads
+
+All four GET operations use `ProjectRead` under
+`/api/projects/{project}/test-runs`. Project resolution follows the existing
+test-run reader. Lists return `items`, `total`, `page`, `pageSize`. The query
+defaults are `page=1&pageSize=50`. Page numbers range from 1 to 10,000,000 and
+sizes from 1 to 200. Invalid input returns 400. Test ids must be positive
+integers. Unknown projects, run ids and test ids return 404. A valid page past
+the end has an empty list.
+
+| Relative GET path | Result |
+| --- | --- |
+| `/checks` | Newest first by finish time. Each summary has `check`, `suiteCount`, `total` and `redCount`. The check carries `runId`, `commit`, `trigger`, `startedAtUtc`, `finishedAtUtc` and `finished`. Its `stages` list is empty on this route. `finished` measures execution through the planned commands, independently of pass or failure. |
+| `/checks/{runId}` | Use `check.runId`. Returns the check with `stages` (name and duration in ms), `stageCount`, `stagePage`, `suites` with status, total, passed, failed and skipped, and `redTests` with test id, suite, class, name, duration and message. `page` selects failures, `suitePage` selects suites and `stagePage` selects stages independently. Both default to 1. All three use `pageSize`. |
+| `/tests` | Sorted by suite, class and name. Each row has `testId`, `suite`, `className`, `name`, `totalMs`, `typicalMs` (arithmetic mean of available durations) and `redCount` across retained observations. `failedOnly=true` restricts the list to tests with a failure. The default is false. |
+| `/tests/{testId}/history` | Use the project-scoped integer `testId` from statistics or a failed case. One observation per retained check, newest first, with `runId`, `finishedAtUtc`, `outcome`, `durationMs` and `message`. Outcomes are `passed`, `failed`, `skipped`, `not run`, `no result` for missing suite evidence, or `expired` when ordinary observations have aged out. Missing measurements are null. |
+
 `<TaskRepository>/.metadata/move-follow-ups/` holds lane-move work that runs
 after the move answers (AGT-5318): the provenance anchor of the move and the
 branch reclaim of an archive move. The move request writes one JSON file per

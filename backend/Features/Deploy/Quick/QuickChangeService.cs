@@ -43,6 +43,16 @@ public sealed class QuickChangeService(DeployService deploy, DeployStore store, 
                 string.Equals(record.CardKey, cardKey, StringComparison.OrdinalIgnoreCase))
             : null;
 
+    internal QuickChangeRecord? PanelRecord(string project, string cardKey)
+    {
+        var record = Record(project, cardKey);
+        if (record is not { State: QuickChangeStates.Tested, Target: QuickMarkTargets.Master, InBeta: null }) return record;
+        return record with
+        {
+            WaitForBeta = record.Live?.ReleaseId is not null && !live.IsStudio(record.Project) && deploy.DeclaresBeta(record.Project),
+        };
+    }
+
     /// <summary>Why <paramref name="card"/> may not go to <paramref name="target"/> as a quick change; null when it may.</summary>
     public string? Refusal(TaskInfo card, string target)
     {
@@ -57,10 +67,10 @@ public sealed class QuickChangeService(DeployService deploy, DeployStore store, 
     internal IReadOnlyList<TaskInfo> MarkedCards(string project)
         => scanner.GetResidentIdentityFacts().Where(card => card.ProjectName == project && card.Quick is not null && card.State != TaskStates.Archive).ToArray();
 
-    internal bool StillLive(QuickChangeRecord root, IReadOnlyList<QuickChangeRecord> records)
+    internal bool StillLive(QuickChangeRecord root, IReadOnlyList<(QuickChangeRecord Record, string Reason)> stack)
     {
         var tip = live.Read(root.Project, root.Target);
-        return QuickRollback.ContainsTip(QuickRollback.Affected(root, records), tip);
+        return QuickRollback.ContainsTip(stack, tip);
     }
 
     /// <summary>

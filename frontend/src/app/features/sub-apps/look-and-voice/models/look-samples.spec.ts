@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { failureText, missingText } from './look-samples';
+import { failureText, missingText, ranOver, type Sample } from './look-samples';
 
 describe('look samples', () => {
   it('names what each answer leaves out', () => {
@@ -12,5 +12,16 @@ describe('look samples', () => {
     expect(failureText('time-limit')).toBe('No answer within 60 seconds.');
     expect(failureText('later')).toBe('No answer. The model failed.');
     expect(failureText(null)).toBe('No answer. The model failed.');
+  });
+
+  it('knows a try that ran over the time limit from either answer', () => {
+    const tried = (current: string | null, draft: string | null) => {
+      const sample: Sample = { question: '', facts: '', current: { text: null, error: current }, draft: { text: null, error: draft }, comparison: null };
+      return ranOver({ tokens: 0, samples: [sample] });
+    };
+    expect(tried('time-limit', null)).toBe(true);
+    expect(tried(null, 'time-limit')).toBe(true);
+    expect(tried('model-failed', 'no-host')).toBe(false);
+    expect(tried(null, null)).toBe(false);
   });
 });

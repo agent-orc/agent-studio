@@ -149,7 +149,10 @@ computed when the document is read and never stored:
 - A key without a card has neither title nor lane. It keeps the answer below
   `checked`.
 - A question that stands only in the page has no entry, so it cannot name cards
-  and has no `progress`. The surfaces show it as decided without a card.
+  and has no `progress`. The surfaces show it as decided without a card. While
+  such a question has a confirmed answer, `workbench.plannedBy` of the document
+  detail names the responsible member of the goal; it is absent otherwise, and
+  when the goal has no such member.
 
 The decision rail shows the four steps "Decided", "In work", "Checked" and
 "Live" under the answer, the held card, and the cards to open below. An answer

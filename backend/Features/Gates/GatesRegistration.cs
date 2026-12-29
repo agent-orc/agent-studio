@@ -102,7 +102,9 @@ internal static class GatesRegistration
             AgentStudio.Gates.BatchGateStorageRoot.ForInstance(
                 hostEnvironment.ContentRootPath, hostConfiguration["TaskRepository"], "gate-run-ledger"),
             logger: sp.GetRequiredService<ILogger<GateRunLedger>>(),
-            structure: sp.GetRequiredService<AgentStudio.Management.StructureHistoryBuffer>()));
+            structure: sp.GetRequiredService<AgentStudio.Management.StructureHistoryBuffer>(),
+            history: sp.GetRequiredService<TestRuns.FullCheckRecorder>(),
+            checks: sp.GetRequiredService<TestRuns.FullCheckStore>()));
         registrations.AddSingleton<RemoteBuildTestGateRunner>();
         // AGT-3856: while a batch gate runs, at most one other full suite starts.
         registrations.AddSingleton<BatchLaneAdmission>(sp =>

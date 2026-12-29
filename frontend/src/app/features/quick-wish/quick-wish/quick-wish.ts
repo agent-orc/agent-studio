@@ -31,7 +31,6 @@ export class QuickWishComponent {
   readonly busy = signal(false);
   readonly error = signal('');
   readonly stale = signal(false);
-  readonly selected = signal('');
   readonly refresh = new Subject<void>();
   private retry?: { body: string; id: string };
 
@@ -43,17 +42,23 @@ export class QuickWishComponent {
   });
   readonly target = computed(() => this.options().find(item => item.value === this.choice()) ?? this.options()[0]);
   readonly views = computed(() => this.snapshot() ? visibleChanges(this.snapshot()!) : []);
-  readonly view = computed(() => this.views().find(item => (item.record?.cardKey ?? item.card?.key) === this.selected()) ?? this.views()[0]);
-  readonly changes = computed(() => this.views().filter(item => item === this.view()
-    || !['taken-back', 'refused', 'check-red'].includes(item.record?.state ?? '')));
+  private readonly now = signal(Date.now());
+  readonly changes = computed(() => {
+    const since = this.now() - 24 * 60 * 60 * 1000;
+    return this.views().filter(({ record, card }) => {
+      if (!record || !['taken-back', 'refused', 'check-red'].includes(record.state)) return true;
+      const at = record.states.at(-1)?.atUtc ?? card?.quick.at;
+      return !!at && Date.parse(at) >= since;
+    });
+  });
 
   constructor() {
     effect(onCleanup => {
       const project = this.name();
+      this.now.set(Date.now());
       this.snapshot.set(null);
       this.stale.set(false);
       this.composing.set(true);
-      this.selected.set('');
       this.error.set('');
       this.choice.set('beta');
       this.text.set('');
@@ -74,6 +79,7 @@ export class QuickWishComponent {
         }
       });
       const timer = setVisibleInterval(() => {
+        this.now.set(Date.now());
         const needsUpdate = this.views().some(item => !item.record
           || !['tested', 'taken-back', 'refused', 'check-red'].includes(item.record.state));
         if (this.stale() || (!this.hub.connected() && this.snapshot()?.targets.length) || needsUpdate) {
@@ -103,7 +109,6 @@ export class QuickWishComponent {
         this.busy.set(false);
         this.retry = undefined;
         if (this.name() !== project) return;
-        this.selected.set(card.key);
         this.composing.set(false);
         this.text.set('');
         this.snapshot.update(data => data && ({ ...data, cards: [{ ...card, title: text }, ...data.cards.filter(item => item.key !== card.key)] }));

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using AgentStudio.TaskServer.Contracts;
 namespace AgentStudio.Security;
 
@@ -78,6 +79,20 @@ public sealed partial class AccessSecurityStore
         lock (_gate)
             AppendIamAudit(actingUserId, action, TeamMemberAuditTargetKind, $"{workspaceId}/{teamMemberId}", details,
                 timelineActor: timelineActor);
+    }
+
+    /// <summary>Appends a team member audit row unless the same action already has a row with this target and these details.</summary>
+    internal void AppendTeamMemberAuditOnce(string actingUserId, string action, string workspaceId, string teamMemberId, object details,
+        string? timelineActor = null)
+    {
+        lock (_gate)
+        {
+            var target = $"{TeamMemberAuditTargetKind}:{workspaceId}/{teamMemberId}";
+            var digest = ControlPlaneAuditLog.Sha256Hex(JsonSerializer.Serialize(details));
+            if (ControlPlaneAudit.ReadNewest(entry => entry.Stream == ControlPlaneAuditStreams.Iam && entry.Operation == action
+                    && entry.Target == target && entry.ParameterDigest == digest, 1).Count != 0) return;
+            AppendTeamMemberAudit(actingUserId, action, workspaceId, teamMemberId, details, timelineActor);
+        }
     }
 
     /// <summary>Appends one change of a card's decision record to the IAM audit and the control plane audit chain.</summary>

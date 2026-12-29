@@ -53,7 +53,7 @@ public static class DeployEndpoints
 
         // AGT-5566: the quick change of one card, 204 while there is none, and the pictures of its short check.
         project.MapGet("/quick-changes/{cardKey}", (string projectName, string cardKey, QuickChangeService quick) =>
-            quick.Record(projectName, cardKey) is { } value ? Results.Ok(value) : Results.NoContent());
+            quick.PanelRecord(projectName, cardKey) is { } value ? Results.Ok(value) : Results.NoContent());
         project.MapGet("/quick-changes/{cardKey}/pictures/{name}", (string projectName, string cardKey, string name,
             QuickChangeService quick, QuickCheckOutputStore outputs) =>
             quick.Record(projectName, cardKey)?.Check is { RunId: { } runId } check

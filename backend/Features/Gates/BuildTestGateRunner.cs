@@ -161,6 +161,9 @@ public sealed record BuildTestGateRequest(
     /// </summary>
     public GateNarrowCheck? NarrowCheck { get; init; }
 
+    internal bool IsFullCheckSource => NarrowCheck is null && (GateId is "batch-gate" or "batch-base"
+        || GateId == "merge-into-main" || Executor == "merge-into-main");
+
     /// <summary>
     /// Host requirements (capability keys) whose gate steps the reused Remote
     /// Review verdict already ran on a host that has them (AGT-2981). Only
@@ -201,6 +204,9 @@ public sealed record BuildTestGateProcessEvidence
     public bool FailedTestsObserved { get; init; }
     public IReadOnlyList<GateSlowTest> SlowTests { get; init; } = [];
 
+    /// <summary>Compressed cases in transit from a full check worker to its ledger.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public FullCheckReport? CaseReport { get; init; }
     /// <summary>Counts and failed names from the process's TRX report; null without a report.</summary>
     public GateTestReport? TestReport { get; init; }
     public IReadOnlyDictionary<string, string> FailureMessages { get; init; } = new Dictionary<string, string>();
@@ -290,6 +296,11 @@ public sealed record BuildTestGateResult(
     /// <summary>Evidence created by the original execution, also on a cache hit.</summary>
     public string? OriginEvidencePath { get; init; }
     public string? GateRunId { get; init; }
+
+    internal BuildTestGateResult WithoutCaseReports() => Processes.Any(item => item.CaseReport is not null)
+        ? this with { Processes = Processes.Select(item => item with { CaseReport = null }).ToArray() }
+        : this;
+
     public string? ServerArtifactRunId { get; init; }
     public DateTimeOffset? GateStartedAtUtc { get; init; }
     public DateTimeOffset? GateCompletedAtUtc { get; init; }
@@ -2068,7 +2079,10 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
     private GateStageContext StageContext(BuildTestGateRequest request, VerifyPlan plan)
         => new(GateStageContext.ProjectKey(request), plan,
             HostMemory ?? (_machineGateMode == BuildTestMachineGateMode.Shared && plan.HasStageDeclarations
-                ? GateHostMemory.ForWorker(request.ReplayAfterOomKill) : null));
+                ? GateHostMemory.ForWorker(request.ReplayAfterOomKill) : null))
+        {
+            CaptureFullCheck = request.IsFullCheckSource,
+        };
 
     private async Task<BuildTestGateResult> RunCommandsAsync(
         string repositoryPath,
@@ -3302,6 +3316,11 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                 executableCommand += $" --blame-hang-timeout {blameMs}ms --blame-hang-dump-type none";
             }
         }
+        if (budget.Stages?.CaptureFullCheck == true && FullCheckReport.IsFrontend(command))
+        {
+            reportDirectory = Path.GetTempPath();
+            reportPrefix = "agentstudio-vitest-" + Guid.NewGuid().ToString("N");
+        }
         // Windows: cmd.exe /c cannot carry the composed command intact (the
         // backslash-escaped inner quotes of the appended `--logger "trx;..."`
         // and `--logger "console;verbosity=normal"` arguments reach dotnet as
@@ -3389,6 +3408,8 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         foreach (var arg in launch.Arguments) psi.ArgumentList.Add(arg);
         psi.Environment.Clear();
         foreach (var (name, value) in envelope.Environment) psi.Environment[name] = value;
+        if (reportPrefix is not null && FullCheckReport.IsFrontend(command))
+            psi.Environment[FullCheckReport.FrontendVariable] = Path.Combine(reportDirectory!, reportPrefix + ".json");
         var npmCache = ActiveNpmCachePath;
         psi.Environment["NPM_CONFIG_CACHE"] = npmCache;
         if (GateArtifactOutput.Current is { } artifactDirectory)
@@ -3676,20 +3697,15 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
             measurement = resources.Sample();
             if (memory is not null && !oomKilled && !timedOut && !cancelled && process.ExitCode == 0)
                 await memory.RecordPeakAsync(measurement.PeakProcessTreeRssBytes, ct).ConfigureAwait(false);
+            FullCheckReport? caseReport = null;
             if (reportDirectory is not null && reportPrefix is not null)
             {
-                try
-                {
-                    foreach (var report in Directory.EnumerateFiles(
-                                 reportDirectory, reportPrefix + "*.trx", SearchOption.TopDirectoryOnly))
-                    {
-                        timings.ReadTrx(report);
-                        try { File.Delete(report); }
-                        catch (Exception ex) { SilentCatch.Note(ex, "BuildTestGateRunner: test report cleanup"); }
-                    }
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                { SilentCatch.Note(ex, "BuildTestGateRunner: test report enumeration"); }
+                var suite = FullCheckReport.SuiteFor(command) ?? stageId;
+                if (FullCheckReport.IsFrontend(command))
+                    caseReport = FullCheckReport.Collect(suite, reportDirectory, reportPrefix, true);
+                else
+                    caseReport = timings.CollectReports(reportDirectory, reportPrefix,
+                        context?.CaptureFullCheck == true ? suite : null);
             }
             if (timings.Failed) budget.FailedTestsObserved = true;
             output.AppendBlock("stdout", stdout);
@@ -3742,6 +3758,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                 OriginalBudgetMs = (long)budget.OriginalLimit.TotalMilliseconds,
                 FailedTestsObserved = timings.Failed,
                 SlowTests = timings.Slowest,
+                CaseReport = caseReport,
                 TestReport = timings.Report,
                 FailureMessages = timings.FailureDetails,
                 ShardHang = shardHang,

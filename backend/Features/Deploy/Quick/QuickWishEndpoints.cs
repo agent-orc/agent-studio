@@ -5,6 +5,8 @@ namespace AgentStudio.Deploy;
 
 public sealed record QuickWishRequest(string? Text, string? Target, string? RequestId);
 
+public sealed record QuickUndoRequest(string[]? Above);
+
 internal static class QuickWishEndpoints
 {
     internal static void MapQuickWishEndpoints(this RouteGroupBuilder project)
@@ -43,7 +45,7 @@ internal static class QuickWishEndpoints
         return Results.Ok(new { key = QuickChangeService.KeyOf(card), card.Id, card.State, card.Quick, card.CreatedAt });
     }
 
-    private static IResult Undo(HttpContext context, string projectName, string id, QuickChangeService quick,
+    private static IResult Undo(HttpContext context, string projectName, string id, QuickUndoRequest? request, QuickChangeService quick,
         QuickChangeLiveService releases, QuickMasterService master, QuickChangeLiveVersion live)
     {
         if (quick.Record(projectName, id) is not { } record) return Results.NotFound();
@@ -51,10 +53,11 @@ internal static class QuickWishEndpoints
         var name = context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is HumanPrincipal user
             ? user.User.DisplayName : DeployEndpoints.Actor(context, record.Project).Id;
         if (string.IsNullOrWhiteSpace(name)) name = TaskCrudEndpoints.OperatorActor(context);
+        var above = request?.Above ?? [];
         var saved = record.Target == QuickMarkTargets.Master && live.IsStudio(record.Project)
-            ? master.Undo(quick, record.Project, record.CardKey, name)
-            : releases.Undo(quick, record.Project, record.CardKey, name);
-        if (saved is null) return Results.Conflict(new { message = "This change is no longer live. Refresh and check the version." });
+            ? master.Undo(quick, record.Project, record.CardKey, name, above)
+            : releases.Undo(quick, record.Project, record.CardKey, name, above);
+        if (saved is null) return Results.Conflict(new { message = "The live version changed. Review the current list before confirming Undo again." });
         return saved.State == QuickChangeStates.TakenBack ? Results.Ok(saved) : Results.Accepted(value: saved);
     }
 

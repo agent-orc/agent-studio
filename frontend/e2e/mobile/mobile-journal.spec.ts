@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { CHECK, DECISION, DEPLOY, drawPictures, mockJournal, type JournalBackend } from '../helpers/journal';
+import { CHECK, DECISION, DEPLOY, captureJournalFilters, drawPictures, mockJournal, type JournalBackend } from '../helpers/journal';
 import { PHONES, boardTraffic, expectNoHorizontalOverflow, load, mockBackend, phoneCapture, setTheme } from '../helpers/mobile-phone';
 
 /**
@@ -31,8 +31,7 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(row(page, DEPLOY).locator('img')).not.toHaveJSProperty('naturalWidth', 0);
     for (const shown of await page.getByTestId('journal-row').all()) expect((await shown.boundingBox())!.height).toBeGreaterThanOrEqual(48);
     expect((await page.locator('.m-segments').boundingBox())!.height).toBeGreaterThanOrEqual(48);
-    await expectNoHorizontalOverflow(page, 'list');
-    await capture(page, `list-390-${theme}`);
+    await captureJournalFilters(page, theme, capture);
 
     for (const [id, name, proof] of [[DEPLOY, 'changed', 'picture-comparison'], [CHECK, 'learned', 'journal-lesson'], [DECISION, 'waits', 'journal-decide']]) {
       await row(page, id).getByRole('link').tap();

@@ -135,6 +135,10 @@ public record PendingIntent
     /// card's configured model stays unchanged after one refusal.
     /// </summary>
     public ModelFallbackInfo? ModelFallback { get; init; }
+
+    /// <summary>This follow-up explicitly chose the card route over the previous session.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool UseCardRoute { get; init; }
 }
 
 // ModelFallbackInfo lives in the contracts package (ModelSelection/QuotaSnapshotContracts.cs).

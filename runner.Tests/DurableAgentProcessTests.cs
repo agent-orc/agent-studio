@@ -10,12 +10,14 @@ namespace AgentRunner.Tests;
 public sealed class DurableAgentProcessTests
 {
     [Theory]
-    [InlineData(null, null, false, false, false)]
-    [InlineData(" AGT-12 , agt-34 ", "AGT-12", false, true, false)]
-    [InlineData("AGT-12", "*", false, false, true)]
+    [InlineData(null, null, null, false, false)]
+    [InlineData(" AGT-12 , agt-34 ", "AGT-12", null, true, false)]
+    [InlineData("AGT-12", "*", null, false, true)]
+    [InlineData(null, "*", false, false, false)]
+    [InlineData(null, "AGT-34", false, false, false)]
     [InlineData(null, null, true, false, true)]
     public void Coding_worker_spec_carries_tool_opt_ins(
-        string? imageTasks, string? webTasks, bool allowWebAccess, bool image, bool web)
+        string? imageTasks, string? webTasks, bool? allowWebAccess, bool image, bool web)
     {
         var (options, _, _, _) = RunnerOptions.Parse([], name => name switch
         {
@@ -47,6 +49,33 @@ public sealed class DurableAgentProcessTests
 
         Assert.Equal(expected, spec.WebAccess);
         Assert.Equal(expected != RunWebAccess.NoWeb, spec.CodexWebEnabled);
+    }
+
+    /// <summary>The table in cli.md that says what decides the web search of Codex must match the launch.</summary>
+    [Theory]
+    [Trait("Category", "Guard")]
+    [InlineData("Studio claim, current runner", true)]
+    [InlineData("Task Server claim", false)]
+    [InlineData("Direct start with `--task`", false)]
+    public void Documentation_names_what_decides_the_web_search_of_Codex(string start, bool cardDecides)
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "AGENTS.md"))) root = root.Parent;
+        var row = Assert.Single(File.ReadLines(Path.Combine(root!.FullName, "docs", "system", "domains", "cli.md")),
+            line => line.StartsWith($"| {start} |", StringComparison.Ordinal));
+        Assert.Equal(cardDecides, row.Contains("`allowWebAccess`", StringComparison.Ordinal));
+        Assert.Equal(!cardDecides, row.Contains("`RUNNER_CODEX_WEB_TASKS`", StringComparison.Ordinal));
+
+        var (options, _, _, _) = RunnerOptions.Parse([], name => name == "RUNNER_CODEX_WEB_TASKS" ? "*" : null);
+        var claim = start switch
+        {
+            // Studio always sends the decision of the card, here "off".
+            "Studio claim, current runner" => new RunSpecDto(CliType: "codex", AllowWebAccess: false),
+            "Task Server claim" => new RunSpecDto(CliType: "codex", CardMode: "coding"),
+            _ => null,
+        };
+        Assert.Equal(cardDecides ? RunWebAccess.NoWeb : RunWebAccess.MayChangeFiles,
+            DurableAgentProcess.WebAccessLevel(options, claim, "codex", "AGT-34"));
     }
 
     [Fact]

@@ -226,6 +226,40 @@ public sealed class DecisionProgressTests : IDisposable
     }
 
     [Fact]
+    public void An_answer_that_stands_only_in_the_page_names_the_responsible_member_of_the_goal()
+    {
+        GoalServiceTests.WriteMembers(Path.Combine(_root, ".orchestrator", ".metadata", "team-members"), DefaultWorkspace.Id,
+            GoalServiceTests.Activation("product-manager") with
+            {
+                InstanceId = "product-instance", Name = "Pat", DisplayName = "Pat", Handle = "@pat",
+                Place = new TeamMembers.TeamMemberPlace(TeamMembers.TeamMemberPlaces.Workspace, DefaultWorkspace.Id),
+            });
+        using var factory = Factory();
+        var created = factory.Services.GetRequiredService<GoalService>().Create("Project",
+            new CreateGoalRequest { Type = "outcome", Title = "Stage serves", Owner = "product-manager" });
+        Assert.Equal("Pat", created.Goal?.Responsible?.Name);
+        WriteDocument("""{ "A": ["PRJ-1"] }""", "A", goal: created.Goal!.Key);
+        var item = Item(factory);
+        var inPage = new WorkbenchDecisionResponse { DecisionId = "page-question", Kind = "single", SelectedOptionIds = ["yes"] };
+        WorkbenchListItem Describe(WorkbenchListItem document) =>
+            factory.Services.GetRequiredService<DecisionProgressService>().Describe("Project", document);
+
+        Assert.Equal("Pat", Describe(item with { DecisionEntries = null, RecordedResponses = [inPage] }).PlannedBy);
+        var beside = Describe(item with { RecordedResponses = [.. item.RecordedResponses, inPage] });
+        Assert.Equal("Pat", beside.PlannedBy);
+        Assert.Contains("\"plannedBy\":\"Pat\"", JsonSerializer.Serialize(beside, JsonSerializerOptions.Web));
+        Assert.Null(beside.DecisionEntries!.Single(entry => entry.Id == "D-1").Progress!.PlannedBy);
+
+        // Nothing to name: the only answer has an entry, or no goal of the document has a responsible member.
+        Assert.DoesNotContain("plannedBy", JsonSerializer.Serialize(Describe(item), JsonSerializerOptions.Web));
+        var unfilled = factory.Services.GetRequiredService<GoalService>().Create("Project",
+            new CreateGoalRequest { Type = "outcome", Title = "Costs fall", Owner = "cost-controller" }).Goal!;
+        Assert.False(unfilled.Responsible!.Filled);
+        foreach (var linked in new string[][] { [], ["PRJ-G99"], [unfilled.Key] })
+            Assert.Null(Describe(item with { Goals = linked, RecordedResponses = [inPage] }).PlannedBy);
+    }
+
+    [Fact]
     public void Only_a_confirmed_decision_has_progress()
     {
         Card(1, TaskStates.Ready);
