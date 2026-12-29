@@ -24,6 +24,8 @@ public sealed class PostMergeRunStore
         _root = root ?? LocalStateRoot.Combine("agentstudio", "post-merge");
     }
 
+    internal const string ExpiredCustodyReason = "runner claim expired before a terminal receipt";
+
     internal string Root => _root;
 
     internal event Action<string>? GreenRecorded;
@@ -308,7 +310,7 @@ public sealed class PostMergeRunStore
                     state = state with { Runs = [.. state.Runs.TakeLast(510), active with
                     {
                         Status = "inconclusive", FinishedAtUtc = now,
-                        Reason = "runner claim expired before a terminal receipt",
+                        Reason = ExpiredCustodyReason,
                     }] };
                 custody = owner is null ? null : new(run.Id, owner, 1, now + PostMergeCustodyPolicy.LeaseDuration);
                 state = state with { DevelopState = state.LineStop is null ? "running" : "red", ActiveRun = run, PendingWindow = state.PendingWindow?.TipSha == run.TipSha ? null : state.PendingWindow };

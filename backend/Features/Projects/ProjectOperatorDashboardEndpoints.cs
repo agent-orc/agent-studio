@@ -210,13 +210,18 @@ public static class ProjectOperatorDashboardEndpoints
         });
 
         app.MapPut("/api/runner/release-suite-verdicts", async (HttpContext context,
-            ReleaseSuiteVerdict verdict, IConfiguration configuration, AccessSecurityStore security,
+            TestRuns.PublishReleaseSuiteRequest verdict, IConfiguration configuration, AccessSecurityStore security,
             ReleaseCandidateGate gate, CancellationToken ct) =>
         {
             var builder = RunnerCredential(context, configuration, security);
             if (builder is null || !builder.Scopes.Contains(RunnerScopes.Release))
                 return Results.StatusCode(StatusCodes.Status403Forbidden);
-            try { return Results.Ok(await gate.PublishAsync(verdict, ct)); }
+            try
+            {
+                var publication = await gate.PublishAsync(verdict, ct);
+                return publication.HistoryStored ? Results.Ok(publication.Verdict)
+                    : Results.Accepted(value: publication.Verdict);
+            }
             catch (ArgumentException ex) { return Results.BadRequest(new { error = ex.Message }); }
             catch (HttpRequestException) { return Results.StatusCode(StatusCodes.Status503ServiceUnavailable); }
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.PostStep);

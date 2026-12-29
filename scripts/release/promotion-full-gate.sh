@@ -68,18 +68,47 @@ verdict_digest=
 verdict_header=
 suite_attempted=0
 reuse=0
+check_dir=$(mktemp -d)
+check_finished=false
 publish_verdict() {
-  local status=$1
+  local status=$1 response attempt
   [[ -n "$verdict_digest" ]] || return 0
-  local body
-  body=$(python3 - "$project" "$candidate_sha" "$verdict_digest" "$status" <<'PY'
-import datetime, json, sys
-print(json.dumps(dict(project=sys.argv[1], commitSha=sys.argv[2], commandDigest=sys.argv[3],
-    status=sys.argv[4], finishedAtUtc=datetime.datetime.now(datetime.timezone.utc).isoformat())))
+  python3 - "$project" "$candidate_sha" "$verdict_digest" "$status" "$check_dir" "$check_finished" > "$check_dir/publication.json" <<'PY' || return 1
+import base64, datetime, gzip, json, pathlib, sys, uuid
+root = pathlib.Path(sys.argv[5])
+utc = datetime.timezone.utc
+verdict = dict(project=sys.argv[1], commitSha=sys.argv[2], commandDigest=sys.argv[3],
+    status=sys.argv[4], finishedAtUtc=datetime.datetime.now(utc).isoformat())
+try:
+    stages = []
+    for line in (root / 'stages').read_text().splitlines():
+        name, duration, suite = line.split('\t')
+        stage = dict(name=name, durationMs=int(duration), suite=suite or None)
+        if suite:
+            report = root / (suite + ('.json' if suite == 'frontend' else '.trx'))
+            if report.is_file() and report.stat().st_size <= 64 * 1024 * 1024:
+                stage['report'] = base64.b64encode(gzip.compress(report.read_bytes(), 1)).decode()
+        stages.append(stage)
+    check = dict(runId=uuid.uuid4().hex, startedAtUtc=datetime.datetime.fromtimestamp(
+        (root / 'started').stat().st_mtime, utc).isoformat(),
+        finished=sys.argv[6] == 'true', stages=stages)
+    if len(json.dumps(check)) >= 24000000:
+        for stage in sorted(stages, key=lambda step: len(step.get('report', '')), reverse=True):
+            stage.pop('report', None)
+            if len(json.dumps(check)) < 24000000:
+                break
+    verdict['check'] = check
+except (OSError, ValueError) as error:
+    print('Promotion reports unavailable:', error, file=sys.stderr)
+print(json.dumps(verdict))
 PY
-  )
-  curl -fsS --max-time 30 -X PUT -H 'Content-Type: application/json' \
-    -H "@$verdict_header" --data "$body" "$verdict_api/api/runner/release-suite-verdicts" >/dev/null
+  for attempt in 1 2; do
+    response=$(curl -fsS --max-time 30 -X PUT -H 'Content-Type: application/json' \
+      -H "@$verdict_header" --data-binary "@$check_dir/publication.json" --output /dev/null \
+      --write-out '%{http_code}' "$verdict_api/api/runner/release-suite-verdicts") || return 1
+    [[ "$response" == 202 ]] || return 0
+  done
+  printf '[promotion-full-gate] verdict accepted with incomplete test history\n' >&2
 }
 finish() {
   local rc=$?
@@ -88,6 +117,7 @@ finish() {
     else publish_verdict red || printf '[promotion-full-gate] red verdict could not be persisted\n' >&2
     fi
   fi
+  rm -rf -- "$check_dir"
   [[ -z "$verdict_header" ]] || rm -f -- "$verdict_header"
   exit "$rc"
 }
@@ -134,12 +164,26 @@ run_at() {
   local label=$2
   shift 2
   printf '\n[promotion-full-gate] %s\n' "$label"
+  local started=$EPOCHREALTIME rc=0 suite=
+  case "$label" in
+    'Deployment regression scenario (smoke)') suite=deployment-smoke ;;
+    'Frontend unit tests with coverage') suite=frontend ;;
+  esac
   (
     cd "$working_dir"
+    if [[ "$suite" == frontend ]]; then export AGENT_STUDIO_VITEST_REPORT="$check_dir/frontend.json"; fi
     "$@"
-  )
+  ) || rc=$?
+  record_stage "$label" "$started" "$suite"
+  return "$rc"
 }
 
+record_stage() {
+  local elapsed=$(( (10#${EPOCHREALTIME/./} - 10#${2/./}) / 1000 ))
+  printf '%s\t%d\t%s\n' "$1" "$elapsed" "$3" >> "$check_dir/stages" || true
+}
+
+touch "$check_dir/started"
 printf '[promotion-full-gate] candidate=%s\n' "$candidate_sha"
 printf '[promotion-full-gate] dotnet=%s\n' "$(dotnet --version)"
 printf '[promotion-full-gate] node=%s\n' "$(node --version)"
@@ -176,8 +220,14 @@ if ((reuse == 0)); then
     demo-replay-runner.Tests/DemoReplayRunner.Tests.csproj operations-server.Tests/OperationsServer.Tests.csproj; do
     (
       cd "$repo"
+      suite=$(basename "$shard" .csproj)
+      start=$EPOCHREALTIME
+      code=0
       dotnet test "$shard" --configuration Release --no-build \
-        --filter 'Category!=MachineBound' --logger 'console;verbosity=minimal' --nologo
+        --logger "trx;LogFileName=$suite.trx" --results-directory "$check_dir" \
+        --filter 'Category!=MachineBound' --logger 'console;verbosity=minimal' --nologo || code=$?
+      record_stage "$suite" "$start" "$suite"
+      exit "$code"
     ) > "$shard_dir/$(basename "$shard").log" 2>&1 &
     shard_pids+=("$!")
     if ((${#shard_pids[@]} == 3)); then
@@ -192,7 +242,7 @@ if ((reuse == 0)); then
   run_at "$repo" 'Deployment regression scenario (smoke)' \
     dotnet test task-server.Tests/TaskServer.Tests.csproj --configuration Release --no-build \
       --filter 'FullyQualifiedName~TaskServer.Tests.ScenarioTests.Deployment_regression_scenario_smoke' \
-      --logger 'console;verbosity=normal'
+      --logger 'console;verbosity=normal' --logger 'trx;LogFileName=deployment-smoke.trx' --results-directory "$check_dir"
 fi
 run_at "$repo/frontend" 'Frontend lint' \
   corepack npm run lint
@@ -207,6 +257,7 @@ fi
 run_at "$repo/frontend" 'Frontend production build' \
   corepack npm run build
 assert_candidate
+check_finished=true
 
 if ((reuse)); then printf '\nPROMOTION_FULL_GATE=reused\n'; fi
 printf 'PROMOTION_FULL_GATE=passed\n'
