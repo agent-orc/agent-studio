@@ -207,7 +207,8 @@ public sealed class QuickChangeService(DeployService deploy, DeployStore store, 
         var scope = target == QuickMarkTargets.Master && settingsForTarget?.IsStudio == true
             ? settingsForTarget.QuickScope : QuickScopes.Interface;
         var verdict = QuickChangePolicy.Evaluate(range.Changes, scope,
-            path => git.QuickChangedLines(repo, range.Base!, delivery, path));
+            path => git.QuickChangedLines(repo, range.Base!, delivery, path),
+            () => git.QuickRouteSources(repo, range.Base!, delivery));
         if (!verdict.Allowed) return Refused(card, delivery, null, string.Join(" ", verdict.Reasons));
         var server = QuickChangePolicy.UsesServer(range.Changes);
         if (server && store.ReadQuickChanges(card.ProjectName).Any(QuickMasterPolicy.HoldsServer))
@@ -235,7 +236,9 @@ public sealed class QuickChangeService(DeployService deploy, DeployStore store, 
         // file that was moved since, so the rule also holds for the result.
         var quick = replay.ReplayedSha!;
         var paths = git.ChangedPathsBetween(repo, baseCommit, quick, []);
-        var result = QuickChangePolicy.Evaluate(paths, scope, path => git.QuickChangedLines(repo, baseCommit, quick, path));
+        var result = QuickChangePolicy.Evaluate(paths, scope,
+            path => git.QuickChangedLines(repo, baseCommit, quick, path),
+            () => git.QuickRouteSources(repo, baseCommit, quick));
         if (!result.Allowed) return Refused(card, delivery, baseCommit, string.Join(" ", result.Reasons));
         if (server != QuickChangePolicy.UsesServer(paths))
             return Refused(card, delivery, baseCommit, "The replay changed the kind of quick change.");

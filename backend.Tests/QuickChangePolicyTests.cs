@@ -141,12 +141,63 @@ public sealed class QuickChangePolicyTests
     public void A_fragment_with_no_readable_mapping_context_cannot_go_quickly()
         => Assert.False(Server([new("M", "backend/Features/Tasks/Title.cs")], "+    handler);").Allowed);
 
-    [Fact]
-    public void A_change_outside_an_unchanged_route_can_go_quickly()
+    [Theory]
+    [InlineData("var methods = new[] { \"GET\" };\napp.MapMethods(pattern, methods, Run);", "GET", "POST")]
+    [InlineData("app.MapPost(pattern, Run);\nint Run(int id) => id;", "int id", "long id")]
+    [InlineData("app.MapPost(\n    pattern, Run);\nreturn 1;", "return 1", "return 2")]
+    [InlineData("class Board { [Microsoft.AspNetCore.Mvc.HttpGetAttribute] int Run() => 1; }", "1", "2")]
+    public void The_whole_file_that_maps_routes_is_refused(string source, string original, string replacement)
     {
-        const string route = "app.MapPost(\n    pattern, Run);\n";
-        var result = QuickChangePolicy.Evaluate([new("M", "backend/Features/Tasks/Map.cs")],
-            QuickScopes.InterfaceAndServer, _ => new("-return 1;\n+return 2;", route + "return 1;", route + "return 2;"));
+        const string file = "backend/Features/Tasks/Map.cs";
+        var result = QuickChangePolicy.Evaluate([new("M", file)], QuickScopes.InterfaceAndServer,
+            _ => new($"-{original}\n+{replacement}", source, source.Replace(original, replacement)));
+        var reason = Assert.Single(result.Reasons);
+        Assert.Contains(file, reason);
+        Assert.Contains("maps routes", reason);
+    }
+
+    [Theory]
+    [InlineData("app.Map(pattern, Run);")]
+    [InlineData("app.MapGet(pattern, Run);")]
+    [InlineData("app.MapPost(pattern, Run);")]
+    [InlineData("app.MapPut(pattern, Run);")]
+    [InlineData("app.MapPatch(pattern, Run);")]
+    [InlineData("app.MapDelete(pattern, Run);")]
+    [InlineData("app.MapMethods(pattern, methods, Run);")]
+    [InlineData("app.MapGroup(pattern);")]
+    [InlineData("app.MapFallback(Run);")]
+    [InlineData("app.MapHub<Chat>(pattern);")]
+    [InlineData("[Route(pattern)] class Board { }")]
+    public void A_mapping_on_either_side_excludes_the_file(string mapping)
+    {
+        foreach (var (before, after) in new[] { (mapping, ""), ("", mapping) })
+        {
+            var result = QuickChangePolicy.Evaluate([new("M", "backend/Features/Tasks/Board.cs")],
+                QuickScopes.InterfaceAndServer, _ => new("+// edit", before, after));
+            Assert.Contains("maps routes", Assert.Single(result.Reasons));
+        }
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("app.MapGet(pattern, );")]
+    [InlineData("#if OTHER\napp.MapGet(pattern, Run);\n#endif")]
+    public void Missing_or_ambiguous_route_sources_cannot_clear_a_method(string? routes)
+    {
+        const string file = "backend/Features/Tasks/Board.cs";
+        var result = QuickChangePolicy.Evaluate([new("M", file)], QuickScopes.InterfaceAndServer,
+            _ => new("+int Run() => 2;", "", "class Board { int Run() => 2; }"),
+            () => routes is null ? null : [routes]);
+        Assert.Contains("could not check", Assert.Single(result.Reasons));
+    }
+
+    [Fact]
+    public void An_ordinary_method_in_a_file_without_routes_can_go_quickly()
+    {
+        var result = QuickChangePolicy.Evaluate([new("M", "backend/Features/Tasks/Board.cs")],
+            QuickScopes.InterfaceAndServer, _ => new("-return 1;\n+return 2;",
+                "class Board { int Count() => 1; }", "class Board { int Count() => 2; }"),
+            () => ["app.MapGet(pattern, Board.Show);"]);
         Assert.True(result.Allowed);
     }
 

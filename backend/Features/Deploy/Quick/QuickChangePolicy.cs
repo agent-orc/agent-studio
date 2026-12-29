@@ -49,18 +49,22 @@ public static partial class QuickChangePolicy
 
     /// <param name="changes">The changed paths with their status; null when they could not be read.</param>
     public static QuickChangeVerdict Evaluate(IReadOnlyList<GitPathChange>? changes,
-        string scope = QuickScopes.Interface, Func<string, QuickFileEdit?>? changedLines = null)
+        string scope = QuickScopes.Interface, Func<string, QuickFileEdit?>? changedLines = null,
+        Func<IReadOnlyList<string>?>? routeSources = null)
     {
         if (changes is null) return new(["Studio could not read which files the change touches."]);
         if (changes.Count == 0) return new(["The change touches no file."]);
         var reasons = new List<string>();
         if (changes.Count > MaxFiles)
             reasons.Add($"The change touches {changes.Count} files; a quick change may touch at most {MaxFiles}.");
-        reasons.AddRange(changes.Select(change => Refusal(change, scope, changedLines)).OfType<string>());
+        // Interface changes and files without methods need no repository-wide lookup.
+        var handlers = new Lazy<HashSet<string>?>(() => RouteHandlers(routeSources?.Invoke()));
+        reasons.AddRange(changes.Select(change => Refusal(change, scope, changedLines, handlers)).OfType<string>());
         return new(reasons);
     }
 
-    private static string? Refusal(GitPathChange change, string scope, Func<string, QuickFileEdit?>? changedLines)
+    private static string? Refusal(GitPathChange change, string scope,
+        Func<string, QuickFileEdit?>? changedLines, Lazy<HashSet<string>?> handlers)
     {
         var path = change.Path;
         if (change.Status == "D") return $"{path} is deleted; a quick change only adds or edits files.";
@@ -88,11 +92,10 @@ public static partial class QuickChangePolicy
             var edit = changedLines?.Invoke(path);
             if (edit is null || edit.ChangedLines.Length == 0 || edit.ChangedLines.Contains('\0'))
                 return $"Studio could not read the changed lines of {path}.";
+            if (RouteRefusal(path, edit, handlers) is { } refusal) return refusal;
             var lines = edit.ChangedLines;
-            if (Regex.IsMatch(lines, """(?:^[+-]|[=(,:])\s*[$@]*"/""", RegexOptions.Multiline)
-                || RouteName().IsMatch(lines) || Regex.IsMatch(lines, @"\[(?:Http\w+|Route)\b")
-                || !SameRoutes(edit.Before, edit.After))
-                return $"{path} changes a route.";
+            if (Regex.IsMatch(lines, """(?:^[+-]|[=(,:])\s*[$@]*"/""", RegexOptions.Multiline))
+                return $"{path} changes a possible route path.";
             if (Regex.IsMatch(lines, @"\b(?:JsonSerializer|DurableFile|WriteAllText|WriteAllBytes|WriteJson|JsonFile|SaveChanges|Authorize|RequireAuthorization|AllowAnonymous|Delete\w*)\b"))
                 return $"{path} touches rights, deletion or stored data.";
         }
@@ -111,31 +114,67 @@ public static partial class QuickChangePolicy
     [GeneratedRegex(@"\bMap(?:Get|Post|Put|Delete|Patch|Methods|Group|Controllers|ControllerRoute|Hub|Fallback|HealthChecks|Route|[A-Z]\w*Endpoints|[A-Z]\w*Routes)?\b")]
     private static partial Regex RouteName();
 
-    // Both sides matter: removing an argument or detaching a permission can leave
-    // a perfectly ordinary expression on the other side of the edit.
-    private static bool SameRoutes(string before, string after)
+    private static string? RouteRefusal(string path, QuickFileEdit edit, Lazy<HashSet<string>?> handlers)
     {
-        var oldRoot = CSharpSyntaxTree.ParseText(before).GetRoot();
-        var newRoot = CSharpSyntaxTree.ParseText(after).GetRoot();
-        return CanInspect(oldRoot) && CanInspect(newRoot)
-            && Registrations(oldRoot).SequenceEqual(Registrations(newRoot), StringComparer.Ordinal);
-
-        static bool CanInspect(SyntaxNode root) => !root.ContainsDiagnostics
-            && !root.DescendantTrivia().Any(item => item.IsKind(SyntaxKind.DisabledTextTrivia));
-
-        static IEnumerable<string> Registrations(SyntaxNode root)
+        foreach (var source in new[] { edit.Before, edit.After })
         {
-            foreach (var node in root.DescendantNodes())
+            if (Inspect(source) is not { } root)
+                return $"Studio could not check {path} for routes.";
+            if (Mappings(root).Any() || root.DescendantNodes().OfType<AttributeSyntax>().Any(IsRouteAttribute))
+                return $"{path} maps routes.";
+            foreach (var method in root.DescendantNodes().OfType<MethodDeclarationSyntax>())
             {
-                if (node is AttributeSyntax attribute && Regex.IsMatch(attribute.Name.ToString(), @"\b(?:Http\w+|Route|Authorize|AllowAnonymous)\b"))
-                    yield return attribute.ToString();
-                if (node is not SimpleNameSyntax name) continue;
-                var identifier = name.Identifier.ValueText;
-                if (!RouteName().IsMatch(identifier) && identifier is not ("RequireAuthorization" or "AllowAnonymous")) continue;
-                // Include fluent calls after MapPost, such as RequireAuthorization.
-                var expression = name.AncestorsAndSelf().OfType<ExpressionSyntax>().Last();
-                yield return expression.ToString();
+                if (handlers.Value is not { } names)
+                    return $"Studio could not check the route handlers of {path}.";
+                if (names.Contains(method.Identifier.ValueText))
+                    return $"{path} declares a route handler named {method.Identifier.ValueText}.";
             }
         }
+        return null;
+    }
+
+    private static SyntaxNode? Inspect(string source)
+    {
+        var root = CSharpSyntaxTree.ParseText(source).GetRoot();
+        return root.ContainsDiagnostics || root.DescendantTrivia().Any(item => item.IsKind(SyntaxKind.DisabledTextTrivia))
+            ? null : root;
+    }
+
+    private static bool IsRouteAttribute(AttributeSyntax attribute)
+    {
+        var name = attribute.Name.GetLastToken().ValueText;
+        return name is "Route" or "RouteAttribute" or "AcceptVerbs" or "AcceptVerbsAttribute"
+            || name.StartsWith("Http", StringComparison.Ordinal);
+    }
+
+    private static IEnumerable<InvocationExpressionSyntax> Mappings(SyntaxNode root)
+    {
+        foreach (var call in root.DescendantNodes().OfType<InvocationExpressionSyntax>())
+        {
+            var name = call.Expression switch
+            {
+                MemberAccessExpressionSyntax member => member.Name,
+                MemberBindingExpressionSyntax binding => binding.Name,
+                SimpleNameSyntax simple => simple,
+                _ => null,
+            };
+            if (name is not null && RouteName().IsMatch(name.Identifier.ValueText)) yield return call;
+        }
+    }
+
+    // A name match covers qualified method groups, overloads and static imports.
+    // Keep every candidate in the arguments when the binding is ambiguous.
+    private static HashSet<string>? RouteHandlers(IReadOnlyList<string>? sources)
+    {
+        if (sources is null) return null;
+        var names = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var source in sources)
+        {
+            if (Inspect(source) is not { } root) return null;
+            foreach (var mapping in Mappings(root))
+                foreach (var name in mapping.ArgumentList.DescendantNodes().OfType<SimpleNameSyntax>())
+                    names.Add(name.Identifier.ValueText);
+        }
+        return names;
     }
 }
