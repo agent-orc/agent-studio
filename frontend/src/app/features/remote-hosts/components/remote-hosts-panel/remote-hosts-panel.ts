@@ -89,7 +89,7 @@ export class RemoteHostsPanelComponent implements OnInit, OnDestroy {
   private readonly tableState = new RemoteHostTableState();
   readonly hosts = this.service.hosts;
   private readonly profileDiskRefresh = effect(() => this.refreshApiHost());
-  readonly infrastructureReload = signal(0);
+  readonly reloadToken = signal(0);
   readonly loading = this.service.loading;
   readonly error = this.service.error;
   readonly identityDiagnostics = this.service.identityDiagnostics;
@@ -253,7 +253,7 @@ export class RemoteHostsPanelComponent implements OnInit, OnDestroy {
     this.service.reload();
     this.refreshApiHost();
     if (this.view() === 'history') this.service.loadClaimGateEvents();
-    this.infrastructureReload.update(value => value + 1);
+    this.reloadToken.update(value => value + 1);
     this.loadEnvironment();
     this.credentials.load();
   }
