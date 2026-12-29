@@ -1,7 +1,8 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
-import { describe as describeCheck, duration, verdict, type Summary } from './full-checks';
+import findings from '../../../../../../../testdata/full-check-findings.json';
+import { describe as describeCheck, duration, verdict, type Findings, type Summary } from './full-checks';
 import { ProjectTestRunsPanelComponent } from './project-test-runs-panel';
 
 const row: Summary = {
@@ -21,6 +22,46 @@ describe('ProjectTestRunsPanelComponent', () => {
     expect(verdict({ ...row, total: 0 }).tone).toBe('neutral');
     expect(duration(null)).toBe('Unknown');
     expect(duration(0)).toBe('0 ms');
+  });
+
+  it('renders the findings endpoint response and sends its test id when creating a card', async () => {
+    TestBed.configureTestingModule({ imports: [ProjectTestRunsPanelComponent],
+      providers: [provideHttpClient(), provideHttpClientTesting()] });
+    const fixture = TestBed.createComponent(ProjectTestRunsPanelComponent);
+    fixture.componentRef.setInput('projectName', 'demo');
+    fixture.componentInstance.route.set({ ...fixture.componentInstance.route(), view: 'red' });
+    fixture.detectChanges();
+    const http = TestBed.inject(HttpTestingController);
+    const root = '/api/projects/demo/test-runs';
+    http.expectOne(req => req.url === root + '/checks').flush({ items: [row], total: 1, page: 1, pageSize: 200 });
+    http.expectOne(root + '/findings').flush(findings satisfies Findings);
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const host: HTMLElement = fixture.nativeElement;
+    expect(host.textContent).toContain('Demo.case');
+    expect(host.textContent).toContain('tests · 1 red');
+    expect(host.textContent).toContain('Missing row');
+    expect(host.textContent).toContain('Not decided');
+    expect(host.querySelector('[role="img"]')?.getAttribute('aria-label')).toContain('failed');
+    const actions = Array.from(host.querySelectorAll('button'));
+    const labels = actions.map(button => button.textContent?.trim());
+    expect(labels).toEqual(expect.arrayContaining(['Take it', 'Record the cause', 'Create card', 'Mute for a week']));
+    actions[labels.indexOf('Create card')].click();
+    const request = http.expectOne(root + '/findings/1');
+    expect(request.request.method).toBe('POST');
+    expect(request.request.body.action).toBe('card');
+    request.flush({ takenBy: null, cause: null, card: 'repair' });
+    fixture.detectChanges();
+    const linked = { ...findings.items[0], card: 'FIX-1', cardTitle: 'Repair Demo.case' };
+    http.expectOne(root + '/findings').flush({ ...findings, items: [linked] } satisfies Findings);
+    await fixture.whenStable();
+    fixture.detectChanges();
+    const card = host.querySelector('a[href="#/tasks/FIX-1"]');
+    expect(card?.textContent?.trim()).toBe('FIX-1');
+    expect(card?.getAttribute('title')).toBe('Repair Demo.case');
+    expect(host.textContent).not.toContain('Create card');
+    http.verify();
   });
 
   it('reads the project history and shows the first-check explanation before a run exists', async () => {

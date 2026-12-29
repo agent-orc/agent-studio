@@ -158,11 +158,25 @@ for (const width of [1280, 390]) {
     };
     await expect(panel.getByText('TaskServer.Tests').first()).toBeVisible();
     await expect(panel.getByText('FIX-72')).toBeVisible();
+    const suiteHeaders = panel.getByRole('table', { name: 'Test suites' }).getByRole('columnheader');
+    const checkSuiteLayout = async () => {
+      if (width === 1280) {
+        await expect(suiteHeaders).toHaveText(['Suite', 'Tests', 'Red', 'Duration']);
+      } else {
+        await expect(suiteHeaders).toHaveCount(0);
+      }
+    };
+    await checkSuiteLayout();
     await capture('overview');
     await panel.getByRole('button',{name:'Open the check'}).click();
     await expect(panel.getByText('FIX-81')).toBeVisible();
     await expect(page).toHaveURL(/run=run-0/);
     await expect(panel.getByText(failures[0].message)).toBeVisible();
+    await checkSuiteLayout();
+    for (const failure of failures) {
+      const metadata = panel.getByText(failure.suite + ' · ' + failure.durationMs + ' ms', { exact: true });
+      await expect(metadata).toBeVisible();
+    }
     await capture('check');
     await panel.getByRole('tab',{name:'Tests',exact:true}).click();
     await expect(panel.getByText('Honours the retry limit')).toBeVisible();
