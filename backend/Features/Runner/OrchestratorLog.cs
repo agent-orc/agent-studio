@@ -1,6 +1,7 @@
 using AgentStudio.DecisionRecords;
 using System.Buffers.Binary;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using AgentStudio.Infrastructure.Persistence;
@@ -115,7 +116,8 @@ public class OrchestratorLog
         var durable = matchesReceipt != null;
         // Replays still seal a torn tail and retry any failed durability flush.
         var alreadyPublished = matchesReceipt != null
-            && ReadEntries(watchPath, directory, legacy, last, requireComplete: true).Rows.Any(matchesReceipt.Invoke);
+            && ReadEntries(watchPath, directory, legacy, last, requireComplete: true,
+                new CacheCaller(nameof(OrchestratorLog), nameof(Append))).Rows.Any(matchesReceipt.Invoke);
         if (alreadyPublished || entry.Kind != OrchestratorLogKinds.Decision || entry.DecisionId is not null || _decisions is null)
             return Save(entry);
 
@@ -161,7 +163,9 @@ public class OrchestratorLog
     /// new bytes (AGT-4796). Callers that need the whole history, such as the
     /// duplicate checks before an append, use this read.
     /// </summary>
-    public List<OrchestratorLogEntry> Read(string watchPath) => Read(watchPath, long.MaxValue).Rows;
+    public List<OrchestratorLogEntry> Read(string watchPath,
+        [CallerFilePath] string callerFile = "", [CallerMemberName] string callerMember = "")
+        => Read(watchPath, long.MaxValue, new CacheCaller(callerFile, callerMember)).Rows;
 
     /// <summary>
     /// The newest <paramref name="count"/> entries, oldest first (AGT-4821).
@@ -169,11 +173,12 @@ public class OrchestratorLog
     /// or serves them from a cached whole read; when that window holds fewer
     /// entries and older content exists, the whole journal is read.
     /// </summary>
-    public List<OrchestratorLogEntry> ReadLatest(string watchPath, int count)
+    public List<OrchestratorLogEntry> ReadLatest(string watchPath, int count,
+        [CallerFilePath] string callerFile = "", [CallerMemberName] string callerMember = "")
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(count);
-        var recent = Read(watchPath, RecentWindowBytes);
-        var rows = recent.Rows.Count < count && recent.Truncated ? Read(watchPath) : recent.Rows;
+        var recent = Read(watchPath, RecentWindowBytes, new CacheCaller(callerFile, callerMember));
+        var rows = recent.Rows.Count < count && recent.Truncated ? Read(watchPath, callerFile, callerMember) : recent.Rows;
         return rows.Count > count ? rows.GetRange(rows.Count - count, count) : rows;
     }
 
@@ -204,7 +209,7 @@ public class OrchestratorLog
         }
     }
 
-    private LogRows<OrchestratorLogEntry> Read(string watchPath, long windowBytes)
+    private LogRows<OrchestratorLogEntry> Read(string watchPath, long windowBytes, CacheCaller caller)
     {
         if (string.IsNullOrWhiteSpace(watchPath)) return new([], false);
         lock (JournalGates[GateIndex(watchPath)])
@@ -214,11 +219,11 @@ public class OrchestratorLog
             var hasSource = File.Exists(legacy);
             try
             {
-                return ReadEntries(watchPath, directory, legacy, ReadIndex(directory).Last, requireComplete: hasSource, windowBytes);
+                return ReadEntries(watchPath, directory, legacy, ReadIndex(directory).Last, requireComplete: hasSource, caller, windowBytes);
             }
             catch (Exception ex) when (hasSource && ex is FileNotFoundException or InvalidDataException)
             {
-                return ReadEntries(watchPath, directory, legacy, 0, requireComplete: true, windowBytes);
+                return ReadEntries(watchPath, directory, legacy, 0, requireComplete: true, caller, windowBytes);
             }
         }
     }
@@ -229,12 +234,12 @@ public class OrchestratorLog
     /// segment of an artifact checkout breaks any record spanning the gap.
     /// </summary>
     private LogRows<OrchestratorLogEntry> ReadEntries(string watchPath, string directory, string legacy, int last,
-        bool requireComplete, long windowBytes = long.MaxValue)
+        bool requireComplete, CacheCaller caller, long windowBytes = long.MaxValue)
     {
         var key = "orchestrator:" + Path.TrimEndingDirectorySeparator(Path.GetFullPath(watchPath));
         if (last == 0)
         {
-            try { return _logCache.Read(key, [new LogPart(legacy)], windowBytes, ParseEntry); }
+            try { return _logCache.Read(key, [new LogPart(legacy)], windowBytes, ParseEntry, caller); }
             catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
             {
                 _logCache.Forget(key);
@@ -244,7 +249,7 @@ public class OrchestratorLog
         var parts = new LogPart[last];
         for (var number = 1; number <= last; number++)
             parts[number - 1] = new LogPart(SegmentPath(directory, number), Optional: !requireComplete);
-        return _logCache.Read(key, parts, windowBytes, ParseEntry);
+        return _logCache.Read(key, parts, windowBytes, ParseEntry, caller);
     }
 
     private static OrchestratorLogEntry? ParseEntry(string line)

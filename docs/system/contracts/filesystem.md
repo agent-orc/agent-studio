@@ -97,6 +97,10 @@ is not read again. A log that only grew reads the appended bytes, after the
 last 64 bytes before the old position are compared. A shrunk, replaced, or
 same-length rewritten log is read again. The `BoundedFileRead.LedgerBytes`
 window and its warning are unchanged. The cache never writes the logs.
+Background readers that need one fact per card keep it with the length, write
+time and creation time of the ledger and read the ledger again only when one of
+them changed (AGT-5681, [derived results per
+log](../../operations/api-memory.md#derived-results-per-log-agt-5681)).
 
 ### Integration worktree (AGT-2832)
 
