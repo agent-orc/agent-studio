@@ -471,6 +471,7 @@ public static partial class QuickChangePolicy
         "backend/Features/Telemetry/Intake/TelemetryBatchJournal.cs",
         "backend/Features/Telemetry/Storage/TelemetryStore.Queries.cs",
         "backend/Features/Telemetry/Storage/TelemetryStore.cs",
+        "backend/Features/TestRuns/FullCheckStore.Findings.cs",
         "backend/Features/TestRuns/FullCheckStore.Read.cs",
         "backend/Features/TestRuns/FullCheckStore.cs",
         "backend/Features/TestRuns/TaskEvidenceFileStore.cs",
