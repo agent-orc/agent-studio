@@ -1,3 +1,4 @@
+import { ConfirmingDevicesService } from '../../services/confirming-devices.service';
 import { OwnerStepUpComponent } from '../../../../components/owner-step-up/owner-step-up';
 import { DatePipe } from '@angular/common';
 import { needsStepUp, stepUpMessage } from '../../../../services/step-up-error';
@@ -19,6 +20,7 @@ import { totpProvisioningUri, totpQrDataUrl } from '../../../../services/totp-pr
 })
 export class SessionManagerComponent implements OnInit, OnDestroy {
   private readonly auth = inject(AuthService);
+  readonly devices = inject(ConfirmingDevicesService, { optional: true });
   private readonly sanitizer = inject(DomSanitizer);
   readonly userId = input<string | null>(null);
   readonly recoveryMode = input(false);
@@ -77,7 +79,10 @@ export class SessionManagerComponent implements OnInit, OnDestroy {
 
   async toggle(): Promise<void> {
     this.open.update(value => !value);
-    if (this.open()) await this.load();
+    if (this.open()) {
+      if (!this.userId()) void this.devices?.load();
+      await this.load();
+    } else this.devices?.pending.set(null);
   }
 
   async load(): Promise<void> {
@@ -130,6 +135,12 @@ export class SessionManagerComponent implements OnInit, OnDestroy {
 
   sessionId(session: AuthSessionSummary): string { return session.id ?? session.sessionId ?? ''; }
 
+  async completeConfirmedEnrollment(kind: 'totp' | 'passkey'): Promise<void> {
+    this.open.set(true);
+    this.pendingEnrollment.set(kind);
+    await this.confirmEnrollmentStepUp();
+  }
+
   async requestEnrollment(kind: 'totp' | 'passkey'): Promise<void> {
     if (this.auth.status()?.user?.hasFactor && !this.auth.status()?.recoveryEnrollmentAllowed
         && !this.enrollmentAuthorized()) {
@@ -161,7 +172,7 @@ export class SessionManagerComponent implements OnInit, OnDestroy {
     }
     catch (error) {
       if (this.stepUpExpired(error)) { this.pendingEnrollment.set('totp'); this.enrollmentAuthorized.set(false); }
-      this.error.set(this.stepUpExpired(error) ? 'Verify your current factor again.' : 'Authenticator setup could not start.');
+      this.error.set(this.stepUpExpired(error) ? 'Verify your current factor again.' : stepUpMessage(error, 'Authenticator setup could not start.'));
     }
     finally { this.busy.set(false); }
   }
@@ -201,7 +212,7 @@ export class SessionManagerComponent implements OnInit, OnDestroy {
     } catch (error) {
       if (this.stepUpExpired(error)) { this.pendingEnrollment.set('passkey'); this.enrollmentAuthorized.set(false); }
       this.error.set(this.stepUpExpired(error) ? 'Verify your current factor again.'
-        : error instanceof Error ? error.message : 'Passkey setup failed.');
+        : stepUpMessage(error, error instanceof Error ? error.message : 'Passkey setup failed.'));
     }
     finally { this.busy.set(false); }
   }

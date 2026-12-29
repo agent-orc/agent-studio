@@ -848,6 +848,10 @@ public sealed partial class DeployService
         {
             if (ResolveDeploySettingsProject(project) is not { } name)
                 return DeployOutcome<DeploySettingsResponse>.NotFound($"Unknown project '{project}'.");
+            if (request.QuickScope is not (null or QuickScopes.Interface or QuickScopes.InterfaceAndServer))
+                return DeployOutcome<DeploySettingsResponse>.Invalid("Choose interface or interface-and-server.");
+            if (request.QuickScope == QuickScopes.InterfaceAndServer && _instance?.IsSource(name) != true)
+                return DeployOutcome<DeploySettingsResponse>.Invalid("Only the Studio installation can switch its own server.");
             if (request.BetaReleaseBy == BetaReleaseModes.ReleaseManager
                 && (request.DeployClass ?? _store.ReadSettings(name).DeployClass) == DeployClasses.K3)
                 return DeployOutcome<DeploySettingsResponse>.Invalid(BetaReleasePolicy.OwnerOnlyClass);
@@ -866,6 +870,7 @@ public sealed partial class DeployService
         {
             // No deploy job switches the Master of the running Studio; the program studio-quick does (AGT-5570).
             // Its note does not depend on the setting, so the Owner sees a missing program before switching quick changes on.
+            IsStudio = _instance?.IsSource(project) == true,
             QuickChangesNote = _instance?.IsSource(project) != true
                 ? QuickChangeModes.Note(settings.QuickChanges,
                     Declared(project, QuickMarkTargets.Beta), Declared(project, QuickMarkTargets.Master))

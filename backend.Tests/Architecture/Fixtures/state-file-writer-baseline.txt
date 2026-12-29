@@ -141,7 +141,6 @@ backend/Features/Tasks/Acceptance/HistoricalIntegrationVerificationSweep.cs 1
 backend/Features/Tasks/Acceptance/IntegrationBounceObligation.cs 2
 backend/Features/Tasks/BoardSource/BoardShadowLedger.cs 1
 backend/Features/Tasks/BriefVersionStore.cs 1
-backend/Features/Tasks/DeliveryFailureEvidence.cs 1
 backend/Features/Tasks/JobStatsMetadataCache.cs 1
 # AGT-5318 deliberately avoids a disk flush in the move request's hot path.
 backend/Features/Tasks/MoveFollowUps/TaskMoveFollowUpQueue.cs 2

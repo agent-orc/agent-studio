@@ -32,7 +32,7 @@ export interface ProjectHubRouteTarget {
 }
 
 const PROJECTS_PREFIX = '/projects/';
-const RETIRED_SECTIONS: ReadonlySet<string> = new Set(['deployment', 'pipeline', 'observability', 'settings-defaults', 'settings-overrides']);
+const RETIRED_SECTIONS: ReadonlySet<string> = new Set(['test-quality', 'test-runs', 'deployment', 'pipeline', 'observability', 'settings-defaults', 'settings-overrides']);
 
 /** Deploy-owned query that keeps the Run steps view in the route. */
 export const DEPLOY_STEPS_QUERY = '?view=steps';
@@ -107,7 +107,7 @@ export function parseProjectHubRoute(
     project,
     section: rawSection,
     legacySlug: byId == null,
-    query: retired ? (retired.deployView === 'steps' ? DEPLOY_STEPS_QUERY : '') : query,
+    query: retired?.rail === 'builds-tests' ? query : retired ? (retired.deployView === 'steps' ? DEPLOY_STEPS_QUERY : '') : query,
     workbenchId,
     ...(objectFocus ? { objectFocus } : {}),
     ...(retired ? { legacySection: true as const } : {}),

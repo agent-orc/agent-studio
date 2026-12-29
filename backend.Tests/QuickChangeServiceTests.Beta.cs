@@ -352,15 +352,15 @@ public sealed partial class QuickChangeServiceTests
     }
 
     private async Task<QuickChangeRecord> GreenAsync(string key, string page = "ONE\ntwo\nthree\nfour\nfive\nsix\nseven\n",
-        string target = QuickMarkTargets.Beta)
+        string target = QuickMarkTargets.Beta, bool server = false)
     {
-        Deliver(key, () => Write(Page, page), target: target);
+        Deliver(key, () => Write(server ? "backend/Features/Tasks/Title.cs" : Page, page), target: target);
         Assert.Equal((QuickChangeStates.Prepared, null), (Prepare(key).State, Quick(key).Reason));
         Gates.Register(Host, Host, runKinds: Kinds);
         Checks.StartOpen();
         await UntilAsync(() => Quick(key).Check?.RunId is { } offered && Gates.RunState(offered) == PullGateRunState.Queued);
         Answer(Gates.Claim(Host, runKinds: Kinds)!, new() { ExitCode = 0 }, Encoding.UTF8.GetBytes("site of " + key),
-            PassedReport, picture: true, key: key);
+            server ? ServerReport : PassedReport, picture: true, key: key);
         await SettleAsync(TimeSpan.FromSeconds(1));
         Assert.Equal(QuickChangeStates.CheckGreen, Quick(key).State);
         return Quick(key);

@@ -27,6 +27,7 @@ const HOLD_LABELS: Record<string, string> = {
   'brief-check': 'Brief check',
   'operator-park': 'Parked',
   'goal-paused': 'Goal paused',
+  'runner-project-binding': 'Runner access',
 };
 
 interface RunnerReasonText {

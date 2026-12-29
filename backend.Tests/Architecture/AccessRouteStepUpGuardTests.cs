@@ -38,6 +38,9 @@ public sealed class AccessRouteStepUpGuardTests : IDisposable
     internal static readonly IReadOnlyDictionary<string, Mark> Inventory = new Dictionary<string, Mark>(StringComparer.Ordinal)
     {
         // Access an Owner creates or widens.
+        ["POST /api/auth/confirming-devices"] = Widens(StepUpActions.DeviceMark),
+        ["DELETE /api/auth/factors/{id}"] = TakesAwayAndAsks(StepUpActions.FactorRemove, "Removing a factor changes sign-in protection."),
+        ["DELETE /api/auth/confirming-devices/{id}"] = TakesAwayAndAsks(StepUpActions.DeviceRemove, "Device removal can disable the device requirement."),
         ["POST /api/auth/api-tokens"] = Widens(StepUpActions.ApiTokenCreate),
         ["POST /api/auth/users"] = Widens(StepUpActions.UserCreate),
         ["POST /api/auth/invitations"] = Widens(StepUpActions.UserInvite),
@@ -76,7 +79,7 @@ public sealed class AccessRouteStepUpGuardTests : IDisposable
 
         // Access taken away: an emergency never waits for a code.
         ["DELETE /api/auth/api-tokens/{id}"] = TakesAway,
-        ["DELETE /api/auth/iam/bindings/{id}"] = TakesAway,
+        ["DELETE /api/auth/iam/bindings/{id}"] = TakesAwayAndAsks(StepUpActions.RoleBindingRemove, "Protected Owners confirm binding removal."),
         ["DELETE /api/auth/iam/groups/{id}"] = TakesAway,
         ["DELETE /api/auth/iam/operator-agents/{id}"] = TakesAway,
         ["DELETE /api/auth/iam/operator-agents/{id}/devices/{deviceId}"] = TakesAway,

@@ -240,6 +240,17 @@ public abstract partial class TeamMemberEndpointsTests : IDisposable
                 : new HttpResponseMessage(HttpStatusCode.NotFound));
     }
 
+    // Each case needs its own activation, scheduler and session state.
+    // Keep the product verifier and the fixture clock for the new store.
+    private protected WebApplicationFactory<Program> BuildOwnerFactory(
+        Action<IServiceCollection>? configureServices = null)
+        => BuildFactory(configureServices: services =>
+        {
+            services.RemoveAll<AccessSecurityStore>();
+            services.AddSingleton(provider => LowCostPasswordHashes.Store(provider, _clock));
+            configureServices?.Invoke(services);
+        });
+
     private protected WebApplicationFactory<Program> BuildFactory(string creationSource = "human",
         Func<HttpMessageHandler>? taskServer = null, Func<HttpMessageHandler>? hostInventory = null,
         string? maintenanceProject = null, bool bootstrapOwner = true, Action<IServiceCollection>? configureServices = null,

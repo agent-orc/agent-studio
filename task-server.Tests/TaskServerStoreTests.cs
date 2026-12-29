@@ -1383,6 +1383,8 @@ public sealed class TaskServerPreparationStoreTests(InitializedStoreFixture fixt
                     Detail: "fatal: not a git repository"), "runner-a", default);
             var current = await store.GetTaskAsync(project.ProjectId, task.TaskId, default);
             Assert.Equal(attempt == 3 ? "5e-escalated" : "2-ready", current!.State);
+            Assert.Equal(attempt, current.RemoteClaimFailure?.Attempts);
+            Assert.Equal("fatal: not a git repository", current.RemoteClaimFailure?.Reason);
         }
 
         var next = await store.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default);
@@ -1398,6 +1400,7 @@ public sealed class TaskServerPreparationStoreTests(InitializedStoreFixture fixt
         await store.UpdateTaskAsync(project.ProjectId, task.TaskId,
             new UpdateTaskRequest(null, null, "2-ready", escalated.Version), "operator", default);
         Assert.Empty(await store.ListRunnerInfrastructureFailuresAsync(default));
+        Assert.Null((await store.GetTaskAsync(project.ProjectId, task.TaskId, default))!.RemoteClaimFailure);
         var retried = await store.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default);
         Assert.Equal("claimed", retried.Status);
         await store.ReleaseLeaseAsync(retried.Run!.RunId,

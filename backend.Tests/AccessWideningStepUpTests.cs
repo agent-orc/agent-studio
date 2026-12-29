@@ -53,6 +53,8 @@ public sealed class AccessWideningStepUpTests(AccessWideningStepUpTests.StudioHo
         ["management " + StepUpActions.RunnerCredentialIssue] = host => Command("runner-credential-rotate", host.Runner(), null),
     };
 
+    internal static Call ProtectedCall(string action, StudioHost host) => Widening[action](host);
+
     public static TheoryData<string> WideningCases() => new(Widening.Keys);
 
     [Theory]
@@ -90,7 +92,7 @@ public sealed class AccessWideningStepUpTests(AccessWideningStepUpTests.StudioHo
     /// <summary>Actions that needed a second factor before this rule and have tests of their own.</summary>
     private static readonly string[] ConfirmedElsewhere =
     [
-        StepUpActions.HostEnrollmentApprove, StepUpActions.StandingGrantIssue, StepUpActions.StandingGrantRenew, StepUpActions.OperatorSignInConfirm,
+        StepUpActions.DeviceMark, StepUpActions.HostEnrollmentApprove, StepUpActions.StandingGrantIssue, StepUpActions.StandingGrantRenew, StepUpActions.OperatorSignInConfirm,
         StepUpActions.OperatorBatchDecide, StepUpActions.OperatorApprovalDecide, StepUpActions.SessionLimitsChange,
         StepUpActions.AgentLifetimeLimitChange, StepUpActions.OperatorClassRearm, StepUpActions.ConfirmationLevelChange,
         StepUpActions.BreakGlassCredentialIssue, StepUpActions.BreakGlassWindowOpen, StepUpActions.AuthenticatorAdd, StepUpActions.PasskeyAdd,
@@ -256,12 +258,29 @@ public sealed class AccessWideningStepUpTests(AccessWideningStepUpTests.StudioHo
             OwnerId = Assert.Single(Store.ListUsers()).Id;
         }
 
-        internal async Task ConfirmAsync(string action, Call call)
+        internal HttpClient Browser => _owner;
+        internal void Advance(TimeSpan by) => _clock.Advance(by);
+
+        internal async Task<HttpClient> NewBrowserAsync()
+        {
+            var client = _factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://studio.test"), HandleCookies = true });
+            client.DefaultRequestHeaders.Add("Origin", "https://studio.test");
+            _clock.Advance(TimeSpan.FromSeconds(31));
+            using var login = await client.PostAsJsonAsync("/api/auth/login", new
+            {
+                username = "first.owner", password = Password, secondFactorCode = SecondFactorCodes.CurrentTotp(_secret, _clock.GetUtcNow().UtcDateTime)
+            });
+            Assert.True(login.IsSuccessStatusCode, await login.Content.ReadAsStringAsync());
+            client.DefaultRequestHeaders.Add("X-CSRF-Token", (await login.Content.ReadFromJsonAsync<AuthStatusResponse>())!.CsrfToken!);
+            return client;
+        }
+
+        internal async Task ConfirmAsync(string action, Call call, HttpClient? client = null, string? confirmationId = null)
         {
             // An authenticator code is accepted once, so each confirmation takes the next one.
             _clock.Advance(TimeSpan.FromSeconds(31));
-            var purpose = new StepUpPurposeRequest(action, call.Method.Method, call.Path, "", await JsonContent.Create(call.Body).ReadAsStringAsync());
-            using var response = await _owner.PostAsJsonAsync("/api/auth/step-up",
+            var purpose = new StepUpPurposeRequest(action, call.Method.Method, call.Path, "", await JsonContent.Create(call.Body).ReadAsStringAsync(), confirmationId);
+            using var response = await (client ?? _owner).PostAsJsonAsync("/api/auth/step-up",
                 new { code = SecondFactorCodes.CurrentTotp(_secret, _clock.GetUtcNow().UtcDateTime), purpose });
             Assert.True(response.StatusCode == HttpStatusCode.NoContent, await response.Content.ReadAsStringAsync());
         }

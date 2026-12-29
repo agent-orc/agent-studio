@@ -218,7 +218,7 @@ is raised once per crossing: the warning again only after usage fell below
 | `peakBytes`, `peakAtUtc` | Highest reading since start. |
 | `startupPeakBytes`, `startupWindowMinutes` | Highest reading in the first ten minutes. |
 | `lastCrossing` | The last raised level: time, level, reading and `topConsumers` (`owner`, `field`, `items`, `estimatedBytes`). |
-| `boundedCaches` | Every bounded cache of a service created so far: `owner`, `cache`, `entries`, `estimatedBytes`, `limitBytes` and `limitEntries` (null when that axis is not bounded), `onMiss` (where an evicted entry is read again). AGT-5414 adds `hits`, `misses` and `evictions` since the cache was created, and `lastHour` with `requests`, `hitRatePercent` (null without a request), `evictionsPerHour` and `windowMinutes`. All four are null for a cache without counters; `lastHour` is also null before the first check. See [bounded caches](#bounded-caches-agt-4799). |
+| `boundedCaches` | Every bounded cache of a service created so far: `owner`, `cache`, `entries`, `estimatedBytes`, `limitBytes` and `limitEntries` (null when that axis is not bounded), `onMiss` (where an evicted entry is read again). AGT-5414 adds `hits`, `misses` and `evictions` since the cache was created, and `lastHour` with `requests`, `hitRatePercent` (null without a request), `evictionsPerHour` and `windowMinutes`. All four are null for a cache without counters; `lastHour` is also null before the first check. AGT-5681 adds `callers`, null for a cache that does not count them: at most ten call sites (`caller` as `Type.Member`, `requests`, `misses` since the cache was created), most misses first. See [derived results per log](#derived-results-per-log-agt-5681) and [bounded caches](#bounded-caches-agt-4799). |
 | `cacheFindings` | AGT-5414: the open findings of caches without effect, oldest first: `detectedAtUtc`, `owner`, `cache`, `limitBytes`, `limitEntries`, `entries`, `requests`, `hitRatePercent`, `evictionsPerHour`, `windowMinutes`, `onMiss`, with the numbers of the check that raised it. Empty when there is none. See [cache without effect](#cache-without-effect-agt-5414). |
 | `warningPercent`, `criticalPercent`, `intervalSeconds`, `startedAtUtc`, `checkedAtUtc` | Thresholds and timing. |
 | `churnStatus` | `ok`, or `warning` while a churn warning is raised (below). |
@@ -537,6 +537,38 @@ readers are served from it without reading; the bounded tail matters when the
 cache holds no whole read, for example after a restart or an eviction.
 `WatcherActivityProjector` and `StallInterventionReceipts` only append.
 
+## Derived results per log (AGT-5681)
+
+A pass over all cards needs more parsed timelines than `AppendOnlyLogCache`
+holds, so each timeline was evicted before the next pass asked for it, and every
+pass parsed all of them again. The same happened to the older day files of the
+message bus. A larger budget only moves the point at which this starts.
+
+Both caches therefore count requests and misses per call site and name the ten
+with the most misses in `callers`. The counts add no background job. A reader
+that repeats one question over many logs keeps its small answer per log in a
+`LogDerivedCache`, together with the length, write time and creation time of the
+file. The log is read again only when one of them changed, so an unchanged card
+costs one file metadata read. A truncated, replaced or rewritten log is read
+again. A file that changes during its read gives an answer that is not kept, and
+a missing file is never kept.
+
+| Reader | Kept per log |
+|---|---|
+| `ProjectThroughputService` | Completion anchors of the card (`CompletionAnchors.PerCard`) |
+| `DispatchLeaseScheduler`, `DispatchReviewService` | Time of the last integration receipt; the review also takes the lane moves |
+| `PipelineHealthService.BuildLaneDrainHealth` | Lane moves of the card (`TimelineLog.LaneMoves`) |
+| Weekly hold reporting (`TimelineLog.ReadIntegrationWaitHistory`) | The integration wait and receipt events |
+| Token readers of the bus (a query with `kind=token-usage`) | The `token-usage` messages of an older day |
+| Team member receipt check (`TeamMemberOccurrenceService`) | Occurrence key, id and state of each message of an older day |
+
+The answers have their own limits and appear in `boundedCaches`:
+`TimelineLog.derived` and `AgentMessageBusStore.older-days-derived`
+([bounded caches](#bounded-caches-agt-4799)). To convert another reader, declare
+one `LogDerivation` in a static field and call `TimelineLog.ReadDerived`. The
+derivation may depend only on the rows of the log. A result that also depends on
+the time or on settings is computed from the kept answer on each read.
+
 ## Bounded caches (AGT-4799)
 
 On 7 December 2026 the operator measured the live API (`a01bcc72c1`) at a
@@ -550,6 +582,8 @@ read path for an entry it dropped:
 | `AttemptAuthorityService` review subjects by digest (K5) | 64 MiB estimated, least recently used first (`AttemptAuthority:SubjectCacheBytes`). It keeps parsed subjects, so a hit no longer parses JSON; that parse was 6 % of all allocated bytes. | `attempt-authority.subjects/<digest>.json`, verified against its digest. |
 | `PipelineExecutionLog` records by job folder (K6) | 64 MiB estimated, least recently used first. | `<job folder>/pipeline-execution.json`; a hit still requires the same length and write time. |
 | `AgentMessageBusStore` projection per project (K7) | The newest 7 days of day files, whole oldest days dropped above 50,000 messages; older day files parsed on demand in a 32 MiB cache. An append adds to an immutable list instead of copying it. | `logs/bus/<project>/<yyyy-mm-dd>.jsonl` ([bus query surface](../system/architecture/bus/agent-message-bus.md#9a-http-query-surface)). |
+| `TimelineLog` results per card (`derived`, AGT-5681) | 64 MiB estimated and 131,072 entries, least recently used first. | The card's `logs/timeline.jsonl` through `AppendOnlyLogCache`. |
+| `AgentMessageBusStore` results per older day (`older-days-derived`, AGT-5681) | 32 MiB estimated and 16,384 entries, least recently used first. | The day file through the 32 MiB cache of parsed day files (`older-days`). |
 | `GitRepositoryFactCatalog` per repository (K8) | `known-commits` holds one entry per full SHA for the repository lifetime, estimated at 368 bytes for the tree node, SHA, first parent and author timestamp. Commits 64 MiB, ranges and open run windows 16 MiB each, diff manifests 16 MiB, in-memory diff objects 64 MiB, all least recently used first; abbreviations, store misses and missing SHAs at most 16,384 entries each. | The producer seeds `known-commits` from SQLite and adds new Git commits. It resolves unique prefixes in memory and reports full rows loaded for missing diffs as `storeCommitReads` in `git-card-facts-pass`. Commits (also by abbreviation) and ranges: the Git fact store, an indexed read without Git; a store miss is remembered until the producer adds the fact. Manifests: the fact store through `GitCardFactReader.DiffObject` and the producer. Open windows, in-memory diff objects and missing SHAs: the producer's next pass, from Git. |
 | `TestRunService` ancestry answers per pair of commits (AGT-5410) | 16 MiB estimated in two shares, least recently used first: `review-ancestry-pairs` 4 MiB, `run-ancestry-pairs` 12 MiB. | One walk over the Git commit graph per source commit ([test evidence pair answers](api-stalls.md#test-evidence-pair-answers-agt-5410)). |
 | `SteeringFeedbackProjection` feedback histories of the workspace feed, per card (`feed-histories`, AGT-5413) | 16 MiB estimated, least recently used first. | Attempt authority, stop receipts and the settlement files in the card folder. A hit requires unchanged versions of the first two and the same length and write time of the files. |
@@ -615,8 +649,9 @@ card carries the numbers above and `onMiss`. While that card is open, the same
 cache gets no second one. The monitor starts empty after a restart, so for the
 first hour the probe keeps the cases that already have a draft.
 
-Two repairs are usual. The monitor changes no budget itself; the repair is a
-card of its own:
+Three repairs are usual. The monitor changes no budget itself; the repair is a
+card of its own. When the cache reports `callers`, start with the ones that
+cause most of the misses:
 
 1. **A smaller value per entry.** Store only what readers use, or share strings
    and objects between entries. Prefer this when one pass is many times the
@@ -626,10 +661,13 @@ card of its own:
    budget just below one pass has as little effect as a tiny one. Prefer this
    when the pass is close to the budget, as for `PipelineExecutionLog`, and
    check the total against the container limit first.
+3. **A small result per log.** When a few callers read many logs for one fact,
+   keep that fact as a [derived result](#derived-results-per-log-agt-5681).
+   Prefer this when every pass covers all cards, as for `AppendOnlyLogCache`.
 
 `estimatedBytes` divided by `entries` gives the size of one value; multiplied by
 the number of distinct keys of one pass it gives the budget the cache needs. If
-neither repair fits, remove the cache: the read named in `onMiss` already
+no repair fits, remove the cache: the read named in `onMiss` already
 happens on nearly every request.
 
 ## File watchers (AGT-4800)

@@ -29,7 +29,7 @@ Use the returned stable `projectId` as `{project}`.
 | `POST /{project}/claim` | `runner.claim` | Send `{repositoryUrl, branch, readTip, occupiedSlots, loadPerCore, recoveryOwner?, placementOnly?, maxLoadPerCore?, dedicated?}`. The locator and branch must match discovery, `readTip` is the 40-hex commit from a successful authenticated branch probe, `occupiedSlots` is a nonnegative integer counting the claiming runner's own coding slots (AGT-5344), and `loadPerCore` is a nonnegative number or null. Supply `recoveryOwner` only when resuming a local receipt journal. The optional boolean `placementOnly` defaults to false. The optional `maxLoadPerCore` is the claiming host's own load limit from 0.1 to 4.0 and defaults to 0.5; a value outside the range is refused. The optional boolean `dedicated` defaults to false, see [Dedicated host](#dedicated-host-and-load-limit). `200` returns `{id, expiresAtUtc, placementOnly}`. `204` means no grant, including contention or failed admission. `404` means the project is unavailable to the caller or has no eligible target. |
 | `POST /{project}/grant` | `runner.lease` | No body. `200` returns the same grant ID and permissions with a renewed expiry. A stale or missing grant, stale registration or an unavailable envelope returns `409`. The owner retries other failures as described below the table. |
 | `POST /{project}/grant?release=true` | `runner.lease` | No body. `204` releases the current grant or acknowledges a stale or repeated release without affecting its successor. |
-| `GET /{project}` | `runner.claim` | `200` returns `PostMergeProjectState`, including pending window, active and historical receipts, test selection, quarantines and holds. While the live version of the project is below its goal, `windowMaxMerges` is 1 and `windowSuites` is `routine` (AGT-5585). A coding instance without current custody receives `409`. |
+| `GET /{project}` | `runner.claim` | `200` returns `PostMergeProjectState`, including pending window, active and historical receipts, test selection, quarantines and holds. `quarantineCheckRequests` lists the fresh runs Studio requested for held quarantines (`{tipSha, requestedAtUtc, reason, quarantineIds}`, the last 16), and `quarantineChecks` lists the check each held quarantine waits for (`{quarantineId, awaitedCheck, repairTips}`, where `awaitedCheck` is 1, 2 or null when both passed). Each entry of `holds` has the text `awaitedCheck`, and a hold refusal ends with it; `quarantines` does not repeat it, because review plans and gate requests copy and digest those entries (AGT-5683). While the live version of the project is below its goal, `windowMaxMerges` is 1 and `windowSuites` is `routine` (AGT-5585). A coding instance without current custody receives `409`. |
 
 Studio validates the probe fields against the registered target. The coding host
 performs the authenticated Git probe with its own repository credentials. After
@@ -47,10 +47,17 @@ connection error, a `408` or a `5xx` answer the daemon tries again every five
 seconds while the run goes on. It stops 30 seconds before the grant expires
 (`PostMergeRenewalPolicy.SafetyMargin`). The expiry is `expiresAtUtc` of the
 last accepted claim or renewal, and never later than three minutes after that
-request was sent. The daemon then ends the run as `inconclusive` with a reason
-like `grant renewal failed: attempts: 18, last success 150 s ago: <last error>`.
+request was sent. An expiry before the request means that the host clock is
+ahead, and the three minutes apply. When the attempts end, the daemon ends the
+run as `inconclusive` with a reason like
+`grant renewal failed: attempts: 18, last success 150 s ago: <last error>`.
 Any other answer, for example `401`, `403`, `404` or `409`, ends the run at once.
 The daemon logs one line when a renewal fails and one when it works again.
+A short or already aged grant is renewed earlier, after half of the time that is
+left before the margin. The first request then leaves time for one retry. A grant
+shorter than two minutes keeps a quarter of its duration as the margin. A daemon
+that wakes up after the expiry, for example on a suspended host, sends one
+request with a five-second limit, and Studio refuses it if the grant is gone.
 The renewal of the run custody, every 30 seconds for a two-minute lease,
 follows the same rules and names `run custody renewal` in its lines and reason.
 

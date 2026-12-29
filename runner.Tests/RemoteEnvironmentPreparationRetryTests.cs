@@ -5,6 +5,18 @@ namespace AgentRunner.Tests;
 
 public sealed class RemoteEnvironmentPreparationRetryTests
 {
+    [Theory]
+    [InlineData(true, false, false, false, false, true)]
+    [InlineData(false, false, false, false, false, false)]
+    [InlineData(true, true, false, false, false, false)]
+    [InlineData(true, false, true, false, false, false)]
+    [InlineData(true, false, false, true, false, false)]
+    [InlineData(true, false, false, false, true, false)]
+    public void Unexpected_failure_spends_the_budget_only_during_an_active_start(
+        bool preparing, bool leaseLost, bool stopRequested, bool shuttingDown, bool daemonStopping, bool expected)
+        => Assert.Equal(expected, RemoteTaskRunner.ShouldReportPreparationFailure(
+            preparing, leaseLost, stopRequested, shuttingDown, daemonStopping));
+
     // clock-independent: the timestamp is only a non-null process-start marker for a pure classification rule.
     [Theory]
     [InlineData(true, false, "claimed", null, false, true)]

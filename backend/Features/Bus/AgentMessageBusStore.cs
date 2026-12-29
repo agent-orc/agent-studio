@@ -2,6 +2,7 @@ using AgentStudio.TaskServer.Contracts;
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using AgentStudio.Diagnostics;
@@ -41,6 +42,12 @@ namespace AgentStudio.Bus;
 /// a read whose <c>since</c> is inside the window, or whose <c>limit</c> the
 /// window fills, never opens an older file.
 /// </para>
+/// <para>
+/// A reader that repeats one question over the whole history gets a small
+/// result kept per older day file until that file changes (AGT-5681): the
+/// token readers their <c>token-usage</c> messages, and
+/// <see cref="AnyMessage"/> the result its caller defines.
+/// </para>
 /// </remarks>
 public sealed class AgentMessageBusStore : IBoundedCacheOwner
 {
@@ -52,6 +59,10 @@ public sealed class AgentMessageBusStore : IBoundedCacheOwner
 
     /// <summary>Estimated-byte budget of the parsed older day files read on demand.</summary>
     public const long DefaultHistoryCacheBytes = 32L * 1024 * 1024;
+
+    /// <summary>Limits of the results derived per older day file.</summary>
+    internal const long DefaultDerivedCacheBytes = 32L * 1024 * 1024;
+    internal const int DefaultDerivedCacheEntries = 16_384;
 
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -66,13 +77,24 @@ public sealed class AgentMessageBusStore : IBoundedCacheOwner
     private readonly int _windowMessages;
     private readonly TimeProvider _time;
     private readonly ByteBudgetLruCache<HistoryDay> _history;
+    private readonly CacheCallerCounts _historyCallers = new();
+    private readonly LogDerivedCache _derived;
+    private long _historyBytesRead;
+
+    // The token readers take the whole history of one kind. Nearly all other
+    // messages of an older day are of no use to them.
+    private const string TokenUsageKind = "token-usage";
+    private static readonly LogDerivation<BusDayMessage, IReadOnlyList<BusDayMessage>> TokenUsage = new(TokenUsageKind,
+        day => day.Where(row => row.Message.Kind == TokenUsageKind).ToArray(),
+        rows => rows.Sum(row => EstimatedBytes(row.LineLength)));
 
     public AgentMessageBusStore()
         : this(DefaultWindowDays, DefaultWindowMessages, DefaultHistoryCacheBytes)
     {
     }
 
-    internal AgentMessageBusStore(int windowDays, int windowMessages, long historyCacheBytes, TimeProvider? time = null)
+    internal AgentMessageBusStore(int windowDays, int windowMessages, long historyCacheBytes, TimeProvider? time = null,
+        long derivedCacheBytes = DefaultDerivedCacheBytes, int derivedCacheEntries = DefaultDerivedCacheEntries)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(windowDays, 1);
         ArgumentOutOfRangeException.ThrowIfLessThan(windowMessages, 1);
@@ -80,9 +102,13 @@ public sealed class AgentMessageBusStore : IBoundedCacheOwner
         _windowMessages = windowMessages;
         _time = time ?? TimeProvider.System;
         _history = new ByteBudgetLruCache<HistoryDay>(historyCacheBytes, StringComparer.OrdinalIgnoreCase);
+        _derived = new LogDerivedCache(derivedCacheBytes, derivedCacheEntries);
     }
 
     public static JsonSerializerOptions SerializerOptions => JsonOptions;
+
+    /// <summary>Bytes of older day files parsed since the store was created.</summary>
+    internal long HistoryBytesRead => Interlocked.Read(ref _historyBytesRead);
 
     public IEnumerable<BoundedCacheReading> BoundedCaches()
     {
@@ -95,7 +121,9 @@ public sealed class AgentMessageBusStore : IBoundedCacheOwner
                 _windowMessages, "older day files under logs/bus/<project>/");
         }
         yield return BoundedCacheReading.Of(nameof(AgentMessageBusStore), "older-days", _history,
-            "logs/bus/<project>/<yyyy-mm-dd>.jsonl");
+            "logs/bus/<project>/<yyyy-mm-dd>.jsonl").WithCallers(_historyCallers.Top());
+        yield return BoundedCacheReading.Of(nameof(AgentMessageBusStore), "older-days-derived", _derived,
+            "logs/bus/<project>/<yyyy-mm-dd>.jsonl through older-days");
     }
 
     /// <summary>
@@ -111,6 +139,7 @@ public sealed class AgentMessageBusStore : IBoundedCacheOwner
         var dir = Path.TrimEndingDirectorySeparator(AgentMessageBusPaths.ProjectDir(workspaceRoot, project));
         _history.RemoveWhere((path, _) =>
             string.Equals(Path.GetDirectoryName(path), dir, StringComparison.OrdinalIgnoreCase));
+        _derived.ForgetDirectory(dir);
     }
 
     /// <summary>
@@ -197,8 +226,10 @@ public sealed class AgentMessageBusStore : IBoundedCacheOwner
     /// call for a (workspace, project) pair loads the recent window from disk;
     /// later calls hit memory unless they need days before the window.
     /// </summary>
-    public IReadOnlyList<AgentMessage> Query(string workspaceRoot, string? project, AgentMessageQuery query, CancellationToken ct = default)
+    public IReadOnlyList<AgentMessage> Query(string workspaceRoot, string? project, AgentMessageQuery query, CancellationToken ct = default,
+        [CallerFilePath] string callerFile = "", [CallerMemberName] string callerMember = "")
     {
+        var caller = new CacheCaller(callerFile, callerMember);
         var projection = GetOrLoad(workspaceRoot, project, ct);
         var (window, cutoff) = projection.Window.Snapshot();
         var participants = projection.Participants;
@@ -213,11 +244,44 @@ public sealed class AgentMessageBusStore : IBoundedCacheOwner
         {
             var last = recent.TakeLast(limit).ToList();
             if (!history || last.Count >= limit) return last;
-            return Merge(Filter(History(workspaceRoot, project, projection, cutoff, ct), query, participants), last)
-                .TakeLast(limit).ToList();
+            return Merge(Older(), last).TakeLast(limit).ToList();
         }
         if (!history) return recent.ToList();
-        return Merge(Filter(History(workspaceRoot, project, projection, cutoff, ct), query, participants), recent);
+        return Merge(Older(), recent);
+
+        // A day file holds the messages created on that day, so the days
+        // before since are not opened.
+        IEnumerable<AgentMessage> Older()
+        {
+            var files = HistoryFiles(workspaceRoot, project, cutoff);
+            if (query.Since is { } from) files = files.Where(file => DayOf(file) >= DateOnly.FromDateTime(from));
+            return Filter(History(files, projection, query.Kind == TokenUsageKind
+                ? file => _derived.Get(file, TokenUsage, () => ReadHistoryDay(file, caller).Messages)
+                : file => ReadHistoryDay(file, caller).Messages, ct), query, participants);
+        }
+    }
+
+    /// <summary>
+    /// Whether any message of the project matches. Older days are answered from
+    /// the result <paramref name="olderDay"/> derives per day file, so an
+    /// unchanged day is not parsed again. Both predicates must describe the same
+    /// condition: <paramref name="inWindow"/> on a message in memory,
+    /// <paramref name="inOlderDay"/> on the derived result of a day.
+    /// </summary>
+    internal bool AnyMessage<TDay>(string workspaceRoot, string? project, Func<AgentMessage, bool> inWindow,
+        LogDerivation<BusDayMessage, TDay> olderDay, Func<TDay, bool> inOlderDay, CancellationToken ct = default,
+        [CallerFilePath] string callerFile = "", [CallerMemberName] string callerMember = "")
+    {
+        var caller = new CacheCaller(callerFile, callerMember);
+        var (window, cutoff) = GetOrLoad(workspaceRoot, project, ct).Window.Snapshot();
+        if (window.Any(inWindow)) return true;
+        if (cutoff == DateOnly.MinValue) return false;
+        foreach (var file in HistoryFiles(workspaceRoot, project, cutoff))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (inOlderDay(_derived.Get(file, olderDay, () => ReadHistoryDay(file, caller).Messages))) return true;
+        }
+        return false;
     }
 
     private static IEnumerable<AgentMessage> Filter(
@@ -252,19 +316,23 @@ public sealed class AgentMessageBusStore : IBoundedCacheOwner
     }
 
     /// <summary>Most-recent <paramref name="limit"/> messages for the project, newest last.</summary>
-    public IReadOnlyList<AgentMessage> Recent(string workspaceRoot, string? project, int limit, CancellationToken ct = default)
+    public IReadOnlyList<AgentMessage> Recent(string workspaceRoot, string? project, int limit, CancellationToken ct = default,
+        [CallerFilePath] string callerFile = "", [CallerMemberName] string callerMember = "")
     {
+        var caller = new CacheCaller(callerFile, callerMember);
         if (limit <= 0) return Array.Empty<AgentMessage>();
         var projection = GetOrLoad(workspaceRoot, project, ct);
         var (messages, cutoff) = projection.Window.Snapshot();
         if (messages.Count >= limit) return messages.Skip(messages.Count - limit).ToList();
         if (cutoff == DateOnly.MinValue) return messages;
-        var all = Merge(History(workspaceRoot, project, projection, cutoff, ct), messages);
+        var all = Merge(History(workspaceRoot, project, projection, cutoff, caller, ct), messages);
         return all.Count <= limit ? all : all.Skip(all.Count - limit).ToList();
     }
 
-    public AgentMessage? GetById(string workspaceRoot, string? project, string id, CancellationToken ct = default)
+    public AgentMessage? GetById(string workspaceRoot, string? project, string id, CancellationToken ct = default,
+        [CallerFilePath] string callerFile = "", [CallerMemberName] string callerMember = "")
     {
+        var caller = new CacheCaller(callerFile, callerMember);
         if (string.IsNullOrEmpty(id)) return null;
         var projection = GetOrLoad(workspaceRoot, project, ct);
         if (projection.Window.GetById(id) is { } found) return found;
@@ -274,19 +342,21 @@ public sealed class AgentMessageBusStore : IBoundedCacheOwner
         foreach (var file in HistoryFiles(workspaceRoot, project, cutoff).Reverse())
         {
             ct.ThrowIfCancellationRequested();
-            if (ReadHistoryDay(file).Messages.FirstOrDefault(m => m.Id == id) is { } older) return older;
+            if (ReadHistoryDay(file, caller).Messages.Select(row => row.Message).FirstOrDefault(m => m.Id == id) is { } older) return older;
         }
         return null;
     }
 
-    public AgentMessageSummary Summarize(string workspaceRoot, string project, CancellationToken ct = default)
+    public AgentMessageSummary Summarize(string workspaceRoot, string project, CancellationToken ct = default,
+        [CallerFilePath] string callerFile = "", [CallerMemberName] string callerMember = "")
     {
+        var caller = new CacheCaller(callerFile, callerMember);
         ArgumentException.ThrowIfNullOrWhiteSpace(project);
         var projection = GetOrLoad(workspaceRoot, project, ct);
         var (window, cutoff) = projection.Window.Snapshot();
         IReadOnlyList<AgentMessage> messages = cutoff == DateOnly.MinValue
             ? window
-            : Merge(History(workspaceRoot, project, projection, cutoff, ct), window);
+            : Merge(History(workspaceRoot, project, projection, cutoff, caller, ct), window);
 
         var byKind = new Dictionary<string, int>(StringComparer.Ordinal);
         var byParticipant = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -453,15 +523,20 @@ public sealed class AgentMessageBusStore : IBoundedCacheOwner
     /// the bounded history cache while their length and write time hold.
     /// </summary>
     private List<AgentMessage> History(string workspaceRoot, string? project, Projection projection,
-        DateOnly cutoff, CancellationToken ct)
+        DateOnly cutoff, CacheCaller caller, CancellationToken ct)
+        => History(HistoryFiles(workspaceRoot, project, cutoff), projection,
+            file => ReadHistoryDay(file, caller).Messages, ct);
+
+    private static List<AgentMessage> History(IEnumerable<string> files, Projection projection,
+        Func<string, IReadOnlyList<BusDayMessage>> readDay, CancellationToken ct)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var older = new List<AgentMessage>();
         var sorted = true;
-        foreach (var file in HistoryFiles(workspaceRoot, project, cutoff))
+        foreach (var file in files)
         {
             ct.ThrowIfCancellationRequested();
-            foreach (var message in ReadHistoryDay(file).Messages)
+            foreach (var (message, _) in readDay(file))
             {
                 if (!seen.Add(message.Id)) continue;
                 if (older.Count > 0 && string.CompareOrdinal(older[^1].Id, message.Id) > 0) sorted = false;
@@ -483,18 +558,20 @@ public sealed class AgentMessageBusStore : IBoundedCacheOwner
             .ToList();
     }
 
-    private HistoryDay ReadHistoryDay(string path)
+    private HistoryDay ReadHistoryDay(string path, CacheCaller caller)
     {
         var info = new FileInfo(path);
         if (!info.Exists) return HistoryDay.Empty;
         var length = info.Length;
         var ticks = info.LastWriteTimeUtc.Ticks;
-        if (_history.TryGet(path, day => day.Length == length && day.WriteTicks == ticks, out var cached))
-            return cached;
-        var messages = new List<AgentMessage>();
+        var found = _history.TryGet(path, day => day.Length == length && day.WriteTicks == ticks, out var cached);
+        _historyCallers.Count(caller, found);
+        if (found) return cached;
+        var messages = new List<BusDayMessage>();
         try
         {
-            LoadFile(path, (message, _) => messages.Add(message));
+            LoadFile(path, (message, lineLength) => messages.Add(new(message, lineLength)));
+            Interlocked.Add(ref _historyBytesRead, length);
         }
         catch (FileNotFoundException)
         {
@@ -533,7 +610,7 @@ public sealed class AgentMessageBusStore : IBoundedCacheOwner
 
     private DateOnly Today() => DateOnly.FromDateTime(_time.GetUtcNow().UtcDateTime);
 
-    private sealed record HistoryDay(long Length, long WriteTicks, IReadOnlyList<AgentMessage> Messages)
+    private sealed record HistoryDay(long Length, long WriteTicks, IReadOnlyList<BusDayMessage> Messages)
     {
         public static readonly HistoryDay Empty = new(-1, 0, []);
     }
@@ -579,6 +656,9 @@ public sealed class AgentMessageBusStore : IBoundedCacheOwner
             string.CompareOrdinal(x?.Id, y?.Id);
     }
 }
+
+/// <summary>One message of an older day file with the length of its line, from which its retained size is estimated.</summary>
+internal readonly record struct BusDayMessage(AgentMessage Message, int LineLength);
 
 /// <summary>
 /// The in-memory window of one bus projection (AGT-4799): the messages of the
