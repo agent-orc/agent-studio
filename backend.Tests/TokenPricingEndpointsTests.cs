@@ -22,9 +22,9 @@ public class TokenPricingEndpointsTests
 
         Assert.Equal(0.455m, rows[0].Estimate.Total);
         Assert.Equal(272_001, rows[0].Estimate.PriceBasis!.PromptTierMinTokens);
-        Assert.False(rows[1].Estimate.ModelKnown);
-        Assert.Equal(TokenEconomy.PriceStatus.AmbiguousPromptSize, rows[1].Estimate.Status);
-        Assert.Null(rows[1].Estimate.PriceBasis);
+        Assert.Equal(0.23m, rows[1].Estimate.Total);
+        Assert.Null(rows[1].Estimate.PriceBasis!.PromptTierMinTokens);
+        Assert.Contains("Short-context estimate", rows[1].Estimate.PriceBasis!.Note);
     }
 
     [Fact]

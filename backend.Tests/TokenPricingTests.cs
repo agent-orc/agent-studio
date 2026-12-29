@@ -337,7 +337,7 @@ public class TokenPricingTests
     [Theory]
     [InlineData(ModelIds.Gpt62Sol, 4, 15)]
     [InlineData(ModelIds.Gpt62Astra, 16, 60)]
-    public void Gpt62_resolves_the_published_prompt_tier_only_with_sufficient_evidence(string model, int input, int output)
+    public void Gpt62_distinguishes_known_request_sizes_from_turn_estimates(string model, int input, int output)
     {
         var at = new DateTime(2026, 11, 20, 0, 0, 0, DateTimeKind.Utc);
         var pricing = TokenTestServices.Pricing();
@@ -353,10 +353,14 @@ public class TokenPricingTests
         Assert.Equal(272_001, longContext.PriceBasis!.PromptTierMinTokens);
         Assert.Equal(input, longContext.PriceBasis.InputPerMillion);
         Assert.Equal(output, longContext.PriceBasis.OutputPerMillion);
+        Assert.Contains($"Codex credits: {input * 25} input", longContext.PriceBasis.Note);
 
         var aggregate = pricing.Estimate(model, 72_001, 1_000, 200_000, 0, at);
-        Assert.False(aggregate.ModelKnown);
-        Assert.Equal(TokenEconomy.PriceStatus.AmbiguousPromptSize, aggregate.Status);
+        Assert.True(aggregate.ModelKnown);
+        Assert.Equal(limit.PriceBasis!.InputPerMillion, aggregate.PriceBasis!.InputPerMillion);
+        Assert.Null(aggregate.PriceBasis.PromptTierMinTokens);
+        Assert.Contains("Short-context estimate", aggregate.PriceBasis.Note);
+        Assert.DoesNotContain("Short-context estimate", longContext.PriceBasis.Note);
     }
 
     [Fact]

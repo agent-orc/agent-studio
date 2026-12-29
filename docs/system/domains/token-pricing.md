@@ -78,11 +78,15 @@ GPT-6.2 Astra and GPT-6.3 Astra. `POST /api/token-pricing/calculate` uses
 recorded request size and service tier. Above 272,000 tokens a standard
 request receives the long-context rate and `priceBasis.promptTierMinTokens`
 of 272001. The price basis includes the effective date, published source,
-evidence URL and Codex credit estimate at 25 credits per USD.
+evidence URL and Codex credit estimate. Studio uses TokenEconomy's selectable
+Codex models and standard subscription credit rates. For a model or tier without
+a rate card, Studio estimates credits at 25 per USD of list price.
 
 An aggregate up to 272,000 input tokens including cache reads and writes
-establishes that each request fits the base tier. A larger aggregate with no
-individual prompt size returns `AmbiguousPromptSize`. The ledger reports
+establishes that each request fits the base tier. For a larger GPT-6.2 Sol,
+GPT-6.2 Astra or GPT-6.3 Astra turn without an individual prompt size, Studio
+uses the dated base rates for the full token counts and marks the result as a
+short-context estimate in `priceBasis.note`. The ledger reports
 `unknown-service-tier` for missing service-tier evidence and
 `unsupported-service-tier` for a tier other than standard.
 
@@ -322,8 +326,9 @@ empty success body.
 Prompt-size tariffs require the size of one request's prompt. The pricing
 adapter can safely price an aggregate below the catalog's first tier because
 all its constituent prompts fit the base tariff. A larger aggregate without
-request-size evidence remains `AmbiguousPromptSize`. GPT-6.1 Sol and GPT-6 Sol
-aggregates are the exception: their Studio listings carry no prompt-size tier
+request-size evidence generally remains `AmbiguousPromptSize`. GPT-6.2 and
+GPT-6.3 Astra turns use the [short-context estimate](#gpt-62-reporting-coverage-agt-4388).
+GPT-6.1 Sol and GPT-6 Sol use Studio listings with no prompt-size tier
 (see [GPT-6.1 Sol and GPT-6 Sol reporting](#gpt-61-sol-and-gpt-6-sol-reporting-agt-4660)). The pricing calculation
 endpoint accepts optional `promptTokens` for a known request and reports the
 applied tariff in `priceBasis`; it does not use a session total as prompt length.

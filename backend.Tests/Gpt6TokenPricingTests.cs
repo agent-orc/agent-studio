@@ -108,6 +108,23 @@ public sealed class Gpt6TokenPricingTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
+    public void Every_selectable_Codex_model_has_a_credit_note()
+    {
+        var models = TokenEconomy.ModelRoutingKnowledgeBase.Default.Models
+            .Where(model => model.CliId == "codex" && model.RoutingStatus == TokenEconomy.ModelRoutingStatus.Selectable);
+        var pricing = TokenTestServices.Pricing();
+        Assert.NotEmpty(models);
+        foreach (var model in models)
+        {
+            var listing = Assert.IsType<TokenEconomy.ModelListing>(TokenEconomy.ModelPriceCatalog.Default.Find(model.PriceCatalogId));
+            var estimate = pricing.Estimate(model.PriceCatalogId, 1, 0, 0, 0, listing.History.Max(price => price.ValidFrom));
+            Assert.True(estimate.PriceBasis?.Note?.Contains("Codex credits:", StringComparison.Ordinal) == true,
+                $"Missing Codex credit note for {model.CanonicalId}");
+        }
+    }
+
+    [Fact]
     public void Gpt63Astra_IsPricedLikeGpt62Astra_FromItsRelease()
     {
         var released = new DateTime(2026, 12, 11, 0, 0, 0, DateTimeKind.Utc);
@@ -145,6 +162,11 @@ public sealed class Gpt6TokenPricingTests
         Assert.Equal(16m, longContext.PriceBasis!.InputPerMillion);
         Assert.Equal(60m, longContext.PriceBasis.OutputPerMillion);
         Assert.Equal(limit + 1, longContext.PriceBasis.PromptTierMinTokens);
+        Assert.Contains("Codex credits: 400 input, 20 cached input, 1500 output per MTok", longContext.PriceBasis.Note);
+
+        var aggregate = pricing.Estimate(ModelIds.Gpt63Astra, 72_001, 1_000, 200_000, 0, at);
+        Assert.Equal(0.696008m, aggregate.Total);
+        Assert.Contains("Short-context estimate", aggregate.PriceBasis!.Note);
     }
 
     [Fact]

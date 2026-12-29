@@ -21,7 +21,19 @@ public sealed class TokenEconomyPriceProvider : ITokenPriceProvider, ITokenPrici
     private static readonly EconomyPricing.ModelPriceCatalog Source = CreateCatalog();
     private const string StudioSolNote = "Standard short-context API tariff (<=272K input), 30-minute cache writes. ";
 
-    /// <summary>Codex credits per MTok are the list price times this rate.</summary>
+    private static readonly HashSet<string> CodexModels = EconomyPricing.ModelRoutingKnowledgeBase.Default.Models
+        .Where(model => model.CliId == "codex" && model.RoutingStatus == EconomyPricing.ModelRoutingStatus.Selectable)
+        .Select(model => model.PriceCatalogId)
+        .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    private static readonly IReadOnlyDictionary<string, EconomyPricing.SubscriptionObservation> CodexRates =
+        EconomyPricing.SubscriptionCatalogue.Default.Observations
+            .Where(row => row is { CliId: "codex", Kind: "credit-rate-card", ModelId: not null })
+            .GroupBy(row => row.ModelId!, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(group => group.Key, group => group.MaxBy(row => row.RetrievedAt)!,
+                StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>List-price conversion for tiers and models without a published Codex rate card.</summary>
     public const decimal CodexCreditsPerUsd = 25m;
 
     /// <summary>
@@ -184,22 +196,26 @@ public sealed class TokenEconomyPriceProvider : ITokenPriceProvider, ITokenPrici
         catalog ??= Source;
         var key = modelId?.Trim() ?? "";
         var atUtc = (recordedAt ?? DateTime.UtcNow).ToUniversalTime();
-        var cost = catalog.ComputeCost(
-            key,
-            new EconomyPricing.TokenUsage(
-                inputTokens,
-                outputTokens,
-                cacheReadTokens,
-                cacheCreationTokens, PromptTokens: promptTokens, CacheWriteRetention: retention),
-            atUtc);
+        var usage = new EconomyPricing.TokenUsage(inputTokens, outputTokens, cacheReadTokens,
+            cacheCreationTokens, PromptTokens: promptTokens, CacheWriteRetention: retention);
+        var cost = catalog.ComputeCost(key, usage, atUtc);
 
-        // A small aggregate establishes an upper bound for every constituent
-        // request. Larger aggregates do not establish a prompt-size tariff.
-        var promptUpperBound = Math.Max(0, inputTokens) + Math.Max(0, cacheReadTokens) + Math.Max(0, cacheCreationTokens);
-        if (cost.Status == EconomyPricing.PriceStatus.AmbiguousPromptSize && cost.Price is { } datedPrice
-            && datedPrice.PromptSizeTiers.All(tier => promptUpperBound < tier.MinPromptTokens))
-            cost = catalog.ComputeCost(key, new EconomyPricing.TokenUsage(inputTokens, outputTokens,
-                cacheReadTokens, cacheCreationTokens, PromptTokens: promptUpperBound), atUtc);
+        var shortContextEstimate = false;
+        if (promptTokens is null && cost.Status == EconomyPricing.PriceStatus.AmbiguousPromptSize
+            && cost.Price is { } datedPrice)
+        {
+            // A small total bounds every request. A larger Codex turn can span
+            // several short requests, so select the base tier only as an estimate.
+            var upperBound = Math.Max(0, inputTokens) + Math.Max(0, cacheReadTokens) + Math.Max(0, cacheCreationTokens);
+            var fitsBaseTier = datedPrice.PromptSizeTiers.All(tier => upperBound < tier.MinPromptTokens);
+            shortContextEstimate = !fitsBaseTier && cost.ModelId is
+                CodexCliRelease.Gpt62Sol or CodexCliRelease.Gpt62Astra or CodexCliRelease.Gpt63Astra;
+            if (fitsBaseTier || shortContextEstimate)
+                cost = catalog.ComputeCost(key, usage with
+                {
+                    PromptTokens = shortContextEstimate ? Gpt62ShortContextMaxPromptTokens : upperBound,
+                }, atUtc);
+        }
 
         // A request on a Studio short-context listing with known prompt size above the limit
         // belongs to the long-context tariff: never report the short-context
@@ -231,10 +247,17 @@ public sealed class TokenEconomyPriceProvider : ITokenPriceProvider, ITokenPrici
         var outputRate = tier?.OutputPerMTok ?? price.OutputPerMTok;
         var cachedRate = tier?.CacheReadPerMTok ?? price.CacheReadPerMTok ?? inputRate;
         var note = price.Note;
-        if (cost.ModelId is { } model && (IsStudioSol(model) || model is "gpt-6.2-sol" or "gpt-6.2-astra" or "gpt-6.3-astra"))
+        if (shortContextEstimate)
+            note += " Short-context estimate for a turn total without individual prompt sizes.";
+        if (cost.ModelId is { } model && CodexModels.Contains(model))
         {
+            // The subscription rate card covers standard short-context usage.
+            var card = tier is null ? CodexRates.GetValueOrDefault(model) : null;
+            var inputCredits = card?.InputCreditsPerMTok ?? inputRate * CodexCreditsPerUsd;
+            var cachedCredits = card?.CacheReadCreditsPerMTok ?? cachedRate * CodexCreditsPerUsd;
+            var outputCredits = card?.OutputCreditsPerMTok ?? outputRate * CodexCreditsPerUsd;
             note += FormattableString.Invariant(
-                $" Codex credits: {inputRate * CodexCreditsPerUsd:0.##} input, {cachedRate * CodexCreditsPerUsd:0.##} cached input, {outputRate * CodexCreditsPerUsd:0.##} output per MTok (list price x {CodexCreditsPerUsd:0}).");
+                $" Codex credits: {inputCredits:0.##} input, {cachedCredits:0.##} cached input, {outputCredits:0.##} output per MTok (list price x {CodexCreditsPerUsd:0}).");
         }
         var basis = new TokenPriceBasis(
             inputRate,
