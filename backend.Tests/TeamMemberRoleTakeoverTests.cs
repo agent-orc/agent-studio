@@ -112,6 +112,39 @@ public sealed class TeamMemberRoleTakeoverTests : IDisposable
         Assert.Equal("adopt", adopted.Activation.History[^1].Action);
     }
 
+    [Fact]
+    public void An_older_catalogue_after_a_rollback_changes_nothing_and_records_why_once()
+    {
+        var before = Store(role => role with { Charter = NewCharter }).Activate(Workspace, Warden, new(), SteppedUpOwner());
+
+        var held = AssertHeld(() => Store(), before);
+
+        Assert.Equal(("catalogue-revision-older", "2099.1.1", new TeamMemberCatalogue().Find(Warden)!.Descriptor.Revision),
+            (Text(held, "reason"), Text(held, "descriptorRevision"), Text(held, "catalogueRevision")));
+
+        // The next deploy with a newer revision reaches the member as usual.
+        var after = Assert.Single(Store(role => role with { Charter = "Watch the credentials first. Report gaps with evidence." }, "2099.1.2")
+            .TakeOverKnowledge(Workspace));
+        Assert.Equal(("2099.1.2", "2099.1.1"), (after.DescriptorRevision, after.History[^1].PreviousRevision));
+    }
+
+    [Theory]
+    [InlineData("2099.1.1")]
+    [InlineData("night-build")]
+    public void A_catalogue_revision_without_a_known_order_changes_nothing_and_records_why_once(string running)
+    {
+        Store(role => role).Activate(Workspace, Warden, new(), SteppedUpOwner());
+        var state = JsonNode.Parse(File.ReadAllText(StateFile))!;
+        state["activations"]![0]!["descriptorRevision"] = running;
+        File.WriteAllText(StateFile, state.ToJsonString());
+
+        // The catalogue has another charter under 2099.1.1.
+        var held = AssertHeld(() => Store(role => role with { Charter = NewCharter }), Entry(Store()).Activation!);
+
+        Assert.Equal(("catalogue-revision-order-unknown", running, "2099.1.1"),
+            (Text(held, "reason"), Text(held, "descriptorRevision"), Text(held, "catalogueRevision")));
+    }
+
     [Theory]
     [InlineData(null, false)]
     [InlineData(90_000, true)]
@@ -223,6 +256,28 @@ public sealed class TeamMemberRoleTakeoverTests : IDisposable
         Assert.Equal("2099.2.1", owned.ScheduleRevision());
     }
 
+    /// <summary>Two starts with this catalogue leave the member as it is and write one record; returns its details.</summary>
+    private JsonElement AssertHeld(Func<TeamMemberActivationStore> start, TeamMemberActivationV1 before)
+    {
+        var (saved, grants, audit) = (File.ReadAllText(StateFile), Grants(), _security.ControlPlaneAudit.HeadSequence);
+
+        Assert.Empty(start().TakeOverKnowledge(Workspace));
+        _clock.Advance(TimeSpan.FromMinutes(5));
+        Assert.Empty(start().TakeOverKnowledge(Workspace));
+
+        Assert.Equal((saved, grants), (File.ReadAllText(StateFile), Grants()));
+        var row = Entry(start());
+        Assert.Equal((before.DescriptorDigest, before.Descriptor.Charter), (row.Activation!.DescriptorDigest, row.Activation.Descriptor.Charter));
+        Assert.Null(row.AdoptableRevision);
+        Assert.Null(row.NeedsOwner);
+        var entry = Assert.Single(_security.ControlPlaneAudit.Read(audit + 1, 100),
+            record => record.Stream == ControlPlaneAuditStreams.Iam && record.Target?.StartsWith("team-member:") == true);
+        Assert.Equal(("studio", "team-member.adopt-held"), (entry.Actor, entry.Operation));
+        return entry.Details!.Value.GetProperty("details");
+    }
+
+    private static string? Text(JsonElement details, string name) => details.GetProperty(name).GetString();
+
     private static string Json<T>(T value) => JsonSerializer.Serialize(value, JsonSerializerOptions.Web);
 
     /// <summary>What the members may do now, without the text of their principals.</summary>
@@ -233,11 +288,11 @@ public sealed class TeamMemberRoleTakeoverTests : IDisposable
             + $" plan {_security.HasLiveTeamMemberGrant(Workspace, member, "card.plan")}";
     }
 
-    private TeamMemberActivationStore Store(Func<TeamMemberDescriptorV1, TeamMemberDescriptorV1>? change = null)
+    private TeamMemberActivationStore Store(Func<TeamMemberDescriptorV1, TeamMemberDescriptorV1>? change = null, string revision = "2099.1.1")
     {
         var shipped = new TeamMemberCatalogue();
         var catalogue = change is null ? shipped : new TeamMemberCatalogue(shipped.Entries.Select(entry =>
-            entry.Descriptor.Id == Warden ? change(entry.Descriptor) with { Revision = "2099.1.1" } : entry.Descriptor));
+            entry.Descriptor.Id == Warden ? change(entry.Descriptor) with { Revision = revision } : entry.Descriptor));
         return new(Path.GetDirectoryName(StateFile), catalogue, _security, id => id == Workspace ? id : null, _clock);
     }
 

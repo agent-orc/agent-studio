@@ -34,6 +34,19 @@ public sealed class TeamMemberRoleChangesTests
         Assert.Equal((TeamMemberRoleChanges.Knowledge, 0), (change.Kind, change.Fields.Count));
     }
 
+    [Theory]
+    [InlineData("2026.12.9", "2026.12.10", TeamMemberRoleChanges.Newer)]
+    [InlineData("2026.9.4", "2026.12.1", TeamMemberRoleChanges.Newer)]
+    [InlineData("2026.12.7", "2027.1.1", TeamMemberRoleChanges.Newer)]
+    [InlineData("2026.12.10", "2026.12.9", TeamMemberRoleChanges.Older)]
+    [InlineData("2027.1.1", "2026.12.7", TeamMemberRoleChanges.Older)]
+    [InlineData("2026.12.5", "2026.12.5", TeamMemberRoleChanges.UnknownOrder)]
+    [InlineData("night-build", "2026.12.5", TeamMemberRoleChanges.UnknownOrder)]
+    [InlineData("2026.12.5", "2026.12.99999999999", TeamMemberRoleChanges.UnknownOrder)]
+    [InlineData(null, "2026.12.5", TeamMemberRoleChanges.UnknownOrder)]
+    public void Revisions_are_ordered_by_year_month_and_sequence(string? current, string next, string order)
+        => Assert.Equal(order, TeamMemberRoleChanges.Order(current, next));
+
     public static TheoryData<string, string, string, string> OwnerChanges => new()
     {
         { "operations", """["observe"]""", """["observe","cards.create"]""", "operations" },
