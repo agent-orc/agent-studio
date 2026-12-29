@@ -1,5 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
-import { PHONES, expectNoHorizontalOverflow, phoneCapture } from '../helpers/mobile-phone';
+import { readdirSync } from 'fs';
+import * as path from 'path';
+import { PHONES, expectNoHorizontalOverflow, phoneCapture, setTheme } from '../helpers/mobile-phone';
 import {
   ON, QUESTION_ADDRESS, QUESTION_ID, QUESTION_TITLE, SETUP, fakeWakeLock, mockStudio, setVisible, type Message, type Studio,
 } from './fixtures/talk-studio';
@@ -19,6 +21,9 @@ const answers = (text: string, seconds = 0.04) => ({ serverContent: { outputTran
 } }] }, turnComplete: true } });
 const calls = (name: string, args: object) => ({ toolCall: { functionCalls: [{ id: `call-${name}`, name, args }] } });
 const LOOKUP = { spoken: 'It takes one hour.', text: 'The move takes **one hour**. The test took 48 minutes.', sources: ['FIX-9'], mark: 'proven' };
+
+/** The visual review reads twelve pictures, in the order of their names; the numbers put these before all others. */
+const FIRST = ['01-team-row', '02-talk-running', '03-talk-paused', '04-talk-ended'].flatMap(name => ['dark', 'light'].map(theme => `${name}-390-${theme}.png`));
 
 test.use({
   viewport: PHONES[0], hasTouch: true, isMobile: true, reducedMotion: 'reduce', timezoneId: 'UTC', locale: 'en-GB',
@@ -197,6 +202,31 @@ test('a locked screen ends the conversation and says so', async ({ page }) => {
   expect((await wake(page)).held).toBe(0);
 });
 
+test('a hidden page stops the speech at once, and after a short look away only a tap sends it again', async ({ page }) => {
+  const studio = await mockStudio(page);
+  await begin(page);
+  await expect.poll(studio.speech).toBeGreaterThan(3);
+  await setVisible(page, false);
+  await expect.poll(() => studio.sent.at(-1), 'Google hears that the microphone is off').toEqual({ realtimeInput: { audioStreamEnd: true } });
+  const before = studio.speech();
+  // The microphone gives about 15 parts in a second.
+  await page.waitForTimeout(1000);
+  expect(studio.speech(), 'a hidden page sends no speech').toBe(before);
+
+  await setVisible(page, true);
+  await expect(state(page)).toHaveText('Paused');
+  await expect(page.getByTestId('talk-paused')).toContainText('Your microphone is off.');
+  await expectTouchTargets(page);
+  await page.waitForTimeout(1000);
+  expect(studio.speech(), 'coming back alone sends no speech').toBe(before);
+
+  await page.getByTestId('talk-continue').tap();
+  await expect(state(page)).toHaveText('Listening');
+  await expect.poll(studio.speech).toBeGreaterThan(before + 3);
+  expect([studio.sessions.length, studio.closed()], 'it is the same conversation').toEqual([1, undefined]);
+  expect(studio.errors).toEqual([]);
+});
+
 test('a call ends the conversation and says so', async ({ page }) => {
   await mockStudio(page);
   await page.addInitScript(() => {
@@ -223,7 +253,7 @@ test.describe('the wake lock', () => {
     await setVisible(page, true);
     await expect.poll(async () => (await wake(page)).held).toBe(1);
     expect((await wake(page)).requests).toBe(2);
-    await expect(state(page)).toHaveText('Listening');
+    await expect(state(page)).toHaveText('Paused');
     await expect(page.getByTestId('talk-screen')).toHaveCount(0);
 
     await page.getByTestId('talk-end').tap();
@@ -273,6 +303,7 @@ test('an address opened without a conversation says where to start one', async (
 for (const theme of ['light', 'dark'] as const) {
   test.describe(`pictures in ${theme}`, () => {
     const shoot = async (page: Page, name: string) => {
+      expect(name > FIRST.at(-1)!, `${name} comes after the pictures that the visual review needs`).toBe(true);
       await expectNoHorizontalOverflow(page, name);
       await expect.poll(() => page.evaluate(() => [...document.images].every(image => image.complete))).toBe(true);
       await capture(page, `${name}-390-${theme}`);
@@ -368,3 +399,40 @@ for (const theme of ['light', 'dark'] as const) {
     });
   });
 }
+
+test('the pictures that the visual review reads first', async ({ page }) => {
+  const studio = await mockStudio(page);
+  for (const theme of ['light', 'dark'] as const) {
+    const shoot = async (name: string) => {
+      await expectNoHorizontalOverflow(page, name);
+      await capture(page, `${name}-390-${theme}`);
+    };
+    await setTheme(page, theme);
+    await page.goto('/#/m/team');
+    await page.reload();
+    await expect(talkButton(page, 'Talk to Iris')).toBeEnabled();
+    await expect.poll(() => page.evaluate(() => [...document.images].every(image => image.complete))).toBe(true);
+    await shoot('01-team-row');
+    await talkButton(page, 'Talk to Iris').tap();
+    await expect(state(page)).toHaveText('Listening');
+    studio.say(hears('How are the phone pages?'));
+    studio.say(answers('They follow the design rules. One page still needs a check in dark.', 8));
+    await expect(state(page)).toHaveText('Speaking');
+    await shoot('02-talk-running');
+    await setVisible(page, false);
+    await setVisible(page, true);
+    await expect(state(page)).toHaveText('Paused');
+    await shoot('03-talk-paused');
+    await page.getByTestId('talk-continue').tap();
+    await expect(state(page), 'the answer goes on where it stopped').toHaveText('Speaking');
+    await setVisible(page, false);
+    await page.clock.fastForward(6000);
+    await setVisible(page, true);
+    await expect(page.getByTestId('talk-ending')).toBeVisible();
+    await shoot('04-talk-ended');
+  }
+  // As VisualReviewScreenshotBundle orders them: pictures from before a change last, then by name.
+  const folder = path.resolve(process.env.JOB_RESULTS_DIR?.trim() || 'test-results', 'mobile-talk');
+  const read = readdirSync(folder).filter(name => name.endsWith('.png') && !/[-_.]before[-_.]/.test(name)).sort();
+  expect(read.slice(0, FIRST.length)).toEqual(FIRST);
+});

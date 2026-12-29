@@ -8,6 +8,9 @@
       <app-status-indicator [tone]="state().tone" [label]="state().label" testId="talk-state" />
       @if (voice.phase() === 'live') { <span class="talk-time" aria-hidden="true" data-testid="talk-time">{{ elapsed() }}</span> }
     </p>
+    @if (voice.paused()) {
+      <p class="m-card m-card--warning" role="status" data-testid="talk-paused">You left the page for a moment. Your microphone is off. Tap “Continue” to go on.</p>
+    }
     @if (voice.screenMayTurnOff()) {
       <p class="m-card m-card--warning" role="status" data-testid="talk-screen">Your screen may turn off. Touch it now and then.</p>
     }
@@ -65,6 +68,9 @@
       @if (voice.phase() === 'idle') {
         <button type="button" class="btn btn--primary" data-testid="talk-again" (click)="service.talk()">{{ voice.denied() ? 'Try again' : 'Talk again' }}</button>
         <button type="button" class="btn" data-testid="talk-write" (click)="service.write(topic.person)">Write to {{ topic.person.name }}</button>
+      } @else if (voice.paused()) {
+        <button type="button" class="btn btn--primary" data-testid="talk-continue" (click)="voice.resume()">Continue</button>
+        <button type="button" class="btn" data-testid="talk-end" (click)="voice.end()">End</button>
       } @else {
         <button type="button" class="btn" data-testid="talk-mute" [disabled]="voice.phase() !== 'live'" (click)="voice.toggleMute()">{{ voice.muted() ? 'Unmute' : 'Mute' }}</button>
         <button type="button" class="btn btn--primary" data-testid="talk-end" (click)="voice.end()">End</button>
