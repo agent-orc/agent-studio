@@ -19,6 +19,7 @@ export default defineConfig({
     testMatch: [
       '**/add-task/gpt6-model-picker.spec.ts',
       '**/system/ui-foundation.spec.ts',
+      '**/system/panel-layout.spec.ts',
       '**/board/card-state-pill-matches-lane.spec.ts',
       '**/board/identity-chip-card.spec.ts',
       '**/board/project-name-contrast.spec.ts',
