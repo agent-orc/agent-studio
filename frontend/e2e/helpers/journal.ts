@@ -1,7 +1,7 @@
 /** Shared by the desktop and the phone spec of the journal (AGT-5599): the mocked routes and two drawn pictures. */
-import type { Browser, Page } from '@playwright/test';
+import { expect, type Browser, type Page } from '@playwright/test';
 import { JOURNAL_NOW, JOURNAL_SINCE, journalEntriesFixture, journalPageFixture } from '../../src/app/features/journal/testing/journal-fixtures';
-import { json } from './mobile-phone';
+import { expectNoHorizontalOverflow, json, type phoneCapture } from './mobile-phone';
 
 export const DEPLOY = 'deploy:d-96';
 export const CHECK = 'improvement:PROJ-001:DEMO-30';
@@ -53,4 +53,23 @@ export async function mockJournal(page: Page, pictures: Record<'before' | 'after
     status: 200, contentType: 'image/png', body: route.request().url().includes('before') ? pictures.before : pictures.after,
   }));
   return backend;
+}
+
+/** The kind filter and the step counts share a surface in both layouts. */
+export async function captureJournalFilters(page: Page, theme: 'light' | 'dark', capture: ReturnType<typeof phoneCapture>): Promise<void> {
+  const width = page.viewportSize()!.width;
+  const steps = page.getByTestId('journal-steps');
+  const controls = page.locator('.journal__controls, .m-card').filter({ has: steps });
+  await expect(controls).toHaveCSS('border-top-style', 'solid');
+  await expect(controls.getByTestId('journal-filter-all')).toBeVisible();
+  const list = page.locator('.journal__list, .m-list').filter({ has: page.getByTestId('journal-row') }).first();
+  await expect(list).toHaveCSS('border-top-style', 'solid');
+  await expect(steps.getByRole('listitem')).toHaveCount(6);
+  for (const step of await steps.getByRole('listitem').all()) await expect(step).toHaveCSS('border-top-width', '0px');
+  for (const [kind, count] of [['changed', 4], ['waits', 1], ['all', 7]] as const) {
+    await page.getByTestId(`journal-filter-${kind}`).click();
+    await expect(page.getByTestId('journal-row')).toHaveCount(count);
+    await expectNoHorizontalOverflow(page, kind);
+    await capture(page, `${kind}-filter-${width}-${theme}`);
+  }
 }

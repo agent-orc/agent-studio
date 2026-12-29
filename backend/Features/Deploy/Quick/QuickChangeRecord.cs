@@ -115,6 +115,10 @@ public sealed record QuickChangeRecord(string Project, string CardKey, string Ta
     /// <summary>Only for the target Master: null until a healthy Staging release contains the card (AGT-5571).</summary>
     public QuickChangeInBeta? InBeta { get; init; }
 
+    /// <summary>Computed for the card panel when a tested Master change has no Beta entry yet.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public bool? WaitForBeta { get; init; }
+
     /// <summary>Who set the quick mark; null in records written before AGT-5571.</summary>
     public string? MarkedBy { get; init; }
 }

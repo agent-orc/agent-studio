@@ -52,6 +52,9 @@ describe('now-text', () => {
     expect(surenessLine(row)).toBe('97 % sure');
     expect(surenessLine({ ...row, percent: 90, estimate: true })).toBe('90 % sure, estimate');
     expect(surenessLine({ ...row, percent: null })).toBe('Not counted yet');
+    expect(surenessLine({ ...row, coveredDays: 23 })).toBe('97 % sure, test runs of 23 days');
+    expect(surenessLine({ ...row, percent: 90, estimate: true, coveredDays: 1 })).toBe('90 % sure, estimate, test runs of 1 day');
+    expect(surenessLine({ ...row, coveredDays: null })).toBe('97 % sure');
     expect(openChangesLine(row, NOW, BERLIN)).toBe('3 open changes. Last full check today at 09:15.');
     expect(openChangesLine({ ...row, open: 1, lastFullCheckAt: '2026-12-26T08:15:00Z' }, NOW, BERLIN))
       .toBe('1 open change. Last full check on Saturday, 09:15.');

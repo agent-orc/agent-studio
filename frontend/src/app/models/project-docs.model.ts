@@ -590,6 +590,8 @@ export interface WorkbenchListItem {
   decisionRevision?: string | null;
   /** Operator choices recorded before concept acceptance. */
   recordedResponses?: WorkbenchDecisionResponse[];
+  /** The responsible member of the goal, for the answers to questions that stand only in the page (AGT-5557). */
+  plannedBy?: string | null;
   documentation?: WorkbenchDocumentationProjection | null;
   /** Missing means this Dossier has never received a relevance review. */
   review?: WorkbenchReview | null;

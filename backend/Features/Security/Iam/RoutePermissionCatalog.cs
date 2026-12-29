@@ -306,6 +306,8 @@ public static class RoutePermissionCatalog
             "/api/projects/{}/environments/{}/rollback", null, "environmentId");
         Environment("PUT", IamPermissions.EnvironmentProductionDeployApprove, "/api/tasks/{}/release",
             IamEnvironments.Production);
+        Add("POST", IamPermissions.ProjectCardsWrite, "/api/projects/{}/deploy/quick-changes",
+            "/api/projects/{}/deploy/quick-changes/{}/undo");
         Add("R", IamPermissions.WorkspaceRead, "/api/deploy/matrix", "/api/deploy/cards");
         // AGT-4785: the product-state read names its project in the query and checks access to it.
         AddProjectChecked("R", IamPermissions.ProjectRead, "/api/product-state");
@@ -356,7 +358,7 @@ public static class RoutePermissionCatalog
             "/api/projects/{}/deploy/runbooks", "/api/projects/{}/deploy/runbooks/runs",
             "/api/projects/{}/deploy/runbooks/runs/{}", "/api/projects/{}/deploy/runbooks/runs/{}/log",
             "/api/projects/{}/deploy/release-knowledge", "/api/projects/{}/deploy/settings",
-            "/api/projects/{}/deploy/quick-changes", "/api/projects/{}/deploy/quick-changes/{}",
+            "/api/projects/{}/deploy/quick-wishes", "/api/projects/{}/deploy/quick-changes", "/api/projects/{}/deploy/quick-changes/{}",
             "/api/projects/{}/deploy/quick-changes/missing", "/api/projects/{}/deploy/quick-changes/figure",
             "/api/projects/{}/deploy/quick-changes/{}/pictures/{}", "/api/projects/{}/deploy/beta-release");
         Add("PUT", IamPermissions.WorkspaceAdminister, "/api/projects/{}/deploy/settings", "/api/projects/{}/acceptance-rail",

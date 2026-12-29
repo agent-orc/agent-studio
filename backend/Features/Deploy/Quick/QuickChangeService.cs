@@ -43,13 +43,34 @@ public sealed class QuickChangeService(DeployService deploy, DeployStore store, 
                 string.Equals(record.CardKey, cardKey, StringComparison.OrdinalIgnoreCase))
             : null;
 
+    internal QuickChangeRecord? PanelRecord(string project, string cardKey)
+    {
+        var record = Record(project, cardKey);
+        if (record is not { State: QuickChangeStates.Tested, Target: QuickMarkTargets.Master, InBeta: null }) return record;
+        return record with
+        {
+            WaitForBeta = record.Live?.ReleaseId is not null && !live.IsStudio(record.Project) && deploy.DeclaresBeta(record.Project),
+        };
+    }
+
     /// <summary>Why <paramref name="card"/> may not go to <paramref name="target"/> as a quick change; null when it may.</summary>
     public string? Refusal(TaskInfo card, string target)
     {
         if (TaskModes.Normalize(card.Mode) != TaskModes.Coding || TaskKinds.IsDecision(card.Kind))
             return "Only a coding card can be a quick change.";
-        return TargetRefusal(card.ProjectName, target)
-            ?? (live.Read(card.ProjectName, target) is null ? NoLiveVersion(target) : null);
+        return TargetProblem(card.ProjectName, target);
+    }
+
+    internal string? TargetProblem(string project, string target)
+        => TargetRefusal(project, target) ?? (live.Read(project, target) is null ? NoLiveVersion(target) : null);
+
+    internal IReadOnlyList<TaskInfo> MarkedCards(string project)
+        => scanner.GetResidentIdentityFacts().Where(card => card.ProjectName == project && card.Quick is not null && card.State != TaskStates.Archive).ToArray();
+
+    internal bool StillLive(QuickChangeRecord root, IReadOnlyList<(QuickChangeRecord Record, string Reason)> stack)
+    {
+        var tip = live.Read(root.Project, root.Target);
+        return QuickRollback.ContainsTip(stack, tip);
     }
 
     /// <summary>
@@ -248,7 +269,7 @@ public sealed class QuickChangeService(DeployService deploy, DeployStore store, 
     private static string NoLiveVersion(string target)
         => $"Studio knows no live version on {QuickReleasePolicy.NameOf(target)}, so there is nothing to put a quick change on.";
 
-    private static string KeyOf(TaskInfo card) => string.IsNullOrWhiteSpace(card.Key) ? card.Id : card.Key;
+    internal static string KeyOf(TaskInfo card) => string.IsNullOrWhiteSpace(card.Key) ? card.Id : card.Key;
 
     private DateTime Now => clock.GetUtcNow().UtcDateTime;
 

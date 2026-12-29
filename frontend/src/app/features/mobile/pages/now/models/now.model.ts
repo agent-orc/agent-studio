@@ -67,6 +67,8 @@ export interface NowSureness {
   /** There are too few changes to measure. */
   readonly estimate: boolean;
   readonly lastFullCheckAt: string | null;
+  /** The days the kept test runs cover when that is less than 60; absent in an older answer. */
+  readonly coveredDays?: number | null;
 }
 
 export interface NowVersion {

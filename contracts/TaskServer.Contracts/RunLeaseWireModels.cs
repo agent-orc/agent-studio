@@ -205,7 +205,8 @@ public sealed record RunnerClaimRequest(
     string? RepositoryCredentialGeneration = null,
     RunnerProcessInventory? Inventory = null,
     // AGT-5655: this runner enforces RunSpecDto.WebAccess. The server records
-    // a run's web access level only when the runner says so.
+    // a run's web access level, and offers a research card with web access,
+    // only when the runner says so.
     bool EnforcesWebAccess = false);
 
 /// <summary>Host result for the unleased project offered by the previous claim poll.</summary>
@@ -262,7 +263,9 @@ public sealed record RunSpecDto(
     int? RunTimeoutSeconds = null,
     string? RunTimeoutSource = null,
     string? TaskTitle = null,
-    bool AllowWebAccess = false,
+    // Null when the claim carries no decision of the card (Task Server route).
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    bool? AllowWebAccess = null,
     int? StatusCommandIntervalSeconds = null,
     string? TaskSummary = null,
     CommitCoAuthor? CommitCoAuthor = null,

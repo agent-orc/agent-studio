@@ -35,6 +35,11 @@ export function speechMessage(base64: string): string {
   return JSON.stringify({ realtimeInput: { audio: { data: base64, mimeType: 'audio/pcm;rate=16000' } } });
 }
 
+/** The microphone is off for now; the next speech opens the stream again. */
+export function speechEndMessage(): string {
+  return JSON.stringify({ realtimeInput: { audioStreamEnd: true } });
+}
+
 export function typedMessage(text: string): string {
   return JSON.stringify({ realtimeInput: { text } });
 }

@@ -138,12 +138,42 @@ public sealed partial class QuickChangeServiceTests
         Assert.Contains(Environments.Read(Project)!.Jobs, job => job is { EnvironmentId: "production", Status: "queued" });
 
         Live.Advance();
-        Assert.Equal((QuickChangeStates.CheckGreen, null), (Quick("QC-1").State, Quick("QC-1").Reason));
+        Assert.Equal((QuickChangeStates.CheckGreen, "Wait until the active deployment in Master has finished."),
+            (Quick("QC-1").State, Quick("QC-1").Reason));
         Assert.Empty(QuickJobs);
 
         OnHost(host: MasterHost);
         Live.Advance();
         AssertNotSwitched("The Master changed during the check. Start the quick change again.");
+    }
+
+    [Fact]
+    public async Task The_panel_shows_the_wait_on_each_retry_and_clears_it_when_the_change_goes_live()
+    {
+        StaticMaster();
+        var green = await GreenAsync("QC-1", target: QuickMarkTargets.Master);
+        Assert.Equal(DeployOutcomeKind.Ok, Deploy.Redeploy(Project, "production", true, Owner).Kind);
+        using var client = Client();
+        const string url = $"/api/projects/{Project}/deploy/quick-changes/QC-1";
+
+        for (var round = 0; round < 2; round++)
+        {
+            Live.Advance();
+            var waiting = await client.GetFromJsonAsync<JsonElement>(url);
+            Assert.Equal(QuickChangeStates.CheckGreen, waiting.GetProperty("state").GetString());
+            Assert.Equal("Wait until the active deployment in Master has finished.", waiting.GetProperty("reason").GetString());
+            Assert.Equal(green.States, Quick("QC-1").States);
+            Assert.Empty(QuickJobs);
+        }
+
+        OnHost(host: MasterHost);
+        Live.Advance();
+        Assert.Single(QuickJobs);
+        OnHost(host: MasterHost);
+        Live.Advance();
+        var switched = await client.GetFromJsonAsync<JsonElement>(url);
+        Assert.Equal(QuickChangeStates.Live, switched.GetProperty("state").GetString());
+        Assert.Equal(JsonValueKind.Null, switched.GetProperty("reason").ValueKind);
     }
 
     [Fact]
@@ -225,6 +255,22 @@ public sealed partial class QuickChangeServiceTests
 
         Assert.Equal(new QuickChangeInBeta(next.Id, finished!.Value), Quick("QC-1").InBeta);
         Assert.Equal(QuickChangeStates.Tested, Quick("QC-1").State);
+    }
+
+    [Fact]
+    public async Task A_tested_Master_waits_for_Beta_only_while_the_project_declares_one()
+    {
+        StaticMaster();
+        await LiveInMasterAsync("QC-1");
+        TestRun("full", Integrate("QC-1"), "green");
+        Live.Advance();
+        Assert.Equal(QuickChangeStates.Tested, Quick("QC-1").State);
+        using var client = Client();
+        const string url = $"/api/projects/{Project}/deploy/quick-changes/QC-1";
+        Assert.True((await client.GetFromJsonAsync<JsonElement>(url)).GetProperty("waitForBeta").GetBoolean());
+
+        File.Delete(Path.Combine(_repo, "docs/deployments/environments/stage.json"));
+        Assert.False((await client.GetFromJsonAsync<JsonElement>(url)).GetProperty("waitForBeta").GetBoolean());
     }
 
     [Fact]
@@ -590,6 +636,9 @@ public sealed partial class QuickChangeServiceTests
         Master.Advance();
         Assert.Equal((QuickChangeStates.Tested, null), (Quick("QC-1").State, Quick("QC-1").Reason));
         Assert.Equal(deployed, InterfaceCommit);
+        using var client = Client();
+        var card = await client.GetFromJsonAsync<JsonElement>($"/api/projects/{Project}/deploy/quick-changes/QC-1");
+        Assert.False(card.GetProperty("waitForBeta").GetBoolean());
     }
 
     [Fact]

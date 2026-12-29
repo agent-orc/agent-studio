@@ -1,4 +1,6 @@
-@use '../../../../styles/work-panel' as work;
+@use '../../../../styles/mixins' as studio;
+
+@include studio.action-buttons;
 
 :host { display: block; min-width: 0; }
 
@@ -46,10 +48,7 @@
 .entry__sentence { font-size: var(--studio-font-size-lg); }
 .entry__note { color: var(--studio-fg-muted); }
 
-.entry__decide {
-  @include work.button;
-  @include work.button-primary;
-}
+.entry__head .btn { text-decoration: none; }
 
 .entry__label {
   margin: 0;

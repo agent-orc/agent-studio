@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { CHECK, DECISION, DEPLOY, drawPictures, mockJournal, type JournalBackend } from '../helpers/journal';
+import { CHECK, DECISION, DEPLOY, captureJournalFilters, drawPictures, mockJournal, type JournalBackend } from '../helpers/journal';
 import { expectNoHorizontalOverflow, json, mockBackend, phoneCapture, setTheme } from '../helpers/mobile-phone';
 
 /**
@@ -31,6 +31,7 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(page.getByTestId('journal-line-new')).toHaveText('New since your last visit');
     await expect(row(page, DEPLOY).locator('img')).not.toHaveJSProperty('naturalWidth', 0);
 
+    await captureJournalFilters(page, theme, capture);
     await row(page, DEPLOY).click();
     await expect(page.getByTestId('picture-comparison')).toBeVisible();
     await expect(page.getByTestId('picture-comparison').locator('img').first()).not.toHaveJSProperty('naturalWidth', 0);
@@ -44,6 +45,7 @@ for (const theme of ['light', 'dark'] as const) {
 
     await row(page, DECISION).click();
     await expect(page.getByTestId('journal-decide')).toBeVisible();
+    await expect(page.getByTestId('journal-decide')).toHaveCSS('border-radius', '6px');
     await expectNoHorizontalOverflow(page, 'waits');
     await capture(page, `waits-1440-${theme}`);
     expect(boot.errors).toEqual([]);

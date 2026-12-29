@@ -7,7 +7,7 @@
     </p>
     @if (!phone()) { <h2 class="entry__title" data-testid="journal-entry-title">{{ entry().fullTitle }}</h2> }
     @if (entry().fullSentence; as sentence) { <p class="entry__sentence" data-testid="journal-entry-sentence">{{ sentence }}</p> }
-    @if (decision(); as href) { <a class="entry__decide" data-testid="journal-decide" [href]="href">Go to the decision</a> }
+    @if (decision(); as href) { <a class="btn btn--primary" data-testid="journal-decide" [href]="href">Go to the decision</a> }
   </header>
 
   @if (pairs().length) { <app-picture-comparison [pairs]="pairs()" /> }
