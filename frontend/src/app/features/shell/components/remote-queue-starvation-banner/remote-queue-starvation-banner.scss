@@ -1,3 +1,24 @@
 :host {
   display: block;
 }
+
+.queue-wait__others {
+  margin-block-start: var(--studio-spacing-1);
+  color: var(--studio-fg-muted);
+}
+
+.queue-wait__group + .queue-wait__group {
+  margin-inline-start: var(--studio-spacing-3);
+}
+
+.queue-wait__link {
+  margin-inline-start: var(--studio-spacing-1);
+  color: var(--studio-accent);
+  font-weight: 600;
+  text-underline-offset: 2px;
+
+  &:focus-visible {
+    outline: 2px solid var(--studio-accent);
+    outline-offset: 2px;
+  }
+}
