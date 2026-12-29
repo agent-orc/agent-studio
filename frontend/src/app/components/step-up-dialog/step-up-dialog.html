@@ -1,4 +1,11 @@
-@if (requests.target(); as target) {
+@if (session.waitingForDevice()) {
+  <app-dialog eyebrow="Waiting requests" title="Request sent" testid="confirming-device-wait"
+    (closeRequest)="session.waitingForDevice.set(false)" (backdropClick)="session.waitingForDevice.set(false)">
+    <p><strong>Confirm this on your confirming device.</strong></p>
+    <p>Open Access and select Waiting requests within 15 minutes. The result appears on the device that confirms it.</p>
+    <button type="button" class="btn btn--primary" (click)="session.waitingForDevice.set(false)">Close</button>
+  </app-dialog>
+} @else if (requests.target(); as target) {
   <app-dialog eyebrow="Second factor" title="Confirm this change" testid="step-up-dialog"
     (closeRequest)="requests.cancel()" (backdropClick)="requests.cancel()">
     <app-owner-step-up class="touch-size-on-phone" [purpose]="target" codeLabel="Confirm" inputTestId="step-up-dialog-code" (verified)="requests.confirm()">

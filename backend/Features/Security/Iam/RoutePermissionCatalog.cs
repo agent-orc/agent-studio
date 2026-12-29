@@ -203,7 +203,8 @@ public static class RoutePermissionCatalog
         Add("R", IamPermissions.SelfSession, "/api/auth/session");
         Add("R", IamPermissions.SelfSession, "/api/auth/directory");
         Add("POST", IamPermissions.SelfSession, "/api/auth/logout", "/api/auth/change-password");
-        Add("R", IamPermissions.SelfSession, "/api/auth/sessions");
+        Add("R", IamPermissions.SelfSession, "/api/auth/sessions", "/api/auth/confirming-devices");
+        Add("W", IamPermissions.SelfSession, "/api/auth/factors/**", "/api/auth/confirming-devices", "/api/auth/confirming-devices/**");
         Add("W", IamPermissions.SelfSession, "/api/auth/sessions/**", "/api/auth/totp/**", "/api/auth/step-up");
         Add("W", IamPermissions.SelfSession, "/api/auth/passkeys/register-options", "/api/auth/passkeys/register",
             "/api/auth/passkeys/step-up-options");
