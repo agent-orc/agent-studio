@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace AgentStudio.TaskServer.Contracts;
 
 /// <summary>One exact-tip T3 check. A skipped check is evidence but does not change the verdict.</summary>
@@ -154,7 +156,7 @@ public sealed record PostMergeFocusedRun(string Phase, string Sha, int Tests, in
 
 /// <summary>
 /// RT-3 fields shared by the RT-6 review, gate and post-merge envelopes. Digests are SHA-256 hex prefixes and
-/// carry no values. <see cref="CgroupKind"/> is <c>worker</c>, <c>unavailable</c> or
+/// carry no values. <see cref="CgroupKind"/> is <c>worker</c>, <c>container</c>, <c>unavailable</c> or
 /// <c>none</c>; older receipts also used <c>daemon</c> and <c>process</c>. <see cref="PeakLoadPerCore"/> is the highest of
 /// the 15-second load samples taken while the commands ran.
 /// </summary>
@@ -168,7 +170,25 @@ public sealed record PostMergeEnvelopeFingerprint(string AllowlistDigest, string
 }
 
 public sealed record TestMemoryEvidence(long? MaxBytes, long? HighBytes, long? PeakBytes,
-    long? HighEvents, long? FullStallMicroseconds);
+    long? HighEvents, long? FullStallMicroseconds)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? LowEvents { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? OomGroupKills { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? OomKills { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? MaxEvents { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? OomEvents { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? PartialStallMicroseconds { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? ContainerLifetimePeakBytes { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? SampledRunPeakBytes { get; init; }
+}
 
 public sealed record PostMergeCommandMemory(string CommandDigest, int ExitCode, bool TimedOut, TestMemoryEvidence Memory);
 

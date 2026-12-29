@@ -142,8 +142,9 @@ internal sealed class WorkerCgroup
     internal static AgentStudio.TaskServer.Contracts.TestCommandEnvelope PrepareTestCommand(
         IReadOnlyDictionary<string, string> declared, Action<string> log, string? home = null, string? temp = null,
         AgentStudio.TaskServer.Contracts.TestEnvelopeDefinition? definition = null, string? reservedCgroup = null,
-        int? processorCount = null, AgentStudio.TaskServer.Contracts.TestCommandMemoryLimit? memory = null)
-        => new(declared, log, home, temp, definition, reservedCgroup, processorCount, ReviewCommandOwner.Value, memory);
+        int? processorCount = null, AgentStudio.TaskServer.Contracts.TestCommandMemoryLimit? memory = null,
+        string? containerCgroup = null)
+        => new(declared, log, home, temp, definition, reservedCgroup, processorCount, ReviewCommandOwner.Value, memory, containerCgroup: containerCgroup);
 
     internal static AgentStudio.TaskServer.Contracts.TestCommandMemoryLimit TestCommandMemory(
         WorkContainers.HostMemory host, long? peak)
@@ -1300,7 +1301,7 @@ internal sealed class WorkerCgroup
         }
     }
 
-    private static string? ReadSelfCgroupRelativePath()
+    internal static string? ReadSelfCgroupRelativePath()
     {
         try
         {

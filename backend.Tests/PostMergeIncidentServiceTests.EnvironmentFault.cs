@@ -174,6 +174,25 @@ public sealed partial class PostMergeIncidentServiceTests
     }
 
     [Fact]
+    public void Container_red_is_blocking_unless_the_canary_or_memory_failed()
+    {
+        var red = TypedRed(category: "base") with
+        {
+            Envelope = new("0123456789abcdef", "fedcba9876543210", "container", null, 3, null, "base=1", null, null),
+        };
+        Assert.True(PostMergeEnvironmentFaultPolicy.HostMayExecute("container", "unavailable"));
+        Assert.Equal("red", PostMergeEnvironmentFault.Normalize(red).Status);
+        Assert.Equal("inconclusive", PostMergeEnvironmentFault.Normalize(red with { EnvelopeCanaryPassed = false }).Status);
+        var killed = PostMergeEnvironmentFault.Normalize(red with
+        {
+            CommandMemory = [new(new string('f', 64), 137, false, new(1000, null, null, 0, 0) { OomKills = 1 })],
+        });
+        Assert.Equal("inconclusive", killed.Status);
+        Assert.Contains("memory failure", killed.Reason);
+        Assert.Contains("OOM", killed.Reason);
+    }
+
+    [Fact]
     public void A_red_canary_marks_the_receipt_inconclusive_even_without_the_runner_flag()
     {
         var canary = "OrchestratorApi.Tests.TestEnvelopeCanaryTests.Test_process_has_the_declared_envelope";
