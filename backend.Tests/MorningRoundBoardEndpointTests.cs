@@ -503,12 +503,12 @@ public sealed class MorningRoundBoardEndpointTests : IDisposable
                 TestHostFactory.RemoveBackgroundHostedServices(services);
                 if (stopsRounds) services.AddHostedService(provider => provider.GetRequiredService<MorningRoundService>());
                 services.RemoveAll<AccessSecurityStore>();
-                services.AddSingleton(provider => LowCostPasswordHashes.Store(provider));
+                services.AddSingleton(provider => LowCostPasswordHashes.Store(provider, _clock));
                 services.RemoveAll<PostMergeRunStore>();
                 services.AddSingleton(new PostMergeRunStore(Path.Combine(_root, "post-merge")));
                 services.RemoveAll<RunTimeStore>();
                 services.AddSingleton(new RunTimeStore(Path.Combine(_root, "run-time")));
-                if (profile != SecurityProfiles.Local) return;
+                // Both profiles compare deadlines to the date used by Seed and Ask.
                 services.RemoveAll<TimeProvider>();
                 services.AddSingleton<TimeProvider>(_clock);
             });

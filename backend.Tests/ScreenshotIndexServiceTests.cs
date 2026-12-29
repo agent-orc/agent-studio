@@ -45,18 +45,21 @@ public sealed class ScreenshotIndexServiceTests : IDisposable
 internal sealed class TaskArtifactFixture : IDisposable
 {
     internal const string Id = "ARTIFACT-1";
-    internal string Root { get; } = Path.Combine(Path.GetTempPath(), "artifact-boundary-" + Guid.NewGuid().ToString("N"));
+    internal string Root { get; }
+    internal string TaskId { get; }
     internal string Workspace => Path.Combine(Root, "workspace");
     internal string Watch => Path.Combine(Workspace, "projects", "test");
-    internal string Job => Path.Combine(Watch, TaskStates.Ready, Id);
+    internal string Job => Path.Combine(Watch, TaskStates.Ready, TaskId);
     internal TaskScannerService Scanner { get; }
 
-    internal TaskArtifactFixture()
+    internal TaskArtifactFixture(string? root = null, string taskId = Id)
     {
+        Root = root ?? Path.Combine(Path.GetTempPath(), "artifact-boundary-" + Guid.NewGuid().ToString("N"));
+        TaskId = taskId;
         foreach (var state in TaskStates.All) Directory.CreateDirectory(Path.Combine(Watch, state));
         Directory.CreateDirectory(Job);
         File.WriteAllText(Path.Combine(Job, "task.json"), System.Text.Json.JsonSerializer.Serialize(new
-        { id = Id, title = "Boundary fixture", state = TaskStates.Ready, order = 1, agent = "codex" }));
+        { id = TaskId, title = "Boundary fixture", state = TaskStates.Ready, order = 1, agent = "codex" }));
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         { ["WatchPaths:0:Name"] = "test", ["WatchPaths:0:Path"] = Watch }).Build();
         Scanner = new TaskScannerService(config, NullLogger<TaskScannerService>.Instance,
@@ -73,7 +76,7 @@ internal sealed class TaskArtifactFixture : IDisposable
 
     internal void Link(string directory, string kind)
     {
-        var outside = Path.Combine(Root, "outside");
+        var outside = Path.Combine(Root, "outside-" + TaskId);
         Directory.CreateDirectory(Path.Combine(outside, "nested"));
         File.WriteAllText(Path.Combine(outside, "nested", "proof.png"), "harmless outside fixture");
         File.WriteAllText(Path.Combine(outside, "proof.png"), "harmless outside attachment");

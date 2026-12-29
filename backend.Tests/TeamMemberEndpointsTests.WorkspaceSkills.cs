@@ -25,7 +25,7 @@ public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpoin
     [Fact]
     public async Task Workspace_skill_upload_lists_with_workspace_scope_and_versions_are_immutable()
     {
-        using var factory = BuildFactory();
+        using var factory = BuildOwnerFactory();
         using var owner = await OwnerClientAsync(factory);
         var workspace = RegisterAlpha(factory).WorkspaceId;
         var files = WorkspaceSkillFiles("acme/contracts", body: "Keep API contracts stable.");
@@ -70,7 +70,7 @@ public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpoin
     [Fact]
     public async Task Workspace_skill_upload_refuses_escaping_paths_and_oversized_bodies_with_typed_errors()
     {
-        using var factory = BuildFactory();
+        using var factory = BuildOwnerFactory();
         using var owner = await OwnerClientAsync(factory);
         var workspace = RegisterAlpha(factory).WorkspaceId;
         var root = Path.Combine(_workspace, ".metadata", WorkspaceSkillStore.FolderName);
@@ -110,7 +110,7 @@ public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpoin
     [Fact]
     public async Task Workspace_replacement_is_delivered_instead_of_the_product_skill_only_in_its_workspace()
     {
-        using var factory = BuildFactory();
+        using var factory = BuildOwnerFactory();
         using var owner = await OwnerClientAsync(factory);
         var alpha = RegisterAlpha(factory);
         var other = await ReadOk(owner.PostAsJsonAsync("/api/workspaces", new { displayName = "Other" }));
@@ -164,7 +164,7 @@ public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpoin
     public async Task Coding_comparison_gates_the_uploaded_bundle_and_discards_each_checkout()
     {
         var model = new ComparisonModel();
-        using var factory = BuildFactory(configureServices: services =>
+        using var factory = BuildOwnerFactory(configureServices: services =>
         {
             services.RemoveAll<IChangeComparisonModel>();
             services.AddSingleton<IChangeComparisonModel>(model);
@@ -264,7 +264,7 @@ public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpoin
     [Fact]
     public async Task Skill_status_controls_new_attempts_and_records_each_change_once()
     {
-        using var factory = BuildFactory();
+        using var factory = BuildOwnerFactory();
         using var owner = await OwnerClientAsync(factory);
         var project = RegisterAlpha(factory);
         var workspace = project.WorkspaceId;
@@ -320,7 +320,7 @@ public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpoin
     [Fact]
     public async Task Only_the_owning_role_can_decide_as_a_team_member()
     {
-        using var factory = BuildFactory();
+        using var factory = BuildOwnerFactory();
         using var owner = await OwnerClientAsync(factory);
         var project = RegisterAlpha(factory);
         var workspace = project.WorkspaceId;

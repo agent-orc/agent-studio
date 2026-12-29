@@ -15,12 +15,12 @@ namespace AgentStudio.Tests;
 /// or through one rule of <see cref="RoutePermissionCatalog"/>. A new route
 /// without a declaration fails here, in every host profile that maps it.
 /// </summary>
-public sealed class RoutePermissionInventoryTests : IDisposable
+public sealed class RoutePermissionInventoryTests(RoutePermissionInventoryTests.Hosts hosts) : IClassFixture<RoutePermissionInventoryTests.Hosts>
 {
     [Fact]
     public void Overlap_window_uses_project_settings_write_without_an_owner_floor()
     {
-        using var factory = Factory(SecurityProfiles.Local, null);
+        var factory = hosts.For(SecurityProfiles.Local, null);
         var endpoint = Assert.Single(Routes(factory.Services).Where(route => route.RoutePattern.RawText
             == "/api/projects/{projectName}/dispatch/overlap-window" && RoutePermissionCatalog.Methods(route).Contains("PUT")));
         Assert.Equal(IamPermissions.ProjectSettingsWrite, RoutePermissionCatalog.Resolve(endpoint, "PUT")?.Permission);
@@ -32,7 +32,7 @@ public sealed class RoutePermissionInventoryTests : IDisposable
     public async Task Task_server_cpu_reads_the_installation_snapshot_with_operator_permission()
     {
         const string path = "/api/operator/task-server-cpu";
-        using var factory = Factory(SecurityProfiles.Local, null);
+        var factory = hosts.For(SecurityProfiles.Local, null);
         var endpoint = Assert.Single(Routes(factory.Services).Where(route => route.RoutePattern.RawText == path));
         Assert.Equal(IamPermissions.WorkspaceOperate, RoutePermissionCatalog.Resolve(endpoint, "GET")?.Permission);
 
@@ -61,7 +61,7 @@ public sealed class RoutePermissionInventoryTests : IDisposable
     {
         Assert.Equal(IamPermissions.ProjectRead,
             RoutePermissionCatalog.Resolve("GET", "/api/projects/{projectName}/batch-gate/failed-tests")?.Permission);
-        using var factory = Factory(SecurityProfiles.Local, null);
+        var factory = hosts.For(SecurityProfiles.Local, null);
         Assert.Contains(Routes(factory.Services), route =>
             route.RoutePattern.RawText == "/api/projects/{projectName}/batch-gate/failed-tests");
     }
@@ -69,7 +69,7 @@ public sealed class RoutePermissionInventoryTests : IDisposable
     [Fact]
     public async Task Failed_test_ranking_route_rejects_unknown_project()
     {
-        using var factory = Factory(SecurityProfiles.Local, null);
+        var factory = hosts.For(SecurityProfiles.Local, null);
         using var client = factory.CreateClient();
         using var response = await client.GetAsync("/api/projects/unknown-project/batch-gate/failed-tests");
         Assert.Equal(System.Net.HttpStatusCode.NotFound, response.StatusCode);
@@ -80,7 +80,7 @@ public sealed class RoutePermissionInventoryTests : IDisposable
     {
         Assert.Equal(IamPermissions.ProjectRead,
             RoutePermissionCatalog.Resolve("GET", "/api/projects/{projectName}/batch-gate/isolation-evidence")?.Permission);
-        using var factory = Factory(SecurityProfiles.Local, null);
+        var factory = hosts.For(SecurityProfiles.Local, null);
         Assert.Contains(Routes(factory.Services), route =>
             route.RoutePattern.RawText == "/api/projects/{projectName}/batch-gate/isolation-evidence");
         using var client = factory.CreateClient();
@@ -96,15 +96,13 @@ public sealed class RoutePermissionInventoryTests : IDisposable
     {
         var route = $"/api/projects/{{projectName}}/batch-gate/{artifact}";
         Assert.Equal(IamPermissions.ProjectRead, RoutePermissionCatalog.Resolve("GET", route)?.Permission);
-        using var factory = Factory(SecurityProfiles.Local, null);
+        var factory = hosts.For(SecurityProfiles.Local, null);
         Assert.Contains(Routes(factory.Services), entry => entry.RoutePattern.RawText == route);
         using var client = factory.CreateClient();
         using var response = await client.GetAsync(
             $"/api/projects/unknown-project/batch-gate/{artifact}?batchId=batch-1&runId=run-1");
         Assert.Equal(System.Net.HttpStatusCode.NotFound, response.StatusCode);
     }
-
-    private readonly string _workspace = Path.Combine(Path.GetTempPath(), "route-permissions-" + Guid.NewGuid().ToString("N"));
 
     public static TheoryData<string, string?> Profiles => new()
     {
@@ -116,7 +114,7 @@ public sealed class RoutePermissionInventoryTests : IDisposable
     [Fact]
     public async Task Retired_cli_host_routes_return_not_found_while_usage_remains_mapped()
     {
-        using var factory = Factory(SecurityProfiles.Local, null);
+        var factory = hosts.For(SecurityProfiles.Local, null);
         var routes = Routes(factory.Services);
         Assert.Contains(routes, route => route.RoutePattern.RawText == "/api/cli/usage");
         Assert.DoesNotContain(routes, route => route.RoutePattern.RawText?.Contains("working-memory", StringComparison.Ordinal) == true
@@ -142,7 +140,7 @@ public sealed class RoutePermissionInventoryTests : IDisposable
     [MemberData(nameof(Profiles))]
     public void Every_route_declares_a_known_permission(string profile, string? taskServer)
     {
-        using var factory = Factory(profile, taskServer);
+        var factory = hosts.For(profile, taskServer);
         var undeclared = new List<string>();
         var unknown = new List<string>();
         var capture = Environment.GetEnvironmentVariable("ROUTE_PERMISSION_INVENTORY_DIR");
@@ -395,7 +393,7 @@ public sealed class RoutePermissionInventoryTests : IDisposable
     [Fact]
     public void Owner_role_routes_resolve_to_a_permission_only_the_owner_holds()
     {
-        using var factory = Factory(SecurityProfiles.Networked, null);
+        var factory = hosts.For(SecurityProfiles.Networked, null);
         var ownerRoutes = Routes(factory.Services)
             .Where(endpoint => endpoint.Metadata.GetMetadata<StudioRoleRequirement>()?.MinimumRole == StudioRoles.Owner)
             .ToList();
@@ -417,7 +415,7 @@ public sealed class RoutePermissionInventoryTests : IDisposable
     [Fact]
     public void The_task_server_proxy_declares_read_and_operate_and_the_old_catch_all_is_gone()
     {
-        using var factory = Factory(SecurityProfiles.Networked, "http://127.0.0.1:5071");
+        var factory = hosts.For(SecurityProfiles.Networked, "http://127.0.0.1:5071");
         var proxy = Assert.Single(Routes(factory.Services), endpoint => endpoint.RoutePattern.RawText == "/api/v1/{**path}");
 
         Assert.Equal(IamPermissions.WorkspaceRead, RoutePermissionCatalog.Resolve(proxy, "GET")?.Permission);
@@ -491,30 +489,13 @@ public sealed class RoutePermissionInventoryTests : IDisposable
     [Fact]
     public void Iam_routes_declare_their_permission_explicitly()
     {
-        using var factory = Factory(SecurityProfiles.Networked, null);
+        var factory = hosts.For(SecurityProfiles.Networked, null);
         var iam = Routes(factory.Services)
             .Where(endpoint => endpoint.RoutePattern.RawText?.StartsWith("/api/auth/iam", StringComparison.Ordinal) == true)
             .ToList();
 
         Assert.NotEmpty(iam);
         Assert.All(iam, endpoint => Assert.NotNull(endpoint.Metadata.GetMetadata<RequiredPermissionMetadata>()));
-    }
-
-    private WebApplicationFactory<Program> Factory(string profile, string? taskServer)
-    {
-        var factory = new TestHostFactory().WithWebHostBuilder(builder =>
-        {
-            builder.UseEnvironment("Test");
-            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
-            {
-                ["TaskRepository"] = _workspace,
-                ["Security:Profile"] = profile,
-                ["AllowedHosts"] = "*",
-                ["TaskServer:BaseUrl"] = taskServer,
-            }));
-        });
-        _ = factory.Server;
-        return factory;
     }
 
     private static IReadOnlyList<RouteEndpoint> Routes(IServiceProvider services)
@@ -524,8 +505,44 @@ public sealed class RoutePermissionInventoryTests : IDisposable
             .Distinct()
             .ToList();
 
-    public void Dispose()
+    // Route metadata is immutable. The only HTTP calls here are reads with
+    // fresh clients. Keep the three different routing tables on separate hosts.
+    public sealed class Hosts : IAsyncLifetime
     {
-        if (Directory.Exists(_workspace)) Directory.Delete(_workspace, true);
+        private readonly Dictionary<(string Profile, string? Server), ProfileHost> _profiles = new();
+
+        public async Task InitializeAsync()
+        {
+            foreach (var row in Profiles)
+            {
+                var key = (Profile: (string)row[0], Server: (string?)row[1]);
+                var host = new ProfileHost(key.Profile, key.Server);
+                _profiles.Add(key, host);
+                await host.InitializeAsync();
+            }
+        }
+
+        public WebApplicationFactory<Program> For(string profile, string? taskServer)
+            => _profiles[(profile, taskServer)].Factory;
+
+        public async Task DisposeAsync()
+        {
+            foreach (var host in _profiles.Values) await host.DisposeAsync();
+        }
+
+        private sealed class ProfileHost(string profile, string? taskServer) : SharedTestHost("route-permissions-")
+        {
+            protected override void ConfigureHost(IWebHostBuilder builder)
+            {
+                builder.UseEnvironment("Test");
+                builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["TaskRepository"] = Root,
+                    ["Security:Profile"] = profile,
+                    ["AllowedHosts"] = "*",
+                    ["TaskServer:BaseUrl"] = taskServer,
+                }));
+            }
+        }
     }
 }

@@ -19,10 +19,23 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
-public sealed class RemoteRunDispositionEndpointTests : IDisposable
+public sealed class RemoteRunDispositionEndpointTests(RemoteRunDispositionEndpointTests.Claims claims)
+    : IClassFixture<RemoteRunDispositionEndpointTests.Claims>, IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "run-disposition-" + Guid.NewGuid().ToString("N"));
-    private string WatchPath => Path.Combine(_root, "projects", "disposition");
+    private string WatchPath => _sharedWatchPath ?? Path.Combine(_root, "projects", "disposition");
+    private string? _sharedWatchPath;
+
+    // One-card requests with distinct ids can share the monolith. Sweeps and
+    // repeated identities need an empty lease journal. Engine tests also
+    // bind a different transition policy and inspect the whole decision list.
+    public sealed class Claims() : SharedTestHost("disposition-claims-")
+    {
+        internal string Watch => Path.Combine(Root, "projects", "disposition");
+
+        protected override void ConfigureHost(IWebHostBuilder builder)
+            => Configure(builder, Root, Watch, engineCoding: false);
+    }
 
     [Fact]
     public async Task Backlog_revoke_stops_a_claim_using_the_visible_card_key_on_the_next_heartbeat()
@@ -73,7 +86,7 @@ public sealed class RemoteRunDispositionEndpointTests : IDisposable
     {
         // AGT-5331: the claim files the run under the visible key, the board
         // moved AGT-5310 to Ready and the host kept renewing.
-        await using var factory = BuildFactory();
+        var factory = SharedClaims();
         using var http = Client(factory);
         const string id = "keyed-ready-revoke";
         var (taskKey, attempt) = Claim(factory, id, referenceKey: "AGT-5331A");
@@ -97,7 +110,7 @@ public sealed class RemoteRunDispositionEndpointTests : IDisposable
     [Fact]
     public async Task Move_out_of_progress_of_a_keyed_remote_run_without_intent_is_refused()
     {
-        await using var factory = BuildFactory();
+        var factory = SharedClaims();
         using var http = Client(factory);
         const string id = "keyed-ready-no-intent";
         var (taskKey, attempt) = Claim(factory, id, referenceKey: "AGT-5331B");
@@ -116,7 +129,7 @@ public sealed class RemoteRunDispositionEndpointTests : IDisposable
     {
         // AGT-5331: the board still shows the card in Ready; the claim moved it
         // to Progress in between. The operator gets a refusal, not a silent revoke.
-        await using var factory = BuildFactory();
+        var factory = SharedClaims();
         using var http = Client(factory);
         const string id = "keyed-stale-board";
         var (taskKey, attempt) = Claim(factory, id, referenceKey: "AGT-5331C");
@@ -139,7 +152,7 @@ public sealed class RemoteRunDispositionEndpointTests : IDisposable
     {
         // AGT-5331: the claim holds the run under the visible key; a one-shot
         // host asks for the same card by its folder id.
-        await using var factory = BuildFactory();
+        var factory = SharedClaims();
         using var http = Client(factory);
         const string id = "keyed-second-acquire";
         var (taskKey, attempt) = Claim(factory, id, referenceKey: "AGT-5331D");
@@ -160,7 +173,7 @@ public sealed class RemoteRunDispositionEndpointTests : IDisposable
     [Fact]
     public async Task Direct_start_files_the_run_under_the_authority_key_of_a_card_in_progress()
     {
-        await using var factory = BuildFactory();
+        var factory = SharedClaims();
         using var http = Client(factory);
         const string id = "keyed-direct-start";
         Seed(factory, id, "AGT-5331E", TaskStates.Progress);
@@ -177,7 +190,7 @@ public sealed class RemoteRunDispositionEndpointTests : IDisposable
     [Fact]
     public async Task Direct_start_of_a_ready_card_is_refused_and_leaves_it_in_ready()
     {
-        await using var factory = BuildFactory();
+        var factory = SharedClaims();
         using var http = Client(factory);
         const string id = "keyed-ready-direct-start";
         Seed(factory, id, "AGT-5331F", TaskStates.Ready);
@@ -310,7 +323,7 @@ public sealed class RemoteRunDispositionEndpointTests : IDisposable
     [Fact]
     public async Task Operator_move_revokes_fenced_completion_at_http_boundary()
     {
-        await using var factory = BuildFactory();
+        var factory = SharedClaims();
         using var client = Client(factory);
         var (taskKey, attempt) = Claim(factory, "AGT-REVOKE");
 
@@ -391,7 +404,7 @@ public sealed class RemoteRunDispositionEndpointTests : IDisposable
     [Fact]
     public async Task Steer_then_operator_move_revokes_the_still_live_attempt()
     {
-        await using var factory = BuildFactory();
+        var factory = SharedClaims();
         using var client = Client(factory);
         var (taskKey, attempt) = Claim(factory, "AGT-STEER-REVOKE");
         var mutations = factory.Services.GetRequiredService<TaskMutationService>();
@@ -414,7 +427,7 @@ public sealed class RemoteRunDispositionEndpointTests : IDisposable
     [Fact]
     public async Task Explicit_steer_keeps_completion_authorized_at_http_boundary()
     {
-        await using var factory = BuildFactory();
+        var factory = SharedClaims();
         using var client = Client(factory);
         var (taskKey, attempt) = Claim(factory, "AGT-STEER-DELIVER");
         var mutations = factory.Services.GetRequiredService<TaskMutationService>();
@@ -437,7 +450,7 @@ public sealed class RemoteRunDispositionEndpointTests : IDisposable
     [Fact]
     public async Task Batch_move_to_ready_names_the_pending_completion_of_a_keyed_card()
     {
-        await using var factory = BuildFactory();
+        var factory = SharedClaims();
         using var client = Client(factory);
         const string id = "keyed-batch-pending";
         var (_, attempt) = Claim(factory, id, referenceKey: "AGT-5439P");
@@ -580,7 +593,7 @@ public sealed class RemoteRunDispositionEndpointTests : IDisposable
     [Fact]
     public async Task Saving_an_unrelated_file_does_not_change_the_claimed_brief_version()
     {
-        await using var factory = BuildFactory();
+        var factory = SharedClaims();
         using var client = Client(factory);
         var (_, attempt) = Claim(factory, "AGT-UNCHANGED-BRIEF");
         var save = await client.PutAsJsonAsync(
@@ -595,7 +608,7 @@ public sealed class RemoteRunDispositionEndpointTests : IDisposable
     [Fact]
     public async Task Integration_blocker_completion_returns_ready_with_a_machine_dependency()
     {
-        await using var factory = BuildFactory();
+        var factory = SharedClaims();
         using var client = Client(factory);
         var parentFolder = Path.Combine(WatchPath, TaskStates.AutoReview, "parent");
         Directory.CreateDirectory(parentFolder);
@@ -686,26 +699,32 @@ public sealed class RemoteRunDispositionEndpointTests : IDisposable
     private string MoveRoute(string id)
         => $"/api/tasks/{id}/move?watchPath={Uri.EscapeDataString(WatchPath)}";
 
+    private WebApplicationFactory<Program> SharedClaims()
+    {
+        _sharedWatchPath = claims.Watch;
+        return claims.Factory;
+    }
+
     private WebApplicationFactory<Program> BuildFactory(bool engineCoding = false)
+        => new TestHostFactory().WithWebHostBuilder(builder => Configure(builder, _root, WatchPath, engineCoding));
+
+    private static void Configure(IWebHostBuilder builder, string root, string watch, bool engineCoding)
     {
         foreach (var state in TaskStates.All)
-            Directory.CreateDirectory(Path.Combine(WatchPath, state));
-        return new TestHostFactory().WithWebHostBuilder(builder =>
-        {
-            builder.UseEnvironment("Test");
-            builder.ConfigureAppConfiguration((_, configuration) =>
-                configuration.AddInMemoryCollection(new Dictionary<string, string?>
-                {
-                    ["TaskRepository"] = _root,
-                    ["WatchPaths:0:Name"] = "disposition",
-                    ["WatchPaths:0:Path"] = WatchPath,
-                    ["WatchPaths:0:RootPath"] = WatchPath,
-                    ["Orchestration:Transitions:CodingCompletion"] = engineCoding ? "Engine" : "Monolith",
-                }));
-            // This fixture drives the liveness sweep explicitly. No periodic
-            // worker may move its claimed card between that sweep and the read.
-            builder.ConfigureTestServices(services => services.RemoveAll<IHostedService>());
-        });
+            Directory.CreateDirectory(Path.Combine(watch, state));
+        builder.UseEnvironment("Test");
+        builder.ConfigureAppConfiguration((_, configuration) =>
+            configuration.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["TaskRepository"] = root,
+                ["WatchPaths:0:Name"] = "disposition",
+                ["WatchPaths:0:Path"] = watch,
+                ["WatchPaths:0:RootPath"] = watch,
+                ["Orchestration:Transitions:CodingCompletion"] = engineCoding ? "Engine" : "Monolith",
+            }));
+        // This fixture drives the liveness sweep explicitly. No periodic
+        // worker may move its claimed card between that sweep and the read.
+        builder.ConfigureTestServices(services => services.RemoveAll<IHostedService>());
     }
 
     private static HttpClient Client(WebApplicationFactory<Program> factory)
