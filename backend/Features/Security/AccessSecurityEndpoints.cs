@@ -13,6 +13,7 @@ public static class AccessSecurityEndpoints
     public static void MapAccessSecurityEndpoints(this WebApplication app)
     {
         var auth = app.MapGroup("/api/auth");
+        auth.MapConfirmingDevices();
 
         auth.MapGet("/status", (HttpContext context, AccessSecurityStore store, IConfiguration configuration) =>
         {
@@ -527,7 +528,13 @@ public static class AccessSecurityEndpoints
     /// <summary>Names the running request on the principal, for the store's step-up check.</summary>
     internal static HumanPrincipal? WithRequestDigest(HttpContext context, HumanPrincipal? principal)
         => principal is null ? null
-            : principal with { RequestDigest = context.Items[AccessSecurityMiddleware.RequestDigestItem] as string };
+            : principal with
+            {
+                RequestDigest = context.Items[AccessSecurityMiddleware.RequestDigestItem] as string,
+                ConfirmationContent = context.Items[AccessSecurityMiddleware.ConfirmationContentItem] as StepUpPurposeRequest,
+                DeviceHash = context.Request.Cookies[ConfirmingDeviceEndpoints.Cookie] is { Length: > 0 } secret
+                    ? PasswordSecretHasher.HashSecret(secret) : null
+            };
 
     internal static string? ReadSessionToken(HttpContext context)
     {

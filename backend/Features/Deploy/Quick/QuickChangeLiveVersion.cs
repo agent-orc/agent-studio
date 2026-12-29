@@ -13,6 +13,8 @@ namespace AgentStudio.Deploy;
 public class QuickChangeLiveVersion(ProjectEnvironmentService environments, DeployStore store,
     InstanceDeployService instance)
 {
+    public string? ServerVersion(string project) => instance.Overlay(project)?.ServerCommit;
+
     /// <summary>Whether the running Studio is built from the project, so that no deploy job switches its Master.</summary>
     public bool IsStudio(string project) => instance.IsSource(project);
 

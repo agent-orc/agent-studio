@@ -33,12 +33,21 @@ async function mount(reply: OffStableGradedCard[] | 'error') {
   else request.flush(reply);
   fixture.detectChanges();
   http.verify();
-  return { host: fixture.nativeElement as HTMLElement, open };
+  const host = fixture.nativeElement as HTMLElement;
+  const click = (testId: string) => {
+    host.querySelector<HTMLButtonElement>(`[data-testid="${testId}"]`)!.click();
+    fixture.detectChanges();
+  };
+  return { host, open, click };
 }
+
+const rowKeys = (host: HTMLElement) => [...host.querySelectorAll<HTMLElement>('[data-testid="off-stable-grade-row"]')]
+  .map(row => row.dataset['taskKey']);
 
 describe('OffStableGradesComponent (AGT-3845)', () => {
   it('lists each card a non-Stable review role graded, with a link to the card', async () => {
-    const { host, open } = await mount([CARD]);
+    const { host, open, click } = await mount([CARD]);
+    click('off-stable-grades-toggle');
     expect(host.querySelector('[data-testid="off-stable-grades-count"]')?.textContent?.trim()).toBe('1');
     const row = host.querySelector('[data-testid="off-stable-grade-row"]')!;
     expect(row.getAttribute('data-task-key')).toBe('BH3-1');
@@ -54,5 +63,47 @@ describe('OffStableGradesComponent (AGT-3845)', () => {
       const { host } = await mount(reply === 'error' ? 'error' : [...reply]);
       expect(host.querySelector('[data-testid="off-stable-grades"]')).toBeNull();
     }
+  });
+
+  it('stays folded and names the number of cards on its closed line (AGT-5680)', async () => {
+    const { host, click } = await mount([CARD, { ...CARD, taskKey: 'BH3-2', lane: '6-completed' }]);
+    const toggle = host.querySelector('[data-testid="off-stable-grades-toggle"]')!;
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(toggle.textContent?.replace(/\s+/g, ' ').trim()).toBe('Graded by a build that is not Stable · 2');
+    expect(rowKeys(host)).toEqual([]);
+    click('off-stable-grades-toggle');
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(rowKeys(host)).toEqual(['BH3-1']);
+    click('off-stable-grades-toggle');
+    expect(rowKeys(host)).toEqual([]);
+  });
+
+  it('lists 20 cards at a time that are not accepted or archived, newest grade first, and counts the others (AGT-5680)', async () => {
+    const lanes = ['5-human-review', '6-completed', '5e-escalated', '7-archive'];
+    // 90 cards in the server's order, newest grade first: 45 can still be reviewed again.
+    const cards = Array.from({ length: 90 }, (_, index) => ({ ...CARD, taskKey: `BH3-${index}`, lane: lanes[index % 4],
+      gradedAt: new Date(Date.parse(CARD.gradedAt!) - index * 60_000).toISOString() }));
+    const open = cards.filter((_, index) => index % 2 === 0).map(card => card.taskKey);
+    const { host, click } = await mount(cards);
+    const more = () => host.querySelector('[data-testid="off-stable-grades-more"]')?.textContent?.trim();
+    click('off-stable-grades-toggle');
+    expect(rowKeys(host)).toEqual(open.slice(0, 20));
+    expect(host.querySelector('[data-testid="off-stable-grades-settled"]')?.textContent?.trim())
+      .toBe('45 accepted or archived cards are not listed.');
+    expect(more()).toBe('Show 20 more');
+    click('off-stable-grades-more');
+    expect(rowKeys(host)).toEqual(open.slice(0, 40));
+    expect(more()).toBe('Show 5 more');
+    click('off-stable-grades-more');
+    expect(rowKeys(host)).toEqual(open);
+    expect(more()).toBeUndefined();
+  });
+
+  it('shows only the count when every card is accepted (AGT-5680)', async () => {
+    const { host, click } = await mount([{ ...CARD, lane: '6-completed' }]);
+    click('off-stable-grades-toggle');
+    expect(rowKeys(host)).toEqual([]);
+    expect(host.querySelector('[data-testid="off-stable-grades-settled"]')?.textContent?.trim())
+      .toBe('1 accepted or archived card is not listed.');
   });
 });

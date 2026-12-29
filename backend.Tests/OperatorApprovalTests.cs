@@ -273,6 +273,49 @@ public sealed class OperatorApprovalTests : IDisposable
         Assert.Equal("plain text", OperatorApprovalParameters.Display(Encoding.UTF8.GetBytes("plain text")));
     }
 
+    public static IEnumerable<object[]> ProtectedOperations()
+    {
+        foreach (var operation in new[] { OperatorOperationIds.AccessChange, OperatorOperationIds.GrantChange,
+            OperatorOperationIds.CatalogueChange, OperatorOperationIds.SecretsChange, OperatorOperationIds.KeysRotate,
+            OperatorOperationIds.HostEnrollment, OperatorOperationIds.DataDelete })
+            yield return [operation];
+    }
+
+    [Theory]
+    [MemberData(nameof(ProtectedOperations))]
+    public void Protected_operation_waits_for_the_confirming_session_and_is_decided_once(string operation)
+    {
+        var browser = SteppedUpOwner();
+        var secret = PasswordSecretHasher.RandomToken();
+        _clock.Advance(TimeSpan.FromSeconds(31));
+        var marking = _store.ConfirmStepUp(browser, StepUpActions.DeviceMark, SecondFactorCodes.CurrentTotp(_totpSecret, Now));
+        _store.MarkDevice(marking, PasswordSecretHasher.HashSecret(secret));
+        var approval = _store.RequestOperatorApproval(Facts(Digest) with { Operation = OperatorOperationCatalog.Find(operation)! }).Approval;
+        var phone = SteppedUpOwner() with
+        {
+            ConfirmationContent = new StepUpPurposeRequest(null, "POST", $"/api/auth/iam/operator-approvals/{approval.Id}/approve", "", "{}")
+        };
+        var body = new DecideOperatorApprovalRequest(null);
+        Assert.Equal("confirming-device-required", Refused(() => _store.DecideOperatorApproval(approval.Id, true, body, phone)).Code);
+        Assert.Equal(OperatorApprovalStates.Pending, State(approval.Id));
+        var device = browser with { DeviceHash = PasswordSecretHasher.HashSecret(secret), RequestDigest = phone.RequestDigest };
+        var waiting = Assert.Single(_store.ConfirmingDevices(device).Requests);
+        Assert.Contains(operation, waiting.Operation);
+        Assert.Contains(approval.Path, waiting.Operation);
+        _clock.Advance(TimeSpan.FromSeconds(31));
+        _store.VerifyStepUp(device, SecondFactorCodes.CurrentTotp(_totpSecret, Now),
+            new StepUpPurpose(StepUpActions.OperatorApprovalDecide, phone.RequestDigest!) { ConfirmationId = waiting.Id });
+        // An unsuccessful write leaves both the operator decision and its exact confirmation available for retry.
+        _store.StateWriteFailureForTests = () => new IOException("approval write failed");
+        try { Assert.Throws<IOException>(() => _store.DecideOperatorApproval(approval.Id, true, body, device)); }
+        finally { _store.StateWriteFailureForTests = null; }
+        Assert.Equal(OperatorApprovalStates.Pending, State(approval.Id));
+        Assert.Equal(waiting.Id, Assert.Single(_store.ConfirmingDevices(device).Requests).Id);
+        Assert.True(_store.DecideOperatorApproval(approval.Id, true, body, device).Approved);
+        Assert.Empty(_store.ConfirmingDevices(device).Requests);
+        Assert.Equal("approval-decided", Refused(() => _store.DecideOperatorApproval(approval.Id, true, body, device)).Code);
+    }
+
     private OperatorApproval Request(string digest = Digest) => _store.RequestOperatorApproval(Facts(digest)).Approval;
 
     private OperatorApprovalRequestFacts Facts(string digest, string? sessionId = null)

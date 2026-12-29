@@ -1,6 +1,6 @@
 import { HostNameEditorComponent } from '../../../../components/host-name-editor/host-name-editor.component';
 import { DatePipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, Injector, afterNextRender, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
 import { cliTypeIcon, cliTypeLabel } from '../../../../services/format.util';
 import type { CliType } from '../../../../models/task.model';
 import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
@@ -16,6 +16,7 @@ import { HostCredentialsComponent } from '../host-credentials/host-credentials';
 import { ReviewRestartHistoryComponent } from '../review-restart-history/review-restart-history';
 import { ReviewHostUpdateComponent } from '../review-host-update/review-host-update';
 import { roleSlotTotal } from '../../models/role-slots';
+import type { DetailSection, HostDetailLink } from '../../models/host-detail-link';
 import {
   RuntimeCapacityEditorComponent,
   type HostProjectPolicyChange,
@@ -168,9 +169,8 @@ export class RemoteHostCardComponent {
     return this.allChatUsage().filter(row => names.has(row.hostName.toLowerCase()));
   });
   readonly expanded = input(false);
-  readonly linkedSection = input<DetailSection | null>(null);
-  /** AGT-3840: the held capability a link opened this host for. */
-  readonly linkedCapability = input<string | null>(null);
+  /** The section, and for a held key the capability, a link opened this host for. */
+  readonly link = input<HostDetailLink | null>(null);
   /** The release every row is measured against; null until it is loaded. */
   readonly stableRelease = input<StableReleaseIdentity | null>(null);
   /** Injected clock so the relative heartbeat label ticks without a per-card timer. */
@@ -186,10 +186,23 @@ export class RemoteHostCardComponent {
   });
   readonly projectPolicyChange = output<HostProjectPolicyChange>();
   readonly setup = output<RemoteHost>();
-  readonly expandedChange = output<boolean>();
   readonly expandedSections = signal<readonly DetailSection[]>([]);
-  private readonly openLinkedSection = effect(() => this.linkedSection() &&
-    this.expandedSections.update(current => [...new Set([...current, this.linkedSection()!])]));
+  private readonly element = inject<ElementRef<HTMLElement>>(ElementRef);
+  private readonly injector = inject(Injector);
+  private openedLink: HostDetailLink | null = null;
+  /** Opens a link's section once and scrolls to it; a later return to the host leaves the pane alone. */
+  private readonly openLinkedSection = effect(() => {
+    const link = this.link(), section = link?.section;
+    if (!section || link === this.openedLink) return;
+    this.openedLink = link;
+    if (!untracked(() => this.isSectionExpanded(section))) this.toggleSection(section);
+    // The write phase runs before a linked capability row takes the scroll position and the focus.
+    afterNextRender({ write: () => {
+      const target = this.element.nativeElement.querySelector(`[data-testid="remote-host-detail-section-${section}"]`);
+      target?.scrollIntoView?.({ block: 'start' });
+      target?.querySelector('button')?.focus({ preventScroll: true });
+    } }, { injector: this.injector });
+  });
   readonly relativeHeartbeat = relativeHeartbeat;
   readonly liveLoading = computed(() => this.host().liveDataState === 'loading');
   readonly liveError = computed(() => this.host().liveDataState === 'error');
@@ -413,10 +426,6 @@ export class RemoteHostCardComponent {
   cliLabel(t: CliType): string { return cliTypeLabel(t); }
   quotaTone(pct: number | null): MeterTone { return meterTone(pct); }
 
-  toggleExpanded(): void {
-    this.expandedChange.emit(!this.expanded());
-  }
-
   emit(kind: HostActionKind): void {
     if (this.host().busyAction) return;
     this.action.emit({ kind, id: this.host().id });
@@ -438,11 +447,3 @@ export class RemoteHostCardComponent {
     this.setup.emit(host);
   }
 }
-export type DetailSection =
-  | 'identity'
-  | 'connection'
-  | 'capabilities'
-  | 'capacity'
-  | 'projects'
-  | 'work'
-  | 'load';

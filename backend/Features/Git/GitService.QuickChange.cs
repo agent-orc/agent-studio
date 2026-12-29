@@ -7,6 +7,32 @@ public sealed record QuickChangeRange(string? Base, IReadOnlyList<GitPathChange>
 
 public partial class GitService
 {
+    /// <summary>The actual additions and removals, including both sides of edits to route registrations.</summary>
+    public string? QuickChangedLines(string repo, string before, string after, string path)
+    {
+        var (patch, _, code) = RunGitArgs(repo, "diff", "--no-ext-diff", "--no-textconv", "--unified=0",
+            before, after, "--", ":(literal)" + path);
+        if (code != 0 || !patch.Contains("@@", StringComparison.Ordinal)) return null;
+        return string.Join("\n", patch.Split('\n').Where(line => line.StartsWith('+') || line.StartsWith('-')));
+    }
+
+    /// <summary>A local quick commit is not on origin. Transfer only the objects above the previous server.</summary>
+    public FileStream? QuickBundle(string project, string key, string commit, string previous)
+    {
+        var repo = ResolveRepoRootForProject(project);
+        var reference = QuickChangeRef(key);
+        if (repo is null || !IsLikelyBranchName(reference) || !ReviewSubjectStore.IsValidResultSha(previous)
+            || GetBranchTip(repo, reference) != commit) return null;
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".bundle");
+        try
+        {
+            var (_, _, code) = RunGitArgs(repo, "bundle", "create", path, reference, "^" + previous);
+            return code == 0 ? new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete,
+                81920, FileOptions.DeleteOnClose | FileOptions.Asynchronous) : null;
+        }
+        finally { File.Delete(path); }
+    }
+
     public static string QuickChangeRef(string cardKey) => "refs/agent-studio/quick/" + cardKey;
 
     /// <summary>

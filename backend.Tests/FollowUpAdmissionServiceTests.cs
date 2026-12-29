@@ -6,6 +6,7 @@ using Microsoft.Extensions.Time.Testing;
 
 using AgentStudio.Runner;
 using AgentStudio.DecisionRecords;
+using AgentStudio.Tasks;
 
 using Xunit;
 
@@ -551,6 +552,85 @@ public sealed class FollowUpAdmissionServiceTests : IDisposable
 
         void Save(string prompt) => Assert.NotNull(harness.Mutations.SavePendingIntent(
             slug, ContinueModes.Continue, prompt, "race", null, _watchPath));
+    }
+
+    [Fact]
+    public void Restart_retries_failed_receipt_deletion_after_discard_without_replaying_the_round()
+    {
+        const string slug = "receipt-delete-retry";
+        WriteJob(slug, TaskStates.Ready);
+        var harness = Build();
+        var folder = Path.Combine(_watchPath, TaskStates.Ready, slug);
+        DeliveryFailureEvidence.Write(folder, "first failure");
+        var prompt = DeliveryFailureEvidence.Append(folder, "Repair the test.");
+        Assert.NotNull(harness.Mutations.SavePendingIntent(
+            slug, ContinueModes.Continue, prompt, "gate", null, _watchPath));
+        DeliveryFailureEvidence.RecordGate(folder,
+            new(AgentStudio.Gates.BuildTestGateVerdict.Ok, 0, 10, "", "green", true, false));
+
+        // A directory at the receipt location makes File.Delete fail even as root.
+        var receipt = Path.Combine(folder, DeliveryFailureEvidence.RelativePath);
+        File.Move(receipt, receipt + ".held");
+        Directory.CreateDirectory(receipt);
+        Assert.True(harness.Mutations.DiscardPendingIntent(folder));
+        var restarted = Build();
+        Assert.Contains(restarted.Transitions.ReconcilePendingIntents().Failures,
+            item => item.Contains("gate-receipt-cleanup-failed", StringComparison.Ordinal));
+        Assert.Null(ReadIntent(folder));
+
+        Directory.Delete(receipt);
+        File.Move(receipt + ".held", receipt);
+        Assert.Empty(restarted.Transitions.ReconcilePendingIntents().Failures);
+        Assert.False(File.Exists(receipt));
+        DeliveryFailureEvidence.Write(folder, "new failure");
+        Assert.Empty(restarted.Transitions.ReconcilePendingIntents().Failures);
+        Assert.Equal("new failure", DeliveryFailureEvidence.Read(folder));
+    }
+
+    [Theory]
+    [InlineData("null")]
+    [InlineData("{")]
+    public void Passing_gate_retains_receipt_until_an_unreadable_round_is_resolved(string content)
+    {
+        const string slug = "unreadable-round";
+        WriteJob(slug, TaskStates.Ready);
+        var harness = Build();
+        var folder = Path.Combine(_watchPath, TaskStates.Ready, slug);
+        DeliveryFailureEvidence.Write(folder, "retain this");
+        var pending = Path.Combine(folder, "pending-intent.json");
+        File.WriteAllText(pending, content);
+        DeliveryFailureEvidence.RecordGate(folder,
+            new(AgentStudio.Gates.BuildTestGateVerdict.Ok, 0, 10, "", "green", true, false));
+        Assert.Equal("retain this", DeliveryFailureEvidence.Read(folder));
+
+        File.Delete(pending);
+        Assert.Empty(harness.Transitions.ReconcilePendingIntents().Failures);
+        Assert.Null(DeliveryFailureEvidence.Read(folder));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Passing_gate_defers_cleanup_across_reservation_and_rollback_until_discard(bool newFailure)
+    {
+        const string slug = "receipt-delivery";
+        WriteJob(slug, TaskStates.Ready);
+        var harness = Build();
+        var folder = Path.Combine(_watchPath, TaskStates.Ready, slug);
+        DeliveryFailureEvidence.Write(folder, "first failure");
+        var prompt = DeliveryFailureEvidence.Append(folder, "Fix the failing test.");
+        Assert.NotNull(harness.Mutations.SavePendingIntent(
+            slug, ContinueModes.Continue, prompt, "gate", null, _watchPath));
+        Assert.NotNull(harness.Mutations.ReadAndStashPendingIntent(folder));
+        DeliveryFailureEvidence.RecordGate(folder,
+            new(AgentStudio.Gates.BuildTestGateVerdict.Ok, 0, 10, "", "green", true, false));
+        Assert.Equal("first failure", DeliveryFailureEvidence.Read(folder));
+        harness.Mutations.RollbackStashedPendingIntent(folder);
+        Assert.Equal("first failure", DeliveryFailureEvidence.Read(folder));
+
+        if (newFailure) DeliveryFailureEvidence.Write(folder, "second failure");
+        Assert.True(harness.Mutations.DiscardPendingIntent(folder));
+        Assert.Equal(newFailure ? "second failure" : null, DeliveryFailureEvidence.Read(folder));
     }
 
     [Fact]

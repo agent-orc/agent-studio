@@ -868,7 +868,11 @@ content digest (including ignored outputs and detached HEAD) and command inputs
 New command checkpoints use the envelope's configuration fields. The receipt also
 records the initial and peak host load for diagnostics.
 An incomplete command or changed workspace settles as `inconclusive`, retaining
-finished evidence, rather than attributing a product regression. Such a receipt
+finished evidence, rather than attributing a product regression. The receipt
+keeps the command, exit code and failed test names of every finished command.
+For a finished suite with shards it also carries the shard count and the suite
+commands, without which Studio refuses the receipt (AGT-5677). Shards of a suite
+that was still running are not part of it. Such a receipt
 does not advance the completed-window tip. Raw inconclusive evidence remains
 under `.post-merge-evidence/`. The command home stays in the checkout. New runs
 share a short, owner-checked temp directory across commands and restarts
@@ -1482,6 +1486,13 @@ A review that finds develop red can open an incident and its repair card before
 any post-merge run (AGT-5621); see "Repair of a red integration branch" in
 [review.md](review.md).
 
+The runner fingerprints the sorted failing test names when available. Python
+unittest `ERROR:` and `FAIL:` headers contribute `Class.method` to that list
+and to the repair brief. Without names, the runner and the server fallback
+fingerprint the command and log excerpt after removing run-specific times,
+process IDs, temporary directories, addresses, ports and commit hashes.
+The repair keeps the original log as evidence.
+
 The project post-merge store keeps one open incident per fingerprint, and
 each incident keeps its own clock from its first red receipt; a second
 fingerprint that turns red later does not inherit the first one's age. A
@@ -1538,6 +1549,19 @@ exists, and a coding runner in window mode runs the fetched tip, selecting
 suites from the last green tip, even when that tip is the last green or already
 has a receipt. The first terminal receipt started after the request consumes
 it.
+
+Studio makes the same request for held quarantines (AGT-5683). Once a minute
+`PostMergeGateScheduler.MaintainAsync` checks whether the newest develop tip
+contains the repair of an active held quarantine and whether a green check is
+still missing for its lift. When nothing runs, waits or stops develop, it
+requests one fresh run that serves all these quarantines and names each of their
+tests. It makes at most two requests per project and tip. The selected suites
+follow the rules above, so in strategy fast a requested run can leave out the
+suite of the held test; that run then does not count for the lift. The rule is
+`TestQuarantineCheckPolicy` in the
+[decision contract](../contracts/orchestration-decisions.md#red-test-isolation-policies-rt-2).
+The waiting text of a held card ends with the awaited check, for example
+`Awaits the second of two green develop checks; it is requested.`
 
 The integration executor reads that project state before publication. While
 the latest terminal T3 verdict is red, it compares the delivery's changed

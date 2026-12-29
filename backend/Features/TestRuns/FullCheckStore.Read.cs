@@ -119,10 +119,12 @@ public sealed partial class FullCheckStore
         });
     }
 
-    public TestPageResponse<TestStatisticsResponse> Statistics(string project, bool failedOnly, int page, int size,
+    public TestStatisticsPageResponse Statistics(string project, bool failedOnly, int page, int size,
         string? suite = null, string? search = null, string? sort = null)
     {
-        if (!File.Exists(path)) return new([], 0, page, size);
+        var to = clock.GetUtcNow();
+        var fromUtc = to.AddDays(-DetailDays);
+        if (!File.Exists(path)) return new([], 0, page, size, fromUtc, to);
         using var db = Open(readOnly: true);
         using var snapshot = db.BeginTransaction(deferred: true);
         const string filter = """
@@ -132,9 +134,9 @@ public sealed partial class FullCheckStore
             """;
         var order = sort switch
         {
-            "total" => "coalesce(sum(o.ms),0) DESC,",
-            "typical" => "avg(o.ms) DESC,",
-            "red" => "sum(o.outcome=1) DESC,",
+            "total" => "totalMs DESC,",
+            "typical" => "typicalMs DESC,",
+            "red" => "redCount DESC,",
             _ => "",
         };
         // Name order can take a page from the identity index before reading any durations.
@@ -145,15 +147,24 @@ public sealed partial class FullCheckStore
         var limit = order.Length == 0 ? "" : "LIMIT $limit OFFSET $offset";
         using var query = Query(snapshot, project, $"""
             SELECT count(*) FROM tests t WHERE {filter};
-            SELECT t.id,t.suite,t.class,t.name,coalesce(sum(o.ms),0),avg(o.ms),sum(o.outcome=1)
-            FROM {identities} JOIN observations o ON o.test=t.id {restrict}
-            GROUP BY t.id ORDER BY {order} t.suite,t.class,t.name {limit};
+            WITH samples AS (
+                SELECT t.id,t.suite,t.class,t.name,o.outcome,
+                    CASE WHEN c.ended BETWEEN $from AND $to THEN o.ms END AS duration
+                FROM {identities} JOIN observations o ON o.test=t.id
+                JOIN checks c ON c.id=o.run {restrict}
+            )
+            SELECT id,suite,class,name,coalesce(sum(duration),0) AS totalMs,
+                CASE WHEN count(duration)>=5 THEN avg(duration) END AS typicalMs,sum(outcome=1) AS redCount
+            FROM samples GROUP BY id ORDER BY {order} suite,class,name {limit};
             """, page, size);
         query.Parameters.AddWithValue("$red", failedOnly);
         query.Parameters.AddWithValue("$suite", string.IsNullOrEmpty(suite) ? DBNull.Value : suite);
         query.Parameters.AddWithValue("$search", string.IsNullOrWhiteSpace(search) ? DBNull.Value : search);
-        return Page(query, page, size, reader => new TestStatisticsResponse(reader.GetInt64(0), reader.GetString(1),
+        query.Parameters.AddWithValue("$from", fromUtc.UtcTicks);
+        query.Parameters.AddWithValue("$to", to.UtcTicks);
+        var results = Page(query, page, size, reader => new TestStatisticsResponse(reader.GetInt64(0), reader.GetString(1),
             reader.GetString(2), reader.GetString(3), reader.GetDouble(4), Duration(reader, 5), reader.GetInt32(6)));
+        return new(results.Items, results.Total, page, size, fromUtc, to);
     }
 
     private static double? Duration(SqliteDataReader reader, int index) => reader.IsDBNull(index) ? null : reader.GetDouble(index);

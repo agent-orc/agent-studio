@@ -1,3 +1,4 @@
+using AgentStudio.Gates;
 using System.Text;
 using AgentStudio.Tests.Architecture;
 using Microsoft.Extensions.Time.Testing;
@@ -35,6 +36,9 @@ public sealed class DotNetReferenceSelectionTests : IDisposable
     public void ProductionDiff_SelectsTheTestClassThatNamesTheChangedType()
     {
         FooServiceFixture();
+
+        var quick = BuildTestGateRunner.ServerTests(_root, BackendVerifyPlan(), ["backend/Features/Foo/FooService.cs"]);
+        Assert.Contains("FullyQualifiedName~FooServiceTests", Assert.Single(quick));
 
         var result = Plan(["backend/Features/Foo/FooService.cs"]);
 
