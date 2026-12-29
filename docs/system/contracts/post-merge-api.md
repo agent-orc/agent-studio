@@ -328,7 +328,11 @@ command, retry or reference run started and the runner wrote nothing else into
 the work folder since. Journal writes do not count. A digest that was given up
 is calculated again. A restarted runner always calculates the digest before it
 reuses a checkpoint. The runner stops leftover processes in a command's cgroup
-and its compiler server before it takes that digest. Superseded journals are
+and its compiler server before it takes that digest. For a container the local
+journal records the command's compilation ID before launch. Recovery checks
+the container process list for this marker even if a child changed directory
+or started a new session. Older journals without the ID use the existing
+workspace cleanup. Superseded journals are
 archived and their owned work and short temp directories are removed. A fresh
 run sweeps abandoned work folders and their owned short temp directories
 without following links.

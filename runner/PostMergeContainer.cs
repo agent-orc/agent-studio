@@ -69,8 +69,9 @@ internal sealed class PostMergeContainer(string directory)
 
     /// <summary>Use the shared process list only for discovery. A pidfd and a
     /// command-local marker or the isolated session prove ownership before signalling.</summary>
-    internal void Reap(string marker, int session, Action<string> log)
+    internal void Reap(Guid commandId, int session, Action<string> log)
     {
+        var marker = TestEnvelope.CompilationId + "=" + commandId.ToString("N");
         bool Owned(string proc)
         {
             try

@@ -26,7 +26,16 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
             line.Contains(" /sys/fs/cgroup ro,", StringComparison.Ordinal)), "Requires a finite read-only container.");
         const string suite = """
             test "$TEST_ENVELOPE_CGROUP" = container && test -d "$HOME" && test -d "$TMPDIR" || exit 1
-            node -e 'require("node:test")("finite cgroup", () => require("node:assert")(Number(require("node:fs").readFileSync("/sys/fs/cgroup/memory.max")) > 0))' || exit 1
+            node -e '
+              const read = require("node:fs").readFileSync
+              const assert = require("node:assert")
+              require("node:test")("finite cgroup", () => {
+                assert(Number(read("/sys/fs/cgroup/memory.max")) > 0)
+                const journal = JSON.parse(read(".post-merge-journal.json"))
+                assert(journal.inFlight)
+                assert.equal(journal.containerCommandId.replaceAll("-", ""), process.env.SharedCompilationId)
+              })
+            ' || exit 1
             setsid sleep 300 </dev/null >/dev/null 2>&1 & echo $! > child.pid
             """;
         var fixture = DurableFixture(routine: suite, suiteOnly: true);
@@ -51,9 +60,21 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
         var memory = Assert.Single(receipt.CommandMemory!).Memory;
         Assert.Equal(TestCommandEnvelope.MemoryLimitBytes(container!.DirectoryPath), memory.MaxBytes);
         Assert.True(memory.SampledRunPeakBytes > 0);
-        Assert.True(memory.ContainerLifetimePeakBytes > 0);
         Assert.True(memory.HighEvents >= 0);
-        Assert.True(memory.FullStallMicroseconds >= 0);
+        if (File.Exists(Path.Combine(container.DirectoryPath, "memory.peak")))
+            Assert.True(memory.ContainerLifetimePeakBytes > 0);
+        else
+            Assert.Null(memory.ContainerLifetimePeakBytes);
+        if (File.Exists(Path.Combine(container.DirectoryPath, "memory.pressure")))
+        {
+            Assert.True(memory.PartialStallMicroseconds >= 0);
+            Assert.True(memory.FullStallMicroseconds >= 0);
+        }
+        else
+        {
+            Assert.Null(memory.PartialStallMicroseconds);
+            Assert.Null(memory.FullStallMicroseconds);
+        }
         var pid = int.Parse(File.ReadAllText(Path.Combine(_root, "durable", "child.pid")).Trim());
         Assert.DoesNotContain(pid.ToString(), File.ReadLines(Path.Combine(container.DirectoryPath, "cgroup.procs")));
         if (Environment.GetEnvironmentVariable("POST_MERGE_TEST_RECEIPT") is { } path)

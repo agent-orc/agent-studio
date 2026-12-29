@@ -238,6 +238,7 @@ public sealed class PostMergeRunCommand
             Step("journal recovery");
             if (_options.StateProjectId is not null && await WasSupersededAsync(placementOnly, ct))
             {
+                if (_journal.ContainerCommandId is not null) await ReapInterruptedAsync(ct);
                 CleanupWorkspace(CommandWorkspace);
                 ArchiveJournal();
                 _journal = null;
@@ -1088,6 +1089,9 @@ public sealed class PostMergeRunCommand
         if (CommandExecutor is not null) return;
         if (!OperatingSystem.IsLinux())
             throw new IOException("Interrupted post-merge command requires confirmed process cleanup before recovery on this host.");
+        // A session number can be recycled across restarts. Only use the saved command identity.
+        if (_journal.ContainerCommandId is { } commandId && Container is { } container)
+            container.Reap(commandId, session: 0, line => _output.WriteLine(line));
         await WorktreeProcessReaper.ReapAsync(_options.Checkout, line => _output.WriteLine(line), ct);
         if (ReviewAttemptTemp.OwnedBy(ShortTempRoot, CommandWorkspace))
             await WorktreeProcessReaper.ReapAsync(ShortTempRoot, line => _output.WriteLine(line), ct);
@@ -1749,6 +1753,8 @@ public sealed class PostMergeRunCommand
             return Convert.ToHexString(SHA256.HashData(bytes));
         }
         var input = CommandInput(configuration with { StartLoadPerCore = null, PeakLoadPerCore = null });
+        Guid? containerCommandId = Container is null ? null
+            : Guid.ParseExact(envelope.Environment[TestEnvelope.CompilationId]!, "N");
         if (_journal is not null)
         {
             lock (_journalGate)
@@ -1770,6 +1776,7 @@ public sealed class PostMergeRunCommand
                 }
                 _runningCommands++;
                 _journal.InFlight = true;
+                _journal.ContainerCommandId = containerCommandId;
                 SaveJournal();
             }
         }
@@ -1786,9 +1793,8 @@ public sealed class PostMergeRunCommand
         var session = 0;
         void CleanupChildren()
         {
-            if (Container is null || session == 0) return;
-            var marker = TestEnvelope.CompilationId + "=" + envelope.Environment[TestEnvelope.CompilationId];
-            Container.Reap(marker, session, line => _output.WriteLine(line));
+            if (containerCommandId is not { } commandId || session == 0) return;
+            Container!.Reap(commandId, session, line => _output.WriteLine(line));
             session = 0;
         }
 
@@ -1835,6 +1841,7 @@ public sealed class PostMergeRunCommand
                     _journal.WorkspaceDigest = CheckpointDigest(ct);
                     _keptDigest = (_journal.WorkspaceDigest, writes);
                     _journal.InFlight = false;
+                    _journal.ContainerCommandId = null;
                     SaveJournal();
                 }
             }
@@ -1979,6 +1986,7 @@ internal sealed record PostMergeHostJournal(PostMergeRunRecord Started, PostMerg
     public long Fence { get; set; }
     public string? RecoveryId { get; set; }
     public bool InFlight { get; set; }
+    public Guid? ContainerCommandId { get; set; }
     public string? WorkspaceDigest { get; set; }
     public List<PostMergeHostCommand?> Commands { get; init; } = [];
     public PostMergeRunRecord? Checkpoint { get; set; }
