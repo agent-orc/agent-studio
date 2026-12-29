@@ -298,13 +298,14 @@ internal sealed class DurableAgentProcess
 
     /// <summary>
     /// The web access level of a run (AGT-5655). The card's decision travels with
-    /// the claim and wins. Only a claim that carries none falls back to the host's
-    /// Codex task list.
+    /// the claim and wins, also when an older server sends only
+    /// <see cref="RunSpecDto.AllowWebAccess"/>. Only a claim that carries neither
+    /// falls back to the host's Codex task list.
     /// </summary>
     internal static string WebAccessLevel(RunnerOptions options, RunSpecDto? runSpec, string? cliType, string? taskKey)
         => runSpec?.WebAccess ?? RunWebAccess.Decide(cliType, runSpec?.CardMode,
-            runSpec?.AllowWebAccess == true
-            || cliType == CliSelection.CodexCli && IncludesTask(options.CodexWebTasks, taskKey));
+            runSpec?.AllowWebAccess
+            ?? (cliType == CliSelection.CodexCli && IncludesTask(options.CodexWebTasks, taskKey)));
 
     private static bool IncludesTask(IReadOnlySet<string> taskKeys, string? taskKey)
         => taskKeys.Contains("*") || (taskKey is not null && taskKeys.Contains(taskKey));
