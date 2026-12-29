@@ -30,7 +30,7 @@ NO_QUICK_WAY_BACK = {"stored-data", "no-way-back"}
 PRIVATE = re.compile(r"""
     [<>`@\\] | \w://                                        # markup, mentions, accounts and addresses
     | (?:^|[\s("'=:]) (?:~|\.{1,2})? / \w                   # absolute and relative paths
-    | \b [\w.-]+ / [\w.-]+ / [\w./-]*                       # a/b/c
+    | \b (?!and/or\b(?!/)) [\w.-]+ / [\w.-]+                 # relative paths, except the phrase "and/or"
     | \b (?:[\w-]+\.)+ [A-Za-z]{2,} \b                      # host and file names
     | \b \d{1,3} (?:\.\d{1,3}){3} \b | (?:[0-9A-Fa-f]{1,4}:){3,}   # IP addresses
     | \b [A-Za-z]\w* (?: :{1,2} | __ ) [A-Za-z]\w* | \b [A-Z][A-Z0-9]* _ \w+   # names of settings
