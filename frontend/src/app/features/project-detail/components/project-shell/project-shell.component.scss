@@ -259,5 +259,6 @@
 
 @media (width < 768px) {
   .proj-shell__body { flex-direction: column; }
+  .proj-shell__panel[data-rail-key='builds-tests'] { padding: var(--studio-spacing-2); }
   .proj-shell__panel { padding: var(--studio-spacing-3); }
 }
