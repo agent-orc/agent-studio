@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.RegularExpressions;
 
 namespace AgentStudio.TaskServer.Contracts;
@@ -12,6 +14,38 @@ namespace AgentStudio.TaskServer.Contracts;
 /// </summary>
 public static partial class FailureOutputNormalizer
 {
+    /// <summary>Use the same identity on the runner and for receipts without failure evidence.</summary>
+    public static string PostMergeFingerprint(IReadOnlyList<string> failedTests, string command, string excerpt)
+    {
+        var signature = failedTests.Count > 0
+            ? string.Join("\n", failedTests.Order(StringComparer.Ordinal))
+            : command + "\n" + NormalizeExcerpt(excerpt);
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(signature)))[..16];
+    }
+
+    private static string NormalizeExcerpt(string excerpt)
+    {
+        var text = StripVolatile(excerpt.ReplaceLineEndings("\n"));
+        text = ProcessId().Replace(text, "${label}<pid>");
+        text = TemporaryDirectory().Replace(text, "<tmp>");
+        text = Address().Replace(text, "<address>");
+        return CommitHash().Replace(text, "$1<sha>");
+    }
+
+    [GeneratedRegex(@"\b(?<label>(?:pid|process(?: id)?)\b[ \t]*[:=#]?[ \t]*)\d+\b", RegexOptions.IgnoreCase)]
+    private static partial Regex ProcessId();
+
+    // Drop the per-run directory but keep the file and any directories below it.
+    [GeneratedRegex(@"(?:/(?:var/)?tmp/|[A-Z]:\\(?:Users\\[^\\]+\\AppData\\Local\\|Windows\\)Temp\\)(?:[^/\\\s""'()]+(?=[/\\])|tmp[\w-]+\b(?!\.))", RegexOptions.IgnoreCase)]
+    private static partial Regex TemporaryDirectory();
+
+    [GeneratedRegex(@"\b0x[0-9a-f]+\b", RegexOptions.IgnoreCase)]
+    private static partial Regex Address();
+
+    // Long decimal line numbers and hexadecimal file stems are diagnostic data.
+    [GeneratedRegex(@"\b((?:sha|commit|tip)\b[ \t]*[:=]?[ \t]*)[0-9a-f]{7,64}\b|\b(?!\d+\b)(?![0-9a-f]+\.\w)[0-9a-f]{7,64}\b", RegexOptions.IgnoreCase)]
+    private static partial Regex CommitHash();
+
     /// <summary>
     /// The diagnostic lines of <paramref name="output"/> without volatile
     /// values, or the exit status when the output carries no diagnostic line.
