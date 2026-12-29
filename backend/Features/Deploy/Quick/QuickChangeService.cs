@@ -43,6 +43,16 @@ public sealed class QuickChangeService(DeployService deploy, DeployStore store, 
                 string.Equals(record.CardKey, cardKey, StringComparison.OrdinalIgnoreCase))
             : null;
 
+    internal QuickChangeRecord? PanelRecord(string project, string cardKey)
+    {
+        var record = Record(project, cardKey);
+        if (record is not { State: QuickChangeStates.Tested, Target: QuickMarkTargets.Master, InBeta: null }) return record;
+        return record with
+        {
+            WaitForBeta = record.Live?.ReleaseId is not null && !live.IsStudio(record.Project) && deploy.DeclaresBeta(record.Project),
+        };
+    }
+
     /// <summary>Why <paramref name="card"/> may not go to <paramref name="target"/> as a quick change; null when it may.</summary>
     public string? Refusal(TaskInfo card, string target)
     {

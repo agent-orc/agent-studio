@@ -36,16 +36,22 @@ async function capture(page: Page, name: string): Promise<void> {
     await page.setViewportSize({ width, height });
     const panel = page.getByTestId('quick-change-panel');
     await expect(panel).toBeVisible();
-    await panel.scrollIntoViewIfNeeded();
     for (const theme of ['light', 'dark'] as const) {
       await setSettledTheme(page, theme);
+      // Start phone captures at the task header so longer reasons and links fit below it.
+      if (width === 390) {
+        await page.getByTestId('task-header').evaluate(header => header.scrollIntoView({ block: 'start', behavior: 'instant' }));
+      }
+      await panel.scrollIntoViewIfNeeded();
+      // IntersectionObserver can round a fractional edge down by a pixel.
+      await expect(panel).toBeInViewport({ ratio: 0.995 });
       if (evidence) await page.screenshot({ path: join(evidence, `quick-change-${name}-${width}-${theme}.png`) });
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     const box = await panel.boundingBox();
     expect(box!.x + box!.width).toBeLessThanOrEqual(width);
     // Name and width of a picture stay on one line, also below a narrow picture.
-    for (const caption of await panel.locator('.quick-change__caption').all())
+    for (const caption of await panel.getByTestId('quick-change-caption').all())
       expect((await caption.boundingBox())!.height).toBeLessThan(24);
     const row = panel.getByTestId('quick-change-pictures');
     if (await row.count()) expect(await row.evaluate((list) => list.scrollWidth - list.clientWidth)).toBeLessThanOrEqual(0);
@@ -136,15 +142,23 @@ test('the card detail follows a quick change through its short check, Beta and b
     await capture(page, 'taken-back');
 
     const master = { ...live, address: 'https://www.example/' };
-    record = { state: 'live', target: 'master', states, check: { pictures: shown }, live: master };
+    const reason = 'Wait until the active deployment in Master has finished.';
+    record = { state: 'check-green', target: 'master', states, check: { pictures: shown }, reason };
     await page.reload();
-    await expect(state).toHaveText(/^Live in Master since .+, tests are still running$/, { timeout: 30_000 });
+    await expect(state).toHaveText(PASSED, { timeout: 30_000 });
+    await expect(page.getByTestId('quick-change-reason')).toHaveText(reason);
+    await capture(page, 'master-after');
+    record = { state: 'live', target: 'master', states, check: { pictures: shown }, live: master };
+    await expect(state).toHaveText(/^Live in Master since .+, tests are still running$/, { timeout: 15_000 });
+    await expect(page.getByTestId('quick-change-reason')).toHaveCount(0);
     await expect(page.getByRole('link', { name: 'Open Master' })).toHaveAttribute('href', master.address);
     await expect(page.getByTestId('quick-change-in-beta')).toHaveCount(0);
     await capture(page, 'master-live');
-    record = { ...record, state: 'tested', inBeta: { releaseId: 'r2', atUtc: new Date().toISOString() } };
+    record = { ...record, state: 'tested', waitForBeta: true, inBeta: null };
     await expect(state).toHaveText('Live in Master, all tests passed', { timeout: 15_000 });
-    await expect(page.getByTestId('quick-change-in-beta')).toHaveText(/^In Beta since .+$/);
+    await expect(page.getByTestId('quick-change-in-beta')).toHaveCount(0);
+    record = { ...record, waitForBeta: false, inBeta: { releaseId: 'r2', atUtc: new Date().toISOString() } };
+    await expect(page.getByTestId('quick-change-in-beta')).toHaveText(/^In Beta since .+$/, { timeout: 15_000 });
     await capture(page, 'master-in-beta');
 
     // AGT-5570: in Agent Studio itself the change waits for the program on its host, and Master has no link.

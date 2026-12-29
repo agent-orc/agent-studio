@@ -300,7 +300,7 @@ A card has one record per project, in
 | `prepared` | The quick commit exists. Nothing is live yet. |
 | `refused` | The change does not qualify or did not go live. `reason` says why. The card goes on as a normal card. |
 | `checking` | The [short check](#the-short-check) waits for a gate host or runs there. |
-| `check-green` | The short check passed. The built files and pictures of its run are stored. In the Master of Agent Studio itself, a `reason` names what the change waits for. |
+| `check-green` | The short check passed. The built files and pictures of its run are stored. A `reason` names what the change waits for, including an active deploy. Studio clears it when the change goes live. |
 | `check-red` | The short check failed. `reason` says why. The card goes on as a normal card. |
 | `live` | The change is live at its target and its tests are still running. A `reason` on this state means that Studio is taking the change back for that reason. |
 | `tested` | The change is live at its target or part of a later version there, and all tests passed. |
@@ -325,6 +325,9 @@ unknown project is 404.
 
 `GET /api/projects/{projectName}/deploy/quick-changes/{cardKey}` returns the record
 of one card, or 204 when the card has none. It needs `project.read` as well.
+For a `tested` Master change without `inBeta`, this read adds `waitForBeta`.
+The panel keeps checking only when this is true. It is false for Studio itself,
+changes without a release and projects without a declared Beta.
 
 Once the short check has begun, a record also has `check`. In records from before
 AGT-5566 it is null.
