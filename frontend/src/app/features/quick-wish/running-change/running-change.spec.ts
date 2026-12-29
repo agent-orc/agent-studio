@@ -22,7 +22,7 @@ describe('RunningChangeComponent', () => {
     const fixture = TestBed.createComponent(RunningChangeComponent);
     const record = state.includes('-ready') || state.includes('-progress') ? null
       : { cardKey: card.key, target: 'beta', state, states: [{ state, atUtc: at }], ...extra };
-    fixture.componentRef.setInput('item', { card: { ...card, state }, record, above: ['WEB-2', 'WEB-3'] });
+    fixture.componentRef.setInput('item', { card: { ...card, state }, record, above: ['WEB-2', 'WEB-3'], restartsOnUndo: false });
     fixture.componentRef.setInput('project', 'Website');
     fixture.detectChanges();
     return fixture;
@@ -34,6 +34,40 @@ describe('RunningChangeComponent', () => {
       const fixture = show(state);
       expect(fixture.nativeElement.querySelector('[aria-current="step"]').textContent).toBe(step);
     });
+
+  it('announces the current server step once and clears it after the switch', () => {
+    const fixture = show('check-green', { server: true });
+    const view = fixture.componentInstance;
+    const status = fixture.nativeElement.querySelector('[aria-live="polite"]') as HTMLElement;
+    for (const [step, text] of [['trial', 'Trial start'], ['waiting', 'Waiting for a quiet moment'], ['restart', 'Restart']]) {
+      fixture.componentRef.setInput('item', { ...view.item(), record: { ...view.record(), job: { state: 'switching', step } } });
+      fixture.detectChanges();
+      expect(status.textContent.trim()).toBe(text);
+      expect(fixture.nativeElement.querySelector('[aria-current="step"]').textContent).toBe('Switch');
+    }
+    fixture.componentRef.setInput('item', { ...view.item(), record: { ...view.record(), state: 'live', live,
+      job: { state: 'succeeded', step: 'restart' } } });
+    fixture.detectChanges();
+    expect(status.textContent.trim()).toBe('Live');
+    expect(fixture.nativeElement.querySelector('[aria-current="step"]').textContent).toBe('Live');
+  });
+
+  it('removes the live marker and the Undo warning while restoring the previous server', () => {
+    const fixture = show('live', { server: true, live });
+    const view = fixture.componentInstance;
+    fixture.componentRef.setInput('item', { ...view.item(), restartsOnUndo: true });
+    fixture.detectChanges();
+    const host = fixture.nativeElement as HTMLElement;
+    const undo = host.querySelector('button')!;
+    expect(undo.previousElementSibling?.textContent).toContain('Undo restarts Studio');
+    fixture.componentRef.setInput('item', { ...view.item(), record: { ...view.record(), reason: 'Undo by Alex',
+      job: { state: 'switching', step: 'restart' } } });
+    fixture.detectChanges();
+    expect(host.querySelector('[aria-live="polite"]')?.textContent.trim()).toBe('Restart');
+    expect(host.querySelector('[aria-current="step"]')).toBeNull();
+    expect(host.textContent).not.toContain('Undo restarts Studio');
+    expect(undo.disabled).toBe(true);
+  });
 
   it.each(['refused', 'check-red'])('%s keeps the card and the reason', state => {
     const element = show(state, { reason: 'Missing page' }).nativeElement;

@@ -60,6 +60,7 @@ public sealed record QuickChangeLive(string? ReleaseId, DateTime AtUtc, string? 
 {
     /// <summary>Master of Studio itself: the version the link pointed to before; null when there was no link.</summary>
     public string? PreviousSiteSha256 { get; init; }
+    public string? PreviousServerCommit { get; init; }
 }
 
 public static class QuickMasterJobStates
@@ -80,7 +81,12 @@ public static class QuickMasterJobStates
 /// <param name="ExpectedLiveCommit">The commit of the interface that must be live before the job.</param>
 /// <param name="AtUtc">When the state changed.</param>
 public sealed record QuickMasterJob(string Id, string Kind, string? SiteSha256, string? PreviousSiteSha256,
-    string ExpectedLiveCommit, string State, DateTime AtUtc, string? Problem = null);
+    string ExpectedLiveCommit, string State, DateTime AtUtc, string? Problem = null)
+{
+    public string? ServerCommit { get; init; }
+    public string? PreviousServerCommit { get; init; }
+    public string? Step { get; init; }
+}
 
 /// <summary>AGT-5571: the first healthy Staging release Studio saw that contains a change of the Master.</summary>
 /// <param name="AtUtc">When the healthy deploy of that release finished.</param>
@@ -121,4 +127,11 @@ public sealed record QuickChangeRecord(string Project, string CardKey, string Ta
 
     /// <summary>Who set the quick mark; null in records written before AGT-5571.</summary>
     public string? MarkedBy { get; init; }
+
+    /// <summary>A server switch is required. Older records switch only the interface.</summary>
+    public bool Server { get; init; }
+    public string? ServerBase { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? CheckedServerBase => ServerBase ?? BaseCommit;
+    public bool AlsoInterface { get; init; }
 }

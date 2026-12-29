@@ -22,6 +22,10 @@ public static class QuickCheckPolicy
 
     private const string StepLine = "quick-check: ";
 
+    public static bool ServerStepsPassed(IReadOnlyList<QuickCheckStep>? steps)
+        => steps is not null && new[] { "server", "affected", "build", "templates", "pages" }
+            .All(name => steps.Any(step => step.Name == name && step.Result == "passed"));
+
     public static QuickCheckVerdict Decide(string commit, QuickCheckOutcome outcome, QuickCheckFiles files)
     {
         if (outcome.Result is not { } run)

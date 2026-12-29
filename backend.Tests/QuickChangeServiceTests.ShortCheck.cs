@@ -24,12 +24,35 @@ public sealed partial class QuickChangeServiceTests
     private static readonly string[] Kinds = [QuickCheckRuns.Kind];
     private const string PassedReport =
         """{"steps":[{"name":"build","result":"passed","durationMs":61000},{"name":"pages","result":"passed","durationMs":9500}]}""";
+    private static readonly string ServerReport = JsonSerializer.Serialize(new
+    {
+        steps = new[] { "server", "affected", "build", "templates", "pages" }
+            .Select(name => new { name, result = "passed", durationMs = 100 }),
+    });
     private const string FailedReport =
         """{"steps":[{"name":"build","result":"passed","durationMs":61000},{"name":"pages","result":"failed","durationMs":9500}]}""";
 
     private PullGateStore Gates => _factory!.Services.GetRequiredService<PullGateStore>();
     private QuickCheckService Checks => _factory!.Services.GetRequiredService<QuickCheckService>();
     private QuickChangeRecord Change => _factory!.Services.GetRequiredService<QuickChangeService>().Record(Project, "QC-1")!;
+
+    [Fact]
+    public async Task A_red_affected_test_ends_the_server_path_before_any_host_job()
+    {
+        var prepared = PrepareWithScript();
+        Store.SaveQuickChange(prepared with { Server = true });
+        Gates.Register(Host, Host, runKinds: Kinds);
+        Checks.StartOpen();
+        await UntilAsync(() => Change.Check?.RunId is { } offered && Gates.RunState(offered) == PullGateRunState.Queued);
+        var claim = Gates.Claim(Host, runKinds: Kinds)!;
+        Assert.Equal(QuickCheckRuns.Kind, Invocation(claim).Request.RunKind);
+        Answer(claim, new() { ExitCode = 1 }, report: FailedReport.Replace("pages", "affected"));
+        await SettleAsync(TimeSpan.FromSeconds(1));
+        Assert.Equal(QuickChangeStates.CheckRed, Change.State);
+        Assert.Equal("affected", Change.Check!.FailedStep);
+        Assert.Null(Change.Job);
+        Assert.Null(Change.Live);
+    }
 
     [Fact]
     public async Task A_prepared_quick_change_gets_exactly_one_run_also_after_a_restart()

@@ -118,34 +118,6 @@ export interface DeploymentTestRunReference {
   headDirection: 'exact' | 'head-ahead' | 'head-behind' | 'diverged' | 'unknown';
 }
 
-export interface TestRunRecord {
-  id: string;
-  projectId: string;
-  trigger: string;
-  commit: string;
-  branch: string;
-  scope: TestRunScope;
-  state: 'planned' | 'running' | 'completed';
-  result: 'passed' | 'failed' | 'canceled' | null;
-  durationSeconds: number | null;
-  host: string | null;
-  plannedOrder: number;
-  createdAt: string;
-  startedAt: string | null;
-  completedAt: string | null;
-}
-
-export interface ProjectTestRunItem {
-  run: TestRunRecord;
-  attachedTasks: { taskKey: string; title: string }[];
-}
-
-export interface ProjectTestRunsResponse {
-  project: string;
-  headCommit: string | null;
-  runs: ProjectTestRunItem[];
-}
-
 export type ProjectDeploymentParameterType = 'string' | 'boolean' | 'branch' | 'enum' | 'secret-ref';
 
 export interface ProjectDeploymentParameter {

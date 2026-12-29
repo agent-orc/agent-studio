@@ -95,10 +95,9 @@
               (actionQueuedEvent)="uxuiActionQueued.emit($event)" />
           }
         }
-        @defer (when overlays.projectShellRail() === 'test-quality') {
-          @if (overlays.projectShellRail() === 'test-quality') {
+        @defer (when overlays.projectShellRail() === 'builds-tests') {
+          @if (overlays.projectShellRail() === 'builds-tests') {
             <app-project-test-runs-panel [projectName]="projShell" />
-            <app-regression-radar scope="project" [projectName]="projShell" />
           }
         }
         @defer (when overlays.projectShellRail() === 'token-usage') {

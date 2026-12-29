@@ -42,8 +42,24 @@ pages() {
 }
 
 build_mode=normal
+server() {
+  dotnet build agent-taskboard.sln --no-restore
+}
+
+affected() {
+  local command
+  while IFS= read -r command; do
+    echo "$command"
+    bash -e -o pipefail -c "$command" || return 1
+  done <<< "$QUICK_SERVER_TESTS"
+}
+
 steps=()
-for step in build templates pages; do
+checks=(build templates pages)
+if [[ -n ${QUICK_SERVER_TESTS:-} ]]; then
+  checks=(server affected build templates pages)
+fi
+for step in "${checks[@]}"; do
   echo "quick-check: $step"
   start=$(date +%s%3N)
   result=passed

@@ -45,7 +45,7 @@ const MISSING = Symbol('missing route');
 import { instanceDeployFixture } from '../../src/app/features/project-detail/testing/instance-deploy-fixtures';
 import { openProjectDestination } from '../helpers/studio-nav';
 import { betaNotReadyFixture, betaReleaseFixture } from '../../src/app/features/project-detail/testing/beta-release-fixtures';
-import { quickChangeEstimateFixture, quickChangeFigureFixture, quickChangeShortPeriodFixture } from '../../src/app/features/project-detail/testing/quick-change-figure-fixtures';
+import { quickChangeEstimateFixture, quickChangeFigureFixture, quickChangeShortEstimateFixture, quickChangeShortPeriodFixture } from '../../src/app/features/project-detail/testing/quick-change-figure-fixtures';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
 /** Refreshes the area after moving the pinned clock: the AGT-3879 instance section re-reads when the area clock moves. */
 async function refreshLater(page: Page, seconds: number): Promise<void> {
@@ -414,9 +414,11 @@ test.describe('Project Deploy area (mocked)', () => {
     await expect(page.getByTestId('quick-figure-basis')).toHaveText('test runs of 23 days');
     await shots('period');
 
-    figure = quickChangeFigureFixture({ rate: { percent: 2, changes: 48, faults: 1, estimate: true, coveredDays: 12 } });
+    figure = quickChangeShortEstimateFixture();
     await refreshLater(page, 5);
     await expect(page.getByTestId('quick-figure-basis')).toHaveText('estimate, test runs of 12 days');
+    await expect(target).toContainText('94 % sure');
+    await expect(page.getByTestId('quick-figure-rate')).toContainText('200 changes of the last 12 days');
     await shots('estimate-period');
     expect(errors).toEqual([]);
   });
@@ -2108,7 +2110,7 @@ test('integration stage metrics show percentiles and unknowns in both themes and
 });
 
 quickWishFlow(1440, async (page, theme, install) => {
-  await openDeploy(page, fullMocks());
+  await openDeploy(page, fullMocks({ quotaAvailable: true }));
   await install();
   await setSettledTheme(page, theme);
 });

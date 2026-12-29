@@ -3160,6 +3160,42 @@ class ServerOnlyRefusalTests(ServerOnlyFixture):
 
 
 class ServerOnlySwitchTests(ServerOnlyFixture):
+    def test_installed_server_command_imports_the_checked_bundle_and_emits_the_three_steps(self):
+        self.commit = self.add("backend/Features/Tasks/Title.cs")
+        state = self.root / "short"
+        ident = "a" * 32
+        folder = state / ident
+        folder.mkdir(parents=True)
+        self.environment["STUDIO_QUICK_STATE"] = str(state)
+        request = state / "pending"
+        request.write_text(json.dumps({
+            "commit": self.commit, "id": ident, "previous": self.live, "result": "green",
+            "runId": "short", "kind": "switch",
+            "steps": [{"name": step, "result": "passed"} for step in ("server", "affected", "build", "templates", "pages")],
+        }))
+        self.git("bundle", "create", str(folder / "commit.bundle"), "HEAD", "^" + self.live)
+        (folder / "restart.sent").touch()
+        self.assertEqual(self.server_only("--short-check", str(request)), 0, self.output)
+        self.assertEqual([name for name in ("trial", "waiting", "restart") if (folder / name).is_file()],
+                         ["trial", "waiting", "restart"])
+        self.assert_server("new")
+        receipt = self.journal / "quick-servers" / self.commit
+        self.assertEqual(json.loads(receipt.read_text())["previous"], self.live)
+
+        # The same installed command restores the recorded baseline without a new check.
+        previous, self.commit = self.commit, self.live
+        back = state / ("b" * 32)
+        back.mkdir()
+        (back / "restart.sent").touch()
+        request.write_text(json.dumps({
+            "commit": self.commit, "id": back.name, "previous": previous, "result": "restore",
+            "kind": "take-back",
+        }))
+        self.assertEqual(self.server_only("--short-check", str(request)), 0, self.output)
+        self.assert_server("new")
+        self.assertTrue(self.last("verification.json")["quickRollback"])
+        self.assertEqual(self.last()["toCommit"], self.live)
+
     def test_order_and_only_the_api_container(self):
         self.full_check()
         self.assertEqual(self.server_only(), 0, self.output)

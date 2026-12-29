@@ -58,6 +58,12 @@ export class ProjectQuickChangeFigureComponent {
       .filter(Boolean).join(', ');
   });
 
+  /** The period the fault rate is counted over, after the words "the last". */
+  protected readonly period = computed(() => {
+    const days = this.view()?.rate?.coveredDays ?? 60;
+    return days === 1 ? 'day' : `${days} days`;
+  });
+
   constructor() {
     effect(() => {
       const project = this.project();

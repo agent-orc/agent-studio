@@ -155,7 +155,9 @@ public sealed class GitCardFactUnitTests : IDisposable
 
         var stored = store.LoadCardFacts("proj")!;
 
-        var read = Assert.Single(stored.Commits);
+        var identity = Assert.Single(stored.Commits);
+        Assert.Equal(GitCommitIdentity.From(commit), identity);
+        var read = Assert.Single(store.ReadCommits("proj", [identity.Sha]));
         Assert.Equal((commit.Sha, commit.ShortSha, commit.Tree, commit.AuthorDateUtc, commit.Author, commit.Subject),
             (read.Sha, read.ShortSha, read.Tree, read.AuthorDateUtc, read.Author, read.Subject));
         Assert.Equal(commit.Parents, read.Parents);

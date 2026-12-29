@@ -24,7 +24,6 @@ import { AnalysisReportDrilldownComponent } from '../analysis-report-drilldown/a
 import { ProjectRailKey, resolveProjectSection } from '../project-shell/project-shell.config';
 import { WorkspaceScreenshotsComponent } from '../../../screenshots';
 import type { TaskScreenshot } from '../../../screenshots';
-import { RegressionRadarComponent } from '../../../regression-radar';
 import { OverlayPortalDirective } from '@studio/ui/directives/overlay-portal.directive';
 import { TASK_REFERENCE_CHAT_PROVIDER } from '../../../../services/task-reference-chat.provider';
 
@@ -65,7 +64,6 @@ import { TooltipDirective } from 'coding-agent-chat/shared';
     ProjectWikiSectionComponent,
     AnalysisReportDrilldownComponent,
     WorkspaceScreenshotsComponent,
-    RegressionRadarComponent,
     PromptAdminPanelComponent,
     TooltipDirective,
     OverlayPortalDirective
@@ -120,7 +118,7 @@ export class ProjectOverlaysComponent {
       || rail === 'project-graph'
       || rail === 'drift'
       || rail === 'uxui'
-      || rail === 'test-quality'
+      || rail === 'builds-tests'
       || rail === 'token-usage'
       || rail === 'agent-activity'
       || rail === 'steering'

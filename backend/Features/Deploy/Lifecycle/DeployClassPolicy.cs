@@ -42,17 +42,25 @@ public static class DeployClassPolicy
     }
 }
 
+public static class QuickScopes
+{
+    public const string Interface = "interface";
+    public const string InterfaceAndServer = "interface-and-server";
+}
+
 public sealed record DeploySettingsResponse(string DeployClass, bool HoldAutomatic, string QuickChanges,
     string BetaReleaseBy, int QuickChangeGoal = QuickChangeLimits.DefaultGoal,
     int QuickChangeHoldLine = QuickChangeLimits.DefaultHoldLine)
 {
     /// <summary>Set for a read of the settings; it depends on the declared Beta.</summary>
+    public string QuickScope { get; init; } = QuickScopes.Interface;
+    public bool IsStudio { get; init; }
     public string? QuickChangesNote { get; init; }
 }
 
 /// <summary>An omitted value keeps the stored one.</summary>
 public sealed record DeploySettingsRequest(string? DeployClass, bool? HoldAutomatic, string? QuickChanges = null,
-    string? BetaReleaseBy = null, int? QuickChangeGoal = null, int? QuickChangeHoldLine = null);
+    string? BetaReleaseBy = null, int? QuickChangeGoal = null, int? QuickChangeHoldLine = null, string? QuickScope = null);
 
 /// <summary>The choices Studio stores when it creates a project.</summary>
 public sealed record DeployProjectChoices(string QuickChanges, string BetaReleaseBy)

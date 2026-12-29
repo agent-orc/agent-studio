@@ -1,3 +1,5 @@
+import { ConfirmingDevicesService } from '../../services/confirming-devices.service';
+import { DeviceRequestsComponent } from '../device-requests/device-requests';
 import { OperatorBatchSheetComponent } from '../operator-batch-sheet/operator-batch-sheet';
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, OnInit, afterNextRender, afterRenderEffect, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
@@ -79,7 +81,7 @@ const WIDE_PX = 1180;
 @Component({
   selector: 'app-access-area',
   standalone: true,
-  imports: [StepUpDialogComponent, OperatorBatchSheetComponent,
+  imports: [DeviceRequestsComponent, StepUpDialogComponent, OperatorBatchSheetComponent,
     AccessElevatedSessionsComponent, AccessSessionLimitsComponent, AccessAccountDetailComponent, AccessAccountFormComponent, AccessApiTokenFormComponent,
     AccessBackupActivityComponent, AccessBindingFormComponent, AccessBindingsComponent, AccessBreakGlassComponent, AccessConfirmationLevelsComponent, AccessDeployReporterTokenFormComponent, AccessDeployReporterTokensComponent, AccessUsageReaderTokensComponent, AccessEnrollmentFormComponent, AccessGroupDetailComponent, AccessGroupFormComponent, AccessGroupsComponent,
     AccessInviteFormComponent, AccessOperatorActivityComponent, AccessOperatorAgentsComponent, AccessOperatorApprovalsComponent,
@@ -87,12 +89,14 @@ const WIDE_PX = 1180;
     AccessServiceAccountsComponent, AccessStandingGrantsComponent, DataGridComponent, DetailLayoutComponent, EmptyStateComponent,
     LocalOwnerSignInComponent, PageOutlineComponent, PageSectionComponent, SessionManagerComponent,
   ],
-  providers: [AccessSelectionService],
+  providers: [AccessSelectionService, ConfirmingDevicesService],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './access-area.component.html',
   styleUrl: './access-area.component.scss',
 })
 export class AccessAreaComponent implements OnInit {
+  readonly devices = inject(ConfirmingDevicesService);
+  readonly sessions = viewChild(SessionManagerComponent);
   readonly access = inject(AccessService);
   readonly selection = inject(AccessSelectionService);
   private readonly http = inject(HttpClient);
@@ -143,9 +147,10 @@ export class AccessAreaComponent implements OnInit {
     return counts.users === 1 && counts.groups === 0 && counts.serviceAccounts === 0 && counts.apiTokens === 0;
   });
 
-  readonly showApprovals = computed(() => this.approvals.state() !== 'denied' || Object.keys(this.approvals.decisionErrors()).length > 0);
+  readonly showApprovals = computed(() => !!this.devices.result() || this.devices.requests().length > 0 || this.approvals.state() !== 'denied' || Object.keys(this.approvals.decisionErrors()).length > 0);
   readonly showLevels = computed(() => this.levels.state() !== 'denied');
-  readonly waitingCount = computed(() => this.approvals.approvals().filter(approval => approval.state === 'pending').length);
+  readonly waitingCount = computed(() => this.devices.requests().length +
+    this.approvals.approvals().filter(approval => approval.state === 'pending').length);
 
   readonly outline = computed<OutlineItem[]>(() => {
     const counts = this.counts();
@@ -242,6 +247,7 @@ export class AccessAreaComponent implements OnInit {
   }
 
   ngOnInit(): void {
+    void this.devices.load();
     void this.loadFactorEvents();
     void this.access.load();
     void this.operators.load();
@@ -254,6 +260,7 @@ export class AccessAreaComponent implements OnInit {
 
   /** Reloads everything, including an open operator activity view. */
   reload(): void {
+    void this.devices.load();
     void this.loadFactorEvents();
     void this.access.load();
     void this.operators.load();

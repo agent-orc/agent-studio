@@ -39,6 +39,26 @@ describe('QuickWishComponent', () => {
     expect(fixture.nativeElement.querySelector('textarea')).toBeNull();
   });
 
+  it('warns when Undo includes a server card above the selected change', () => {
+    const fixture = open(['master']);
+    const view = fixture.componentInstance;
+    const time = new Date().toISOString();
+    const record = { target: 'master' as const, state: 'live', states: [{ state: 'live', atUtc: time }], live: { atUtc: time } };
+    view.snapshot.set({ ...view.snapshot()!, changes: [
+      { record: { ...record, cardKey: 'WEB-1' }, above: ['WEB-2'] },
+      { record: { ...record, cardKey: 'WEB-2', server: true }, above: [] },
+    ] });
+    fixture.detectChanges();
+    const changes = fixture.nativeElement.querySelectorAll('article');
+    expect(changes).toHaveLength(2);
+    expect(changes[0].textContent).toContain('Undo restarts Studio');
+    expect(changes[0].textContent).toContain('Undo also takes back WEB-2');
+    view.snapshot.update(data => ({ ...data!, changes: [{ record: { ...record, cardKey: 'WEB-1' }, above: [] }] }));
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('article')).toBe(changes[0]);
+    expect(changes[0].textContent).not.toContain('Undo restarts Studio');
+  });
+
   it('keeps recent failures and their links after reload alongside newer work', () => {
     const fixture = open(['beta']);
     const now = Date.now();
