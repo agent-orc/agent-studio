@@ -10,7 +10,7 @@ public sealed record QuickFileEdit(string ChangedLines, string Before, string Af
 
 public partial class GitService
 {
-    /// <summary>Read a single full-file hunk so a change can be located inside a multiline call.</summary>
+    /// <summary>Read both file versions and the signed content lines from one full-file hunk.</summary>
     public QuickFileEdit? QuickChangedLines(string repo, string before, string after, string path)
     {
         var (patch, _, code) = RunGitArgs(repo, "diff", "--no-ext-diff", "--no-textconv", "--no-color",
@@ -25,6 +25,34 @@ public partial class GitService
         return new(string.Join("\n", body.Where(line => line[0] != ' ')),
             string.Join("\n", body.Where(line => line[0] != '+').Select(line => line[1..])),
             string.Join("\n", body.Where(line => line[0] != '-').Select(line => line[1..])));
+    }
+
+    /// <summary>Read possible route registrations from the two immutable trees, including unchanged files.</summary>
+    public IReadOnlyList<string>? QuickRouteSources(string repo, string before, string after)
+    {
+        var sources = new List<string>();
+        foreach (var commit in new[] { before, after })
+        {
+            if (!ReviewSubjectStore.IsValidResultSha(commit)) return null;
+            // Include escaped C# identifiers. Git prefixes each path with the tree it came from.
+            var (output, _, code) = RunGitArgs(repo, "grep", "-a", "-l", "-z", "-F",
+                "-e", "Map", "-e", @"\u", "-e", @"\U", commit, "--", "backend/*.cs");
+            if (code == 1) continue;
+            if (code != 0 || !output.EndsWith('\0')) return null;
+            var paths = output.Split('\0', StringSplitOptions.RemoveEmptyEntries);
+            if (paths.Any(path => !path.StartsWith(commit + ":", StringComparison.Ordinal))) return null;
+            foreach (var batch in paths.Select(path => path[(commit.Length + 1)..]).Chunk(MaxRevisionFileReadPaths))
+            {
+                var files = ReadFilesAtRevision(repo, commit, batch);
+                if (files.Failure is not null) return null;
+                foreach (var path in batch)
+                {
+                    if (files.Files[path] is not { } source || source.Contains('\0')) return null;
+                    sources.Add(source);
+                }
+            }
+        }
+        return sources;
     }
 
     /// <summary>A local quick commit is not on origin. Transfer only the objects above the previous server.</summary>
