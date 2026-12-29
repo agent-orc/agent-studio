@@ -8,7 +8,7 @@ import type { MobilePageId } from './models/mobile-route';
 export interface MobilePage {
   readonly id: MobilePageId;
   readonly label: string;
-  /** Path data of the 24 px stroke icon (`viewBox="0 0 24 24"`). */
+  /** Path data of the 24 px stroke icon (`viewBox="0 0 24 24"`); empty without a tab that shows it. */
   readonly icon: readonly string[];
   /** False for a page below another one; it has a back button and no tab. */
   readonly tab: boolean;
@@ -45,6 +45,13 @@ export const MOBILE_PAGES: readonly MobilePage[] = [
     load: () => import('./pages/project/project').then(m => m.MobileProjectPageComponent),
   },
   {
+    id: 'server',
+    label: 'Server',
+    icon: ['M4 5h16v6H4zM4 13h16v6H4z'],
+    tab: false,
+    load: () => import('./pages/server/server').then(m => m.MobileServerPageComponent),
+  },
+  {
     id: 'read',
     label: 'Read',
     icon: ['M12 6.5C10 5 7 4.5 4 5v13c3-.5 6 0 8 1.5 2-1.5 5-2 8-1.5V5c-3-.5-6 0-8 1.5Zm0 0v13'],
@@ -67,5 +74,33 @@ export const MOBILE_PAGES: readonly MobilePage[] = [
     icon: ['M3 12h4l2.5-6 4.5 12 2.5-6H21'],
     tab: false,
     load: () => import('./pages/now/now').then(m => m.MobileNowPageComponent),
+  },
+  {
+    id: 'listen',
+    label: 'Podcast',
+    icon: ['M7 4.5v15l12-7.5z'],
+    tab: false,
+    load: () => import('./pages/listen/listen').then(m => m.MobileListenPageComponent),
+  },
+  {
+    id: 'card',
+    label: 'Card',
+    icon: [],
+    tab: false,
+    load: () => import('./pages/card/card').then(m => m.MobileCardPageComponent),
+  },
+  {
+    id: 'journal',
+    label: 'Journal',
+    icon: ['M5 3v18M5 6h14M5 12h10M5 18h12'],
+    tab: false,
+    load: () => import('./pages/journal/journal').then(m => m.MobileJournalPageComponent),
+  },
+  {
+    id: 'talk',
+    label: 'Conversation',
+    icon: ['M9 6a3 3 0 0 1 6 0v5a3 3 0 0 1 -6 0z', 'M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21'],
+    tab: false,
+    load: () => import('./pages/talk/talk').then(m => m.MobileTalkPageComponent),
   },
 ];

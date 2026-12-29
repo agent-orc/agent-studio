@@ -1,0 +1,8 @@
+@if (requests.target(); as target) {
+  <app-dialog eyebrow="Second factor" title="Confirm this change" testid="step-up-dialog"
+    (closeRequest)="requests.cancel()" (backdropClick)="requests.cancel()">
+    <app-owner-step-up class="touch-size-on-phone" [purpose]="target" codeLabel="Confirm" inputTestId="step-up-dialog-code" (verified)="requests.confirm()">
+      <button type="button" class="btn btn--ghost" data-testid="step-up-dialog-cancel" (click)="requests.cancel()">Cancel</button>
+    </app-owner-step-up>
+  </app-dialog>
+}

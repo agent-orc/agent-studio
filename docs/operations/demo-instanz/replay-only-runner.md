@@ -84,7 +84,9 @@ Startup-only. There is no management route and no browser toggle.
 | `DemoReplay:PublicKeyBase64` | Base64 SubjectPublicKeyInfo of the release public key. |
 | `DemoReplay:TaskKeyPrefixes` | Optional. Defaults to the ADR-0056 `DEMO-` and `PLAT-` namespaces. |
 
-The credential is separate. Mint it as an owner in the networked profile:
+The credential is separate. Mint it as an owner in the networked profile.
+The enrollment code needs a fresh second factor of the Owner for exactly this
+request; Settings > Access asks for it in place:
 
 ```
 POST /api/auth/runner-enrollments   { "name": "demo-runner-replay", "scopes": ["demo.replay"] }

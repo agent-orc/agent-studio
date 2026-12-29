@@ -92,7 +92,7 @@ async function installShell(page: Page): Promise<string[]> {
     [/\/api\/projects\/[^/]+\/workbenches(\?|$)/, { projectName: PROJECT, includesHistory: false, count: 0, items: [] }],
     ['**/api/operator/attention', { items: [] }],
     ['**/api/operator/backups', { state: 'ok', warnings: [], offHost: {} }],
-    ['**/api/workbenches', { items: [], count: 0 }],
+    ['**/api/workbenches*', { items: [], count: 0 }],
     ['**/api/clients', [{ id: 'local-default', displayName: 'Local', kind: 'agent-instance' }]],
     [/\/api\/clients\/[^/]+\/telemetry/, { points: [], findings: [], window: '14d' }],
     ['**/api/cli/quota**', { at: at(0), ttlSeconds: 600, snapshots: [] }],

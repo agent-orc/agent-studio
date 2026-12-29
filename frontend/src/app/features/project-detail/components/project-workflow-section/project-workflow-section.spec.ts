@@ -55,7 +55,7 @@ describe('ProjectWorkflowSectionComponent', () => {
             },
           ],
         }) as unknown as ReturnType<TaskService['getPipelineCatalogue']>,
-      getAllProjectSettings: () => of({ demo: { integrationBranch } }) as unknown as ReturnType<TaskService['getAllProjectSettings']>,
+      getProjectSettings: () => of({ integrationBranch }) as unknown as ReturnType<TaskService['getProjectSettings']>,
     };
 
     TestBed.configureTestingModule({

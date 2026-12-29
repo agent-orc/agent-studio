@@ -42,6 +42,23 @@
   &:active { background: var(--studio-bg-elevated); }
 }
 
+// Lies above the hit area of the title: the row opens the sheet, the arrow the page of the card.
+.now-row__card {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--studio-mobile-tap);
+  height: var(--studio-mobile-tap);
+  margin-right: calc(var(--studio-spacing-3) * -1);
+  border-radius: 10px;
+  color: var(--studio-fg-muted);
+
+  &:active { background: var(--studio-bg-elevated); }
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: -2px; }
+}
+
 // The name below the chosen bar, so the choice also shows under a full column.
 .now-dayname--shown { color: var(--studio-fg-strong); font-weight: 600; }
 
@@ -68,3 +85,6 @@
   font-weight: 600;
   color: var(--studio-fg-strong);
 }
+
+// The percentages and counts of the quick changes compare down the list.
+.now-figure { font-variant-numeric: tabular-nums; }

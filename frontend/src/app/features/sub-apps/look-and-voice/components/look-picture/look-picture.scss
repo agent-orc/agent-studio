@@ -1,0 +1,45 @@
+@use '../look-card' as look;
+
+@include look.card;
+
+figure {
+  display: grid;
+  justify-items: center;
+  gap: var(--studio-spacing-2);
+  margin: 0;
+}
+
+.large {
+  width: min(100%, 240px);
+  aspect-ratio: 1;
+  border-radius: 12px;
+}
+
+.group {
+  display: grid;
+  gap: var(--studio-spacing-2);
+}
+
+.group__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--studio-spacing-3);
+}
+
+h3 {
+  margin: 0;
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-font-size-lg);
+  font-weight: 600;
+}
+
+.suggestions { --look-options-per-row: 3; }
+
+// Always present, so that a new text is announced; without one it takes no room.
+.note:not(:has(p)) { position: absolute; }
+
+.alike {
+  color: var(--studio-fg);
+  font-size: var(--studio-font-size-md);
+}

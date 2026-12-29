@@ -100,7 +100,7 @@ public sealed partial class AccessSecurityStore
             var entry = session.Elevation?.Classes.FirstOrDefault(item => item.Id == classId);
             if (entry is null || ElevatedActionClasses.Find(classId)?.Mode != ElevatedActionClasses.DirectAction)
                 throw new SecurityOperationException(400, "class-not-rearmable", "Only a confirmed direct-action class can be re-armed.");
-            ConsumeStepUpLocked(next, owner, "Verify a second factor before re-arming an elevated class.");
+            ConsumeStepUpLocked(next, owner, StepUpActions.OperatorClassRearm, "Verify a second factor before re-arming an elevated class.");
             var armed = OperatorElevation.Arm(classId, owner.User.Id, Now, session.ExpiresAt) with { Uses = entry.Uses };
             var updated = session with { Elevation = session.Elevation! with
             { Classes = session.Elevation.Classes.Select(item => item.Id == classId ? armed : item).ToList() } };

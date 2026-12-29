@@ -4,7 +4,8 @@ import { ChangeDetectionStrategy, Component, DestroyRef, inject, input, output, 
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import { OwnerStepUpComponent } from '../../../components/owner-step-up/owner-step-up';
-import { stepUpErrorCode } from '../../../services/step-up-error';
+import { STEP_UP_ACTIONS, type StepUpTarget } from '../../../models/step-up.model';
+import { refusedStepUp } from '../../../services/step-up-error';
 import { decisionRecordUrl, type DecisionRecord, type RevertProposal } from '../decision-record';
 
 /**
@@ -29,7 +30,7 @@ export class RevertProposalComponent {
   protected readonly reason = signal('');
   protected readonly saving = signal(false);
   protected readonly error = signal('');
-  protected readonly verification = signal(false);
+  protected readonly verification = signal<StepUpTarget | null>(null);
 
   protected decide(choice: 'revert' | 'keep'): void {
     if (!this.canDecide() || this.saving()) return;
@@ -45,7 +46,8 @@ export class RevertProposalComponent {
         },
         error: (error: HttpErrorResponse) => {
           this.saving.set(false);
-          this.verification.set(stepUpErrorCode(error) === 'step-up-required');
+          this.verification.set(refusedStepUp(error, STEP_UP_ACTIONS.teamMemberChange,
+            `You confirm: ${choice} the change ${this.proposal().changeDecisionId}.`));
           this.error.set(error.error?.message ?? 'The revert proposal could not be decided.');
         },
       });

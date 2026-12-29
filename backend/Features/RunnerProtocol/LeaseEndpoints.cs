@@ -95,6 +95,21 @@ public static partial class LeaseEndpoints
     }
     private static readonly AgentStudio.RunnerProtocol.RemoteRequeueLogLimiter DeferredLeaseLogs = new();
 
+    /// <summary>Refusal code of a claim whose runner is too old to enforce the web access of the card.</summary>
+    internal const string RunnerVersionOutdatedCode = "runner-version-outdated";
+
+    /// <summary>
+    /// AGT-5655: a runner that does not report <see cref="RunnerClaimRequest.EnforcesWebAccess"/> starts a
+    /// research card with web access with tools that change files. Null when the card may be offered.
+    /// </summary>
+    internal static string? WebAccessRunnerRefusal(TaskInfo task, RunnerClaimRequest req, StableReleaseIdentity release)
+        => req.EnforcesWebAccess || AgentStudio.TaskServer.Contracts.RunWebAccess.Decide(
+            null, task.Mode, task.AllowWebAccess) != AgentStudio.TaskServer.Contracts.RunWebAccess.ReadOnly
+            ? null
+            : $"Runner {req.RunnerName} is too old for a research card with web access: it cannot keep the run read-only. "
+              + $"Update the runner to version {release.Version}"
+              + (release.Commit is { } commit ? $" (commit {HostReleaseDriftPolicy.Short(commit)})." : ".");
+
     internal static RunnerClaimResponse DiskFullClaim(string host) => new(
         RunnerClaimStatus.Empty,
         Message: $"Infrastructure disk full on {host}; claims are paused for recovery.",
@@ -270,7 +285,7 @@ public static partial class LeaseEndpoints
                 var acquired = leases.GuardClaim(task,
                     repository?.DefaultBranch ?? taskProjectSettings.IntegrationBranch,
                     () => leases.TryAcquire(canonical, null,
-                        signIns.Use(req.RunnerId, ReadPersistedQuotaPlan(task)?.CliType ?? task.CliType)));
+                        signIns.Use(req.RunnerId, ReadPersistedQuotaPlan(task, task.PendingIntent)?.CliType ?? task.CliType)));
                 if (acquired.Granted && acquired.Lease is { } acquiredLease)
                     stops.RetireSuperseded(
                         leaseKey, acquiredLease.AttemptId, acquiredLease.FencingToken);
@@ -736,6 +751,7 @@ public static partial class LeaseEndpoints
             TaskListGitProjectionCache dependencyGitProjection,
             OrchestratorDecisionStore decisionReceipts,
             IReadOnlyDictionary<string, WorkloadFederationTarget> federationTargets,
+            StableReleaseIdentity release,
             CancellationToken ct) =>
         {
             using var work = scanner.BeginIndexWork("coding-claim");
@@ -1046,6 +1062,7 @@ public static partial class LeaseEndpoints
                                 effectiveMaxParallelismAppliedAt: req.EffectiveMaxParallelismAppliedAt,
                                 claimProject: replayedProject?.Id, claimTask: replayedTask.TaskKey,
                                 claimLease: replay.Lease.LeaseId, claimAcquiredAt: replay.Lease.AcquiredAt);
+                        var replayIntent = mutations.ReadStashedPendingIntent(replayedTask.FolderPath);
                         var replayRunSpec = AddStashedFollowUp(
                             AddPersistedPromptEnrichment(
                                 BuildRunSpec(
@@ -1054,13 +1071,15 @@ public static partial class LeaseEndpoints
                                     prompts,
                                     timeline,
                                     dossierMaintenance,
-                                    ReadPersistedQuotaPlan(replayedTask), decisionReceipts, orchestratorDefaults),
+                                    ReadPersistedQuotaPlan(replayedTask, replayIntent), decisionReceipts, orchestratorDefaults),
                                 replayedTask, replay.Lease.AttemptId),
-                            mutations.ReadStashedPendingIntent(replayedTask.FolderPath),
+                            replayIntent,
                             replay.Lease.AttemptId);
                         replayRunSpec = replayRunSpec with
                         {
-                            FederatedProviderAuth = UsesProviderFederation(replayedTask.ProjectName, replayRunSpec.CliType)
+                            FederatedProviderAuth = UsesProviderFederation(replayedTask.ProjectName, replayRunSpec.CliType),
+                            WebAccess = AgentStudio.TaskServer.Contracts.RunWebAccess.Decide(
+                                replayRunSpec.CliType, replayedTask.Mode, replayedTask.AllowWebAccess),
                         };
                         CaptureRemoteRunVersions(context.RequestServices, replayedTask, replayRunSpec, replay.Lease.AttemptId!, logger);
                         return Results.Ok(WithCapacity(new RunnerClaimResponse(
@@ -1366,6 +1385,12 @@ public static partial class LeaseEndpoints
                                 buildProfileGate.Reason);
                             continue;
                         }
+                        if (WebAccessRunnerRefusal(task, req, release) is { } outdatedRunner)
+                        {
+                            RecordRejection(task, RunnerVersionOutdatedCode, outdatedRunner);
+                            capabilityMismatch ??= outdatedRunner;
+                            continue;
+                        }
                         // AGT-2751: resolve the pre-launch admission decision
                         // BEFORE the capability check, and gate capability on the
                         // RESOLVED cli - the same pre-launch decision the local
@@ -1381,6 +1406,7 @@ public static partial class LeaseEndpoints
                         // can still claim a codex-configured card once quota
                         // routes it to claude.
                         var pendingRoute = task.PendingIntent?.ModelFallback;
+                        var hardPin = CodingSelectionCalls.HasHardPin(task);
                         var requestedCli = pendingRoute?.CliType ?? task.CliType;
                         var requestedModel = pendingRoute?.To ?? task.Model;
                         var requestedThinking = pendingRoute?.ThinkingLevel ?? task.ThinkingLevel;
@@ -1404,12 +1430,12 @@ public static partial class LeaseEndpoints
                                 Pins = new AgentStudio.TaskServer.Contracts.SelectionPins(
                                     cli,
                                     pendingRoute is not null || executionPath == "remote-coding-claim-capacity"
-                                        ? model : task.PinMode != "hard" && task.PreferenceExpiresAt > DateTime.UtcNow
+                                        ? model : !hardPin && task.PreferenceExpiresAt > DateTime.UtcNow
                                         ? task.PreferenceModel ?? task.Model : task.Model,
                                     pendingRoute is not null || executionPath == "remote-coding-claim-capacity"
-                                        ? thinking : task.PinMode != "hard" && task.PreferenceExpiresAt > DateTime.UtcNow
+                                        ? thinking : !hardPin && task.PreferenceExpiresAt > DateTime.UtcNow
                                         ? task.PreferenceThinkingLevel ?? task.ThinkingLevel : task.ThinkingLevel,
-                                    task.PinMode == "hard" ? AgentStudio.TaskServer.Contracts.SelectionPinMode.Hard
+                                    hardPin ? AgentStudio.TaskServer.Contracts.SelectionPinMode.Hard
                                         : AgentStudio.TaskServer.Contracts.SelectionPinMode.Preference),
                                 IsExplicitPin = task.ModelExplicit,
                                 Continuation = CodingSelectionCalls.ContinuationFor(task),
@@ -1456,7 +1482,7 @@ public static partial class LeaseEndpoints
                             var choices = RejectionCandidates(modelRouting, equivalenceCatalog,
                                 requestedCli, requestedModel, requestedThinking, unauthorizedOnHost, capacityOnHost);
                             // The MS-7 hard pin waits for its requested route.
-                            foreach (var choice in task.PinMode == "hard" ? [] : choices)
+                            foreach (var choice in hardPin ? [] : choices)
                             {
                                 if (!modelRouting.RouteMeetsFloor(choice.To, choice.ThinkingLevel, floor)
                                     || capabilityRegistry.ModelAdmission(req.RunnerId.Trim(), req.CapabilityInstanceId,
@@ -1879,7 +1905,13 @@ public static partial class LeaseEndpoints
                             : (AgentStudio.Runner.SessionContinuationLedgerStore.PeekDelta(candidate.FolderPath) is null
                                 ? null : "pending-mechanical-continuation"),
                         modelRouting);
-                    runSpec = runSpec with { FederatedProviderAuth = UsesProviderFederation(candidate.ProjectName, runSpec.CliType) };
+                    runSpec = runSpec with
+                    {
+                        FederatedProviderAuth = UsesProviderFederation(candidate.ProjectName, runSpec.CliType),
+                        // After the route is final: the level depends on the CLI that runs.
+                        WebAccess = AgentStudio.TaskServer.Contracts.RunWebAccess.Decide(
+                            runSpec.CliType, candidate.Mode, candidate.AllowWebAccess),
+                    };
                     if (runSpec.FederatedProviderAuth && !FederationCapable(runSpec.CliType!))
                         return Results.Ok(WithCapacity(new RunnerClaimResponse(RunnerClaimStatus.Empty,
                             Message: "This project requires an enrolled coding runner with provider federation.")));
@@ -2152,6 +2184,8 @@ public static partial class LeaseEndpoints
                         DispatchDecisionId = overlapGuard.TakeDecisionId(candidate),
                         Model = runSpec.Model,
                         ThinkingLevel = runSpec.ThinkingLevel,
+                        // An older runner ignores the level, so the record claims none.
+                        WebAccess = req.EnforcesWebAccess ? runSpec.WebAccess : null,
                         Cwd = candidate.FolderPath,
                         ExecutionLocation = new TaskExecutionLocation
                         {
@@ -4443,8 +4477,10 @@ public static partial class LeaseEndpoints
         }
     }
 
-    private static QuotaAdmissionPlan? ReadPersistedQuotaPlan(TaskInfo task)
+    private static QuotaAdmissionPlan? ReadPersistedQuotaPlan(TaskInfo task, PendingIntent? intent)
     {
+        // A restart can leave the old sidecar beside a newly published intent.
+        if (intent?.UseCardRoute == true) return null;
         var marker = QuotaFallbackMarker.TryRead(task.FolderPath);
         if (marker is null || string.IsNullOrWhiteSpace(marker.CliType)) return null;
         return new QuotaAdmissionPlan(

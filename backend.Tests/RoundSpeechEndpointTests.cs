@@ -6,6 +6,7 @@ using System.Text.Json;
 using AgentStudio.MorningRound;
 using AgentStudio.Secrets;
 using AgentStudio.Speech;
+using AgentStudio.TeamMembers;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -86,6 +87,52 @@ public sealed class RoundSpeechEndpointTests : IDisposable
         Assert.True(budget.GetProperty("calculated").GetBoolean());
         Assert.InRange(budget.GetProperty("usedUsd").GetDouble(), 0.00045, 0.00048);
         await KeyAppearsNowhere(client, url);
+    }
+
+    [Fact]
+    public async Task The_voice_of_the_team_file_speaks_and_a_new_one_is_prepared_when_the_page_asks()
+    {
+        var team = new StoredVoice();
+        using var factory = Factory(host: services =>
+        {
+            services.Replace(ServiceDescriptor.Singleton<ITeamMemberPresentations>(team));
+            services.AddHostedService<RoundSpeechWorker>();
+        });
+        using var client = Client(factory);
+        await SwitchOn(client);
+        await StoreKey(factory);
+        team.Speech = """{ "voice": "Puck", "rate": 1.15 }""";
+        Write(factory);
+        var member = await Spoken("Puck");
+        Assert.Equal((1.15, 2), (member.GetProperty("rate").GetDouble(), member.GetProperty("fixedParts").GetInt32()));
+        Assert.Equal(2, _google.Requests.Count);
+
+        // Speed alone needs no new sound, and the clock of the worker stands still: the read wakes it.
+        team.Speech = """{ "voice": "Leda", "rate": 0.9 }""";
+        Assert.Equal(0.9, (await Spoken("Leda")).GetProperty("rate").GetDouble());
+        Assert.Equal(4, _google.Requests.Count);
+
+        async Task<JsonElement> Spoken(string voice)
+        {
+            await Eventually(async () => (await Read(client)).GetProperty("state").GetString() == "ready");
+            var spoken = Assert.Single((await Read(client)).GetProperty("members").EnumerateArray());
+            Assert.Equal((voice, 2), (spoken.GetProperty("voice").GetString(), spoken.GetProperty("parts").GetArrayLength()));
+            return spoken;
+        }
+    }
+
+    /// <summary>A published team file with one voice for the member of the round.</summary>
+    private sealed class StoredVoice : ITeamMemberPresentations
+    {
+        internal string Speech { get; set; } = "{}";
+
+        public TeamMemberPresentationLookup For(string workspaceId, string? projectId) => new(new Dictionary<string, string>
+        {
+            [new TeamScope(workspaceId, projectId).Path] = $$"""
+                { "schemaVersion": 1, "members": ["quality-lead-agt"], "relations": [], "rights": [], "memberSettings": {
+                  "quality-lead-agt": { "presentation": { "answerLength": { "chat": 2, "alert": 1, "round": 2 }, "speech": {{Speech}} } } } }
+                """,
+        }, workspaceId, projectId);
     }
 
     [Fact]
@@ -259,7 +306,7 @@ public sealed class RoundSpeechEndpointTests : IDisposable
 
         // The project setting is off: a sample needs the key only.
         var first = await Sample(new { voice = "Puck" });
-        Assert.Equal(1.0, first.GetProperty("seconds").GetDouble());
+        Assert.Equal((1.0, SpeechEndpoints.SampleText), (first.GetProperty("seconds").GetDouble(), first.GetProperty("text").GetString()));
         Assert.Equal(HttpStatusCode.OK, (await client.GetAsync(first.GetProperty("url").GetString())).StatusCode);
         Assert.Equal(first.GetProperty("url").GetString(), (await Sample(new { voice = "Puck", style = " " })).GetProperty("url").GetString());
         Assert.Single(_google.Requests);
@@ -493,60 +540,5 @@ public sealed class RoundSpeechEndpointTests : IDisposable
     {
         foreach (var folder in new[] { _root, _keys })
             if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
-    }
-
-    /// <summary>Google's endpoint: keeps every request and answers one second of sound unless the test says otherwise.</summary>
-    private sealed class FakeGoogle : HttpMessageHandler
-    {
-        internal sealed record Request(string Url, string Key, string Body);
-        private readonly List<Request> _requests = [];
-        internal IReadOnlyList<Request> Requests { get { lock (_requests) return _requests.ToArray(); } }
-        internal IEnumerable<string?> Models => Requests.Select(request => JsonDocument.Parse(request.Body).RootElement.GetProperty("model").GetString());
-        internal Func<int, HttpResponseMessage> Answer { get; set; } = _ => Pcm();
-
-        internal async Task Requested(int count) => await Eventually(() => Task.FromResult(Requests.Count >= count));
-
-        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
-        {
-            var body = await request.Content!.ReadAsStringAsync(ct);
-            int number;
-            lock (_requests)
-            {
-                _requests.Add(new(request.RequestUri!.ToString(), request.Headers.GetValues(GeminiSpeechClient.KeyHeader).Single(), body));
-                number = _requests.Count;
-            }
-            return Answer(number);
-        }
-
-        internal static HttpResponseMessage Pcm() => Json(JsonSerializer.Serialize(new
-        {
-            steps = new object[]
-            {
-                new { type = "user_input" },
-                new
-                {
-                    type = "model_output",
-                    content = new[] { new { type = "audio", mime_type = "audio/L16;codec=pcm;rate=24000", data = Convert.ToBase64String(SpeechAudioTests.Tone(24_000, 0.5)) } },
-                },
-            },
-        }));
-
-        internal static HttpResponseMessage Json(string body) => new(HttpStatusCode.OK) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
-
-        internal static HttpResponseMessage Error(HttpStatusCode status, string body = "{}") => new(status) { Content = new StringContent(body) };
-    }
-
-    private sealed class CapturedLog : ILoggerProvider, ILogger
-    {
-        private readonly List<string> _lines = [];
-        internal IReadOnlyList<string> Lines { get { lock (_lines) return _lines.ToArray(); } }
-        public ILogger CreateLogger(string categoryName) => this;
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public bool IsEnabled(LogLevel logLevel) => true;
-        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
-        {
-            lock (_lines) _lines.Add(formatter(state, exception) + exception);
-        }
-        public void Dispose() { }
     }
 }

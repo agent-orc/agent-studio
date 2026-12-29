@@ -1,0 +1,12 @@
+<app-dialog [title]="title()" subtitle="A role without a member shows the picture a new member would start with." widthTier="lg" testid="look-roles"
+            (closeRequest)="closeRequest.emit()" (backdropClick)="closeRequest.emit()">
+  <ul>
+    @for (role of roles(); track role.id) {
+      <li [attr.data-testid]="'look-role-' + role.id">
+        <img [src]="role.image" alt="" width="88" height="88" />
+        <b>{{ role.title }}</b>
+        <small>{{ role.holder ?? 'No member' }}</small>
+      </li>
+    }
+  </ul>
+</app-dialog>

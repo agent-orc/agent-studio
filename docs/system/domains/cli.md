@@ -73,6 +73,62 @@ reset parsing and capability admission; see the
   `frontend/src/app/components/cli-model-selector/`: CLI status, usage, quota,
   and model UI.
 
+## Web access of a run
+
+A run that Studio starts reads the web only when its card allows it with
+`allowWebAccess`. Runs of an older runner and runs without a claim from Studio
+follow [the rollout rules](#rollout-of-the-web-access-level). The
+backend decides the level (`RunWebAccess.Decide`), the launch enforces it
+(`RunWebAccess.Narrow`), and the run record stores it as `webAccess`: `no web`,
+`web, read only` or `web, may change files`. The level covers the tools of the
+CLI: a shell command such as `curl` can still reach the network, so the level is
+not a network block.
+
+| Mode | `allowWebAccess` | Level | Tools for Claude | Tools for Codex |
+|---|---|---|---|---|
+| Coding | off | `no web` | All tools except `WebSearch` and `WebFetch` | All tools except web search |
+| Coding | on | `web, may change files` | All tools | All tools |
+| Research | off | `no web` | All tools except `WebSearch` and `WebFetch` | All tools except web search |
+| Research | on | `web, read only` | `Read`, `Grep`, `Glob`, `WebSearch`, `WebFetch`, and `Write` and `Edit` in the results folder only. No shell and no MCP server | Web search and a shell that writes only in the results folder and has no network. No user configuration, plugins, apps or MCP servers |
+
+- "All tools" means what the permission mode of the project allows.
+- Planning and concept cards follow the Coding rows.
+- A `web, read only` run writes its report to `results/report.html` and its
+  summary to `results/status.md`. That folder is its only writing path. Codex
+  therefore starts in the results folder and Claude in the checkout.
+- Such a Claude run loads no user or repository settings, because a permission
+  rule there could allow more. The prompt tells it to read `AGENTS.md` first.
+- For `web, may change files` the card page and the run record say: "This run may
+  read the web and change files."
+- When a launch carries unexpected tool flags, the start stops with an error. It
+  never continues with more tools than the card allows.
+- Gemini runs (`agy`) have no switch for their web tools, so their level is
+  always `web, may change files`.
+- A run record from before AGT-5655, or from a runner that does not enforce the
+  level yet, has no level.
+
+### Rollout of the web access level
+
+A runner enforces the level when its claim reports `enforcesWebAccess: true`,
+which every runner from AGT-5655 on does. The server update alone changes nothing
+on a host. Until the runner of the host is updated:
+
+- Studio does not offer it a research card with `allowWebAccess`. The card stays
+  in Ready with the refusal `runner-version-outdated`, whose reason names the
+  version the runner needs. Other cards are still offered, and runs in progress
+  continue.
+- Its other runs keep the old rules: Claude has `WebSearch` and `WebFetch`
+  whatever the card says, and Codex follows the second row below.
+
+What decides the web search of Codex:
+
+| Start of the run | Web search is on when |
+|---|---|
+| Studio claim, current runner | The card has `allowWebAccess`. The host list has no effect |
+| Studio claim, older runner | The card has `allowWebAccess`, or `RUNNER_CODEX_WEB_TASKS` names the card |
+| Task Server claim | `RUNNER_CODEX_WEB_TASKS` names the card, because this claim does not carry the setting of the card |
+| Direct start with `--task` | `RUNNER_CODEX_WEB_TASKS` names the card, because a direct start does not carry the setting of the card |
+
 ## Tool groups in detached Codex coding runs
 
 Detached Codex coding launches omit image generation and web search by default.
@@ -85,11 +141,13 @@ On the coding runner, set either environment variable independently in its
 service environment. Each takes a comma-separated list of task keys or `*` for
 all tasks. For example, set `RUNNER_CODEX_IMAGE_TASKS=AGT-123,AGT-124` for
 image generation on those two cards and `RUNNER_CODEX_WEB_TASKS=AGT-124` for web
-search on the second card. The Studio `/api/runner/claim` route also carries
-the card's `allowWebAccess` opt-in. Runners claiming directly from Task Server
-use the service environment lists. An opted-in group uses the runner account's normal
+search on the second card. `RUNNER_CODEX_WEB_TASKS` counts only where the card
+does not decide; see
+[what decides the web search of Codex](#rollout-of-the-web-access-level).
+An opted-in group uses the runner account's normal
 Codex settings and provider capabilities. Set both variables to `*` to use the
-normal tool configuration for all detached Codex coding launches.
+normal tool configuration for all Codex coding runs claimed directly from Task
+Server.
 
 Every detached Codex coding launch also passes `-c approval_policy="never"`.
 Since codex-cli 0.174, `codex exec` uses the configured approval policy

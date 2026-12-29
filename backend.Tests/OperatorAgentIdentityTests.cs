@@ -45,7 +45,7 @@ public sealed class OperatorAgentIdentityTests : IDisposable
     }
 
     /// <summary>The Owner's session after a fresh second-factor step-up, as a grant change requires.</summary>
-    private HumanPrincipal SteppedUpOwner()
+    private HumanPrincipal SteppedUpOwner(string action)
     {
         var owner = _store.AuthenticateSession(_ownerSession)!;
         if (_totpSecret is null)
@@ -55,8 +55,7 @@ public sealed class OperatorAgentIdentityTests : IDisposable
             owner = _store.AuthenticateSession(_ownerSession)!;
         }
         _clock.Advance(TimeSpan.FromSeconds(30));
-        _store.VerifyStepUp(owner, SecondFactorCodes.CurrentTotp(_totpSecret, _clock.GetUtcNow().UtcDateTime));
-        return owner;
+        return _store.ConfirmStepUp(owner, action, SecondFactorCodes.CurrentTotp(_totpSecret, _clock.GetUtcNow().UtcDateTime));
     }
 
     [Fact]
@@ -210,8 +209,8 @@ public sealed class OperatorAgentIdentityTests : IDisposable
         var withoutWindow = await Run("POST", pattern, path, session.Secret, "{}");
         Assert.Equal(OperatorPolicyReasons.ApprovalRequired, withoutWindow.Error);
 
-        var credential = _store.IssueBreakGlassCredential(SteppedUpOwner());
-        _store.OpenBreakGlassWindow(SteppedUpOwner(), credential, [session.Session.Id], 2, "sample-project");
+        var credential = _store.IssueBreakGlassCredential(SteppedUpOwner(StepUpActions.BreakGlassCredentialIssue));
+        _store.OpenBreakGlassWindow(SteppedUpOwner(StepUpActions.BreakGlassWindowOpen), credential, [session.Session.Id], 2, "sample-project");
         var duringWindow = await Run("POST", pattern, path, session.Secret, "{}");
         Assert.True(duringWindow.Called);
         Assert.True(Assert.IsType<OperatorPolicyDecision>(

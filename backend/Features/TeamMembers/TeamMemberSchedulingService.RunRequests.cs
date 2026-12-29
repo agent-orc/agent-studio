@@ -46,7 +46,7 @@ public sealed partial class TeamMemberSchedulingService
             if (state.RunRequests.TryGetValue(activation.InstanceId ?? activation.TeamMemberId, out var request))
                 return (request, null, false);
             var run = state.Receipts.Where(row => Owns(activation, row) && (row.State != TeamMemberOccurrenceStates.Waiting
-                    || row.WindowEndUtc.AddDays(7) > now && row.DescriptorRevision == activation.DescriptorRevision))
+                    || row.WindowEndUtc.AddDays(7) > now && activation.Continues(row.DescriptorRevision)))
                 .OrderByDescending(row => IsOpen(row) && row.TriggerKinds.Contains(ManualRunTrigger))
                 .ThenByDescending(row => row.CreatedAtUtc).ThenByDescending(row => row.WindowEndUtc).FirstOrDefault();
             return (null, run, run is not null && state.PendingReports?.ContainsKey(run.Key) == true);

@@ -15,7 +15,9 @@ public static class StudioResponseHeaderPolicy
     /// here only for the parity test. The shell keeps <c>'unsafe-inline'</c>:
     /// sandboxed <c>srcdoc</c> frames inherit this policy and run the inline
     /// scripts of repository HTML on their opaque origin, and the production
-    /// index loads its stylesheet through an inline <c>onload</c>.
+    /// index loads its stylesheet through an inline <c>onload</c>. The one foreign
+    /// address in <c>connect-src</c> is the voice conversation of the morning round
+    /// (AGT-5520), off until the Owner stores a key and switches it on.
     /// </summary>
     public const string FrontendShellContentSecurityPolicy =
         "default-src 'self'; " +
@@ -24,7 +26,7 @@ public static class StudioResponseHeaderPolicy
         "img-src 'self' data: blob:; " +
         "font-src 'self' data:; " +
         "media-src 'self' data: blob:; " +
-        "connect-src 'self'; " +
+        "connect-src 'self' wss://generativelanguage.googleapis.com; " +
         "frame-src 'self'; " +
         "worker-src 'self'; " +
         "object-src 'none'; " +
@@ -49,6 +51,8 @@ public static class StudioResponseHeaderPolicy
         ["text/html", "application/xhtml+xml", "image/svg+xml", "text/xml", "application/xml"];
 
     public const string PermissionsPolicy = "camera=(), microphone=(), geolocation=(), payment=(), usb=()";
+    /// <summary>The policy of the static shell: only Studio's own pages may ask for the microphone (AGT-5520).</summary>
+    public const string FrontendShellPermissionsPolicy = "camera=(), microphone=(self), geolocation=(), payment=(), usb=()";
     public const string StrictTransportSecurity = "max-age=31536000; includeSubDomains";
 
     /// <summary>The policy for a response without its own, by media type.</summary>

@@ -1,4 +1,6 @@
-import { stepUpMessage } from '../../../services/step-up-error';
+import { STEP_UP_ACTIONS, sendConfirmed, type StepUpAction, type StepUpRequestContent } from '../../../models/step-up.model';
+import { needsStepUp, stepUpMessage } from '../../../services/step-up-error';
+import { StepUpRequestsService } from '../../../services/step-up-requests.service';
 import { HttpClient, HttpErrorResponse, HttpParams } from '@angular/common/http';
 import { Injectable, inject, signal } from '@angular/core';
 import { firstValueFrom, type Observable } from 'rxjs';
@@ -29,6 +31,7 @@ type LoadState = 'idle' | 'loading' | 'ready' | 'denied' | 'error';
 @Injectable({ providedIn: 'root' })
 export class OperatorAgentsService {
   private readonly http = inject(HttpClient);
+  private readonly stepUp = inject(StepUpRequestsService);
   private activityRequest = 0;
   private agentsRequest = 0;
   private agentsInFlight = 0;
@@ -110,10 +113,14 @@ export class OperatorAgentsService {
     return this.loadActivity();
   }
 
+  rearmRequest(agentId: string, sessionId: string, classId: string): StepUpRequestContent {
+    return { method: 'POST', url: `${OPERATORS}/${encodeURIComponent(agentId)}/sessions/${encodeURIComponent(sessionId)}/rearm`, body: { classId } };
+  }
+
   async rearm(agentId: string, sessionId: string, classId: string): Promise<boolean> {
     this.busy.set(true); this.error.set(null);
     try {
-      await firstValueFrom(this.http.post(`${OPERATORS}/${encodeURIComponent(agentId)}/sessions/${encodeURIComponent(sessionId)}/rearm`, { classId }));
+      await firstValueFrom(sendConfirmed(this.http, this.rearmRequest(agentId, sessionId, classId)));
       await this.load();
       return true;
     } catch (failure: unknown) {
@@ -150,12 +157,14 @@ export class OperatorAgentsService {
 
   startSession(agentId: string, name: string, lifetimeHours: number): Promise<OneTimeOperatorSession | null> {
     return this.mutate(this.http.post<OneTimeOperatorSession>(
-      `${OPERATORS}/${encodeURIComponent(agentId)}/sessions`, name ? { name, lifetimeHours } : { lifetimeHours }));
+      `${OPERATORS}/${encodeURIComponent(agentId)}/sessions`, name ? { name, lifetimeHours } : { lifetimeHours }),
+      [STEP_UP_ACTIONS.operatorSessionStart, `You confirm: start a session of ${this.agentName(agentId)} for ${hours(lifetimeHours)}.`]);
   }
 
   renewSession(agentId: string, sessionId: string, lifetimeHours: number): Promise<OperatorSession | null> {
     return this.mutate(this.http.post<OperatorSession>(
-      `${OPERATORS}/${encodeURIComponent(agentId)}/sessions/${encodeURIComponent(sessionId)}/renew`, { lifetimeHours }));
+      `${OPERATORS}/${encodeURIComponent(agentId)}/sessions/${encodeURIComponent(sessionId)}/renew`, { lifetimeHours }),
+      [STEP_UP_ACTIONS.operatorSessionRenew, `You confirm: renew a session of ${this.agentName(agentId)} for ${hours(lifetimeHours)}.`]);
   }
 
   /** Forgets a device: its sessions end, and a later sign-in with its key counts as an unknown device. */
@@ -206,12 +215,22 @@ export class OperatorAgentsService {
     }
   }
 
-  /** Runs one mutation, then reloads the agents and an already open activity view. */
-  private async mutate<T>(request: Observable<T>): Promise<T | null> {
+  private agentName(agentId: string): string {
+    return this.agents().find(agent => agent.id === agentId)?.name ?? agentId;
+  }
+
+  /**
+   * Runs one mutation, then reloads the agents and an already open activity
+   * view. One that starts or extends a session names what the person confirms;
+   * closing that dialog ends it without an error.
+   */
+  private async mutate<T>(request: Observable<T>, confirmation?: readonly [action: StepUpAction, sentence: string]): Promise<T | null> {
     this.busy.set(true);
     this.error.set(null);
     try {
-      const result = await firstValueFrom(request);
+      const sent = confirmation ? await this.stepUp.send(request, ...confirmation) : { value: await firstValueFrom(request) };
+      if (!sent) return null;
+      const result = sent.value;
       await Promise.all([this.load(), this.activityState() === 'idle' ? Promise.resolve() : this.loadActivity()]);
       return result;
     } catch (failure: unknown) {
@@ -228,6 +247,7 @@ export class OperatorAgentsService {
    * finds no record is an ordinary error.
    */
   private refused(failure: unknown, missingHides = true): boolean {
+    if (needsStepUp(failure)) return false;
     const status = failure instanceof HttpErrorResponse ? failure.status : 0;
     if (status !== 401 && status !== 403 && !(missingHides && status === 404)) return false;
     this.agentsRequest++;
@@ -239,4 +259,8 @@ export class OperatorAgentsService {
     this.activityState.set('denied');
     return true;
   }
+}
+
+function hours(count: number): string {
+  return count === 1 ? '1 hour' : `${count} hours`;
 }

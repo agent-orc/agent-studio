@@ -30,14 +30,16 @@
 #       the old credential now carries a revokedAt. The one-time secret is read
 #       into a shell variable and never written anywhere. Requires an owner
 #       session: export STUDIO_COOKIE (the __Host session cookie value) and
-#       STUDIO_CSRF (the CSRF token). The cryptographic fail-closed invariants
+#       STUDIO_CSRF (the CSRF token), and STUDIO_SECOND_FACTOR (a fresh
+#       authenticator or an unused recovery code), because a new credential is
+#       confirmed with a second factor. The cryptographic fail-closed invariants
 #       (old secret -> 401, new secret still claims) are additionally pinned by
 #       the deterministic RunbookRehearsalTests in backend.Tests.
 #
 # Usage:
 #   ./rehearse-runbooks.sh cert-selftest
 #   EVIDENCE_LOG=/var/log/agent-studio/runbook-rehearsal.log ./rehearse-runbooks.sh cert-check tasks.example.com
-#   STUDIO_COOKIE=... STUDIO_CSRF=... ./rehearse-runbooks.sh rotate https://tasks.example.com runner_abc123
+#   STUDIO_COOKIE=... STUDIO_CSRF=... STUDIO_SECOND_FACTOR=... ./rehearse-runbooks.sh rotate https://tasks.example.com runner_abc123
 set -euo pipefail
 
 EVIDENCE_LOG="${EVIDENCE_LOG:-./runbook-rehearsal-evidence.log}"
@@ -132,11 +134,19 @@ rotate() {
   local runner_id="${2:?usage: rehearse-runbooks.sh rotate <origin> <runner-id>}"
   : "${STUDIO_COOKIE:?export STUDIO_COOKIE with the owner __Host session cookie value}"
   : "${STUDIO_CSRF:?export STUDIO_CSRF with the owner CSRF token}"
+  : "${STUDIO_SECOND_FACTOR:?export STUDIO_SECOND_FACTOR with a fresh authenticator code or an unused recovery code}"
   log "rotate: begin (origin=$origin runner=$runner_id)"
 
   local cookie=(--cookie "__Host-agentstudio-session=$STUDIO_COOKIE")
   # Session changes need the CSRF token and a matching Origin (AGT-3230).
   local csrf=(-H "X-CSRF-Token: $STUDIO_CSRF" -H "Origin: $origin")
+
+  # 0) Confirm exactly the request of step 1. The code travels on stdin.
+  printf '{"code":"%s","purpose":{"action":"runner.credential.issue","method":"POST","path":"/api/auth/runners/%s/credentials","query":"","body":"{}"}}' \
+    "$STUDIO_SECOND_FACTOR" "$runner_id" \
+    | curl -fsS "${cookie[@]}" "${csrf[@]}" -X POST "$origin/api/auth/step-up" -H 'Content-Type: application/json' --data-binary @- >/dev/null \
+    || fail "second factor refused"
+  log "rotate: confirmed the new credential with a second factor"
 
   # 1) Mint an overlapping credential. The one-time secret stays in a variable
   #    and is never logged; only its non-secret credential id is recorded.

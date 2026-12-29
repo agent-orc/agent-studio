@@ -86,10 +86,13 @@ export const SUB_APPS: readonly SubAppManifest[] = [
       'POST /api/projects/{project}/morning-round/runs/plan',
       // The lanes of the cards a text names; the keys are the body.
       'POST /api/tasks/reference-status',
+      'GET /api/projects/{project}/voice-conversation',
+      'GET /api/runner/project:{project}/orchestrator-chat/lookups/{id}/events',
       // One open question; the detail takes its query as a body.
       'POST /api/operator/attention/detail',
       'GET /api/auth/iam/operator-approvals',
       'GET /api/decision-records/{id}',
+      'GET /api/workspaces/{workspaceId}/team-members/items/{item}',
       // Whether a member can answer here, and the project chat its answer comes from.
       'POST /api/runner/{chat}/orchestrator-chat/recipient',
       'GET /api/runner/{chat}/orchestrator-chat',
@@ -107,11 +110,16 @@ export const SUB_APPS: readonly SubAppManifest[] = [
       'POST /api/auth/iam/operator-approvals/{approval}/reject',
       'POST /api/decision-records/{id}/approve-team-hire',
       'POST /api/decision-records/{id}/revert',
+      'POST /api/workspaces/{workspaceId}/team-members/items/{item}/decision',
       // The second factor; which address answers depends on the server.
       'POST /api/auth/step-up',
       'POST /api/auth/passkeys/step-up-options',
       'POST /api/v1/studio/auth/step-up',
       'POST /api/v1/studio/auth/passkeys/step-up-options',
+      // The conversation of the Owner with a member; none of these changes work.
+      'POST /api/projects/{project}/morning-round/voice-session',
+      'POST /api/runner/project:{project}/orchestrator-chat/lookups',
+      'POST /api/runner/project:{project}/orchestrator-chat/lookups/{id}/stop',
       // A question to a member goes to the project chat, or into its queue while an answer runs.
       'POST /api/runner/{chat}/orchestrator-chat/turns',
       'POST /api/runner/{chat}/orchestrator-chat/turns/{turn}/stop',
@@ -125,6 +133,49 @@ export const SUB_APPS: readonly SubAppManifest[] = [
     ],
     phone: true,
     load: () => import('./morning-round/morning-round').then(m => m.MorningRoundComponent),
+  },
+  {
+    id: 'look-and-voice',
+    name: 'Look and voice',
+    // A person who speaks.
+    icon: [
+      'M6 8a3.5 3.5 0 1 0 7 0a3.5 3.5 0 1 0 -7 0',
+      'M3 20v-1a5 5 0 0 1 5 -5h3a5 5 0 0 1 5 5v1',
+      'M16.5 5.5a4 4 0 0 1 0 5',
+      'M19 3a8 8 0 0 1 0 10',
+    ],
+    owner: 'Design lead',
+    state: 'experiment',
+    since: '2026-12-28',
+    reviewOn: '2027-01-25',
+    reads: [
+      ...STUDIO_READS,
+      // The teams of the picker; which address answers depends on the server.
+      'GET /api/v1/workspaces',
+      'GET /api/workspaces',
+      // The team file with its members and the roles of the catalogue.
+      'POST /api/projects/{project}/team/load',
+      'POST /api/workspaces/{workspaceId}/team/load',
+      'POST /api/projects/{project}/team/presentation/versions',
+      'POST /api/workspaces/{workspaceId}/team/presentation/versions',
+      'GET /api/workspaces/{workspaceId}/portraits/{sha256}',
+      // The spoken text of today, whether voices can be heard, and the sound files.
+      'GET /api/projects/{project}/morning-round/speech',
+      'GET /api/workspace/speech',
+      'GET /api/workspace/speech/sounds/{id}',
+    ],
+    actions: [
+      // "Try it": the model of the member answers. It stores its token usage only.
+      'POST /api/workspaces/{workspaceId}/team-members/{memberId}/presentation/samples',
+      // The sample of a voice, after a click on its play button.
+      'POST /api/workspace/speech/sample',
+      // Both only after "Save": the new pictures, then the team file once.
+      'PUT /api/workspaces/{workspaceId}/portraits/{sha256}',
+      'POST /api/projects/{project}/team/publish',
+      'POST /api/workspaces/{workspaceId}/team/publish',
+    ],
+    phone: true,
+    load: () => import('./look-and-voice/look-and-voice').then(m => m.LookAndVoiceComponent),
   },
 ];
 

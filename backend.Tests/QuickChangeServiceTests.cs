@@ -37,6 +37,8 @@ public sealed partial class QuickChangeServiceTests : IDisposable
     private DateTime Now => _clock.GetUtcNow().UtcDateTime;
     private readonly List<DeployJob> _jobs = [];
     private WebApplicationFactory<Program>? _factory;
+    /// <summary>AGT-5570: the project the running Studio is built from, when a test configures one.</summary>
+    private string? _sourceOfStudio;
 
     public QuickChangeServiceTests()
     {
@@ -202,7 +204,7 @@ public sealed partial class QuickChangeServiceTests : IDisposable
     private string Folder(string key) => Path.Combine(_root, "demo-tasks", TaskStates.AutoReview, key);
 
     /// <summary>A marked card whose coding run has delivered; origin has the delivery, as after a remote run.</summary>
-    private string Deliver(string key, Action change, string start = "develop")
+    private string Deliver(string key, Action change, string start = "develop", string target = "beta")
     {
         Git("checkout", "-q", "-b", "runner/host/" + key, start);
         var from = Git("rev-parse", "HEAD").Trim();
@@ -214,7 +216,7 @@ public sealed partial class QuickChangeServiceTests : IDisposable
         File.WriteAllText(Path.Combine(folder, "task.json"), JsonSerializer.Serialize(new
         {
             id = key, key, title = "Card " + key, state = TaskStates.AutoReview, agent = "claude",
-            mode = TaskModes.Coding, quick = new { target = "beta", by = "owner", at = Now },
+            mode = TaskModes.Coding, quick = new { target, by = "owner", at = Now },
         }));
         File.WriteAllText(Path.Combine(folder, "prompt.md"), "fixture");
         ReviewSubjectStore.Write(folder, new ReviewSubjectRecord
@@ -267,6 +269,7 @@ public sealed partial class QuickChangeServiceTests : IDisposable
             builder.UseSetting("WatchPaths:0:RootPath", _repo);
             builder.UseSetting("WatchPaths:0:RepositoryPath", _repo);
             builder.UseSetting("Logging:BackendFile:LogDirectory", Path.Combine(_root, "logs"));
+            if (_sourceOfStudio is not null) builder.UseSetting("InstanceDeploy:SourceProject", _sourceOfStudio);
             builder.ConfigureTestServices(services =>
             {
                 TestHostFactory.RemoveBackgroundHostedServices(services);

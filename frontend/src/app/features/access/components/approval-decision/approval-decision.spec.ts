@@ -44,6 +44,10 @@ describe('ApprovalDecisionComponent', () => {
     expect(service.decide).not.toHaveBeenCalled();
     expect(find('approval-approve')).toBeNull();
     expect(host.querySelector('app-owner-step-up')?.textContent).toContain('Verify and reject');
+    expect(find('step-up-action')?.textContent).toBe('You confirm: deny Delete data for studio-operator: Delete card AGT-12.');
+    expect(fixture.componentInstance.purpose()).toMatchObject({
+      action: 'operator-approval.decide', method: 'POST', url: '/api/auth/iam/operator-approvals/apr_wait/reject', body: {},
+    });
     await fixture.componentInstance.verified();
     expect(service.decide).toHaveBeenCalledExactlyOnceWith('apr_wait', 'reject', '');
   });

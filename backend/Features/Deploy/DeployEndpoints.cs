@@ -14,6 +14,7 @@ public static class DeployEndpoints
             deploy.DeploySettings(projectName) is { } settings
                 ? Results.Ok(new { settings.DeployClass, settings.HoldAutomatic,
                     settings.QuickChanges, settings.QuickChangesNote, settings.BetaReleaseBy,
+                    settings.QuickChangeGoal, settings.QuickChangeHoldLine,
                     CanEdit = Actor(context, projectName).ApprovalRole == "Owner" })
                 : UnknownProject(projectName));
 
@@ -21,10 +22,34 @@ public static class DeployEndpoints
             DeployService deploy) => Respond(deploy.SaveDeploySettings(projectName, request, Actor(context, projectName))));
 
         project.MapBetaReleaseEndpoints();
+        project.MapQuickWishEndpoints();
 
         // AGT-5565: the quick changes of the project and how far each one came, newest first.
         project.MapGet("/quick-changes", (string projectName, QuickChangeService quick) =>
             quick.Records(projectName) is { } value ? Results.Ok(value) : UnknownProject(projectName));
+
+        // AGT-5585: how sure the live version of each target is while quick changes are open.
+        project.MapGet("/quick-changes/figure", (string projectName, QuickChangeFigures figures) =>
+            figures.Read(projectName) is { } value ? Results.Ok(value) : UnknownProject(projectName));
+
+        // AGT-5568: the live quick changes that a deploy of this commit would remove. Never 204: that
+        // is how an older server answers this path, through the route of one card.
+        project.MapGet("/quick-changes/missing", (string projectName, string? target, string? commit,
+            DeployService deploy, MissingQuickChanges quick) =>
+        {
+            if (!QuickMarkTargets.IsValid(target))
+                return Results.BadRequest(new { error = "Send target=beta or target=master." });
+            if (!AgentStudio.Review.ReviewSubjectStore.IsValidResultSha(commit))
+                return Results.BadRequest(new { error = "Send commit as a full 40-character commit." });
+            if (deploy.ResolveDeploySettingsProject(projectName) is not { } name) return UnknownProject(projectName);
+            // 503 is an answer a client repeats; it must never read as "nothing missing".
+            if (quick.Published(name, target!, commit!) is not { } answer)
+                return Results.Json(new { error = MissingQuickChanges.Comparing(commit!) },
+                    statusCode: StatusCodes.Status503ServiceUnavailable);
+            return answer.Missing is { } missing
+                ? Results.Ok(new { project = name, target, commit, missing })
+                : Results.Conflict(new { error = MissingQuickChanges.Unreadable(target!, commit!) });
+        });
 
         // AGT-5566: the quick change of one card, 204 while there is none, and the pictures of its short check.
         project.MapGet("/quick-changes/{cardKey}", (string projectName, string cardKey, QuickChangeService quick) =>

@@ -101,18 +101,36 @@ internal sealed partial class DesignWalkCapture(IConfiguration configuration)
 
     internal async Task RunAsync(string id, CancellationToken ct)
     {
-        var start = new ProcessStartInfo("bash")
+        var exit = await RunInCheckoutAsync(Checkout!, "bash",
+            ["frontend/scripts/run-prebuilt-e2e.sh", "e2e/visual-evidence/design-walk.spec.ts"],
+            new Dictionary<string, string>
+            {
+                ["PW_E2E_PROFILE"] = "demo",
+                ["DESIGN_WALK_ID"] = id,
+                ["DESIGN_WALK_OUTPUT"] = Path.Combine(ArtifactRoot!, id),
+            }, TimeSpan.FromMinutes(25), "Design walk capture", ct);
+        if (exit != 0 || !Published(id))
+            throw new IOException($"Design walk capture did not publish its bundle (exit {exit}).");
+    }
+
+    /// <summary>
+    /// Runs a browser capture of the develop checkout and returns its exit code. The process tree
+    /// ends with the timeout or the caller. AGT-5639: the page speed measurement runs the same way.
+    /// </summary>
+    internal static async Task<int> RunInCheckoutAsync(string checkout, string command, IReadOnlyList<string> arguments,
+        IReadOnlyDictionary<string, string> environment, TimeSpan limit, string subject, CancellationToken ct)
+    {
+        var start = new ProcessStartInfo(command)
         {
-            WorkingDirectory = Checkout!,
+            WorkingDirectory = checkout,
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         };
-        start.ArgumentList.Add("frontend/scripts/run-prebuilt-e2e.sh");
-        start.ArgumentList.Add("e2e/visual-evidence/design-walk.spec.ts");
+        foreach (var argument in arguments) start.ArgumentList.Add(argument);
         // The build and browser need host tools and caches. Keep installation
-        // settings and credentials out of the isolated demo processes.
+        // settings and credentials out of the browser processes.
         var inherited = start.Environment.ToArray();
         start.Environment.Clear();
         var allowed = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -122,12 +140,10 @@ internal sealed partial class DesignWalkCapture(IConfiguration configuration)
         };
         foreach (var pair in inherited.Where(pair => allowed.Contains(pair.Key)))
             start.Environment[pair.Key] = pair.Value;
-        start.Environment["PW_E2E_PROFILE"] = "demo";
-        start.Environment["DESIGN_WALK_ID"] = id;
-        start.Environment["DESIGN_WALK_OUTPUT"] = Path.Combine(ArtifactRoot!, id);
-        using var process = Process.Start(start) ?? throw new IOException("Design walk capture could not start.");
+        foreach (var pair in environment) start.Environment[pair.Key] = pair.Value;
+        using var process = Process.Start(start) ?? throw new IOException($"{subject} could not start.");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(TimeSpan.FromMinutes(25));
+        timeout.CancelAfter(limit);
         var stdout = process.StandardOutput.BaseStream.CopyToAsync(Stream.Null, timeout.Token);
         var stderr = process.StandardError.BaseStream.CopyToAsync(Stream.Null, timeout.Token);
         try
@@ -137,13 +153,12 @@ internal sealed partial class DesignWalkCapture(IConfiguration configuration)
         catch (OperationCanceledException)
         {
             try { process.Kill(entireProcessTree: true); }
-            catch (InvalidOperationException ex) { SilentCatch.Note(ex, "Design walk capture process already exited."); }
+            catch (InvalidOperationException ex) { SilentCatch.Note(ex, $"{subject} process already exited."); }
             await process.WaitForExitAsync(CancellationToken.None);
             ct.ThrowIfCancellationRequested();
-            throw new TimeoutException("Design walk capture timed out.");
+            throw new TimeoutException($"{subject} timed out.");
         }
-        if (process.ExitCode != 0 || !Published(id))
-            throw new IOException($"Design walk capture did not publish its bundle (exit {process.ExitCode}).");
+        return process.ExitCode;
     }
 
     private sealed record WalkRoutes(int Width, int Height, IReadOnlyList<WalkView> Views);

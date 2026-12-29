@@ -1,8 +1,9 @@
 import { HttpClient } from '@angular/common/http';
 import { SettingGroupComponent } from '@studio/ui/components/setting-group/setting-group.component';
 import { SettingRowComponent } from '@studio/ui/components/setting-row/setting-row.component';
-import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, computed, effect, inject, input, signal, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { serverMessage } from '../../services/project-deploy-data.service';
 import type { DeployClass } from '../../state/deploy-area.model';
 
 type QuickChanges = 'off' | 'beta' | 'beta-and-master';
@@ -14,6 +15,9 @@ interface DeploySettings {
   quickChanges: QuickChanges;
   quickChangesNote: string | null;
   betaReleaseBy: BetaReleaseBy;
+  /** In percent; an older server has neither value. */
+  quickChangeGoal?: number;
+  quickChangeHoldLine?: number;
   canEdit: boolean;
 }
 
@@ -37,6 +41,9 @@ export class DeployClassSettingsComponent {
   protected readonly ownerOnly = computed(() => (this.pickedClass() ?? this.settings()?.deployClass) === 'K3');
   protected readonly releaseBy = computed<BetaReleaseBy>(() => this.ownerOnly() ? 'owner'
     : this.pickedReleaseBy() ?? this.settings()?.betaReleaseBy ?? 'owner');
+  /** Absent while the server has no such settings. */
+  private readonly goalField = viewChild<ElementRef<HTMLInputElement>>('goal');
+  private readonly holdLineField = viewChild<ElementRef<HTMLInputElement>>('holdLine');
   readonly message = signal('');
   readonly error = signal('');
 
@@ -58,12 +65,20 @@ export class DeployClassSettingsComponent {
   save(deployClass: DeployClass, holdAutomatic: boolean, quickChanges: QuickChanges): void {
     const current = this.settings();
     if (!current?.canEdit || this.saving()) return;
+    const goal = this.goalField()?.nativeElement;
+    const holdLine = this.holdLineField()?.nativeElement;
+    const limits = goal && holdLine ? { quickChangeGoal: goal.valueAsNumber, quickChangeHoldLine: holdLine.valueAsNumber } : {};
+    if (Object.values(limits).some(value => !Number.isInteger(value))) {
+      this.message.set('');
+      this.error.set('Enter the goal and the hold line as whole numbers from 50 to 99.');
+      return;
+    }
     const project = this.projectName();
     this.saving.set(true);
     this.error.set('');
     this.message.set('');
     this.http.put<Omit<DeploySettings, 'canEdit'>>(this.url(project), {
-      deployClass, holdAutomatic, quickChanges, betaReleaseBy: this.releaseBy(),
+      deployClass, holdAutomatic, quickChanges, betaReleaseBy: this.releaseBy(), ...limits,
     })
       .pipe(takeUntilDestroyed(this.destroy)).subscribe({
         next: value => {
@@ -72,10 +87,10 @@ export class DeployClassSettingsComponent {
           this.saving.set(false);
           this.message.set('Deploy settings saved.');
         },
-        error: () => {
+        error: (error: unknown) => {
           if (this.projectName() !== project) return;
           this.saving.set(false);
-          this.error.set('Deploy settings could not be saved.');
+          this.error.set(serverMessage(error) ?? 'Deploy settings could not be saved.');
         },
       });
   }

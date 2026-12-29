@@ -334,7 +334,7 @@ test.describe('Board card move menu (AGT-3588)', () => {
 
   test('automatic Ready sort disables queue moves and the card button', async ({ page }) => {
     await installBoardMocks(page, 0);
-    await page.route('**/api/projects/settings', async route => {
+    await page.route('**/api/projects/settings*', async route => {
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
         [FIXTURE_PROJECT]: { laneSortStrategies: { '2-ready': 'newest-first' } },
       }) });

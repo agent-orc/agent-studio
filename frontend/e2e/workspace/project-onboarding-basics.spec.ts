@@ -134,7 +134,7 @@ async function mockBootApis(page: Page, currentProject: () => ProjectFixture): P
     if (route.request().method() !== 'GET') return route.continue();
     return fulfillJson(route, [currentProject()]);
   });
-  await page.route('**/api/projects/settings', (route) => fulfillJson(route, {
+  await page.route('**/api/projects/settings*', (route) => fulfillJson(route, {
     [currentProject().displayName]: {
       maxParallelism: 1,
       pickupMode: 'auto',
@@ -189,6 +189,7 @@ async function mockBootApis(page: Page, currentProject: () => ProjectFixture): P
     return fulfillJson(route, { enabled: false, dailyCap: 10, canEdit: true });
   });
   await page.route('**/api/projects/*/green-deploy-release', route => fulfillJson(route, { enabled: false, canEdit: true }));
+  await page.route('**/api/projects/*/voice-conversation', route => fulfillJson(route, { enabled: false, keyStored: false, canEdit: true }));
   await page.route('**/api/projects/*/morning-round/speech/setting', route => fulfillJson(route, { enabled: false, canEdit: false }));
   await page.route('**/api/projects/*/workload-identity/targets', route => fulfillJson(route, []));
   await page.route('**/api/projects/*/cli-modes', (route) => fulfillJson(route, {
@@ -393,7 +394,7 @@ test.describe('project onboarding and editable project basics', () => {
     const first = existingProject();
     let created: ProjectFixture | null = null;
     const allProjects = () => created ? [first, created] : [first];
-    await page.route('**/api/projects/settings', route => fulfillJson(route, Object.fromEntries(allProjects().map(item => [item.displayName, {
+    await page.route('**/api/projects/settings*', route => fulfillJson(route, Object.fromEntries(allProjects().map(item => [item.displayName, {
       localCodingAdmitted: true, pickupMode: 'manual', executionLocation: 'agent-runner-01',
     }]))));
     // Deliberately keep watch paths stale, as they were in the playthrough.

@@ -5,7 +5,7 @@ import { RoundPlayerComponent, RoundPlayerService } from '../../../../round-play
 import { finishedMembers, objectionNote, writtenAt } from '../../models/round-day';
 import { roundHref } from '../../models/round-project';
 import { isRoundQuestion, roleOfQuestion } from '../../models/round-question';
-import { ready } from '../../models/round-seat';
+import { portraitOf, ready } from '../../models/round-seat';
 import { deadlineText, shortMoment } from '../../models/round-text';
 import { roundTile } from '../../models/round-tile';
 import { MorningRoundService } from '../../services/morning-round.service';
@@ -32,6 +32,9 @@ export class RoundBoardComponent {
   private readonly questions = inject(DecideListService);
   private readonly now = inject(NowTickService).now;
   private readonly player = inject(RoundPlayerService);
+
+  /** The newest round, for the page around the board. */
+  readonly day = this.board.dayPart;
 
   protected readonly tiles = computed(() => {
     const project = this.round.project();
@@ -63,10 +66,18 @@ export class RoundBoardComponent {
   protected readonly objections = computed(() => this.board.run() ? null : objectionNote(this.board.day(), new Date(this.now())));
 
   /**
-   * The project whose round can be played. A run replaces the texts, so the players leave
-   * for as long as it writes and read the spoken round again when they return.
+   * The project whose round can be played. A run replaces the texts, so the players leave until
+   * the last member has written, and read the new sound when they return. That the members read
+   * each other afterwards changes no text.
    */
-  protected readonly spokenProject = computed(() => this.board.run() ? null : this.round.project()?.name ?? null);
+  protected readonly spokenProject = computed(() => {
+    const run = this.board.run();
+    return run && finishedMembers(run) < run.members.length ? null : this.round.project()?.name ?? null;
+  });
+  protected readonly portraits = computed(() => Object.fromEntries(this.round.seats().flatMap(seat => {
+    const member = ready(seat.member);
+    return member ? [[member.id, portraitOf(seat)]] : [];
+  })));
   protected readonly names = computed(() => Object.fromEntries(this.round.seats().flatMap(seat => {
     const member = ready(seat.member);
     return member ? [[member.id, member.name]] : [];
@@ -97,7 +108,7 @@ export class RoundBoardComponent {
   private deadlineOf(roleId: string, now: Date): string | null {
     const project = this.round.project()!;
     const [first] = this.questions.items()
-      .flatMap(item => item.dueAt && isRoundQuestion(item, project) && roleOfQuestion(item) === roleId ? [item.dueAt] : [])
+      .flatMap(item => item.dueAt && isRoundQuestion(item, project) && roleOfQuestion(item, this.round.holders()) === roleId ? [item.dueAt] : [])
       .sort((a, b) => Date.parse(a) - Date.parse(b));
     return first ? deadlineText(first, now) : null;
   }

@@ -146,6 +146,9 @@ public sealed class PublicDemoReadOnlyEdgeTests(PublicDemoHostFixture shared) : 
             response.Headers.GetValues("Content-Security-Policy").Single().Split(';')[0].Trim());
         Assert.Equal("nosniff", response.Headers.GetValues("X-Content-Type-Options").Single());
         Assert.Equal("DENY", response.Headers.GetValues("X-Frame-Options").Single());
+        // The demo has no voice conversation: no microphone and no connection to another host.
+        Assert.Contains("connect-src 'self';", response.Headers.GetValues("Content-Security-Policy").Single(), StringComparison.Ordinal);
+        Assert.Equal("geolocation=(), camera=(), microphone=(), payment=()", response.Headers.GetValues("Permissions-Policy").Single());
 
         var setCookie = response.Headers.GetValues("Set-Cookie").Single(v =>
             v.StartsWith(PublicDemoViewerSessionStore.CookieName + "=", StringComparison.Ordinal));

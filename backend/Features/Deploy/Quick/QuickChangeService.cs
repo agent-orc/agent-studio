@@ -11,8 +11,8 @@ namespace AgentStudio.Deploy;
 /// It never touches the card, so review and integration go on unchanged.
 /// </summary>
 public sealed class QuickChangeService(DeployService deploy, DeployStore store, QuickChangeLiveVersion live,
-    TaskScannerService scanner, GitService git, ProjectSettingsService settings, TimeProvider clock,
-    ILogger<QuickChangeService> logger)
+    TaskScannerService scanner, GitService git, ProjectSettingsService settings, ProjectFaultRates rates,
+    TimeProvider clock, ILogger<QuickChangeService> logger)
 {
     /// <summary>How long a delivery that Git cannot read yet is retried before the change is refused.</summary>
     internal static readonly TimeSpan RetryFor = TimeSpan.FromMinutes(30);
@@ -20,7 +20,15 @@ public sealed class QuickChangeService(DeployService deploy, DeployStore store, 
     /// <summary>The completion route moves the card shortly before it records the delivery.</summary>
     internal static readonly TimeSpan RecordGrace = TimeSpan.FromMinutes(2);
 
+    private const string CodedAgain = "The card was coded again before Studio could prepare the quick change.";
+
     private readonly object _gate = new();
+
+    /// <summary>
+    /// Since when a waiting change fits. It could not start before, so its tries
+    /// count from here. After a restart they start again.
+    /// </summary>
+    private readonly Dictionary<(string Project, string CardKey), DateTime> _fitsSince = [];
 
     /// <summary>The records of a project, newest first; null for an unknown project.</summary>
     public IReadOnlyList<QuickChangeRecord>? Records(string project)
@@ -40,27 +48,98 @@ public sealed class QuickChangeService(DeployService deploy, DeployStore store, 
     {
         if (TaskModes.Normalize(card.Mode) != TaskModes.Coding || TaskKinds.IsDecision(card.Kind))
             return "Only a coding card can be a quick change.";
-        return TargetRefusal(card.ProjectName, target)
-            ?? (live.Read(card.ProjectName, target) is null ? NoLiveVersion(target) : null);
+        return TargetProblem(card.ProjectName, target);
     }
 
-    /// <summary>Prepares every marked card whose delivery is recorded and that has no record yet.</summary>
+    internal string? TargetProblem(string project, string target)
+        => TargetRefusal(project, target) ?? (live.Read(project, target) is null ? NoLiveVersion(target) : null);
+
+    internal IReadOnlyList<TaskInfo> MarkedCards(string project)
+        => scanner.GetResidentIdentityFacts().Where(card => card.ProjectName == project && card.Quick is not null && card.State != TaskStates.Archive).ToArray();
+
+    internal bool StillLive(QuickChangeRecord root, IReadOnlyList<(QuickChangeRecord Record, string Reason)> stack)
+    {
+        var tip = live.Read(root.Project, root.Target);
+        return QuickRollback.ContainsTip(stack, tip);
+    }
+
+    /// <summary>
+    /// AGT-5568: ends a change that waits, because its mark is being
+    /// removed. False when the change does not wait. A repeat after a failed
+    /// write of the card succeeds as well.
+    /// </summary>
+    public bool CancelWaiting(TaskInfo card)
+    {
+        if (Record(card.ProjectName, KeyOf(card)) is not { } record) return false;
+        return IsCancelled(record) || record.State == QuickChangeStates.Waiting
+            && store.SaveQuickChange(record with
+            {
+                State = QuickChangeStates.Refused, Reason = QuickChangePlaces.Cancelled,
+                States = [.. record.States, new(QuickChangeStates.Refused, Now)],
+            }, stored => stored?.State == QuickChangeStates.Waiting);
+    }
+
+    private static bool IsCancelled(QuickChangeRecord record)
+        => record is { State: QuickChangeStates.Refused, Reason: QuickChangePlaces.Cancelled };
+
+    /// <summary>
+    /// Prepares every marked card whose delivery is recorded and that has no
+    /// record yet, after the changes that wait, oldest first.
+    /// </summary>
     public void PrepareDelivered(CancellationToken ct = default)
     {
         lock (_gate)
         {
-            foreach (var project in scanner.ScanAllAutomationJobs().Where(card => card.Quick is not null)
+            foreach (var project in scanner.ScanAllAutomationJobsWithArchive().Where(card => card.Quick is not null)
                          .GroupBy(card => card.ProjectName, StringComparer.OrdinalIgnoreCase))
             {
-                var known = store.ReadQuickChanges(project.Key).Select(record => record.CardKey)
-                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
-                foreach (var card in project.Where(card => !known.Contains(KeyOf(card))))
+                var records = store.ReadQuickChanges(project.Key).ToDictionary(record => record.CardKey, StringComparer.OrdinalIgnoreCase);
+                var open = project.Select(card => (Card: card, Record: records.GetValueOrDefault(KeyOf(card))))
+                    .Where(item => item.Record is null ? item.Card.State != TaskStates.Archive
+                        : item.Record.State == QuickChangeStates.Waiting)
+                    .OrderBy(item => item.Record?.States[0].AtUtc ?? DateTime.MaxValue).ThenBy(item => item.Card.EnteredLaneAt);
+                // A waiting change that Git cannot read yet keeps its place, so that no younger one takes it.
+                var held = new Dictionary<string, int>(StringComparer.Ordinal);
+                var rate = new Lazy<decimal>(() => rates.Read(project.Key).Share);
+                var holdLine = new Lazy<int>(() => deploy.DeploySettings(project.Key)?.QuickChangeHoldLine
+                    ?? QuickChangeLimits.Default.HoldLine);
+                foreach (var (card, waiting) in open)
                 {
                     ct.ThrowIfCancellationRequested();
+                    var target = card.Quick!.Target;
                     try
                     {
-                        if (Prepare(card, ct) is not { } record) continue;
-                        store.SaveQuickChange(record);
+                        var percent = QuickChangePlaces.Percent(rate.Value, 1 + held.GetValueOrDefault(target)
+                            + QuickChangePlaces.Open(store.ReadQuickChanges(project.Key), target));
+                        var waitReason = percent < holdLine.Value ? QuickChangePlaces.Waiting(target, percent) : null;
+                        DateTime? fitsSince = null;
+                        if (waiting is not null)
+                        {
+                            var key = (project.Key, waiting.CardKey);
+                            if (waitReason is not null && card.State != TaskStates.Archive)
+                            {
+                                _fitsSince.Remove(key);
+                                if (waiting.Reason != waitReason)
+                                    store.SaveQuickChange(waiting with { Reason = waitReason },
+                                        stored => stored?.State == QuickChangeStates.Waiting);
+                                continue;
+                            }
+                            if (_fitsSince.TryAdd(key, Now)) logger.LogInformation(
+                                "quick-change card={CardKey} target={Target} fits again: {Percent} percent", waiting.CardKey, target, percent);
+                            fitsSince = _fitsSince[key];
+                            held[target] = held.GetValueOrDefault(target) + 1;
+                        }
+                        if ((waiting is null ? Prepare(card, waitReason, null, ct)
+                                : StartRefusal(card) ?? Prepare(card, waitReason, fitsSince, ct))
+                            is not { } record) continue;
+                        if (waiting is not null)
+                        {
+                            held[target]--;
+                            _fitsSince.Remove((project.Key, waiting.CardKey));
+                            record = record with { States = [.. waiting.States, .. record.States] };
+                        }
+                        // The mark can be removed during the preparation. Then the change stays cancelled.
+                        if (!store.SaveQuickChange(record, stored => stored?.State == waiting?.State)) continue;
                         logger.LogInformation(
                             "quick-change card={CardKey} target={Target} state={State} quickCommit={QuickCommit} base={BaseCommit} reason={Reason}",
                             record.CardKey, record.Target, record.State, record.QuickCommit, record.BaseCommit, record.Reason);
@@ -74,8 +153,19 @@ public sealed class QuickChangeService(DeployService deploy, DeployStore store, 
         }
     }
 
+    /// <summary>Ends a waiting change whose card moved on, so that it never holds a place.</summary>
+    private QuickChangeRecord? StartRefusal(TaskInfo card)
+    {
+        if (card.State == TaskStates.Archive)
+            return Refused(card, null, null, "The card was archived while the change was waiting.");
+        return ReviewSubjectStore.Read(card.FolderPath) is null && !IsPastCoding(card)
+            ? Refused(card, null, null, CodedAgain) : null;
+    }
+
     /// <summary>The finished record, or null while the delivery is not there or cannot be read yet.</summary>
-    private QuickChangeRecord? Prepare(TaskInfo card, CancellationToken ct)
+    /// <param name="waitReason">Set when the live version would not be sure enough; the change then waits before anything is committed.</param>
+    /// <param name="fitsSince">For a change that waited: when it could start at the earliest.</param>
+    private QuickChangeRecord? Prepare(TaskInfo card, string? waitReason, DateTime? fitsSince, CancellationToken ct)
     {
         var target = card.Quick!.Target;
         var subject = ReviewSubjectStore.Read(card.FolderPath);
@@ -87,11 +177,11 @@ public sealed class QuickChangeService(DeployService deploy, DeployStore store, 
 
         // A run that started after an earlier delivery hands over only its own part of the change.
         if (File.Exists(ReviewSubjectStore.PathFor(card.FolderPath) + ".invalidated"))
-            return Refused(card, delivery, null,
-                "The card was coded again before Studio could prepare the quick change.");
+            return Refused(card, delivery, null, CodedAgain);
         if (TargetRefusal(card.ProjectName, target) is { } off) return Refused(card, delivery, null, off);
 
         var deliveredAt = subject?.CompletedAtUtc.UtcDateTime ?? card.EnteredLaneAt.ToUniversalTime();
+        if (fitsSince > deliveredAt) deliveredAt = fitsSince.Value;
         QuickChangeRecord? LaterOr(string reason, string? baseCommit = null)
             => Now - deliveredAt > RetryFor ? Refused(card, delivery, baseCommit, reason) : null;
 
@@ -105,19 +195,20 @@ public sealed class QuickChangeService(DeployService deploy, DeployStore store, 
         if (range.Refusal is { } unusable) return Refused(card, delivery, null, unusable);
         var verdict = QuickChangePolicy.Evaluate(range.Changes);
         if (!verdict.Allowed) return Refused(card, delivery, null, string.Join(" ", verdict.Reasons));
+        if (waitReason is not null) return NewRecord(card, delivery, null, null, QuickChangeStates.Waiting, waitReason);
 
         if (live.Read(card.ProjectName, target) is not { } served) return Refused(card, delivery, null, NoLiveVersion(target));
         if (git.GetBranchTip(repo, served) is not { } baseCommit || !git.HasCommitObject(repo, baseCommit))
-            return LaterOr($"Studio could not read the version that is live on {NameOf(target)} from Git.", served);
+            return LaterOr($"Studio could not read the version that is live on {QuickReleasePolicy.NameOf(target)} from Git.", served);
         var replay = git.ReplayQuickChange(repo, range.Base!, delivery, baseCommit, $"{KeyOf(card)}: {card.Title}");
         switch (replay.Outcome)
         {
             case PlatformCommitReplayOutcome.Conflict:
                 return Refused(card, delivery, baseCommit,
-                    $"The change does not fit on the version that is live on {NameOf(target)}: "
+                    $"The change does not fit on the version that is live on {QuickReleasePolicy.NameOf(target)}: "
                     + $"{string.Join(", ", replay.ConflictedFiles)} differs there.");
             case PlatformCommitReplayOutcome.AlreadyApplied:
-                return Refused(card, delivery, baseCommit, $"The change is already live on {NameOf(target)}.");
+                return Refused(card, delivery, baseCommit, $"The change is already live on {QuickReleasePolicy.NameOf(target)}.");
             case PlatformCommitReplayOutcome.Failed:
                 logger.LogWarning("Quick change of {CardKey} could not be replayed: {Error}", KeyOf(card), replay.Error);
                 return LaterOr("Studio could not put the change on top of the live version.", baseCommit);
@@ -130,7 +221,7 @@ public sealed class QuickChangeService(DeployService deploy, DeployStore store, 
         if (!result.Allowed) return Refused(card, delivery, baseCommit, string.Join(" ", result.Reasons));
         if (!string.Equals(live.Read(card.ProjectName, target), served, StringComparison.OrdinalIgnoreCase))
             return Refused(card, delivery, baseCommit,
-                $"Another version went live on {NameOf(target)} while Studio prepared the quick change.");
+                $"Another version went live on {QuickReleasePolicy.NameOf(target)} while Studio prepared the quick change.");
         if (git.KeepQuickCommit(repo, KeyOf(card), quick) is { } error)
         {
             logger.LogWarning("Quick commit of {CardKey} could not be kept: {Error}", KeyOf(card), error);
@@ -161,16 +252,14 @@ public sealed class QuickChangeService(DeployService deploy, DeployStore store, 
         {
             QuickChangeModes.BetaAndMaster => null,
             QuickChangeModes.Beta when target == QuickMarkTargets.Beta => null,
-            QuickChangeModes.Beta => "Quick changes of this application may only go to Beta.",
+            QuickChangeModes.Beta => QuickReleasePolicy.NotToMaster,
             _ => QuickReleasePolicy.Off,
         };
 
     private static string NoLiveVersion(string target)
-        => $"Studio knows no live version on {NameOf(target)}, so there is nothing to put a quick change on.";
+        => $"Studio knows no live version on {QuickReleasePolicy.NameOf(target)}, so there is nothing to put a quick change on.";
 
-    private static string NameOf(string target) => target == QuickMarkTargets.Master ? "Master" : "Beta";
-
-    private static string KeyOf(TaskInfo card) => string.IsNullOrWhiteSpace(card.Key) ? card.Id : card.Key;
+    internal static string KeyOf(TaskInfo card) => string.IsNullOrWhiteSpace(card.Key) ? card.Id : card.Key;
 
     private DateTime Now => clock.GetUtcNow().UtcDateTime;
 
@@ -180,16 +269,16 @@ public sealed class QuickChangeService(DeployService deploy, DeployStore store, 
     private QuickChangeRecord NewRecord(TaskInfo card, string? delivery, string? quick, string? baseCommit,
         string state, string? reason)
         => new(card.ProjectName, KeyOf(card), card.Quick!.Target, delivery, quick, baseCommit, state, reason,
-            [new(state, Now)]);
+            [new(state, Now)]) { MarkedBy = card.Quick.By };
 }
 
 /// <summary>
 /// Looks for delivered quick changes, begins their short check, and moves the
-/// checked ones on to Beta and back; the first round after a restart picks up
+/// checked ones on to Beta or Master and back; the first round after a restart picks up
 /// what is open.
 /// </summary>
 public sealed class QuickChangeWorker(QuickChangeService quick, QuickCheckService checks, QuickChangeLiveService live,
-    TaskScannerService scanner, ILogger<QuickChangeWorker> logger) : BackgroundService
+    QuickMasterService master, TaskScannerService scanner, ILogger<QuickChangeWorker> logger) : BackgroundService
 {
     private static readonly TimeSpan Interval = TimeSpan.FromSeconds(10);
 
@@ -204,6 +293,7 @@ public sealed class QuickChangeWorker(QuickChangeService quick, QuickCheckServic
                 quick.PrepareDelivered(stoppingToken);
                 checks.StartOpen(stoppingToken);
                 live.Advance(stoppingToken);
+                master.Advance();
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
             {

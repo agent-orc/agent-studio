@@ -1,11 +1,12 @@
 import { DatePipe, DecimalPipe, formatDate } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, computed, effect, inject, input, LOCALE_ID, output, signal, TemplateRef } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, effect, inject, input, LOCALE_ID, output, signal } from '@angular/core';
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-marker/disclosure-marker.component';
 import { FirstLoadComponent } from '../../../components/first-load/first-load';
 import { OwnerStepUpComponent } from '../../../components/owner-step-up/owner-step-up';
 import { teamHref } from '../../../core/navigation/studio-route';
+import type { StepUpTarget } from '../../../models/step-up.model';
 import type { RegistryWorkspaceListItem } from '../../../models/task.model';
 import { versionHistoryUrl, type VersionHistory } from '../../../models/version-history';
 import { TeamTemplateApi } from '../../../services/team-template-api';
@@ -18,6 +19,8 @@ import { memberNames, NO_TEAM_RIGHTS, type TeamRights } from '../team-rights.mod
 import { TeamMonthlyReviewsComponent, type ReviewMember } from '../team-monthly-reviews/team-monthly-reviews';
 
 export type TeamManageAction = 'renew' | 'stop' | 'duration';
+/** The row whose request the server refused, and exactly that request to confirm. */
+export interface TeamManageVerification { row: TeamManageAction; target: StepUpTarget }
 export interface TeamManageTarget { page: string; issueId?: string }
 /** The answer of a team renewal and the workspace it belongs to. */
 export interface TeamGrantRenewal {
@@ -55,12 +58,11 @@ export class TeamManageComponent {
   /** The read behind the totals; the page below this list offers its retry (AGT-5403). */
   readonly read = input.required<FirstLoadRead>();
   readonly members = input<readonly ReviewMember[]>([]);
-  readonly verification = input<TemplateRef<unknown>>();
   readonly busy = input(false);
   /** The action whose request is running. */
   readonly pending = input<TeamManageAction | null>(null);
   /** The action the server refused until the owner proves a second factor. */
-  readonly verifying = input<TeamManageAction | null>(null);
+  readonly verifying = input<TeamManageVerification | null>(null);
   readonly renewal = input<TeamGrantRenewal | null>(null);
   readonly refresh = input(0);
   readonly openView = output<TeamManageTarget>();

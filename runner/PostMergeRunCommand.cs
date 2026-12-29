@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -217,6 +218,10 @@ public sealed class PostMergeRunCommand
         ?? (host.ReservableSlots >= _options.MaxSlots
             ? $"coding slots {host.ReservableSlots}/{_options.MaxSlots} in use, no free coding slot" : null);
 
+    private string? AdmissionRefusal(CoverageHostLoad host) => MemoryRefusal?.Invoke()
+        ?? PostMergeCodingAdmission.Share(host, _options.MaxSlots)
+        ?? PostMergeCodingAdmission.SlotsOrLoad(host, _options.MaxSlots, MaxLoadPerCore);
+
     private async Task<int> ExecuteClaimedAsync(CancellationToken ct, bool observeOnly, bool placementOnly,
         bool deferNightlyRecovery, bool recoveryOnly, bool readOnlyObservation)
     {
@@ -227,7 +232,7 @@ public sealed class PostMergeRunCommand
             _journal = ReadJournal();
             Progress?.SetRun(_journal.Started.Id, _journal.Started.StartedAtUtc);
             Step("journal recovery");
-            if (_options.StateProjectId is not null && await WasSupersededAsync(ct))
+            if (_options.StateProjectId is not null && await WasSupersededAsync(placementOnly, ct))
             {
                 CleanupWorkspace(CommandWorkspace);
                 ArchiveJournal();
@@ -235,14 +240,24 @@ public sealed class PostMergeRunCommand
             }
             else
             {
-                if (placementOnly || deferNightlyRecovery && _journal.Started.Kind == "nightly") return 0;
-                if (_journal.Terminal is not null)
+                // AGT-5652: a stored result needs no coding slot, so any grant and any pass delivers it.
+                // Only a run whose start was never acknowledged must first post its start with an execution grant.
+                if (_journal.Terminal is not null && (!placementOnly || _journal.Fence != 0))
                 {
                     if (OperatingSystem.IsLinux()) await ReapInterruptedAsync(ct);
                     if (_journal.Fence == 0) { await Post(_journal.Started, ct); SaveJournal(); }
                     await DeliverTerminalAsync(ct);
                     return 0;
                 }
+                if (placementOnly)
+                {
+                    var load = _probeHost();
+                    OnWindowNeedsCodingCapacity?.Invoke(PostMergeCodingAdmission.Wait(
+                        PlacementOnlyReason ?? AdmissionRefusal(load), load, _options.MaxSlots,
+                        MemoryRefusal?.Invoke() is not null, MaxLoadPerCore) with { RecoveryRunId = _journal.Started.Id });
+                    return 0;
+                }
+                if (deferNightlyRecovery && _journal.Started.Kind == "nightly") return 0;
                 await RecoverAsync(ct);
                 await ReapInterruptedAsync(ct);
                 if (_journal.InFlight || _journal.WorkspaceDigest is null || _journal.WorkspaceDigest != CheckpointDigest(ct))
@@ -1093,15 +1108,17 @@ public sealed class PostMergeRunCommand
         }
     }
 
-    private async Task<bool> WasSupersededAsync(CancellationToken ct)
+    private async Task<bool> WasSupersededAsync(bool placementOnly, CancellationToken ct)
     {
         var state = await Request(token => PostMergeHostScheduler.ReadStateAsync(_http, StateUrl(), token), ct)
             ?? throw new IOException("Post-merge state was unavailable during recovery.");
         var journal = _journal!;
         if (state.ActiveRun?.Id == journal.Started.Id) return false;
         var recorded = state.Runs.FirstOrDefault(run => run.Id == journal.Started.Id);
+        // AGT-5652: a recorded run was accepted although its acknowledgement was lost. A placement-only
+        // grant cannot replay it, and nothing is left to deliver.
         return recorded is not null
-            ? journal.Terminal is null || recorded.Status != journal.Terminal.Status || recorded.Reason != journal.Terminal.Reason
+            ? placementOnly || journal.Terminal is null || recorded.Status != journal.Terminal.Status || recorded.Reason != journal.Terminal.Reason
             : journal.Fence != 0;
     }
 
@@ -1152,12 +1169,33 @@ public sealed class PostMergeRunCommand
     {
         var directory = Path.Combine(_options.Checkout, ".post-merge-evidence");
         Directory.CreateDirectory(directory);
-        File.Move(JournalPath, Path.Combine(directory, _journal!.Owner + ".json"), overwrite: true);
+        lock (_journalGate)
+        {
+            for (var index = 0; index < _journal!.Commands.Count; index++)
+                if (_journal.Commands[index] is { Report: not null } command)
+                    _journal.Commands[index] = command with { Report = null };
+            SaveJournal();
+            File.Move(JournalPath, Path.Combine(directory, _journal.Owner + ".json"), overwrite: true);
+        }
     }
 
     private async Task DeliverTerminalAsync(CancellationToken ct)
     {
-        await Post(_journal!.Terminal!, ct);
+        var terminal = _journal!.Terminal!;
+        var reports = _journal.Commands.OfType<PostMergeHostCommand>()
+            .Where(item => item.Report is not null && terminal.Verdicts.Any(v => v.Command == item.Command))
+            .GroupBy(item => item.Command).ToDictionary(group => group.Key, group => group.First().Report!);
+        // Evidence can be larger than the normal receipt. A host enforcing a smaller
+        // request limit must still receive the original verdict.
+        try
+        {
+            await Post(reports.Count == 0 ? terminal : terminal with { Reports = reports }, ct);
+        }
+        catch (HttpRequestException ex) when (reports.Count > 0 && ex.StatusCode == HttpStatusCode.RequestEntityTooLarge)
+        {
+            _output.WriteLine("post-merge: receiving host declined the test reports");
+            await Post(terminal, ct);
+        }
         CleanupWorkspace(CommandWorkspace);
         lock (_journalGate)
         {
@@ -1671,6 +1709,10 @@ public sealed class PostMergeRunCommand
                 throw new PostMergeCheckpointException(reason);
         }
 
+        var prefix = "studio-full-" + Guid.NewGuid().ToString("N");
+        var suiteName = FullCheckReport.SuiteFor(command);
+        var directory = _testTemp ?? Path.GetTempPath();
+
         void Checkpoint(int exit, bool timedOut, string text)
         {
             var elapsed = (long)System.Diagnostics.Stopwatch.GetElapsedTime(begun).TotalMilliseconds;
@@ -1681,7 +1723,12 @@ public sealed class PostMergeRunCommand
             _lastEnvelope = fingerprint;
             if (fingerprint.Memory is { } sample) Observe(sample);
             var completed = new PostMergeHostCommand(command, input, sourceSha, exit, timedOut, text, elapsed,
-                _canaryObserved, _canaryFailed) { Memory = fingerprint.Memory };
+                _canaryObserved, _canaryFailed)
+            {
+                Memory = fingerprint.Memory,
+                Report = suiteName is null ? null : FullCheckReport.Collect(suiteName, directory, prefix,
+                    FullCheckReport.IsFrontend(command)),
+            };
             if (_journal is null)
             {
                 CheckPressure(completed);
@@ -1720,12 +1767,13 @@ public sealed class PostMergeRunCommand
             Checkpoint(simulated.ExitCode, simulated.TimedOut, simulated.Output);
             return simulated;
         }
-        var launch = envelope.Launch("sh", ["-c", command]);
         var childEnvironment = envelope.Environment;
+        var executable = FullCheckInstrumentation.Instrument(command, directory, prefix, childEnvironment);
+        var launch = envelope.Launch("sh", ["-c", executable]);
         try
         {
             var run = PhysicalCgroup is not null && PhysicalGrant is { } grant
-                ? PhysicalCgroup.RunPhysicalAsync(grant, "sh", ["-c", command], _options.Checkout,
+                ? PhysicalCgroup.RunPhysicalAsync(grant, "sh", ["-c", executable], _options.Checkout,
                     childEnvironment, timeout.Token, line => _output.WriteLine(line), OutputDrainLimit)
                 : ProcessRunner.RunAsync(launch.FileName, launch.Arguments, _options.Checkout,
                     environment: childEnvironment, clearEnvironment: true,
@@ -1848,4 +1896,5 @@ internal sealed record PostMergeHostCommand(string Command, string Input, string
     string Output, long DurationMs, bool CanaryObserved, bool CanaryFailed)
 {
     public TestMemoryEvidence? Memory { get; init; }
+    public FullCheckReport? Report { get; init; }
 }

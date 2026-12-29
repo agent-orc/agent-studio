@@ -162,6 +162,86 @@ Git ancestry, so moving or completing a card cannot rewrite test evidence.
 Normal writers use `POST /api/projects/{project}/test-runs` and
 `PUT /api/projects/{project}/test-runs/{runId}`.
 
+### Full check history (AGT-5667)
+
+Studio keeps `<local state>/agentstudio/instances/<installation>/full-checks/history.sqlite`
+beside the gate ledger. The installation key follows `BatchGateStorageRoot.ForInstance`.
+SQLite uses WAL and foreign keys. A single transaction inserts one immutable
+`checks` row per registry project id and source run id, the new identities in
+`tests` and one `observations` row per check and test. A replay of that pair
+keeps the first complete transaction. The end-time index orders checks, and
+the observation key and reverse index support both directions of lookup.
+The check JSON holds the tested commit, UTC interval, trigger, completion
+flag, stage times and per-suite counts. The run id links to the original
+receipt, which owns the verdict. An empty history covers installations with
+older receipts. Existing commit-bound test runs keep their original format.
+
+Each identity uses the suite, class and case name. The frontend class is the
+spec file and the case name includes its enclosing suites. Shards share an
+identity. A failure takes precedence over a later passing attempt. Each
+observation holds a numeric outcome (0 passed, 1 failed, 2 skipped), nullable
+milliseconds and an optional failure message. The credential redactor runs
+before the 2,000-character limit. The gate ledger retention sweep also prunes
+history. It uses UTC check end times, expires passed and skipped details after
+90 days, and expires the snapshot, failed observations and unreferenced
+identities after 365 days. The scheduled Task Server retention pass removes
+claimed gate command report attachments after 90 days and keeps the receipt
+digest for replay.
+
+#### Full check receipt extensions
+
+The optional `reports` map on `POST
+/api/runner/post-merge/projects/{project}/runs` uses exact verdict commands as
+keys, including sharded invocations. Each value carries a suite and a base64
+gzip payload of test cases. The map is valid on terminal green, red and
+inconclusive receipts. Its keys must match verdict commands and each suite name
+must contain 1 to 128 characters with at least one non-space character. Invalid
+metadata returns 400 before custody or receipt changes. The runner journals the
+observations for receipt retries. Studio stores the original receipt without the
+attachment and indexes reports after accepting the terminal receipt. If indexing
+fails after receipt acceptance, Studio returns 503 and the runner retries the
+same receipt. The project and run id make a replay idempotent. Claimed batch and
+promotion hosts relay the same payload in the optional `report` field of gate
+command evidence. Bridge workers carry it in process evidence as `caseReport`.
+The gate ledger supplies the run id for batch, full base and pre-main checks.
+Targeted checks, individual card reviews, cached verdicts and skipped runs
+create no history.
+
+A fresh promotion suite may attach `check` to the existing runner-authorized
+`PUT /api/runner/release-suite-verdicts`. It includes `runId`, `startedAtUtc`,
+`finished` and `stages` with `name`, `durationMs`, optional `suite` and optional
+base64 gzip `report` (TRX or frontend Vitest JSON). The run id has 1 to 80 ASCII
+letters, digits, underscores or hyphens. The start must be present and at or
+before the end. The list permits up to 256 stages. Each stage needs a nonblank
+name up to 256 characters and a nonnegative duration. A report requires a
+nonblank suite up to 128 characters. Invalid metadata returns 400 before
+publication. The existing candidate, digest and release-scope checks apply.
+Studio forwards the verdict fields to Task Server and consumes the attachment
+after that write succeeds. A 200 response returns the accepted verdict. A 202
+response carries the same body when only the verdict write succeeded. The
+promotion script retries once with the identical body and run id on 202 and logs
+a warning if history is still unavailable. Reusing a verdict skips collection.
+Older workers can omit all these additions. A missing or unreadable report
+yields suite status `no result` and supplies no verdict. A reported suite uses
+`reported`.
+
+#### Project test history reads
+
+All four GET operations use `ProjectRead` under
+`/api/projects/{project}/test-runs`. Project resolution follows the existing
+test-run reader. Lists return `items`, `total`, `page`, `pageSize`. The query
+defaults are `page=1&pageSize=50`. Page numbers range from 1 to 10,000,000 and
+sizes from 1 to 200. Invalid input returns 400. Test ids must be positive
+integers. Unknown projects, run ids and test ids return 404. A valid page past
+the end has an empty list.
+
+| Relative GET path | Result |
+| --- | --- |
+| `/checks` | Newest first by finish time. Each summary has `check`, `suiteCount`, `total` and `redCount`. The check carries `runId`, `commit`, `trigger`, `startedAtUtc`, `finishedAtUtc` and `finished`. Its `stages` list is empty on this route. `finished` measures execution through the planned commands, independently of pass or failure. |
+| `/checks/{runId}` | Use `check.runId`. Returns the check with `stages` (name and duration in ms), `stageCount`, `stagePage`, `suites` with status, total, passed, failed and skipped, and `redTests` with test id, suite, class, name, duration and message. `page` selects failures, `suitePage` selects suites and `stagePage` selects stages independently. Both default to 1. All three use `pageSize`. |
+| `/tests` | Sorted by suite, class and name. Each row has `testId`, `suite`, `className`, `name`, `totalMs`, `typicalMs` (arithmetic mean of available durations) and `redCount` across retained observations. `failedOnly=true` restricts the list to tests with a failure. The default is false. |
+| `/tests/{testId}/history` | Use the project-scoped integer `testId` from statistics or a failed case. One observation per retained check, newest first, with `runId`, `finishedAtUtc`, `outcome`, `durationMs` and `message`. Outcomes are `passed`, `failed`, `skipped`, `not run`, `no result` for missing suite evidence, or `expired` when ordinary observations have aged out. Missing measurements are null. |
+
 `<TaskRepository>/.metadata/move-follow-ups/` holds lane-move work that runs
 after the move answers (AGT-5318): the provenance anchor of the move and the
 branch reclaim of an archive move. The move request writes one JSON file per
@@ -189,7 +269,14 @@ widgets the Owner chose; see [Morning rounds](#morning-rounds-agt-5543) and
 [Morning round board](#morning-round-board-agt-5603).
 
 `<TaskRepository>/.metadata/speech/` holds spoken sounds and their monthly
-budget; see [Speech](#speech-agt-5606).
+budget; see [Speech](#speech-agt-5606). `<TaskRepository>/.metadata/daily-update/`
+holds the episodes to listen to; see [Daily update](#daily-update-agt-5594).
+
+`<TaskRepository>/.metadata/journal-visits/<person>.json` holds when a person last
+opened the [journal](../../operations/journal.md) (AGT-5599): `At`, and `Since` for
+the visit before. `<person>` is the SHA-256 of the user id, or `local` in a local
+installation. The file is runtime state: workspace commits exclude the directory,
+and a deleted or damaged file only loses the line "New since your last visit" once.
 
 `<TaskRepository>/.metadata/migrations/superseded-commits-v1.json` is the
 durable report and completion marker for the one-time historical delivery-round
@@ -328,7 +415,8 @@ Studio reads the grounds inside the backend and gives every fact an id. The
 instructions come from two skills, `morning-round` and the one of the role:
 `.agents/skills/<name>/SKILL.md` of the project when it is a regular file of at
 most 6,000 characters with numbered rules, else
-`prompts/runtime/morning-round/<name>.md`. Texts are written in
+`prompts/runtime/morning-round/<name>.md`. A member with look and voice also gets
+its [style note](team-definition.md#look-and-voice). Texts are written in
 `Cards:ReaderLanguage`, and in German when it is not set. A refused answer goes
 back to the session once. A second refusal stores the member as `failed` with
 `round-text-refused`, or `response-schema-invalid` for a wrong format. A failed
@@ -404,7 +492,8 @@ The records are in `RoundBoardContract.cs`, the widgets in `RoundWidgetCatalog.c
 keeps the values of a local day that no other store has a history of. The first
 read of the day writes them. The end of a round, when every role has a text, has
 failed or is not staffed, replaces them, except the open questions, which belong to
-the person who asks. A file is kept for 35 days. A missing or unreadable day
+the person who asks. A stopping Studio waits up to five seconds for that write;
+without it the day keeps its earlier values. A file is kept for 35 days. A missing or unreadable day
 counts as not stored.
 
 ```json
@@ -467,7 +556,7 @@ price of the day applies; Google doubles it on 1 January 2027. The month is the
 calendar month in UTC. The limit is checked before each request, so the last
 sound may pass it.
 
-A stored round text wakes `RoundSpeechWorker`. It speaks what is missing of the
+A stored round text wakes `RoundSpeechWorker`, and so does a read that answers `preparing`. It speaks what is missing of the
 newest round of every project with the setting on: the `spoken` texts, or for a
 text without them the main sentence and the details in up to four parts, a fifth
 sentence joined to the last part. Every `{f:<fact id>}` is replaced by its stored
@@ -475,13 +564,19 @@ value, and signs such as "%" and card keys are written out. A failure is logged
 and leaves the round as it is. A sound whose three requests failed is tried again
 after a restart or when the Owner switches the setting on.
 
+The voice, the speed and the length of a member come from its
+[`presentation`](team-definition.md#look-and-voice) in the team file:
+`speech.voice`, `speech.rate` and `answerLength.round`. Without them the member has
+the voice of its role, `rate` 1 and `fixedParts` null. A new voice needs new
+sounds; a new speed or length does not.
+
 | Route | Answer |
 |---|---|
 | `GET /api/projects/{projectName}/morning-round/speech` | `{state, members: [{instanceId, roleId, voice, rate, fixedParts, parts: [{text, seconds, levels, url}]}]}` for the newest round. `text` is the text as it was spoken. A part appears when its sound is stored |
 | `GET` and `PUT /api/projects/{projectName}/morning-round/speech/setting` | `{enabled, canEdit}`; the write takes `{enabled}`. The project setting "Read the morning round aloud", off by default and stored in `project-settings.json` as `readMorningRoundAloud`. Everyone who reads the project reads it |
 | `GET /api/workspace/speech` | `{keyStored, month, monthlyLimitUsd, usedUsd, calculated}` with `calculated` always true. `keyStored` is false too while a refused key pauses |
 | `PUT /api/workspace/speech/limit` | Takes `{monthlyLimitUsd}`, 0 to 1000, 5 by default; answers like the route above. Another amount is 400 `invalid-limit` |
-| `POST /api/workspace/speech/sample` | Takes `{voice, style?}`, speaks one fixed sentence and answers `{url, seconds}`. It needs the key, not the project setting, and counts against the limit. 400 `unknown-voice` or `invalid-style`, 409 `no-key` or `limit`, 502 `speech-failed` |
+| `POST /api/workspace/speech/sample` | Takes `{voice, style?}`, speaks one fixed sentence and answers `{url, seconds, text}`, where `text` is that sentence. It needs the key, not the project setting, and counts against the limit. 400 `unknown-voice` or `invalid-style`, 409 `no-key` or `limit`, 502 `speech-failed` |
 | `GET /api/workspace/speech/sounds/{id}` | The `url` of a part or a sample: `audio/wav`, range requests, private cache |
 
 The state is the first of these that holds:
@@ -501,6 +596,58 @@ All routes except the read of the setting need the Owner role
 account with 403 `owner-required`. An unknown project answers 404 `not-found`,
 an unreadable budget 500 `speech-unreadable`. The audit records changes as
 `project.morning-round-speech.set` and `workspace.speech-limit.set`.
+
+### Daily update (AGT-5594)
+
+`<TaskRepository>/.metadata/daily-update/` holds the update that the team writes
+once a day, one for the whole installation. The files are runtime state:
+workspace commits exclude the directory.
+
+| File | Content |
+|---|---|
+| `<yyyy-MM-dd>.json` | `{schemaVersion, date, writtenAtUtc, language, projects, episodes: [{kind, chapters: [{kind, title, roleId, name, sentences: [{text, sources: [{kind, ref, value}]}], question?: {occurrenceId}}]}]}`. The day is a local day of the workspace time zone. Written once and never changed; kept for seven days |
+| `settings.json` | `{schemaVersion, time}`: when the update is written, 06:45 while the file is missing |
+
+`DailyUpdateWorker` looks every minute whether the time has come; a server that
+was off writes as soon as it runs. `EpisodeWriter` builds the text without a
+model from facts Studio has: `operator/now`, the attention brief, the operator
+brief, the finished steps of goals and the last version. The language is
+the reader language of the workspace, German while none is set. There are two
+kinds of episodes:
+
+- `update`: at most four chapters and 400 words, namely the situation, what
+  happened, the most important question and what runs without the person. A day
+  without news has no second chapter and asks two questions instead.
+- `decisions`: the five most important questions with their choices, one
+  chapter each. It is missing while no question waits. A question without a
+  project appears in neither episode.
+
+Every sentence with a number names its sources, and the script writes numbers in
+digits. `EpisodeNumbers` compares them with the source values before the day is
+stored and removes a sentence that says another number.
+
+`SpeechService` speaks each chapter with the voice of its member, stores it
+as described under [Speech](#speech-agt-5606) and counts it against the same
+monthly limit. The project setting "Daily update to listen to" is stored in
+`project-settings.json` as `dailyUpdateAloud`; a missing value means off. The
+update covers the projects that are switched on, and sound is made and played
+only while all of them stay on. While no project is on, it covers every project
+that is not archived and stays text. Only the newest day is still spoken.
+
+| Route | Answer |
+|---|---|
+| `GET /api/operator/daily-update/episodes` | `{episodes: [{id, kind, date, writtenAt, seconds, questions, chapters, speakers: [{role, name}], sound}], next}` of the last seven days, the newest first. `seconds` is null while a chapter has no sound. `sound` is one of the states of [Speech](#speech-agt-5606) |
+| `GET /api/operator/daily-update/episodes/{id}` | `{episode, chapters: [{kind, title, speaker, text, seconds, soundUrl, occurrenceId}]}`. The id is `<date>-update` or `<date>-decisions` |
+| `GET /api/operator/daily-update/episodes/{id}/chapters/{chapter}/sound` | The sound of a chapter, counted from 0: `audio/wav`, range requests, private cache |
+| `GET` and `PUT /api/operator/daily-update/settings` | `{time, timeZone, canEdit}`; the write takes `{time}` as `HH:mm`. Another text is 400 `invalid-time` |
+| `GET` and `PUT /api/projects/{projectName}/daily-update/setting` | `{enabled, canEdit}`; the write takes `{enabled}` |
+
+The reads need `project.read`, and an episode is answered only to a person who
+may read every project in it; for everyone else it is 404 `not-found`, as if it
+did not exist. The writes need the Owner, signed in as a person, else 403
+`owner-required`. The audit records them as `workspace.daily-update-time.set`
+and `project.daily-update-aloud.set`. Stored files that cannot be read answer
+500 `daily-update-unreadable`.
 
 ## Operational Boundary
 

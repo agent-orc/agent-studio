@@ -135,6 +135,8 @@ public sealed record StudioSession
     public string? Address { get; init; }
     public bool SecondFactorEnrollmentOnly { get; init; }
     public DateTime? StepUpVerifiedAt { get; init; }
+    /// <summary>What the confirmation at <see cref="StepUpVerifiedAt"/> admits. A mark without one admits nothing.</summary>
+    public StepUpPurpose? StepUpPurpose { get; init; }
     public DateTime? RecoveryCodeUsedAt { get; init; }
     public int? RecoveryCodesRemaining { get; init; }
     public bool RecoveryEnrollmentAllowed { get; init; }
@@ -312,9 +314,10 @@ public static class TelemetrySignals
 }
 
 /// <summary>
-/// Credential of the operator deploy scripts (AGT-3879). Its only scope,
-/// <see cref="DeployReporterScopes.Report"/>, records instance deploy runs and
-/// steps; it reads nothing and grants no Studio session or workspace write.
+/// Credential of the operator deploy scripts (AGT-3879). It has one scope:
+/// <see cref="DeployReporterScopes.Report"/> records instance deploy runs and
+/// steps, <see cref="DeployReporterScopes.Quick"/> claims and reports quick
+/// interface changes (AGT-5570). It grants no Studio session or workspace write.
 /// Only the hash is stored; the plaintext is returned once.
 /// </summary>
 public sealed record DeployReporterToken
@@ -327,18 +330,30 @@ public sealed record DeployReporterToken
     public DateTime? ExpiresAt { get; init; }
     public DateTime? LastUsedAt { get; init; }
     public DateTime? RevokedAt { get; init; }
+    /// <summary>Null in tokens from before AGT-5570, which only report deploys.</summary>
+    public string? Scope { get; init; }
 }
 
 public static class DeployReporterScopes
 {
     public const string Report = "deploy.report";
+    public const string Quick = "quick";
+
+    public static string Of(DeployReporterToken token) => token.Scope ?? Report;
 }
 
-public sealed record DeployReporterPrincipal(string TokenId, string Name);
+public sealed record DeployReporterPrincipal(string TokenId, string Name, string Scope = DeployReporterScopes.Report);
 
 public sealed record TelemetryIngestPrincipal(string TokenId, string Project, string Environment, IReadOnlySet<string> Signals);
 
-public sealed record HumanPrincipal(StudioUser User, StudioSession Session);
+public sealed record HumanPrincipal(StudioUser User, StudioSession Session)
+{
+    /// <summary>
+    /// The parameter digest of the running request, set while the session
+    /// holds an unspent step-up confirmation; the store compares the two.
+    /// </summary>
+    public string? RequestDigest { get; init; }
+}
 /// <summary>
 /// An authenticated runner credential with its SM-9 binding: the enrolled host
 /// identity, its scopes (the role) and the projects it may work on.
@@ -360,7 +375,9 @@ public sealed record LoginRequest(string Username, string Password, string? Seco
     PasskeyAssertionProof? Passkey = null);
 public sealed record ConfirmTotpRequest(string Code);
 public sealed record PasskeyAssertionOptionsRequest(string Username);
-public sealed record StepUpRequest(string? Code = null, PasskeyAssertionProof? Passkey = null);
+/// <summary>A code names its purpose here; a passkey named it with <see cref="StepUpOptionsRequest"/>.</summary>
+public sealed record StepUpRequest(string? Code = null, PasskeyAssertionProof? Passkey = null, StepUpPurposeRequest? Purpose = null);
+public sealed record StepUpOptionsRequest(StepUpPurposeRequest? Purpose = null);
 public sealed record SessionResponse(string Id, string? Device, string? Address, DateTime CreatedAt, DateTime LastUseAt, bool Current);
 public sealed record ChangePasswordRequest(string CurrentPassword, string NewPassword);
 public sealed record CreateUserRequest(string Username, string DisplayName, string Role, IReadOnlyList<string>? Projects, string? TemporaryPassword, IReadOnlyList<IamGrantRequest>? Bindings = null);

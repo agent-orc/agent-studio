@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, untracked } from '@angular/core';
-import { GEMINI_SETTINGS_HREF, GeminiKeyService } from '../gemini-key.service';
+import { GEMINI_SETTINGS_HREF } from '../../../models/gemini-key.model';
+import { GeminiKeyService } from '../gemini-key.service';
 
 /**
  * For every page with speech: one line that leads to the key card in Settings

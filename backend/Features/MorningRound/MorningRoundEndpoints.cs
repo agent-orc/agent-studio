@@ -1,4 +1,5 @@
 using System.Globalization;
+using AgentStudio.MorningRound.Voice;
 using AgentStudio.TeamMembers;
 
 namespace AgentStudio.MorningRound;
@@ -10,6 +11,7 @@ internal static class MorningRoundEndpoints
     {
         registrations.AddSingleton<MorningRoundStore>();
         registrations.AddSingleton<MorningRoundService>();
+        registrations.AddVoiceConversation();
         registrations.AddSingleton<RoundRunStore>();
         registrations.AddSingleton<RoundSkills>();
         registrations.AddSingleton<RoundGrounds>();
@@ -28,7 +30,11 @@ internal static class MorningRoundEndpoints
         registrations.AddSingleton<RoundSpeechSignal>();
         registrations.AddSingleton<RoundSpeechService>();
         if (!publicDemoExecutionProfile)
+        {
+            // Hosted services stop in reverse order: this one stops after the watcher (1160) and the worker below, which end rounds.
+            registrationOrder.Add(1155, () => registrations.AddHostedService(services => services.GetRequiredService<MorningRoundService>()));
             registrationOrder.Add(1449, () => registrations.AddHostedService<MorningRoundWorker>().AddHostedService<RoundSpeechWorker>());
+        }
     }
 
     internal static void MapMorningRoundEndpoints(this IEndpointRouteBuilder app)
@@ -106,6 +112,7 @@ internal static class MorningRoundEndpoints
                 }
             })
             .RequireStudioRole(StudioRoles.Owner);
+        app.MapVoiceConversationEndpoints();
     }
 
     private static IResult Refused(RoundStart start) => start.Refusal switch

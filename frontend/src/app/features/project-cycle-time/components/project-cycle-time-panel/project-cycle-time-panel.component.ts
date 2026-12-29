@@ -11,6 +11,7 @@ import {
 } from '@angular/core';
 import type { HttpErrorResponse } from '@angular/common/http';
 import { TooltipDirective } from 'coding-agent-chat/shared';
+import { PageSpeedTableComponent } from '../page-speed-table/page-speed-table.component';
 import { ProjectCycleTimeService } from '../../services/project-cycle-time.service';
 import {
   CYCLE_TIME_WINDOWS,
@@ -90,7 +91,7 @@ const FLOW_COLUMNS: readonly DrillDownColumn[] = [
 @Component({
   selector: 'app-project-cycle-time-panel',
   standalone: true,
-  imports: [SegmentedControlComponent, TooltipDirective, CycleTimeTransitionsComponent, CycleTimeTaskTransitionsComponent,
+  imports: [PageSpeedTableComponent, SegmentedControlComponent, TooltipDirective, CycleTimeTransitionsComponent, CycleTimeTaskTransitionsComponent,
     FlowOverviewComponent, IntegrationLaneComponent, CycleTimeRunTimeComponent, CycleTimeTaskRunTimeComponent, TaskJourneysComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './project-cycle-time-panel.component.html',

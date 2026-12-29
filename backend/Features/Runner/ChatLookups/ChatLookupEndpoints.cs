@@ -66,11 +66,7 @@ public static class ChatLookupEndpoints
     private static IResult? Admit(string projectId, HttpContext context, IConfiguration config, out OrchestratorContextKey? key)
     {
         key = null;
-        var signedIn = context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is HumanPrincipal;
-        if (context.Items[AccessSecurityMiddleware.ServiceAccountPrincipalItem] is not null
-            || context.Items[AccessSecurityMiddleware.RunnerPrincipalItem] is not null
-            || context.Items[AccessSecurityMiddleware.RequestAccessItem] is RequestAccess { Subject.Kind: not IamPrincipalKind.User }
-            || !signedIn && !SecurityProfiles.IsLocal(config))
+        if (!PersonCaller.Is(context, config))
             return Results.Json(new { code = "person-required", error = "Only a signed-in person can use lookups." },
                 statusCode: StatusCodes.Status403Forbidden);
         return OrchestratorContextKey.TryParse($"project:{projectId}", out key) ? null

@@ -1106,7 +1106,9 @@ public sealed class WorkspaceArtifactCommitServiceTests : IDisposable
     {
         const string round = ".metadata/morning-rounds/ws-default/PROJ-001/2026-12-28.json";
         const string budget = ".metadata/speech/budget.json";
-        foreach (var runtime in new[] { round, budget })
+        const string episodes = ".metadata/daily-update/2026-12-28.json";
+        const string visit = ".metadata/journal-visits/local.json";
+        foreach (var runtime in new[] { round, budget, episodes, visit })
         {
             Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(_root, runtime))!);
             File.WriteAllText(Path.Combine(_root, runtime), "{}\n");
@@ -1114,12 +1116,14 @@ public sealed class WorkspaceArtifactCommitServiceTests : IDisposable
         Directory.CreateDirectory(Path.Combine(_root, "logs", "bus"));
         File.WriteAllText(Path.Combine(_root, "logs", "bus", "events.jsonl"), "one\n");
         File.WriteAllText(Path.Combine(_root, "tracked.txt"), "one\n");
-        RunGit(_root, "add", "-f", round, budget, "logs/bus/events.jsonl", "tracked.txt");
+        RunGit(_root, "add", "-f", round, budget, episodes, visit, "logs/bus/events.jsonl", "tracked.txt");
         RunGit(_root, "commit", "-q", "-m", "tracked files");
         File.AppendAllText(Path.Combine(_root, "logs", "bus", "events.jsonl"), "two\n");
         File.AppendAllText(Path.Combine(_root, "tracked.txt"), "two\n");
         File.AppendAllText(Path.Combine(_root, round), "{}\n");
         File.AppendAllText(Path.Combine(_root, budget), "{}\n");
+        File.AppendAllText(Path.Combine(_root, episodes), "{}\n");
+        File.AppendAllText(Path.Combine(_root, visit), "{}\n");
 
         var result = _service.TryCommitTrackedSweep(_root);
 
@@ -1129,6 +1133,8 @@ public sealed class WorkspaceArtifactCommitServiceTests : IDisposable
         Assert.DoesNotContain("logs/bus", committed);
         Assert.DoesNotContain("morning-rounds", committed);
         Assert.DoesNotContain("speech", committed);
+        Assert.DoesNotContain("daily-update", committed);
+        Assert.DoesNotContain("journal-visits", committed);
         Assert.Contains("logs/bus/events.jsonl", RunGitCapture(_root, "status", "--short").Replace('\\', '/'));
     }
 

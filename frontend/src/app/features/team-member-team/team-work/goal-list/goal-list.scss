@@ -11,7 +11,7 @@ h3 { min-width: 0; margin: 0; color: var(--studio-fg-strong); font-size: var(--s
 .link { @include work.link; }
 .avatar { @include work.avatar; }
 p { margin: 0; color: var(--studio-fg); font-size: var(--studio-font-size-md); line-height: 1.45; overflow-wrap: anywhere; }
-.people { @include work.muted; display: flex; align-items: center; gap: var(--studio-spacing-2); }
+.people { display: flex; align-items: center; gap: var(--studio-spacing-2); p { @include work.muted; } }
 .steps { @include work.list; display: grid; grid-template-columns: repeat(auto-fit, minmax(6.5rem, 1fr)); gap: var(--studio-spacing-3) 0; }
 .steps li { position: relative; display: grid; align-content: start; gap: var(--studio-spacing-1); min-width: 0; padding: var(--studio-spacing-4) var(--studio-spacing-2) 0 0; font-size: var(--studio-font-size-sm); }
 /* The line runs from each dot to the next one. */

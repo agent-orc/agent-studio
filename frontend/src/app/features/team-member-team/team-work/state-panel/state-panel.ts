@@ -3,7 +3,7 @@ import { PendingButtonDirective } from '@studio/ui/components/async-feedback/ind
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { OwnerStepUpComponent } from '../../../../components/owner-step-up/owner-step-up';
 import { teamHref } from '../../../../core/navigation/studio-route';
-import type { TeamGrantRenewal } from '../../team-manage/team-manage';
+import type { TeamGrantRenewal, TeamManageVerification } from '../../team-manage/team-manage';
 import { TEAM_RIGHTS_DURATIONS, type TeamRightsDuration } from '../../../../models/team-standstill.model';
 import type { TeamWork } from '../team-work.model';
 import { workFacts, workNotice, workSentence } from '../work-sentence';
@@ -25,7 +25,7 @@ export class StatePanelComponent {
   readonly busy = input(false);
   readonly renewing = input(false);
   /** The server asked for a second factor before it renews. */
-  readonly verifying = input(false);
+  readonly verifying = input<TeamManageVerification | null>(null);
   readonly renewal = input<TeamGrantRenewal | null>(null);
   readonly renew = output<void>();
 

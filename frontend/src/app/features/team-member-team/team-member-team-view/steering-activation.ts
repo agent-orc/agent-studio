@@ -7,10 +7,12 @@ import type { SteeringActivationPreview } from './team-member-team.model';
 interface SteeringHost {
   http: HttpClient;
   workspaceId: () => string;
+  workspaceName: () => string;
   owner: () => boolean;
   busy: WritableSignal<string>;
   error: WritableSignal<string>;
-  failed: (failure: unknown, fallback: string) => void;
+  /** `what` completes "You confirm: …" when the request needs a second factor. */
+  failed: (failure: unknown, fallback: string, what: string) => void;
   activated: () => void;
 }
 
@@ -32,13 +34,14 @@ export function steeringActivation(host: SteeringHost) {
       const value = await firstValueFrom(host.http.get<SteeringActivationPreview>(root(workspace) + 'activation-preview'));
       if (workspace === host.workspaceId()) preview.set(value);
     } catch (failure) {
-      host.failed(failure, 'The Steering preview could not be loaded.');
+      host.failed(failure, 'The Steering preview could not be loaded.', 'preview the Steering activation');
     } finally { host.busy.set(''); }
   }
 
   async function confirm(): Promise<void> {
     const value = current();
     if (!value?.confirmation || host.busy()) return;
+    const what = `activate Steering in ${host.workspaceName()}`;
     host.busy.set('Confirm Steering activation');
     host.error.set('');
     try {
@@ -47,7 +50,7 @@ export function steeringActivation(host: SteeringHost) {
       host.activated();
     } catch (failure) {
       if (stepUpErrorCode(failure) === 'steering-preview-required') preview.set(null);
-      host.failed(failure, 'Steering could not be activated.');
+      host.failed(failure, 'Steering could not be activated.', what);
     } finally { host.busy.set(''); }
   }
 

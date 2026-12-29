@@ -100,7 +100,7 @@ public sealed partial class DecisionDeskActionTests
         }
 
         _clock.Advance(TimeSpan.FromSeconds(30));
-        security.VerifyStepUp(owner, SecondFactorCodes.CurrentTotp(secret, _clock.GetUtcNow().UtcDateTime));
+        owner = security.ConfirmStepUp(owner, StepUpActions.OperatorApprovalDecide, SecondFactorCodes.CurrentTotp(secret, _clock.GetUtcNow().UtcDateTime));
         security.DecideOperatorApproval(approval.Id, true, new DecideOperatorApprovalRequest(null), owner);
 
         if (outcome == "pickup")

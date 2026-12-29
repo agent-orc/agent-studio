@@ -320,6 +320,8 @@ export interface WorkbenchDecisionResponse {
   ownAnswer?: boolean;
   /** The parts of the comment with name and time; written by the server, ignored in a request. */
   commentEntries?: WorkbenchDecisionComment[];
+  /** ISO UTC time of the last change of the chosen options; written by the server, ignored in a request. */
+  answeredAt?: string | null;
 }
 
 export interface WorkbenchDecisionComment {
@@ -403,6 +405,25 @@ export interface DocumentOptionCard {
   key: string;
   title?: string | null;
   lane?: string | null;
+}
+
+/** How far the cards of a confirmed answer are (AGT-5557). */
+export type DecisionProgressStep = 'decided' | 'in-work' | 'checked' | 'live';
+
+export interface DecisionProgressCard extends DocumentOptionCard {
+  /** The card runs in production; null without a production environment, for a card that has not started and while the state is unknown. */
+  live: boolean | null;
+}
+
+/** Computed by the server when the document is read; never stored. */
+export interface DecisionProgress {
+  step: DecisionProgressStep;
+  /** The cards of the chosen option; empty when it names none. */
+  cards: DecisionProgressCard[];
+  /** The first card that cannot go on without a person, with one sentence. */
+  heldBy: { key: string; title?: string | null; reason: 'escalated' | 'waits-for-person' | 'brief-refused'; sentence: string } | null;
+  /** The responsible member of the document's goal, for an answer without cards. */
+  plannedBy?: string | null;
 }
 
 /** What one confirmed answer did to one card (AGT-5556). */
@@ -494,6 +515,8 @@ export interface DocumentDecisionEntry {
   options: Record<string, string>;
   /** Option id to the cards this option starts; absent when no option names a card. */
   optionCards?: Record<string, DocumentOptionCard[]> | null;
+  /** Only in the document detail and only for a confirmed decision. */
+  progress?: DecisionProgress | null;
   optionNotes?: string | null;
   recommended?: string | null;
   recommendation?: string | null;
@@ -514,8 +537,6 @@ export interface DocumentDecisionEntry {
     cards?: string[];
     changes?: Record<string, unknown>;
   }[] | null;
-  /** AGT-5557: what became of a confirmed decision; a server without it leaves the field out. */
-  progress?: unknown;
 }
 
 export interface DocumentDecisionChange {
@@ -569,6 +590,8 @@ export interface WorkbenchListItem {
   decisionRevision?: string | null;
   /** Operator choices recorded before concept acceptance. */
   recordedResponses?: WorkbenchDecisionResponse[];
+  /** The responsible member of the goal, for the answers to questions that stand only in the page (AGT-5557). */
+  plannedBy?: string | null;
   documentation?: WorkbenchDocumentationProjection | null;
   /** Missing means this Dossier has never received a relevance review. */
   review?: WorkbenchReview | null;

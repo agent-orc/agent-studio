@@ -18,6 +18,7 @@ export {
   decisionCounts,
   decisionStates,
   documentSettled,
+  progressSummary,
   reportResponses,
   type DecisionState,
 } from './models/decision-state.model';

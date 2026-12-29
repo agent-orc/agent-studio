@@ -19,7 +19,7 @@ public sealed class TeamMemberCatalogueTests
 {
     private static readonly string[] StarterIds =
     [
-        "area-warden", "budget-steward", "card-steward", "chief-of-staff", "chronicler", "cost-controller", "deployment-hosting", "design-lead", "developer", "documentation-editor", "fleet-operator", "historian", "improvement-scout", "operations-warden", "organisation", "packer", "people-partner",
+        "area-warden", "budget-steward", "card-steward", "chief-of-staff", "chronicler", "cost-controller", "deployment-hosting", "design-lead", "developer", "documentation-editor", "fleet-operator", "historian", "improvement-scout", "operations-warden", "organisation", "packer", "people-partner", "performance-engineer",
         "platform", "presenter", "product-manager", "production-lead", "quality-lead", "queue-keeper", "quota-steward", "release-manager", "reliability-engineer", "review-lead", "security-officer", "steering", "surveyor",
     ];
 
@@ -60,10 +60,10 @@ public sealed class TeamMemberCatalogueTests
         var entries = new TeamMemberCatalogue().Entries.Select(entry => entry.Descriptor).ToList();
 
         // The scout joins the catalogue with its former 110,000-token Watcher subceiling.
-        Assert.Equal(1_805_000, entries.Sum(descriptor => descriptor.Budget.TokensPerWeek));
+        Assert.Equal(1_965_000, entries.Sum(descriptor => descriptor.Budget.TokensPerWeek));
         Assert.Equal(["cost-controller", "deployment-hosting", "operations-warden"],
             entries.Where(descriptor => descriptor.StartsActive == true).Select(descriptor => descriptor.Id));
-        Assert.Equal((22, 1, 2), (entries.Count(d => d.Kind == TeamMemberKinds.TeamMember), entries.Count(d => d.Kind == TeamMemberKinds.Presenter),
+        Assert.Equal((23, 1, 2), (entries.Count(d => d.Kind == TeamMemberKinds.TeamMember), entries.Count(d => d.Kind == TeamMemberKinds.Presenter),
             entries.Count(d => d.Kind == TeamMemberKinds.Manager)));
         Assert.All(entries.Where(d => (d.Kind is TeamMemberKinds.TeamMember or TeamMemberKinds.Presenter) &&
             d.Id is not ("operations-warden" or CardStewardRole.Id)), d => Assert.NotNull(TeamMemberReportTemplates.Find(d.Report.Template)));
@@ -191,7 +191,7 @@ public sealed class TeamMemberCatalogueTests
     {
         var catalogue = new TeamMemberCatalogue();
         foreach (var id in new[] { "cost-controller", "quality-lead", "reliability-engineer", "security-officer",
-                     "design-lead", "documentation-editor", "product-manager", "production-lead", "review-lead" })
+                     "design-lead", "documentation-editor", "product-manager", "production-lead", "review-lead", "performance-engineer" })
         {
             var role = catalogue.Find(id)!.Descriptor;
             Assert.True(role.AllowsPlace(TeamMemberPlaces.Project));

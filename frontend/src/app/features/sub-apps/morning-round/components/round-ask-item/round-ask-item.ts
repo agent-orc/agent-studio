@@ -9,6 +9,9 @@ import { counted } from '../../models/round-text';
 import { RoundAskService } from '../../services/round-ask.service';
 import { RoundTextMarksComponent } from '../round-text-marks/round-text-marks';
 
+/** The handover the person took: its message, the reply that offered it and the member it goes to. */
+export interface Continued { readonly text: string; readonly turnId: string; readonly to: { readonly id: string; readonly name: string } }
+
 /** Steps that stay in sight while the member works; the others open on request. */
 const STEPS_IN_SIGHT = 3;
 
@@ -24,18 +27,21 @@ export class RoundAskItemComponent {
   protected readonly service = inject(RoundAskService);
 
   readonly ask = input.required<RoundAsk>();
-  /** No later question was asked, so a proposed handover still counts. */
-  readonly last = input.required<boolean>();
+  /** A proposed handover can still be taken. */
+  readonly open = input.required<boolean>();
+  /** Asked on the start page, for the whole team. */
+  readonly team = input.required<boolean>();
   readonly context = input.required<SourceContext>();
-  readonly goOn = output<{ text: string; turnId: string }>();
+  readonly goOn = output<Continued>();
 
   protected readonly turn = computed(() => this.service.live(this.ask()));
   protected readonly text = computed(() => this.ask().reply?.text || writtenSoFar(this.turn()));
   protected readonly mark = computed(() => this.ask().reply?.mark ?? null);
-  /** The member that answered, when it is not the one of the page. */
+  /** Who answered, when it is not the member of the page. */
   protected readonly answeredBy = computed(() => {
     const { reply, member } = this.ask();
-    return reply?.memberInstanceId && reply.memberInstanceId !== member.id ? reply.memberName ?? reply.memberHandle ?? 'another member' : null;
+    if (reply && !reply.memberInstanceId && member.id === null) return 'the Studio chat';
+    return reply?.memberInstanceId && reply.memberInstanceId !== this.context().memberId ? reply.memberName ?? reply.memberHandle ?? 'another member' : null;
   });
   protected readonly sources = computed<SourceContext>(() => ({ ...this.context(), memberId: this.ask().reply?.memberInstanceId ?? this.context().memberId }));
 
@@ -50,13 +56,18 @@ export class RoundAskItemComponent {
 
   protected readonly offer = computed(() => {
     const { reply, state } = this.ask();
-    return reply && state === 'answered' && this.last() ? handoverOfferEvent(reply, [], { source: reply.id, start: 1, end: 1 }) : null;
+    return reply && state === 'answered' && this.open() ? handoverOfferEvent(reply, [], { source: reply.id, start: 1, end: 1 }) : null;
+  });
+  protected readonly offerLabel = computed(() => {
+    const to = this.ask().reply?.handover;
+    return this.team() ? `Ask ${to?.toName ?? to?.toHandle ?? 'the colleague'}` : this.offer()?.options[0].label;
   });
 
   protected takeOffer(): void {
     const offer = this.offer();
     const reply = this.ask().reply;
     const next = offer && reply && handoverReply([reply], { id: offer.id, optionId: offer.options[0].id });
-    if (next) this.goOn.emit({ text: next.message.text, turnId: next.handover.turnId });
+    const to = reply?.handover;
+    if (next && to) this.goOn.emit({ text: next.message.text, turnId: next.handover.turnId, to: { id: to.toInstanceId, name: to.toName ?? to.toHandle ?? 'The next member' } });
   }
 }

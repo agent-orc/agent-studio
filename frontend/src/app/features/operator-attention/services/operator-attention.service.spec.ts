@@ -26,7 +26,7 @@ describe('OperatorAttentionService first state (AGT-5403)', () => {
     expect(states()).toEqual(['not-loaded', 'not-loaded', 'not-loaded']);
     http.expectOne('/api/operator/attention').flush({ items: [], count: 0 });
     expect(states()).toEqual(['loaded', 'not-loaded', 'not-loaded']);
-    http.expectOne('/api/workbenches').flush({ items: [] });
+    http.expectOne('/api/workbenches?view=index').flush({ items: [] });
     http.expectOne('/api/operator/backups').flush(BACKUPS);
     TestBed.inject(CredentialInventoryService).state.set('unsupported');
     TestBed.tick();
@@ -36,7 +36,7 @@ describe('OperatorAttentionService first state (AGT-5403)', () => {
 
   it('fails without facts, then loads again on retry', () => {
     http.expectOne('/api/operator/attention').flush({}, DOWN);
-    http.expectOne('/api/workbenches').flush({ items: [] });
+    http.expectOne('/api/workbenches?view=index').flush({ items: [] });
     http.expectOne('/api/operator/backups').flush(BACKUPS);
     expect([service.countRead.state(), service.countRead.loadedAt()]).toEqual(['failed', null]);
     expect(service.coverageDetail()).toContain('Attention: unavailable');
@@ -56,13 +56,13 @@ describe('OperatorAttentionService first state (AGT-5403)', () => {
     http.expectOne('/api/operator/attention').flush({ items: [], count: 0 });
     expect(service.decisions()).toEqual([]);
     expect(service.factsRead.state()).toBe('loaded');
-    http.expectOne('/api/workbenches').flush({ items: [] });
+    http.expectOne('/api/workbenches?view=index').flush({ items: [] });
     http.expectOne('/api/operator/backups').flush(BACKUPS);
   });
 
   it('keeps earlier facts as stale after a failure, and drops them when access is refused', () => {
     http.expectOne('/api/operator/attention').flush({ items: [], count: 0 });
-    http.expectOne('/api/workbenches').flush({ items: [] });
+    http.expectOne('/api/workbenches?view=index').flush({ items: [] });
     http.expectOne('/api/operator/backups').flush(BACKUPS);
     service.refresh();
     http.expectOne('/api/operator/backups').flush(BACKUPS);

@@ -1,7 +1,7 @@
-// The phone root sets --m-chrome-bottom to the height of its navigation bar.
+// The phone root sets --m-chrome-bottom to the height of its navigation bar, the player --m-player-height to its own.
 :host {
   position: fixed;
-  inset: auto var(--studio-spacing-3) calc(var(--m-chrome-bottom, 0px) + var(--studio-spacing-3));
+  inset: auto var(--studio-spacing-3) calc(var(--m-chrome-bottom, 0px) + var(--m-player-height, 0px) + var(--studio-spacing-3));
   z-index: 30;
   display: block;
 }

@@ -70,8 +70,7 @@
         </div>
         @if (confirming()) {
           <div class="levels__confirm" data-testid="access-levels-confirm">
-            <p>Confirm {{ changes().length === 1 ? 'this change' : 'these ' + changes().length + ' changes' }} with your second factor. One verification saves them all.</p>
-            <app-owner-step-up inputTestId="access-levels-code" codeLabel="Verify and save" acceptedText="Verified. Saving the levels…"
+            <app-owner-step-up [purpose]="purpose()" inputTestId="access-levels-code" codeLabel="Verify and save" acceptedText="Verified. Saving the levels…"
                                [disabled]="service.saving()" (verified)="save()" />
           </div>
         }

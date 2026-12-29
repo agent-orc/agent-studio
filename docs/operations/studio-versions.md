@@ -31,6 +31,16 @@ A start by the Owner replaces rule 3 only. All other rules still apply.
 - Each card on the version with the tag `wait-for-owner`. A person sets this tag. The automatic tagging never uses it.
 - `cards`, if Studio cannot read which cards are on the version.
 
+## The page Studio version
+
+In Studio, **Delivery** > **Studio version** (`#/delivery/studio-version`) shows this state on a desktop and a phone. It is for owner and operator sessions and starts nothing by itself.
+
+- **Hold new versions**, **Not this version** and **Start this version** use the [routes](#routes) below. The last one appears only while the result is `needs-owner`. Without `canWrite` the page hides the controls and says that the installation Owner can use them.
+- After two ways back the page offers **Allow new versions again**, also when the stored hold is already off. A `hold` file on the server can only be removed there.
+- The next version, its cards and the decision come from `GET /api/operations/studio-version`. The text of a card is its title.
+- The eight steps and the history come from the [deploy records](deploy-records.md) and the [run reports](instance-deploy-records.md). A preparation reports no times to Studio, so its steps show `Done` and `No time reported`. The switch unit sends no run reports either. Its progress appears with its record at the end.
+- The page reads the state again every 30 seconds.
+
 ## Routes
 
 All routes are under `/api/operations/studio-version`.

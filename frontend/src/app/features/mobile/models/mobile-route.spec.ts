@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { mobileRoutePath, needsCanonicalMobilePath, parentRoute, parseMobileRoute } from './mobile-route';
+import { mobileRoutePath, needsCanonicalMobilePath, isSubPath, parentRoute, parseMobileRoute } from './mobile-route';
 
 describe('phone view route', () => {
   it('reads the page and the decoded sub-path from the hash', () => {
@@ -15,6 +15,11 @@ describe('phone view route', () => {
     expect(parseMobileRoute('#/m/board')).toEqual({ page: 'today', subPath: [] });
     expect(needsCanonicalMobilePath('#/m', parseMobileRoute('#/m')!)).toBe(true);
     expect(needsCanonicalMobilePath('#/m/today', parseMobileRoute('#/m/today')!)).toBe(false);
+  });
+
+  it('names a card only with its key', () => {
+    expect(parseMobileRoute('#/m/card/AGT-1')).toEqual({ page: 'card', subPath: ['AGT-1'] });
+    expect(parseMobileRoute('#/m/card')).toEqual({ page: 'today', subPath: [] });
   });
 
   it('leaves the desktop routes alone', () => {
@@ -41,10 +46,26 @@ describe('phone view route', () => {
     expect(parentRoute({ page: 'projects', subPath: [] })).toBeNull();
   });
 
-  it('names the page above a sub-page, and Today above Operations', () => {
+  it('opens all servers and one server, and all of them without a name', () => {
+    expect(parseMobileRoute('#/m/projects/servers/more')).toEqual({ page: 'projects', subPath: ['servers'] });
+    expect(parseMobileRoute('#/m/server')).toEqual({ page: 'projects', subPath: ['servers'] });
+    expect(parseMobileRoute('#/m/server/kori/more')).toEqual({ page: 'server', subPath: ['kori'] });
+    expect(parentRoute({ page: 'server', subPath: ['kori'] })).toEqual({ page: 'projects', subPath: ['servers'] });
+    expect(parentRoute({ page: 'projects', subPath: ['servers'] })).toBeNull();
+  });
+
+  it('names the page above a sub-page, and Today above Operations, the journal and a card', () => {
     expect(parentRoute({ page: 'read', subPath: ['p', 'd'] })).toEqual({ page: 'read', subPath: ['p'] });
     expect(parentRoute({ page: 'team', subPath: ['goal', 'p', 'k'] }, [])).toEqual({ page: 'team', subPath: [] });
     expect(parentRoute({ page: 'now', subPath: [] })).toEqual({ page: 'today', subPath: [] });
+    expect(parentRoute({ page: 'listen', subPath: [] })).toEqual({ page: 'today', subPath: [] });
+    expect(parentRoute({ page: 'listen', subPath: ['2026-12-28-update'] })).toEqual({ page: 'listen', subPath: [] });
+    expect(parentRoute({ page: 'card', subPath: ['AGT-1'] })).toEqual({ page: 'today', subPath: [] });
+    expect(parentRoute({ page: 'journal', subPath: [] })).toEqual({ page: 'today', subPath: [] });
+    expect(parentRoute({ page: 'journal', subPath: ['deploy:d-1'] })).toEqual({ page: 'journal', subPath: [] });
     expect(parentRoute({ page: 'team', subPath: [] })).toBeNull();
+    // A tab with its own address is no page below another one.
+    expect(parentRoute({ page: 'team', subPath: ['goals'] })).toBeNull();
+    expect(isSubPath({ page: 'read', subPath: ['goals'] })).toBe(true);
   });
 });

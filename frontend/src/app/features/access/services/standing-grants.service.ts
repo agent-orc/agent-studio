@@ -1,3 +1,4 @@
+import { sendConfirmed, type StepUpRequestContent } from '../../../models/step-up.model';
 import { stepUpMessage } from '../../../services/step-up-error';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, inject, signal } from '@angular/core';
@@ -41,13 +42,20 @@ export class StandingGrantsService {
     }
   }
 
+  issueRequest(grant: CreateStandingGrant): StepUpRequestContent {
+    return { method: 'POST', url: GRANTS, body: grant };
+  }
+
+  renewRequest(grantId: string, expiresInDays: number): StepUpRequestContent {
+    return { method: 'POST', url: `${GRANTS}/${encodeURIComponent(grantId)}/renew`, body: { expiresInDays } };
+  }
+
   issue(grant: CreateStandingGrant): Promise<StandingGrant | null> {
-    return this.mutate(() => this.http.post<StandingGrant>(GRANTS, grant));
+    return this.mutate(() => sendConfirmed<StandingGrant>(this.http, this.issueRequest(grant)));
   }
 
   renew(grantId: string, expiresInDays: number): Promise<StandingGrant | null> {
-    return this.mutate(() => this.http.post<StandingGrant>(
-      `${GRANTS}/${encodeURIComponent(grantId)}/renew`, { expiresInDays }));
+    return this.mutate(() => sendConfirmed<StandingGrant>(this.http, this.renewRequest(grantId, expiresInDays)));
   }
 
   /** Revocation takes authority away and needs no second factor. */

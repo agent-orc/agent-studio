@@ -86,6 +86,7 @@ POST /api/projects/{projectName}/environments/{environmentId}/stop | Continue
 POST /api/projects/{projectName}/environments/{environmentId}/volumes/{volume}/backups | Start
 POST /api/projects/{projectName}/environments/{environmentId}/volumes/{volume}/backups/{backupId}/restore | Start
 POST /api/projects/{projectName}/morning-round/runs | Start
+POST /api/projects/{projectName}/morning-round/voice-session | Chat
 POST /api/projects/{projectName}/pipeline-definition/deploy-steps | PostStep
 POST /api/projects/{projectName}/pipeline-definition/migration | PostStep
 POST /api/projects/{projectName}/pipeline-steps/{stepId}/probe | Preview
@@ -210,6 +211,7 @@ POST /api/v1/reviews/attempts/{attemptId}/report | Review
 POST /api/v1/reviews/attempts/{attemptId}/verify-receipts | Continue
 POST /api/v1/reviews/attempts/{attemptId}/verify-receipts/lookup | Continue
 POST /api/v1/runners/{runnerId}/review-claims | Claim
+POST /api/workspaces/{id}/team-members/{memberId}/presentation/samples | Chat
 POST /api/workspaces/{id}/team-members/{teamMemberId}/research-card | Start
 POST /api/workspaces/{workspaceId}/decision-rules/versions | Continue
 POST /api/workspaces/{workspaceId}/decision-rules/versions/{versionId}/activate | Continue

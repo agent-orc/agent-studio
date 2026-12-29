@@ -14,13 +14,13 @@ namespace AgentStudio.Operator;
 /// <summary>
 /// Joins existing read models for <c>GET /api/operator/now</c>: the published
 /// board, the attention list, the host snapshots, the instance deploy record,
-/// the pending crash recoveries and the quota cache. It never refreshes the task index. Each part fails on
+/// the pending crash recoveries, the figures of the quick changes and the quota cache. It never refreshes the task index. Each part fails on
 /// its own and is then named as unavailable.
 /// </summary>
 internal sealed class OperatorNowReader(TaskScannerService scanner, TimelineLog timeline, PipelineExecutionLog pipeline,
     TaskLiveStatusProjection liveStatus, OperatorAttentionReadModel attention, ApiStallDetector stalls,
     V1ReviewExecutorRegistry executors, ClientIdentityStore clients, InstanceDeployService instance, BuildIdentity identity,
-    QuotaService quota, CrashRecoveryService recovery, ProjectRegistry projects, WorkspaceRegistry workspaces, WorkspaceSettingsService workspaceSettings,
+    QuotaService quota, CrashRecoveryService recovery, QuickChangeFigures figures, ProjectRegistry projects, WorkspaceRegistry workspaces, WorkspaceSettingsService workspaceSettings,
     TimeProvider clock, ILogger<OperatorNowReader> logger)
 {
     /// <summary>
@@ -32,26 +32,31 @@ internal sealed class OperatorNowReader(TaskScannerService scanner, TimelineLog 
 
     private sealed record CardPart(IReadOnlyList<NowRunningCard> Running, int Waiting, int InReview, int Ready);
 
-    public async Task<OperatorNowResponse> ReadAsync(HttpContext context, CancellationToken ct)
+    public Task<OperatorNowResponse> ReadAsync(HttpContext context, CancellationToken ct)
+        => ReadAsync(context, context.Items[AccessSecurityMiddleware.RequestAccessItem] is not RequestAccess access
+                || access.Allows(IamPermissions.WorkspaceOperate, PermissionTarget.WorkspaceWide),
+            project => ProjectAccessAuthorization.AllowsTasks(context, [project], IamPermissions.ProjectRead, projects), ct);
+
+    /// <summary>The same answer for a reader without a request (AGT-5594): the cards of the projects it allows.</summary>
+    /// <param name="installation">Whether the facts of the installation belong to the answer: its version, hosts and subscriptions.</param>
+    internal async Task<OperatorNowResponse> ReadAsync(AccessViewer viewer, bool installation, Func<string, bool> allowsProject, CancellationToken ct)
     {
         var now = clock.GetUtcNow().UtcDateTime;
-        var installation = context.Items[AccessSecurityMiddleware.RequestAccessItem] is not RequestAccess access
-            || access.Allows(IamPermissions.WorkspaceOperate, PermissionTarget.WorkspaceWide);
         var unavailable = new List<string>();
         var allowed = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         bool Allows(string project)
         {
             if (!allowed.TryGetValue(project, out var allows))
-                allowed[project] = allows = ProjectAccessAuthorization.AllowsTasks(context, [project], IamPermissions.ProjectRead, projects);
+                allowed[project] = allows = allowsProject(project);
             return allows;
         }
 
-        var zone = Part("timeZone", Zone, unavailable) ?? TimeZoneInfo.Utc;
+        var zone = Part("timeZone", () => Zone(workspaces, workspaceSettings), unavailable) ?? TimeZoneInfo.Utc;
         var board = scanner.TryGetPublishedBoard();
         var cards = Part("running", () => board is null ? null : Cards(board, Allows, now), unavailable);
         if (cards is null) unavailable.Add("counts");
         var days = Part("days", () => board is null ? null : Days(board, Allows, now, zone), unavailable);
-        var health = await HealthAsync(context, installation, cards?.Ready ?? 0, now, unavailable, ct);
+        var health = await HealthAsync(viewer, installation, cards?.Ready ?? 0, now, unavailable, ct);
         var version = Part("version", () => OperatorNowProjection.Version(
             instance.SourceProject is { } source && (installation || Allows(source)) ? instance.View(source) : null,
             identity.Version, identity.Commit), unavailable);
@@ -59,12 +64,16 @@ internal sealed class OperatorNowReader(TaskScannerService scanner, TimelineLog 
         var subscriptions = !installation ? []
             : Part("subscriptions", () => OperatorNowProjection.Subscriptions(quota.GetWithBackgroundRefresh(ct), now), unavailable);
         var recoveries = !installation ? null : Part("recoveries", () => recovery.GetPendingOrphanRecoveries(), unavailable);
+        var quickChanges = Part("quickChanges", () => OperatorNowProjection.Sureness(projects.List()
+            .Where(project => !project.Archived && Allows(project.DisplayName))
+            .Select(project => (project.DisplayName, figures.Read(project.DisplayName)))), unavailable);
 
         return new(now, zone.Id, health,
             cards is null ? null : new(cards.Running.Count, cards.Waiting, cards.InReview, days?[^1].Finished),
             days, cards?.Running.Take(OperatorNowProjection.MaxRunning).ToArray(), version, subscriptions, unavailable)
         {
             Recoveries = recoveries is null ? null : OperatorNowProjection.Recoveries(recoveries),
+            QuickChanges = quickChanges,
         };
     }
 
@@ -122,14 +131,14 @@ internal sealed class OperatorNowReader(TaskScannerService scanner, TimelineLog 
         return completedAt;
     }
 
-    private async Task<NowHealth?> HealthAsync(HttpContext context, bool installation, int ready, DateTime now,
+    private async Task<NowHealth?> HealthAsync(AccessViewer viewer, bool installation, int ready, DateTime now,
         List<string> unavailable, CancellationToken ct)
     {
         var missing = new List<string>();
         IReadOnlyList<OperatorAttentionItem>? items = null;
         try
         {
-            items = (await attention.Read(context, ct)).Items;
+            items = (await attention.Read(viewer, ct)).Items;
         }
         // A source's own timeout is a missing part; only a caller that left ends the read.
         catch (Exception exception) when (!ct.IsCancellationRequested)
@@ -150,15 +159,8 @@ internal sealed class OperatorNowReader(TaskScannerService scanner, TimelineLog 
     }
 
     /// <summary>The zone the workspace counts its days in; UTC while none is set.</summary>
-    private TimeZoneInfo Zone() => Zone(workspaces, workspaceSettings);
-
     internal static TimeZoneInfo Zone(WorkspaceRegistry workspaces, WorkspaceSettingsService workspaceSettings)
-    {
-        var all = workspaces.List();
-        var workspace = all.FirstOrDefault(row => row.Id == DefaultWorkspace.Id) ?? all.FirstOrDefault();
-        var id = workspaceSettings.Get(workspace?.Id ?? DefaultWorkspace.Id).UsageTimeZone;
-        return string.IsNullOrWhiteSpace(id) ? TimeZoneInfo.Utc : TimeZoneInfo.FindSystemTimeZoneById(id);
-    }
+        => OperatorTimeZone.Read(workspaces, workspaceSettings);
 
     private string ProjectName(TaskInfo task)
         => (projects.FindByStorageLocation(task.WatchPath) ?? projects.FindByIdOrDisplayName(task.ProjectName))?.DisplayName

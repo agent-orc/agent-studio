@@ -38,7 +38,7 @@ for (const phone of PHONES) {
         await load(page, `/#/m/${id}`);
         await expectPage(page, title);
         if (id === 'team') {
-          await expect(page.getByText('There is no open goal. The owner creates goals on the desktop.')).toBeVisible();
+          await expect(page.getByText('There is no member yet. The owner adds members on the desktop.')).toBeVisible();
         } else if (id === 'decide') {
           await expect(page.getByText('You are done. New questions appear here.')).toBeVisible();
         }
@@ -205,17 +205,17 @@ for (const [name, viewport] of [['upright', PHONES[0]], ['turned', TURNED]] as c
       expect(boot.errors).toEqual([]);
     });
 
-    test('a card opens the card', async ({ page }) => {
+    test('a decision record keeps its address', async ({ page }) => {
       await mockBackend(page);
-      await page.goto('/#/tasks/ALPHA-1');
+      await page.goto('/#/decisions/DEC-ALPHA-1');
       await expect(page.getByTestId('app-shell')).toBeVisible();
       await expect(page.getByTestId('mobile-root')).toHaveCount(0);
-      await expect(page).toHaveURL(/#\/tasks\/ALPHA-1/);
+      await expect(page).toHaveURL(/#\/decisions\/DEC-ALPHA-1/);
     });
 
     test('the old choice of this device has no effect and is removed', async ({ page }) => {
       await mockBackend(page);
-      await page.goto('/#/tasks/ALPHA-1');
+      await page.goto('/#/decisions/DEC-ALPHA-1');
       await page.evaluate(key => localStorage.setItem(key, '1'), FULL_STUDIO_KEY);
       await page.goto('/');
       await expectPage(page, TODAY);

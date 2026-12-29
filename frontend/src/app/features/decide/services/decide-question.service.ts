@@ -3,19 +3,21 @@ import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import type { PrepareWorkbenchDecisionRequest, WorkbenchDecisionResult } from '../../../models/project-docs.model';
 import { AuthSessionState } from '../../../services/auth.service';
+import { STEP_UP_ACTIONS, type StepUpTarget } from '../../../models/step-up.model';
 import { ProjectDocsService } from '../../../services/project-docs.service';
 import { connectionLost } from '../../../services/server-connection.service';
-import { stepUpErrorCode } from '../../../services/step-up-error';
+import { needsStepUp, refusedStepUp } from '../../../services/step-up-error';
 import { TaskService } from '../../../services/task.service';
 import { WorkbenchDecisionStore } from '../../../services/workbench-decision.store';
 import { approvalIdFromOccurrence, type OperatorApproval } from '../../access';
 import {
-  DecisionActionService, decisionErrorCode, decisionTaskLink, evidenceValue, staleDecision, type DecisionDetail, type DecisionDetailQuery,
+  DecisionActionService, decisionTaskLink, evidenceValue, staleDecision, type DecisionDetail, type DecisionDetailQuery,
 } from '../../operator-attention';
 import { decideEffect, type DecideEffect } from '../models/decide-effect';
 import type { DecideItem } from '../models/decide-item';
 import {
-  OWN_INSTRUCTION, approvalQuestion, deliveryAcceptance, detailQuestion, recordQuestion, type DecideQuestion, type DecideRecord, type DecideReply,
+  OWN_INSTRUCTION, approvalQuestion, deliveryAcceptance, detailQuestion, memberQuestion, recordQuestion,
+  type DecideMemberItem, type DecideQuestion, type DecideRecord, type DecideReply,
 } from '../models/decide-question';
 
 /** What the server made of an answer. */
@@ -24,7 +26,8 @@ export type DecideOutcome =
   | { readonly kind: 'sent'; readonly result?: WorkbenchDecisionResult }
   /** The question changed since the person read it; nothing was sent or recorded. */
   | { readonly kind: 'changed' }
-  | { readonly kind: 'step-up' }
+  /** The answer needs a second factor given for exactly this request. */
+  | { readonly kind: 'step-up'; readonly target: StepUpTarget }
   | { readonly kind: 'failed'; readonly message: string };
 
 const DETAIL = '/api/operator/attention/detail';
@@ -35,6 +38,10 @@ const MACHINE_TEXT = /\brun_\w+|\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,64
 
 function recordUrl(item: DecideItem): string {
   return '/api/decision-records/' + encodeURIComponent(item.subjectKey);
+}
+
+function memberItemUrl(item: DecideItem): string {
+  return `/api/workspaces/${encodeURIComponent(item.member!.workspaceId)}/team-members/items/${encodeURIComponent(item.subjectKey)}`;
 }
 
 function operationKey(): string {
@@ -70,6 +77,7 @@ export class DecideQuestionService {
   async load(item: DecideItem): Promise<DecideQuestion | null> {
     try {
       if (item.subjectKind === 'record') return recordQuestion(item, await firstValueFrom(this.http.get<DecideRecord>(recordUrl(item))));
+      if (item.subjectKind === 'team-member-item') return memberQuestion(item, await this.memberItem(item));
       const detail = await this.read(item);
       if (detail.dueState === 'decided') return null;
       const question = detailQuestion(item, detail);
@@ -93,9 +101,12 @@ export class DecideQuestionService {
       this.keys.delete(id);
       return result ? { kind: 'sent', result } : { kind: 'sent' };
     } catch (error: unknown) {
-      // The server answered, so the next attempt is a new request.
-      if (!connectionLost(error)) this.keys.delete(id);
-      if (stepUpErrorCode(error) === 'step-up-required' || decisionErrorCode(error) === 'step-up-required') return { kind: 'step-up' };
+      // The server answered, so the next attempt is a new request. A second factor admits only the unchanged one.
+      if (!connectionLost(error) && !needsStepUp(error)) this.keys.delete(id);
+      const label = question.options.find(option => option.id === reply.optionIds[0])?.label ?? reply.optionIds[0];
+      const target = refusedStepUp(error, question.kind === 'approval' ? STEP_UP_ACTIONS.operatorApprovalDecide : STEP_UP_ACTIONS.teamMemberChange,
+        `You confirm the answer “${label}” to “${question.title}”.`);
+      if (target) return { kind: 'step-up', target };
       return this.changed(question, error) ? { kind: 'changed' } : { kind: 'failed', message: failureText(error) };
     }
   }
@@ -141,6 +152,7 @@ export class DecideQuestionService {
       case 'revert':
         await firstValueFrom(this.http.post(recordUrl(item) + '/revert', { choice, reason: reply.comment || null }));
         return;
+      case 'member': return this.answerMember(question, choice, reply.comment);
       default: throw { message: 'Answer this question in the full Studio.' };
     }
   }
@@ -209,6 +221,25 @@ export class DecideQuestionService {
       undefined, undefined, undefined, task.project));
   }
 
+  /** The call has no revision, so the item is read again first: the member may have written it anew. */
+  private async answerMember(question: DecideQuestion, choice: string, comment?: string): Promise<void> {
+    const { item } = question;
+    const chosenOption = question.options.find(option => option.id === choice)!.label;
+    const now = await this.memberItem(item);
+    // The answer before a lost connection arrived.
+    if (now.state === 'accepted' && now.decisionOutcome?.chosenOption === chosenOption) return;
+    const current = memberQuestion(item, now);
+    const said = ({ title, text, options }: DecideQuestion) => JSON.stringify([title, text, options]);
+    if (!current || said(current) !== said(question)) throw new HttpErrorResponse({ status: 409, url: memberItemUrl(item) });
+    const saved = await firstValueFrom(this.http.post<DecideMemberItem>(memberItemUrl(item) + '/decision',
+      { chosenOption, ...(comment ? { reason: comment } : {}) }));
+    if (saved.decisionOutcome?.chosenOption !== chosenOption) throw { message: FAILED };
+  }
+
+  private memberItem(item: DecideItem): Promise<DecideMemberItem> {
+    return firstValueFrom(this.http.get<DecideMemberItem>(memberItemUrl(item)));
+  }
+
   private read(item: DecideItem, revision?: string): Promise<DecisionDetail> {
     const query: DecisionDetailQuery & { view: 'brief'; revision?: string } = {
       occurrenceId: item.occurrenceId, subjectKind: item.subjectKind as DecisionDetailQuery['subjectKind'], subjectKey: item.subjectKey,
@@ -236,8 +267,8 @@ export class DecideQuestionService {
   private changed(question: DecideQuestion, error: unknown): boolean {
     if (staleDecision(error)) return true;
     if (!(error instanceof HttpErrorResponse)) return false;
-    // An item that does not wait any more reads 404. The routes of an approval and a
-    // team question have no revision: a conflict there means somebody else answered.
-    return error.status === 404 || error.status === 409 && ['approval', 'hire', 'revert'].includes(question.kind);
+    // An item that does not wait any more reads 404. The routes of an approval, a team
+    // question and a question of a member have no revision: a conflict there means somebody else answered.
+    return error.status === 404 || error.status === 409 && ['approval', 'hire', 'revert', 'member'].includes(question.kind);
   }
 }

@@ -14,11 +14,11 @@ public static class StudioChangeActorKinds
 
     /// <summary>
     /// The actor kind of a stored identity: <c>human:</c> and plain user IDs are the Owner,
-    /// <c>team-member:</c> and instance IDs a team member, <c>engine</c> and <c>system</c> the engine.
+    /// <c>team-member:</c> and instance IDs a team member, <c>engine</c>, <c>system</c> and <c>studio</c> the engine.
     /// </summary>
     internal static string Of(string? identity) => identity switch
     {
-        null or "" => Engine,
+        null or "" or AgentStudio.TeamMembers.TeamMemberActivationStore.StudioActor => Engine,
         _ when identity.StartsWith("human:", StringComparison.Ordinal) => Owner,
         _ when identity.StartsWith("team-member:", StringComparison.Ordinal)
             || identity.StartsWith("prs_", StringComparison.Ordinal) => TeamMember,

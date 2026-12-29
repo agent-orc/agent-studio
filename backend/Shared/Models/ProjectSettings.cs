@@ -32,11 +32,24 @@ public record ProjectSettings
     public bool ReleaseAfterGreenDeploy { get; init; }
 
     /// <summary>
+    /// AGT-5520: the Owner may talk to a member of the morning round, which sends speech and the
+    /// text of the page to Google. Off by default, also when the value is missing; only the Owner changes it.
+    /// </summary>
+    public bool VoiceConversation { get; init; }
+
+    /// <summary>
     /// AGT-5606: the texts of the morning round are sent to Google and stored as sound.
     /// Off by default; only the Owner changes it. Only the Studio server reads it.
     /// </summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool ReadMorningRoundAloud { get; init; }
+
+    /// <summary>
+    /// AGT-5594: this project belongs to the spoken daily update, whose script is sent to Google and stored as sound.
+    /// Off by default, also when the value is missing; only the Owner changes it. Only the Studio server reads it.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool DailyUpdateAloud { get; init; }
 
     /// <summary>AGT-5589: null means that nobody chose what success means for this project. Only the Studio server reads it.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]

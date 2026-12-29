@@ -19,11 +19,14 @@
       }
     </dl>
   }
-  @if (verifying()) {
-    <div class="below">
-      <p>Renewing needs a fresh second factor.</p>
-      <app-owner-step-up codeLabel="Verify and renew" inputTestId="work-factor-code" [disabled]="busy()" (verified)="renew.emit()" />
-    </div>
+  @if (verifying(); as refused) {
+    @if (refused.row === 'renew') {
+      <div class="below">
+        <p>Renewing needs a fresh second factor.</p>
+        <app-owner-step-up [purpose]="refused.target" codeLabel="Verify and renew" inputTestId="work-factor-code"
+          [disabled]="busy()" (verified)="renew.emit()" />
+      </div>
+    }
   }
   @if (skipped(); as count) {
     <p class="below" role="status" data-testid="work-skipped">{{ count === 1 ? '1 member was' : count + ' members were' }} not renewed. <a class="link" [href]="manageHref()">Open Manage</a></p>

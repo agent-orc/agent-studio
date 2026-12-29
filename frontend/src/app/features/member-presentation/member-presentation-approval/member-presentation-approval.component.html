@@ -1,0 +1,30 @@
+@if (!canDecide()) {
+  <app-member-presentation-changes [args]="args()" />
+} @else {
+  <div class="approval" data-testid="presentation-approval">
+    @switch (state()) {
+      @case ('ready') {
+        @if (proposal(); as value) {
+          <app-member-presentation-changes [args]="value.args" />
+          <p><span class="muted">Reason:</span> {{ value.rationale }}</p>
+          @if (error()) { <p role="alert">{{ error() }}</p> }
+          @if (value.status === 'proposed' && value.impactPreview) {
+            @if (verifying(); as purpose) { <app-owner-step-up [purpose]="purpose" [disabled]="busy()" (verified)="verifying.set(null)" /> }
+            <app-change-preview [request]="value.impactPreview" confirmLabel="Approve" cancelLabel="Reject" [embedded]="true"
+              [busy]="busy()" [confirmDisabled]="!!verifying()" (confirmed)="approve(value, $event)" (cancelled)="reject(value)" />
+          }
+        }
+      }
+      @case ('missing') {
+        <p>The chat has no proposal for this decision any more, so it cannot be approved. Reject it, and the member can propose again after 14 days.</p>
+        @if (error()) { <p role="alert">{{ error() }}</p> }
+        <button type="button" class="btn" [disabled]="busy()" (click)="reject(null)">Reject</button>
+      }
+      @case ('failed') {
+        <p role="alert">The proposal could not be loaded.</p>
+        <button type="button" class="btn" (click)="retry()">Try again</button>
+      }
+      @default { <app-loading-surface kind="list" label="Loading the proposal" /> }
+    }
+  </div>
+}

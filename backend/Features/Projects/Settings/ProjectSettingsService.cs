@@ -1309,8 +1309,14 @@ public partial class ProjectSettingsService
     public void SetReleaseAfterGreenDeploy(string projectName, bool enabled)
         => UpdateStrict(projectName, current => current with { ReleaseAfterGreenDeploy = enabled });
 
+    public void SetVoiceConversation(string projectName, bool enabled)
+        => UpdateStrict(projectName, current => current with { VoiceConversation = enabled });
+
     public void SetReadMorningRoundAloud(string projectName, bool enabled)
         => UpdateStrict(projectName, current => current with { ReadMorningRoundAloud = enabled });
+
+    public void SetDailyUpdateAloud(string projectName, bool enabled)
+        => UpdateStrict(projectName, current => current with { DailyUpdateAloud = enabled });
 
     /// <summary>Null removes the measure of success.</summary>
     public void SetSuccessMeasure(string projectName, SuccessMeasure? measure)

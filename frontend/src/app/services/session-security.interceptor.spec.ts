@@ -3,7 +3,9 @@ import { TestBed } from '@angular/core/testing';
 import { HttpClient, provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { AuthSessionState } from './auth.service';
+import { STEP_UP_ACTIONS } from '../models/step-up.model';
 import { sessionSecurityInterceptor } from './session-security.interceptor';
+import { refusedStepUp } from './step-up-error';
 
 describe('sessionSecurityInterceptor', () => {
   beforeEach(() => TestBed.resetTestingModule());
@@ -21,6 +23,23 @@ describe('sessionSecurityInterceptor', () => {
       auth: TestBed.inject(AuthSessionState),
     };
   }
+
+  it.each([
+    ['step-up-required', false], ['step-up-other-action', true],
+  ])('keeps the refused request for its confirmation after %s', (error, stillHeld) => {
+    const { http, requests, auth } = configure();
+    const dialog = {};
+    auth.stepUpHolder.set(dialog);
+    let failure: unknown;
+    http.request('PUT', '/api/things?scope=one', { body: { level: 'click' } }).subscribe({ error: (refusal: unknown) => { failure = refusal; } });
+    requests.expectOne('/api/things?scope=one').flush({ error }, { status: 403, statusText: 'Forbidden' });
+
+    expect(refusedStepUp(failure, STEP_UP_ACTIONS.confirmationLevelChange, 'You confirm: a change.')).toEqual({
+      action: 'confirmation-level.change', method: 'PUT', url: '/api/things?scope=one', body: { level: 'click' }, sentence: 'You confirm: a change.',
+    });
+    // A confirmation for another action stays valid for its own.
+    expect(auth.stepUpHolder() === dialog).toBe(stillHeld);
+  });
 
   it('returns a networked Studio session to the login gate after an API 401', () => {
     const { http, requests, auth } = configure();

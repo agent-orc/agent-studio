@@ -11,7 +11,7 @@ import { SubAppRouteService } from '../../../services/sub-app-route.service';
 import { SETUP } from '../../models/round-address';
 import { studioPageOf } from '../../models/round-figures';
 import { cardKeys, entryOf, madeBy, objectionsTo, oldFigures, pageText, roundTime, roundTitle, runStateOf, type RoundRunState, type SourceContext } from '../../models/round-page';
-import type { AskedMember, PreparedAnswer } from '../../models/round-ask';
+import { memberAsked, pageExcerpt, type AskedMember } from '../../models/round-ask';
 import type { RoundProject } from '../../models/round-project';
 import { notesFor, type NoteAuthor, type RoundRow } from '../../models/round-question';
 import { lineOf, notStaffed, portraitOf, ready, seatLabel, type RoundSeat, type RoundStop } from '../../models/round-seat';
@@ -28,6 +28,7 @@ import { RoundPeopleComponent } from '../round-people/round-people';
 import { RoundPreparedComponent } from '../round-prepared/round-prepared';
 import { RoundQuestionComponent } from '../round-question/round-question';
 import { RoundReportTextComponent } from '../round-report-text/round-report-text';
+import { RoundTalkComponent } from '../round-talk/round-talk';
 
 interface TextQuery { readonly project: RoundProject; readonly instanceId: string; readonly before: string }
 
@@ -40,7 +41,7 @@ function sameQuery(a: TextQuery | undefined, b: TextQuery | undefined): boolean 
   selector: 'app-round-member',
   imports: [
     MemberPlayerComponent, ReportWidgetCardComponent, RoundAskComponent, RoundComparisonComponent, RoundKeyFiguresComponent, RoundLiveFigureComponent, RoundMadeComponent,
-    RoundObjectionsComponent, RoundPeopleComponent, RoundPreparedComponent, RoundQuestionComponent, RoundReportTextComponent, StatusIndicatorComponent,
+    RoundObjectionsComponent, RoundPeopleComponent, RoundPreparedComponent, RoundQuestionComponent, RoundReportTextComponent, RoundTalkComponent, StatusIndicatorComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './round-member.html',
@@ -153,16 +154,16 @@ export class RoundMemberComponent {
   // A question to the member.
   protected readonly asked = computed<AskedMember | null>(() => {
     const member = this.member();
-    const { id, title } = this.seat().role;
-    return member && { id: member.id, name: member.name, roleId: id, roleTitle: title };
-  }, { equal: (a, b) => a?.id === b?.id && a?.name === b?.name && a?.roleId === b?.roleId });
+    return member && memberAsked(member.id, member.name, this.seat().role);
+  }, { equal: (a, b) => a?.id === b?.id && a?.name === b?.name && a?.page === b?.page });
   /** Every prepared question opened on this page, also when it is closed again; a new text starts over. */
   protected readonly opened = linkedSignal<string, readonly number[]>({
     source: () => `${this.member()?.id} ${this.text()?.writtenAtUtc}`, computation: () => [],
   });
-  protected readonly openedAnswers = computed<readonly PreparedAnswer[]>(() => {
+  /** What the page says and which prepared answers were opened. */
+  protected readonly excerpt = computed(() => {
     const questions = this.text()?.questions ?? [];
-    return this.opened().map(index => questions[index]);
+    return pageExcerpt(this.member()?.name ?? '', this.text()?.headline ?? this.report()?.sentence ?? '', this.opened().map(index => questions[index]));
   });
 
   // Figures and charts.

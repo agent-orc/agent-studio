@@ -19,14 +19,14 @@
     @if (budget(); as amounts) {
       @if (!amounts.keyStored) {
         <sui-setting-row label="Gemini key">
-          <p settingHint data-testid="morning-round-speech-no-key">The workspace has no Gemini key that works, so no sound is made. Store it as <code>gemini-api-key</code> in the workspace secrets.</p>
+          <p settingHint data-testid="morning-round-speech-no-key">The workspace has no Gemini key that works, so no sound is made. Store it as <code>{{ keyName }}</code> in the workspace secrets.</p>
           <div class="setting-row__actions">
             <a class="btn" href="#/workspace/settings/secrets">Open secrets</a>
           </div>
         </sui-setting-row>
       }
       <sui-setting-row label="Monthly limit in US dollars" controlId="morning-round-speech-limit"
-                       hint="One limit for all projects of the workspace. When it is reached, no new sound is made until the next month.">
+                       hint="One limit for the morning round and the daily update of all projects. When it is reached, no new sound is made until the next month.">
         <p settingHint class="morning-round-speech__used" data-testid="morning-round-speech-used">Used in {{ amounts.month + '-01' | date: 'MMMM y' }}: {{ amounts.usedUsd | currency: 'USD' }} of {{ amounts.monthlyLimitUsd | currency: 'USD' }}, calculated from the list price.</p>
         <div class="setting-row__fields">
           <input #limit id="morning-round-speech-limit" type="number" min="0" max="1000" step="0.5" data-testid="morning-round-speech-limit"

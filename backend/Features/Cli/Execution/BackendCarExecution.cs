@@ -50,8 +50,18 @@ public partial class GenericCliExecutionService
         string? permissionMode,
         string? contextMode,
         IReadOnlyDictionary<string, string>? environment,
+        string? webAccess,
         CancellationToken ct)
     {
+        // AGT-5655: a research run with web access writes only its results folder.
+        var resultsDirectory = string.IsNullOrWhiteSpace(jobFolderPath) ? null : Path.Combine(jobFolderPath, "results");
+        if (webAccess == RunWebAccess.ReadOnly)
+        {
+            if (resultsDirectory is null)
+                return (null, "A research run with web access needs a job folder for its results.");
+            Directory.CreateDirectory(resultsDirectory);
+            permissionMode = CliPermissionModes.ReadOnly;
+        }
         var carCliType = CarCliTypeFor(CliType);
         var agyPath = carCliType == CliTypes.Agy ? GetCliPath() : null;
         if (agyPath is not null && BuiltInCliBehaviors.IsRetiredGoogleCliPath(agyPath))
@@ -98,8 +108,8 @@ public partial class GenericCliExecutionService
         }
 
         var extraEnvironment = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        if (!string.IsNullOrWhiteSpace(jobFolderPath))
-            extraEnvironment["JOB_RESULTS_DIR"] = Path.Combine(jobFolderPath, "results");
+        if (resultsDirectory is not null)
+            extraEnvironment["JOB_RESULTS_DIR"] = resultsDirectory;
         if (cleanContext != null)
             foreach (var pair in cleanContext.EnvOverrides)
                 extraEnvironment[pair.Key] = pair.Value;
@@ -171,6 +181,10 @@ public partial class GenericCliExecutionService
                 AddClaudeRulesArgument(startInfo, rulesPath);
                 if (usesStudioThinkingCompatibility)
                     AddClaudeThinkingArgument(startInfo, invocationThinkingLevel);
+                // The task attachments are in the job folder, next to the results.
+                if (webAccess is not null)
+                    RunWebAccess.Narrow(webAccess, CliType, startInfo.ArgumentList, resultsDirectory ?? string.Empty,
+                        startInfo.WorkingDirectory, jobFolderPath is null ? [] : [jobFolderPath]);
                 TaskProcessReaper.WrapStartInfoForProcessGroup(startInfo);
             },
             durableSpawner ?? baseOptions.Spawner,
@@ -228,7 +242,8 @@ public partial class GenericCliExecutionService
         {
             RunId = jobKey,
             Prompt = effectivePrompt,
-            WorkingDirectory = workingDirectory,
+            WorkingDirectory = RunWebAccess.WorkingDirectory(
+                webAccess, CliType, workingDirectory, resultsDirectory ?? string.Empty),
             Model = invocationModel,
             ThinkingLevel = invocationThinkingLevel,
             ResumeSessionId = resumeSession && IsCompatibleSessionName(sessionName)
@@ -516,7 +531,6 @@ public partial class GenericCliExecutionService
         foreach (var outputLine in transformed)
         {
             info.OutputBuffer.Add(outputLine);
-            while (info.OutputBuffer.Count > 5000) info.OutputBuffer.RemoveAt(0);
             try { OnOutputLine(info, outputLine); }
             catch (Exception ex) { _logger.LogWarning(ex, "OnOutputLine hook threw for CAR job {JobId}", jobKey); }
             try { OnOutput?.Invoke(jobKey, outputLine); }
@@ -725,10 +739,11 @@ public partial class GenericCliExecutionService
             RecoveredTerminalPending = !observation.IsLive,
             RecoveredAfterStartup = true,
         };
-        info.OutputBuffer.AddRange(RunLogStore.ReadMerged(logDirectory));
+        var recoveredOutput = RunLogStore.ReadMerged(logDirectory);
+        info.OutputBuffer.AddRange(recoveredOutput);
         if (CliType == CliTypes.Gemini)
         {
-            foreach (var line in info.OutputBuffer)
+            foreach (var line in recoveredOutput)
                 RecoverAgySession(entry.TaskKey, info, line.Stream, line.Text);
         }
         _processes[entry.TaskKey] = info;
