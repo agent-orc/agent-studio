@@ -1697,6 +1697,12 @@ public record WorkbenchListItem(string Id, string Title, string Summary, string 
     public IReadOnlyList<DocumentDecisionEntry>? DecisionEntries { get; init; }
     public string? DecisionRevision { get; init; }
     public List<WorkbenchDecisionResponse> RecordedResponses { get; init; } = [];
+    /// <summary>
+    /// The responsible member of the goal, for the confirmed answers that stand only in the page and so have
+    /// no entry with a progress (AGT-5557). Only the document detail sets it.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? PlannedBy { get; init; }
     public WorkbenchDocumentationProjection? Documentation { get; init; }
     public WorkbenchReviewProjection? Review { get; init; }
     /// <summary>

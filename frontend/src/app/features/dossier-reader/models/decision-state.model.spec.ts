@@ -172,4 +172,13 @@ describe('dossier decision states', () => {
     expect(unknown.map(item => item.progress)).toEqual([null, null]);
     expect(progressSummary(unknown)).toBe('1 decided, 0 in work, 0 live');
   });
+
+  it('names the responsible member for an answer that stands only in the page', () => {
+    const page = doc([PROOF], [own('window', ['window-7']), own('ER-D2', ['A'])]);
+    page.workbench.plannedBy = 'Harper';
+    const [window, proof] = decisionStates(page);
+    expect(window.progress).toEqual({ step: 'decided', cards: [], heldBy: null, plannedBy: 'Harper' });
+    // An entry carries its own progress; the field of the document says nothing about it.
+    expect(proof.progress?.plannedBy).toBeUndefined();
+  });
 });
