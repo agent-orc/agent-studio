@@ -36,6 +36,9 @@ public static class QuickCheckPolicy
                 _ => HostSilent,
             }, null);
         if (run.ViolatedBudget?.Name == BuildTestGateRunner.QueueBudget) return new(NoGateHost, null);
+        if (run is { Processes.Count: 0, Verdict: BuildTestGateVerdict.Fail, FailureKind: BuildTestGateFailureKind.Code,
+            FailedStepKind: VerifyCommandKind.Test })
+            return new(FirstLine(run.Reason), "affected");
         if (run.Processes.Count == 0)
             return new($"The gate host could not prepare the short check: {FirstLine(run.Reason)}", null);
 

@@ -79,8 +79,12 @@ public sealed partial class BuildTestGateRunner
                 {
                     var commands = ServerTests(workspace.Path, plan, paths);
                     if (commands.Length == 0)
-                        return Finish(InfrastructureFailure(BuildTestGateFailureKind.Environment,
-                            "The affected tests could not be narrowed to classes.", ""));
+                        return Finish(new BuildTestGateResult(BuildTestGateVerdict.Fail, 1, 0, "",
+                            "Studio selected no affected tests for this server change.", false, false)
+                        {
+                            FailureKind = BuildTestGateFailureKind.Code,
+                            FailedStepKind = VerifyCommandKind.Test,
+                        });
                     server = $"QUICK_SERVER_TESTS={RemoteGateTransport.Quote(string.Join("\n", commands))} ";
                 }
             }

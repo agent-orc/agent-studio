@@ -1,5 +1,8 @@
 using System.Text.RegularExpressions;
 using AgentStudio.Git;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 
 namespace AgentStudio.Deploy;
 
@@ -46,7 +49,7 @@ public static partial class QuickChangePolicy
 
     /// <param name="changes">The changed paths with their status; null when they could not be read.</param>
     public static QuickChangeVerdict Evaluate(IReadOnlyList<GitPathChange>? changes,
-        string scope = QuickScopes.Interface, Func<string, string?>? changedLines = null)
+        string scope = QuickScopes.Interface, Func<string, QuickFileEdit?>? changedLines = null)
     {
         if (changes is null) return new(["Studio could not read which files the change touches."]);
         if (changes.Count == 0) return new(["The change touches no file."]);
@@ -57,7 +60,7 @@ public static partial class QuickChangePolicy
         return new(reasons);
     }
 
-    private static string? Refusal(GitPathChange change, string scope, Func<string, string?>? changedLines)
+    private static string? Refusal(GitPathChange change, string scope, Func<string, QuickFileEdit?>? changedLines)
     {
         var path = change.Path;
         if (change.Status == "D") return $"{path} is deleted; a quick change only adds or edits files.";
@@ -82,12 +85,13 @@ public static partial class QuickChangePolicy
                 return $"{path} is in a protected server folder.";
             if (StoredFiles.Contains(path) || segments[^1].Contains("Store", StringComparison.OrdinalIgnoreCase))
                 return $"{path} stores data.";
-            var lines = changedLines?.Invoke(path);
-            if (lines is null || lines.Length == 0 || lines.IndexOf('\0') >= 0)
+            var edit = changedLines?.Invoke(path);
+            if (edit is null || edit.ChangedLines.Length == 0 || edit.ChangedLines.Contains('\0'))
                 return $"Studio could not read the changed lines of {path}.";
+            var lines = edit.ChangedLines;
             if (Regex.IsMatch(lines, """(?:^[+-]|[=(,:])\s*[$@]*"/""", RegexOptions.Multiline)
-                || Regex.IsMatch(lines,
-                    @"\bMap(?:Get|Post|Put|Delete|Patch|Methods|Group|Controllers|ControllerRoute|Hub|Fallback|HealthChecks|Route|[A-Z]\w*Endpoints|[A-Z]\w*Routes)?\b|\[(?:Http\w+|Route)\b"))
+                || RouteName().IsMatch(lines) || Regex.IsMatch(lines, @"\[(?:Http\w+|Route)\b")
+                || !SameRoutes(edit.Before, edit.After))
                 return $"{path} changes a route.";
             if (Regex.IsMatch(lines, @"\b(?:JsonSerializer|DurableFile|WriteAllText|WriteAllBytes|WriteJson|JsonFile|SaveChanges|Authorize|RequireAuthorization|AllowAnonymous|Delete\w*)\b"))
                 return $"{path} touches rights, deletion or stored data.";
@@ -102,5 +106,36 @@ public static partial class QuickChangePolicy
         var word = ExcludedWords.FirstOrDefault(word =>
             segments.Any(segment => segment.Contains(word, StringComparison.OrdinalIgnoreCase)));
         return word is null ? null : $"{path} belongs to an excluded area (\"{word}\").";
+    }
+
+    [GeneratedRegex(@"\bMap(?:Get|Post|Put|Delete|Patch|Methods|Group|Controllers|ControllerRoute|Hub|Fallback|HealthChecks|Route|[A-Z]\w*Endpoints|[A-Z]\w*Routes)?\b")]
+    private static partial Regex RouteName();
+
+    // Both sides matter: removing an argument or detaching a permission can leave
+    // a perfectly ordinary expression on the other side of the edit.
+    private static bool SameRoutes(string before, string after)
+    {
+        var oldRoot = CSharpSyntaxTree.ParseText(before).GetRoot();
+        var newRoot = CSharpSyntaxTree.ParseText(after).GetRoot();
+        return CanInspect(oldRoot) && CanInspect(newRoot)
+            && Registrations(oldRoot).SequenceEqual(Registrations(newRoot), StringComparer.Ordinal);
+
+        static bool CanInspect(SyntaxNode root) => !root.ContainsDiagnostics
+            && !root.DescendantTrivia().Any(item => item.IsKind(SyntaxKind.DisabledTextTrivia));
+
+        static IEnumerable<string> Registrations(SyntaxNode root)
+        {
+            foreach (var node in root.DescendantNodes())
+            {
+                if (node is AttributeSyntax attribute && Regex.IsMatch(attribute.Name.ToString(), @"\b(?:Http\w+|Route|Authorize|AllowAnonymous)\b"))
+                    yield return attribute.ToString();
+                if (node is not SimpleNameSyntax name) continue;
+                var identifier = name.Identifier.ValueText;
+                if (!RouteName().IsMatch(identifier) && identifier is not ("RequireAuthorization" or "AllowAnonymous")) continue;
+                // Include fluent calls after MapPost, such as RequireAuthorization.
+                var expression = name.AncestorsAndSelf().OfType<ExpressionSyntax>().Last();
+                yield return expression.ToString();
+            }
+        }
     }
 }
