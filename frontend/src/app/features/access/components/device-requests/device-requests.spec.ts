@@ -1,8 +1,9 @@
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
+import { vi } from 'vitest';
 import { STEP_UP_ACTIONS } from '../../../../models/step-up.model';
-import { AuthSessionState } from '../../../../services/auth.service';
+import { AuthService, AuthSessionState } from '../../../../services/auth.service';
 import { ConfirmingDevicesService, type DeviceRequest } from '../../services/confirming-devices.service';
 import { DeviceRequestsComponent } from './device-requests';
 
@@ -16,21 +17,21 @@ const overview = (...requests: DeviceRequest[]) => ({ requests, hasSecurityKey: 
 const url = '/api/auth/confirming-devices';
 
 describe('DeviceRequestsComponent', () => {
-  function render() {
+  function render(hasSecurityKey = false) {
     TestBed.configureTestingModule({
       providers: [provideHttpClient(), provideHttpClientTesting(), ConfirmingDevicesService],
     });
     TestBed.inject(AuthSessionState).status.set({
       profile: 'networked', bootstrapRequired: false, authenticated: true,
       user: { id: 'one', username: 'owner', displayName: 'Owner', role: 'owner', projects: [],
-        disabled: false, mustChangePassword: false },
+        disabled: false, mustChangePassword: false, hasPasskey: hasSecurityKey },
     });
     const fixture = TestBed.createComponent(DeviceRequestsComponent);
     const devices = TestBed.inject(ConfirmingDevicesService);
     const http = TestBed.inject(HttpTestingController);
     const root: HTMLElement = fixture.nativeElement;
     const rows = () => root.querySelectorAll<HTMLElement>('[data-testid="device-request"]');
-    devices.overview.set(overview(first, second));
+    devices.overview.set({ ...overview(first, second), hasSecurityKey });
     fixture.detectChanges();
     rows()[0].querySelector('button')!.click();
     fixture.detectChanges();
@@ -50,6 +51,49 @@ describe('DeviceRequestsComponent', () => {
     };
     return { fixture, devices, http, root, rows, verify };
   }
+
+  it('offers the key again when a refresh drops the selected remote request', () => {
+    const { fixture, devices, root, rows, http } = render(true);
+    expect(rows()[0].querySelector('input')).toBeNull();
+    expect(rows()[0].textContent).toContain('Confirm with security key');
+    devices.overview.set({ ...overview(), hasSecurityKey: true });
+    fixture.detectChanges();
+    expect(fixture.componentInstance.selected()).toBeNull();
+    expect(root.textContent).toContain('View requests with a security key');
+    http.verify();
+  });
+
+  it('shows pending feedback, allows retry after cancellation and reads only after proof', async () => {
+    const { fixture, devices, root, http } = render(true);
+    devices.overview.set({ ...overview(), hasSecurityKey: true });
+    fixture.detectChanges();
+    const button = root.querySelector<HTMLButtonElement>('button')!;
+    const proof = vi.spyOn(TestBed.inject(AuthService), 'verifyStepUp')
+      .mockRejectedValueOnce(new DOMException('Cancelled', 'NotAllowedError'))
+      .mockResolvedValueOnce();
+    button.click();
+    fixture.detectChanges();
+    expect(button.getAttribute('aria-busy')).toBe('true');
+    expect(button.disabled).toBe(true);
+    await vi.waitFor(() => expect(fixture.componentInstance.busy()).toBe(false));
+    fixture.detectChanges();
+    expect(root.querySelector('[role=alert]')?.textContent).toContain('Security key verification was cancelled');
+    http.expectNone(url + '/requests');
+    const retry = fixture.componentInstance.viewWithKey();
+    await Promise.resolve();
+    expect(proof).toHaveBeenLastCalledWith({ passkey: true }, expect.objectContaining({
+      action: STEP_UP_ACTIONS.deviceRequests, url: url + '/requests', method: 'POST', body: {},
+    }));
+    const list = http.expectOne({ method: 'POST', url: url + '/requests' });
+    expect(list.request.body).toEqual({});
+    list.flush({ ...overview(), hasSecurityKey: true });
+    await retry;
+    fixture.detectChanges();
+    expect(root.querySelector('[role=status]')?.textContent).toContain('No waiting requests.');
+    expect(root.querySelector('[role=alert]')).toBeNull();
+    expect(button.disabled).toBe(false);
+    http.verify();
+  });
 
   it('keeps the form with its row and sends the exact verified bytes once', async () => {
     const { fixture, devices, http, root, rows, verify } = render();

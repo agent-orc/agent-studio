@@ -36,6 +36,59 @@ public sealed class ConfirmingDeviceTests
     }
 
     [Fact]
+    public void Reading_across_sessions_needs_current_proof_and_never_crosses_owners()
+    {
+        var key = new StudioPasskey("test-id", "Test key", "", 0, DateTime.UnixEpoch);
+        var bound = key with { DeviceBound = true };
+        Assert.False(ConfirmingDevicePolicy.VerifiedSecurityKey([bound], null));
+        Assert.False(ConfirmingDevicePolicy.VerifiedSecurityKey([], key.Id));
+        Assert.False(ConfirmingDevicePolicy.VerifiedSecurityKey([bound], "other-id"));
+        Assert.False(ConfirmingDevicePolicy.VerifiedSecurityKey([key], key.Id));
+        Assert.True(ConfirmingDevicePolicy.VerifiedSecurityKey([bound], key.Id));
+        Assert.True(ConfirmingDevicePolicy.CanReadRequest(true, true, false));
+        Assert.True(ConfirmingDevicePolicy.CanReadRequest(true, false, true));
+        Assert.False(ConfirmingDevicePolicy.CanReadRequest(true, false, false));
+        Assert.False(ConfirmingDevicePolicy.CanReadRequest(false, true, true));
+        Assert.False(ConfirmingDevicePolicy.CanReadRequest(false, false, true));
+    }
+
+    [Fact]
+    public async Task A_runner_cannot_remove_a_binding()
+    {
+        using var host = new StudioHost();
+        await host.InitializeAsync();
+        var binding = host.Store.AddBinding(new IamBindingRequest(IamPrincipalKind.User, host.User(),
+            IamRoles.Developer, IamScope.ForProject("beta")), host.OwnerId);
+        var issued = host.Store.RotateRunner(host.Runner(), new RunnerRotateRequest(null, null));
+        using var runner = host.MachineClient();
+        runner.DefaultRequestHeaders.Authorization = new("Bearer", issued.Secret);
+        using var refused = await runner.DeleteAsync("/api/auth/iam/bindings/" + binding.Id);
+        Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
+        Assert.Contains(host.Store.ReadIamSnapshot().Bindings, item => item.Id == binding.Id);
+    }
+
+    [Fact]
+    public async Task A_protected_owner_cannot_remove_a_binding_with_only_an_actor_id()
+    {
+        using var host = new StudioHost();
+        await host.InitializeAsync();
+        var binding = host.Store.AddBinding(new IamBindingRequest(IamPrincipalKind.User, host.User(),
+            IamRoles.Developer, IamScope.ForProject("beta")), host.OwnerId);
+        await host.ConfirmAsync(StepUpActions.DeviceMark, Mark);
+        using var marked = await host.SendAsync(Mark);
+        marked.EnsureSuccessStatusCode();
+
+        var before = host.Access();
+        // The release scenario and product-session fixture send an empty DELETE as the Owner.
+        using var bare = await host.Browser.DeleteAsync("/api/auth/iam/bindings/" + binding.Id);
+        Assert.Equal(HttpStatusCode.Forbidden, bare.StatusCode);
+        Assert.Contains("step-up-required", await bare.Content.ReadAsStringAsync());
+        var denied = Assert.Throws<SecurityOperationException>(() => host.Store.RemoveBinding(binding.Id, host.OwnerId));
+        Assert.Equal((403, "authentication-required"), (denied.Status, denied.Code));
+        Assert.Equal(before, host.Access());
+    }
+
+    [Fact]
     public async Task Invalid_confirmation_id_is_refused_before_verifying_a_factor()
     {
         using var host = new StudioHost();

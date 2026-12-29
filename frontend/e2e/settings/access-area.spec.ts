@@ -1,7 +1,7 @@
 import { test, expect, type Locator, type Page, type Route } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { setTheme } from '../helpers/theme';
+import { setSettledTheme, setTheme } from '../helpers/theme';
 
 const resultDir = process.env.JOB_RESULTS_DIR ?? 'test-results';
 const json = (route: Route, body: unknown, status = 200) =>
@@ -61,9 +61,9 @@ function optionalOperatorRoute(url: URL): boolean {
     || url.pathname === '/api/auth/iam/operator-catalogue' || url.pathname.startsWith('/api/auth/iam/standing-grants');
 }
 
-async function stubNetworkedOwner(page: Page): Promise<ReturnType<typeof accessState>> {
+async function stubNetworkedOwner(page: Page, hasPasskey = false): Promise<ReturnType<typeof accessState>> {
   const state = accessState();
-  const owner = { id: 'usr_owner', username: 'robert', displayName: 'Robert', role: 'owner', projects: [], disabled: false, mustChangePassword: false, hasFactor: true };
+  const owner = { id: 'usr_owner', username: 'robert', displayName: 'Robert', role: 'owner', projects: [], disabled: false, mustChangePassword: false, hasFactor: true, hasPasskey };
   const status = { profile: 'networked', bootstrapRequired: false, authenticated: true, user: owner };
   // The operator batch sheet loads once the area renders; keep it off the real
   // backend, whose 401 would sign the stubbed Owner out.
@@ -146,8 +146,8 @@ async function stubNetworkedOwner(page: Page): Promise<ReturnType<typeof accessS
   return state;
 }
 
-async function openAccess(page: Page) {
-  await page.goto('/#/workspace/settings/access', { waitUntil: 'domcontentloaded', timeout: 30_000 });
+async function openAccess(page: Page, origin = '') {
+  await page.goto(origin + '/#/workspace/settings/access', { waitUntil: 'domcontentloaded', timeout: 30_000 });
   // AGT-5022: the overlay route forwards to the Users page.
   await expect(page).toHaveURL(/#\/users$/, { timeout: 30_000 });
   await expect(page.getByTestId('workspace-access-overlay')).toBeAttached({ timeout: 30_000 });
@@ -805,19 +805,27 @@ test('confirming device views', async ({ page }) => {
   });
   const own = access.locator('#access-people');
   await expect(access.getByText(/No confirming device is set/)).toBeVisible();
-  for (const view of ['devices', 'waiting', 'approvals']) mkdirSync(join(resultDir, view), { recursive: true });
+  const pictures = process.env.JOB_RESULTS_DIR ?? resultDir;
+  for (const view of ['devices', 'waiting', 'approvals']) mkdirSync(join(pictures, view), { recursive: true });
   const capture = async (view: string) => {
     for (const width of [1440, 390]) {
       await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
       for (const theme of ['light', 'dark'] as const) {
-        await setTheme(page, theme);
+        await setSettledTheme(page, theme);
+        if (view === 'devices' && width === 390) {
+          const verify = await panel.getByRole('button', { name: 'Verify and continue' }).boundingBox();
+          const cancel = await panel.getByRole('button', { name: 'Cancel' }).boundingBox();
+          expect(verify!.y).toBe(cancel!.y);
+          expect(verify!.height).toBe(cancel!.height);
+          expect(cancel!.height).toBeLessThanOrEqual(48);
+        }
         if (view === 'approvals') {
           await access.getByRole('heading', { name: /^Waiting requests/ }).evaluate(el => el.scrollIntoView({ block: 'center' }));
           await expect(access.getByTestId('device-request')).toBeInViewport();
           await expect(access.getByTestId('device-request').getByRole('button', { name: 'Verify and confirm' })).toBeInViewport();
         }
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-        await page.screenshot({ path: join(resultDir, view, `after-${width}-${theme}.png`) });
+        await page.screenshot({ path: join(pictures, view, `after-${width}-${theme}.png`) });
       }
     }
   };
@@ -843,5 +851,103 @@ test('confirming device views', async ({ page }) => {
   await expect(row).toHaveCount(0);
   expect(lastConfirmation).toBe(request.id);
   expect(received).toBe(request.body);
+  expect(errors).toEqual([]);
+});
+
+test('confirming device views with a browser security key', async ({ page, baseURL }) => {
+  const errors: string[] = [];
+  page.on('pageerror', failure => errors.push(failure.message));
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('WebAuthn.enable');
+  const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', { options: {
+    protocol: 'ctap2', transport: 'usb', hasResidentKey: true, hasUserVerification: true,
+    isUserVerified: true, automaticPresenceSimulation: true,
+  } });
+  await stubNetworkedOwner(page, true);
+  const challenge = () => ({ challenge: Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url'),
+    rpId: new URL(page.url()).hostname });
+  let registered = false;
+  await page.route('**/api/auth/passkeys/register-options', route => json(route, challenge()));
+  await page.route('**/api/auth/passkeys/register', route => {
+    registered = true;
+    return json(route, { recoveryCodes: [] });
+  });
+  const overview = { devices: [], hasSecurityKey: true, requests: [] };
+  const request = { id: 'b'.repeat(32), method: 'POST', path: '/api/auth/api-tokens', query: '',
+    action: 'api-token.create', body: JSON.stringify({ name: 'Browser release', role: 'viewer', projects: ['PROJ-001'] }),
+    expiresAt: '2026-12-29T14:35:00Z' };
+  let releaseKey!: () => void;
+  const waitingForKey = new Promise<void>(resolve => { releaseKey = resolve; });
+  const purposes: { action: string; confirmationId?: string }[] = [];
+  await page.route('**/api/auth/step-up', route => route.fulfill({ status: 204 }));
+  await page.route('**/api/auth/passkeys/step-up-options', async route => {
+    purposes.push(route.request().postDataJSON().purpose);
+    if (purposes.length === 1) await waitingForKey;
+    return json(route, challenge());
+  });
+  await page.route('**/api/auth/confirming-devices', route => json(route, registered ? overview
+    : { ...overview, hasSecurityKey: false }));
+  await page.route('**/api/auth/confirming-devices/requests', route => json(route, { ...overview, requests: [request] }));
+  await page.route('**/api/auth/api-tokens', route => route.fulfill({ status: 204 }));
+  // Chromium requires a domain name for the WebAuthn relying party.
+  const access = await openAccess(page, baseURL!.replace('127.0.0.1', 'localhost'));
+  page.on('console', message => {
+    if (message.type() !== 'error') return;
+    const url = message.location().url;
+    if (url && optionalOperatorRoute(new URL(url)) && message.text().includes('404')) return;
+    errors.push(url + ' ' + message.text());
+  });
+  const capture = async (view: string, focus: Locator) => {
+    const evidence = process.env.JOB_RESULTS_DIR ?? resultDir;
+    mkdirSync(join(evidence, view), { recursive: true });
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      for (const theme of ['light', 'dark'] as const) {
+        await setSettledTheme(page, theme);
+        await focus.evaluate(element => element.scrollIntoView({ block: 'center' }));
+        await expect(focus).toBeInViewport();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+        await page.screenshot({ path: join(evidence, view, `after-${width}-${theme}.png`) });
+      }
+    }
+  };
+  await access.getByTestId('session-manager-toggle').click();
+  const panel = access.getByTestId('session-manager-panel');
+  await panel.getByRole('button', { name: 'Add passkey' }).click();
+  const enrollment = panel.getByTestId('enrollment-step-up');
+  await enrollment.getByLabel('Authenticator or recovery code').fill('123456');
+  const sent = page.waitForRequest('**/api/auth/passkeys/register');
+  await enrollment.getByRole('button', { name: 'Verify', exact: true }).click();
+  const proof = (await sent).postDataJSON();
+  // Studio sends the raw getAuthenticatorData() buffer, base64url encoded.
+  const bytes = Buffer.from(proof.authenticatorData, 'base64url');
+  const { credentials } = await cdp.send('WebAuthn.getCredentials', { authenticatorId });
+  expect(credentials).toHaveLength(1);
+  expect(bytes[32] & 0x5d).toBe(0x45);
+  const id = bytes.subarray(55, 55 + bytes.readUInt16BE(53));
+  expect(id.toString('base64url')).toBe(proof.credentialId);
+  expect(id).toEqual(Buffer.from(credentials[0].credentialId, 'base64'));
+  await expect(panel.getByTestId('factor-bound-notice')).toBeVisible();
+  await panel.getByTestId('session-manager-close').click();
+  await access.getByTestId('access-reload').click();
+  const unlock = access.getByRole('button', { name: 'View requests with a security key' });
+  await expect(unlock).toBeVisible();
+  await expect(access.getByText('Browser release', { exact: false })).toHaveCount(0);
+  await unlock.click();
+  await expect(unlock).toHaveAttribute('aria-busy', 'true');
+  await expect(unlock).toBeDisabled();
+  await capture('key-pending', unlock);
+  releaseKey();
+  const row = access.getByTestId('device-request');
+  await expect(row).toContainText('Browser release');
+  await row.getByRole('button', { name: 'Confirm request' }).click();
+  await expect(row.getByLabel('Authenticator or recovery code')).toHaveCount(0);
+  const verify = row.getByRole('button', { name: 'Confirm with security key' });
+  await expect(verify).toBeVisible();
+  await capture('key-requests', row);
+  await verify.click();
+  await expect(row).toHaveCount(0);
+  expect(purposes.map(purpose => purpose.action)).toEqual(['device.requests', request.action]);
+  expect(purposes[1].confirmationId).toBe(request.id);
   expect(errors).toEqual([]);
 });

@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace AgentStudio.Security;
 
 internal static class ConfirmingDeviceEndpoints
@@ -13,6 +15,9 @@ internal static class ConfirmingDeviceEndpoints
         });
         devices.MapGet("", (HttpContext context, AccessSecurityStore store) => AccessSecurityEndpoints.Execute(() =>
             Results.Ok(store.ConfirmingDevices(AccessSecurityEndpoints.RequireHuman(context, store)))));
+
+        devices.MapPost("/requests", (DeviceQueueRequest _, HttpContext context, AccessSecurityStore store) => AccessSecurityEndpoints.Execute(() =>
+            Results.Ok(store.ConfirmingDevices(AccessSecurityEndpoints.RequireHuman(context, store), verifyKey: true))));
 
         devices.MapPost("", (HttpContext context, AccessSecurityStore store) => AccessSecurityEndpoints.Execute(() =>
         {
@@ -51,6 +56,10 @@ internal static class ConfirmingDeviceEndpoints
             IsEssential = true, MaxAge = TimeSpan.FromDays(365)
         });
 }
+
+// Only the signed purpose chooses the queue. The client supplies no filters or user id.
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record DeviceQueueRequest;
 
 public sealed record DeviceSummaryResponse(string Id, DateTime MarkedAt, bool Current);
 public sealed record ConfirmationSummaryResponse(string Id, string Action, string Method, string Path, string? Query,

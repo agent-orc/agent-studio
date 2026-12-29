@@ -34,19 +34,30 @@ public sealed partial class AccessSecurityStore
                 _waitingConfirmations.Remove(id);
     }
 
-    internal DeviceOverviewResponse ConfirmingDevices(HumanPrincipal actor)
+    internal DeviceOverviewResponse ConfirmingDevices(HumanPrincipal actor, bool verifyKey = false)
     {
         lock (_gate)
         {
             var state = StateLocked();
             RequireActiveOwnerLocked(state, actor);
-            PruneConfirmationsLocked(state);
             var devices = state.ConfirmingDevices.Where(d => d.UserId == actor.User.Id)
                 .Select(d => new DeviceSummaryResponse(d.Id, d.MarkedAt, d.Hash == actor.DeviceHash)).ToList();
             var user = state.Users.Single(u => u.Id == actor.User.Id);
-            var current = devices.Any(d => d.Current);
-            var requests = _waitingConfirmations.Values.Where(item => item.UserId == actor.User.Id
-                && (current || item.SessionId == actor.Session.Id))
+            var readAll = devices.Any(d => d.Current);
+            if (verifyKey)
+            {
+                const string message = "Use a security key to view requests from other sessions.";
+                var next = Copy(state);
+                ConsumeStepUpLocked(next, actor, StepUpActions.DeviceRequests, message);
+                var proof = state.Sessions.Single(s => s.Id == actor.Session.Id && s.UserId == actor.User.Id);
+                if (!ConfirmingDevicePolicy.VerifiedSecurityKey(user.Passkeys, proof.VerifiedKeyId))
+                    throw new SecurityOperationException(403, "security-key-required", message);
+                SaveLocked(next);
+                readAll = true;
+            }
+            PruneConfirmationsLocked(state);
+            var requests = _waitingConfirmations.Values.Where(item => ConfirmingDevicePolicy.CanReadRequest(
+                item.UserId == actor.User.Id, item.SessionId == actor.Session.Id, readAll))
                 .Select(item => item.Summary).ToList();
             var factors = user.Passkeys.Select(key => new FactorSummaryResponse(FactorId(key), key.Name, key.DeviceBound)).ToList();
             if (user.TotpSecret is not null) factors.Insert(0, new("totp", "Authenticator", false));
@@ -127,8 +138,7 @@ public sealed partial class AccessSecurityStore
         var matches = item is not null && item.UserId == actor.User.Id && item.Digest == purpose?.Digest
             && item.Summary.Action == action;
         var trusted = (session.VerifiedDeviceId is { } id && CurrentDevice(state, actor)?.Id == id)
-            || (session.VerifiedKeyId is { } key && state.Users.Any(user => user.Id == actor.User.Id
-                && user.Passkeys.Any(p => p.Id == key && p.DeviceBound)));
+            || state.Users.Any(user => user.Id == actor.User.Id && ConfirmingDevicePolicy.VerifiedSecurityKey(user.Passkeys, session.VerifiedKeyId));
         var admission = ConfirmingDevicePolicy.Decide(action, protectedOperation, OwnerProtectionLocked(actor),
             trusted, session.VerifiedRecoveryCode, confirmation is not null, matches);
         switch (admission)

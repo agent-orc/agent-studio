@@ -9,6 +9,7 @@ namespace AgentStudio.Security;
 public static class StepUpActions
 {
     public const string FactorRemove = "factor.remove";
+    public const string DeviceRequests = "device.requests";
     public const string DeviceMark = "device.mark";
     public const string DeviceRemove = "device.remove";
     public const string RoleBindingRemove = "role-binding.remove";
@@ -62,7 +63,7 @@ public static class StepUpActions
 
     public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal)
     {
-        FactorRemove, DeviceMark, DeviceRemove, RoleBindingRemove, SessionRevoke, AuthenticatorAdd, PasskeyAdd, HostEnrollmentApprove, StandingGrantIssue, StandingGrantRenew,
+        FactorRemove, DeviceRequests, DeviceMark, DeviceRemove, RoleBindingRemove, SessionRevoke, AuthenticatorAdd, PasskeyAdd, HostEnrollmentApprove, StandingGrantIssue, StandingGrantRenew,
         TeamGrantsRenew, TeamGrantDurationChange, OperatorSignInConfirm, OperatorBatchDecide, OperatorApprovalDecide, SessionLimitsChange,
         AgentLifetimeLimitChange, OperatorClassRearm, ConfirmationLevelChange, BreakGlassCredentialIssue,
         BreakGlassWindowOpen, TeamMemberChange, OperatorFamilyEnable, RouteChangeConfirm, RunnerCapacityChange,

@@ -55,7 +55,7 @@
             @if ((protection.devices.length || protection.hasSecurityKey) && !devices.current()) {
               <p>Use a security key or a recovery code. A code from your authenticator sends a request to your confirming device.</p>
             }
-            <app-owner-step-up [purpose]="target" [disabled]="devices.busy()" codeLabel="Verify and continue" (verified)="devices.verified()">
+            <app-owner-step-up class="device-setup" [purpose]="target" [disabled]="devices.busy()" codeLabel="Verify and continue" (verified)="devices.verified()">
               <button type="button" class="btn" [disabled]="devices.busy()" (click)="devices.pending.set(null)">Cancel</button>
             </app-owner-step-up>
           }

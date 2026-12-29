@@ -150,7 +150,7 @@ export class AccessAreaComponent implements OnInit {
     return counts.users === 1 && counts.groups === 0 && counts.serviceAccounts === 0 && counts.apiTokens === 0;
   });
 
-  readonly showApprovals = computed(() => !!this.devices.result() || this.devices.requests().length > 0 || this.approvals.state() !== 'denied' || Object.keys(this.approvals.decisionErrors()).length > 0);
+  readonly showApprovals = computed(() => this.devices.canUseKey() || !!this.devices.result() || this.devices.requests().length > 0 || this.approvals.state() !== 'denied' || Object.keys(this.approvals.decisionErrors()).length > 0);
   readonly showLevels = computed(() => this.levels.state() !== 'denied');
   readonly waitingCount = computed(() => this.devices.requests().length +
     this.approvals.approvals().filter(approval => approval.state === 'pending').length);
