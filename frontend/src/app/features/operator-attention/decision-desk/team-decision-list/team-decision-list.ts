@@ -21,7 +21,7 @@ export class TeamDecisionListComponent {
 
   protected readonly labels: Record<TeamDecisionEntry['kind'], string> = {
     'team-change': 'Team change', 'team-hire-approval': 'Hiring approval', 'revert-proposal': 'Revert proposal',
-    'team-chat-proposal': 'Member proposal',
+    'team-chat-proposal': 'Member proposal', 'design-review-grounds': 'Design decision',
   };
 
   /** AGT-4980: a revert proposal stays pinned until its addressee decides it. */
