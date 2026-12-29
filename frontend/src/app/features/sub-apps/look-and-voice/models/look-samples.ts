@@ -21,6 +21,7 @@ export interface Sample {
 }
 
 export interface SampleResult {
+  /** Without the calls that ran over the time limit. */
   readonly tokens: number;
   readonly samples: readonly Sample[];
 }
@@ -34,6 +35,11 @@ const FAILURES: Readonly<Record<string, string>> = {
 /** Why there is no answer, for the place where it would stand. */
 export function failureText(error: string | null): string {
   return FAILURES[error ?? ''] ?? 'No answer. The model failed.';
+}
+
+/** Whether an answer ran over the time limit; the tokens of the try do not count it. */
+export function ranOver({ samples }: SampleResult): boolean {
+  return samples.some(({ current, draft }) => current.error === 'time-limit' || draft.error === 'time-limit');
 }
 
 /** What a comparison found, one sentence for each answer that leaves something out. */

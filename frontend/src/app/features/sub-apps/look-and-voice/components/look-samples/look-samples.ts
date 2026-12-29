@@ -3,7 +3,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import type { LookMember } from '../../models/look-draft';
-import { failureText, missingText, type SampleResult } from '../../models/look-samples';
+import { failureText, missingText, ranOver, type SampleResult } from '../../models/look-samples';
 import { LookService, refusalOf } from '../../services/look.service';
 
 /** A finished try with the tones it compared. */
@@ -45,6 +45,7 @@ export class LookSamplesComponent {
       problem: outcome.problem,
       changed: outcome.voice !== this.voice(),
       tokens: outcome.result?.tokens.toLocaleString('en-GB'),
+      ranOver: !!outcome.result && ranOver(outcome.result),
       rows: outcome.result?.samples.map(sample => ({
         ...sample,
         answers: [
