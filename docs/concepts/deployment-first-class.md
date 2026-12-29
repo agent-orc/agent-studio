@@ -352,8 +352,8 @@ stays the only executor; releases and runs describe and steer it.
 
 The Owner manages the class and automatic hold in Project settings. Studio stores
 them under the project deploy directory in `deploy-settings.json`. A missing
-settings file resolves to K2 with automatic hold off, quick changes `off` and the
-Beta release by the `owner`.
+settings file resolves to K2 with automatic hold off, quick changes `off`, the
+Beta release by the `owner`, and the goal 95 and the hold line 90 for quick changes.
 
 | Class | Production admission after a green check |
 |---|---|
@@ -396,6 +396,10 @@ to Master is described in [Live in Master](../operations/quick-changes.md#live-i
 and the way of Agent Studio itself, which has no Beta, in
 [Live in Master of Agent Studio](../operations/quick-changes.md#live-in-master-of-agent-studio).
 
+`quickChangeGoal` and `quickChangeHoldLine` say how sure the live version should be
+while quick changes are open
+([the figure and both settings](../operations/quick-changes.md#how-sure-the-live-version-is)).
+
 `quickChangesNote` says why no quick change can go live. For `beta` it speaks about
 the declared Beta, for `beta-and-master` about the declared Master:
 
@@ -408,6 +412,7 @@ the declared Beta, for `beta-and-master` about the declared Master:
 In the project the running Studio is built from, the note is about its own Master
 instead. It is null while the program `studio-quick` has asked for work in the last two
 minutes, and otherwise "Quick changes need the program studio-quick on the Studio host."
+It does not depend on the setting, so it also appears for `off`.
 
 A quick change creates a release with `kind` `quick`, except in the Master of Studio
 itself, where no release exists; its field `quick` holds `cardKey`,
@@ -495,13 +500,15 @@ decided.
 The following operations use `/api/projects/{projectName}/deploy` as their base.
 
 - `GET /settings` returns `{deployClass, holdAutomatic, quickChanges,
-  quickChangesNote, betaReleaseBy, canEdit}`. `quickChangesNote` is null for `off`, when the
-  declared Beta, or for `beta-and-master` the declared Master, has static files, and in the project of Studio itself while `studio-quick` asks for work. Unknown projects return 404. `canEdit` reflects the authenticated Owner role.
+  quickChangesNote, betaReleaseBy, quickChangeGoal, quickChangeHoldLine, canEdit}`. `quickChangesNote` is null for `off` and when the
+  declared Beta, or for `beta-and-master` the declared Master, has static files. In the project of Studio itself it is null only while `studio-quick` asks for work, also for `off`. Unknown projects return 404. `canEdit` reflects the authenticated Owner role.
 - `PUT /settings` accepts `{deployClass?, holdAutomatic?, quickChanges?,
-  betaReleaseBy?}` and returns `{deployClass, holdAutomatic, quickChanges,
-  quickChangesNote, betaReleaseBy}`. Only K1, K2 and K3, only `off`, `beta` and
+  betaReleaseBy?, quickChangeGoal?, quickChangeHoldLine?}` and returns
+  `{deployClass, holdAutomatic, quickChanges, quickChangesNote, betaReleaseBy,
+  quickChangeGoal, quickChangeHoldLine}`. Only K1, K2 and K3, only `off`, `beta` and
   `beta-and-master`, and only `owner` and `release-manager`, are accepted (400
-  otherwise). An omitted value keeps the current one. Only a signed-in Owner may change
+  otherwise). The goal and the hold line are whole numbers from 50 to 99, and the
+  hold line is lower than the goal (400 otherwise). An omitted value keeps the current one. Only a signed-in Owner may change
   settings (403 otherwise). A changed value and its actor, timestamp and old
   and new values are saved atomically.
 - `GET /beta-release` needs project read. It returns `{betaName, masterName,

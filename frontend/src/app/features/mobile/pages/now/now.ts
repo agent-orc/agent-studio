@@ -1,5 +1,8 @@
+import { JobsHubClient } from '../../../../services/jobs-hub-client.service';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, untracked } from '@angular/core';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { ProjectBriefService } from '../../services/project-brief.service';
+import { QuickWishComponent } from '../../../quick-wish';
 import { CARD_STEPS } from '../../models/card-steps';
 import { age } from '../../models/moment';
 import { phoneAddress } from '../../models/mobile-entry';
@@ -14,23 +17,28 @@ import { SERVERS_ROUTE } from '../../models/mobile-route';
 import { serversLead } from '../../models/server-brief';
 import { MobileNowSheetComponent } from './components/now-sheet/now-sheet';
 import type { NowRunningCard } from './models/now.model';
-import { dayViews, recoveryLine, reviewLine, technologyRows, technologyTitle, waitingLine, workLine } from './models/now-text';
+import {
+  dayViews, openChangesLine, recoveryLine, reviewLine, surenessLine, technologyRows, technologyTitle, waitingLine, workLine,
+} from './models/now-text';
 import { MobileNowService } from './services/mobile-now.service';
 
 /**
  * Operations (AGT-5398, AGT-5588), the page `#/m/now` below Today: first the
  * technology, then the work, then the last seven days. The subscriptions are
- * behind the usage button in the header. It only shows; nothing here starts or
- * stops work.
+ * behind the usage button in the header. Quick wishes use the same controls as Deploy.
  */
 @Component({
   selector: 'app-mobile-now-page',
-  imports: [MobileHeaderActionsComponent, MobileLinkDirective, MobileStateComponent, MobileNowSheetComponent, StatusIndicatorComponent],
+  imports: [QuickWishComponent, MobileHeaderActionsComponent, MobileLinkDirective, MobileStateComponent, MobileNowSheetComponent, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './now.html',
   styleUrl: './now.scss',
 })
 export class MobileNowPageComponent {
+  protected readonly projects = inject(ProjectBriefService);
+  protected readonly projectNames = computed(() => this.projects.brief()?.projects.map(project => project.name) ?? []);
+  private readonly hub = inject(JobsHubClient);
+  private ownsHub = false;
   private readonly now = inject(MobileNowService);
   private readonly route = inject(MobileRouteService);
   private readonly servers = inject(ServerBriefService);
@@ -65,6 +73,17 @@ export class MobileNowPageComponent {
     return recoveries === null && !response?.unavailable.includes('recoveries') ? null : recoveryLine(recoveries);
   });
 
+  /** Null hides the section: no project has quick changes, or the answer is older than the figure. Empty means unavailable. */
+  protected readonly sureness = computed(() => {
+    const response = this.response();
+    if (response?.unavailable.includes('quickChanges')) return [];
+    if (!response?.quickChanges?.length) return null;
+    const clock = new Date(this.clock());
+    return response.quickChanges.map(row => ({
+      name: `${row.project}, ${row.target}`, sure: surenessLine(row), open: openChangesLine(row, clock, response.timeZone),
+    }));
+  });
+
   protected readonly title = computed(() => {
     const response = this.response();
     return response ? technologyTitle(response, this.offline() || this.failed()) : 'Operations';
@@ -95,13 +114,22 @@ export class MobileNowPageComponent {
   constructor() {
     this.connection.describe(this.now.pageState);
     this.connection.onReturn(() => this.retry());
-    const stops = [this.now.watch(), this.servers.watch()];
-    inject(DestroyRef).onDestroy(() => stops.forEach(stop => stop()));
+    const stops = [this.now.watch(), this.servers.watch(), this.projects.watch()];
+    inject(DestroyRef).onDestroy(() => {
+      stops.forEach(stop => stop());
+      if (this.ownsHub) this.hub.stop();
+    });
     effect(() => {
       const key = untracked(this.card)?.key;
       const current = this.response()?.running?.find(card => card.key === key);
       if (current) this.card.set(current);
     });
+  }
+
+  protected followChanges(): void {
+    if (this.hub.started()) return;
+    this.hub.start({});
+    this.ownsHub = true;
   }
 
   protected toggleDay(date: string): void {
@@ -120,5 +148,6 @@ export class MobileNowPageComponent {
   protected retry(): void {
     this.now.refresh();
     void this.servers.load();
+    void this.projects.load();
   }
 }

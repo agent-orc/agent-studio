@@ -19,6 +19,7 @@ export default defineConfig({
     testMatch: [
       '**/add-task/gpt6-model-picker.spec.ts',
       '**/system/ui-foundation.spec.ts',
+      '**/system/panel-layout.spec.ts',
       '**/board/card-state-pill-matches-lane.spec.ts',
       '**/board/identity-chip-card.spec.ts',
       '**/board/project-name-contrast.spec.ts',
@@ -55,6 +56,7 @@ export default defineConfig({
       '**/workspace/structure-live.spec.ts',
       '**/member-menu/member-menu.spec.ts',
       '**/team-member-team/team-page.spec.ts',
+      '**/team-member-team/role-update.spec.ts',
       '**/team-member-team/team-work.spec.ts',
       '**/team-member-team/goals-page.spec.ts',
       '**/goals/goal-page.spec.ts',

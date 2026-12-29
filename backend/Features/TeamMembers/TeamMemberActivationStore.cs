@@ -87,12 +87,25 @@ public sealed record TeamMemberActivationSettingsV1(
 public sealed record TeamMemberActivationEventV1(
     DateTime At, string Actor, string Action, string State, int ActivationRevision,
     string DescriptorRevision, string DescriptorDigest, string? Reason,
-    string? OldName = null, string? NewName = null);
+    string? OldName = null, string? NewName = null)
+{
+    /// <summary>The action of a revision Studio took over by itself; the Owner's adoption is <c>adopt</c>.</summary>
+    public const string Adopted = "adopted";
+
+    /// <summary>The revision before a change Studio made by itself.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PreviousRevision { get; init; }
+
+    /// <summary>The descriptor fields that change replaced.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? ChangedFields { get; init; }
+}
 
 /// <summary>
 /// One team member's activation in one workspace. <see cref="Descriptor"/> is the
-/// snapshot the activation runs, so a later catalogue revision never changes a
-/// running team member until the Owner adopts it.
+/// snapshot the activation runs. Studio replaces it by itself when a later catalogue
+/// revision changes only knowledge (<see cref="TeamMemberRoleChanges"/>); any other
+/// revision, and every revision of a custom role, waits until the Owner adopts it.
 /// </summary>
 public sealed record TeamMemberActivationV1(
     string TeamMemberId,
@@ -134,6 +147,10 @@ public sealed record TeamMemberActivationV1(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TeamMemberPresentationView? Presentation { get; init; }
 
+    /// <summary>What a newer role revision asks the Owner for, attached to a response only like <see cref="Presentation"/>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<TeamMemberRoleFieldChange>? NeedsOwner { get; init; }
+
     internal bool OwnsRecord(string teamMemberId, string? instanceId)
         => InstanceId is not null && instanceId is not null ? InstanceId == instanceId : TeamMemberId == teamMemberId;
 }
@@ -168,7 +185,12 @@ public sealed record TeamMemberWorkspaceStateV1(
 /// </summary>
 public sealed record TeamMemberEntryV1(
     string Id, string Source, string Title, string Aspect, string Kind, bool StartsActive, string Revision, string Digest,
-    string? ForkOf, string? AdoptableRevision, TeamMemberDescriptorV1 Descriptor, TeamMemberActivationV1? Activation);
+    string? ForkOf, string? AdoptableRevision, TeamMemberDescriptorV1 Descriptor, TeamMemberActivationV1? Activation)
+{
+    /// <summary>The fields of <see cref="AdoptableRevision"/> that need the Owner (AGT-5654); null when none do or for a custom role.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<TeamMemberRoleFieldChange>? NeedsOwner { get; init; }
+}
 
 public sealed record TeamMemberListResponse(string WorkspaceId, IReadOnlyList<TeamMemberEntryV1> TeamMembers)
 {
@@ -195,8 +217,9 @@ public sealed record TeamMemberListResponse(string WorkspaceId, IReadOnlyList<Te
 /// step-up, records the descriptor revision and digest, and starts in
 /// <see cref="TeamMemberStates.Shadow"/> for one report period. Pause, resume,
 /// deactivate, fork and adopt need the Owner; adopting into a live activation
-/// also needs a step-up, because it changes what runs. Every change goes to
-/// the IAM audit. PT-2 creates its principal and grant during activation;
+/// also needs a step-up, because it changes what runs. A catalogue revision that
+/// changes only knowledge needs neither: Studio takes it over at its start
+/// (<see cref="TakeOverKnowledge"/>). Every change goes to the IAM audit. PT-2 creates its principal and grant during activation;
 /// scheduling (PT-3) reads these records. No occurrence runs from here.
 /// </summary>
 public sealed partial class TeamMemberActivationStore
@@ -296,9 +319,9 @@ public sealed partial class TeamMemberActivationStore
             {
                 if (entry.Descriptor.Id == SteeringPolicy.Id && HasSteeringIdFork(state)) continue;
                 var activation = ActivationOf(state, entry.Descriptor.Id);
-                var adoptable = activation is not null && activation.State is not (TeamMemberStates.Inactive or TeamMemberStates.Retired)
-                                && activation.DescriptorDigest != entry.Digest ? entry.Descriptor.Revision : null;
-                entries.Add(Entry(entry.Descriptor, entry.Digest, TeamMemberSources.Catalogue, null, adoptable, activation, now));
+                var adoptable = activation is not null && NewerRole(state, activation) is not null ? entry.Descriptor.Revision : null;
+                entries.Add(Entry(entry.Descriptor, entry.Digest, TeamMemberSources.Catalogue, null, adoptable, activation, now) with
+                    { NeedsOwner = activation is null ? null : OwnerFields(state, activation) });
             }
             foreach (var fork in state.Forks.OrderBy(fork => fork.Id, StringComparer.Ordinal))
             {
@@ -313,7 +336,8 @@ public sealed partial class TeamMemberActivationStore
             }
             return use(new TeamMemberListResponse(state.WorkspaceId, entries)
             {
-                Instances = state.Activations.Select(activation => Project(activation, now)).ToArray(),
+                Instances = state.Activations.Select(activation => Project(activation, now) with
+                    { NeedsOwner = OwnerFields(state, activation) }).ToArray(),
             });
         }
     }
@@ -689,7 +713,7 @@ public sealed partial class TeamMemberActivationStore
             var basis = fork is null ? catalogueEntry! : _catalogue.Find(fork.ForkOf)
                 ?? throw new SecurityOperationException(409, "catalogue-entry-missing",
                     $"The catalogue no longer has '{fork.ForkOf}', so there is no revision to adopt.");
-            var live = activation is not null && activation.State is not (TeamMemberStates.Inactive or TeamMemberStates.Retired);
+            var live = activation is not null && IsLive(activation);
 
             TeamMemberDescriptorV1 descriptor;
             string digest;
@@ -716,7 +740,7 @@ public sealed partial class TeamMemberActivationStore
             }
             else
             {
-                if (!live || activation!.DescriptorDigest == basis.Digest) throw AlreadyCurrent();
+                if (!live || activation!.DescriptorDigest == RoleOf(activation, basis.Descriptor, basis.Digest).Digest) throw AlreadyCurrent();
                 (descriptor, digest) = (basis.Descriptor, basis.Digest);
             }
 
@@ -725,29 +749,11 @@ public sealed partial class TeamMemberActivationStore
             {
                 var place = activation!.Place!;
                 ValidatePlacement(state, descriptor, place, activation.InstanceId);
-                if (activation.Hiring is { } hire)
-                {
-                    descriptor = hire.Apply(descriptor);
-                    digest = TeamMemberDescriptorDigest.Compute(descriptor);
-                }
-                var settings = activation.Settings;
-                if (place.Kind == TeamMemberPlaces.Project)
-                    settings = settings with { Scope = BindProject(descriptor, settings.Scope is { } saved
-                        ? saved with { Projects = null } : null, place.Id, _findProject(place.Id)?.DisplayName) };
-                var (attributes, allowance, scope) = Effective(descriptor, settings, "adopt-conflict", ProjectId(place));
-                if (place.Kind == TeamMemberPlaces.Project)
-                    scope = scope with { Projects = [place.Id] };
-                ValidatePool(state, activation.TeamMemberId, allowance);
+                (descriptor, digest) = RoleOf(activation, descriptor, digest);
+                var adopted = RunRole(activation, descriptor, digest, now, owner.User.Id, "adopt", reason);
+                ValidatePool(state, activation.TeamMemberId, adopted.Allowance);
                 _security.ConsumeTeamMemberActivationStepUp(owner);
-                var activationRevision = activation.ActivationRevision + 1;
-                activations = Replace(activations, activation with
-                {
-                    ActivationRevision = activationRevision, DescriptorRevision = descriptor.Revision, DescriptorDigest = digest,
-                    Descriptor = descriptor, Settings = settings, Attributes = attributes, Allowance = allowance, Scope = scope,
-                    Operations = TeamMemberAutonomy.Grantable(descriptor, attributes.Autonomy),
-                    History = [.. activation.History, new TeamMemberActivationEventV1(now, owner.User.Id, "adopt",
-                        Project(activation, now).State, activationRevision, descriptor.Revision, digest, reason)],
-                });
+                activations = Replace(activations, adopted);
             }
             var next = state with { Activations = activations, Forks = forks };
             if (live && ActivationOf(next, activation!.InstanceId!) is { } updated)

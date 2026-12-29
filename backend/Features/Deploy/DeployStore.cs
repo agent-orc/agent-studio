@@ -26,6 +26,8 @@ public sealed class DeployStore
     };
     private readonly JsonSerializerOptions _line = new(JsonSerializerDefaults.Web);
 
+    internal event Action<string>? QuickChangeSaved;
+
     public DeployStore(IConfiguration configuration) => _configuration = configuration;
 
     public IReadOnlyList<Release> ReadReleases(string project)
@@ -223,7 +225,10 @@ public sealed class DeployStore
     }
 
     private sealed record StoredDeploySettings(string DeployClass, bool HoldAutomatic, IReadOnlyList<DeployAuditEntry> Changes,
-        string? QuickChanges = null, string? BetaReleaseBy = null);
+        string? QuickChanges = null, string? BetaReleaseBy = null, int? QuickChangeGoal = null, int? QuickChangeHoldLine = null)
+    {
+        public QuickChangeLimits Limits() => QuickChangeLimits.Effective(QuickChangeGoal, QuickChangeHoldLine);
+    }
 
     private StoredDeploySettings LoadSettings(string project)
     {
@@ -238,8 +243,9 @@ public sealed class DeployStore
     {
         var settings = LoadSettings(project);
         var deployClass = DeployClasses.Effective(settings.DeployClass);
+        var limits = settings.Limits();
         return new(deployClass, settings.HoldAutomatic, QuickChangeModes.Effective(settings.QuickChanges),
-            BetaReleaseModes.Effective(settings.BetaReleaseBy, deployClass));
+            BetaReleaseModes.Effective(settings.BetaReleaseBy, deployClass), limits.Goal, limits.HoldLine);
     }
 
     /// <summary>
@@ -275,14 +281,17 @@ public sealed class DeployStore
             var quick = request.QuickChanges ?? oldQuick;
             var oldReleaseBy = BetaReleaseModes.Effective(old.BetaReleaseBy, oldClass);
             var releaseBy = BetaReleaseModes.Effective(request.BetaReleaseBy ?? oldReleaseBy, deployClass);
-            var saved = new DeploySettingsResponse(deployClass, held, quick, releaseBy);
-            if (oldClass == deployClass && old.HoldAutomatic == held && oldQuick == quick && oldReleaseBy == releaseBy)
-                return saved;
+            var oldLimits = old.Limits();
+            var limits = new QuickChangeLimits(request.QuickChangeGoal ?? oldLimits.Goal, request.QuickChangeHoldLine ?? oldLimits.HoldLine);
+            var saved = new DeploySettingsResponse(deployClass, held, quick, releaseBy, limits.Goal, limits.HoldLine);
+            if (oldClass == deployClass && old.HoldAutomatic == held && oldQuick == quick && oldReleaseBy == releaseBy
+                && oldLimits == limits) return saved;
 
             var entry = new DeployAuditEntry(now, actor, "deploy-settings-changed", null, null, null,
                 $"Deploy class {oldClass} to {deployClass}. Automatic hold {old.HoldAutomatic} to {held}. "
-                + $"Quick changes {oldQuick} to {quick}. Beta release by {oldReleaseBy} to {releaseBy}.");
-            WriteSettings(project, new(deployClass, held, [.. old.Changes, entry], quick, releaseBy));
+                + $"Quick changes {oldQuick} to {quick}. Beta release by {oldReleaseBy} to {releaseBy}. "
+                + $"Quick change goal {oldLimits.Goal} to {limits.Goal}. Hold line {oldLimits.HoldLine} to {limits.HoldLine}.");
+            WriteSettings(project, new(deployClass, held, [.. old.Changes, entry], quick, releaseBy, limits.Goal, limits.HoldLine));
             return saved;
         }
     }
@@ -342,8 +351,9 @@ public sealed class DeployStore
             Directory.CreateDirectory(root);
             var path = Path.Combine(root, "quick-changes.json");
             DurableFile.Write(path, stream => JsonSerializer.Serialize(stream, records, _json));
-            return true;
         }
+        QuickChangeSaved?.Invoke(record.Project);
+        return true;
     }
 
     /// <summary>

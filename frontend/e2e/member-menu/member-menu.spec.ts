@@ -15,9 +15,13 @@ const JORDAN = { instanceId: 'TMI-4', handle: '@jordan', name: 'Jordan', role: '
 const AVERY = { instanceId: 'TMI-7', handle: '@avery', name: 'Avery', role: 'Design lead' };
 const AT = '2026-12-28T07:30:00Z';
 
-const instance = (id: string, name: string, roleId: string) => ({
+const descriptor = (title: string) => ({ title, charter: 'Reads the evidence and says what is missing.', cadence: { report: 'P7D' }, budget: { tokensPerWeek: 40_000 }, attributes: {} });
+const role = (id: string, title: string) => ({ id, title, aspect: id, kind: 'team-member', source: 'catalogue', revision: '1', adoptableRevision: null, descriptor: descriptor(title), activation: null });
+/** A member of the project, or of the workspace without one. */
+const instance = (id: string, name: string, roleId: string, title: string, place = { kind: 'project', id: 'PROJ-001' }) => ({
   teamMemberId: roleId, instanceId: id, roleId, name, displayName: name, handle: `@${name.toLowerCase()}`, state: 'active',
-  place: { kind: 'project', id: 'PROJ-001' }, activationRevision: 1, descriptorRevision: '1', attributes: {}, settings: {}, allowance: {}, history: [], presentation: null,
+  place, activationRevision: 1, descriptorRevision: '1', attributes: {}, settings: {}, allowance: { tokensPerWeek: 40_000 }, history: [], presentation: null,
+  descriptor: descriptor(title),
 });
 const said = (id: string, author: typeof JORDAN, text: string) => ({
   id, ts: AT, role: 'orchestrator', text, memberInstanceId: author.instanceId, memberHandle: author.handle, memberName: author.name, memberRole: author.role,
@@ -26,9 +30,12 @@ const said = (id: string, author: typeof JORDAN, text: string) => ({
 async function mock(page: Page): Promise<string[]> {
   const { traffic } = await mockLook(page);
   const answer = (body: unknown) => (route: Route) => route.fulfill({ json: body });
-  const instances = [instance('TMI-4', 'Jordan', 'quality-lead'), instance('TMI-7', 'Avery', 'design-lead')];
+  const instances = [
+    instance('TMI-4', 'Jordan', 'quality-lead', 'Quality lead'), instance('TMI-7', 'Avery', 'design-lead', 'Design lead'),
+    // The same role as Jordan, but in the workspace: Jordan speaks in the round of the project.
+    instance('TMI-9', 'Kim', 'quality-lead', 'Quality lead', { kind: 'workspace', id: 'ws-default' })];
   await mockConnectedHub(page);
-  await page.route('**/api/workspaces/ws-default/team-members', answer({ workspaceId: 'ws-default', modelCategories: [], teamMembers: [], instances }));
+  await page.route('**/api/workspaces/ws-default/team-members', answer({ workspaceId: 'ws-default', modelCategories: [], teamMembers: [role('quality-lead', 'Quality lead'), role('design-lead', 'Design lead')], instances }));
   await page.route('**/api/workspaces/ws-default/team-members/budget', answer({ poolTokens: 4_000_000, usedTokens: 100_000, teamMembers: {} }));
   await page.route('**/api/workspaces/ws-default/team-members/instances', answer(instances));
   await page.route('**/api/workspaces/ws-default/team-members/brief**', answer({
@@ -131,6 +138,58 @@ for (const width of [1440, 390]) {
         expect(errors).toEqual([]);
       });
     }
+
+    for (const theme of ['light', 'dark'] as const) {
+      test(`picture and name in the roster open the menu with one click, in ${theme}`, async ({ page }) => {
+        const errors = await mock(page);
+        await setTheme(page, theme);
+        const card = page.getByTestId('team-node-TMI-4');
+        const open = async () => {
+          await page.getByRole('group', { name: 'Team page' }).getByRole('button', { name: 'People', exact: true }).click({ timeout: 60_000 });
+          await card.getByTestId('member-button').click();
+        };
+        await page.goto('/#/workspace/team');
+        await useMenu(page, 'roster', theme, open);
+        const details = page.getByTestId('team-member-details');
+        await expect(details.getByRole('heading', { name: 'Jordan', exact: true })).toBeVisible();
+        await card.getByTestId('member-picture-button').click();
+        await expect(rows(page)).toHaveCount(4);
+        await page.keyboard.press('Escape');
+
+        // The rest of the card shows the details, without a menu.
+        await page.getByTestId('team-node-TMI-7').click();
+        await expect(details.getByRole('heading', { name: 'Avery', exact: true })).toBeVisible();
+        await expect(rows(page)).toHaveCount(0);
+
+        // With the keyboard, in the chart and in the list. A resting pointer would take the focus to the row under it.
+        await page.mouse.move(0, 0);
+        await card.getByTestId('member-button').focus();
+        await page.keyboard.press('Enter');
+        await expect(page.getByTestId('member-menu-item-listen')).toBeFocused();
+        await page.keyboard.press('Escape');
+        await expect(card.getByTestId('member-button')).toBeFocused();
+        await page.getByRole('group', { name: 'Team views' }).getByRole('button', { name: 'List', exact: true }).click();
+        await page.getByTestId('team-card-TMI-4').getByTestId('member-button').focus();
+        await page.keyboard.press('Space');
+        await expect(rows(page)).toHaveText(['Listen', 'Report', 'Team', 'Look and voice']);
+        await expectNoHorizontalOverflow(page, 'roster list: menu', '.table-scroll');
+        await store(page, `roster-list-menu-${width}-${theme}`);
+        await page.keyboard.press('Escape');
+        if (theme === 'light') await follow(page, '/#/workspace/team', open);
+        expect(errors).toEqual([]);
+      });
+    }
+
+    test('"Report" opens the report of the member whose menu was used, also when two share a role', async ({ page }) => {
+      await mock(page);
+      for (const [id, target] of [['TMI-4', /#\/apps\/morning-round\/PROJ-001\/quality-lead/], ['TMI-9', /#\/workspace\/team\/TMI-9/]] as const) {
+        await page.goto('/#/workspace/team');
+        await page.getByRole('group', { name: 'Team page' }).getByRole('button', { name: 'People', exact: true }).click({ timeout: 60_000 });
+        await page.getByTestId(`team-node-${id}`).getByTestId('member-button').click();
+        await page.getByTestId('member-menu-item-report').click();
+        await expect(page).toHaveURL(target);
+      }
+    });
 
     test('a member outside the round has a sentence instead of a player, and its report is on its page', async ({ page }) => {
       await mock(page);

@@ -335,7 +335,8 @@ Studio reads the grounds inside the backend and gives every fact an id. The
 instructions come from two skills, `morning-round` and the one of the role:
 `.agents/skills/<name>/SKILL.md` of the project when it is a regular file of at
 most 6,000 characters with numbered rules, else
-`prompts/runtime/morning-round/<name>.md`. Texts are written in
+`prompts/runtime/morning-round/<name>.md`. A member with look and voice also gets
+its [style note](team-definition.md#look-and-voice). Texts are written in
 `Cards:ReaderLanguage`, and in German when it is not set. A refused answer goes
 back to the session once. A second refusal stores the member as `failed` with
 `round-text-refused`, or `response-schema-invalid` for a wrong format. A failed
@@ -411,7 +412,8 @@ The records are in `RoundBoardContract.cs`, the widgets in `RoundWidgetCatalog.c
 keeps the values of a local day that no other store has a history of. The first
 read of the day writes them. The end of a round, when every role has a text, has
 failed or is not staffed, replaces them, except the open questions, which belong to
-the person who asks. A file is kept for 35 days. A missing or unreadable day
+the person who asks. A stopping Studio waits up to five seconds for that write;
+without it the day keeps its earlier values. A file is kept for 35 days. A missing or unreadable day
 counts as not stored.
 
 ```json

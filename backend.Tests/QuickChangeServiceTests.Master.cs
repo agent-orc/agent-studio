@@ -624,10 +624,47 @@ public sealed partial class QuickChangeServiceTests
         Assert.Equal(QuickChangeStates.TakenBack, Quick("QC-2").State);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_change_without_a_release_is_left_alone_when_the_source_of_Studio_changed(bool reasonStored)
+    {
+        StudioMaster();
+        await GreenAsync("QC-1", target: QuickMarkTargets.Master);
+        Work();
+        Gate("QC-1", BuildTestGateFailureKind.Code);
+        if (reasonStored) Master.Advance();
+        var before = Quick("QC-1");
+        Assert.Equal((QuickChangeStates.Live, null, reasonStored ? QuickChangeWatchPolicy.GateRed : null),
+            (before.State, before.Live!.ReleaseId, before.Reason));
+
+        RestartWithSource("another project");
+        Live.Advance();
+
+        // The host still shows the change, so nothing may say that it was taken back.
+        var after = Quick("QC-1");
+        Assert.Equal((before.State, before.Reason, before.Live), (after.State, after.Reason, after.Live));
+        Assert.Empty(QuickJobs);
+
+        RestartWithSource(Project);
+        Master.Claim();
+        Master.Advance();
+        Assert.Equal("take-back", Work().Kind);
+        Assert.Equal((QuickChangeStates.TakenBack, QuickChangeWatchPolicy.GateRed), (Quick("QC-1").State, Quick("QC-1").Reason));
+    }
+
+    private void RestartWithSource(string project)
+    {
+        _factory!.Dispose();
+        _factory = null;
+        _sourceOfStudio = project;
+        Start();
+    }
+
     /// <summary>The running Studio is built from the test project, and the program on its host asks for work.</summary>
     private string StudioMaster()
     {
-        _sourceOfStudio = true;
+        _sourceOfStudio = Project;
         Write(QuickCheckRuns.Script, "exit 0\n");
         var commit = Commit("the running version");
         Git("push", "-q", "origin", "develop");

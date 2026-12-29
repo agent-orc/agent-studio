@@ -17,9 +17,16 @@ public sealed record MorningRoundResponse(string ProjectId, DateOnly? Date, IRea
 /// <summary>Reads and stores the morning rounds of a project in the local days of its workspace.</summary>
 internal sealed class MorningRoundService(MorningRoundStore store, TaskScannerService scanner, ProjectRegistry projects,
     WorkspaceSettingsService settings, RoundSpeechSignal speech, TimeProvider? clock = null, RoundBoardService? board = null,
-    ILogger<MorningRoundService>? logger = null)
+    ILogger<MorningRoundService>? logger = null) : IHostedService
 {
-    /// <summary>The write of the board's values after the last member; it runs beside the round.</summary>
+    /// <summary>How long a stopping Studio waits for <see cref="RoundEnd"/>, so a source that hangs leaves time for the other services.</summary>
+    internal static readonly TimeSpan StopWait = TimeSpan.FromSeconds(5);
+
+    private readonly object _endGate = new();
+    private readonly CancellationTokenSource _endStopped = new();
+    private bool _stopping;
+
+    /// <summary>The unfinished writes of the board's values after the last member; they run beside the round.</summary>
     internal Task RoundEnd { get; private set; } = Task.CompletedTask;
 
     /// <summary>The round of a day, by default the newest; null for an unknown project.</summary>
@@ -74,18 +81,53 @@ internal sealed class MorningRoundService(MorningRoundStore store, TaskScannerSe
         var members = store.Read(project.WorkspaceId, project.Id, date, date)?.Members ?? [];
         if (!RoundWidgetCatalog.Roles.All(role => members.Any(member => member.RoleId == role.RoleId))
             || members.Any(member => member.State == RoundMemberStates.Running)) return;
-        RoundEnd = Task.Run(async () =>
+        lock (_endGate)
         {
-            try
-            {
-                await board.RecordRoundEnd(project);
-            }
-            catch (Exception exception)
-            {
-                // The round is stored; the board keeps the values of its first read of the day.
-                logger?.LogError(exception, "morning-round-end-values-not-stored project={Project}", project.Id);
-            }
-        });
+            // Nobody would wait for a write that starts now; the board keeps the values it has.
+            if (_stopping) return;
+            var write = Task.Run(() => RecordEndAsync(board, project));
+            RoundEnd = RoundEnd.IsCompleted ? write : Task.WhenAll(RoundEnd, write);
+        }
+    }
+
+    private async Task RecordEndAsync(RoundBoardService values, ProjectRecord project)
+    {
+        try
+        {
+            await values.RecordRoundEnd(project, _endStopped.Token);
+        }
+        catch (OperationCanceledException) when (_endStopped.IsCancellationRequested)
+        {
+            logger?.LogWarning("morning-round-end-values-not-stored project={Project}; Studio stopped before its sources were read", project.Id);
+        }
+        catch (Exception exception)
+        {
+            // The round is stored; the board keeps the values of its first read of the day.
+            logger?.LogError(exception, "morning-round-end-values-not-stored project={Project}", project.Id);
+        }
+    }
+
+    Task IHostedService.StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    /// <summary>Waits for the values of an ended round. After it returns, nothing writes them any more.</summary>
+    public async Task StopAsync(CancellationToken cancellationToken)
+    {
+        Task open;
+        lock (_endGate)
+        {
+            _stopping = true;
+            open = RoundEnd;
+        }
+        try
+        {
+            await open.WaitAsync(StopWait, clock ?? TimeProvider.System, cancellationToken);
+        }
+        catch (Exception exception) when (exception is TimeoutException or OperationCanceledException)
+        {
+            // The cancelled write logs what is missing. It ends without waiting for its sources.
+            await _endStopped.CancelAsync();
+            await open;
+        }
     }
 
     /// <summary>The current day in the time zone of the project's workspace.</summary>

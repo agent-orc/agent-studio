@@ -135,6 +135,8 @@ public class TaskFolderAccessIsolationTest
             ["backend/Features/Gates/BatchGate/HostStorageRetention.Directory.cs"] =
                 "Removes inspected empty local-state directories through pinned parents, never task folders.",
 
+            ["backend/Features/TeamMembers/PresentationSamples/PresentationSamples.cs"] =
+                "AGT-5579: removes the empty temporary folder of one try, which the service created itself; never touches a job folder.",
             // One-shot Claude removes only its GUID-named scratch folder under the system temp root, never a job folder.
             ["backend/Features/Cli/Routing/OneShot/HostOneShotIsolation.cs"] =
                 "Deletes only a temporary one-shot folder under the system temp root, never a job folder.",

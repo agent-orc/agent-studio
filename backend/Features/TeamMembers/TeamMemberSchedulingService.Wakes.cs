@@ -34,7 +34,7 @@ public sealed partial class TeamMemberSchedulingService
             .Select(r => new TeamMemberWake(r.WindowEndUtc, Cause(r)!));
         var upcoming = Due(workspaceId, activation, now, [], history, zone)
             .Where(w => !history.Any(r => r.Key == w.Key ||
-                r.Key == Key(workspaceId, activation.TeamMemberId, w.At, activation.DescriptorRevision)))
+                r.Key == Key(workspaceId, activation.TeamMemberId, w.At, activation.ScheduleRevision())))
             .Select(w => new TeamMemberWake(w.At, w.Cause));
         var next = outstanding.Concat(upcoming).OrderBy(w => w.Cause != AlarmWake).ThenBy(w => w.AtUtc).FirstOrDefault();
         if (next is not null) return next;
@@ -69,7 +69,7 @@ public sealed partial class TeamMemberSchedulingService
         if (!KeepsRhythm(activation)) return [];
         var history = receipts.Where(r => Owns(activation, r)).ToArray();
         // A member that could not start for days has one waiting session a day; the next start answers them all.
-        var planned = history.Where(r => r.DescriptorRevision == activation.DescriptorRevision
+        var planned = history.Where(r => activation.Continues(r.DescriptorRevision)
                 && SessionCause(r) is not null && IsOutstanding(r, now))
             .GroupBy(r => (Cause: SessionCause(r)!, Target: GoalOccurrence.Target(r)))
             .Select(group => (group.Key, Latest: group.MaxBy(r => r.WindowEndUtc)!))
@@ -90,7 +90,7 @@ public sealed partial class TeamMemberSchedulingService
     private static IEnumerable<WakeCandidate> WaitingWakes(TeamMemberActivationV1 activation,
         IReadOnlyList<TeamMemberOccurrenceReceipt> history, DateTime now, bool retryWaitingOnly,
         IReadOnlyList<TeamMemberTrigger> triggers)
-        => history.Where(r => r.DescriptorRevision == activation.DescriptorRevision
+        => history.Where(r => activation.Continues(r.DescriptorRevision)
                 && r.State == TeamMemberOccurrenceStates.Waiting && r.WindowEndUtc.AddDays(7) > now
                 && (Cause(r) is not null || r.TriggerKinds.Contains(ManualRunTrigger) || retryWaitingOnly && RoundOccurrence.IsRound(r.WakeCause))
                 && (!GoalOccurrence.IsGoal(r.WakeCause) || retryWaitingOnly ||
@@ -107,7 +107,7 @@ public sealed partial class TeamMemberSchedulingService
                 RoundOccurrence.Key(workspaceId, activation.InstanceId ?? activation.TeamMemberId, trigger.Type, trigger.Ref)));
 
     private static bool IsCurrentWake(TeamMemberActivationV1 activation, TeamMemberOccurrenceReceipt receipt)
-        => receipt.DescriptorRevision == activation.DescriptorRevision && Cause(receipt) is not null;
+        => activation.Continues(receipt.DescriptorRevision) && Cause(receipt) is not null;
 
     private static string? Cause(TeamMemberOccurrenceReceipt receipt)
         => receipt.WakeCause is BaseWake or SelfWake or AlarmWake or GoalOccurrence.Daily or GoalOccurrence.Event ? receipt.WakeCause
@@ -119,7 +119,7 @@ public sealed partial class TeamMemberSchedulingService
         var lastRun = history.Where(r => !GoalOccurrence.IsGoal(r.WakeCause) && !RoundOccurrence.IsRound(r.WakeCause) && r.State == TeamMemberOccurrenceStates.Completed && r.FinishedAtUtc >= activation.ActivatedAt)
             .MaxBy(r => r.FinishedAtUtc);
         if (lastRun?.RequestedWakeAtUtc is not { } requested || lastRun.FinishedAtUtc is not { } finished ||
-            lastRun.DescriptorRevision != activation.DescriptorRevision) return null;
+            !activation.Continues(lastRun.DescriptorRevision)) return null;
 
         var earliest = finished + TeamMemberDescriptorValidator.MinimumWakeGap(activation.Descriptor.Cadence);
         var wake = requested > earliest ? requested : earliest;
@@ -162,9 +162,10 @@ public sealed partial class TeamMemberSchedulingService
         IReadOnlyList<TeamMemberOccurrenceReceipt>? goalHistory = null)
     {
         var wakes = new List<WakeCandidate>();
+        var revision = activation.ScheduleRevision();
         void Add(DateTime at, string cause, string reference)
         {
-            var key = Key(workspaceId, activation.InstanceId ?? activation.TeamMemberId, at, activation.DescriptorRevision);
+            var key = Key(workspaceId, activation.InstanceId ?? activation.TeamMemberId, at, revision);
             if (cause == AlarmWake) key += "|alarm|" + reference;
             wakes.Add(new(at, cause, [reference], key));
         }
@@ -204,7 +205,7 @@ public sealed partial class TeamMemberSchedulingService
                 if (prior.Any(row => row.WindowEndUtc >= trigger.At) ||
                     trigger.Type == GoalOccurrence.Event && prior.Any(row => (row.FinishedAtUtc ?? row.ClaimedAtUtc ?? row.CreatedAtUtc) > now.AddHours(-1) ||
                         row.State == TeamMemberOccurrenceStates.Waiting && row.WindowEndUtc.AddDays(7) > now)) continue;
-                var key = GoalOccurrence.Key(Key(workspaceId, activation.InstanceId ?? activation.TeamMemberId, trigger.At, activation.DescriptorRevision),
+                var key = GoalOccurrence.Key(Key(workspaceId, activation.InstanceId ?? activation.TeamMemberId, trigger.At, revision),
                     trigger.Type, trigger.Ref);
                 // A member that leads the goal again needs a key of its own beside the ended session.
                 var ended = sessions.Count(row => row.Reason == TeamMemberClaimSkip.GoalLeadChanged
