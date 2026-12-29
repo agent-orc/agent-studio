@@ -80,7 +80,7 @@ public sealed class ModelSelectionPlannerGoldenTests : IDisposable
         new("opus-xhigh", CliTypes.Claude, ModelIds.ClaudeOpus5, "xhigh", Override: false),
         new("claude-default", CliTypes.Claude, null, null, Override: false),
         new("sol-xhigh", CliTypes.Codex, ModelIds.Gpt6Sol, "xhigh", Override: false),
-        new("sol-medium", CliTypes.Codex, ModelIds.Gpt6Sol, "medium", Override: false),
+        new("sol-medium", CliTypes.Codex, ModelIds.Gpt62Sol, "medium", Override: false),
         new("sonnet-override", CliTypes.Claude, ModelIds.ClaudeSonnet5, "high", Override: true),
         new("gemini", CliTypes.Gemini, null, null, Override: false),
     ];

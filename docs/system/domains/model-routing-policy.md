@@ -415,9 +415,8 @@ Superseded generations stay visible under "Older models" when a newer
 generation is advertised. Each row shows the
 current input/output list price from the TokenEconomy cost API
 (`POST /api/token-pricing/calculate`). Rates come from the pinned TokenEconomy
-catalog. Studio holds only the dated Fable 5.2, GPT-6.2 and GPT-6.3 Astra seeds in
-`TokenEconomyPriceProvider` until a published release carries them; see
-[token pricing](token-pricing.md#gpt-62-reporting-coverage-agt-4388). Token cost for
+catalog. See [token pricing](token-pricing.md#gpt-62-reporting-coverage-agt-4388)
+for the current prompt-size tariffs. Token cost for
 GPT-6 runs comes from the same dated TokenEconomy price snapshots. Cached
 input is priced once at the cache-read rate (AGT-2882).
 
@@ -427,8 +426,7 @@ requests on the execution host. Codex CLI `0.155.0` rejected both with HTTP 400
 and misleading account wording. A host below the verified floor reports that its
 CLI version does not offer either model. At or above the floor, live discovery
 and a credential-bound host acceptance probe still decide availability.
-GPT-6.1 Terra stays outside the Studio model registry until AGT-3405 brings
-TokenEconomy 0.3.9 pricing; the host acceptance probe still checks it.
+The host acceptance probe also checks GPT-6.1 Terra.
 The [GPT-6.1 Sol model page](https://developers.openai.com/api/docs/models/gpt-6.1-sol)
 lists a 1,050,000 token context window. Production CLI discovery reported
 `minimal, low, medium, high, xhigh` with default `xhigh`; Studio uses that
@@ -442,7 +440,7 @@ request. At or above the floor, the same discovery and host acceptance probe
 decide availability. Studio pins codex-cli `0.177.4`, the release the
 13 December 2026 runner-01 probe used.
 The picker disables a missing model with a version reason when an older CLI is
-installed. Pricing and aliases come from TokenEconomy `0.3.7`, using
+installed. Pricing and aliases come from TokenEconomy `0.6.0`, using
 [Anthropic's pricing](https://platform.claude.com/docs/en/about-claude/pricing)
 and [OpenAI's pricing](https://developers.openai.com/api/docs/pricing).
 
@@ -893,11 +891,11 @@ equivalence. Review and grade also enforce the same capability class. Coding
 retains its correctness floor. Workspace fallback preferences must match a
 published pair before admission can use them.
 
-Token Economy 0.3.9 publishes Sonnet 5/high for terra-medium and sol-medium,
-excluding sol-xhigh. It publishes no Opus 5.5/low or Haiku 5.5/low pair. Missing
-pairs wait explicitly, with upstream qualification proposals listed by the
-routing drill. The package and routing-policy versions accompany each
-catalogue-selected receipt. See the pipeline-class contract below.
+Token Economy 0.6.0 pairs GPT-6.2 Sol at medium and high with Sonnet 5 at
+high. Sonnet 5 at high resolves back to GPT-6.2 Sol at medium. The catalogue
+publishes no pair for Sol at xhigh, Opus 5.6 or Sonnet 5.6. Missing pairs
+wait explicitly. Each catalogue-selected receipt records the package and
+routing-policy versions.
 
 The per-CLI **prefer fallback now** switch is a runtime admission input. It
 routes new runs, remote claims, review commands, chats, and one-shots; healthy
@@ -908,11 +906,11 @@ Every switch emits the shared `modelFallback` receipt:
 ```json
 {
   "from": "claude-sonnet-5 high",
-  "to": "gpt-6-sol medium",
+  "to": "gpt-6.2-sol medium",
   "reason": "quota-cap",
   "window": "Weekly",
   "usedPct": 98,
-  "catalogueVersion": "TokenEconomy 0.3.9; routing 2026-11-01"
+  "catalogueVersion": "TokenEconomy 0.6.0; routing 2026-12-21"
 }
 ```
 
@@ -1074,10 +1072,9 @@ correctness floor. Saved fallback profiles cannot create an automatic pair that
 Token Economy has not published. The former Studio-owned Sol/xhigh to
 Opus/xhigh exception and review fallback defaults are removed.
 
-Token Economy 0.3.9 publishes Sonnet 5/high for terra-medium and sol-medium,
-explicitly excluding sol-xhigh. It does not publish an Opus 5.5/low or Haiku
-5.5/low equivalent, nor a separate equivalence table qualified by review,
-summary or other step class. These routes wait when unavailable; they never
+Token Economy 0.6.0 maps GPT-6.2 Sol at medium or high to Sonnet 5 at high.
+It publishes no equivalent for Sol at xhigh, Opus 5.6 or Sonnet 5.6, and no
+separate table qualified by review, summary or other step class. These routes wait when unavailable; they never
 inherit a guessed predecessor mapping. Upstream qualification must add a work
 class, both complete routes, evidence date and qualification status. The drill
 lists current configured pairs that need that entry.

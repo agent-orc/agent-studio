@@ -32,6 +32,7 @@ public sealed partial class TeamMemberEndpointsSteeringTests
     [Trait("Category", "MachineBound")]
     public async Task Claim_stores_why_it_skipped_a_session_and_offers_the_next_one(string code, bool ends)
     {
+        _clock.Advance(TimeSpan.FromDays(14));
         string workspace, skippedKey, nextKey, runnerId, memberId;
         DateTime now;
         using (var factory = BuildFactory())
@@ -208,8 +209,8 @@ public sealed partial class TeamMemberEndpointsSteeringTests
             runnerId, SkipRunnerInstance, CapabilityProtocol.CurrentSchemaVersion, now, 180, 1,
             [
                 new(TeamMemberLeaseProtocol.RoutedExecutor, "executor"),
-                new(CapabilityProtocol.CliExecution(CliTypes.Codex), "cli-execution"),
-                Accepts(CliTypes.Codex, "gpt-6-sol"), Accepts(CliTypes.Codex, "gpt-5.6-terra"),
+                new(CapabilityProtocol.CliExecution(CliTypes.Codex), "cli-execution", Version: CodexCliRelease.Gpt62MinimumVersion),
+                Accepts(CliTypes.Codex, CodexCliRelease.Gpt62Astra), Accepts(CliTypes.Codex, CodexCliRelease.Gpt62Sol),
                 new(CapabilityProtocol.CliExecution(CliTypes.Claude), "cli-execution", Version: "2.1.293"),
                 Accepts(CliTypes.Claude, "claude-sonnet-5-5"), Accepts(CliTypes.Claude, ClaudeCliRelease.Haiku55),
             ]));

@@ -22,9 +22,9 @@ public sealed class RoundOccurrenceRunTests : TeamMemberEndpointsTests
 {
     private const string RunnerInstance = "round-runner-instance";
     private static readonly JsonSerializerOptions Web = new(JsonSerializerDefaults.Web);
-    private static readonly DateOnly Tuesday = new(2026, 11, 10);
+    private static readonly DateOnly Tuesday = new(2026, 11, 24);
     // 07:00 in Berlin.
-    private static readonly DateTime Start = new(2026, 11, 10, 6, 0, 0, DateTimeKind.Utc);
+    private static readonly DateTime Start = new(2026, 11, 24, 6, 0, 0, DateTimeKind.Utc);
     private string _runnerId = "";
     private int _advertised;
 
@@ -68,7 +68,7 @@ public sealed class RoundOccurrenceRunTests : TeamMemberEndpointsTests
 
         var run = Assert.Single(await round.List());
         // Two texts, two members asked for an objection, and the second look of the quality lead.
-        Assert.Equal(("daily-2026-11-10", "schedule", 5 * 1_200L), (run.GetProperty("id").GetString(),
+        Assert.Equal(("daily-2026-11-24", "schedule", 5 * 1_200L), (run.GetProperty("id").GetString(),
             run.GetProperty("startedBy").GetProperty("kind").GetString(), run.GetProperty("tokens").GetInt64()));
         Assert.NotEqual(JsonValueKind.Null, run.GetProperty("finishedAtUtc").ValueKind);
         Assert.Equal(["written", "written"], await round.States());
@@ -541,8 +541,8 @@ public sealed class RoundOccurrenceRunTests : TeamMemberEndpointsTests
             now, 180, ++_advertised,
             [
                 new(TeamMemberLeaseProtocol.RoutedExecutor, "executor"),
-                new(CapabilityProtocol.CliExecution(CliTypes.Codex), "cli-execution"),
-                Accepts(CliTypes.Codex, "gpt-6-sol"), Accepts(CliTypes.Codex, "gpt-5.6-terra"),
+                new(CapabilityProtocol.CliExecution(CliTypes.Codex), "cli-execution", Version: CodexCliRelease.Gpt62MinimumVersion),
+                Accepts(CliTypes.Codex, CodexCliRelease.Gpt62Astra), Accepts(CliTypes.Codex, CodexCliRelease.Gpt62Sol),
                 new(CapabilityProtocol.CliExecution(CliTypes.Claude), "cli-execution", Version: "2.1.293"),
                 Accepts(CliTypes.Claude, "claude-sonnet-5-5"), Accepts(CliTypes.Claude, ClaudeCliRelease.Haiku55),
             ]));

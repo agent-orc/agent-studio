@@ -12,31 +12,20 @@ public sealed class TokenEconomyPriceProvider : ITokenPriceProvider, ITokenPrici
 {
     // Declared before Source: static initializers run in textual order and
     // CreateCatalog reads these fields.
-    private static readonly DateTime Gpt62Release = new(2026, 11, 17, 0, 0, 0, DateTimeKind.Utc);
-    private static readonly DateTime Gpt63AstraRelease = new(2026, 12, 11, 0, 0, 0, DateTimeKind.Utc);
-    // Anthropic release notes: Claude Opus 5.6 and Sonnet 5.6 released 21 December 2026.
-    private static readonly DateTime Claude56Release = new(2026, 12, 21, 0, 0, 0, DateTimeKind.Utc);
     // OpenAI API changelog: GPT-6 Sol released 22 September 2026, GPT-6.1 Sol 29 September 2026.
     private static readonly DateTime Gpt6SolRelease = new(2026, 9, 22, 0, 0, 0, DateTimeKind.Utc);
     private static readonly DateTime Gpt61SolRelease = new(2026, 9, 29, 0, 0, 0, DateTimeKind.Utc);
     private static readonly DateOnly StudioSolListingVerifiedOn = new(2026, 12, 1);
 
-    // CreateCatalog tracks the active Studio listings that carry only a short-context tariff.
-    private static readonly HashSet<string> ShortContextOnlyListings = new(StringComparer.OrdinalIgnoreCase);
-
-    // Published listings that the Studio short-context overrides replace for aggregates.
-    // Call-level pricing has request-size evidence and keeps their dated prompt-size tiers.
-    private static readonly HashSet<string> CallTieredListings = new(StringComparer.OrdinalIgnoreCase);
     private static readonly EconomyPricing.ModelPriceCatalog Published = EconomyPricing.ModelPriceCatalog.Default;
-
     private static readonly EconomyPricing.ModelPriceCatalog Source = CreateCatalog();
-    private const string Gpt62SeedNote = "Standard short-context API tariff (<=272K input), 30-minute cache writes. ";
+    private const string StudioSolNote = "Standard short-context API tariff (<=272K input), 30-minute cache writes. ";
 
     /// <summary>Codex credits per MTok are the list price times this rate.</summary>
     public const decimal CodexCreditsPerUsd = 25m;
 
     /// <summary>
-    /// Largest request prompt the Studio GPT listings price. Above it the
+    /// Largest request prompt the GPT-6 and GPT-6.1 Sol overrides price. Above it the
     /// provider bills the whole request at the long-context tariff, which the
     /// listings record only in their notes.
     /// </summary>
@@ -47,53 +36,8 @@ public sealed class TokenEconomyPriceProvider : ITokenPriceProvider, ITokenPrici
 
     private static EconomyPricing.ModelPriceCatalog CreateCatalog()
     {
-        var published = EconomyPricing.ModelPriceCatalog.Default;
-        // Local dated seeds until the pinned TokenEconomy includes TE-82
-        // (0.3.7 to 0.3.9 carry no Fable 5.2, GPT-6.2, GPT-6.3 or Claude 5.6 listing). A published
-        // entry wins. Fable 5.2: standard API rates; fast mode is $16 input /
-        // $80 output per MTok.
-        var seeds = new[]
-            {
-                new EconomyPricing.ModelListing
-                {
-                    ModelId = "claude-fable-5-2",
-                    DisplayName = "Claude Fable 5.2",
-                    Vendor = "anthropic",
-                    Aliases = ["claude-fable-5.2"],
-                    ReleaseDate = new DateOnly(2026, 11, 9),
-                    ReleaseDateSource = "https://platform.claude.com/docs/en/models/fable-5-2/overview",
-                    History = [new EconomyPricing.ModelPrice
-                    {
-                        InputPerMTok = 8m, CacheReadPerMTok = 0.20m,
-                        OutputPerMTok = 40m, CacheWritePerMTok = 10m,
-                        Currency = "USD", ValidFrom = new DateTime(2026, 11, 9, 0, 0, 0, DateTimeKind.Utc),
-                        Source = "https://platform.claude.com/docs/en/about-claude/pricing",
-                        VerifiedOn = new DateOnly(2026, 11, 17),
-                        Note = "Standard API, 5-minute cache writes. Fast mode: $16 input / $80 output per MTok. 1M context, 128K output.",
-                    }],
-                },
-                // Anthropic keeps the Opus 5.5 and Sonnet 5.5 API prices for the 5.6 models.
-                ClaudeListing("claude-opus-5-6", "Claude Opus 5.6", 4m, 0.20m, 5m, 8m, 20m),
-                ClaudeListing("claude-sonnet-5-6", "Claude Sonnet 5.6", 2m, 0.10m, 2.50m, 4m, 10m),
-                Gpt62Listing("gpt-6.2-sol", "GPT-6.2 Sol", 2m, 0.10m, 2.50m, 10m,
-                    "Long context (>272K input): $4 input, $0.20 cached input, $5 cache write, $15 output per MTok."),
-                Gpt62Listing("gpt-6.2-astra", "GPT-6.2 Astra", 8m, 0.40m, 10m, 40m,
-                    "Long context (>272K input): $16 input, $0.80 cached input, $20 cache write, $60 output per MTok."),
-                // OpenAI keeps the GPT-6.2 Astra API price for GPT-6.3 Astra.
-                GptListing("gpt-6.3-astra", "GPT-6.3 Astra", Gpt63AstraRelease, new DateOnly(2026, 12, 13),
-                    8m, 0.40m, 10m, 40m,
-                    "Long context (>272K input): $16 input, $0.80 cached input, $20 cache write, $60 output per MTok."
-                    + " Long-context requests and the Fast service tier are not priced by this entry.",
-                    source: "OpenAI release of 11 December 2026, pricing unchanged from GPT-6.2 Astra"),
-            }
-            .Where(seed => published.Find(seed.ModelId) is null)
-            .ToArray();
-        // AGT-4660: Studio-dated listings that replace the published entry.
-        // The published GPT-6.1 Sol price carries a 272K prompt-size tier, so
-        // every Codex turn receipt above 272K resolved to AmbiguousPromptSize
-        // and was saved at 0 USD (330 of 360 rows of 27-30 November 2026).
-        // Studio prices the GPT-6.x Sol family like GPT-6.2: at the standard
-        // short-context tariff, with the long-context rates kept in the note.
+        // AGT-4660: keep short-context estimates for legacy Sol turn aggregates.
+        // Calls with prompt evidence use the published dated tiers.
         var overrides = new[]
         {
             GptListing("gpt-6.1-sol", "GPT-6.1 Sol", Gpt61SolRelease, StudioSolListingVerifiedOn,
@@ -103,56 +47,32 @@ public sealed class TokenEconomyPriceProvider : ITokenPriceProvider, ITokenPrici
                 2m, 0.20m, 2.50m, 10m,
                 "Long context (>272K input): $4 input, $0.40 cached input, $5 cache write, $15 output per MTok."),
         }
-            .Select(listing => published.Find(listing.ModelId) is { } replaced
+            .Select(listing => Published.Find(listing.ModelId) is { } replaced
                 ? listing with { Aliases = replaced.Aliases }
                 : listing)
             .ToArray();
-        var replacedIds = overrides.Select(listing => listing.ModelId).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        ShortContextOnlyListings.UnionWith(replacedIds);
-        CallTieredListings.UnionWith(replacedIds.Where(id => published.Find(id) is not null));
-        ShortContextOnlyListings.UnionWith(seeds.Where(seed => seed.Vendor == "openai").Select(seed => seed.ModelId));
-        return new EconomyPricing.ModelPriceCatalog(published.Listings
-            .Where(listing => !replacedIds.Contains(listing.ModelId))
-            .Concat(seeds)
+        return new EconomyPricing.ModelPriceCatalog(Published.Listings
+            .Where(listing => !IsStudioSol(listing.ModelId))
+            .Select(WithStudioAliases)
             .Concat(overrides));
     }
 
-    private static EconomyPricing.ModelListing ClaudeListing(
-        string modelId, string displayName, decimal input, decimal cacheRead,
-        decimal cacheWrite, decimal cacheWriteOneHour, decimal output)
-        => new()
-        {
-            ModelId = modelId,
-            DisplayName = displayName,
-            Vendor = "anthropic",
-            Aliases = [.. ExecutionModelIdentity.AliasesFor(modelId)],
-            ReleaseDate = DateOnly.FromDateTime(Claude56Release),
-            ReleaseDateSource = "https://platform.claude.com/docs/en/release-notes/overview",
-            History = [new EconomyPricing.ModelPrice
-            {
-                InputPerMTok = input, CacheReadPerMTok = cacheRead,
-                OutputPerMTok = output, CacheWritePerMTok = cacheWrite,
-                CacheWriteOneHourPerMTok = cacheWriteOneHour,
-                Currency = "USD", ValidFrom = Claude56Release,
-                Source = "https://platform.claude.com/docs/en/about-claude/pricing",
-                VerifiedOn = new DateOnly(2026, 12, 21),
-                Note = $"Standard API, 5-minute cache writes; 1-hour cache writes ${cacheWriteOneHour} per MTok. "
-                    + "1M context, 128K output. Same prices as the 5.5 model.",
-            }],
-        };
+    private static bool IsStudioSol(string model) => model is "gpt-6-sol" or "gpt-6.1-sol";
 
-    private static EconomyPricing.ModelListing Gpt62Listing(
-        string modelId, string displayName,
-        decimal input, decimal cacheRead, decimal cacheWrite, decimal output, string longContext)
-        => GptListing(modelId, displayName, Gpt62Release, new DateOnly(2026, 11, 18),
-            input, cacheRead, cacheWrite, output,
-            longContext + " Long-context requests and Fast or Ultrafast service tiers (Ultrafast 3x through 2027-02-28)"
-                        + " are not priced by this entry.");
+    // Historical receipts can use dotted Claude ids missing from published aliases.
+    private static EconomyPricing.ModelListing WithStudioAliases(EconomyPricing.ModelListing listing)
+    {
+        var aliases = ExecutionModelIdentity.AliasesFor(listing.ModelId);
+        if (aliases.Length == 0) return listing;
+        return listing with
+        {
+            Aliases = [.. (listing.Aliases ?? []).Concat(aliases).Distinct(StringComparer.OrdinalIgnoreCase)],
+        };
+    }
 
     private static EconomyPricing.ModelListing GptListing(
         string modelId, string displayName, DateTime release, DateOnly verifiedOn,
-        decimal input, decimal cacheRead, decimal cacheWrite, decimal output, string longContext,
-        string source = "https://developers.openai.com/api/docs/pricing")
+        decimal input, decimal cacheRead, decimal cacheWrite, decimal output, string longContext)
         => new()
         {
             ModelId = modelId,
@@ -165,12 +85,9 @@ public sealed class TokenEconomyPriceProvider : ITokenPriceProvider, ITokenPrici
                 InputPerMTok = input, CacheReadPerMTok = cacheRead,
                 OutputPerMTok = output, CacheWritePerMTok = cacheWrite,
                 Currency = "USD", ValidFrom = release,
-                Source = source,
+                Source = "https://developers.openai.com/api/docs/pricing",
                 VerifiedOn = verifiedOn,
-                Note = Gpt62SeedNote
-                       + longContext
-                       + $" Codex credits: {input * CodexCreditsPerUsd:0.##} input, {cacheRead * CodexCreditsPerUsd:0.##} cached input,"
-                       + $" {output * CodexCreditsPerUsd:0.##} output per MTok (list price x {CodexCreditsPerUsd:0}).",
+                Note = StudioSolNote + longContext,
             }],
         };
 
@@ -201,8 +118,6 @@ public sealed class TokenEconomyPriceProvider : ITokenPriceProvider, ITokenPrici
         var key = call.Model?.Trim() ?? "";
         var at = (call.RequestStartedAt ?? call.RespondedAt).ToUniversalTime();
         var listing = Source.Find(key);
-        // A call carries its request size, so a replaced published listing prices it at its dated tier.
-        var catalog = listing is not null && CallTieredListings.Contains(listing.ModelId) ? Published : Source;
         TokenCostEstimate Gap(string reason, EconomyPricing.PriceStatus status = EconomyPricing.PriceStatus.UsageUnavailable)
             => new(0, 0, 0, 0, 0, key, false, status, null, reason);
 
@@ -219,6 +134,8 @@ public sealed class TokenEconomyPriceProvider : ITokenPriceProvider, ITokenPrici
             return Gap("invalid-usage");
         if (at > call.RespondedAt.ToUniversalTime())
             return Gap("invalid-request-time");
+        // The published Sol tariffs carry the call-level prompt tiers.
+        var catalog = IsStudioSol(listing.ModelId) ? Published : Source;
         var dated = catalog.ResolvePrice(key, at);
         if (dated.Price is not { } price)
             return Gap(dated.Status.ToString(), dated.Status);
@@ -289,7 +206,7 @@ public sealed class TokenEconomyPriceProvider : ITokenPriceProvider, ITokenPrici
         // amount for it. Aggregates without request-size evidence keep the
         // standard short-context estimate that the price note describes.
         if (promptTokens > Gpt62ShortContextMaxPromptTokens && cost.HasPrice && ReferenceEquals(catalog, Source)
-            && cost.ModelId is { } shortContextId && ShortContextOnlyListings.Contains(shortContextId))
+            && cost.ModelId is { } shortContextId && IsStudioSol(shortContextId))
             return new TokenCostEstimate(0m, 0m, 0m, 0m, 0m, shortContextId, ModelKnown: false,
                 EconomyPricing.PriceStatus.NoPriceForDate,
                 PriceBasis: null, IncompleteReason: UnsupportedLongContext);
@@ -311,17 +228,25 @@ public sealed class TokenEconomyPriceProvider : ITokenPriceProvider, ITokenPrici
         var price = cost.Price;
         var tier = cost.AppliedPromptSizeTier;
         var inputRate = tier?.InputPerMTok ?? price.InputPerMTok;
+        var outputRate = tier?.OutputPerMTok ?? price.OutputPerMTok;
+        var cachedRate = tier?.CacheReadPerMTok ?? price.CacheReadPerMTok ?? inputRate;
+        var note = price.Note;
+        if (cost.ModelId is { } model && (IsStudioSol(model) || model is "gpt-6.2-sol" or "gpt-6.2-astra" or "gpt-6.3-astra"))
+        {
+            note += FormattableString.Invariant(
+                $" Codex credits: {inputRate * CodexCreditsPerUsd:0.##} input, {cachedRate * CodexCreditsPerUsd:0.##} cached input, {outputRate * CodexCreditsPerUsd:0.##} output per MTok (list price x {CodexCreditsPerUsd:0}).");
+        }
         var basis = new TokenPriceBasis(
             inputRate,
-            tier?.OutputPerMTok ?? price.OutputPerMTok,
-            tier?.CacheReadPerMTok ?? price.CacheReadPerMTok ?? inputRate,
+            outputRate,
+            cachedRate,
             retention != EconomyPricing.CacheWriteRetention.Default && cacheCreationTokens > 0
                 ? cost.CacheWriteCost * 1_000_000m / cacheCreationTokens
                 : tier?.CacheWritePerMTok ?? price.CacheWritePerMTok ?? inputRate,
             price.Currency,
             price.ValidFrom,
             price.Source,
-            price.Note,
+            note,
             price.Unconfirmed,
             price.ValidTo,
             price.ValidFromBasis,
