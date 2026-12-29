@@ -493,6 +493,9 @@ public sealed class PostMergeRunCommand
 
     internal async Task<int> ExecuteOwnedAsync(CancellationToken ct)
     {
+        // The start receipt and the recovery both set the term they were answered with.
+        if (_journal!.Fence != 0 && _custody is null)
+            throw new InvalidOperationException("Post-merge run started without the term of its custody.");
         OnCodingCapacityAcquired?.Invoke();
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var renewal = RenewLoopAsync(lifetime);
@@ -1110,7 +1113,7 @@ public sealed class PostMergeRunCommand
             });
         try
         {
-            await renewal.RunAsync(_custody ?? PostMergeLeaseTerm.Send(_clock, PostMergeCustodyPolicy.LeaseDuration), lifetime.Token);
+            await renewal.RunAsync(_custody!, lifetime.Token);
         }
         catch (TimeoutException exception) when (!lifetime.IsCancellationRequested)
         {
@@ -1266,7 +1269,13 @@ public sealed class PostMergeRunCommand
         Directory.CreateDirectory(_options.Checkout);
         using var claim = ClaimCheckout() ?? throw new IOException("Post-merge checkout already claimed.");
         _journal = journal ?? ReadJournal();
-        if (journal is not null) SaveJournal();
+        if (journal is not null)
+        {
+            SaveJournal();
+            // The custody of a supplied journal began with its recorded start, not now.
+            _custody = PostMergeLeaseTerm.Send(_clock,
+                journal.Started.StartedAtUtc + PostMergeCustodyPolicy.LeaseDuration - _clock.GetUtcNow());
+        }
         if (_journal.Terminal is not null) { await DeliverTerminalAsync(ct); return 0; }
         if (journal is null)
         {

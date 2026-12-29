@@ -197,6 +197,7 @@ public sealed partial class PostMergeInterruptedRunDeliveryTests : IDisposable
         /// <summary>Answers a renewal before the real rules do; null lets them answer.</summary>
         public Func<CancellationToken, Task<HttpResponseMessage?>>? GrantRenewal { get; set; }
         public Func<CancellationToken, Task<HttpResponseMessage?>>? CustodyRenewal { get; set; }
+        public TimeSpan GrantDuration { get; set; } = PostMergeClaimProtocol.GrantDuration;
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -213,7 +214,7 @@ public sealed partial class PostMergeInterruptedRunDeliveryTests : IDisposable
                         active is null || PostMergeCustodyPolicy.MayReplace(active.StartedAtUtc, active.Kind, custody?.ExpiresAtUtc, clock.GetUtcNow()),
                         !claim.PlacementOnly, claim.PlacementOnly))
                     return new(HttpStatusCode.NoContent);
-                return Ok(_grant = new(Guid.NewGuid().ToString("N"), clock.GetUtcNow().AddMinutes(3)) { PlacementOnly = claim.PlacementOnly });
+                return Ok(_grant = new(Guid.NewGuid().ToString("N"), clock.GetUtcNow() + GrantDuration) { PlacementOnly = claim.PlacementOnly });
             }
             if (path.EndsWith("/grant", StringComparison.Ordinal))
             {
@@ -223,7 +224,7 @@ public sealed partial class PostMergeInterruptedRunDeliveryTests : IDisposable
                     if (answer.StatusCode == HttpStatusCode.Conflict) _grant = null;
                     return answer;
                 }
-                return Ok(_grant = _grant! with { ExpiresAtUtc = clock.GetUtcNow() + PostMergeClaimProtocol.GrantDuration });
+                return Ok(_grant = _grant! with { ExpiresAtUtc = clock.GetUtcNow() + GrantDuration });
             }
             if (request.Method == HttpMethod.Get)
                 return Ok(store.Read(target.ProjectId) with { WindowMinutes = 60, WindowMaxMerges = RunsWindow ? 1 : 9 });
