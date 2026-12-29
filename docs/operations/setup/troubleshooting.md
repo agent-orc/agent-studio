@@ -168,6 +168,9 @@ prompt.
   `studio-op deps ready` for an archived, never released gate target or a
   dispatch rejection. AGT-2818 exposes both holds on the card. Ask the Owner
   to choose whether to release the dependency or remove the edge.
+- When the card says that a runner "is not allowed to work in" its project, the
+  Owner opens the runner from the link on the card and adds the project under
+  Projects. The reason leaves the card with the next board refresh.
 - Use **Re-offer the card** after correcting a persistent rejection such as
   `host-disk-pressure`. The action calls
   `DELETE /api/tasks/{id}/dispatch-rejection?project=<project>`. Moving

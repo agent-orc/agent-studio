@@ -1,0 +1,26 @@
+{
+  "items": [
+    {
+      "testId": 1,
+      "suite": "tests",
+      "className": "Demo",
+      "name": "case",
+      "message": "Missing row",
+      "redCount": 1,
+      "runId": "broken",
+      "lastRed": "2026-12-29T11:00:00+00:00",
+      "recent": ["failed"],
+      "takenBy": null,
+      "cause": null,
+      "test": "Demo.case",
+      "card": null,
+      "cardTitle": null,
+      "mutedUntil": null,
+      "judgment": "Not decided",
+      "open": true
+    }
+  ],
+  "suites": ["tests"],
+  "canWrite": true,
+  "canMute": true
+}

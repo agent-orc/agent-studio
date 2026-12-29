@@ -518,7 +518,8 @@ export interface PickupHoldStatus {
   classification?: 'satisfiable-soon' | 'stalled' | 'unsatisfiable' | string;
   /**
    * `dependency-gate` | `dispatch-rejection` |
-   * `crash-backoff` | `pickup-policy` | `host-capability-missing` | `sign-in-wait`.
+   * `crash-backoff` | `pickup-policy` | `host-capability-missing` | `sign-in-wait` |
+   * `runner-project-binding`.
    */
   mechanism: string;
   /** The specific reason, in one operator-facing sentence. */
@@ -806,6 +807,14 @@ export interface TaskInfo {
    * other kind. Mirrors backend `TaskInfo.Decision`.
    */
   decision?: DecisionContent | null;
+  designDecisions?: readonly {
+    id: string;
+    kind: string;
+    question: string;
+    choice: string | null;
+    blocksAcceptance: boolean;
+    message: string;
+  }[] | null;
   /** Explicit declaration that this card expects no delivery branch. */
   noBranchExpected?: boolean;
   requiresIntegration?: boolean | null;
@@ -2676,6 +2685,8 @@ export interface PostMergeCoverage {
   developTipSha: string | null;
   lastReportedTipSha: string | null;
   lastReportedAtUtc: string | null;
+  lastNightlyResultAtUtc?: string | null;
+  nightlyOverdue?: boolean;
   message: string;
   missing: boolean;
 }

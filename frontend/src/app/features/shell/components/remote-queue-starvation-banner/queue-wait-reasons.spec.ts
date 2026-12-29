@@ -16,8 +16,8 @@ const one = (entry: QueueWaitItem) => groupQueueWaits([entry])[0];
 describe('groupQueueWaits', () => {
   it.each([
     'codex-sign-in-busy', 'claude-parallel-cap', 'quota-admission', 'quota-evidence-missing', 'project-concurrency-full',
-    'parallel-conflict', 'linked-integration-conflict', 'completion-pending', 'earlier-run-still-leased',
-    'lease-acquire-refused', 'dispatch-plan-refresh', 'build-profile-gate', 'runner-claim-hold',
+    'parallel-conflict', 'completion-pending', 'earlier-run-still-leased',
+    'lease-acquire-refused', 'dispatch-plan-refresh', 'build-profile-gate',
   ])('%s ends by itself and has its own text and no place', code => {
     expect(one(item('A-1', code))).toMatchObject({ id: code, needsPerson: false, place: null, cause: expect.any(String) });
   });
@@ -44,14 +44,23 @@ describe('groupQueueWaits', () => {
     expect(many.place).toEqual({ label: 'Open A-1', route: '/tasks/A-1' });
   });
 
-  it('separates the calm and the acute situation of one code', () => {
+  it.each(['host-capability-missing', 'coding_preparation_held', 'linked-integration-conflict', 'runner-claim-hold'])(
+    'warns when %s has unfamiliar wording', code => {
+      expect(one(item('A-1', code, 'A new situation.')).needsPerson).toBe(true);
+    });
+
+  it('recognises automatic waits and review requests that share a code', () => {
     const verifying = 'Host h is verifying model-acceptance:claude:claude-opus-5; retry after its startup probe.';
     expect(one(item('A-1', 'host-capability-missing', verifying)))
       .toMatchObject({ needsPerson: false, cause: 'a host is still checking the model claude-opus-5' });
     expect(one(item('A-1', 'coding_preparation_held', 'Repository preparation on h can retry after 2026-12-29T12:00:00Z.')).needsPerson)
       .toBe(false);
-    expect(one(item('A-1', 'linked-integration-conflict', 'The linked integration conflict was published at abc123 by gate g-1. Review this card.')).needsPerson)
-      .toBe(true);
+    expect(one(item('A-1', 'linked-integration-conflict', 'The linked integration conflict was published at abc123 by gate g-1. Review this card.')))
+      .toMatchObject({ needsPerson: true, cause: 'the work is already merged' });
+    expect(one(item('A-1', 'linked-integration-conflict', 'The linked integration conflict is owned by card A-2.')).needsPerson)
+      .toBe(false);
+    expect(one(item('A-1', null, '', { blockReasonCode: 'runner-claim-hold',
+      blockReason: 'h host-load-gate since 2026-12-29T09:00:00Z: busy' })).needsPerson).toBe(false);
     expect(one(item('A-1', null, '', { blockReasonCode: 'runner-claim-hold',
       blockReason: 'h host-disk-pressure since 2026-12-29T09:00:00Z: disk admission paused' })).id).toBe('host-disk-pressure');
   });
@@ -59,6 +68,11 @@ describe('groupQueueWaits', () => {
   it('reads the block of the watchdog before the last refusal', () => {
     expect(one(item('A-1', 'capability-mismatch', 'x', { blockReasonCode: 'provider-auth-latched', blockReason: 'latched' })).id)
       .toBe('provider-auth-latched');
+  });
+
+  it('warns when one of the hosts reports an unfamiliar hold alongside a temporary one', () => {
+    const reason = 'h host-load-gate since 2026-12-29T09:00:00Z: busy, b new-code since 2026-12-29T09:00:00Z: paused';
+    expect(one(item('A-1', null, '', { blockReasonCode: 'runner-claim-hold', blockReason: reason })).needsPerson).toBe(true);
   });
 
   it('names several models and links the host list when several hosts refused', () => {
@@ -70,9 +84,14 @@ describe('groupQueueWaits', () => {
     expect(group.place).toEqual({ label: 'Open Remote hosts', route: '/workspace/settings/environment' });
   });
 
-  it('counts differing server texts of an unknown code and does not link an unknown runner', () => {
-    const [group] = groupQueueWaits([item('A-1', 'new', 'First.', {}, 'unknown-runner'), item('A-2', 'new', 'Second.', {}, 'unknown-runner')]);
-    expect(group).toMatchObject({ cause: null, next: 'First. (1 more reason on the cards)', place: null });
+  it('groups unknown reasons only when both the code and text agree', () => {
+    const groups = groupQueueWaits([
+      item('A-1', 'new', 'First.', {}, 'unknown-runner'), item('A-2', 'new', 'Second.', {}, 'unknown-runner'),
+      item('A-3', 'new', 'First.', {}, 'unknown-runner'), item('A-4', 'other', 'First.', {}, 'unknown-runner'),
+    ]);
+    expect(groups).toHaveLength(3);
+    expect(groups[0]).toMatchObject({ count: 2, cause: null, next: 'First.', place: null });
+    expect(new Set(groups.map(group => group.id)).size).toBe(3);
   });
 
   it('orders by size, then puts the group that needs a person first', () => {

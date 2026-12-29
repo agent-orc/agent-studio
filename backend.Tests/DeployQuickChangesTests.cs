@@ -26,6 +26,30 @@ public sealed class DeployQuickChangesTests : IDisposable
 
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 12, 27, 9, 0, 0, TimeSpan.Zero));
 
+    [Fact]
+    public async Task Server_scope_is_an_audited_Owner_choice_for_the_Studio_project_only()
+    {
+        await using var factory = Factory(studio: true);
+        using var owner = await OwnerClient(factory);
+        Assert.Equal("interface", (await Read(owner, Existing)).GetProperty("quickScope").GetString());
+        var change = new { quickScope = "interface-and-server" };
+        using var guest = Client(factory);
+        Assert.Equal(HttpStatusCode.Forbidden, (await Put(guest, change)).StatusCode);
+        (await Put(owner, change)).EnsureSuccessStatusCode();
+        Assert.Equal("interface-and-server", (await Read(owner, Existing)).GetProperty("quickScope").GetString());
+        var audit = factory.Services.GetRequiredService<DeployStore>().ReadAudit(Existing, 20);
+        Assert.Contains(audit!, entry => entry.Detail.Contains("Quick scope interface to interface-and-server"));
+        Assert.Equal(HttpStatusCode.BadRequest, (await Put(owner, new { quickScope = "all" })).StatusCode);
+    }
+
+    [Fact]
+    public async Task Another_project_cannot_enable_the_server()
+    {
+        await using var factory = Factory();
+        using var owner = await OwnerClient(factory);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Put(owner, new { quickScope = "interface-and-server" })).StatusCode);
+    }
+
     public void Dispose() => TestTempRoot.TryDelete(_root);
 
     [Fact]
@@ -169,6 +193,8 @@ public sealed class DeployQuickChangesTests : IDisposable
         Assert.True(QuickMasterEndpoints.IsQuickRoute("POST", "/api/instance/quick/claim"));
         Assert.True(QuickMasterEndpoints.IsQuickRoute("POST", "/api/instance/quick/x/report"));
         Assert.True(QuickMasterEndpoints.IsQuickRoute("GET", "/api/instance/quick/x/site"));
+        Assert.True(QuickMasterEndpoints.IsQuickRoute("GET", "/api/instance/quick/x/bundle"));
+        Assert.False(QuickMasterEndpoints.IsQuickRoute("POST", "/api/instance/quick/x/bundle"));
         Assert.False(QuickMasterEndpoints.IsQuickRoute("GET", "/api/instance/quick/claim"));
         Assert.False(QuickMasterEndpoints.IsQuickRoute("POST", "/api/instance/quick/x/site"));
         Assert.False(QuickMasterEndpoints.IsQuickRoute("POST", "/api/instance/quick"));

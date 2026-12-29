@@ -44,9 +44,11 @@ li[aria-current] { font-weight: 700; }
 .pictures a { min-width: 0; }
 img { display: block; width: auto; max-width: 100%; max-height: 300px; border: 1px solid var(--studio-border); }
 .actions { align-items: center; justify-content: space-between; }
+.restart-warning { margin-inline-start: auto; }
 button.studio-button { min-height: 44px; }
 
 @container (max-width: 640px) {
+  .restart-warning { order: -1; flex-basis: 100%; }
   button.studio-button { min-width: 96px; }
   header a, .actions a { display: inline-flex; align-items: center; min-height: 44px; }
   header { align-items: center; }

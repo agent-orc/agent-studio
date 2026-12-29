@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using AgentStudio.Integration;
 using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Pipeline;
 using AgentStudio.Clients;
@@ -212,6 +213,7 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["TaskRepository"] = _root, ["Security:Profile"] = "local", ["AllowedHosts"] = "*",
+                ["WatchPaths:0:Name"] = "one", ["WatchPaths:0:Path"] = Path.Combine(_root, "one"),
             }));
             builder.ConfigureServices(services =>
             {
@@ -276,6 +278,22 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
             Assert.NotNull(store.Record(one.Id, run with { Status = "green", FinishedAtUtc = at,
                 Verdicts = [new("dotnet test", 0, false, FlakyTests: names, Retried: true)] }));
         }
+        var coverage = factory.Services.GetRequiredService<PostMergeCoverageService>();
+        async Task<System.Text.Json.JsonElement> TestingCoverage()
+        {
+            coverage.Evaluate(one);
+            var view = await client.GetFromJsonAsync<System.Text.Json.JsonElement>("/api/projects/one/testing");
+            return view.GetProperty("postMergeCoverage");
+        }
+        var measured = await TestingCoverage();
+        Assert.Equal(now.AddDays(-1), measured.GetProperty("lastNightlyResultAtUtc").GetDateTimeOffset());
+        Assert.False(measured.GetProperty("nightlyOverdue").GetBoolean());
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.True((await TestingCoverage()).GetProperty("nightlyOverdue").GetBoolean());
+
+        var discovered = await client.GetFromJsonAsync<PostMergeProjectTarget[]>("/api/runner/post-merge/projects");
+        Assert.True(discovered!.Single(target => target.Project == "one").NightlyPriority);
+
         // Admission clears the pending observation, so restore it before checking its projection.
         store.ObserveWindow(one.Id, observation);
         var receiptState = await client.GetFromJsonAsync<PostMergeProjectState>("/api/runner/post-merge/projects/one");
@@ -754,6 +772,68 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
         Assert.Equal(finished, File.ReadAllText(stateFile));
         Assert.Equal(tip, store.Read(project.Id).LastGreenSha);
         Assert.Single(store.Read(project.Id).Runs);
+    }
+
+    [Fact]
+    public async Task Container_evidence_is_validated_before_storage_and_redelivery_preserves_the_memory_failure()
+    {
+        using var factory = CreateIsolatedFactory();
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+        var project = Register(factory.Services, "container");
+        var route = $"/api/runner/post-merge/projects/{project.Id}/runs";
+        var store = factory.Services.GetRequiredService<PostMergeRunStore>();
+        var memory = new TestMemoryEvidence(4096, null, null, 0, 0)
+        {
+            LowEvents = 0, MaxEvents = 5, OomEvents = 2, OomKills = 1, OomGroupKills = 0,
+            PartialStallMicroseconds = 14, ContainerLifetimePeakBytes = 4096, SampledRunPeakBytes = 3840,
+        };
+        var envelope = new PostMergeEnvelopeFingerprint("0123456789abcdef", "fedcba9876543210", "container",
+            null, 3, null, "suite=1", null, null) { Memory = memory };
+        var start = new PostMergeRunRecord("container", project.DisplayName, "window", new string('a', 40),
+            null, null, null, 1, ["test"], [], "running", _clock.GetUtcNow(), null)
+        {
+            Envelope = envelope,
+        };
+        using (var invalid = await client.PostAsJsonAsync(route, start with
+            { Envelope = envelope with { Memory = memory with { ContainerLifetimePeakBytes = -1 } } }))
+            Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        Assert.Null(store.Read(project.Id).ActiveRun);
+        using (var response = await client.PostAsJsonAsync(route, start)) response.EnsureSuccessStatusCode();
+
+        var command = new PostMergeCommandMemory(new string('f', 64), 137, false, memory);
+        var terminal = start with
+        {
+            Status = "red", FinishedAtUtc = _clock.GetUtcNow(), Verdicts = [new("test", 137, false)],
+            CommandMemory = [command], ReferenceEnvelope = envelope,
+        };
+        foreach (var invalid in new[]
+        {
+            terminal with { CommandMemory = [command with { Memory = memory with { OomKills = -1 } }] },
+            terminal with { CommandMemory = [command with { Memory = memory with { SampledRunPeakBytes = -1 } }] },
+            terminal with { ReferenceEnvelope = envelope with { Memory = memory with { PartialStallMicroseconds = -1 } } },
+        })
+        {
+            using var rejected = await client.PostAsJsonAsync(route, invalid);
+            Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+            Assert.Equal(start.Id, store.Read(project.Id).ActiveRun!.Id);
+            Assert.Empty(store.Read(project.Id).Runs);
+        }
+
+        for (var delivery = 0; delivery < 2; delivery++)
+        {
+            using var response = await client.PostAsJsonAsync(route, terminal);
+            response.EnsureSuccessStatusCode();
+            var state = (await response.Content.ReadFromJsonAsync<PostMergeProjectState>())!;
+            var stored = Assert.Single(state.Runs);
+            Assert.Equal("inconclusive", stored.Status);
+            Assert.Contains("kernel OOM kill", stored.Reason);
+            Assert.Equal(envelope, stored.Envelope);
+            Assert.Equal(envelope, stored.ReferenceEnvelope);
+            Assert.Equal(command, Assert.Single(stored.CommandMemory!));
+            Assert.Null(state.ActiveRun);
+            Assert.Null(state.LineStop);
+        }
     }
 
     [Fact]

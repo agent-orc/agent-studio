@@ -13,6 +13,7 @@ internal sealed class InteractiveChatAdmission
     internal static readonly TimeSpan HeavyAfter = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(250);
     private readonly Action<string> _log;
+    private readonly PostMergeContainer? _container;
     private readonly Func<CancellationToken, Task<RemoteChatWorkClaimResponse>> _claim;
     private readonly Func<RemoteChatWorkItem, CancellationToken, ChatExecution> _execute;
     private readonly ConcurrentDictionary<string, ActiveChat> _active = new();
@@ -21,6 +22,7 @@ internal sealed class InteractiveChatAdmission
         RunnerChatSessions? sessions = null)
     {
         _log = log;
+        _container = options.CheckContainer;
         _claim = ct => client.ClaimProjectChatWorkAsync(
             new RemoteChatWorkClaimRequest(
                 options.RunnerId, options.RunnerName, options.Hostname), ct);
@@ -82,6 +84,8 @@ internal sealed class InteractiveChatAdmission
         // admission ceiling and no dependency on coding occupancy.
         for (var i = 0; i < 32 && !shutdown.IsCancellationRequested; i++)
         {
+            using var admission = _container?.TryClaimCoding();
+            if (_container is not null && admission is null) break;
             var claim = await _claim(shutdown);
             if (claim.Status != RemoteChatWorkClaimStatuses.Claimed || claim.Work is null)
                 break;

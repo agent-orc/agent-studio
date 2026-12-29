@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using AgentStudio.Security;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Cli;
@@ -71,7 +72,7 @@ public sealed class ModelSelectionLedger
     {
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     };
-    private static readonly Regex Secret = new(@"(?i)(?:sk-[a-z0-9_-]+|ghp_[a-z0-9_]+|AIza[a-z0-9_-]+|(?:api[_-]?key|token|authorization|password|secret)[""']?\s*[:=]\s*[""']?\S+|bearer\s+\S+)", RegexOptions.Compiled);
+    private static readonly Regex Secret = new(CredentialPattern.ProviderKey + @"|(?i:ghp_[a-z0-9_]+|AIza[a-z0-9_-]+|(?:api[_-]?key|token|authorization|password|secret)[""']?\s*[:=]\s*[""']?\S+|bearer\s+\S+)", RegexOptions.Compiled);
     private readonly object _sync = new();
     private readonly string _directory;
     private readonly TimeProvider _time;

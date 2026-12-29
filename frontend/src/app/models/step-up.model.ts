@@ -7,6 +7,11 @@ import type { Observable } from 'rxjs';
  * keeps both lists the same.
  */
 export const STEP_UP_ACTIONS = {
+  factorRemove: 'factor.remove',
+  deviceRequests: 'device.requests',
+  deviceMark: 'device.mark',
+  deviceRemove: 'device.remove',
+  roleBindingRemove: 'role-binding.remove',
   sessionRevoke: 'session.revoke',
   authenticatorAdd: 'factor.authenticator.add',
   passkeyAdd: 'factor.passkey.add',
@@ -56,6 +61,8 @@ export interface StepUpRequestContent {
   readonly method: string;
   readonly url: string;
   readonly body?: unknown;
+  readonly confirmationId?: string;
+  readonly exactBody?: string;
 }
 
 /** Sends exactly the content a confirmation was given for. */
@@ -75,6 +82,7 @@ export interface StepUpPurpose {
   readonly method: string;
   readonly path: string;
   readonly query: string;
+  readonly confirmationId?: string;
   readonly body: string;
 }
 
@@ -83,6 +91,7 @@ export function stepUpPurpose(target: Omit<StepUpTarget, 'sentence'>): StepUpPur
   return {
     action: target.action, method: target.method.toUpperCase(), path: url.pathname, query: url.search,
     // The same text HttpClient sends for this body.
-    body: target.body === null || target.body === undefined ? '' : JSON.stringify(target.body),
+    ...target.confirmationId && { confirmationId: target.confirmationId },
+    body: target.exactBody ?? (target.body === null || target.body === undefined ? '' : JSON.stringify(target.body)),
   };
 }

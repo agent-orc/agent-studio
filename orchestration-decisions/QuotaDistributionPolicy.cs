@@ -121,8 +121,11 @@ public static class QuotaDistributionPolicy
         var ceiling = tail ? TailCeiling : window.CodingCapPct;
         var shortWindows = facts.Windows.Where(other => SameAccount(window, other) &&
             SelectionQuotaMath.InferWindowLength(other.WindowLabel) == TimeSpan.FromHours(5)).ToArray();
+        // The allowance raises a cap, so a used five-hour window that is too young for a projection does not open it.
         var shortOpen = shortWindows.Length > 0 && shortWindows.All(other =>
-            Fresh(other, facts.NowUtc) && other.UsedPct < other.CapPct);
+            Fresh(other, facts.NowUtc) && other.UsedPct < other.CapPct &&
+            (other.ProjectedAtResetPct is not null || other.UsedPct == 0));
+        // Without a projection the headroom is zero: a young window is never unused budget before its reset.
         var headroom = ceiling - Math.Max(window.UsedPct ?? ceiling, window.ProjectedAtResetPct ?? ceiling);
         var state = !Fresh(window, facts.NowUtc) ? "unknown"
             : window.UsedPct >= ceiling ? "blocked"

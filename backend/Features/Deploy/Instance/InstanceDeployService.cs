@@ -427,7 +427,7 @@ public sealed partial class InstanceDeployService
                     StringComparer.Ordinal))
             {
                 LatestRun = latest is null ? null : ToView(latest, state, now),
-                ServerCommit = ServerCommit(_identity, live.LastOrDefault()?.CommitSha),
+                ServerCommit = ServerCommit(_identity, LastServer(state, live.LastOrDefault())),
                 DeployRunning = state.Runs.Any(run => RunState(run, now) == InstanceDeployStates.Running
                     && !run.Id.StartsWith(HostsRunPrefix, StringComparison.Ordinal)),
                 InterfaceSwitchedAtUtc = state.Runs
@@ -566,6 +566,12 @@ public sealed partial class InstanceDeployService
         _reachable = (commit, shas);
         return shas;
     }
+
+    // Going back reuses a release. Its original live date and card attribution stay in history.
+    private static string? LastServer(InstanceDeployState state, InstanceRelease? release)
+        => state.Runs.Where(run => run.Kind == DeployKinds.ServerOnly
+                && run.Outcome == InstanceDeployStates.Succeeded && run.FinishedAtUtc > release?.LiveSinceUtc)
+            .MaxBy(run => run.FinishedAtUtc)?.TargetCommit ?? release?.CommitSha;
 
     private static List<InstanceRelease> LiveReleases(InstanceDeployState state)
         => state.Releases.Where(item => item.LiveSinceUtc is not null)

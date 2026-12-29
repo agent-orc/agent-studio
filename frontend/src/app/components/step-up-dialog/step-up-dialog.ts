@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, afterRenderEffect, inject, viewChild } from '@angular/core';
 import { DialogComponent } from '@studio/ui/components/dialog/dialog.component';
+import { AuthSessionState } from '../../services/auth.service';
 import { StepUpRequestsService } from '../../services/step-up-requests.service';
 import { OwnerStepUpComponent } from '../owner-step-up/owner-step-up';
 
@@ -12,6 +13,7 @@ import { OwnerStepUpComponent } from '../owner-step-up/owner-step-up';
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class StepUpDialogComponent {
+  readonly session = inject(AuthSessionState);
   readonly requests = inject(StepUpRequestsService);
   private readonly panel = viewChild(OwnerStepUpComponent);
   private readonly panelElement = viewChild(OwnerStepUpComponent, { read: ElementRef<HTMLElement> });

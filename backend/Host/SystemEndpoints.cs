@@ -70,6 +70,8 @@ public static class SystemEndpoints
                 interfaceCommit = quick.InterfaceCommit()
             };
         }
+        app.MapGet("/api/system/restart", (AgentStudio.Deploy.QuickMasterService quick)
+            => Results.Ok(new { restarting = quick.Restarting() }));
         app.MapGet("/api/system/version", (AgentStudio.Deploy.QuickMasterService quick) => Results.Ok(About(quick)));
         app.MapGet("/api/system/about", (AgentStudio.Deploy.QuickMasterService quick) => Results.Ok(About(quick)));
 

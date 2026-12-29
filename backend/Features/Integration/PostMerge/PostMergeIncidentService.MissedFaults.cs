@@ -41,13 +41,13 @@ public sealed partial class PostMergeIncidentService
         }
     }
 
-    private void StoreOrRetry(ProjectRecord project, Action store)
+    private void StoreOrRetry(ProjectRecord project, Action store, string what = "A missed-fault reason")
     {
         try { store(); }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
         {
-            _logger.LogWarning(exception, "A missed-fault reason of {Project} could not be stored; the next call tries again",
-                project.Id);
+            _logger.LogWarning(exception, "{What} of {Project} could not be stored; the next call tries again",
+                what, project.Id);
         }
     }
 

@@ -48,7 +48,7 @@ public static class PostMergeRunEndpoints
                 run.TipSha, run.StartedAtUtc, run.ExecutionHost)).ToArray());
         });
         app.MapGet("/api/runner/post-merge/projects", async (HttpContext context, ProjectRegistry registry,
-            ProjectSettingsService settings, IFullCheckPriority priority) =>
+            ProjectSettingsService settings, IFullCheckPriority priority, PostMergeCoverageService coverage) =>
         {
             RunnerCapabilitySnapshotDto? host = null;
             if (!PostMergeWindowClaims.IsLocalManual(context))
@@ -62,6 +62,7 @@ public static class PostMergeRunEndpoints
             // AGT-5585: a host takes the projects in this order, so the next free place goes to the first one with work.
             return Results.Ok(registry.List().Where(project => PostMergeWindowClaims.Allows(context, registry, project, host))
                 .Select(project => PostMergeWindowClaims.Target(project, settings)).OfType<PostMergeProjectTarget>()
+                .Select(target => target with { NightlyPriority = coverage.Read(target.Project)?.NightlyPriority == true })
                 .OrderByDescending(target => priority.ComesFirst(target.Project)).ToArray());
         });
         app.MapPost("/api/runner/post-merge/projects/{project}/claim", async (string project, PostMergeClaimRequest request,
@@ -336,12 +337,15 @@ public static class PostMergeRunEndpoints
 
     private static bool ValidMemory(TestMemoryEvidence? memory)
         => memory is not ({ MaxBytes: < 0 } or { HighBytes: < 0 } or { PeakBytes: < 0 }
-            or { HighEvents: < 0 } or { FullStallMicroseconds: < 0 });
+            or { HighEvents: < 0 } or { FullStallMicroseconds: < 0 }
+            or { LowEvents: < 0 } or { OomGroupKills: < 0 } or { OomKills: < 0 }
+            or { MaxEvents: < 0 } or { OomEvents: < 0 } or { PartialStallMicroseconds: < 0 }
+            or { ContainerLifetimePeakBytes: < 0 } or { SampledRunPeakBytes: < 0 });
 
     private static bool ValidEnvelope(PostMergeEnvelopeFingerprint? envelope)
         => envelope is null
             || ValidMemory(envelope.Memory) && IsDigest(envelope.AllowlistDigest) && IsDigest(envelope.DeclaredEnvironmentDigest)
-            && envelope.CgroupKind is "worker" or "daemon" or "process" or "none" or "unavailable"
+            && envelope.CgroupKind is "worker" or "container" or "daemon" or "process" or "none" or "unavailable"
             && envelope.CpuMax is not { Length: > 64 }
             && envelope.ProcessorCount is >= 0 and <= 4096
             && envelope.SdkVersion is not { Length: > 64 }

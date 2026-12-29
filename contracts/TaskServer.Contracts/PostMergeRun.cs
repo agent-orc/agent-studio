@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace AgentStudio.TaskServer.Contracts;
 
 /// <summary>One exact-tip T3 check. A skipped check is evidence but does not change the verdict.</summary>
@@ -154,7 +156,7 @@ public sealed record PostMergeFocusedRun(string Phase, string Sha, int Tests, in
 
 /// <summary>
 /// RT-3 fields shared by the RT-6 review, gate and post-merge envelopes. Digests are SHA-256 hex prefixes and
-/// carry no values. <see cref="CgroupKind"/> is <c>worker</c>, <c>unavailable</c> or
+/// carry no values. <see cref="CgroupKind"/> is <c>worker</c>, <c>container</c>, <c>unavailable</c> or
 /// <c>none</c>; older receipts also used <c>daemon</c> and <c>process</c>. <see cref="PeakLoadPerCore"/> is the highest of
 /// the 15-second load samples taken while the commands ran.
 /// </summary>
@@ -168,7 +170,25 @@ public sealed record PostMergeEnvelopeFingerprint(string AllowlistDigest, string
 }
 
 public sealed record TestMemoryEvidence(long? MaxBytes, long? HighBytes, long? PeakBytes,
-    long? HighEvents, long? FullStallMicroseconds);
+    long? HighEvents, long? FullStallMicroseconds)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? LowEvents { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? OomGroupKills { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? OomKills { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? MaxEvents { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? OomEvents { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? PartialStallMicroseconds { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? ContainerLifetimePeakBytes { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? SampledRunPeakBytes { get; init; }
+}
 
 public sealed record PostMergeCommandMemory(string CommandDigest, int ExitCode, bool TimedOut, TestMemoryEvidence Memory);
 
@@ -254,6 +274,10 @@ public sealed record PostMergeProjectState(
     /// request consumes it.
     /// </summary>
     public PostMergeFreshRunRequest? FreshRun { get; init; }
+    /// <summary>AGT-5683: the fresh runs Studio asked for to end held quarantines, oldest first and bounded.</summary>
+    public IReadOnlyList<PostMergeQuarantineCheckRequest> QuarantineCheckRequests { get; init; } = [];
+    /// <summary>AGT-5683: the check each active held quarantine waits for, as of the last maintenance pass.</summary>
+    public IReadOnlyList<PostMergeQuarantineCheck> QuarantineChecks { get; init; } = [];
     /// <summary>AGT-4760: owner lifts of a develop stop caused by an environment fault, oldest first.</summary>
     public IReadOnlyList<PostMergeStopLift> StopLifts { get; init; } = [];
     public int QuarantinedCount => Quarantines.Count;
@@ -304,6 +328,16 @@ public sealed record PostMergeFreshRunRequest(string TipSha, DateTimeOffset Requ
 {
     public string? LiftedRunId { get; init; }
 }
+
+/// <summary>AGT-5683: one fresh run of <see cref="TipSha"/> that serves every named held quarantine.</summary>
+public sealed record PostMergeQuarantineCheckRequest(string TipSha, DateTimeOffset RequestedAtUtc, string Reason,
+    IReadOnlyList<string> QuarantineIds);
+
+/// <summary>
+/// AGT-5683: <see cref="AwaitedCheck"/> is 1 or 2, or null when both passed. <see cref="RepairTips"/> are the known develop tips
+/// (the newest and the one a run measures) that contain the repair.
+/// </summary>
+public sealed record PostMergeQuarantineCheck(string QuarantineId, int? AwaitedCheck, IReadOnlyList<string> RepairTips);
 
 /// <summary>
 /// AGT-4760: the audit record of "Lift develop stop: environment fault". The red receipt itself
@@ -369,7 +403,11 @@ public sealed record PostMergeRunSummary(string Id, string Kind, string Status, 
     DateTimeOffset StartedAtUtc, string? ExecutionHost);
 
 /// <summary>Registry-derived execution target for post-merge admission.</summary>
-public sealed record PostMergeProjectTarget(string ProjectId, string Project, string RepositoryUrl, string Branch);
+public sealed record PostMergeProjectTarget(string ProjectId, string Project, string RepositoryUrl, string Branch)
+{
+    /// <summary>Poll order hint. The host checks stored results again under the project grant.</summary>
+    public bool NightlyPriority { get; init; }
+}
 
 /// <summary>Fetched branch facts, reported even when execution admission is closed.</summary>
 public sealed record PostMergeWindowObservation(string TipSha, DateTimeOffset? OpenedAtUtc,

@@ -439,6 +439,12 @@ from the cached or registry catalogue meanwhile. `mutation.key` splits into
 `mutation.key.floor` (highest resident key) and `mutation.key.registry` (the
 `projects.json` counter write, which waits on the registry lock and fsync).
 
+When a remote coding start fails, the Ready card carries the latest reason in
+`remoteClaimFailure.reason` and the consecutive count in
+`remoteClaimFailure.attempts`. The detail route `GET /api/tasks/{id}` returns
+these fields inside `info`. The compact board and the core read carry the same
+optional object. Older cards without a recorded failure omit it.
+
 `GET /api/tasks` and `GET /api/tasks/grouped` return compact card summaries.
 They include identity, lane, sort and filter fields, card badges, a commit
 count and latest short commit label, and the branch facts needed for the Git

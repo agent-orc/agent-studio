@@ -13,7 +13,7 @@ public static class DeployEndpoints
         project.MapGet("/settings", (HttpContext context, string projectName, DeployService deploy) =>
             deploy.DeploySettings(projectName) is { } settings
                 ? Results.Ok(new { settings.DeployClass, settings.HoldAutomatic,
-                    settings.QuickChanges, settings.QuickChangesNote, settings.BetaReleaseBy,
+                    settings.QuickChanges, settings.QuickScope, settings.IsStudio, settings.QuickChangesNote, settings.BetaReleaseBy,
                     settings.QuickChangeGoal, settings.QuickChangeHoldLine,
                     CanEdit = Actor(context, projectName).ApprovalRole == "Owner" })
                 : UnknownProject(projectName));

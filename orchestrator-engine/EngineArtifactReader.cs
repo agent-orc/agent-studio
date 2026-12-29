@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using AgentStudio.Security;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.OrchestratorEngine;
@@ -21,9 +22,7 @@ public sealed class EngineArtifactReader(IEngineArtifactSource source)
     public const int MaxWindowBytes = 8 * 1024;
     public const int MaxWindowLines = 80;
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
-    private static readonly Regex Credential = new(
-        @"(?i)(?:sk-[a-z0-9_-]{12,}|gh[opusr]_[a-z0-9_]{12,}|(?:api[_-]?key|access[_-]?token|authorization|password|secret)\s*[:=]\s*\S+)",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    private static readonly Regex Credential = CredentialPattern.Credential;
 
     public async Task<BoundedArtifactWindow> ReadWindowAsync(string runId, string artifactId,
         CancellationToken ct)

@@ -136,34 +136,11 @@ th {
   padding-block: var(--studio-spacing-1);
 }
 
-form {
-  display: grid;
-  gap: var(--studio-spacing-3);
-  justify-items: start;
-  inline-size: min(100%, 38rem);
+details pre {
+  max-inline-size: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
-
-form label, form .field {
-  display: grid;
-  gap: var(--studio-spacing-1);
-  inline-size: 100%;
-  font-weight: 600;
-}
-
-select, textarea, input {
-  inline-size: 100%;
-  min-inline-size: 0;
-  padding: var(--studio-spacing-2) var(--studio-spacing-3);
-  border: 1px solid var(--studio-border-muted);
-  border-radius: var(--studio-radius-sm);
-  background: var(--studio-surface);
-  color: var(--studio-text-primary);
-  font: inherit;
-  font-weight: 400;
-  box-sizing: border-box;
-}
-
-textarea { resize: vertical; }
 
 @container (width >= 920px) {
   .decision-evidence {

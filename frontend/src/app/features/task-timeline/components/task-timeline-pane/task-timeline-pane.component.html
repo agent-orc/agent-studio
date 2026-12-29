@@ -75,6 +75,10 @@
             @if (decisionRecordLink(event); as record) {
               <a [href]="record.href" data-testid="timeline-decision-record-link">Decision record {{ record.id }}</a>
             }
+            @if (event.details?.['designDecisionReason']; as reason) {
+              <p class="tl-item__gap">{{ reason }} @for (id of designDecisionIds(event); track id) {
+                <a [href]="'#/decisions/' + id">View {{ id }}</a> }</p>
+            }
             @if (isSteeringEvent(event.kind)) {
               @if (steeringInfo(event); as steer) {
                 <!-- Structured steering block (ASS-776): the toned row

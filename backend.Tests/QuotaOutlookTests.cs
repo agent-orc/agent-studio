@@ -71,6 +71,45 @@ public sealed class QuotaOutlookTests
         Assert.Null(rows[2].HoursToReset);
     }
 
+    [Theory]
+    [InlineData("Weekly", 144.5, 14)] // 14 percent of the week has passed.
+    [InlineData("Weekly", 166, 1)]
+    [InlineData("5-hour", 4, 19)]
+    public void Confirmed_reading_of_a_young_window_is_fresh_without_a_projection(string label, double hoursToReset, double used)
+    {
+        var reset = Now.AddHours(hoursToReset);
+        var length = label == "Weekly" ? TimeSpan.FromDays(7) : TimeSpan.FromHours(5);
+        var row = Assert.Single(QuotaOutlook.Compute([Snapshot("codex", used, reset) with
+        {
+            Windows = [new QuotaWindow { Label = label, UsedPct = used, ResetAt = reset, ObservedStartAt = reset - length }]
+        }], new Caps(), 10, Now, Ttl));
+
+        Assert.Equal("fresh", row.Evidence);
+        Assert.Null(row.ProjectedAtResetPct);
+        Assert.Null(row.UnusedAtResetPoints);
+        Assert.Equal("Too early in the window for a projection.", row.ProjectionWarning);
+        Assert.Equal(95 - used, row.HeadroomPoints);
+        Assert.Equal(reset, row.ResetAt);
+        Assert.Equal(hoursToReset, row.HoursToReset!.Value, precision: 6);
+    }
+
+    [Fact]
+    public void Unconfirmed_reading_of_a_young_window_stays_suspicious()
+    {
+        var young = Snapshot("codex", 14, Now.AddHours(144.5));
+        var window = young.Windows[0];
+        var rows = QuotaOutlook.Compute([
+            young with { SubscriptionKey = "moved", Windows = [window with { ProjectionSuspiciousReason = "Weekly resetAt moved" }] },
+            young with { SubscriptionKey = "conflict", Windows = [window with { ObservedStartAt = Now.AddHours(-30) }] },
+            young with { SubscriptionKey = "drop", Suspicious = true, SuspiciousReason = "Unconfirmed drop" }
+        ], new Caps(), 10, Now, Ttl);
+
+        Assert.All(rows, row => Assert.Equal("suspicious", row.Evidence));
+        Assert.All(rows, row => Assert.Null(row.ProjectedAtResetPct));
+        Assert.Equal(["Weekly resetAt moved", "Weekly resetAt conflicts with the observed window start", "Unconfirmed drop"],
+            rows.Select(row => row.ProjectionWarning));
+    }
+
     [Fact]
     public void Median_requires_ten_isolated_finished_runs()
     {
