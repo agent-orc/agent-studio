@@ -462,7 +462,8 @@ lives in `features/mobile/`:
   the card page, too. A failed read keeps the last answer on
   screen and says the time it is from. The server writes the problem sentences; `now-text.ts` holds
   the other wording of the page. The rows Review and Recovery stand in for the
-  status bar that phones do not show; a person without installation access sees
+  status bar that phones do not show; the section Quick changes (AGT-5585) shows how
+  sure each live version is, and is absent without such a target; a person without installation access sees
   no Recovery row. Recoveries are decided in the full Studio from 768 px.
 - The card page (`pages/card/`, AGT-5587) is `#/m/card/<KEY>`; `PHONE_ENTRY` sends
   a `#/tasks/<KEY>` link there, with or without a pane. It reads
@@ -839,12 +840,15 @@ of today in a window), "Report", "Team" and, for the Owner, "Look and voice". "L
 for everybody else, because only the Owner reads the spoken round.
 
 - `<app-member-button>` makes a name or a picture in a text the trigger. The tab Work and the panel
-  of a member on the Team page, decision records and the phone page Decide use it. In the chart
-  and the lists of the tab People a click still selects the member.
+  of a member on the Team page, decision records and the phone page Decide use it, and so do the
+  chart and the list of the tab People. There the click also selects the member; the rest of a
+  card in the chart only selects it.
 - The conversation library has no event for its authors. `chat-member-menu` in
   `features/orchestrator/` follows the clicks in the conversation and makes the names of members buttons.
-- `MemberPlaceService` finds role and project when the menu opens. "Report" leads to the page of
-  the morning round for its six roles, and to the member on the Team page for all others.
+- `MemberPlaceService` finds role and project when the menu opens. "Report" leads the Owner to the
+  page of the morning round when this member speaks there (`seatHolder` in `domain/morning-round/`),
+  and to the member on the Team page in every other case, also when another member with the same
+  role speaks in the round.
 - `frontend/e2e/member-menu/member-menu.spec.ts` covers the chat and the Team page.
 
 ### Round player (AGT-5607)

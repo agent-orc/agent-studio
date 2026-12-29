@@ -1350,7 +1350,7 @@ public sealed partial class RemoteReviewPlanBuilder
             var issues = new List<string>();
             var applicable = paths is null || DotNetWorkPackagePlanner.TouchesDotNet(paths);
             var candidates = applicable ? PerCardVerifyPlanner.DotNetReviewCandidates(repositoryPath, verify,
-                paths, reference, issues, recordMatches: true) : [];
+                paths, reference, issues) : [];
             var (plan, matches) = applicable
                 ? DotNetReviewPilot.Plan(repositoryPath, verify, affected, paths, candidates, issues)
                 : (current, []);

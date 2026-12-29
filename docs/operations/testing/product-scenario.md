@@ -51,7 +51,10 @@ steps 1 and 6 and the teardown run for real.
 
 The sign-in file is the Owner's, in the format the lifecycle scenario uses:
 `{"login": "...", "password": "...", "totpSecret"?: "<base32>"}` with mode
-600. There is no password option and no environment variable, and a
+600. Studio asks the Owner for a second factor before it invites a person or
+gives the production approval, so an Owner with an authenticator needs
+`totpSecret`; the run waits for a new code each time, up to 30 seconds.
+There is no password option and no environment variable, and a
 token-shaped value in the environment or on the command line is refused. The
 invited people need no files. Each one receives a one-time sign-in link and a
 password that the run generates. The password stays in memory and is replaced

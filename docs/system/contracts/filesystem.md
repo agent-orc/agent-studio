@@ -412,7 +412,8 @@ The records are in `RoundBoardContract.cs`, the widgets in `RoundWidgetCatalog.c
 keeps the values of a local day that no other store has a history of. The first
 read of the day writes them. The end of a round, when every role has a text, has
 failed or is not staffed, replaces them, except the open questions, which belong to
-the person who asks. A file is kept for 35 days. A missing or unreadable day
+the person who asks. A stopping Studio waits up to five seconds for that write;
+without it the day keeps its earlier values. A file is kept for 35 days. A missing or unreadable day
 counts as not stored.
 
 ```json

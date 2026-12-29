@@ -46,14 +46,15 @@ public sealed class RunnerLeaseRequestContractTests
             BootstrapMaxParallelism: 3,
             CapabilityInstanceId: "instance-1",
             RequiredCapabilities: ["coding-executor"],
-            RepositoryCredentialGeneration: "generation-1");
+            RepositoryCredentialGeneration: "generation-1",
+            EnforcesWebAccess: true);
 
         var sent = AssertReadsAllFields(request, typeof(RunnerClaimRequest));
         AssertPropertyNames(sent, """
             runnerId runnerName hostname pid backendName requestedTtlSeconds telemetry availableSlots activeSlots
             idempotencyKey activeTaskKeys inventory projectPreflight effectiveMaxParallelism
             effectiveMaxParallelismAppliedAt bootstrapMaxParallelism capabilityInstanceId requiredCapabilities
-            repositoryCredentialGeneration
+            repositoryCredentialGeneration enforcesWebAccess
             """);
     }
 

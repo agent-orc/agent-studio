@@ -193,6 +193,27 @@ public sealed partial class AccessSecurityStore
         }
     }
 
+    /// <summary>
+    /// Copies a member's new role text to its principal. Grants, their end and the enabled state stay,
+    /// because a revision Studio takes over by itself gives no rights (AGT-5654).
+    /// </summary>
+    internal void DescribeTeamMemberPrincipal(string workspaceId, TeamMemberActivationV1 activation)
+    {
+        lock (_gate)
+        {
+            var current = StateLocked();
+            var index = current.ServiceAccounts.FindIndex(account => account.Origin == ServiceAccountOrigins.TeamMember
+                && account.TeamMemberWorkspaceId == workspaceId && MatchesTeamMember(account, activation.InstanceId ?? activation.TeamMemberId));
+            if (index < 0) return;
+            var name = activation.DisplayName ?? activation.Descriptor.Title;
+            var account = current.ServiceAccounts[index];
+            if (account.Name == name && account.Description == activation.Descriptor.Charter) return;
+            var next = Copy(current);
+            next.ServiceAccounts[index] = account with { Name = name, Description = activation.Descriptor.Charter };
+            SaveLocked(next);
+        }
+    }
+
     internal bool AdmitSteeringGrant(SteeringRequest request, bool recordUse)
     {
         lock (_gate)

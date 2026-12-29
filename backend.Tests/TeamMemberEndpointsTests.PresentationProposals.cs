@@ -136,6 +136,56 @@ public sealed partial class TeamMemberEndpointsTeamChangeTests : TeamMemberEndpo
 
     [Fact]
     [Trait("Category", "MachineBound")]
+    public async Task Rejecting_on_the_decision_page_while_the_team_write_waits_cannot_overrule_approval()
+    {
+        using var factory = BuildFactory();
+        using var owner = await OwnerClientAsync(factory);
+        var stage = await PresentationStage.Create(this, factory, owner);
+        var proposal = stage.Propose(new { reason = "Asked three times.", line = "Calm." })!;
+        var preview = await stage.PreviewId(proposal);
+        var actions = factory.Services.GetRequiredService<ChatActionStore>();
+        var changes = factory.Services.GetRequiredService<TeamChangeLog>();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        using var release = new ManualResetEventSlim();
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var writer = Task.Run(() =>
+        {
+            lock (changes.Gate)
+            {
+                held.SetResult();
+                release.Wait(deadline.Token);
+            }
+        });
+        await held.Task.WaitAsync(deadline.Token);
+        var approval = Confirm(owner, proposal, preview);
+        HttpResponseMessage rejection;
+        try
+        {
+            while (actions.Find(stage.Project.StorageLocation, ChangeChatContext, proposal.Id)?.Status != ChatActionStatuses.Approved)
+                await Task.Delay(10, deadline.Token);
+            rejection = await owner.PostAsJsonAsync($"/api/decision-records/{proposal.DecisionId}/resolve-chat-proposal",
+                new { choice = "reject" }, deadline.Token);
+        }
+        finally
+        {
+            release.Set();
+            await writer;
+            await ReadOk(approval);
+        }
+
+        using (rejection)
+        {
+            Assert.Equal(HttpStatusCode.Conflict, rejection.StatusCode);
+            var body = await Body(rejection);
+            Assert.Equal("decision-changed", body.GetProperty("error").GetString());
+            Assert.Contains("Approval is running", body.GetProperty("message").GetString());
+        }
+        Assert.Equal("approve", Assert.Single(stage.Records()).Choice);
+        Assert.Equal("Calm.", TeamDefinition.Parse(stage.File()).MemberSettings![stage.Member.InstanceId!].Presentation!.Line);
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
     public async Task An_approval_the_Studio_stopped_in_can_be_finished_and_an_orphan_can_be_rejected()
     {
         using var factory = BuildFactory();
@@ -163,6 +213,7 @@ public sealed partial class TeamMemberEndpointsTeamChangeTests : TeamMemberEndpo
         await ReadOk(owner.PostAsJsonAsync(resolve, new { choice = "reject" }));
         using (var late = await Confirm(owner, second, await stage.PreviewId(second)))
             Assert.Equal(HttpStatusCode.Conflict, late.StatusCode);
+        Assert.Equal("reject", stage.Store.Read(second.DecisionId!)!.Choice);
         Assert.Equal(before, stage.File());
     }
 

@@ -30,8 +30,7 @@ public sealed class IamEndpointTests : IDisposable
         using var factory = BuildFactory();
         var store = factory.Services.GetRequiredService<AccessSecurityStore>();
         store.Bootstrap(new BootstrapRequest("first.owner", Password, "Robert"));
-        using var owner = factory.CreateClient(new WebApplicationFactoryClientOptions
-        { BaseAddress = new Uri("https://studio.test"), HandleCookies = true });
+        using var owner = factory.CreateStepUpClient(arrangeAccess: true);
         var csrf = await LoginAsync(owner, "first.owner", Password);
         var invite = await SendAsync<JsonElement>(owner, HttpMethod.Post, "/api/auth/invitations", csrf, new
         {
@@ -61,8 +60,7 @@ public sealed class IamEndpointTests : IDisposable
         using var factory = BuildFactory();
         var store = factory.Services.GetRequiredService<AccessSecurityStore>();
         store.Bootstrap(new BootstrapRequest("first.owner", Password, null));
-        using var owner = factory.CreateClient(new WebApplicationFactoryClientOptions
-        { BaseAddress = new Uri("https://studio.test"), HandleCookies = true });
+        using var owner = factory.CreateStepUpClient(arrangeAccess: true);
         var csrf = await LoginAsync(owner, "first.owner", Password);
 
         var overview = await owner.GetFromJsonAsync<JsonElement>("/api/auth/iam");
@@ -167,8 +165,7 @@ public sealed class IamEndpointTests : IDisposable
         var ownerId = store.Bootstrap(new BootstrapRequest("first.owner", Password, null)).User.Id;
         var developer = store.InviteUser(new InviteUserRequest("dev.user", "Dev", "", null,
             [new IamGrantRequest(IamRoles.Developer, IamScope.ForProject("alpha"))]), ownerId).User;
-        using var owner = factory.CreateClient(new WebApplicationFactoryClientOptions
-        { BaseAddress = new Uri("https://studio.test"), HandleCookies = true });
+        using var owner = factory.CreateStepUpClient(arrangeAccess: true);
         var csrf = await LoginAsync(owner, "first.owner", Password);
         var listed = (await owner.GetFromJsonAsync<JsonElement>("/api/auth/users")).EnumerateArray()
             .Single(user => user.GetProperty("id").GetString() == developer.Id);
@@ -197,8 +194,7 @@ public sealed class IamEndpointTests : IDisposable
         using var factory = BuildFactory(clock: clock);
         var store = factory.Services.GetRequiredService<AccessSecurityStore>();
         store.Bootstrap(new BootstrapRequest("first.owner", Password, null));
-        using var owner = factory.CreateClient(new WebApplicationFactoryClientOptions
-        { BaseAddress = new Uri("https://studio.test"), HandleCookies = true });
+        using var owner = factory.CreateStepUpClient(arrangeAccess: true);
         var csrf = await LoginAsync(owner, "first.owner", Password, clock.GetUtcNow().UtcDateTime);
 
         var created = await SendAsync<JsonElement>(owner, HttpMethod.Post, "/api/auth/api-tokens", csrf, new

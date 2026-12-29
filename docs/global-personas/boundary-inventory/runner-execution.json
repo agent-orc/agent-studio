@@ -2106,7 +2106,7 @@
       ],
       "decision": "Codex image and web tools use host-wide per-card allowlists in the launch path.",
       "assumes": "team habit",
-      "currentValue": "RUNNER_CODEX_IMAGE_TASKS and RUNNER_CODEX_WEB_TASKS control task-key exceptions, with an explicit runSpec.AllowWebAccess also enabling web search.",
+      "currentValue": "RUNNER_CODEX_IMAGE_TASKS and RUNNER_CODEX_WEB_TASKS control task-key exceptions, but for Studio claims the card's web access level (runSpec.WebAccess) decides web search.",
       "breaksFor": "A project that permits a capability for a vetted card mode must operate fleet-wide lists keyed by individual card.",
       "proposedProjectData": "execution.codingRoute.tools: {planning: [web-search], design: [image-generation]}, subordinate to the host and grant's permission checks.",
       "platformMechanism": "Bind requested tool capabilities per run and enforce the authorized intersection.",

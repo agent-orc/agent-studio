@@ -106,6 +106,11 @@ internal static class StudioDecisionEndpoints
             if (!record.Options.Any(option => option.Id == request.Choice))
                 return Results.BadRequest(new { error = "invalid-decision-choice" });
 
+            var presentation = proposal.Kind == ChatActionKinds.MemberPresentationSet;
+            using var claim = presentation ? store.TryClaimPresentation(record.Id) : null;
+            if (presentation && claim is null)
+                return Results.Conflict(new { error = "decision-changed", message = "Approval is running for this proposal." });
+
             store.ResolveOpen(id, StudioDecisionWriter.Step("chat-proposal-" + request.Choice,
                 clock.GetUtcNow().UtcDateTime, request.Choice, null, "human:" + owner.User.Id, "owner"));
             var settled = store.Read(id)!;

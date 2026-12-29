@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
 import type { CliType, TaskInfo, TaskPromptHistoryEntry } from '../../../../../models/task.model';
 import type { ReviewAttemptCycle, RunCommitInfo, RunPromptEntry, RunRecord } from '../../../../../features/run-timeline';
+import { runWebAccessSentence } from '../../../../../domain/tasks/web-access';
 import { TaskService } from '../../../../../services/task.service';
 import { cliTypeIcon, cliTypeLabel, formatTime as formatTimeValue, formatTokens } from '../../../../../services/format.util';
 
@@ -57,6 +58,8 @@ export class RunTimelineComponent {
 
   /** Emits when the user clicks "Open git viewer" on a run card. */
   readonly openGitViewer = output<RunRecord>();
+
+  readonly webAccessSentence = runWebAccessSentence;
 
   readonly expandedIndex = signal<number | null>(null);
 
@@ -183,9 +186,7 @@ export class RunTimelineComponent {
     return r.trigger === 'review-finding' || r.trigger === 'review-concern' || r.intent === 'reissue';
   }
 
-  triggerLabel(run: RunRecord): string {
-    return runTriggerLabel(run);
-  }
+  readonly triggerLabel = runTriggerLabel;
 
   triggerReportHref(run: RunRecord): string | null {
     return runTriggerReportHref(run, this.job());

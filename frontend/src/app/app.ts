@@ -140,7 +140,7 @@ import { NotificationStackComponent } from '@studio/ui/components/app-dialog/not
 import { MediaLightboxComponent } from '@studio/ui/components/media-lightbox/media-lightbox.component';
 import { MediaLightboxService } from '@studio/ui/services/media-lightbox.service';
 import { RecoverySignInNoticeComponent } from './components/recovery-sign-in-notice/recovery-sign-in-notice.component';
-import { TerminalSignInRouteService } from './features/access';
+import { TerminalSignInRouteService } from './features/access/runtime';
 import { TerminalSignInConfirmComponent } from './features/access/lazy';
 import { PublicDemoBannerComponent } from './components/public-demo-banner/public-demo-banner.component';
 import { UpdateClientService } from './services/update.service';

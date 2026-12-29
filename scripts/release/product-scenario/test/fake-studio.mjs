@@ -50,6 +50,9 @@ export async function startFakeStudio({
   let counter = 0;
   const nextId = prefix => `${prefix}-${++counter}`;
   const now = () => clock.now();
+  const usedCodes = new Set();
+  /** The purpose each session confirmed, by session token. */
+  const confirmations = new Map();
 
   // The page behind each delivery: the reset button shrinks when a fix round applies the feedback.
   const sites = new Map([[STAGE, { reset: { width: 120, height: 40 } }], [PRODUCTION, { reset: { width: 120, height: 40 } }]]);
@@ -200,9 +203,23 @@ export async function startFakeStudio({
     if (contributor && parts[1] === 'auth') return json(403, { error: 'role-denied', message: 'The Product role cannot perform this action.' });
     if (REFUSED.includes(url.pathname)) return json(200, []);
 
+    if (key === 'POST /api/auth/step-up') {
+      if (!/^\d{6}$/.test(body.code) || usedCodes.has(body.code)) return json(401, { error: 'totp-already-used' });
+      usedCodes.add(body.code);
+      confirmations.set(session.token, body.purpose);
+      return json(204, null);
+    }
+    /** Spends the confirmation when it was given for this very request. */
+    const confirmed = action => {
+      const held = confirmations.get(session.token);
+      if (held?.action !== action || held.method !== method || held.path !== url.pathname || held.body !== raw.toString()) return false;
+      confirmations.delete(session.token);
+      return true;
+    };
     const ownerOnly = () => user.role === 'owner' ? null : json(403, { error: 'owner-required' });
     if (key === 'POST /api/auth/invitations') {
       if (ownerOnly()) return ownerOnly();
+      if (!confirmed('user.invite')) return json(403, { error: 'step-up-required' });
       if (users.some(item => item.username === body.username)) return json(409, { error: 'username-exists' });
       const account = { id: nextId('u'), username: body.username, displayName: body.displayName, role: body.role,
         projects: body.projects ?? [], disabled: false, mustChangePassword: true, productionApprovalProjects: [], password: null };
@@ -218,6 +235,8 @@ export async function startFakeStudio({
       if (ownerOnly()) return ownerOnly();
       const account = users.find(item => item.id === parts[3]);
       if (!account) return json(404, { error: 'user-not-found' });
+      if ((body.productionApprovalProjects ?? []).some(item => !account.productionApprovalProjects.includes(item)) && !confirmed('user.access.widen'))
+        return json(403, { error: 'step-up-required' });
       if (body.productionApprovalProjects) {
         if (body.productionApprovalProjects.some(item => !account.projects.includes(item))) return json(400, { error: 'invalid-production-approval' });
         account.productionApprovalProjects = [...body.productionApprovalProjects];

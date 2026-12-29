@@ -552,11 +552,12 @@ public sealed partial class TeamMemberOccurrenceService
         TeamMemberLeaseV1? ClaimAdmitted(IReadOnlyList<string> workspaces)
         {
             foreach (var workspace in workspaces)
-            foreach (var receipt in _scheduling.Receipts(workspace).Where(r =>
+            foreach (var planned in _scheduling.Receipts(workspace).Where(r =>
                          r.State == TeamMemberOccurrenceStates.Admitted && r.HostId == host.RunnerId)
                          .OrderBy(r => r.WindowEndUtc))
             {
-                var activation = _activations.FindByRecordKey(workspace, receipt.TeamMemberId);
+                var activation = _activations.FindByRecordKey(workspace, planned.TeamMemberId);
+                var receipt = activation?.Current(planned) ?? planned;
                 var fleet = receipt.RoleId == FleetOperatorPolicy.RoleId;
                 if (fleet && !request.FleetDiagnosisSupported)
                 {
@@ -1078,7 +1079,7 @@ public sealed partial class TeamMemberOccurrenceService
         if (activation is null || grounds is null)
             return Fail("grounds-unavailable");
         if (activation.State is not (TeamMemberStates.Active or TeamMemberStates.Shadow) ||
-            activation.ActivationRevision != grounds.ActivationRevision ||
+            !activation.SameTerms(grounds.ActivationRevision) ||
             activation.Place is { Kind: TeamMemberPlaces.Project } place &&
                 (_projects.FindById(place.Id) is not { Archived: false } placedProject || placedProject.WorkspaceId != receipt.WorkspaceId) ||
             !_security.HasLiveTeamMemberGrant(completion.WorkspaceId, activation.InstanceId ?? activation.TeamMemberId) ||

@@ -240,7 +240,8 @@ sudo -u agent-runner -H /opt/agent-host/current/agent-host \
 ```
 
 The compatibility endpoint is `POST /api/auth/runner-enrollments` in a
-signed-in Owner session with CSRF protection. Omitting `scopes` requests
+signed-in Owner session with CSRF protection and a fresh second factor for
+exactly this request ([rule](../security/overview.md)). Omitting `scopes` requests
 `runner.claim runner.lease runner.logs runner.events runner.artifacts runner.completion`.
 `projects` accepts project IDs or names and `*` for all. The credential
 expires in 30 days by default (`Security:RunnerCredentialLifetimeDays`);
@@ -382,7 +383,9 @@ manual rotation to adopt the finite lifetime.
 
 Send `PUT /api/auth/runners/{id}/renewal` from an authenticated same-origin
 client using the Studio Owner session cookie and its matching `X-CSRF-Token`
-header. Use the runner identity `id` from `GET /api/auth/runners`.
+header. Use the runner identity `id` from `GET /api/auth/runners`. Turning
+renewal on needs a fresh second factor for exactly this request; turning it off
+needs none.
 
 ```http
 PUT /api/auth/runners/{id}/renewal
@@ -437,7 +440,7 @@ captured run. The fail-closed invariants are additionally pinned by
 
 ```bash
 # Live rotation workflow (owner session required); one-time secrets are never logged.
-STUDIO_COOKIE=... STUDIO_CSRF=... deploy/networked/rehearse-runbooks.sh rotate https://tasks.example.com runner_<id>
+STUDIO_COOKIE=... STUDIO_CSRF=... STUDIO_SECOND_FACTOR=... deploy/networked/rehearse-runbooks.sh rotate https://tasks.example.com runner_<id>
 ```
 
 Rotation is deliberately overlapping and should be rehearsed before the first
@@ -445,7 +448,7 @@ incident. Rotate each runner before its credential's 30-day end: Settings >
 Access marks a credential that ends within 14 days, and the host logs a warning
 once a day in its last 7 days. The new credential starts its own 30 days.
 
-1. Owner creates a credential with `POST
+1. Owner confirms with a second factor and creates a credential with `POST
    /api/auth/runners/{runnerId}/credentials`. Record its id and capture its
    secret once.
 2. Write the new secret to a new protected credential file, atomically replace

@@ -13,7 +13,7 @@ using Xunit;
 namespace AgentStudio.Tests;
 
 /// <summary>
-/// AGT-5568: at most five quick changes are open per project and target, and a
+/// AGT-5568: a quick change waits while too many are open at its target, and a
 /// large deploy contains every quick change that is live.
 /// </summary>
 public sealed partial class QuickChangeServiceTests
@@ -23,25 +23,24 @@ public sealed partial class QuickChangeServiceTests
     private IntegrationReleaseService IntegrationReleases => _factory!.Services.GetRequiredService<IntegrationReleaseService>();
 
     [Fact]
-    public void The_sixth_open_change_waits_and_other_targets_and_projects_are_not_affected()
+    public void At_one_percent_the_sixth_change_goes_on_the_eleventh_waits_and_other_targets_and_projects_are_not_affected()
     {
         Start();
         Store.InitializeChoices(Project, new(QuickChangeModes.BetaAndMaster, BetaReleaseModes.Owner));
-        // Five open changes of another project take no place here.
-        for (var i = 1; i <= QuickChangePlaces.MaxOpen; i++)
-            Store.SaveQuickChange(new("other", "OT-" + i, QuickMarkTargets.Beta, null, null, null, QuickChangeStates.Prepared, null,
-                [new(QuickChangeStates.Prepared, Now)]));
-        for (var i = 1; i <= 5; i++) Assert.Equal(QuickChangeStates.Prepared, Next("QC-" + i).State);
+        OnePercent();
+        // Open changes of another project take no place here.
+        Open(10, "other");
+        for (var i = 1; i <= 10; i++) Assert.Equal(QuickChangeStates.Prepared, Next("QC-" + i).State);
 
-        var sixth = Next("QC-6");
+        var eleventh = Next("QC-11");
 
-        Assert.Equal((QuickChangeStates.Waiting, "Five quick changes are still being tested."), (sixth.State, sixth.Reason));
-        Assert.Null(sixth.QuickCommit);
-        Assert.Empty(Git("for-each-ref", "refs/agent-studio/quick/QC-6"));
-        Assert.Equal(QuickChangeStates.Prepared, Next("QC-7", QuickMarkTargets.Master).State);
+        Assert.Equal((QuickChangeStates.Waiting, "Beta would be 89 % sure. The next full check comes first."), (eleventh.State, eleventh.Reason));
+        Assert.Null(eleventh.QuickCommit);
+        Assert.Empty(Git("for-each-ref", "refs/agent-studio/quick/QC-11"));
+        Assert.Equal(QuickChangeStates.Prepared, Next("QC-12", QuickMarkTargets.Master).State);
         // A change that does not qualify does not wait for a place.
-        Deliver("QC-8", () => Write("backend/Board.cs", "class Board;\n"));
-        Assert.Equal(QuickChangeStates.Refused, Prepare("QC-8").State);
+        Deliver("QC-13", () => Write("backend/Board.cs", "class Board;\n"));
+        Assert.Equal(QuickChangeStates.Refused, Prepare("QC-13").State);
     }
 
     [Fact]

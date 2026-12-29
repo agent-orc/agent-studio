@@ -73,11 +73,15 @@ public static class PostMergeCoveragePolicy
         => state.Runs.Where(run => run.FinishedAtUtc is not null && !run.HasMissingEnvelopeEvidence()
                 && !run.Verdicts.Any(verdict => verdict.TimedOut) && (run.Status == "green" && run.Verdicts.Count > 0 && run.Verdicts.Count >= run.Commands.Count
                         && run.Verdicts.All(verdict => verdict.ExitCode == 0)
-                    || run.Status == "red" && (run.TestVerdicts?.Any(test => test.Attempts.Any(attempt =>
-                            attempt.Result is PostMergeTestResults.Pass or PostMergeTestResults.Fail)) == true
-                        || run.Verdicts.Any(verdict => verdict.FailedTests is { Count: > 0 }))))
+                    || run.Status == "red" && NamesATestResult(run)))
             .OrderByDescending(run => run.FinishedAtUtc)
             .Select(run => new PostMergeLastReport(run.TipSha, run.FinishedAtUtc!.Value)).FirstOrDefault();
+
+    /// <summary>A red run that names no test result failed before it measured the code.</summary>
+    internal static bool NamesATestResult(PostMergeRunRecord run)
+        => run.TestVerdicts?.Any(test => test.Attempts.Any(attempt =>
+                attempt.Result is PostMergeTestResults.Pass or PostMergeTestResults.Fail)) == true
+            || run.Verdicts.Any(verdict => verdict.FailedTests is { Count: > 0 });
 
     /// <summary>
     /// The state before any history walk: null means the caller must ask
