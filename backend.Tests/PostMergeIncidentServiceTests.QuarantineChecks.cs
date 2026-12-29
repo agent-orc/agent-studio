@@ -94,6 +94,22 @@ public sealed partial class PostMergeIncidentServiceTests
     }
 
     [Fact]
+    public async Task A_red_covering_run_before_the_repair_leaves_the_first_check_due_on_the_new_tip()
+    {
+        var hold = Held();
+        Assert.Equal("red", Assert.Single(hold.State.Runs).Status);
+        Assert.Equal(Tip, hold.State.Runs[0].TipSha);
+        var now = hold.Clock.GetUtcNow();
+        hold.Store.ObserveWindow(hold.Project.Id, new(Repaired, null, now, 30, null));
+        await hold.Maintain(times: 2);
+
+        var request = Assert.Single(hold.State.QuarantineCheckRequests);
+        Assert.Equal(Repaired, request.TipSha);
+        Assert.Contains("(check 1 of 2)", request.Reason);
+        Assert.Equal(Repaired, Assert.Single(hold.Gates.Created).ExpectedSha);
+    }
+
+    [Fact]
     public async Task Quarantine_check_asks_for_the_first_run_when_none_covered_the_repaired_tip()
     {
         var hold = Held();
@@ -176,7 +192,7 @@ public sealed partial class PostMergeIncidentServiceTests
         {
             // The process ended between the stored request and its incident log row.
             var entry = Assert.Single(hold.Service.ActiveQuarantines(hold.Project));
-            Assert.NotNull(hold.Store.RequestQuarantineCheck(hold.Project.Id, "Studio",
+            Assert.NotNull(hold.Store.RequestQuarantineCheck(hold.Project.Id, "Studio", _ =>
                 new(Repaired, hold.Clock.GetUtcNow(), "reason", [entry.Id])));
             Assert.Empty(hold.Requests);
         }
@@ -226,6 +242,48 @@ public sealed partial class PostMergeIncidentServiceTests
         Assert.Single(hold.Gates.Created);
     }
 
+    [Theory]
+    [InlineData("running")]
+    [InlineData("completed")]
+    [InlineData("new tip")]
+    [InlineData("queued gate")]
+    public void Quarantine_check_discards_facts_superseded_before_the_write(string change)
+    {
+        var hold = Held();
+        hold.Check("green-1", "green");
+        var held = hold.Service.RecordQuarantineChecks(hold.Project)!;
+        if (change == "running") hold.Start("green-2");
+        if (change == "completed") hold.Check("green-2", "green");
+        if (change == "new tip")
+            hold.Store.ObserveWindow(hold.Project.Id, new(Tip, null, hold.Clock.GetUtcNow(), 30, null));
+        if (change == "queued gate") hold.Store.SetGateSubject(hold.Project.Id, "other");
+
+        Assert.Null(hold.Service.RequestQuarantineCheck(hold.Project, held, usesPostMergeRuns: true));
+        Assert.Null(hold.State.FreshRun);
+        Assert.Empty(hold.State.QuarantineCheckRequests);
+        Assert.Empty(hold.Requests);
+    }
+
+    [Theory]
+    [InlineData("gate")]
+    [InlineData("nightly")]
+    [InlineData("window")]
+    [InlineData("fresh")]
+    public void Unrelated_queued_checks_do_not_change_the_waiting_text(string source)
+    {
+        var hold = Held();
+        hold.Check("green-1", "green");
+        hold.Service.RecordQuarantineChecks(hold.Project);
+        var now = hold.Clock.GetUtcNow();
+        if (source == "gate") hold.Store.SetGateSubject(hold.Project.Id, "other");
+        if (source == "nightly") hold.Store.RequireVerification(hold.Project.Id, new(Tip, "nightly"));
+        if (source == "window") hold.Store.ObserveWindow(hold.Project.Id, new(Tip, now, now, 30, null));
+        if (source == "fresh")
+            hold.Store.RequestQuarantineCheck(hold.Project.Id, "Studio", _ => new(Repaired, now, "another hold", ["other"]));
+
+        Assert.EndsWith("Awaits the second of two green develop checks; it is not requested.", hold.WaitingText("waiting"));
+    }
+
     [Fact]
     public void Quarantine_check_keeps_a_request_that_came_first()
     {
@@ -233,7 +291,7 @@ public sealed partial class PostMergeIncidentServiceTests
         hold.Check("green-1", "green");
         hold.Store.RequestFreshRun(hold.Project.Id, "owner", "Measure again", hold.Clock.GetUtcNow());
 
-        Assert.Null(hold.Store.RequestQuarantineCheck(hold.Project.Id, "Studio",
+        Assert.Null(hold.Store.RequestQuarantineCheck(hold.Project.Id, "Studio", _ =>
             new(Repaired, hold.Clock.GetUtcNow(), "reason", ["q"])));
 
         Assert.Equal("owner", hold.State.FreshRun!.RequestedBy);

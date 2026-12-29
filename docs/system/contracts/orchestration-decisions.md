@@ -1028,13 +1028,21 @@ in the standard envelope and contain the repair.
   also returns nothing while develop is stopped, when the project does not
   expect runs after the merge, or after `MaximumRequestsPerTip` (two) requests
   of this policy for the project and tip, whatever their results were.
+- `Requested` matches a pending window, nightly check or fresh run to a tip
+  containing the repair. As in `PostMergeVerification.ForPlacement`, a required
+  nightly check takes priority and a pending observation supplies the tip for a
+  fresh run. For a fresh run recorded in `quarantineCheckRequests`,
+  the tip and request time identify the request and its list must name the hold.
+  A gate subject ID alone says nothing about which hold it serves.
 - `Describe` is the sentence that a held card shows: the first or the second
   check, and whether it is requested or running, or that the repair is not in
   the newest develop tip.
 
 `PostMergeGateScheduler.MaintainAsync` collects the facts and applies the
 decision through `MonolithTransitionAdapter`, with the project's claim lock
-held. The request and its count are one write of the post-merge state, so a
+held. The store evaluates the request against the current state under its write
+lock. A changed tip or a new receipt invalidates the collected evidence until
+the next pass. The request and its count are one write of the post-merge state, so a
 restart does not repeat a request. The incident log gets one row for each served
 quarantine with an ID derived from the request; the next pass adds a row that an
 interruption left out.

@@ -184,13 +184,13 @@ public sealed partial class OperatorConfirmationLevelTests
         => await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode(), purpose = Purpose(action, method, path, body) }));
 
     /// <summary>Registers a passkey for the signed-in Owner, itself behind a confirmation of that setup.</summary>
-    private async Task<TestPasskey> RegisterPasskeyAsync(HttpClient owner)
+    private async Task<TestPasskey> RegisterPasskeyAsync(HttpClient owner, bool backupEligible = false)
     {
         const string options = "/api/auth/passkeys/register-options";
         await ConfirmAsync(owner, StepUpActions.PasskeyAdd, HttpMethod.Post, options, new { });
         var challenge = (await ReadOk(owner.PostAsJsonAsync(options, new { }))).GetProperty("challenge").GetString()!;
         var passkey = new TestPasskey();
-        await ReadOk(owner.PostAsJsonAsync("/api/auth/passkeys/register", passkey.Registration(challenge)));
+        await ReadOk(owner.PostAsJsonAsync("/api/auth/passkeys/register", passkey.Registration(challenge, backupEligible)));
         return passkey;
     }
 
@@ -203,16 +203,21 @@ public sealed partial class OperatorConfirmationLevelTests
         private readonly byte[] _id = RandomNumberGenerator.GetBytes(20);
         private uint _count;
 
-        internal PasskeyRegistrationProof Registration(string challenge)
-            => new(WebAuthnProofs.Encode(_id), SecondFactorSecurityTests.ClientData("webauthn.create", challenge, Origin),
-                WebAuthnProofs.Encode(SecondFactorSecurityTests.RegistrationData(_key.ExportParameters(false), _id, RpId)), "Test passkey");
+        internal PasskeyRegistrationProof Registration(string challenge, bool backupEligible)
+        {
+            var data = SecondFactorSecurityTests.RegistrationData(_key.ExportParameters(false), _id, RpId);
+            if (backupEligible) data[32] |= 0x08;
+            return new(WebAuthnProofs.Encode(_id), SecondFactorSecurityTests.ClientData("webauthn.create", challenge, Origin),
+                WebAuthnProofs.Encode(data), "Test passkey");
+        }
 
-        internal async Task ConfirmAsync(HttpClient owner, StepUpPurposeRequest purpose)
+        internal async Task ConfirmAsync(HttpClient owner, StepUpPurposeRequest purpose, bool backupEligible = false)
         {
             var challenge = (await ReadOk(owner.PostAsJsonAsync("/api/auth/passkeys/step-up-options", new { purpose })))
                 .GetProperty("challenge").GetString()!;
             var clientData = SecondFactorSecurityTests.ClientData("webauthn.get", challenge, Origin);
             var authenticator = SecondFactorSecurityTests.AssertionData(RpId, ++_count);
+            if (backupEligible) authenticator[32] |= 0x08;
             var signature = _key.SignData([.. authenticator, .. SHA256.HashData(WebAuthnProofs.Decode(clientData))],
                 HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence);
             var passkey = new PasskeyAssertionProof(WebAuthnProofs.Encode(_id), clientData, WebAuthnProofs.Encode(authenticator),

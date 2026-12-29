@@ -8,6 +8,7 @@ import type { Observable } from 'rxjs';
  */
 export const STEP_UP_ACTIONS = {
   factorRemove: 'factor.remove',
+  deviceRequests: 'device.requests',
   deviceMark: 'device.mark',
   deviceRemove: 'device.remove',
   roleBindingRemove: 'role-binding.remove',

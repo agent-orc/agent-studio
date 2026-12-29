@@ -1,5 +1,3 @@
-@use '../../../../../styles/mixins' as m;
-
 :host { display: block; min-width: 0; }
 
 // AGT-3845: a quiet list (R4); the actionable notice is on each card.
@@ -13,8 +11,6 @@
   font-size: var(--studio-font-size-md);
   font-variant-numeric: tabular-nums;
 }
-
-.off-stable-grades__toggle { @include m.disclosure-control; }
 
 .off-stable-grades__more {
   margin-block: var(--studio-spacing-2);

@@ -59,14 +59,14 @@
         </main>
       </div>
     }
-    <app-off-stable-grades />
+    <app-off-stable-grades [reloadToken]="reloadToken()" />
   }
   @if (view() === 'map') {
     <app-environment-map [map]="environmentMap()" (selectHost)="selectMapHost($event)" />
   }
   @if (view() === 'installation') {
     <app-deployment-checkpoints [hosts]="hosts()" [stableRelease]="stableRelease()" [now]="now()" />
-    <app-execution-infrastructure [reloadToken]="infrastructureReload()" [oneShotRouteReports]="oneShotRouteReports()" />
+    <app-execution-infrastructure [reloadToken]="reloadToken()" [oneShotRouteReports]="oneShotRouteReports()" />
     @if (reviewQueueSnapshot(); as review) {
       @if (!review.queueDepth && !review.isStagnant) {
         <p class="rh__quiet" data-testid="auto-review-queue-summary">Review queue: {{ review.queueDepth }} waiting · {{ review.activeJobs }} processing</p>

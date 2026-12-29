@@ -112,8 +112,9 @@ public sealed class PostMergeRunCommand
         return await new PostMergeRunCommand(options, output, TimeProvider.System, http).ExecuteAsync(ct);
     }
 
-    /// <summary>A window waits for coding capacity; the argument names the condition with value and limit.</summary>
-    internal Action<PostMergeCapacityWait>? OnWindowNeedsCodingCapacity { get; init; }
+    internal bool PriorityNightly { get; init; }
+    /// <summary>A due run waits for coding capacity; the argument names the condition with value and limit.</summary>
+    internal Action<PostMergeCapacityWait>? OnRunNeedsCodingCapacity { get; init; }
     internal Action? OnCodingCapacityAcquired { get; init; }
     internal string? PlacementOnlyReason { get; init; }
     internal PostMergeRunProgress? Progress { get; init; }
@@ -222,6 +223,9 @@ public sealed class PostMergeRunCommand
         ?? (host.ReservableSlots >= _options.MaxSlots
             ? $"coding slots {host.ReservableSlots}/{_options.MaxSlots} in use, no free coding slot" : null);
 
+    private string? StartRefusal(CoverageHostLoad host)
+        => PriorityNightly ? AdmissionRefusal(host) : CodingRefusal(host);
+
     private string? AdmissionRefusal(CoverageHostLoad host) => MemoryRefusal?.Invoke()
         ?? PostMergeCodingAdmission.Share(host, _options.MaxSlots)
         ?? PostMergeCodingAdmission.SlotsOrLoad(host, _options.MaxSlots, MaxLoadPerCore);
@@ -259,7 +263,7 @@ public sealed class PostMergeRunCommand
                     if (Container is { } recovering && recovering.RefusedProject == ProjectKey)
                         recovering.CheckPlan(ProjectKey, _journal.Definition.Stages);
                     var load = _probeHost();
-                    OnWindowNeedsCodingCapacity?.Invoke(PostMergeCodingAdmission.Wait(
+                    OnRunNeedsCodingCapacity?.Invoke(PostMergeCodingAdmission.Wait(
                         PlacementOnlyReason ?? AdmissionRefusal(load), load, _options.MaxSlots,
                         MemoryRefusal?.Invoke() is not null, MaxLoadPerCore) with { RecoveryRunId = _journal.Started.Id });
                     return 0;
@@ -279,10 +283,11 @@ public sealed class PostMergeRunCommand
                     await InterruptAsync("host interrupted with an incomplete command or changed workspace", ct);
                     return 1;
                 }
-                if (!_options.GateExecution && CodingRefusal(_probeHost()) is { } recoveryRefusal)
+                if (!_options.GateExecution && StartRefusal(_probeHost()) is { } recoveryRefusal)
                 {
                     _output.WriteLine($"post-merge recovery waiting: {recoveryRefusal}");
-                    if (_journal.Started.Kind == "window") OnWindowNeedsCodingCapacity?.Invoke(new(recoveryRefusal, OtherRefuses: true, LoadRefuses: false));
+                    if (_journal.Started.Kind == "window" || PriorityNightly)
+                        OnRunNeedsCodingCapacity?.Invoke(new(recoveryRefusal, OtherRefuses: true, LoadRefuses: false));
                     return 0;
                 }
                 return await ExecuteOwnedAsync(ct);
@@ -302,7 +307,11 @@ public sealed class PostMergeRunCommand
         var memoryReason = _options.GateExecution ? null : MemoryRefusal?.Invoke();
         admissionReason = memoryReason ?? codingShareReason ?? admissionReason;
         if (placementOnly) admissionReason = PlacementOnlyReason ?? admissionReason ?? "coding host has no execution capacity";
-        if (readOnlyObservation) admissionReason = Progress?.Describe() ?? "post-merge checkout occupied";
+        if (readOnlyObservation)
+        {
+            admissionReason = Progress?.Describe() ?? "post-merge checkout occupied";
+            if (PriorityNightly) admissionReason = $"overdue nightly: {admissionReason}";
+        }
         var freeSlots = Container is null ? Math.Max(0, _options.MaxSlots - host.ActiveSlots) : 1;
         if (!readOnlyObservation)
         {
@@ -440,8 +449,11 @@ public sealed class PostMergeRunCommand
                 return 0;
             }
             if (destination?.Executor == "closed") return 0;
-            if ((placementOnly || codingShareReason is not null || memoryReason is not null) && _options.Mode == "window" && destination?.Executor == "run")
-                OnWindowNeedsCodingCapacity?.Invoke(PostMergeCodingAdmission.Wait(
+            var waitingForCapacity = _options.Mode == "window"
+                ? placementOnly || codingShareReason is not null || memoryReason is not null
+                : PriorityNightly && admissionReason is not null;
+            if (waitingForCapacity && destination?.Executor == "run")
+                OnRunNeedsCodingCapacity?.Invoke(PostMergeCodingAdmission.Wait(
                     admissionReason, host, _options.MaxSlots, memoryReason is not null, MaxLoadPerCore));
         }
         var promoted = _options.Mode == "window"
@@ -488,14 +500,15 @@ public sealed class PostMergeRunCommand
             .Where(item => item.Suite is not null)
             .Select(item => (item.Suite!.Id, PostMergeRunPlan.MayShard(_options.Mode, item.Suite, item.Command, freeSlots) ? "auto" : "1")).ToArray();
         // Placement and planning can take time. Recheck the protected coding admission before starting.
-        if (!_options.GateExecution && CodingRefusal(_probeHost()) is { } refusal)
+        var admissionHost = _options.GateExecution ? host : _probeHost();
+        if (!_options.GateExecution && StartRefusal(admissionHost) is { } refusal)
         {
             _output.WriteLine($"post-merge waiting: {refusal}");
             if (_options.Mode == "window")
-            {
                 await ObserveWindow(tip, windowOpened, _clock.GetUtcNow(), windowMinutes, refusal, ct);
-                OnWindowNeedsCodingCapacity?.Invoke(new(refusal, OtherRefuses: true, LoadRefuses: false));
-            }
+            if (_options.Mode == "window" || PriorityNightly)
+                OnRunNeedsCodingCapacity?.Invoke(PostMergeCodingAdmission.Wait(refusal, admissionHost, _options.MaxSlots,
+                    MemoryRefusal?.Invoke() is not null, MaxLoadPerCore));
             return 0;
         }
         using var check = StartContainerCheck();

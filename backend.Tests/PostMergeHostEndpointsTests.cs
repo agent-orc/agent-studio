@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using AgentStudio.Integration;
 using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Pipeline;
 using AgentStudio.Clients;
@@ -212,6 +213,7 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["TaskRepository"] = _root, ["Security:Profile"] = "local", ["AllowedHosts"] = "*",
+                ["WatchPaths:0:Name"] = "one", ["WatchPaths:0:Path"] = Path.Combine(_root, "one"),
             }));
             builder.ConfigureServices(services =>
             {
@@ -276,6 +278,22 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
             Assert.NotNull(store.Record(one.Id, run with { Status = "green", FinishedAtUtc = at,
                 Verdicts = [new("dotnet test", 0, false, FlakyTests: names, Retried: true)] }));
         }
+        var coverage = factory.Services.GetRequiredService<PostMergeCoverageService>();
+        async Task<System.Text.Json.JsonElement> TestingCoverage()
+        {
+            coverage.Evaluate(one);
+            var view = await client.GetFromJsonAsync<System.Text.Json.JsonElement>("/api/projects/one/testing");
+            return view.GetProperty("postMergeCoverage");
+        }
+        var measured = await TestingCoverage();
+        Assert.Equal(now.AddDays(-1), measured.GetProperty("lastNightlyResultAtUtc").GetDateTimeOffset());
+        Assert.False(measured.GetProperty("nightlyOverdue").GetBoolean());
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.True((await TestingCoverage()).GetProperty("nightlyOverdue").GetBoolean());
+
+        var discovered = await client.GetFromJsonAsync<PostMergeProjectTarget[]>("/api/runner/post-merge/projects");
+        Assert.True(discovered!.Single(target => target.Project == "one").NightlyPriority);
+
         // Admission clears the pending observation, so restore it before checking its projection.
         store.ObserveWindow(one.Id, observation);
         var receiptState = await client.GetFromJsonAsync<PostMergeProjectState>("/api/runner/post-merge/projects/one");

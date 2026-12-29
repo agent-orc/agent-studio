@@ -190,12 +190,13 @@ public sealed class PostMergeRunStore
     /// in the same write, so no restart separates the two. Returns null when another request or a run came first.
     /// </summary>
     internal PostMergeProjectState? RequestQuarantineCheck(string projectId, string requestedBy,
-        PostMergeQuarantineCheckRequest request)
+        Func<PostMergeProjectState, PostMergeQuarantineCheckRequest?> decide)
     {
         lock (_gate)
         {
             var state = ReadLocked(projectId);
             if (state.FreshRun is not null || state.ActiveRun is not null) return null;
+            if (decide(state) is not { } request) return null;
             state = WithFreshRun(state, requestedBy, request.Reason, request.RequestedAtUtc, liftedRunId: null, request.TipSha) with
                 { QuarantineCheckRequests = [.. state.QuarantineCheckRequests.TakeLast(15), request] };
             WriteLocked(projectId, state);

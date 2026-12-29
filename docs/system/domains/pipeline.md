@@ -469,7 +469,9 @@ The Owner chooses the strategy on the project settings page or with
 accepts only `strategy`; a body with only `perCard` or `mode` is refused with
 400. `GET /api/projects/{name}/testing`, `GET /api/projects/settings`
 (`testingStrategy`) and the project snapshot (`settings.testingStrategy`)
-return the strategy. `testingPerCard` and `testingMode` stay readable for one
+return the strategy. The testing route also returns the
+[nightly result time and overdue flag](../contracts/post-merge-api.md#nightly-admission-and-testing-status)
+in `postMergeCoverage`. `testingPerCard` and `testingMode` stay readable for one
 release and are derived from it; a stored legacy `perCard` or `mode` is
 ignored. The runner state route
 (`/api/runner/post-merge/projects/{project}`) carries `windowSuites`
@@ -506,10 +508,11 @@ and reports that sentence as the window's admission reason. Its test commands
 run with one worker's memory ceiling (`memory.max`, `memory.high`, no swap) in
 addition to the CPU ceiling; see the worker envelope in the
 [runner host guide](../../operations/setup/linux-runner-host.md).
-When placement sends a due window back to coding capacity, an active local
+When placement sends a due window back to coding capacity, an active routine
 nightly yields its slot. The next poll handles windows before recovering the
-nightly from its journal. Placement on a connected gate lets the nightly
-continue.
+routine nightly from its journal. An overdue nightly keeps its slot and the
+window records the active nightly in its admission reason. Placement on a
+connected gate lets the nightly continue.
 A failed envelope canary or a host report of an unavailable worker envelope
 makes the entire receipt inconclusive. Triage records the reason without
 starting a repair or stopping integration. The decision entry names the canary
@@ -811,7 +814,10 @@ The post-merge receipt records their suite IDs and failing test names. A typed
 incident records the original card key when the attribution decision confirms
 the merge identified in the receipt.
 
-Nightly work can claim between 02:15 and 06:15 UTC. It runs the full routine
+The ordinary nightly admission period is 02:15 to 06:15 UTC. An overdue
+nightly has the next free turn through the end of that UTC date, subject to
+[the daily attempt limit and host checks](../contracts/post-merge-api.md#nightly-admission-and-testing-status).
+The nightly runs the full routine
 suite on the same exact-tip rule, using AGT-3232 class partitions across free
 local host slots. Suites with the category `nightly` follow, also after a red
 routine suite; see

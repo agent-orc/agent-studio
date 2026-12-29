@@ -116,6 +116,9 @@ public static class MonolithTransitionAdapter
     public static int MergeCheckQueuePriority(bool integration, bool quickCheck = false)
         => MergeCheckAdmissionPolicy.Priority(integration, quickCheck);
     public static bool MayReclaimExpiredGate(bool quickCheck) => MergeCheckAdmissionPolicy.MayReclaimExpired(quickCheck);
+    public static PostMergeNightlySchedule PostMergeNightly(PostMergeProjectState state, DateTimeOffset now)
+        => PostMergeNightlySchedule.Decide(state, now);
+
     public static bool PostMergeHostHasCapacity(int occupiedSlots, int slots, double? load, double maxLoad)
         => PostMergeSchedulingPolicy.CodingHostHasCapacity(occupiedSlots, slots, load, maxLoad);
     public static bool PostMergeClaimGateHoldsWindow(Contract.ClaimLoadGateDto? gate, double maxLoad)
@@ -384,6 +387,9 @@ public static class MonolithTransitionAdapter
         => TestQuarantineCheckPolicy.AwaitedCheck(runs);
     public static IReadOnlyList<HeldQuarantineCheckFacts> QuarantineCheckRequest(DevelopCheckFacts develop,
         IReadOnlyList<HeldQuarantineCheckFacts> held) => TestQuarantineCheckPolicy.Request(develop, held);
+    public static bool QuarantineCheckRequested(AgentStudio.TaskServer.Contracts.PostMergeProjectState state,
+        AgentStudio.TaskServer.Contracts.PostMergeQuarantineCheck check)
+        => TestQuarantineCheckPolicy.Requested(state, check);
     public static string DescribeQuarantineCheck(int? awaited, bool repairInTip, bool running, bool requested)
         => TestQuarantineCheckPolicy.Describe(awaited, repairInTip, running, requested);
     public static bool PostMergeWindowPending(AgentStudio.TaskServer.Contracts.PostMergeWindowObservation? window)

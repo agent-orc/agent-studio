@@ -2,7 +2,7 @@ import { HttpClient } from '@angular/common/http';
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { STEP_UP_ACTIONS, type StepUpAction, type StepUpTarget } from '../../../models/step-up.model';
-import { AuthSessionState } from '../../../services/auth.service';
+import { AuthService, AuthSessionState } from '../../../services/auth.service';
 import { stepUpMessage } from '../../../services/step-up-error';
 
 const devicesUrl = '/api/auth/confirming-devices';
@@ -25,8 +25,10 @@ interface Overview { factors?: Factor[]; devices: Device[]; hasSecurityKey: bool
 export class ConfirmingDevicesService {
   private readonly http = inject(HttpClient);
   private readonly auth = inject(AuthSessionState);
+  private readonly factors = inject(AuthService);
   readonly overview = signal<Overview | null>(null);
   readonly current = computed(() => this.overview()?.devices.some(device => device.current) ?? false);
+  readonly canUseKey = computed(() => !!this.overview()?.hasSecurityKey && !this.current());
   readonly requests = computed(() => this.overview()?.requests ?? []);
   readonly pending = signal<StepUpTarget | null>(null);
   readonly error = signal('');
@@ -35,19 +37,35 @@ export class ConfirmingDevicesService {
   readonly result = signal('');
   private loadVersion = 0;
 
-  async load(): Promise<void> {
+  async load(proof?: 'security-key'): Promise<boolean> {
     const version = ++this.loadVersion;
     const status = this.auth.status();
     if (status?.user?.role !== 'owner' || status.profile !== 'networked' || status.standaloneTaskServer) {
       this.overview.set(null);
       this.result.set('');
-      return;
+      return false;
     }
+    const userId = status.user.id;
+    const current = () => version === this.loadVersion && userId === this.auth.status()?.user?.id;
     try {
-      const overview = await firstValueFrom(this.http.get<Overview>(devicesUrl));
-      if (version === this.loadVersion && status.user.id === this.auth.status()?.user?.id) this.overview.set(overview);
-    } catch {
-      if (version === this.loadVersion) this.overview.set(null);
+      const url = devicesUrl + '/requests';
+      if (proof === 'security-key') {
+        await this.factors.verifyStepUp({ passkey: true }, {
+          action: STEP_UP_ACTIONS.deviceRequests, method: 'POST', url, body: {},
+          sentence: 'You confirm: view waiting requests from your other sessions.',
+        });
+        if (!current()) return false;
+      }
+      const overview = await firstValueFrom(proof === 'security-key'
+        ? this.http.post<Overview>(url, {}) : this.http.get<Overview>(devicesUrl));
+      if (!current()) return false;
+      this.overview.set(overview);
+      return true;
+    } catch (failure) {
+      if (!current()) return false;
+      if (proof === 'security-key') throw failure;
+      this.overview.set(null);
+      return false;
     }
   }
 

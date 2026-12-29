@@ -74,16 +74,28 @@ public sealed class CredentialPatternTests
     private static readonly string[] KeyKinds = ["ant-oat01-", "proj-", "svcacct-"];
 
     /// <summary>
-    /// What stands directly before a key. The last five are the same line
-    /// break, tab, quote and color in serialized or colored text.
+    /// Literal and escaped delimiters that can stand directly before a key.
     /// </summary>
     private static readonly string[] Before =
     [
         "", "first line\n", "used ", "\"", "'", "key=", "key:", "https://host/", "(", "[",
-        @"first line\n", @"used\t", @"\u0022", "%22", "\u001b[32m",
+        @"first line\n", @"used\t", @"\u0022", @"\u000a", @"\u0009", @"\u005b",
+        @"\x22", @"\x0A", @"\x09", @"\x5B", "%22", "%0A", "%09", "%5B", "\u001b[32m",
     ];
 
     public static TheoryData<string> PlaceNames => new(Places.Keys);
+
+    [Theory, MemberData(nameof(PlaceNames))]
+    public void Escaped_word_characters_keep_the_word_readable(string place)
+    {
+        foreach (var before in new[] { @"\u0061", @"\x61", "%61", @"\u005A", @"\x30", "%39", @"\u005f", @"\x2D" })
+        {
+            var word = before + "sk-class-routing/";
+            var hidden = Places[place]($"see {word} now");
+            Assert.Contains(word, hidden.Text);
+            Assert.NotEqual(true, hidden.Reported);
+        }
+    }
 
     [Theory, MemberData(nameof(PlaceNames))]
     public void Ordinary_words_stay_and_report_no_secret(string place)
