@@ -24,16 +24,15 @@ public partial class GitService
 
     /// <summary>
     /// AGT-5585: the first-parent commits of <paramref name="tip"/> that
-    /// <paramref name="from"/> does not reach; only the tip when it is null. Null
-    /// when Git cannot answer, for example because an object is missing.
+    /// <paramref name="from"/> does not reach, and <paramref name="from"/> itself
+    /// when <paramref name="includeFrom"/> is set. Null when Git cannot answer, for example because an object is missing.
     /// </summary>
-    public IReadOnlyList<string>? ListFirstParentCommits(string repoRoot, string? from, string tip)
+    public IReadOnlyList<string>? ListFirstParentCommits(string repoRoot, string from, bool includeFrom, string tip)
     {
         if (string.IsNullOrWhiteSpace(repoRoot) || !Directory.Exists(repoRoot)) return null;
-        if (!IsObjectName(tip) || from is not null && !IsObjectName(from)) return null;
-        var (output, _, code) = from is null
-            ? RunGitArgs(repoRoot, "rev-list", "-n", "1", "--first-parent", tip, RevisionsOnly)
-            : RunGitArgs(repoRoot, "rev-list", "--first-parent", from + ".." + tip, RevisionsOnly);
+        if (!IsObjectName(tip) || !IsObjectName(from)) return null;
+        // from^@ names the parents of from; a first commit has none.
+        var (output, _, code) = RunGitArgs(repoRoot, "rev-list", "--first-parent", tip, "^" + from + (includeFrom ? "^@" : ""), RevisionsOnly);
         return code == 0 ? output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries) : null;
     }
 

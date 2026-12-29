@@ -241,7 +241,7 @@ public sealed class OperatorNowProjectionTests
         var response = new OperatorNowResponse(Now, "Europe/Berlin", new("good", []), new(20, 0, 0, 0), [],
             Enumerable.Repeat(card, 20).ToArray(), null, [], [])
         {
-            QuickChanges = Enumerable.Repeat(new NowSureness(new string('ü', 60), "Master", 90, 10, true, Now), 10).ToArray(),
+            QuickChanges = Enumerable.Repeat(new NowSureness(new string('ü', 60), "Master", 90, 10, true, Now, 59), 10).ToArray(),
         };
 
         var fitted = OperatorNowProjection.Fit(response, json);

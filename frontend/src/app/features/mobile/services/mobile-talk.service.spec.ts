@@ -24,6 +24,7 @@ describe('MobileTalkService (AGT-5595)', () => {
   const ending = signal('');
   const voice = {
     phase, interrupted, ending, problem: signal(''),
+    pause: vi.fn(), resume: vi.fn(),
     start: vi.fn(() => phase.set('live')), reset: vi.fn(() => { phase.set('idle'); ending.set(''); }),
     end: vi.fn((reason: string) => { if (phase() !== 'idle') { phase.set('idle'); ending.set(reason); } }),
   };
@@ -73,7 +74,18 @@ describe('MobileTalkService (AGT-5595)', () => {
     expect([phase(), talk.topic()]).toEqual(['idle', null]);
   });
 
-  it('goes on after a short look away and ends after a long one', () => {
+  it('stops the speech in the moment the page is hidden, and does not start it again by itself', () => {
+    start();
+    visibility = 'hidden';
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(voice.pause, 'before any timer').toHaveBeenCalledOnce();
+    vi.advanceTimersByTime(3000);
+    show('visible');
+    vi.advanceTimersByTime(10_000);
+    expect([phase(), voice.resume.mock.calls.length]).toEqual(['live', 0]);
+  });
+
+  it('stays open after a short look away and ends after a long one', () => {
     start();
     show('hidden');
     vi.advanceTimersByTime(3000);

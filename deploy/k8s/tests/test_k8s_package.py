@@ -24,6 +24,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 PACKAGE = Path(__file__).resolve().parents[1]
 REPOSITORY = PACKAGE.parents[1]
@@ -97,6 +98,17 @@ def tools():
 
 
 TOOLS = tools()
+
+
+def traefik_chart():
+    named = os.environ.get("TRAEFIK_CHART")
+    if named:
+        return Path(named)
+    try:
+        charts = sorted(K3S_CHARTS.glob("traefik-[0-9]*.tgz"))
+    except PermissionError:
+        return None
+    return charts[-1] if charts else None
 
 
 def kustomize(path):
@@ -668,19 +680,24 @@ class HostingPackageTests(unittest.TestCase):
         self.assertIn("192.0.2.0/24,\n            198.51.100.0/24,\n            # END",
                       (hosting / "firewall/hosting.nft.example").read_text())
 
+    def test_an_unreadable_k3s_chart_folder_still_allows_a_named_chart(self):
+        with patch.dict(os.environ, TRAEFIK_CHART=""), patch.object(Path, "glob", side_effect=PermissionError(K3S_CHARTS)):
+            self.assertIsNone(traefik_chart())
+            os.environ["TRAEFIK_CHART"] = "traefik.tgz"
+            self.assertEqual(Path("traefik.tgz"), traefik_chart())
+
     def test_the_traefik_chart_renders_the_values(self):
         helm = shutil.which("helm")
-        named = os.environ.get("TRAEFIK_CHART")
-        charts = [Path(named)] if named else sorted(K3S_CHARTS.glob("traefik-[0-9]*.tgz"))
-        if not helm or not charts:
+        chart_path = traefik_chart()
+        if not helm or not chart_path:
             self.skip("needs helm in PATH and the Traefik chart (TRAEFIK_CHART or the chart folder of k3s)")
         # k3s sets the tag of the Traefik release in its own HelmChart; the chart checks its options against it.
-        chart = subprocess.run([helm, "show", "chart", str(charts[-1])], check=True, capture_output=True, text=True)
+        chart = subprocess.run([helm, "show", "chart", str(chart_path)], check=True, capture_output=True, text=True)
         [about] = documents(chart.stdout)
         with tempfile.NamedTemporaryFile("w", suffix=".yaml") as values:
             values.write(self.values_text)
             values.flush()
-            result = subprocess.run([helm, "template", "traefik", str(charts[-1]), "--namespace", "kube-system",
+            result = subprocess.run([helm, "template", "traefik", str(chart_path), "--namespace", "kube-system",
                                      "--set-string", f"image.tag={about['appVersion']}", "--values", values.name],
                                     capture_output=True, text=True)
         self.assertEqual(0, result.returncode, result.stderr)

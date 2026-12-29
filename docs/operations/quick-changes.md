@@ -1,4 +1,4 @@
-# Quick changes (AGT-5565, AGT-5566, AGT-5567, AGT-5568, AGT-5570, AGT-5571, AGT-5573, AGT-5585)
+# Quick changes (AGT-5565, AGT-5566, AGT-5567, AGT-5568, AGT-5570, AGT-5571, AGT-5573, AGT-5574, AGT-5585)
 
 A quick change is a card whose change goes live after a short check, while its
 normal review, integration and all tests follow afterwards. It contains only
@@ -23,6 +23,65 @@ Studio computes [how sure the live version is](#how-sure-the-live-version-is) fr
 the changes whose tests are still open. A quick change waits when that would fall
 below 90 percent.
 A large deploy [contains every quick change that is live](#large-deploys-contain-the-live-changes).
+
+## Right now and Undo
+
+On a computer open the project, then **Deploy** and **Overview**. On a phone open
+**Now** (Operations) and check the project name. If there are several projects,
+choose the one to change. Write a small wish, such as “Keep the price heading on
+one line on a phone”. Choose **Beta** or **Master** and press **Right now** once.
+The form offers only targets you can deploy to. It disappears when quick changes
+are off or you lack the rights. When a target cannot work, read the deploy note.
+
+The card goes first in Ready. A run in progress keeps its place. The clock
+includes the wait for a free runner. Follow **Waiting**, **Coding** and **Short
+check**. At **Live** the clock stops. Open the wide and narrow pictures at full
+size and follow the link to the live page. In the case of the Studio interface,
+open Studio again to see the new version. **All tests** follows on the normal
+review and integration path. A refusal or a red short check shows “This became
+a normal card”, the reason and a link to the card. Refusals, red checks and
+changes taken back stay visible for 24 hours after the last state change, even
+after a reload or a newer wish.
+
+**Undo** shows the keys of later changes that would go back too. Check the list
+and confirm once. If the list changes, review the refreshed list and confirm
+again. Studio restores the version before the chosen card through
+the [same rollback as a red result](#taken-back). The host must confirm the
+switch before the page shows **Taken back**. The card still goes towards
+`develop`. Close or change it there if the wish should end.
+
+### Requests from Deploy and Now
+
+The paths below start at `/api/projects/{projectName}/deploy`. Both POSTs
+require `project.cards.write` and the [deploy right of the target](#mark-a-card).
+The server checks the recorded target on Undo. Missing rights return 403.
+
+* `GET /quick-wishes` requires project read access. It returns the project,
+  `quickChanges`, `quickChangesNote`, the permitted `targets` with a `note` per
+  target, marked `cards` with their key, title, lane and mark, and `changes`.
+  Each change contains the existing `record`, whether it is part of the current
+  live version (`current`) and the keys built on it (`above`). The mark time is
+  `quick.at`. For older records without a card use the first state time. The
+  shared jobs hub sends `quickChangeUpdated` after a record is saved. The views
+  read the snapshot again after a notification or reconnect.
+* `POST /quick-changes` accepts
+  `{ "text": "Fix the phone heading", "target": "beta", "requestId": "wish-12" }`.
+  Text takes 1 to 10,000 characters, the ID 1 to 128, after trimming. The target
+  must be `beta` or `master`. A malformed request returns 400. A project that
+  cannot accept the wish returns 409 and a message. The 200 response contains
+  `key`, `id`, `state`, `quick` and `createdAt`. Retry a lost response with the
+  same project and request ID to get the same card. Use a fresh ID for a new wish.
+* `POST /quick-changes/{id}/undo` takes the returned card `key` as `id` and accepts
+  `{ "above": ["WEB-84"] }`. Send the exact set of keys shown in the confirmation
+  from `GET /quick-wishes`, excluding the chosen card. An omitted body or field
+  confirms an empty set. A missing record returns 404. A change outside the live
+  stack or a different set returns 409 without starting a rollback. Fetch
+  `/quick-wishes` again and ask for fresh confirmation before retrying. A 202 response returns the record with the durable reason `Undone by
+  <name>`. Its state stays `live` or `tested` until the release worker or
+  `studio-quick` finishes. The state then becomes `taken-back`. Repeating Undo
+  returns the pending record (202) or the finished record (200) without another
+  rollback. Read the [pictures](#states) with the card key and the picture names
+  in `check.pictures`.
 
 ## Mark a card
 
@@ -150,8 +209,12 @@ all changes whose full check gave a result.
   normally one integrated card.
 - A full check is a test run after integration that left out no test suite and
   ended green, or red with named tests. The changes up to the newest one count.
-  Studio keeps the last 512 test runs of a project, so with more runs than that in
-  60 days the time is shorter.
+  They begin after the last full check before the 60 days. Without one they begin
+  where the first full check in the 60 days began, or with the commit it checked
+  when the run does not say where it began.
+- Studio keeps the last 512 test runs of a project. When these do not go back 60
+  days, the period they cover counts, and it stands next to the figure, for example
+  "97 % sure, test runs of 23 days".
 - A fault is confirmed when Studio found the change that caused it and noted that
   the check of the card had missed it. A change with two faults counts once.
 - Faults of the environment and flaky tests do not count.
@@ -219,7 +282,7 @@ needs `project.read`. An unknown project is 404.
 | Field | Value |
 |---|---|
 | `goal`, `holdLine` | The two settings |
-| `rate` | `percent`, `changes`, `faults` and `estimate`. Null after a start of Studio until it counted the changes for the first time |
+| `rate` | `percent`, `changes`, `faults`, `estimate` and `coveredDays`: the whole days the kept test runs cover, at least 1, or null when they cover 60 days or there is none. `rate` is null after a start of Studio until it counted the changes for the first time |
 | `lastFullCheckAtUtc` | When the last full check gave a result. Null when none did |
 | `targets` | List of `{ target, name, percent, open, waiting }`. `percent` is null while `rate` is null |
 
@@ -237,11 +300,11 @@ A card has one record per project, in
 | `prepared` | The quick commit exists. Nothing is live yet. |
 | `refused` | The change does not qualify or did not go live. `reason` says why. The card goes on as a normal card. |
 | `checking` | The [short check](#the-short-check) waits for a gate host or runs there. |
-| `check-green` | The short check passed. The built files and pictures of its run are stored. In the Master of Agent Studio itself, a `reason` names what the change waits for. |
+| `check-green` | The short check passed. The built files and pictures of its run are stored. A `reason` names what the change waits for, including an active deploy. Studio clears it when the change goes live. |
 | `check-red` | The short check failed. `reason` says why. The card goes on as a normal card. |
 | `live` | The change is live at its target and its tests are still running. A `reason` on this state means that Studio is taking the change back for that reason. |
 | `tested` | The change is live at its target or part of a later version there, and all tests passed. |
-| `taken-back` | A red result took the change back. `reason` says why. |
+| `taken-back` | The person or a red result took the change back. `reason` says why. |
 
 Besides the rule and the reasons under [Live in Beta](#live-in-beta) and
 [Live in Master](#live-in-master), and those for
@@ -262,6 +325,9 @@ unknown project is 404.
 
 `GET /api/projects/{projectName}/deploy/quick-changes/{cardKey}` returns the record
 of one card, or 204 when the card has none. It needs `project.read` as well.
+For a `tested` Master change without `inBeta`, this read adds `waitForBeta`.
+The panel keeps checking only when this is true. It is false for Studio itself,
+changes without a release and projects without a declared Beta.
 
 Once the short check has begun, a record also has `check`. In records from before
 AGT-5566 it is null.

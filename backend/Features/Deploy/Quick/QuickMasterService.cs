@@ -29,6 +29,11 @@ public sealed class QuickMasterService(DeployService deploy, DeployStore store, 
 
     private readonly object _gate = new();
 
+    internal QuickChangeRecord? Undo(QuickChangeService quick, string project, string key, string name, string[] above)
+    {
+        lock (_gate) return QuickRollback.Request(store, quick, project, key, name, above);
+    }
+
     /// <param name="Records">The quick changes with the target Master.</param>
     /// <param name="Live">Those the interface consists of, in the order they went live.</param>
     private sealed record View(string Project, InstanceDeployOverlay Studio, IReadOnlyList<QuickChangeRecord> Records,
@@ -52,7 +57,7 @@ public sealed class QuickMasterService(DeployService deploy, DeployStore store, 
                     else Save(record, verdict.State, null);
             view = Read()!;
             // A deploy already replaced the change, so there is no link to change.
-            foreach (var record in view.Records.Where(record => record is { State: QuickChangeStates.Live, Reason: not null }
+            foreach (var record in view.Records.Where(record => QuickRollback.Pending(record)
                          && !IsSwitching(record) && !view.Live.Contains(record)))
                 Save(record, QuickChangeStates.TakenBack, record.Reason);
             foreach (var waiting in Waiting(view))
@@ -87,7 +92,7 @@ public sealed class QuickMasterService(DeployService deploy, DeployStore store, 
             // The program stopped after it began. It gets the same job, also when the link is already set.
             if (view.Records.FirstOrDefault(IsSwitching) is { } open) return Offer(open);
             // The lowest red change takes everything above it along. A new change waits until it is gone.
-            if (view.Live.FirstOrDefault(record => record is { State: QuickChangeStates.Live, Reason: not null }) is { } red)
+            if (view.Live.FirstOrDefault(QuickRollback.Pending) is { } red)
                 return IsDue(red) ? Begin(view, red, TakeBack, red.Live!.PreviousSiteSha256) : null;
             ILookup<string, TaskInfo>? cards = null;
             foreach (var record in Waiting(view).Where(IsDue))
@@ -286,7 +291,7 @@ public sealed class QuickMasterService(DeployService deploy, DeployStore store, 
 
     private static QuickChangeRecord? Find(View view, string id) => view.Records.FirstOrDefault(record => record.Job?.Id == id);
 
-    private static bool IsOpen(QuickChangeRecord record) => record.State is QuickChangeStates.CheckGreen or QuickChangeStates.Live;
+    private static bool IsOpen(QuickChangeRecord record) => record.State is QuickChangeStates.CheckGreen or QuickChangeStates.Live || QuickRollback.Pending(record);
 
     private static bool IsSwitching(QuickChangeRecord record) => record.Job?.State == QuickMasterJobStates.Switching;
 

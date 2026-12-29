@@ -21,8 +21,21 @@ public static class TeamMemberRoleChanges
     /// <summary>The Owner's settings no longer fit the revision, so no field comparison is possible.</summary>
     public const string SettingsField = "settings";
 
+    public const string Newer = "newer";
+    public const string Older = "older";
+    /// <summary>The revisions are equal although the content differs, or one of them is not year.month.sequence.</summary>
+    public const string UnknownOrder = "unknown";
+
     // Role prompts ship with the deploy today; an `instructions` field of the descriptor would be text as well.
     private static readonly HashSet<string> KnowledgeFields = new(["title", "charter", "instructions"], StringComparer.Ordinal);
+
+    /// <summary>Where the revision <paramref name="next"/> stands to <paramref name="current"/> in the catalogue's year.month.sequence order.</summary>
+    public static string Order(string? current, string? next)
+        => Parse(current) is not { } from || Parse(next) is not { } to || from == to ? UnknownOrder : to > from ? Newer : Older;
+
+    private static Version? Parse(string? revision)
+        => revision is not null && TeamMemberDescriptorValidator.RevisionPattern().IsMatch(revision)
+            && Version.TryParse(revision, out var parsed) ? parsed : null;
 
     public static TeamMemberRoleChange Compare(TeamMemberDescriptorV1 current, TeamMemberDescriptorV1 next)
         => Compare(Json(current), Json(next));

@@ -384,6 +384,7 @@ public sealed class RemoteGateDaemon
                 if (workDir != workspace.RepositoryPath && !workDir.StartsWith(root, StringComparison.Ordinal))
                     throw new ReviewInfrastructureException("ToolFailure", "Gate command working directory escapes its workspace.");
                 ProcessResult result;
+                FullCheckReport? report = null;
                 try
                 {
                     if (subject.Plan.PostMerge is { } postMerge)
@@ -412,12 +413,25 @@ public sealed class RemoteGateDaemon
                     else
                     {
                         var environment = workspace.ProcessEnvironment();
+                        var prefix = "studio-full-" + Guid.NewGuid().ToString("N");
+                        var directory = Path.GetTempPath();
+                        var arguments = command.Arguments.ToArray();
+                        var suite = subject.Kind is GateSubjectKinds.Batch or GateSubjectKinds.Promotion
+                            && arguments is ["-lc", var shell] ? FullCheckReport.SuiteFor(shell) : null;
+                        if (suite is not null)
+                        {
+                            var variables = new Dictionary<string, string?>(environment, StringComparer.OrdinalIgnoreCase);
+                            arguments[1] = FullCheckInstrumentation.Instrument(arguments[1], directory, prefix, variables);
+                            environment = variables;
+                        }
                         result = cgroup is not null && lease.PhysicalGrant is { } appliedGrant
-                            ? await cgroup.RunPhysicalAsync(appliedGrant, command.FileName, command.Arguments,
+                            ? await cgroup.RunPhysicalAsync(appliedGrant, command.FileName, arguments,
                                 workDir, environment, commandDeadline.Token)
-                            : await ProcessRunner.RunAsync(command.FileName, command.Arguments, workDir,
+                            : await ProcessRunner.RunAsync(command.FileName, arguments, workDir,
                                 environment: environment, clearEnvironment: true, isolateProcessGroup: true,
                                 ct: commandDeadline.Token);
+                        if (suite is not null)
+                            report = FullCheckReport.Collect(suite, directory, prefix, FullCheckReport.IsFrontend(arguments[1]));
                     }
                 }
                 catch (OperationCanceledException) when (!leaseLoss.IsCancellationRequested)
@@ -432,7 +446,7 @@ public sealed class RemoteGateDaemon
                 var digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(output))).ToLowerInvariant();
                 var excerpt = BoundedUtf8Tail(output, subject.Plan.MaxOutputBytes);
                 evidence.Add(new GateCommandEvidence(command.StepId, result.ExitCode, false,
-                    digest, excerpt, start, DateTime.UtcNow));
+                    digest, excerpt, start, DateTime.UtcNow) { Report = report });
                 if (!result.Success)
                 {
                     failure = result.ExitCode is 126 or 127

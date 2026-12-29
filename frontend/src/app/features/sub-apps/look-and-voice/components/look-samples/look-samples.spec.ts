@@ -74,11 +74,20 @@ describe('LookSamplesComponent', () => {
     await fixture.whenStable();
     expect(button.disabled).toBe(false);
     expect(find('look-samples-asking')).toBeNull();
-    expect(text('look-samples-tokens')).toBe('This try used 4,380 tokens.');
+    expect(text('look-samples-tokens')).toBe('This try used 4,380 tokens. Answers that took longer than 60 seconds are not counted.');
     expect(rows()).toHaveLength(2);
     expect(rows()[0]!.textContent).toContain('New tone leaves out: 3, 212.');
     expect(rows()[1]!.textContent).toContain('No answer within 60 seconds.');
     expect(rows()[1]!.textContent).toContain('Not compared');
+  });
+
+  it('says nothing about uncounted answers when none ran over the time limit', async () => {
+    const { button, fixture, text, tries } = await setup();
+    button.click();
+    const failed = RESULT.samples.map(sample => ({ ...sample, draft: sample.draft.error ? { text: null, error: 'model-failed' } : sample.draft }));
+    tries[0]!.answer.next({ ...RESULT, samples: failed });
+    await fixture.whenStable();
+    expect(text('look-samples-tokens')).toBe('This try used 4,380 tokens.');
   });
 
   it('keeps the rows when the draft changes and drops them for another member or a new saved tone', async () => {

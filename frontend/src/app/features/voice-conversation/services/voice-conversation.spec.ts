@@ -39,7 +39,7 @@ describe('VoiceConversation', () => {
   let events: VoiceAudioEvents;
   let refuse: string | Error | null;
   let playing: boolean;
-  const line = { mute: vi.fn(), play: vi.fn(), clear: vi.fn(), close: vi.fn(), playing: () => playing };
+  const line = { mute: vi.fn(), pause: vi.fn(), play: vi.fn(), clear: vi.fn(), close: vi.fn(), playing: () => playing };
   const flush = () => vi.advanceTimersByTimeAsync(0);
 
   async function live(): Promise<FakeSocket> {
@@ -304,6 +304,42 @@ describe('VoiceConversation', () => {
     expect([talk.interrupted(), talk.phase()]).toEqual([true, 'live']);
     events.lost();
     expect(talk.problem()).toBe('The microphone was disconnected.');
+  });
+
+  it('sends no speech from a pause until the person goes on', async () => {
+    const socket = await live();
+    speech('AAA=');
+    const before = socket.sent.length;
+    talk.pause();
+    speech('BBB=');
+    expect(socket.sent.slice(before), 'only the end of the speech').toEqual([{ realtimeInput: { audioStreamEnd: true } }]);
+    expect(line.pause).toHaveBeenCalledExactlyOnceWith(true);
+    talk.resume();
+    speech('CCC=');
+    expect(line.pause).toHaveBeenLastCalledWith(false);
+    expect(socket.sent.at(-1)).toMatchObject({ realtimeInput: { audio: { data: 'CCC=' } } });
+  });
+
+  it('stays paused when the microphone opens and Google accepts during the pause', async () => {
+    void talk.start(SUBJECT);
+    talk.pause();
+    await flush();
+    expect(line.pause).toHaveBeenCalledExactlyOnceWith(true);
+    http.expectOne(SESSION).flush({ token: 't', setup: SETUP });
+    await flush();
+    FakeSocket.last.says({ setupComplete: {} });
+    speech('AAA=');
+    expect([talk.phase(), talk.paused(), FakeSocket.last.sent]).toEqual(['live', true, []]);
+    talk.end();
+    expect(talk.paused()).toBe(false);
+  });
+
+  it('ends a paused conversation after 90 seconds, although an answer waits', async () => {
+    await live();
+    playing = true;
+    talk.pause();
+    await vi.advanceTimersByTimeAsync(91_000);
+    expect(talk.ending()).toBe('The conversation ended after 90 seconds of silence.');
   });
 
   it('holds the screen from the tap to every end', async () => {

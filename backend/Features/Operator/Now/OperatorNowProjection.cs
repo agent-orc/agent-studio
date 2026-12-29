@@ -257,7 +257,7 @@ internal static partial class OperatorNowProjection
     public static IReadOnlyList<NowSureness> Sureness(IEnumerable<(string Project, QuickChangeFigureView? Figure)> projects)
         => projects.Where(row => row.Figure is not null)
             .SelectMany(row => row.Figure!.Targets.Select(target => new NowSureness(Cut(row.Project, 60), target.Name, target.Percent,
-                target.Open, row.Figure.Rate?.Estimate == true, row.Figure.LastFullCheckAtUtc?.UtcDateTime)))
+                target.Open, row.Figure.Rate?.Estimate == true, row.Figure.LastFullCheckAtUtc?.UtcDateTime, row.Figure.Rate?.CoveredDays)))
             .OrderBy(row => row.Percent ?? 100).ThenByDescending(row => row.Open)
             .ThenBy(row => row.Project, StringComparer.OrdinalIgnoreCase).Take(MaxSureness).ToArray();
 

@@ -1,5 +1,8 @@
+import { JobsHubClient } from '../../../../services/jobs-hub-client.service';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, signal, untracked } from '@angular/core';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
+import { ProjectBriefService } from '../../services/project-brief.service';
+import { QuickWishComponent } from '../../../quick-wish';
 import { CARD_STEPS } from '../../models/card-steps';
 import { age } from '../../models/moment';
 import { phoneAddress } from '../../models/mobile-entry';
@@ -22,17 +25,20 @@ import { MobileNowService } from './services/mobile-now.service';
 /**
  * Operations (AGT-5398, AGT-5588), the page `#/m/now` below Today: first the
  * technology, then the work, then the last seven days. The subscriptions are
- * behind the usage button in the header. It only shows; nothing here starts or
- * stops work.
+ * behind the usage button in the header. Quick wishes use the same controls as Deploy.
  */
 @Component({
   selector: 'app-mobile-now-page',
-  imports: [MobileHeaderActionsComponent, MobileLinkDirective, MobileStateComponent, MobileNowSheetComponent, StatusIndicatorComponent],
+  imports: [QuickWishComponent, MobileHeaderActionsComponent, MobileLinkDirective, MobileStateComponent, MobileNowSheetComponent, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './now.html',
   styleUrl: './now.scss',
 })
 export class MobileNowPageComponent {
+  protected readonly projects = inject(ProjectBriefService);
+  protected readonly projectNames = computed(() => this.projects.brief()?.projects.map(project => project.name) ?? []);
+  private readonly hub = inject(JobsHubClient);
+  private ownsHub = false;
   private readonly now = inject(MobileNowService);
   private readonly route = inject(MobileRouteService);
   private readonly servers = inject(ServerBriefService);
@@ -108,13 +114,22 @@ export class MobileNowPageComponent {
   constructor() {
     this.connection.describe(this.now.pageState);
     this.connection.onReturn(() => this.retry());
-    const stops = [this.now.watch(), this.servers.watch()];
-    inject(DestroyRef).onDestroy(() => stops.forEach(stop => stop()));
+    const stops = [this.now.watch(), this.servers.watch(), this.projects.watch()];
+    inject(DestroyRef).onDestroy(() => {
+      stops.forEach(stop => stop());
+      if (this.ownsHub) this.hub.stop();
+    });
     effect(() => {
       const key = untracked(this.card)?.key;
       const current = this.response()?.running?.find(card => card.key === key);
       if (current) this.card.set(current);
     });
+  }
+
+  protected followChanges(): void {
+    if (this.hub.started()) return;
+    this.hub.start({});
+    this.ownsHub = true;
   }
 
   protected toggleDay(date: string): void {
@@ -133,5 +148,6 @@ export class MobileNowPageComponent {
   protected retry(): void {
     this.now.refresh();
     void this.servers.load();
+    void this.projects.load();
   }
 }

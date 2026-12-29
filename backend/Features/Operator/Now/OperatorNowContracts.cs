@@ -29,7 +29,8 @@ public sealed record OperatorNowResponse(DateTime At, string TimeZone, NowHealth
 /// <param name="Open">Quick changes whose tests are not known yet.</param>
 /// <param name="Estimate">There are too few changes to measure how often one has a fault.</param>
 /// <param name="LastFullCheckAt">Null when no full check gave a result yet.</param>
-public sealed record NowSureness(string Project, string Target, int? Percent, int Open, bool Estimate, DateTime? LastFullCheckAt);
+/// <param name="CoveredDays">The days the kept test runs cover when that is less than 60; otherwise null.</param>
+public sealed record NowSureness(string Project, string Target, int? Percent, int Open, bool Estimate, DateTime? LastFullCheckAt, int? CoveredDays);
 
 /// <param name="State"><c>good</c>, <c>slow</c> or <c>broken</c>: the worst open problem.</param>
 /// <param name="Problems">At most three, worst first.</param>

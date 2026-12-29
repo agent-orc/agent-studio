@@ -11,6 +11,7 @@ import { ProjectQuickChangeFigureComponent } from '../project-quick-change-figur
 import { ProjectDeployHistoryComponent } from '../project-deploy-history/project-deploy-history';
 import { DeployRunDrawerComponent, type DeployRunActionState } from '../deploy-run-drawer/deploy-run-drawer';
 import { ProjectPipelinePanelComponent } from '../project-pipeline-panel/project-pipeline-panel.component';
+import { QuickWishComponent } from '../../../quick-wish';
 import { EnvironmentHealthPanelComponent } from '../../../environment-health';
 import { ProjectEnvironmentOverviewComponent } from '../project-environment-overview/project-environment-overview.component';
 import { ProjectOperationsComponent } from '../project-operations/project-operations';
@@ -46,7 +47,6 @@ import {
 import { DEPLOY_LIVE_REFRESH_MS, deployInFlight, deploymentEnvironment, deployNotices, deployRunConfirmation, intoPanel,
   isProductionRun, pageItems } from '../../state/deploy-area-reads';
 import { DeployAreaSecrets, missingSecretsPrompt } from './deploy-area-secrets';
-
 export type DeployView = 'overview' | 'releases' | 'pipeline' | 'flow' | 'history' | 'steps' | 'runbooks' | 'operations' | 'telemetry' | 'secrets' | 'tools';
 
 const IDLE: DeployRunActionState = { busy: null, error: null };
@@ -55,7 +55,7 @@ const IDLE: DeployRunActionState = { busy: null, error: null };
   standalone: true,
   providers: [ProjectDeployEnvironmentActions, DeployRollbackFlow],
   imports: [
-    ProjectDeployOverviewComponent, ProjectDeployReleasesComponent, ProjectDeployPipelineComponent,
+    QuickWishComponent, ProjectDeployOverviewComponent, ProjectDeployReleasesComponent, ProjectDeployPipelineComponent,
     ProjectDeployHistoryComponent, DeployRunDrawerComponent, ProjectDeploymentPanelComponent, RollbackOfferComponent,
     ProjectPipelinePanelComponent, EnvironmentHealthPanelComponent, ProjectEnvironmentOverviewComponent, ProjectInstanceDeploySectionComponent,
     ProjectOperationsComponent, HostedDataPanelComponent, ManagedDatabasesPanelComponent, ProjectSecretsPageComponent, LoadingSurfaceComponent,

@@ -533,7 +533,9 @@ lives in `features/mobile/`:
   "Talk to" or "Write to". `MobileTalkService.start()` runs inside the tap, because Safari grants
   the wake lock only there, closes the podcast player, and then opens `#/m/talk` (`pages/talk/`). It ends the
   conversation when another page opens, after five seconds on a hidden page and when a call
-  keeps the microphone for two seconds. The conversation has no copy on the device: after a
+  keeps the microphone for two seconds. A hidden page pauses it at once (`VoiceConversation.pause()`: no
+  speech is sent, microphone and sound stop); after a shorter time away only the tap on "Continue"
+  calls `resume()`. The conversation has no copy on the device: after a
   reload the page says that none is open. `frontend/e2e/mobile/mobile-talk.spec.ts` covers it with a fake provider and a
   fake `navigator.wakeLock`.
 - `a[appMobileLink]` links to another phone page. `.m-open`, which Decide and Team

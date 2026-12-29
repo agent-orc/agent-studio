@@ -330,7 +330,7 @@ already and never refreshes the task index.
 | `version` | `name` without a commit hash, `switchedAt` and `healthy` of the last recorded switch of this server. `healthy` is null while a switch runs or when none is recorded |
 | `subscriptions` | Per AI provider with a current weekly reading: `usedPercent` of the most used weekly window and `resetsAt`. A provider without a current reading is left out |
 | `recoveries` | Number of changes the Studio found after a crash that wait for a person to decide, without the trivial metadata files. `null` when it cannot be read or the caller may not see it |
-| `quickChanges` | At most 10 rows, the least sure first, one per target with quick changes (AGT-5585): `project`, `target` (`Beta` or `Master`), `percent`, `open`, `estimate` and `lastFullCheckAt`. `percent` is null until Studio counted the changes after its start. See [How sure the live version is](quick-changes.md#how-sure-the-live-version-is) |
+| `quickChanges` | At most 10 rows, the least sure first, one per target with quick changes (AGT-5585): `project`, `target` (`Beta` or `Master`), `percent`, `open`, `estimate`, `lastFullCheckAt` and `coveredDays`. `percent` is null until Studio counted the changes after its start. `coveredDays` is the number of days the kept test runs cover when that is less than 60, otherwise null. See [How sure the live version is](quick-changes.md#how-sure-the-live-version-is) |
 | `unavailable` | Names of the parts that could not be read |
 
 A part that cannot be read is `null` and named in `unavailable`; the route still
@@ -415,7 +415,7 @@ Each item has `kind`, `runnerId`, `runnerName`, `project`, `taskKey`, `code`,
   the same values the card's `remoteDispatchRejection` records (for example
   `completion-pending`, `earlier-run-still-leased`, `host-capability-missing`,
   `quota-admission`, `claude-parallel-cap`, `project-concurrency-full`,
-  `parallel-conflict`).
+  `parallel-conflict`, `runner-version-outdated`).
 - `lease-refused`: the scan chose the card and the lease authority refused the
   lease (`completion-pending`, `claude-parallel-cap`, or `lease-acquire-refused`).
 - `starvation`: a fleet-wide summary of the starvation watchdog, written when
