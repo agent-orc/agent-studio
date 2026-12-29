@@ -29,6 +29,7 @@ public sealed partial class CredentialPatternGuardTests
     /// token the CLI has just printed. It hides nothing.
     /// </summary>
     private const string SignInScript = "backend/Features/Management/ClaudeSignIn.cs";
+    private const string TokenExtraction = """token=$(grep -Eo 'sk-ant-[A-Za-z0-9_-]{10,}' "$out_tmp" | tail -n1)""";
 
     [Fact]
     public void Provider_key_patterns_have_a_left_boundary()
@@ -45,10 +46,9 @@ public sealed partial class CredentialPatternGuardTests
                 var source = CSharpSourceScanner.Read(file);
                 if (!PossibleKeyWithClass().IsMatch(source)) continue;
                 var name = CSharpSourceScanner.Relative(root, file);
-                var found = KeyPatterns(source);
+                var found = KeyPatterns(source, name);
                 patterns += found.Count;
                 violations.AddRange(found.Where(pattern => !pattern.Bounded)
-                    .Skip(name == SignInScript ? 1 : 0)
                     .Select(pattern => $"{name}:{pattern.Line}"));
             }
         }
@@ -82,16 +82,32 @@ public sealed partial class CredentialPatternGuardTests
     public void The_guard_ignores_text_that_is_no_key_pattern(string expression)
         => Assert.Empty(KeyPatterns($"class C {{ object _ = {expression}; }}"));
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Only_the_sign_in_token_extraction_is_exempt(bool extractionFirst)
+    {
+        var script = CSharpSourceScanner.Read(Path.Combine(CSharpSourceScanner.RepoRoot(), SignInScript));
+        Assert.False(Assert.Single(KeyPatterns(script)).Bounded);
+        const string copy = """class C { string pattern = @"sk-[a-z0-9_-]{12,}"; }""";
+        var source = extractionFirst ? script + "\n" + copy : copy + "\n" + script;
+        var violation = Assert.Single(KeyPatterns(source, SignInScript));
+        Assert.False(violation.Bounded);
+        Assert.Equal(copy, source.Split('\n')[violation.Line - 1]);
+    }
+
     private sealed record KeyPattern(int Line, bool Bounded);
 
     /// <summary>The string expressions of the source that match a provider key when used as a pattern.</summary>
-    private static List<KeyPattern> KeyPatterns(string source)
+    private static List<KeyPattern> KeyPatterns(string source, string? name = null)
     {
         var found = new List<KeyPattern>();
         var root = CSharpSyntaxTree.ParseText(source).GetRoot();
         foreach (var node in root.DescendantNodes(node => !IsText(node)).Where(IsText))
         {
             var text = Text(node);
+            if (name == SignInScript)
+                text = text.Replace(TokenExtraction, string.Empty, StringComparison.Ordinal);
             if (!KeyWithClass().IsMatch(text)) continue;
             if (Judge(text) is not { } bounded) continue;
             found.Add(new(node.GetLocation().GetLineSpan().StartLinePosition.Line + 1, bounded));
