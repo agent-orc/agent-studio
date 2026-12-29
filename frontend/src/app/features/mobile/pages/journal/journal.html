@@ -17,9 +17,11 @@
   }
 } @else {
   <app-mobile-page title="Journal" [back]="true" lead="What changed, what the team learned and what waits for you." (backRequest)="back()">
-    @if (store.steps(); as steps) { <app-journal-steps [steps]="steps" /> }
-    <div class="m-segments">
-      <app-segmented-control ariaLabel="Kind of entry" [options]="filters" [value]="store.filter()" (valueChange)="filter($event)" />
+    <div class="m-card">
+      @if (store.steps(); as steps) { <app-journal-steps [steps]="steps" /> }
+      <div class="m-segments">
+        <app-segmented-control ariaLabel="Kind of entry" [options]="filters" [value]="store.filter()" (valueChange)="filter($event)" />
+      </div>
     </div>
     @if (store.unread().length) {
       <p class="m-meta" role="status" data-testid="journal-unread">Not everything could be read, so entries may be missing: {{ store.unread().join(', ') }}.</p>
