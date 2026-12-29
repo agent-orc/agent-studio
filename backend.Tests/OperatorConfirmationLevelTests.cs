@@ -291,12 +291,17 @@ public sealed partial class OperatorConfirmationLevelTests : IDisposable
         using var factory = BuildFactory();
         var (_, tokenSecret) = OperatorToken(factory);
         var (_, sessionSecret) = StartSession(factory);
+        var store = factory.Services.GetRequiredService<AccessSecurityStore>();
+        var ordinary = store.CreateApiToken(new CreateApiTokenRequest("reader", StudioRoles.Viewer, ["alpha"]), OwnerId(store));
+        using (var viewer = BearerClient(factory, ordinary.Secret))
+            await AssertRefused(viewer.DeleteAsync("/api/auth/iam/bindings/rb_owner"), "token-route-denied");
         foreach (var secret in new[] { tokenSecret, sessionSecret })
         {
             using var client = BearerClient(factory, secret);
             await AssertRefused(client.PutAsJsonAsync("/api/auth/iam/operator-confirmation-levels/" + OperatorOperationIds.DataDelete,
                 new { level = OperatorConfirmationLevels.Free }), "token-route-denied");
             await AssertRefused(client.GetAsync("/api/auth/iam/operator-confirmation-levels"), "token-route-denied");
+            await AssertRefused(client.DeleteAsync("/api/auth/iam/bindings/rb_owner"), "token-route-denied");
             await AssertRefused(client.PostAsJsonAsync("/api/auth/api-tokens",
                 new { name = "second", role = StudioRoles.Operator, projects = new[] { "alpha" } }), "token-route-denied");
             await AssertRefused(client.PostAsJsonAsync("/api/auth/iam/operator-approvals/apr_x/approve", new { }), "token-route-denied");
@@ -456,7 +461,11 @@ public sealed partial class OperatorConfirmationLevelTests : IDisposable
         var factory = new TestHostFactory().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Test");
-            builder.ConfigureTestServices(services => services.AddSingleton<TimeProvider>(_clock));
+            builder.ConfigureTestServices(services =>
+            {
+                services.AddSingleton<TimeProvider>(_clock);
+                services.AddSingleton(provider => LowCostPasswordHashes.Store(provider, _clock));
+            });
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["TaskRepository"] = _workspace,

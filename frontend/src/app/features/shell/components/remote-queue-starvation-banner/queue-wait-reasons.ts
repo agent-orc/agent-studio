@@ -26,7 +26,7 @@ interface QueueWaitLink {
 }
 
 export interface QueueWaitGroup {
-  /** Reason code, a refinement of it (`<code>:<variant>`), or {@link NO_REASON}. */
+  /** Known code or variant, the code and text for an unknown reason, or {@link NO_REASON}. */
   id: string;
   count: number;
   /** Why the tasks wait, without a full stop; null when only the server text or no reason exists. */
@@ -94,7 +94,7 @@ const REASONS: Readonly<Record<string, ReasonText>> = {
     cause: 'the project already runs as many tasks as it allows', next: 'Work starts when one of them ends.' },
   'parallel-conflict': { needsPerson: false,
     cause: 'other tasks in progress could change the same files', next: 'Work starts when they are done.' },
-  'linked-integration-conflict': { needsPerson: false,
+  'linked-integration-conflict:waiting': { needsPerson: false,
     cause: 'a merge conflict with other work is not solved yet', next: 'Work starts when it is solved.' },
   'completion-pending': { needsPerson: false,
     cause: 'the result of an earlier run is still being saved', next: 'Work starts when that is done.' },
@@ -107,7 +107,7 @@ const REASONS: Readonly<Record<string, ReasonText>> = {
   // The watchdog reports a gate that is still closed as a block, which has its own banner text.
   'build-profile-gate': { needsPerson: false,
     cause: 'the build profile was not validated at the last start', next: 'The next host that asks for work tries again.' },
-  'runner-claim-hold': { needsPerson: false,
+  'runner-claim-hold:temporary': { needsPerson: false,
     cause: 'the hosts take no new work at the moment', next: 'Work starts when a host has room again.' },
   'host-capability-missing:verifying': { needsPerson: false,
     cause: 'a host is still checking its models', next: 'Work starts when the check is done.',
@@ -116,6 +116,8 @@ const REASONS: Readonly<Record<string, ReasonText>> = {
     cause: 'a host could not prepare the repository', next: 'The host tries again by itself.' },
 
   // Waits a person ends at the host
+  'runner-claim-hold': { needsPerson: true,
+    cause: 'the hosts take no new work at the moment', next: 'Check the hosts that have paused pickup.' },
   'codex-sign-in-required': { needsPerson: true,
     cause: 'a Codex sign-in is missing', next: 'Sign in to Codex on the host.' },
   'host-model-unavailable': { needsPerson: true,
@@ -139,6 +141,8 @@ const REASONS: Readonly<Record<string, ReasonText>> = {
     cause: 'the host cannot use the repository of the project', next: 'Repair the repository access.' },
 
   // Waits a person ends at the card
+  'linked-integration-conflict': { needsPerson: true, place: 'card',
+    cause: 'a merge conflict needs attention', next: 'Check the conflict on the card.' },
   'linked-integration-conflict:review': { needsPerson: true, place: 'card',
     cause: 'the work is already merged', next: 'Open the card and review it.' },
   'coding_preparation_held': { needsPerson: true, place: 'card',
@@ -183,7 +187,7 @@ function describe(id: string, items: readonly QueueWaitItem[]): QueueWaitGroup {
 
   const text = Object.hasOwn(REASONS, id) ? REASONS[id] : null;
   if (!text) {
-    return { ...group, cause: null, next: serverText(items), needsPerson: true, place: hostLink(items) ?? firstCard(items) };
+    return { ...group, cause: null, next: reasonText(items[0]), needsPerson: true, place: hostLink(items) ?? firstCard(items) };
   }
   const subjects = text.subject ? items.map(text.subject).filter((name): name is string => !!name) : [];
   return {
@@ -193,20 +197,33 @@ function describe(id: string, items: readonly QueueWaitItem[]): QueueWaitGroup {
     needsPerson: text.needsPerson,
     place: !text.needsPerson ? null
       : text.place === 'card' ? firstCard(items)
-        : hostLink(items) ?? { label: 'Open Remote hosts', route: REMOTE_HOSTS_ROUTE },
+        : hostLink(items) ?? firstCard(items),
   };
 }
 
 /** A block the watchdog names outranks the last refusal, as in the `causes=` log line of the server. */
 function reasonId(item: QueueWaitItem): string {
   const code = item.blockReasonCode || item.lastRejection?.code;
-  if (!code) return reasonText(item) ? 'unnamed' : NO_REASON;
   const reason = reasonText(item);
-  // One code, two situations: a person has to act in only one of them.
+  if (!code && !reason) return NO_REASON;
+  if (!code || !Object.hasOwn(REASONS, code)) return JSON.stringify([code || null, reason]);
+
+  // These codes cover both automatic waits and manual fixes. Unrecognised wording keeps the warning.
   if (code === 'host-capability-missing' && hostCapabilityWait(reason).verifying) return `${code}:verifying`;
   if (code === 'coding_preparation_held' && /\bcan retry after\b/i.test(reason)) return `${code}:retry`;
-  if (code === 'linked-integration-conflict' && /\bwas published at \S+ by gate\b/.test(reason)) return `${code}:review`;
-  if (code === 'runner-claim-hold' && /\bhost-disk-pressure\b/.test(reason)) return 'host-disk-pressure';
+  if (code === 'linked-integration-conflict') {
+    if (/\bwas published at \S+ by gate\b/.test(reason)) return `${code}:review`;
+    if (reason.includes('is owned by card') || reason.includes('is waiting for its fenced resolution')
+        || reason.includes('has its own integration recovery round queued or running')) {
+      return `${code}:waiting`;
+    }
+  }
+  if (code === 'runner-claim-hold') {
+    // RemoteQueueStarvationPolicy.DescribeHostHolds embeds each runner's hold code before "since".
+    const holds = [...reason.matchAll(/(\S+) since \S+:/g)].map(match => match[1]);
+    if (holds.includes('host-disk-pressure')) return 'host-disk-pressure';
+    if (holds.length > 0 && holds.every(hold => TEMPORARY_HOLDS.has(hold))) return `${code}:temporary`;
+  }
   return code;
 }
 
@@ -214,18 +231,15 @@ function reasonText(item: QueueWaitItem): string {
   return (item.blockReason || item.lastRejection?.reason || item.blockReasonCode || item.lastRejection?.code || '').trim();
 }
 
-/** The first server text of an unknown code; a different text of another task is counted. */
-function serverText(items: readonly QueueWaitItem[]): string {
-  const [first, ...others] = [...new Set(items.map(reasonText))];
-  return others.length === 0 ? first
-    : `${first} (${others.length} more ${others.length === 1 ? 'reason' : 'reasons'} on the cards)`;
-}
+const TEMPORARY_HOLDS = new Set([
+  'host-load-gate', 'memory-available', 'memory-pressure', 'worker-throttled', 'post-merge-reservation',
+]);
 
 /** The one host every refusal of the group names, or the host list for several; null when no refusal names a runner. */
 function hostLink(items: readonly QueueWaitItem[]): QueueWaitLink | null {
   const hosts = new Map<string, string>();
   for (const { lastRejection } of items) {
-    const id = lastRejection?.runnerId || lastRejection?.runnerName;
+    const id = lastRejection?.runnerId?.trim();
     if (id && id !== UNKNOWN_RUNNER) hosts.set(id, lastRejection?.runnerName || id);
   }
   if (hosts.size === 0) return null;

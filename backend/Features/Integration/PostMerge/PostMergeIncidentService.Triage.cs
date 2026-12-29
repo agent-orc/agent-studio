@@ -283,7 +283,12 @@ public sealed partial class PostMergeIncidentService
     }
 
     public IReadOnlyList<TestQuarantineHoldFact> ActiveHolds(ProjectRecord project)
-        => MonolithTransitionAdapter.ActiveQuarantineHolds(ActiveQuarantines(project), _clock.GetUtcNow());
+    {
+        var holds = MonolithTransitionAdapter.ActiveQuarantineHolds(ActiveQuarantines(project), _clock.GetUtcNow());
+        if (holds.Count == 0) return holds;
+        var state = _store.Read(project.Id);
+        return holds.Select(hold => hold with { AwaitedCheck = DescribeAwaitedCheck(state, hold.QuarantineId) }).ToArray();
+    }
 
     private string? Repository(ProjectRecord project)
         => AgentStudio.Docs.ProjectRepoResolver.Resolve(project,

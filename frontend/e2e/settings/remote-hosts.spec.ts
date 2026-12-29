@@ -331,6 +331,59 @@ async function stubGroupedHostApis(page: Page, claimGate = false, oneShotRoute =
   }));
 }
 
+/** AGT-5680: three machines and the 1,640 cards another build graded, most of them accepted long ago. */
+const GRADED_CARDS = 1_640;
+const OPEN_GRADED_CARDS = 43;
+
+async function stubThreeHostsAndGradedCards(page: Page, capabilityDelayMs = 0) {
+  const observed = new Date().toISOString();
+  const capability = (key: string, category: string, extra: Record<string, unknown> = {}) => ({
+    key, category, advertisedStatus: 'ready', healthState: 'healthy', isFresh: true, advertisedAt: observed,
+    freshUntil: new Date(Date.now() + 180_000).toISOString(), consecutiveFailures: 0, affectedClaims: [],
+    recoveryHistory: [], ...extra,
+  });
+  const signIn = (identity: string, credentialHealth: string, signal: string) =>
+    capability(`codex-sign-in:${identity}`, 'codex-sign-in', { identity, credentialHealth, signal });
+  const hosts = [
+    { runnerId: 'agent-runner-01', hostId: 'agent-runner-01', capabilities: [
+      capability('executor:coding', 'executor'), signIn('1', 'valid', 'busy'), signIn('2', 'invalid', 'signed-out')] },
+    { runnerId: 'agent-runner-02', hostId: 'agent-runner-02', capabilities: [capability('executor:coding', 'executor')] },
+    // The client id of this machine differs from its host id; both open it.
+    { runnerId: 'kori-coding-runner', hostId: 'kori-1', capabilities: [
+      capability('executor:coding', 'executor'), signIn('1', 'valid', 'ok')] },
+  ];
+  await page.route('**/api/clients', route => route.fulfill({ json: hosts.map(host => ({
+    id: host.runnerId, displayName: host.runnerId, kind: 'service', registeredAt: observed, lastSeenAt: observed,
+    runnerGitStatus: 'ready', runnerDaemonState: 'running', runnerActiveSlots: 0, runnerAvailableSlots: 4,
+  })) }));
+  await page.route('**/api/v1/management/remote-hosts', async route => {
+    await new Promise(done => setTimeout(done, capabilityDelayMs));
+    await route.fulfill({ json: hosts.map(host => ({
+      ...host, name: host.runnerId, instanceId: `${host.runnerId}:coding`, runnerVersion: '0.9.5', protocolVersion: 3,
+      status: 'active', registeredAt: observed, lastSeenAt: observed, roleMaxParallelism: 4, effectiveMaxParallelism: 4,
+      hostAdmission: { hostId: host.hostId, admissionState: 'open' },
+    })) });
+  });
+  await page.route('**/api/v1/management/credential-view', route => route.fulfill({ json: {
+    role: 'owner', generatedAt: observed, accountNotices: [], rows: [] } }));
+  const openLanes = ['5-human-review', '5e-escalated', '3-progress'];
+  const newest = Date.parse('2026-12-29T07:00:00Z');
+  await page.route('**/api/v1/management/host-releases/off-stable-grades', route => route.fulfill({
+    json: Array.from({ length: GRADED_CARDS }, (_, index) => {
+      // Every fourth of the newest cards still waits; the rest were accepted.
+      const open = index % 4 === 0 && index / 4 < OPEN_GRADED_CARDS;
+      return {
+        taskKey: `AGT-${5_600 - index}`, id: `AGT-${5_600 - index}`, projectName: 'agent-taskboard',
+        title: open ? `Card that still waits for a decision ${index / 4 + 1}` : `Card accepted earlier ${index + 1}`,
+        lane: open ? openLanes[(index / 4) % 3] : '6-completed', attemptId: `review_${index}`,
+        gradedAt: new Date(newest - index * 1_800_000).toISOString(),
+        workerReleaseId: '20261105T1059Z-review-b9a3a90d6895',
+        notice: 'graded by release 20261105T1059Z-review-b9a3a90d6895 (commit b9a3a90), which differs from Stable 0.9.5 (38b28d1)',
+      };
+    }),
+  }));
+}
+
 test.describe('Execution Hosts settings section', () => {
   test.use({ serviceWorkers: 'block' });
   // The dev-backend fixture may compile the API from a cold worktree.
@@ -3160,5 +3213,125 @@ esac`);
     await expect(page.getByTestId('remote-hosts-panel')).toBeVisible();
     await expect(page.getByTestId('remote-hosts-panel').getByRole('heading', { level: 2 }))
       .toHaveText('Environment');
+  });
+
+  test('hosts come before the cards graded by another build, which stay folded (AGT-5680)', async ({ page }) => {
+    await stubThreeHostsAndGradedCards(page);
+    await page.goto('/#/workspace/settings/remote-hosts');
+    await page.reload();
+    const panel = page.getByTestId('remote-hosts-panel');
+    const grades = panel.getByTestId('off-stable-grades');
+    const rows = panel.getByTestId('remote-host-primary-row');
+    // The three runners and the API host of the measured file systems.
+    await expect(rows).toHaveCount(4);
+    await expect(grades).toContainText(String(GRADED_CARDS));
+    for (const [width, height] of [[1400, 900], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      for (const theme of ['light', 'dark'] as const) {
+        await setTheme(page, theme);
+        await page.screenshot({ path: join(SHOT_DIR, `hosts-${EVIDENCE_PHASE}-${width}-${theme}.png`), animations: 'disabled' });
+      }
+      for (let index = 0; index < 4; index++) await expect(rows.nth(index)).toBeInViewport({ ratio: 1 });
+      const lastHost = (await rows.last().boundingBox())!;
+      expect((await grades.boundingBox())!.y, `${width} wide`).toBeGreaterThan(lastHost.y);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `page ${width} wide`).toBe(true);
+    }
+    const cards = grades.getByTestId('off-stable-grade-row');
+    await expect(cards).toHaveCount(0);
+
+    await grades.getByTestId('off-stable-grades-toggle').click();
+    await expect(cards).toHaveCount(20);
+    await expect(cards.first()).toHaveAttribute('data-task-key', 'AGT-5600');
+    await expect(grades.getByTestId('off-stable-grade-lane').filter({ hasText: 'Accepted' })).toHaveCount(0);
+    await expect(grades.getByTestId('off-stable-grades-settled')).toContainText(String(GRADED_CARDS - OPEN_GRADED_CARDS));
+    for (const [width, height] of [[1400, 900], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      await grades.evaluate(element => element.scrollIntoView({ block: 'start' }));
+      expect(await grades.evaluate(element => element.scrollWidth <= element.clientWidth), `${width} wide`).toBe(true);
+      for (const theme of ['light', 'dark'] as const) {
+        await setTheme(page, theme);
+        await page.screenshot({ path: join(SHOT_DIR, `graded-cards-open-${EVIDENCE_PHASE}-${width}-${theme}.png`), animations: 'disabled' });
+      }
+    }
+    const more = grades.getByTestId('off-stable-grades-more');
+    await more.click();
+    await expect(cards).toHaveCount(40);
+    await expect(more).toHaveText('Show 3 more');
+    await more.click();
+    await expect(cards).toHaveCount(OPEN_GRADED_CARDS);
+    await expect(more).toHaveCount(0);
+    await grades.getByTestId('off-stable-grades-toggle').click();
+    await grades.getByTestId('off-stable-grades-toggle').click();
+    await expect(cards).toHaveCount(20);
+    await more.click();
+    await expect(cards).toHaveCount(40);
+    const refreshed = page.waitForResponse('**/host-releases/off-stable-grades');
+    await panel.getByTestId('remote-hosts-refresh').click();
+    await refreshed;
+    await expect(cards).toHaveCount(20);
+  });
+
+  test('a link opens one host at its credentials, also on a narrow screen (AGT-5680)', async ({ page }) => {
+    // The clients answer first; the host ids and the Codex sign-ins follow with the capabilities.
+    await stubThreeHostsAndGradedCards(page, 1_500);
+    const panel = page.getByTestId('remote-hosts-panel');
+    const card = panel.getByTestId('remote-host-card');
+    const section = card.getByTestId('remote-host-detail-section-credentials');
+    const credentialsToggle = section.getByTestId('remote-host-detail-toggle-credentials');
+    const add = section.getByRole('button', { name: 'Add Codex sign-in' });
+    const settings = '/#/workspace/settings/remote-hosts';
+    const link = (id: string) => `${settings}?host=${id}&section=credentials`;
+    for (const [width, height] of [[1400, 900], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      // Boot directly on the host link, then change only the hash on the mounted panel.
+      await page.goto(link('kori-1'));
+      await page.reload();
+      for (const navigation of ['fresh', 'in-page']) {
+        if (navigation === 'in-page') {
+          await page.goto(`${settings}?host=agent-runner-01&link=tunnel`);
+          await expect(card).toHaveAttribute('data-host', 'agent-runner-01');
+          await expect(card.getByTestId('remote-host-detail-toggle-connection')).toBeInViewport();
+          await page.goto(link('kori-coding-runner'));
+        }
+        await expect(card.getByTestId('remote-host-detail-row')).toContainText('kori-1');
+        await expect(credentialsToggle).toHaveAttribute('aria-expanded', 'true');
+        await expect(add).toBeInViewport({ ratio: 1 });
+        await expect(credentialsToggle).toBeInViewport({ ratio: 1 });
+        await expect(credentialsToggle).toContainText('Codex: 1 of 1 signed in');
+        await expect(section.getByTestId('host-credentials-empty')).toHaveCount(0);
+        if (navigation === 'fresh') {
+          for (const theme of ['light', 'dark'] as const) {
+            await setTheme(page, theme);
+            await page.screenshot({ path: join(SHOT_DIR, `credentials-link-${EVIDENCE_PHASE}-${width}-${theme}.png`), animations: 'disabled' });
+          }
+        }
+      }
+      await expect(panel.getByTestId('remote-hosts-table')).toBeVisible({ visible: width === 1400 });
+    }
+
+    // A second link on the open page moves on to the next host, which reports no Codex sign-in entry.
+    await page.goto('/#/workspace/settings/environment?host=agent-runner-02&section=credentials');
+    await expect(card.getByTestId('remote-host-detail-row')).toContainText('agent-runner-02');
+    await expect(section.getByTestId('host-codex-sign-ins-missing')).toBeInViewport({ ratio: 1 });
+    await expect(section.getByRole('button', { name: 'Add Codex sign-in' })).toHaveCount(0);
+    for (const [width, height] of [[390, 844], [1400, 900]]) {
+      await page.setViewportSize({ width, height });
+      await section.evaluate(element => element.scrollIntoView({ block: 'start' }));
+      for (const theme of ['light', 'dark'] as const) {
+        await setTheme(page, theme);
+        await page.screenshot({ path: join(SHOT_DIR, `no-codex-sign-in-${width}-${theme}.png`), animations: 'disabled' });
+      }
+    }
+
+    for (const [width, height] of [[1400, 900], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      for (const [query, name] of [['view=telemetry', 'load'], ['link=tunnel', 'connection'],
+        [`capability=${encodeURIComponent('executor:coding')}`, 'capabilities']]) {
+        await page.goto(`/#/workspace/settings/environment?host=agent-runner-01&${query}`);
+        const toggle = card.getByTestId(`remote-host-detail-toggle-${name}`);
+        await expect(toggle, `${query} at ${width}`).toHaveAttribute('aria-expanded', 'true');
+        await expect(toggle, `${query} at ${width}`).toBeInViewport();
+      }
+    }
   });
 });

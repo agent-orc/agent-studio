@@ -30,6 +30,8 @@ public sealed class AccessSecurityMiddleware
     public const string OperatorApprovalItem = "AccessSecurity.OperatorApproval";
     /// <summary>The parameter digest of a write whose session holds an unspent step-up confirmation.</summary>
     internal const string RequestDigestItem = "AccessSecurity.RequestDigest";
+    /// <summary>The bounded request content used to show and replay a waiting confirmation in memory.</summary>
+    internal const string ConfirmationContentItem = "AccessSecurity.ConfirmationContent";
     private const string ParameterDigestItem = "AccessSecurity.ParameterDigest";
     private const string TaskResolutionItem = "AccessSecurity.TaskResolution";
     private const string AuditTargetItem = "AccessSecurity.AuditTarget";
@@ -393,14 +395,25 @@ public sealed class AccessSecurityMiddleware
     }
 
     /// <summary>
-    /// While the session holds an unspent confirmation, its next writes carry
-    /// their own digest, so the store can compare it with the confirmed one.
+    /// With a pending step-up, attach the write's digest for comparison and, for
+    /// small API requests, the exact content the Owner may need to confirm elsewhere.
     /// </summary>
     private async Task AttachStepUpDigestAsync(HttpContext context, string path, string? sessionToken)
     {
         if (IsSafe(context.Request.Method, path) || !_store.HoldsStepUp(sessionToken)) return;
         var digest = await ParameterDigest.OfAsync(context.Request, path);
-        if (digest.Complete) context.Items[RequestDigestItem] = digest.Value;
+        if (!digest.Complete) return;
+        context.Items[RequestDigestItem] = digest.Value;
+        var request = context.Request;
+        if (request.Path.StartsWithSegments("/api") && (request.Body.CanSeek && request.Body.Length <= 65536
+            || request.ContentLength is null or 0 && !request.Headers.ContainsKey("Transfer-Encoding") && !request.Body.CanSeek))
+        {
+            using var reader = new StreamReader(request.Body, System.Text.Encoding.UTF8, detectEncodingFromByteOrderMarks: false, leaveOpen: true);
+            var body = request.Body.CanSeek ? await reader.ReadToEndAsync(context.RequestAborted) : string.Empty;
+            if (request.Body.CanSeek) request.Body.Position = 0;
+            context.Items[ConfirmationContentItem] = new StepUpPurposeRequest(null, request.Method,
+                request.Path.ToUriComponent(), request.QueryString.Value, body);
+        }
     }
 
     private async Task MonitorOperatorConnection(HttpContext context, string bearer, CancellationToken stop)
@@ -1480,6 +1493,7 @@ public sealed class AccessSecurityMiddleware
 
     private static bool IsSelfServiceAuth(string path)
         => path is "/api/auth/logout" or "/api/auth/change-password" or "/api/auth/session" or "/api/auth/step-up"
+           || path.StartsWith("/api/auth/confirming-devices", StringComparison.Ordinal)
            || path.StartsWith("/api/auth/sessions", StringComparison.Ordinal)
            || path.StartsWith("/api/auth/totp/", StringComparison.Ordinal)
            || path.StartsWith("/api/auth/passkeys/", StringComparison.Ordinal);

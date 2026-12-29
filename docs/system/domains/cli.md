@@ -296,7 +296,10 @@ launches a command is work, including when its script waits internally.
   denial. It reports usage, reset and hours remaining, configured and coding
   caps, headroom, projected usage and unused points at reset, projection warning
   and evidence (fresh, stale, suspicious or missing). Projection uses the
-  trusted reading time and is suppressed for stale or suspicious readings.
+  trusted reading time and is suppressed for stale or suspicious readings. In
+  the first quarter of a window a confirmed reading stays fresh without a
+  projection; see
+  [quota outlook evidence](../contracts/model-selection-api.md#quota-outlook-evidence-agt-5553).
   Median points per card is a 14-day estimate from isolated finished coding
   runs bracketed by same-account, same-reset readings within the quota TTL.
   It is null with fewer than ten usable samples or ambiguous accounts.

@@ -176,7 +176,8 @@ public class TaskStateMachine
         string? operationId = null,
         Func<TaskInfo, IDisposable?>? acquireMoveGuard = null,
         IReadOnlyDictionary<string, object>? acceptedResearchFields = null,
-        TaskCompletionClaim? checkoutIncidentAcceptance = null)
+        TaskCompletionClaim? checkoutIncidentAcceptance = null,
+        IReadOnlyList<TaskDesignDecision>? designBlockers = null)
     {
         if (!TaskStates.All.Contains(targetState))
             return new MoveJobOutcome(MoveJobStatus.Failure, $"Invalid state: {targetState}");
@@ -386,7 +387,7 @@ public class TaskStateMachine
                         && _briefCheck?.OnReadyEntry(recheck.FolderPath, recheck, cause, transitionCause) is { } briefCheckDetail)
                         transitionDetail ??= briefCheckDetail;
                     RecordLaneChange(recheck.FolderPath, recheck.State, targetState, cause, authorityWrite, reason,
-                        transitionCause, transitionDetail, operationId);
+                        transitionCause, transitionDetail, operationId, designBlockers);
                     RecordParkedBlocker(recheck.FolderPath, recheck.State, targetState, cause, reason, transitionCause, transitionDetail);
                     // AGT-5318: the folder stays, so the move publishes the card
                     // instead of sending the next lookup to a full workspace scan.
@@ -485,7 +486,7 @@ public class TaskStateMachine
             // T2b: write the lane-change ledger row to the *new* folder (the
             // source folder is gone after the move above).
             RecordLaneChange(targetDir, recheck.State, targetState, cause, authorityWrite, reason,
-                transitionCause, transitionDetail, operationId);
+                transitionCause, transitionDetail, operationId, designBlockers);
             RecordParkedBlocker(targetDir, recheck.State, targetState, cause, reason, transitionCause, transitionDetail);
             // Keep the canonical id in lockstep with the (possibly suffixed)
             // folder name so FindJob resolves the moved folder immediately,
@@ -1204,7 +1205,8 @@ public class TaskStateMachine
         string? reason = null,
         string? transitionCause = null,
         string? transitionDetail = null,
-        string? operationId = null)
+        string? operationId = null,
+        IReadOnlyList<TaskDesignDecision>? designBlockers = null)
     {
         if (_timeline == null) return;
         try
@@ -1218,6 +1220,12 @@ public class TaskStateMachine
             if (operationId is not null) details["operationId"] = operationId;
             if (!string.IsNullOrWhiteSpace(reason))
                 details["reason"] = reason.Trim();
+            if (designBlockers is { Count: > 0 })
+            {
+                details["designDecisionIds"] = string.Join(",", designBlockers.Select(item => item.Id));
+                details["designDecisionReason"] = string.Join(" ", designBlockers.Select(item =>
+                    $"Acceptance depended on {item.Id} ({item.Kind}). {item.Question}"));
+            }
             var resolvedCause = ResolveTransitionCause(actor, fromState, toState, transitionCause);
             if (resolvedCause is not null)
                 details[LaneChangeCauses.DetailKey] = resolvedCause;

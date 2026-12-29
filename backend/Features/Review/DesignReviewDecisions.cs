@@ -99,14 +99,21 @@ public sealed class DesignReviewDecisions : IHostedService
     internal StudioDecisionRecord? Read(TaskInfo card, string kind, string resultSha) =>
         _records.FindId(Source(card, kind, resultSha)) is { } id ? _records.Read(id) : null;
 
-    internal string? Refusal(TaskInfo card, string resultSha)
+    internal IReadOnlyList<TaskDesignDecision> ForDelivery(TaskInfo card, AttemptAuthorityService? authority)
+    {
+        var sha = authority?.GetTaskProjection(TaskIdentity.AuthorityKey(card)).CurrentRunAttempt?.ResultSha
+            ?? ReviewSubjectStore.Read(card.FolderPath)?.ResultSha
+            ?? card.CompletionClaim?.ResultSha ?? card.Commits.LastOrDefault()?.Sha ?? card.Commit?.Sha;
+        return sha is null ? [] : ForRevision(card, sha).ToArray();
+    }
+
+    internal IEnumerable<TaskDesignDecision> ForRevision(TaskInfo card, string sha)
     {
         foreach (var kind in new[] { ReviewUi, RuleChange })
         {
-            if (Read(card, kind, resultSha) is { } record && Blocks(record))
-                return $"Design decision {record.Id} ({kind}) must be resolved before acceptance.";
+            if (Read(card, kind, sha) is { } record && record.Timeline[0].DesignGrounds is { Shadow: false })
+                yield return new(record.Id, kind, record.Question, record.Choice, Blocks(record));
         }
-        return null;
     }
 
     internal static bool IsRulePath(string path) => path.StartsWith(DirectoryPath, StringComparison.Ordinal);

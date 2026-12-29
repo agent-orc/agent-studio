@@ -21,7 +21,7 @@ public sealed class DispatchEndpointTests : IDisposable
     private readonly string _root = Path.Combine(Path.GetTempPath(), "dispatch-api-" + Guid.NewGuid().ToString("N"));
     private string Watch => Path.Combine(_root, "cards");
 
-    private WebApplicationFactory<Program> Factory(TimeProvider? clock = null)
+    private WebApplicationFactory<Program> Factory(TimeProvider? clock = null, long? logBudgetBytes = null)
     {
         foreach (var state in TaskStates.All) Directory.CreateDirectory(Path.Combine(Watch, state));
         var folder = Path.Combine(Watch, TaskStates.Ready, "sample");
@@ -37,6 +37,7 @@ public sealed class DispatchEndpointTests : IDisposable
                 ["WatchPaths:0:Name"] = "Forecast Project",
                 ["WatchPaths:0:Path"] = Watch,
                 ["WatchPaths:0:RootPath"] = Watch,
+                ["AppendOnlyLogCache:BudgetBytes"] = logBudgetBytes?.ToString(System.Globalization.CultureInfo.InvariantCulture),
             }));
             builder.ConfigureTestServices(services =>
             {
@@ -134,6 +135,64 @@ public sealed class DispatchEndpointTests : IDisposable
         // A restart sees the persisted guard and the same feed item rather than making a new intervention.
         Assert.Equal(lease.Rollout.Guard.Id, new DispatchStore(new ConfigurationBuilder().AddInMemoryCollection(
             new Dictionary<string, string?> { ["TaskRepository"] = _root }).Build()).ReadLease(project)!.Rollout!.Guard!.Id);
+    }
+
+    [Fact]
+    public async Task Lease_refresh_reads_only_changed_timelines_and_reviews_like_a_fresh_read()
+    {
+        var at = new DateTimeOffset(2026, 11, 26, 12, 0, 0, TimeSpan.Zero);
+        var clock = new FakeTimeProvider(at.AddHours(2));
+        await using var factory = Factory(clock, logBudgetBytes: 64 * 1024);
+        using var client = factory.CreateClient();
+        var services = factory.Services;
+        var scanner = services.GetRequiredService<TaskScannerService>();
+        var mutations = services.GetRequiredService<TaskMutationService>();
+        var store = services.GetRequiredService<DispatchStore>();
+        var timeline = services.GetRequiredService<AgentStudio.Tasks.TimelineLog>();
+        var logs = services.GetRequiredService<AgentStudio.Shared.AppendOnlyLogCache>();
+        var cards = Enumerable.Range(0, 12).Select(i => scanner.FindJob(mutations.CreateJob(new()
+            { Title = "Card " + i, WatchPath = Watch, Agent = "codex", TargetState = TaskStates.Ready })!, Watch)!).ToArray();
+        var project = cards[0].ProjectName;
+        services.GetRequiredService<ProjectSettingsService>().SetDispatchMode(project, "live");
+        for (var i = 0; i < cards.Length; i++)
+        {
+            var forecast = new TouchForecastV1(["file-" + i + ".cs"], ["file-" + i + ".cs"], ["file-" + i], [], "high", "index")
+                { ReadyEntryAt = at.UtcDateTime };
+            store.Write(project, cards[i].TaskKey, forecast with { Deliveries = [new("result-" + i, "base", at.AddMinutes(30),
+                forecast.ForecastFiles, forecast.Modules, new(1, 1), new(1, 1)) { Forecast = forecast }] });
+            for (var row = 0; row < 40; row++)
+                timeline.Append(cards[i].FolderPath, "note", "system", new string('x', 250));
+            timeline.Append(cards[i].FolderPath, new TimelineEvent { Ts = at.AddMinutes(i).UtcDateTime,
+                Kind = TimelineEventKinds.IntegrationSucceeded });
+        }
+        Assert.True(cards.Sum(LogLength) > logs.Statistics().BudgetBytes);
+        var workspace = services.GetRequiredService<AgentStudio.Registry.ProjectRegistry>()
+            .FindByIdOrDisplayName(project)!.WorkspaceId;
+        var scheduler = services.GetRequiredService<DispatchLeaseScheduler>();
+        long Pass()
+        {
+            clock.Advance(TimeSpan.FromMinutes(2));
+            var before = logs.BytesRead;
+            Assert.NotNull(scheduler.Refresh(project, "wave"));
+            return logs.BytesRead - before;
+        }
+        string Review(DispatchReviewService review) => JsonSerializer.Serialize(review.Review(project, workspace, Watch, null, null));
+        string FreshReview() => Review(ActivatorUtilities.CreateInstance<DispatchReviewService>(services,
+            new AgentStudio.Tasks.TimelineLog(Microsoft.Extensions.Logging.Abstractions.NullLogger<AgentStudio.Tasks.TimelineLog>.Instance)));
+
+        Assert.True(Pass() >= cards.Sum(LogLength));
+        Assert.Equal(0, Pass());
+        Assert.Contains("\"IntegratedCards\":12", FreshReview());
+        Assert.Equal(FreshReview(), Review(services.GetRequiredService<DispatchReviewService>()));
+
+        // The integration of this card moves out of the review window.
+        timeline.Append(cards[0].FolderPath, new TimelineEvent { Ts = at.AddDays(30).UtcDateTime,
+            Kind = TimelineEventKinds.IntegrationSucceeded });
+        Assert.Equal(LogLength(cards[0]), Pass());
+        Assert.Contains("\"IntegratedCards\":11", FreshReview());
+        Assert.Equal(FreshReview(), Review(services.GetRequiredService<DispatchReviewService>()));
+
+        static long LogLength(TaskInfo card) => new FileInfo(TaskPaths.TimelineLog(card.FolderPath)).Length;
     }
 
     [Fact]

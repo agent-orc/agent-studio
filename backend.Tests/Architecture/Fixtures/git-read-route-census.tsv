@@ -31,6 +31,7 @@
 /api/auth/audit/operator-activity	free	-	-	-
 /api/auth/audit/route-usage	free	-	-	-
 /api/auth/audit/route-usage.csv	free	-	-	-
+/api/auth/confirming-devices/	free	-	-	-
 /api/auth/directory	free	-	-	-
 /api/auth/invite/preview	free	-	-	-
 /api/auth/iam/	free	-	-	-
@@ -177,6 +178,7 @@
 /api/host/filesystems	free	-	-	-
 /api/hosts/{id}/operations/{attemptId}	free	-	-	-
 /api/instance/deploy/reporter-tokens/	free	-	-	-
+/api/instance/quick/{id}/bundle	reachable	gap	Deploy and environments	Git bundle of the checked local quick commit
 /api/instance/quick/{id}/site	free	-	-	-
 /api/integrations/quality-studio/connection	free	-	-	-
 /api/integrations/quality-studio/open	free	-	-	-
@@ -503,6 +505,8 @@
 /api/projects/{project}/test-runs	reachable	frozen	Pipeline	Pipeline reads from the Git fact store
 /api/projects/{project}/test-runs/checks	free	-	-	-
 /api/projects/{project}/test-runs/checks/{runId}	free	-	-	-
+/api/projects/{project}/test-runs/checks/{runId}/cards	free	-	-	-
+/api/projects/{project}/test-runs/findings	free	-	-	-
 /api/projects/{project}/test-runs/tests	free	-	-	-
 /api/projects/{project}/test-runs/tests/{testId}/history	free	-	-	-
 /api/pull-gates/runs/{runId}/{name}	free	-	-	-
@@ -561,6 +565,7 @@
 /api/system/gate-slots	free	-	-	-
 /api/system/readiness	free	-	-	-
 /api/system/host-recovery	free	-	-	-
+/api/system/restart	free	-	-	-
 /api/system/version	free	-	-	-
 /api/tags/	free	-	-	-
 /api/tasks/	free	-	-	-

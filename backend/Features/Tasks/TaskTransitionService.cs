@@ -342,6 +342,10 @@ public sealed class TaskTransitionService
             && integrationRequired
             && (fromState == TaskStates.HumanReview || queuedAcceptance)
             && targetState == TaskStates.Completed;
+        var designBlockers = targetState == TaskStates.HumanReview && targetState != fromState
+            ? _services?.GetService<DesignReviewDecisions>()?.ForDelivery(info, _attemptAuthority)
+                .Where(item => item.BlocksAcceptance).ToArray()
+            : null;
         var admission = AdmitTransition(info, jobId, watchPath, targetState, settings, integrationRequired,
             acceptsIntegratedDelivery, operatorOverride, reason, cause, preview: false, ct,
             requireCoveringPublicationProof: requireCoveringPublicationProof,
@@ -459,7 +463,8 @@ public sealed class TaskTransitionService
                 expectedSourceEnteredLaneAt: expectedSourceEnteredLaneAt,
                 expectedSourceTaskJsonWriteTicks: expectedSourceTaskJsonWriteTicks,
                 recutArchive: recutArchive, operationId: operationId,
-                acquireMoveGuard: acquireMoveGuard, acceptedResearchFields: magazineFields);
+                acquireMoveGuard: acquireMoveGuard, acceptedResearchFields: magazineFields,
+                designBlockers: designBlockers);
             if (!archiveOverride || moved.Status != MoveJobStatus.Success)
                 return moved;
 
@@ -1287,7 +1292,12 @@ public sealed class TaskTransitionService
         {
             var intent = task.PendingIntent;
             var stashedIntent = _mutations.ReadStashedPendingIntent(task.FolderPath);
-            if (intent is null && stashedIntent is null) continue;
+            if (intent is null && stashedIntent is null)
+            {
+                if (!DeliveryFailureEvidence.FinishDeferredClear(task.FolderPath))
+                    failures.Add($"{task.TaskKey}: gate-receipt-cleanup-failed");
+                continue;
+            }
             inspected++;
             var stashedForReconciliation = false;
             try
@@ -1909,16 +1919,11 @@ public sealed class TaskTransitionService
         TransitionAdmission Refuse(string stage, MoveJobOutcome outcome)
             => new(info, acceptanceLineage, contentEvidence, contentDecision, null, null, stage, outcome);
 
-        if (targetState is TaskStates.HumanReview or TaskStates.Completed
-            && targetState != fromState && _services?.GetService<DesignReviewDecisions>() is { } design)
-        {
-            var delivery = _attemptAuthority?.GetTaskProjection(TaskIdentity.AuthorityKey(info)).CurrentRunAttempt?.ResultSha
-                ?? ReviewSubjectStore.Read(info.FolderPath)?.ResultSha
-                ?? info.CompletionClaim?.ResultSha ?? info.Commits.LastOrDefault()?.Sha ?? info.Commit?.Sha;
-            if (delivery is not null && design.Refusal(info, delivery) is { } designRefusal)
-                return Refuse(CompletionAdmissionStages.Decision,
-                    new MoveJobOutcome(MoveJobStatus.IntegrationFailed, designRefusal, info.FolderPath));
-        }
+        if (targetState == TaskStates.Completed && targetState != fromState
+            && _services?.GetService<DesignReviewDecisions>() is { } design
+            && design.ForDelivery(info, _attemptAuthority).FirstOrDefault(item => item.BlocksAcceptance) is { } blocker)
+            return Refuse(CompletionAdmissionStages.Decision,
+                new MoveJobOutcome(MoveJobStatus.DesignDecisionRequired, blocker.Message) { DesignDecision = blocker });
 
         // AGT-3076: the content verdict lives in the same authority store as
         // the lost RunAttempt, so the content gaps would only be symptoms.

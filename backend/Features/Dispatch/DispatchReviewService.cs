@@ -78,9 +78,14 @@ public sealed class DispatchReviewService(DispatchStore store, WorkspaceSettings
         return (observed.Length, observed.Select(key => cards[key].WaveId).OfType<string>().Distinct(StringComparer.Ordinal).Count());
     }
 
-    internal static DateTimeOffset? IntegratedAt(TaskInfo card, IReadOnlyList<TimelineEvent> events)
-        => events.Where(e => e.Kind == TimelineEventKinds.IntegrationSucceeded)
-            .Select(e => (DateTimeOffset?)new DateTimeOffset(DateTime.SpecifyKind(e.Ts, DateTimeKind.Utc))).Max()
+    /// <summary>The last integration receipt of one card, kept while its timeline is unchanged.</summary>
+    internal static readonly LogDerivation<TimelineEvent, DateTimeOffset?> LastIntegrationReceipt =
+        new("last-integration-receipt", events => events.Where(e => e.Kind == TimelineEventKinds.IntegrationSucceeded)
+            .Select(e => (DateTimeOffset?)new DateTimeOffset(DateTime.SpecifyKind(e.Ts, DateTimeKind.Utc))).Max(), _ => 24);
+
+    /// <summary>When a card was integrated: its last receipt, or for a card without one its integration records.</summary>
+    internal static DateTimeOffset? IntegratedAt(TaskInfo card, DateTimeOffset? lastReceipt)
+        => lastReceipt
             ?? card.IntegrationRecords.Where(r => r.Classification is IntegrationRecordClasses.IntegratedVerified
                 or IntegrationRecordClasses.IntegratedHistorical or IntegrationRecordClasses.CuratedMapping)
                 .Select(r => (DateTimeOffset?)new DateTimeOffset(DateTime.SpecifyKind(r.AcceptedAtUtc ?? r.RecordedAtUtc, DateTimeKind.Utc))).Max();
@@ -102,7 +107,7 @@ public sealed class DispatchReviewService(DispatchStore store, WorkspaceSettings
     }
 
     private sealed record CardEvidence(TaskInfo Card, TouchForecastV1 Forecast, TouchDelivery Delivery,
-        DateTimeOffset IntegratedAt, IReadOnlyList<TimelineEvent> Events, IReadOnlyList<RunRecord> Runs);
+        DateTimeOffset IntegratedAt, IReadOnlyList<TimelineLog.LaneMove> LaneMoves, IReadOnlyList<RunRecord> Runs);
 
     private DispatchReviewWindow Collect(string project, string workspace, string watchPath, DateTimeOffset from, DateTimeOffset to,
         IReadOnlySet<string>? cohortCards = null)
@@ -114,11 +119,11 @@ public sealed class DispatchReviewService(DispatchStore store, WorkspaceSettings
         {
             var forecast = store.Read(project, card.TaskKey);
             if (forecast is null || forecast.Deliveries.Count == 0) continue;
-            var events = timeline.ReadAll(card.FolderPath);
-            var integrated = IntegratedAt(card, events);
+            var integrated = IntegratedAt(card, timeline.ReadDerived(card.FolderPath, LastIntegrationReceipt));
             if (integrated is null || integrated < from || integrated >= to) continue;
             var delivery = forecast.Deliveries.Where(d => d.RecordedAt <= integrated).LastOrDefault() ?? forecast.Deliveries[^1];
-            cards.Add(new(card, delivery.Forecast ?? forecast, delivery, integrated.Value, events, TaskGitFactReads.Runs(card)));
+            cards.Add(new(card, delivery.Forecast ?? forecast, delivery, integrated.Value,
+                timeline.ReadDerived(card.FolderPath, TimelineLog.LaneMoves), TaskGitFactReads.Runs(card)));
         }
         var definitions = DispatchStrategies.Catalogue;
         if (cards.Count == 0)
@@ -143,8 +148,8 @@ public sealed class DispatchReviewService(DispatchStore store, WorkspaceSettings
         var ledger = tokens.LoadSnapshot(project, watchPath);
         bool Matches(CardEvidence c, string? key) => key is not null && (key == c.Card.Id || key == c.Card.Key || key == c.Card.TaskKey);
         var accepted = cards.Where(c => c.Card.IntegrationRecords.Any(r => r.AcceptedAtUtc is { } at && at < to.UtcDateTime)
-            || c.Events.Any(e => e.Kind == TimelineEventKinds.LaneChanged && e.Ts < to.UtcDateTime
-                && e.Details?.GetValueOrDefault("to") is TaskStates.Completed or TaskStates.Archive)).ToArray();
+            || c.LaneMoves.Any(move => move.At < to.UtcDateTime
+                && move.To is TaskStates.Completed or TaskStates.Archive)).ToArray();
         var cardTokens = cards.ToDictionary(c => c.Card.TaskKey, c => ledger.Entries.Where(e => Matches(c, e.JobId))
             .Sum(e => e.TokenUsage is { } u ? (double)AgentStudio.Quota.WorkspaceQuotaPolicy.ModelTokens(
                 u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheCreationTokens) : 0));
@@ -267,9 +272,8 @@ public sealed class DispatchReviewService(DispatchStore store, WorkspaceSettings
 
     private static double? LeadHours(CardEvidence card)
     {
-        var ready = card.Events.Where(e => e.Kind == TimelineEventKinds.LaneChanged
-                && e.Details?.GetValueOrDefault("to") == TaskStates.Ready && e.Ts <= card.IntegratedAt.UtcDateTime)
-            .Select(e => (DateTime?)e.Ts).Min()
+        var ready = card.LaneMoves.Where(move => move.To == TaskStates.Ready && move.At <= card.IntegratedAt.UtcDateTime)
+            .Select(move => (DateTime?)move.At).Min()
             ?? (card.Forecast.ReadyEntryAt == default ? (DateTime?)null : card.Forecast.ReadyEntryAt);
         return ready is null ? null : Math.Max(0, (card.IntegratedAt.UtcDateTime - ready.Value).TotalHours);
     }

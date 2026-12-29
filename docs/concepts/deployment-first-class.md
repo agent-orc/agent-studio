@@ -400,6 +400,12 @@ and the way of Agent Studio itself, which has no Beta, in
 while quick changes are open
 ([the figure and both settings](../operations/quick-changes.md#how-sure-the-live-version-is)).
 
+`quickScope` defaults to `interface` for both new projects and older files.
+When `isStudio` is true the Owner can also choose `interface-and-server` for
+[small server changes](../operations/quick-changes.md#quick-server-changes).
+The target still depends on `quickChanges`. Studio audits a scope change with
+the other deploy settings.
+
 `quickChangesNote` says why no quick change can go live. For `beta` it speaks about
 the declared Beta, for `beta-and-master` about the declared Master:
 
@@ -499,15 +505,17 @@ decided.
 
 The following operations use `/api/projects/{projectName}/deploy` as their base.
 
-- `GET /settings` returns `{deployClass, holdAutomatic, quickChanges,
+- `GET /settings` returns `{deployClass, holdAutomatic, quickChanges, quickScope, isStudio,
   quickChangesNote, betaReleaseBy, quickChangeGoal, quickChangeHoldLine, canEdit}`. `quickChangesNote` is null for `off` and when the
   declared Beta, or for `beta-and-master` the declared Master, has static files. In the project of Studio itself it is null only while `studio-quick` asks for work, also for `off`. Unknown projects return 404. `canEdit` reflects the authenticated Owner role.
-- `PUT /settings` accepts `{deployClass?, holdAutomatic?, quickChanges?,
+- `PUT /settings` accepts `{deployClass?, holdAutomatic?, quickChanges?, quickScope?,
   betaReleaseBy?, quickChangeGoal?, quickChangeHoldLine?}` and returns
-  `{deployClass, holdAutomatic, quickChanges, quickChangesNote, betaReleaseBy,
+  `{deployClass, holdAutomatic, quickChanges, quickScope, isStudio, quickChangesNote, betaReleaseBy,
   quickChangeGoal, quickChangeHoldLine}`. Only K1, K2 and K3, only `off`, `beta` and
   `beta-and-master`, and only `owner` and `release-manager`, are accepted (400
-  otherwise). The goal and the hold line are whole numbers from 50 to 99, and the
+  otherwise). An unknown scope or `interface-and-server` for a project other than
+  the running installation returns 400. The goal and the hold line are whole
+  numbers from 50 to 99, and the
   hold line is lower than the goal (400 otherwise). An omitted value keeps the current one. Only a signed-in Owner may change
   settings (403 otherwise). A changed value and its actor, timestamp and old
   and new values are saved atomically.

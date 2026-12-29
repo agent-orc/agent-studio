@@ -162,6 +162,26 @@ public sealed class QuickCheckTransportTests : IDisposable
         await _worker;
     }
 
+    [Fact]
+    public async Task An_empty_affected_selection_is_a_red_check_with_a_reason()
+    {
+        CommitScript(PassingScript);
+        var folder = Directory.CreateDirectory(Path.Combine(Repository, "backend", "Features", "Board"));
+        File.WriteAllText(Path.Combine(folder.FullName, "Title.cs"), "class Title { }");
+        var commit = CommitScript(PassingScript);
+        var outputs = Outputs();
+        var outcome = await PumpAsync(Transport(Pull(), outputs).RunAsync(Request(commit), null,
+            _ => { }, CancellationToken.None));
+
+        var result = Assert.IsType<BuildTestGateResult>(outcome.Result);
+        Assert.Equal(BuildTestGateVerdict.Fail, result.Verdict);
+        Assert.False(result.IsInfrastructureFailure);
+        var verdict = QuickCheckPolicy.Decide(commit, outcome, outputs.Read(outcome.RunId!));
+        Assert.False(verdict.Green);
+        Assert.Equal("affected", verdict.FailedStep);
+        Assert.Contains("no affected tests", verdict.Reason);
+    }
+
     private string CommitScript(string script)
     {
         Directory.CreateDirectory(Path.Combine(Repository, "scripts"));

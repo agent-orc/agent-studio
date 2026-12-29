@@ -74,7 +74,12 @@ internal static class AtomicFilePublication
     /// then rename) but skip the file and directory fsync. Work that runs in
     /// another flow, such as a request a test host serves, still flushes.
     /// </summary>
-    internal static void SuspendDiskFlushForTests() => DiskFlushSuspended.Value = true;
+    internal static IDisposable SuspendDiskFlushForTests()
+    {
+        var previous = DiskFlushSuspended.Value;
+        DiskFlushSuspended.Value = true;
+        return new RestoreScope(() => DiskFlushSuspended.Value = previous);
+    }
 
     // Flow-local injection exercises syscall failures without changing other writers.
     internal static IDisposable OverrideDirectoryOperationsForTests(

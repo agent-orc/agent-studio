@@ -733,6 +733,9 @@ public sealed partial class RemoteTaskRunner
         var lease = slot.Lease;
         var containerSpool = WorkContainerResultSpool.For(slot);
         var containerAttempt = containerSpool.OwnsAttempt;
+        // A reattached or imported worker may already have produced output. A fresh
+        // claim owns preparation only until Start returns, even if saving its PID fails.
+        var preparingWorker = !reattach && !containerAttempt;
         var containerOwner = WorkResultOwner.From(slot);
         Task DiscardContainerAsync(CancellationToken ct) =>
             WorkContainerExecutor.RecoverPendingResultAsync(_options.StateDir, containerOwner, slot.BaseSha, ct,
@@ -899,7 +902,8 @@ public sealed partial class RemoteTaskRunner
                     stopRun,
                     shutdown,
                     daemonShutdown,
-                    heartbeat);
+                    heartbeat,
+                    onWorkerStarted: () => preparingWorker = false);
             outcome = execution.Outcome;
             outcomeDecision = execution.Decision;
             outputLines = execution.OutputLines;
@@ -1262,8 +1266,67 @@ public sealed partial class RemoteTaskRunner
             _log($"{ProjectDefinitionIssueText.CardDefinitionInvalid} task={taskKey} {ex.Message}");
             return 1;
         }
-        catch (RemoteClaimPreparationException ex)
+        catch (RunnerResultsPreparationException ex)
         {
+            releaseOnly = true;
+            handedBack = true;
+            infrastructureFailureCode = "runner-results-handling-failed";
+            infrastructureFailureDetail = $"{OneLine(ex.Message)}; host={_options.Hostname}";
+            _log($"remote-results-preparation-failed task={taskKey} {infrastructureFailureDetail}");
+            return 1;
+        }
+        catch (WorktreeSalvageException ex)
+        {
+            if (workspace.HasUnretainedResultPushReceipt)
+            {
+                teardownAttempted = true;
+                return 1;
+            }
+            var latestSlot = _state.LoadAll().FirstOrDefault(item =>
+                                 string.Equals(item.AttemptId, slot.AttemptId, StringComparison.Ordinal))
+                             ?? slot;
+            if (!heartbeat.LeaseLost && ShouldReleasePrelaunchSalvageFailure(
+                    _client.UsesDurableTaskServer, reattach,
+                    latestSlot.Phase, latestSlot.ProcessId, latestSlot.ProcessStartedAtUtc))
+            {
+                // Preparation tried to salvage a checkout before any agent
+                // process started. There is no result to recover from the
+                // outbox, so release the lease with the same bounded budget as
+                // other infrastructure failures.
+                releaseOnly = true;
+                handedBack = true;
+                teardownAttempted = true;
+                (infrastructureFailureCode, infrastructureFailureDetail) =
+                    PrelaunchSalvageRelease(ex, _options.Hostname);
+                _log($"remote-prelaunch-salvage-failed task={taskKey} " +
+                    $"branch={ex.Branch} {infrastructureFailureDetail}");
+                return 1;
+            }
+            if (outbox is not null && ex.PushProtection is null && !ex.PushRetryExhausted)
+            {
+                outbox.RecordHandoffState("transfer-recovery");
+                await ReportOutboxSafeAsync(outbox, CancellationToken.None);
+                _log($"result transfer remains recoverable without a new coding attempt: {ex.Message}");
+                return 4;
+            }
+            if (TryDeferUnverifiedPublication(ex))
+                return 5;
+            handedBack = await ReportUnsecuredWorktreeAsync(taskKey, lease, ex, outbox, outcomeDecision);
+            return 1;
+        }
+        catch (TaskServerException ex) when (outbox is null && IsDisplacedCompletion(ex.ErrorCode))
+        {
+            finalizationDeferred = true;
+            DiscardDisplacedFinalization(slot, ex.ErrorCode!, ex.Message);
+            return 3;
+        }
+        catch (Exception failure) when (failure is RemoteClaimPreparationException
+            || ShouldReportPreparationFailure(preparingWorker, heartbeat.LeaseLost,
+                heartbeat.StopRequest is not null, shutdown.IsCancellationRequested, daemonShutdown.IsCancellationRequested))
+        {
+            var ex = failure as RemoteClaimPreparationException
+                ?? new RemoteClaimPreparationException(
+                    DescribePreparationFailure(DescribeTransportFault(failure)), failure);
             if (ex.InnerException is PhysicalLaunchException launchFailure)
                 _client.HoldPhysicalLaunch(launchFailure.Grant.AllocationVersion, launchFailure.Message);
             outcome = new RunOutcome(RunOutcomeKind.EnvironmentFailure, ex.Message);
@@ -1324,60 +1387,6 @@ public sealed partial class RemoteTaskRunner
                 }
             }
             return 1;
-        }
-        catch (RunnerResultsPreparationException ex)
-        {
-            releaseOnly = true;
-            handedBack = true;
-            infrastructureFailureCode = "runner-results-handling-failed";
-            infrastructureFailureDetail = $"{OneLine(ex.Message)}; host={_options.Hostname}";
-            _log($"remote-results-preparation-failed task={taskKey} {infrastructureFailureDetail}");
-            return 1;
-        }
-        catch (WorktreeSalvageException ex)
-        {
-            if (workspace.HasUnretainedResultPushReceipt)
-            {
-                teardownAttempted = true;
-                return 1;
-            }
-            var latestSlot = _state.LoadAll().FirstOrDefault(item =>
-                                 string.Equals(item.AttemptId, slot.AttemptId, StringComparison.Ordinal))
-                             ?? slot;
-            if (!heartbeat.LeaseLost && ShouldReleasePrelaunchSalvageFailure(
-                    _client.UsesDurableTaskServer, reattach,
-                    latestSlot.Phase, latestSlot.ProcessId, latestSlot.ProcessStartedAtUtc))
-            {
-                // Preparation tried to salvage a checkout before any agent
-                // process started. There is no result to recover from the
-                // outbox, so release the lease with the same bounded budget as
-                // other infrastructure failures.
-                releaseOnly = true;
-                handedBack = true;
-                teardownAttempted = true;
-                (infrastructureFailureCode, infrastructureFailureDetail) =
-                    PrelaunchSalvageRelease(ex, _options.Hostname);
-                _log($"remote-prelaunch-salvage-failed task={taskKey} " +
-                    $"branch={ex.Branch} {infrastructureFailureDetail}");
-                return 1;
-            }
-            if (outbox is not null && ex.PushProtection is null && !ex.PushRetryExhausted)
-            {
-                outbox.RecordHandoffState("transfer-recovery");
-                await ReportOutboxSafeAsync(outbox, CancellationToken.None);
-                _log($"result transfer remains recoverable without a new coding attempt: {ex.Message}");
-                return 4;
-            }
-            if (TryDeferUnverifiedPublication(ex))
-                return 5;
-            handedBack = await ReportUnsecuredWorktreeAsync(taskKey, lease, ex, outbox, outcomeDecision);
-            return 1;
-        }
-        catch (TaskServerException ex) when (outbox is null && IsDisplacedCompletion(ex.ErrorCode))
-        {
-            finalizationDeferred = true;
-            DiscardDisplacedFinalization(slot, ex.ErrorCode!, ex.Message);
-            return 3;
         }
         catch (Exception ex) when (
             heartbeat.StopRequest is null && !heartbeat.LeaseLost && !daemonShutdown.IsCancellationRequested
@@ -1627,6 +1636,10 @@ public sealed partial class RemoteTaskRunner
         }
     }
 
+    internal static bool ShouldReportPreparationFailure(
+        bool preparingWorker, bool leaseLost, bool stopRequested, bool shuttingDown, bool daemonStopping)
+        => preparingWorker && !leaseLost && !stopRequested && !shuttingDown && !daemonStopping;
+
     internal static bool ShouldReleasePrelaunchSalvageFailure(
         bool usesDurableTaskServer, bool reattach, string phase,
         int? processId, DateTime? processStartedAtUtc)
@@ -1714,7 +1727,7 @@ public sealed partial class RemoteTaskRunner
         DurableRunOutbox? outbox, ArtifactTransferLimitsResponse artifactLimits,
         CancellationTokenSource stopRun,
         CancellationToken shutdown, CancellationToken daemonShutdown,
-        LeaseHeartbeat heartbeat)
+        LeaseHeartbeat heartbeat, Action onWorkerStarted)
     {
         var taskKey = slot.TaskKey;
         var lease = slot.Lease;
@@ -1928,9 +1941,14 @@ public sealed partial class RemoteTaskRunner
                 skillPreface,
                 DurableAgentProcess.WebAccessLevel(_options, runSpec, invocation.CliType, taskKey) == RunWebAccess.ReadOnly
                     ? workspace.RepoPath : null);
+            var missingAttachments = new List<string>();
             var attachments = await TaskAttachmentMaterializer.MaterializeAsync(
                 _client, taskKey, (runSpec?.FollowUp?.Prompt ?? "") + "\n" + runSpec?.ModeFraming,
-                workspace.RepoPath, artifactLimits.MaxRequestBodyBytes, shutdown);
+                workspace.RepoPath, artifactLimits.MaxRequestBodyBytes, shutdown, name =>
+                {
+                    _log($"[runner] task={taskKey} attachment={name} unavailable (404)");
+                    missingAttachments.Add(name);
+                });
             if (attachments.Count > 0)
                 shipper.Add("system", $"[runner] materialized {attachments.Count} continuation attachment(s) in the workspace");
             shipper.Add("system", acknowledgedFollowUp is null
@@ -2000,6 +2018,12 @@ public sealed partial class RemoteTaskRunner
                 slot = _state.Save(slot with { InputSessionId = null, ResumeDecision = "fresh-run",
                     ResumeRejectionReason = "diagnostic-route-or-result-changed" });
             shipper.Add("system", $"[runner] diagnostic-continuation decision={slot.ResumeDecision} reason={slot.ResumeRejectionReason ?? "none"}");
+        }
+        foreach (var name in missingAttachments)
+        {
+            var notice = $"\n\nThe attachment {name} is unavailable.";
+            prompt += notice;
+            if (mechanicalPrompt is not null) mechanicalPrompt += notice;
         }
         if (needsConflictEdits)
         {
@@ -2126,6 +2150,7 @@ public sealed partial class RemoteTaskRunner
         {
             throw new RemoteClaimPreparationException(DescribePreparationFailure(ex), ex);
         }
+        onWorkerStarted();
         slot = _state.Save(slot with
         {
             ProcessId = process.ProcessId,
@@ -3781,7 +3806,7 @@ public sealed partial class RemoteTaskRunner
             .Replace('\r', ' ')
             .Replace('\n', ' ')
             .Trim();
-        var line = $"{status}{sanitized}";
+        var line = CredentialRedactor.Redact($"{status}{sanitized}");
         return line.Length <= 300 ? line : line[..300];
     }
 

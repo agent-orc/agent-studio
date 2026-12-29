@@ -82,7 +82,7 @@ const HIDDEN_BY_KIND: Readonly<Record<string, ReadonlySet<string>>> = {
   [TIMELINE_KIND.executionContext]: new Set([
     'cli', 'source', 'sources', 'sourceItems', 'mcp', 'model', 'thinkingLevel', 'permissionMode',
   ]),
-  [TIMELINE_KIND.laneChanged]: new Set(['from', 'to']),
+  [TIMELINE_KIND.laneChanged]: new Set(['from', 'to', 'designDecisionIds', 'designDecisionReason']),
   // The summary names both lanes and the branch.
   [TIMELINE_KIND.integrationWithdrawn]: new Set(['from', 'to', 'integrationBranch', 'stage']),
   // `released` is the title; the dependent key list is the audit value and stays.
@@ -332,6 +332,11 @@ export function timelineDecisionRecordLink(event: TaskTimelineEvent): { id: stri
   if (event.kind !== TIMELINE_KIND.distributionMove) return null;
   const id = clean(event.details?.['decisionRecordId']);
   return id && DECISION_RECORD_ID.test(id) ? { id, href: `#/decisions/${id.toUpperCase()}` } : null;
+}
+
+export function timelineDesignDecisionIds(event: TaskTimelineEvent): string[] {
+  return event.kind === TIMELINE_KIND.laneChanged
+    ? (event.details?.['designDecisionIds'] ?? '').split(',').filter(id => DECISION_RECORD_ID.test(id)) : [];
 }
 
 export function timelineDetailEntries(event: TaskTimelineEvent): TimelineDetailEntry[] {

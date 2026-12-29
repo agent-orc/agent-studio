@@ -104,6 +104,10 @@ public sealed class IamEndpointTests : IDisposable
         Assert.Equal(HttpStatusCode.Forbidden, (await bot.PostAsJsonAsync("/api/tags", new { name = "nope" })).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await bot.GetAsync("/api/auth/iam")).StatusCode);
 
+        var bindingPath = "/api/auth/iam/bindings/" + binding.GetProperty("id").GetString();
+        Assert.Equal(HttpStatusCode.Forbidden, (await bot.DeleteAsync(bindingPath)).StatusCode);
+        Assert.Contains(store.ReadIamSnapshot().Bindings, item => item.Id == binding.GetProperty("id").GetString());
+
         var revoke = await SendRawAsync(owner, HttpMethod.Delete,
             $"/api/auth/iam/service-accounts/{accountId}/tokens/{token.GetProperty("tokenId").GetString()}", csrf, null);
         Assert.Equal(HttpStatusCode.NoContent, revoke.StatusCode);

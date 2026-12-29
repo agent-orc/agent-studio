@@ -2110,7 +2110,7 @@ test('integration stage metrics show percentiles and unknowns in both themes and
 });
 
 quickWishFlow(1440, async (page, theme, install) => {
-  await openDeploy(page, fullMocks());
+  await openDeploy(page, fullMocks({ quotaAvailable: true }));
   await install();
   await setSettledTheme(page, theme);
 });

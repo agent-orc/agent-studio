@@ -256,6 +256,128 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
     }
 
     [Theory]
+    [InlineData(30, 3, "nightly")]
+    [InlineData(20, 3, "window")]
+    [InlineData(30, 8, "nightly")]
+    [InlineData(20, 8, "window")]
+    [InlineData(30, 2, "window")]
+    [InlineData(20, 2, "window")]
+    [InlineData(24, 3, "window")]
+    public async Task OnlyAnOverdueNightlyTakesTheNextTurnBeforeADueWindow(int age, int hour, string first)
+    {
+        var target = (await CreateProjectsAsync())[0];
+        using var host = new FakeHost([target]);
+        var clock = new FakeTimeProvider(Now.AddHours(hour - 3));
+        host.NightlyReceipt(target, clock.GetUtcNow().AddHours(-age), "red");
+        var scheduler = new PostMergeHostScheduler(() => Client(host), _root, () => 1, [], clock,
+            () => new(0.1, 0), _ => { });
+
+        await scheduler.TickAsync(default);
+
+        Assert.Equal(first, host.Placements.First().Kind);
+        Assert.Equal(hour == 3 || first == "nightly", host.Runs.Any(run => run.Status == "green" && run.Kind == "nightly"));
+    }
+
+    [Fact]
+    public async Task OverdueNightlyReservesCapacityWithoutBypassingTheLoadLimit()
+    {
+        var target = (await CreateProjectsAsync())[0];
+        using var host = new FakeHost([target]);
+        host.NightlyReceipt(target, Now.AddHours(-30), "green");
+        var wait = new ReservationWait(host, _root, target) { Load = 0.51 };
+        await wait.TickAsync();
+        Assert.DoesNotContain(host.Runs, run => run.Status == "running");
+        Assert.Contains("load/core", wait.Reservation);
+        Assert.Contains((target.ProjectId, "nightly"), host.Placements);
+        wait.Load = 0.5;
+        await wait.TickAsync();
+        Assert.Equal("nightly", host.Runs.First(run => run.Status == "running").Kind);
+        Assert.Null(wait.Reservation);
+    }
+
+    [Fact]
+    public async Task OverdueAttemptsSurviveRestartAndOnlyTwoCanStartPerUtcDay()
+    {
+        var target = (await CreateProjectsAsync())[0];
+        using var host = new FakeHost([target]) { NightlyInconclusive = true };
+        var clock = new FakeTimeProvider(Now.AddHours(5));
+        host.NightlyReceipt(target, clock.GetUtcNow().AddHours(-30), "green");
+        for (var poll = 1; poll <= 3; poll++)
+        {
+            var restarted = new PostMergeHostScheduler(() => Client(host), _root, () => 1, [], clock,
+                () => new(0.1, 0), _ => { });
+            await restarted.TickAsync(default);
+            Assert.Equal(Math.Min(poll, 2), host.Runs.Count(run => run.Kind == "nightly" && run.Status == "inconclusive"));
+            clock.Advance(TimeSpan.FromMinutes(10));
+        }
+        clock.Advance(TimeSpan.FromDays(1));
+        await new PostMergeHostScheduler(() => Client(host), _root, () => 1, [], clock,
+            () => new(0.1, 0), _ => { }).TickAsync(default);
+        Assert.Equal(3, host.Runs.Count(run => run.Kind == "nightly" && run.Status == "inconclusive"));
+    }
+
+    [Fact]
+    public async Task OverdueNightlyFinishesWhileWindowsKeepArriving()
+    {
+        var targets = await CreateProjectsAsync();
+        var window = targets[0];
+        var nightly = targets[1];
+        using var host = new FakeHost(targets);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var clock = new FakeTimeProvider(Now.AddHours(-1));
+        host.NightlyReceipt(nightly, Now.AddHours(-30), "red");
+        var scheduler = new PostMergeHostScheduler(() => Client(host), _root, () => 1, [], clock,
+            () => new(0.1, 0), _ => { })
+        {
+            CommandExecutor = async (_, token) =>
+            {
+                if (host.Runs.Last().Kind == "nightly" && started.TrySetResult())
+                    await release.Task.WaitAsync(token);
+                return (0, false, "");
+            },
+        };
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        await scheduler.TickAsync(stop.Token);
+        Assert.All(host.Placements, item => Assert.Equal("window", item.Kind));
+        host.Placements.Clear();
+        targets[1] = nightly with { NightlyPriority = true };
+        await MergeAsync();
+        clock.Advance(TimeSpan.FromHours(1));
+        var tick = scheduler.TickAsync(stop.Token);
+        try
+        {
+            Assert.Same(started.Task, await Task.WhenAny(started.Task, tick));
+            Assert.Equal((nightly.ProjectId, "nightly"), host.Placements.First());
+            for (var minute = 10; minute <= 30; minute += 10)
+            {
+                await MergeAsync();
+                clock.Advance(TimeSpan.FromMinutes(10));
+                Assert.Equal(window.ProjectId, await host.PlacementReleases.Reader.ReadAsync(stop.Token));
+                Assert.Contains("nightly", host.Observations[window.ProjectId].AdmissionReason);
+                Assert.False(tick.IsCompleted);
+            }
+        }
+        finally
+        {
+            release.TrySetResult();
+            await tick;
+        }
+        Assert.Contains(host.Runs, run => run.Project == nightly.Project && run.Kind == "nightly" && run.Status == "green"
+            && run.StartedAtUtc == Now);
+        await scheduler.TickAsync(stop.Token);
+        Assert.Contains(host.Runs, run => run.Project == window.Project && run.Kind == "window" && run.Status == "green"
+            && run.StartedAtUtc >= Now);
+
+        async Task MergeAsync()
+        {
+            File.WriteAllText(Path.Combine(window.RepositoryUrl, "merge.txt"), Guid.NewGuid().ToString());
+            await Git(window.RepositoryUrl, "add", ".");
+            await Git(window.RepositoryUrl, "commit", "--quiet", "-m", "next integration");
+        }
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task DueWindowUsesGateOrTakesPriorityOverLocalNightly(bool gateConnected)
@@ -268,6 +390,7 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
             HoldNightlyFor = nightlyProject.ProjectId,
             WindowGateProject = gateConnected ? windowProject.ProjectId : null,
         };
+        host.NightlyReceipt(nightlyProject, Now.AddHours(-20), "red");
         var clock = new FakeTimeProvider(Now.AddHours(-1));
         var stateRoot = Path.Combine(_root, "state");
         var logs = new ConcurrentQueue<string>();
@@ -1006,6 +1129,11 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
         public bool HoldPlacementOnce { get; init; }
         public TaskCompletionSource PlacementEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource<HttpResponseMessage> _neverPlacement = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public bool NightlyInconclusive { get; init; }
+        public void NightlyReceipt(PostMergeProjectTarget project, DateTimeOffset at, string status)
+            => Runs.Enqueue(new(Guid.NewGuid().ToString("N"), project.Project, "nightly", new string('a', 40),
+                null, null, null, 0, [], [], status, at, at.AddMinutes(30)));
+
         public string? HoldNightlyFor { get; init; }
         public string? WindowGateProject { get; init; }
         public TaskCompletionSource FirstRunStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1090,6 +1218,8 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
             if (request.Headers.Contains("X-Post-Merge-Operation"))
                 return Json(new { Fence = 1, ExpiresAtUtc = Now.AddHours(1) });
             var run = (await request.Content!.ReadFromJsonAsync<PostMergeRunRecord>(ct))!;
+            if (NightlyInconclusive && run.Kind == "nightly" && run.Status == "green")
+                run = run with { Status = "inconclusive" };
             Runs.Enqueue(run);
             if (HoldFirstRun && Runs.Count == 1 || run.Kind == "nightly" && run.Status == "running" && project == HoldNightlyFor)
             {

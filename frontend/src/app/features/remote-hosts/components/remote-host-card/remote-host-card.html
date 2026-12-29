@@ -205,11 +205,11 @@
             </ul>
           }
           @if (h.serviceRole !== 'review' && h.serviceRole !== 'deploy') { <app-git-token-capability mode="warning" [status]="h.gitPushStatus" [detail]="h.gitPushDetail" /> }
-          <app-capability-health [host]="h" [focusCapability]="linkedCapability()"
+          <app-capability-health [host]="h" [focusCapability]="link()?.capability ?? null"
             (reprobe)="capabilityReprobe.emit({ id: h.id, capability: $event })" />
           }
         </section>
-        <section class="detail" appHostCredentials [host]="h" [now]="now()"></section>
+        <section class="detail" appHostCredentials [host]="h" [now]="now()" [expanded]="isSectionExpanded('credentials')" (expandedChange)="toggleSection('credentials')"></section>
         <section class="detail" data-testid="remote-host-detail-section-capacity">
           <app-remote-host-detail-summary label="Capacity and leases" [summary]="capacitySummary()"
             testId="remote-host-detail-toggle-capacity" [expanded]="isSectionExpanded('capacity')"

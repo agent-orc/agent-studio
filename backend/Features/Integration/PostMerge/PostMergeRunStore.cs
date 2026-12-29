@@ -186,6 +186,35 @@ public sealed class PostMergeRunStore
     }
 
     /// <summary>
+    /// AGT-5683: asks for a fresh run of the requested tip for held quarantines and counts the request
+    /// in the same write, so no restart separates the two. Returns null when another request or a run came first.
+    /// </summary>
+    internal PostMergeProjectState? RequestQuarantineCheck(string projectId, string requestedBy,
+        Func<PostMergeProjectState, PostMergeQuarantineCheckRequest?> decide)
+    {
+        lock (_gate)
+        {
+            var state = ReadLocked(projectId);
+            if (state.FreshRun is not null || state.ActiveRun is not null) return null;
+            if (decide(state) is not { } request) return null;
+            state = WithFreshRun(state, requestedBy, request.Reason, request.RequestedAtUtc, liftedRunId: null, request.TipSha) with
+                { QuarantineCheckRequests = [.. state.QuarantineCheckRequests.TakeLast(15), request] };
+            WriteLocked(projectId, state);
+            return state;
+        }
+    }
+
+    internal void SetQuarantineChecks(string projectId, IReadOnlyList<PostMergeQuarantineCheck> checks)
+    {
+        lock (_gate)
+        {
+            var state = ReadLocked(projectId);
+            if (JsonSerializer.Serialize(state.QuarantineChecks, Json) == JsonSerializer.Serialize(checks, Json)) return;
+            WriteLocked(projectId, state with { QuarantineChecks = checks });
+        }
+    }
+
+    /// <summary>
     /// AGT-4760: the owner's "Lift develop stop: environment fault". In one write it records the
     /// lift, marks the run as an environment fault, resolves the incidents that sustained the
     /// stop, clears the stop and requests a fresh measurement. The red receipt stays unchanged.
@@ -224,9 +253,9 @@ public sealed class PostMergeRunStore
     }
 
     private static PostMergeProjectState WithFreshRun(PostMergeProjectState state, string requestedBy, string reason,
-        DateTimeOffset now, string? liftedRunId)
+        DateTimeOffset now, string? liftedRunId, string? knownTip = null)
     {
-        var tip = state.PendingWindow?.TipSha ?? state.LastWindowTipSha ?? state.Runs.LastOrDefault()?.TipSha
+        var tip = knownTip ?? state.PendingWindow?.TipSha ?? state.LastWindowTipSha ?? state.Runs.LastOrDefault()?.TipSha
             ?? throw new InvalidOperationException("No develop tip has been observed yet.");
         return state with
         {

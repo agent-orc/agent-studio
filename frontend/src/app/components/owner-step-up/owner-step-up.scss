@@ -41,4 +41,9 @@ input { @include m.form-control('sm'); }
 
 @media (max-width: 640px) {
   :host(.touch-size-on-phone) { @include touch-size; }
+
+  :host(.device-setup) {
+    label { flex-basis: 100%; }
+    .btn { min-height: var(--studio-target-coarse-min); }
+  }
 }

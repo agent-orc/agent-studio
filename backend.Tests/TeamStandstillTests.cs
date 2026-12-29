@@ -23,7 +23,7 @@ public sealed class TeamStandstillTests : TeamMemberEndpointsTests
     [Fact]
     public async Task An_ended_grant_raises_one_item_and_the_renewal_clears_it_at_once()
     {
-        using var factory = BuildFactory();
+        using var factory = BuildOwnerFactory();
         var team = await TeamAsync(factory, Warden, "cost-controller");
         _clock.SetUtcNow(End(factory, team, Warden).AddMinutes(1));
 
@@ -57,7 +57,7 @@ public sealed class TeamStandstillTests : TeamMemberEndpointsTests
     [InlineData(25, false)]
     public async Task A_grant_is_announced_24_hours_before_its_end_by_one_item_only(int hours, bool announced)
     {
-        using var factory = BuildFactory();
+        using var factory = BuildOwnerFactory();
         var team = await TeamAsync(factory, Warden);
         _clock.SetUtcNow(End(factory, team, Warden).AddHours(-hours));
 
@@ -74,7 +74,7 @@ public sealed class TeamStandstillTests : TeamMemberEndpointsTests
     [Fact]
     public async Task One_ended_grant_among_five_members_is_named_and_a_deactivated_member_is_not()
     {
-        using var factory = BuildFactory();
+        using var factory = BuildOwnerFactory();
         var team = await TeamAsync(factory, Warden);
         var end = End(factory, team, Warden);
         _clock.Advance(TimeSpan.FromDays(3));
@@ -95,7 +95,7 @@ public sealed class TeamStandstillTests : TeamMemberEndpointsTests
     [Fact]
     public async Task Three_failed_sessions_in_a_row_raise_the_item_and_a_completed_one_clears_it()
     {
-        using var factory = BuildFactory();
+        using var factory = BuildOwnerFactory();
         var team = await TeamAsync(factory, Warden);
         RunSession(factory, team, success: true);
         var completed = Now;
@@ -119,7 +119,7 @@ public sealed class TeamStandstillTests : TeamMemberEndpointsTests
     [Fact]
     public async Task An_ended_grant_and_failed_sessions_give_one_item_with_two_sentences()
     {
-        using var factory = BuildFactory();
+        using var factory = BuildOwnerFactory();
         var team = await TeamAsync(factory, Warden);
         for (var run = 0; run < 3; run++) RunSession(factory, team, success: false);
         _clock.SetUtcNow(End(factory, team, Warden).AddMinutes(1));
@@ -133,7 +133,7 @@ public sealed class TeamStandstillTests : TeamMemberEndpointsTests
     [Fact]
     public async Task A_person_of_a_project_sees_the_item_without_the_right_and_the_route_refuses_the_renewal()
     {
-        using var factory = BuildFactory();
+        using var factory = BuildOwnerFactory();
         var team = await TeamAsync(factory, Warden);
         _clock.SetUtcNow(End(factory, team, Warden).AddMinutes(1));
         using var member = Viewer(factory, "member", "alpha");
@@ -149,7 +149,7 @@ public sealed class TeamStandstillTests : TeamMemberEndpointsTests
     [Fact]
     public async Task Consecutive_sessions_that_wait_for_the_same_reason_share_one_row()
     {
-        using var factory = BuildFactory();
+        using var factory = BuildOwnerFactory();
         var team = await TeamAsync(factory, Warden);
         RunSession(factory, team, success: true);
         var member = Member(factory, team, Warden);
