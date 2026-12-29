@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch for a checked server change from Studio
+
+[Path]
+PathExists=/var/lib/agent-studio-quick/pending
+Unit=studio-quick-server-dispatch.service
+
+[Install]
+WantedBy=multi-user.target
