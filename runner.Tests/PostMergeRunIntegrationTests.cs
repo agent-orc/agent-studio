@@ -1162,6 +1162,58 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
     }
 
     [Fact]
+    public async Task TheCustodyOfASuppliedJournalCountsFromItsRecordedStart()
+    {
+        var fixture = DurableFixture();
+        using var http = fixture.Http;
+        fixture.Transport.RejectRenewal = true;
+        // The run started a minute ago, so 60 of the 120 seconds are left and the margin of the rest is 15.
+        var clock = new FakeTimeProvider(Now.AddMinutes(1));
+        var begun = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var worker = DurableWorker(http, [], clock: clock, executor: async (_, ct) =>
+        {
+            begun.SetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            return (0, false, "");
+        });
+        var execution = worker.ExecuteJournalAsync(fixture.Journal, default);
+        await begun.Task.WaitAsync(TimeSpan.FromSeconds(60));
+        clock.Advance(TimeSpan.FromSeconds(45));
+
+        var failure = await Assert.ThrowsAsync<TimeoutException>(() => execution.WaitAsync(TimeSpan.FromSeconds(60)));
+        Assert.StartsWith("run custody renewal failed: attempts: 1, last success 45 s ago", failure.Message);
+        Assert.True(clock.GetUtcNow() < Now + PostMergeCustodyPolicy.LeaseDuration);
+    }
+
+    [Theory]
+    // The whole command is repeated, or only its failed test; the repeat passes or fails again.
+    [InlineData("suite", true)]
+    [InlineData("suite", false)]
+    [InlineData("dotnet test a.csproj --no-build", true)]
+    [InlineData("dotnet test a.csproj --no-build", false)]
+    public async Task ARepeatedVerdictKeepsItsSuiteInTheTerminalReceipt(string command, bool recovers)
+    {
+        var fixture = DurableFixture(routine: command);
+        using var http = fixture.Http;
+        var calls = new List<string>();
+        Task<(int, bool, string)> Execute(string executed, CancellationToken _)
+        {
+            calls.Add(executed);
+            return Task.FromResult(executed == "build" || recovers && calls.Count > 2
+                ? (0, false, "") : (1, false, "  Failed Product.Tests.One [1 ms]"));
+        }
+        await DurableWorker(http, calls, executor: Execute).ExecuteJournalAsync(fixture.Journal, default);
+
+        Assert.Equal(command != "suite", calls[2].Contains("--filter", StringComparison.Ordinal));
+        var receipt = Assert.Single(new PostMergeRunStore(fixture.StoreRoot).Read("PROJ-002").Runs);
+        Assert.Equal(recovers ? "green" : "red", receipt.Status);
+        var verdict = Assert.Single(receipt.Verdicts, verdict => verdict.Command == command);
+        Assert.True(verdict.Retried);
+        Assert.Equal("routine", verdict.SuiteId);
+        Assert.Equal(recovers ? null : "routine", receipt.Failure?.SuiteId);
+    }
+
+    [Fact]
     public async Task InterruptedRunWithShardsDeliversTheResultsOfItsFinishedCommands()
     {
         const string command = "dotnet test a.csproj --no-build";
