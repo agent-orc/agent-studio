@@ -182,9 +182,7 @@ internal static class StudioDecisionEndpoints
                 message = "Choose a valid outcome and write a reason of up to 1,600 characters." });
 
         var design = record.Timeline[0].DesignGrounds;
-        var ownerEscalation = (design is { Shadow: false } || record.Timeline[0].ProdPromotion is not null
-                || record.Timeline[0].BetaRelease is not null)
-            && record.Timeline.Last() is { TeamDecision.Role: TeamDecisionCoordinator.Outcome, Choice: null };
+        var ownerEscalation = record.EscalatedToOwner();
         if (record.Timeline.Count == request.ExpectedSteps
             && (record.Status == StudioDecisionStatuses.Open && !ownerEscalation || record.Choice == choice))
             return Results.Conflict(new { error = "decision-override-unavailable", message = "A settled decision needs a different outcome." });
@@ -252,7 +250,14 @@ internal static class StudioDecisionEndpoints
             .Where(record => record.Status == StudioDecisionStatuses.Open && CanRead(viewer, record, projects))
             .Select(record => new TeamDecisionEntry(record.Id, record.Question, record.Timeline[0].Kind, record.Timeline[0].AtUtc, true, 0, null)
                 { Status = record.Status, AddresseeKind = "owner" });
-        return team.Concat(reverts).Concat(own)
+        var design = (owner ? store.OpenDesignDecisions() : [])
+            .Where(record => CanRead(viewer, record, projects)
+                && record.Timeline[0].DesignGrounds is { Shadow: false }
+                && record.Status == StudioDecisionStatuses.Open && record.EscalatedToOwner())
+            .Select(record => new TeamDecisionEntry(record.Id, record.Question, DesignReviewDecisions.GroundsStep,
+                record.Timeline[0].AtUtc, true, 0, null)
+                { Status = record.Status, AddresseeKind = "owner" });
+        return team.Concat(reverts).Concat(own).Concat(design)
             .OrderByDescending(entry => entry.Pinned).ThenByDescending(entry => entry.AtUtc).ToArray();
     }
 

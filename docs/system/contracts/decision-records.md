@@ -411,3 +411,13 @@ Use the current timeline count as `expectedSteps` and send `choice` and
 the record's cited rules. An invalid rule yields HTTP 400
 `invalid-design-waiver`. A successful reply returns the updated Decision
 Record. Acceptance reads that record for the same delivery.
+
+An active design decision can wait in Human Review after a passing review
+and successful publication. The move into Human Review records the blocking
+IDs in `lane_changed.details.designDecisionIds` (comma-separated) and the
+questions in `designDecisionReason`. Earlier events omit both details.
+The Owner sees open referrals pinned on the Decision Desk through
+`GET /api/decision-records/team-changes` with kind `design-review-grounds`,
+`status: "open"` and `addresseeKind: "owner"`. The question links to
+`#/decisions/{id}`, where the record supplies the options. A saved outcome
+removes the open row. Shadow decisions stay advisory.

@@ -11,10 +11,10 @@ public partial class ReviewDecisionOrchestratorTests
 {
     [Theory]
     [Trait("Category", "MachineBound")]
-    [InlineData(true, TaskStates.HumanReview)]
-    [InlineData(false, TaskStates.AutoReview)]
-    public async Task Design_rule_change_is_recorded_before_acceptance_and_only_active_holds_the_lane(
-        bool shadow, string expectedState)
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Design_rule_change_is_recorded_and_a_pass_reaches_human_review_even_when_open(
+        bool shadow)
     {
         const string slug = "design-rule-change";
         var repo = SeedCitedReviewRepository(slug, DesignReviewReferences.RulesPath);
@@ -35,10 +35,13 @@ public partial class ReviewDecisionOrchestratorTests
 
         await orchestrator.TickOnceAsync(_workspace, default);
 
-        Assert.True(Directory.Exists(Path.Combine(_watchPath, expectedState, slug)));
+        Assert.True(Directory.Exists(Path.Combine(_watchPath, TaskStates.HumanReview, slug)));
         var record = Assert.Single(records.List("card", slug));
         Assert.Equal(DesignReviewDecisions.RuleChange, record.Timeline[0].DesignGrounds!.DecisionKind);
         Assert.Equal(shadow, record.Timeline[0].DesignGrounds!.Shadow);
+        Assert.Equal(!shadow, record.EscalatedToOwner());
+        Assert.Equal(!shadow, DesignReviewDecisions.Blocks(record));
+        Assert.Equal(StudioDecisionStatuses.Open, record.Status);
         Assert.Contains("+// Delivery under review.", record.Timeline[0].DesignGrounds!.Diff);
         Assert.Equal(TeamDecisionRight.OwnerOnly, record.Timeline[^1].TeamDecision!.Right);
     }

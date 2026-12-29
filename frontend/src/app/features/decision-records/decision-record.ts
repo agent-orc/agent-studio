@@ -41,6 +41,13 @@ interface DecisionStep {
   sensitivity?: string | null;
   /** AGT-4982: one step of a team decision flow. */
   teamDecision?: TeamDecisionStep | null;
+  designGrounds?: {
+    shadow: boolean;
+    decisionKind: string;
+    rules: { id: string; statement: string }[];
+    verdict?: string | null;
+    diff?: string | null;
+  } | null;
   /** AGT-4980: the Organisation department's expected effect of a change. */
   expectedEffect?: ExpectedEffect | null;
   /** AGT-4980: the Organisation department's verdict after the change's window closed. */
@@ -186,7 +193,7 @@ interface TeamHireApproval {
 export interface TeamDecisionEntry {
   id: string;
   question: string;
-  kind: 'team-change' | 'team-hire-approval' | 'revert-proposal' | 'team-chat-proposal';
+  kind: 'team-change' | 'team-hire-approval' | 'revert-proposal' | 'team-chat-proposal' | 'design-review-grounds';
   pinned: boolean;
   /** AGT-4980: status and addressee of a revert proposal. */
   status?: DecisionRecord['status'];

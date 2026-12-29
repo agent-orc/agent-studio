@@ -518,6 +518,9 @@ public static partial class TaskCrudEndpoints
             {
                 ReviewProjection = reviewProjection ?? withRuntime.Info.ReviewProjection,
                 ReviewEvidencePending = TaskDetailResources.ReviewEvidencePending(detail.Info, attemptAuthority),
+                DesignDecisions = detail.Info.State == TaskStates.HumanReview
+                    ? context.RequestServices.GetService<AgentStudio.Review.DesignReviewDecisions>()?.ForDelivery(detail.Info, attemptAuthority)
+                    : null,
             } };
             withRuntime = withRuntime with { Info = WithContractIntegration(
                 new[] { withRuntime.Info }.WithRecordedIntegrationFailure(integrationStatus).Single(),

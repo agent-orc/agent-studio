@@ -18,6 +18,7 @@ import { MemberButtonComponent } from '../../member-menu';
 import { TeamDecisionFlowComponent } from '../team-decision-flow/team-decision-flow.component';
 import { RevertProposalComponent } from '../revert-proposal/revert-proposal.component';
 import { MemberPresentationApprovalComponent, PRESENTATION_PROPOSAL } from '../../member-presentation';
+import { DecisionOverrideFormComponent } from '../decision-override-form/decision-override-form.component';
 import { ChangeWatchStepComponent } from '../change-watch-step/change-watch-step.component';
 
 @Component({
@@ -26,7 +27,7 @@ import { ChangeWatchStepComponent } from '../change-watch-step/change-watch-step
   imports: [DatePipe, TitleCasePipe, DecimalPipe, CurrencyPipe, JsonPipe, NgTemplateOutlet,
     LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, OwnerStepUpComponent, DecisionVersionsComponent,
     ChangeConsequencesComponent, ChangeComparisonComponent, ChangeEffectComponent, TeamDecisionFlowComponent,
-    RevertProposalComponent, ChangeWatchStepComponent, MemberButtonComponent, MemberPresentationApprovalComponent],
+    RevertProposalComponent, DecisionOverrideFormComponent, ChangeWatchStepComponent, MemberButtonComponent, MemberPresentationApprovalComponent],
   templateUrl: './decision-record-view.component.html',
   styleUrl: './decision-record-view.component.scss',
 })
@@ -47,11 +48,8 @@ export class DecisionRecordViewComponent {
     return record ? teamFlow(record) : null;
   });
   protected readonly teamVersions = computed(() => this.record()?.versions?.filter(version => version.kind === 'team') ?? []);
-  protected readonly replacement = signal('');
-  protected readonly reason = signal('');
+  protected readonly design = computed(() => this.record()?.timeline[0]?.designGrounds);
   protected readonly saving = signal(false);
-  protected readonly saveError = signal('');
-  protected readonly saved = signal(false);
   protected readonly approvalError = signal('');
   protected readonly verification = signal<StepUpTarget | null>(null);
   protected readonly teamChange = computed(() => this.record()?.timeline[0]?.teamChange);
@@ -70,11 +68,18 @@ export class DecisionRecordViewComponent {
   /** AGT-4979: a prompt or skill change offers a comparison run of its old and new version. */
   protected readonly isComparable = computed(() => this.record()?.timeline[0]?.kind === 'change'
     && ['prompt', 'skill'].includes(this.record()?.timeline[0]?.change?.objectKind ?? ''));
-  protected readonly alternatives = computed(() => this.record()?.options.filter(option => option.id !== this.record()?.choice) ?? []);
-  protected readonly showOverride = computed(() => this.context()?.canOverride && (this.record()?.status !== 'open'
-    || ['prod-promotion-grounds', 'beta-release-grounds'].includes(this.record()?.timeline[0]?.kind ?? '') && this.record()?.timeline.at(-1)?.teamDecision?.role === 'outcome')
+  protected readonly ownerEscalation = computed(() => {
+    const record = this.record();
+    const first = record?.timeline[0];
+    const last = record?.timeline.at(-1);
+    const eligible = first?.designGrounds?.shadow === false
+      || ['prod-promotion-grounds', 'beta-release-grounds'].includes(first?.kind ?? '');
+    return eligible && last?.teamDecision?.role === 'outcome' && !last.choice;
+  });
+  protected readonly showOverride = computed(() => this.context()?.canOverride
+    && (this.record()?.status !== 'open' || this.ownerEscalation())
     && !this.teamApproval() && !this.revertProposal() && (!this.teamChange() || this.record()?.status === 'decided')
-    && (this.alternatives().length > 0 || !this.record()?.options.length));
+    && (!this.record()?.options.length || this.record()?.options.some(option => option.id !== this.record()?.choice)));
   protected readonly visiblePlaces = computed(() => {
     const record = this.record();
     const context = this.context();
@@ -103,15 +108,12 @@ export class DecisionRecordViewComponent {
       const url = decisionRecordUrl(this.id());
       this.reloads();
       this.record.set(null);
+      this.saving.set(false);
       this.context.set(null);
       this.cost.set(null);
       this.error.set('');
       this.contextError.set(false);
       this.costError.set(false);
-      this.replacement.set('');
-      this.reason.set('');
-      this.saved.set(false);
-      this.saveError.set('');
       this.approvalError.set('');
       this.verification.set(null);
       const requests = new Subscription();
@@ -152,33 +154,6 @@ export class DecisionRecordViewComponent {
     const parts = [hours ? `${hours} h` : '', minutes % 60 ? `${minutes % 60} min` : '',
       seconds % 60 ? `${seconds % 60} s` : ''];
     return parts.filter(Boolean).join(' ');
-  }
-
-  protected saveOverride(): void {
-    const record = this.record();
-    const choice = this.teamChange() ? 'undo' : this.replacement().trim();
-    const reason = this.reason().trim();
-    if (!record || !this.showOverride() || this.saving() || !choice || choice === record.choice || !reason) return;
-    this.saving.set(true);
-    this.saved.set(false);
-    this.saveError.set('');
-    this.http.post<DecisionRecord>(decisionRecordUrl(record.id) + '/override', {
-      expectedSteps: record.timeline.length, choice, reason,
-    }).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
-      next: updated => {
-        if (this.record()?.id === record.id) {
-          this.record.set(updated);
-          this.replacement.set('');
-          this.reason.set('');
-          this.saved.set(true);
-        }
-        this.saving.set(false);
-      },
-      error: (error: HttpErrorResponse) => {
-        this.saving.set(false);
-        if (this.record()?.id === record.id) this.saveError.set(error.error?.message ?? 'The override could not be saved.');
-      },
-    });
   }
 
   protected approveHire(): void {

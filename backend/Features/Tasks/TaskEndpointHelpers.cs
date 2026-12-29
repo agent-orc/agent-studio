@@ -143,6 +143,12 @@ internal static class TaskEndpointHelpers
             error = outcome.Message,
             code = "magazine-publication-refused",
         }),
+        MoveJobStatus.DesignDecisionRequired => Results.Conflict(new
+        {
+            error = outcome.Message,
+            code = "design-decision-required",
+            decision = outcome.DesignDecision,
+        }),
         MoveJobStatus.IntegrationFailed when outcome.Message == "batch-gate-evidence-missing" =>
             Results.Conflict(new
             {
