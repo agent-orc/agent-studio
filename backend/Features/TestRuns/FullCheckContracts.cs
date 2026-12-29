@@ -13,6 +13,8 @@ public sealed record CheckFailureResponse(long TestId, string Suite, string Clas
 public sealed record TestObservationResponse(string RunId, DateTimeOffset FinishedAtUtc, string Outcome, double? DurationMs, string? Message);
 public sealed record TestStatisticsResponse(long TestId, string Suite, string ClassName, string Name, double TotalMs,
     double? TypicalMs, int RedCount);
+public sealed record TestStatisticsPageResponse(IReadOnlyList<TestStatisticsResponse> Items, int Total, int Page,
+    int PageSize, DateTimeOffset TimingFromUtc, DateTimeOffset TimingToUtc);
 public sealed record TestPageResponse<T>(IReadOnlyList<T> Items, int Total, int Page, int PageSize);
 public sealed record CheckDetailResponse(FullCheck Check, TestPageResponse<CheckSuite> Suites,
     TestPageResponse<CheckFailureResponse> RedTests, int StageCount, int StagePage);

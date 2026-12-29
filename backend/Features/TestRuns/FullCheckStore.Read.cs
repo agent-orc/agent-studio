@@ -106,23 +106,35 @@ public sealed partial class FullCheckStore
         });
     }
 
-    public TestPageResponse<TestStatisticsResponse> Statistics(string project, bool failedOnly, int page, int size)
+    public TestStatisticsPageResponse Statistics(string project, bool failedOnly, int page, int size)
     {
-        if (!File.Exists(path)) return new([], 0, page, size);
+        var to = clock.GetUtcNow();
+        var fromUtc = to.AddDays(-DetailDays);
+        if (!File.Exists(path)) return new([], 0, page, size, fromUtc, to);
         using var db = Open(readOnly: true);
         using var snapshot = db.BeginTransaction(deferred: true);
         using var query = Query(snapshot, project, """
             SELECT count(*) FROM tests t WHERE t.project=$project AND ($red=0 OR EXISTS
                 (SELECT 1 FROM observations WHERE test=t.id AND outcome=1));
-            SELECT t.id,t.suite,t.class,t.name,coalesce(sum(o.ms),0),avg(o.ms),sum(o.outcome=1)
-            FROM (SELECT * FROM tests t WHERE t.project=$project AND ($red=0 OR EXISTS
-                (SELECT 1 FROM observations WHERE test=t.id AND outcome=1))
-                ORDER BY suite,class,name LIMIT $limit OFFSET $offset) t
-            JOIN observations o ON o.test=t.id GROUP BY t.id ORDER BY t.suite,t.class,t.name;
+            WITH samples AS (
+                SELECT t.id,t.suite,t.class,t.name,o.outcome,
+                    CASE WHEN c.ended BETWEEN $from AND $to THEN o.ms END AS duration
+                FROM (SELECT * FROM tests t WHERE t.project=$project AND ($red=0 OR EXISTS
+                    (SELECT 1 FROM observations WHERE test=t.id AND outcome=1))
+                    ORDER BY suite,class,name LIMIT $limit OFFSET $offset) t
+                JOIN observations o ON o.test=t.id
+                JOIN checks c ON c.id=o.run
+            )
+            SELECT id,suite,class,name,coalesce(sum(duration),0),
+                CASE WHEN count(duration)>=5 THEN avg(duration) END,sum(outcome=1)
+            FROM samples GROUP BY id ORDER BY suite,class,name;
             """, page, size);
         query.Parameters.AddWithValue("$red", failedOnly);
-        return Page(query, page, size, reader => new TestStatisticsResponse(reader.GetInt64(0), reader.GetString(1),
+        query.Parameters.AddWithValue("$from", fromUtc.UtcTicks);
+        query.Parameters.AddWithValue("$to", to.UtcTicks);
+        var results = Page(query, page, size, reader => new TestStatisticsResponse(reader.GetInt64(0), reader.GetString(1),
             reader.GetString(2), reader.GetString(3), reader.GetDouble(4), Duration(reader, 5), reader.GetInt32(6)));
+        return new(results.Items, results.Total, page, size, fromUtc, to);
     }
 
     private static double? Duration(SqliteDataReader reader, int index) => reader.IsDBNull(index) ? null : reader.GetDouble(index);
