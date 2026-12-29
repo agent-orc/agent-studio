@@ -174,7 +174,11 @@ public sealed class QuickChangeLiveService(DeployService deploy, DeployStore sto
         }
         if (outcome.Kind == DeployOutcomeKind.Ok)
             logger.LogInformation("quick-change card={CardKey} release={Release} queued for {Target}", record.CardKey, outcome.Value!.Version, record.Target);
-        else if (outcome.Reason != DeployService.WaitForTarget)
+        else if (outcome.Reason == DeployService.WaitForTarget)
+        {
+            if (record.Reason != outcome.Error) Save(record, record.State, outcome.Error);
+        }
+        else
             Save(record, QuickChangeStates.Refused, outcome.Error);
     }
 
