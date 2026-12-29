@@ -11,13 +11,16 @@ public sealed record PostMergeRunRecord(
     double? StartLoadPerCore = null,
     int? StartOccupiedSlots = null)
 {
+    /// <summary>Optional test observations keyed by the exact verdict command.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, FullCheckReport>? Reports { get; init; }
+    public string? ExecutionHost { get; init; }
+    public string? ExecutionPlane { get; init; }
     /// <summary>
     /// RT-3 (AGT-3988): one verdict per test that failed in this run, with every
     /// attempt (initial, same-SHA repeat, last-green control, bisect points).
     /// Null on receipts of older runners.
     /// </summary>
-    public string? ExecutionHost { get; init; }
-    public string? ExecutionPlane { get; init; }
     public IReadOnlyList<PostMergeTestVerdict>? TestVerdicts { get; init; }
     /// <summary>
     /// The evidence of every further red suite when a nightly suite failed beside another suite;

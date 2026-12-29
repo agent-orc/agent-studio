@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -1168,12 +1169,33 @@ public sealed class PostMergeRunCommand
     {
         var directory = Path.Combine(_options.Checkout, ".post-merge-evidence");
         Directory.CreateDirectory(directory);
-        File.Move(JournalPath, Path.Combine(directory, _journal!.Owner + ".json"), overwrite: true);
+        lock (_journalGate)
+        {
+            for (var index = 0; index < _journal!.Commands.Count; index++)
+                if (_journal.Commands[index] is { Report: not null } command)
+                    _journal.Commands[index] = command with { Report = null };
+            SaveJournal();
+            File.Move(JournalPath, Path.Combine(directory, _journal.Owner + ".json"), overwrite: true);
+        }
     }
 
     private async Task DeliverTerminalAsync(CancellationToken ct)
     {
-        await Post(_journal!.Terminal!, ct);
+        var terminal = _journal!.Terminal!;
+        var reports = _journal.Commands.OfType<PostMergeHostCommand>()
+            .Where(item => item.Report is not null && terminal.Verdicts.Any(v => v.Command == item.Command))
+            .GroupBy(item => item.Command).ToDictionary(group => group.Key, group => group.First().Report!);
+        // Evidence can be larger than the normal receipt. A host enforcing a smaller
+        // request limit must still receive the original verdict.
+        try
+        {
+            await Post(reports.Count == 0 ? terminal : terminal with { Reports = reports }, ct);
+        }
+        catch (HttpRequestException ex) when (reports.Count > 0 && ex.StatusCode == HttpStatusCode.RequestEntityTooLarge)
+        {
+            _output.WriteLine("post-merge: receiving host declined the test reports");
+            await Post(terminal, ct);
+        }
         CleanupWorkspace(CommandWorkspace);
         lock (_journalGate)
         {
@@ -1687,6 +1709,10 @@ public sealed class PostMergeRunCommand
                 throw new PostMergeCheckpointException(reason);
         }
 
+        var prefix = "studio-full-" + Guid.NewGuid().ToString("N");
+        var suiteName = FullCheckReport.SuiteFor(command);
+        var directory = _testTemp ?? Path.GetTempPath();
+
         void Checkpoint(int exit, bool timedOut, string text)
         {
             var elapsed = (long)System.Diagnostics.Stopwatch.GetElapsedTime(begun).TotalMilliseconds;
@@ -1697,7 +1723,12 @@ public sealed class PostMergeRunCommand
             _lastEnvelope = fingerprint;
             if (fingerprint.Memory is { } sample) Observe(sample);
             var completed = new PostMergeHostCommand(command, input, sourceSha, exit, timedOut, text, elapsed,
-                _canaryObserved, _canaryFailed) { Memory = fingerprint.Memory };
+                _canaryObserved, _canaryFailed)
+            {
+                Memory = fingerprint.Memory,
+                Report = suiteName is null ? null : FullCheckReport.Collect(suiteName, directory, prefix,
+                    FullCheckReport.IsFrontend(command)),
+            };
             if (_journal is null)
             {
                 CheckPressure(completed);
@@ -1736,12 +1767,13 @@ public sealed class PostMergeRunCommand
             Checkpoint(simulated.ExitCode, simulated.TimedOut, simulated.Output);
             return simulated;
         }
-        var launch = envelope.Launch("sh", ["-c", command]);
         var childEnvironment = envelope.Environment;
+        var executable = FullCheckInstrumentation.Instrument(command, directory, prefix, childEnvironment);
+        var launch = envelope.Launch("sh", ["-c", executable]);
         try
         {
             var run = PhysicalCgroup is not null && PhysicalGrant is { } grant
-                ? PhysicalCgroup.RunPhysicalAsync(grant, "sh", ["-c", command], _options.Checkout,
+                ? PhysicalCgroup.RunPhysicalAsync(grant, "sh", ["-c", executable], _options.Checkout,
                     childEnvironment, timeout.Token, line => _output.WriteLine(line), OutputDrainLimit)
                 : ProcessRunner.RunAsync(launch.FileName, launch.Arguments, _options.Checkout,
                     environment: childEnvironment, clearEnvironment: true,
@@ -1864,4 +1896,5 @@ internal sealed record PostMergeHostCommand(string Command, string Input, string
     string Output, long DurationMs, bool CanaryObserved, bool CanaryFailed)
 {
     public TestMemoryEvidence? Memory { get; init; }
+    public FullCheckReport? Report { get; init; }
 }

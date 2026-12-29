@@ -501,6 +501,10 @@
 /api/projects/{project}/secrets/{name}	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{project}/tag-maintenance/	free	-	-	-
 /api/projects/{project}/test-runs	reachable	frozen	Pipeline	Pipeline reads from the Git fact store
+/api/projects/{project}/test-runs/checks	free	-	-	-
+/api/projects/{project}/test-runs/checks/{runId}	free	-	-	-
+/api/projects/{project}/test-runs/tests	free	-	-	-
+/api/projects/{project}/test-runs/tests/{testId}/history	free	-	-	-
 /api/pull-gates/runs/{runId}/{name}	free	-	-	-
 /api/quota/admission/{project}	free	-	-	-
 /api/runner/artifacts/limits	free	-	-	-

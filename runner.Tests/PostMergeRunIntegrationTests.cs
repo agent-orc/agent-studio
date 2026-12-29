@@ -37,14 +37,22 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
                 - 'test -f "$TMPDIR/prepared"'
               test:
                 - "git rev-parse HEAD > tested.sha"
+                - 'bash .agent-studio/interface test:ci'
               lint:
             testSuites:
               - id: routine
                 category: routine
                 expectedDurationSeconds: 5
                 command: "git rev-parse HEAD > tested.sha"
+              - id: interface
+                category: routine
+                expectedDurationSeconds: 5
+                command: 'bash .agent-studio/interface test:ci'
             cachePaths:
             capabilities: [git]
+            """);
+        File.WriteAllText(Path.Combine(seed, ".agent-studio", "interface"), """
+            printf '%s' '{"testResults":[{"name":"src/a.spec.ts","assertionResults":[{"fullName":"renders","status":"passed","duration":3}]}]}' > "$AGENT_STUDIO_GATE_VITEST_REPORT"
             """);
         var prepare = Path.Combine(seed, ".agent-studio", "prepare");
         ExecutableScript.Write(prepare, "#!/bin/sh\nprintf '%s\\n' \"$TEST_ENVELOPE_TEMP\" > prepared-temp\n"
@@ -95,6 +103,8 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
         Assert.False(Directory.Exists(orphanTemp));
         Assert.Equal(["running", "green"], received.Select(run => run.Status));
         Assert.All(received, run => Assert.Equal(first, run.TipSha));
+        var report = Assert.Single(received.Last().Reports!).Value;
+        Assert.Equal(3d, Assert.Single(report.Read()!).DurationMs);
         Assert.Equal(first, File.ReadAllText(Path.Combine(checkout, "tested.sha")).Trim());
         var temp = File.ReadAllText(Path.Combine(checkout, "prepared-temp")).Trim();
         Assert.True(Path.IsPathFullyQualified(temp), temp);

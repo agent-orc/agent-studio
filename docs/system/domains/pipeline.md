@@ -3346,7 +3346,9 @@ comparison before Quality Studio's verdict contract can decide a review.
 - `backend/Features/TestRuns/`: the separate project test-run lifecycle. These
   runs belong to commits rather than cards and expose planned order, scope,
   host, state, result, duration, and derived card attachments through
-  `GET /api/projects/{project}/test-runs`. They do not replace per-task pipeline
+  `GET /api/projects/{project}/test-runs`. The same project reader can query
+  [full check history](../contracts/filesystem.md#project-test-history-reads)
+  for post-merge, batch and release evidence. They do not replace per-task pipeline
   step telemetry. Task-scoped Remote Review evidence keeps command proof and
   semantic review outcomes separate: `review-build-tests` is derived only from
   the report's build-tests verdict rows, while a blocking semantic verdict is
