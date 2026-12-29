@@ -144,6 +144,14 @@ function detailOf(item: Item, revision: string): Record<string, unknown> {
     } };
 }
 
+/** AGT-5557: answers of the last seven days, the newest first. */
+const ANSWERS = [
+  { id: 'dossier|cluster-plan|window', ...project, title: 'When do the wikis move?', answer: 'On a weekday evening', answeredAt: ago(3), step: 'in-work' },
+  { id: 'dossier|cluster-plan|readers', ...project, title: 'How do the readers learn about the move?', answer: 'By mail, one week before', answeredAt: ago(26), step: 'decided' },
+  { id: 'dossier|cluster-plan|backup', ...project, title: 'How often is a backup made?', answer: 'Every night', answeredAt: ago(50), step: 'checked' },
+  { id: 'dossier|cluster-plan|address', ...project, title: 'Do the addresses of the wikis stay the same?', answer: 'Yes, all of them', answeredAt: ago(75), step: 'live' },
+];
+
 interface Sent { url: string; body: Record<string, unknown>; ifMatch?: string }
 interface Backend {
   items: Item[];
@@ -154,6 +162,7 @@ interface Backend {
   /** The approval route asks for a second factor until one was verified. */
   verified: boolean;
   briefStatus: number;
+  answers: typeof ANSWERS;
   /** The next answers of the card ALPHA-1 fail. */
   broken: boolean;
   /** What became of the document decision; null while the server does not send it. */
@@ -176,7 +185,7 @@ function json(route: Route, body: unknown, status = 200): Promise<void> {
 }
 
 async function mockBackend(page: Page, items = fixtures()): Promise<Backend> {
-  const backend: Backend = { items, sent: [], requests: [], errors: [], revisions: {}, verified: false, briefStatus: 200, broken: false, progress: null };
+  const backend: Backend = { items, sent: [], requests: [], errors: [], revisions: {}, verified: false, briefStatus: 200, broken: false, progress: null, answers: [] };
   const drop = (key: string) => { backend.items = backend.items.filter(item => item.subjectKey !== key); };
   const take = (route: Route, key: string, answer: unknown) => {
     record(route);
@@ -193,13 +202,13 @@ async function mockBackend(page: Page, items = fixtures()): Promise<Backend> {
     team: { state: 'working', permission: 'valid', canRenew: true, members: 1, workingMembers: 1 }, activity: [],
     goals: [{ project: 'PROJ-1', key: 'PRO-G1', title: 'A lost server comes back in one hour', kind: 'goal', state: 'waiting-for-owner', steps: 2, stepsDone: 1 }],
     members: [{ id: 'prs_sam', name: 'Sam', role: 'Operations lead', department: 'Operations', state: 'working' }] }));
-  await page.route('**/team-members/brief/goals/PROJ-1/PRO-G1', route => json(route, { who: 'The owner', steps: [], journal: [], responsible: null,
+  await page.route('**/team-members/brief/goals/PROJ-1/PRO-G1', route => json(route, { who: 'The owner', steps: [], journal: [], responsible: { filled: false },
     page: { project: 'PROJ-1', key: 'restore-plan', title: DOCUMENT },
     goal: { project: 'PROJ-1', key: 'PRO-G1', title: 'A lost server comes back in one hour', kind: 'goal', state: 'waiting-for-owner', steps: 2, stepsDone: 1 },
     documents: [{ project: 'PROJ-1', key: 'restore-plan', title: DOCUMENT }] }));
   await page.route('**/api/projects/PROJ-1/workbenches/restore-plan', route => json(route, restoreDocument(backend)));
   await page.route('**/api/operator/attention/brief', route => backend.briefStatus === 200
-    ? json(route, { counts: {}, items: backend.items, unread: 0 }) : json(route, { error: 'broken' }, backend.briefStatus));
+    ? json(route, { counts: {}, items: backend.items, answers: backend.answers, unread: 0 }) : json(route, { error: 'broken' }, backend.briefStatus));
   await page.route('**/api/operator/attention/detail', route => {
     const query = route.request().postDataJSON() as { occurrenceId: string; revision?: string; view?: string };
     expect(query.view).toBe('brief');
@@ -284,7 +293,7 @@ async function expectFits(page: Page): Promise<void> {
 }
 
 const items = (page: Page) => page.getByTestId('decide-item');
-const row = (page: Page, text: string) => items(page).filter({ hasText: text }).getByRole('link');
+const row = (page: Page, text: string) => items(page).filter({ hasText: text }).getByRole('heading').getByRole('link');
 const done = (page: Page) => page.getByTestId('decide-done-title');
 
 async function choose(page: Page): Promise<void> {
@@ -302,12 +311,12 @@ test('one list: what is due today, what work waits for, and the rest', async ({ 
   await expect(page.locator('.m-lead')).toHaveText('Two due today, work waits for 2 more. The rest can wait.');
   const groups = page.getByTestId('decide-group');
   await expect(groups.locator('.m-section')).toHaveText(['Due today', 'Work waits for it', 'When you have time']);
-  await expect(groups.nth(0).getByRole('link')).toHaveText([CLUSTER, VERSION]);
+  await expect(groups.nth(0).getByTestId('decide-item').getByRole('heading').getByRole('link')).toHaveText([CLUSTER, VERSION]);
   await expect(groups.nth(0).getByTestId('decide-item')).toContainText(['Question · 3 cards wait for it', 'Permission · waiting 12 min']);
   await expect(groups.nth(0).getByTestId('decide-due')).toContainText([/^Until (today|tomorrow), \d\d:\d\d\. The question asks for an answer by then\.$/, 'Then the request expires.']);
-  await expect(groups.nth(1).getByRole('link')).toHaveText([RESTORE, BACKUPS]);
+  await expect(groups.nth(1).getByTestId('decide-item').getByRole('heading').getByRole('link')).toHaveText([RESTORE, BACKUPS]);
   await expect(groups.nth(1).locator('.m-row p')).toHaveText(['Document · 2 cards wait for it', 'Stuck · 1 card waits for it']);
-  await expect(groups.nth(2).getByRole('link')).toHaveText(['Restore a server in one hour', 'Show the disk space of every host']);
+  await expect(groups.nth(2).getByTestId('decide-item').getByRole('heading').getByRole('link')).toHaveText(['Restore a server in one hour', 'Show the disk space of every host']);
   await expect(groups.nth(2).locator('.m-row p').first()).toHaveText('Result · waiting 30 h');
   await expect(page.getByTestId('decide-results')).toHaveCount(0);
   await expect(page.getByTestId('mobile-tab-decide').locator('app-count-badge')).toHaveText('4');
@@ -326,7 +335,7 @@ test('a long group shows five, and many finished results have a list of their ow
   await expect(later.getByTestId('decide-item')).toHaveCount(5);
   await later.getByTestId('decide-more').tap();
   await expect(later.getByTestId('decide-item')).toHaveCount(7);
-  await expect(later.getByTestId('decide-item').nth(5).getByRole('link'), 'the focus goes on with the new rows').toBeFocused();
+  await expect(later.getByTestId('decide-item').nth(5).getByRole('heading').getByRole('link'), 'the focus goes on with the new rows').toBeFocused();
   await expect(page.getByTestId('decide-more')).toHaveCount(0);
   await page.getByTestId('decide-results').getByRole('link').tap();
   await expect(page).toHaveURL(/#\/m\/decide\/results$/);
@@ -739,6 +748,31 @@ for (const theme of ['light', 'dark'] as const) {
     await capture(page, `${name}--${theme}`);
   };
 
+  // PICTURE_STAGE=before takes the picture of a build without the feature and checks nothing else.
+  test(`a recent answer shows how far it is in ${theme}`, async ({ page }) => {
+    const backend = await mockBackend(page, fixtures().slice(1, 2));
+    backend.answers = ANSWERS;
+    await setTheme(page, theme);
+    await open(page);
+    await expect(items(page)).toHaveCount(1);
+    const before = process.env['PICTURE_STAGE'] === 'before';
+    if (!before) {
+      const answers = page.getByTestId('decide-answered');
+      await expect(answers).toHaveCount(4);
+      await expect(answers.first()).toContainText('When do the wikis move?');
+      await expect(answers.first()).toContainText('On a weekday evening');
+      await expect(page.getByTestId('decide-answered-step')).toHaveText(['In work', 'Decided', 'Checked', 'Live']);
+      // An answer is no open question: neither the count nor the round has it.
+      await expect(page.locator('.m-lead')).toHaveText('Work waits for one answer.');
+      await expect(page.getByTestId('mobile-tab-decide').locator('app-count-badge')).toHaveText('1');
+      await expect(page.getByTestId('decide-round')).toHaveCount(0);
+    }
+    // Tall enough to show every answer in one picture.
+    await page.setViewportSize({ width: 390, height: 1100 });
+    await shoot(page, `answered-${before ? 'before' : 'after'}`);
+    expect(backend.errors).toEqual([]);
+  });
+
   test(`stores the option chosen for a question of a member in ${theme}`, async ({ page }) => {
     const backend = await mockBackend(page, [MEMBER]);
     await setTheme(page, theme);
@@ -772,7 +806,7 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(items(page)).toHaveCount(1);
     await expect(page.getByTestId('decide-round'), 'one question needs no round').toHaveCount(0);
     await shoot(page, 'sign-in-list');
-    await items(page).getByRole('link').tap();
+    await items(page).getByRole('heading').getByRole('link').tap();
     await expect(title(page)).toHaveText(SIGN_IN.title);
     await expect(page.getByText('kori-1 (since 2026-12-27 08:52 UTC)')).toBeVisible();
     await shoot(page, 'sign-in-question');

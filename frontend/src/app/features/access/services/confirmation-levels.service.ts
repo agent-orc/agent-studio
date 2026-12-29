@@ -1,6 +1,7 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
+import { sendConfirmed, type StepUpRequestContent } from '../../../models/step-up.model';
 import { stepUpMessage } from '../../../services/step-up-error';
 import type { ConfirmationLevelChange, OperatorConfirmationLevelView } from '../models/confirmation-level.model';
 
@@ -42,14 +43,18 @@ export class ConfirmationLevelsService {
     }
   }
 
+  /** One request for every change, so one confirmation covers exactly this list. */
+  request(changes: readonly ConfirmationLevelChange[], note: string): StepUpRequestContent {
+    return { method: 'PUT', url: LEVELS, body: note ? { changes, note } : { changes } };
+  }
+
   /** Saves the changes with the fresh second factor the caller verified; true when every change was saved. */
   async save(changes: readonly ConfirmationLevelChange[], note: string): Promise<boolean> {
     if (this.saving() || changes.length === 0) return false;
     this.saving.set(true);
     this.saveError.set(null);
     try {
-      const saved = await firstValueFrom(this.http.put<OperatorConfirmationLevelView[]>(LEVELS,
-        note ? { changes, note } : { changes }));
+      const saved = await firstValueFrom(sendConfirmed<OperatorConfirmationLevelView[]>(this.http, this.request(changes, note)));
       const byOperation = new Map(saved.map(view => [view.operation, view]));
       this.levels.update(levels => levels.map(view => byOperation.get(view.operation) ?? view));
       return true;

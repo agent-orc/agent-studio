@@ -156,6 +156,12 @@ public record SessionEvent
     public string? Model { get; init; }
     /// <summary>Effective thinking / reasoning level resolved for this run.</summary>
     public string? ThinkingLevel { get; init; }
+    /// <summary>
+    /// Web access level of the run, one of <c>RunWebAccess</c>: <c>no web</c>,
+    /// <c>web, read only</c> or <c>web, may change files</c>. Null on a row
+    /// recorded before the field existed.
+    /// </summary>
+    public string? WebAccess { get; init; }
     /// <summary>Runtime-backed execution owner captured at run start for durable history.</summary>
     public TaskExecutionLocation? ExecutionLocation { get; init; }
     /// <summary>

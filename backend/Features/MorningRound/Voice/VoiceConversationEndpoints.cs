@@ -3,7 +3,7 @@ using AgentStudio.Projects;
 namespace AgentStudio.MorningRound.Voice;
 
 /// <summary>
-/// Voice conversation in the morning round (AGT-5520). The setting lies with the project settings of this server;
+/// Voice conversation in the morning round (AGT-5520) and on the phone (AGT-5595). The setting lies with the project settings of this server;
 /// a project without a value has it off. Only the Owner, as a person, changes it and starts a conversation.
 /// </summary>
 internal static class VoiceConversationEndpoints

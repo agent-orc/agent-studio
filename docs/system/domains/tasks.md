@@ -625,7 +625,9 @@ diagnostic; it does not make Git or scanner work permissible on a core read.
   through `POST /api/projects/{project}/workbenches/{id}/decisions/prepare` and
   `/decisions/confirm` with the actor `Owner`. The rail names the cards an
   option starts and shows each card's result after confirming
-  ([rules](../../operations/decision-cards.md#cards-that-a-document-option-starts)). Section comments in the rail's
+  ([rules](../../operations/decision-cards.md#cards-that-a-document-option-starts)). Under a confirmed
+  answer it shows how far these cards are, up to live
+  ([steps](../../operations/decision-cards.md#how-far-the-cards-of-an-answer-are)). Section comments in the rail's
   Comments tab go out with **Send comments as follow-up round** as one
   `POST /api/tasks/{id}/continue` with `modeOverride: concept` whose prompt
   names the section heading of each comment. The other HTML files of the
@@ -2096,6 +2098,7 @@ again, so a body the middleware reads differently cannot widen the rules.
 | Edit fields | `PUT .../{id}/title`, `tags`, `references`, `waits-on`, `files/prompt.md` | `PUT .../{taskIdentity}`, `title`, `tags`, `references` | Card in Backlog or Ready, and the requested `state` keeps it there. A Task Server update with `mechanicalDelta` is denied. |
 | Move | `POST .../{id}/move`, `PUT .../{id}/state` | `POST .../{taskIdentity}/move`, `PUT .../{taskIdentity}/state` | Backlog and Ready among each other, or Human Review to Completed. Backend `operatorOverride` and `archiveOverride` are denied. |
 | Read a result file | `GET .../{id}/results/{**path}` | `GET .../{taskIdentity}/results/{**path}` | Only `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.avif`, `.bmp`, `.html`, `.htm`, and `.md`. Both the requested path and the resolved artifact must match, so a folder-prefix match cannot return a log, TRX, JSONL, or other raw output. |
+| Read the brief of a card | `GET /api/operator/cards/{key}/brief`, outside `/api/tasks` | None | Cards of assigned projects; it carries no log, prompt or run detail. |
 | Release | `PUT .../{id}/release` | `PUT .../{taskIdentity}/release` | Requires the production approval grant for the project. |
 
 The board card menu lists only Product-permitted move targets for the card's
@@ -2637,11 +2640,28 @@ instead. The release controls in the Relations tab are unchanged.
 The project setting **Release finished cards after a green deploy** is off by
 default. It stands beside Automatic acceptance under Settings, Review and
 integration. `GET /api/projects/{projectName}/green-deploy-release` returns
-`enabled` and `canEdit`; `PUT` with `{ "enabled": true }` changes it. Only a
+`enabled` and `canEdit`; `PUT` with `{"enabled":true}` changes it. Only a
 signed-in Owner changes it, in either direction, and each change consumes one
-second factor verified in the last five minutes. Any other person and any token
-gets `403`; an Owner without the factor gets `403 step-up-required`. Each change
-is recorded in the control-plane audit as `project.green-deploy-release.set`.
+second factor verified in the last five minutes for this project and this value.
+The confirmation goes to `POST /api/auth/step-up` with a current `code` and this
+`purpose`; `path` and `body` are exactly those of the `PUT` that follows:
+
+```json
+{
+  "action": "project.green-deploy-release.set",
+  "method": "PUT",
+  "path": "/api/projects/{projectName}/green-deploy-release",
+  "query": "",
+  "body": "{\"enabled\":true}"
+}
+```
+
+Any other person and any token get `403`. An Owner without the factor gets
+`403 step-up-required`. A confirmation for a different request gives
+`403 step-up-other-action` and stays usable for its own request. The
+[security overview](../../operations/security/overview.md) describes the fields
+and the passkey form. Each change is recorded in the control-plane audit, also as
+`project.green-deploy-release.set`.
 
 While it is on, the server releases a card when all of these hold:
 
@@ -3019,7 +3039,7 @@ records the Owner's decisions for PT-14.
   code points prefixed with `u` for the name part. Handle collisions add a
   number before the place suffix. A role that disallows the kind returns `400 team-member-place-not-allowed`. Production and Review
   accept only a project place. Cost, Quality, Reliability, Security, Design,
-  Documentation and Product also accept project places. A full place returns
+  Performance, Documentation and Product also accept project places. A full place returns
   `409 team-member-place-limit`. Inactive Team members retain their slot and retired
   Team members free it. The Owner can send `PUT {collection}/{instanceId}/identity`
   with `displayName` to rename an instance in any state. A rename returns the
@@ -3093,8 +3113,29 @@ records the Owner's decisions for PT-14.
   compact JSON with keys sorted ordinally. Formatting never changes it.
 - **Activation store.** `TeamMemberActivationStore` keeps activations and forks
   per workspace in `.metadata/team-members/<workspace>.json`, written only through
-  the routes below. An activation stores a snapshot of the descriptor it runs,
-  so a new catalogue revision changes nothing until the Owner adopts it.
+  the routes below and by the takeover below. An activation stores a snapshot of
+  the descriptor it runs. Revisions are ordered as `year.month.sequence` numbers. When
+  the catalogue revision is older than the snapshot, as after a rollback of Studio, or the
+  order is unknown (the same revision with other content, or a revision in another
+  format), Studio changes nothing and records why in the IAM audit.
+  A newer catalogue revision reaches it in one of two ways,
+  decided by `TeamMemberRoleChanges` on both descriptors with the Owner's settings applied:
+  - **`knowledge`.** Only `title`, `charter`, `instructions` or the version of an
+    already declared skill changed. Studio moves every live activation (`shadow`,
+    `active` or `paused`) to the revision when it starts
+    (`TeamMemberRoleUpdateWorker`). The catalogue is part of the assembly, so it
+    changes only with a deploy, and each deploy is a start. State, shadow period,
+    probation, settings, budget, grants and schedule stay. The history gets one event
+    with actor `studio`, action `adopted`, `previousRevision`, `descriptorRevision`
+    and `changedFields`. A second start writes nothing. A team that could not be
+    read or saved is tried again each minute.
+  - **`needs-owner`.** Any other field changed, also one that a later version adds.
+    Nothing of the revision is taken over until the Owner adopts it, and the member
+    list names the fields. Settings that no longer fit the revision count as the field
+    `settings`.
+
+  A budget that the Owner replaced hides a budget change of the role. Custom roles
+  and Steering never take over a revision by themselves.
 - **Transition.** Use `/api/team-members/…` for installation routes and
   `/api/workspaces/{id}/team-members/…` for workspace routes. The previous
   `/api/personas/…` and `/api/workspaces/{id}/personas/…` routes serve the same
@@ -3115,9 +3156,13 @@ records the Owner's decisions for PT-14.
 - **Routes.** `GET /api/workspaces/{id}/team-members` lists every catalogue entry
   and custom Agent role with its compatibility activation (state `shadow`, `active`, `paused`
   or `inactive`) and `adoptableRevision` when the catalogue has a newer one.
+  An entry, and each row of `instances`, has `needsOwner` when that revision waits
+  for the Owner: a list of `{ field, from, to }` with the path of each field that
+  caused it, for example `budget.tokensPerWeek` from `40000` to `60000`. Without such
+  a field the property is absent.
   `POST .../team-members/{teamMemberId}/activate` takes optional `attributes`,
   `allowance` and `scope` (narrowing only) and `reason`; it needs an active
-  Owner and a fresh, single-use step-up (`403 step-up-required` otherwise),
+  Owner and a fresh, single-use step-up (`403 step-up-required` without one, `403 step-up-other-action` for another request),
   records `descriptorRevision`, `descriptorDigest` and the operations its
   autonomy grants. The built-in Deployment and hosting role enters `active`
   on direct activation. Other roles use their existing shadow periods.
@@ -3318,7 +3363,11 @@ records the Owner's decisions for PT-14.
   activations, grants, and schedules untouched.
 - **Audit.** Every change appends `team-member.activate`, `team-member.pause`,
   `team-member.resume`, `team-member.deactivate`, `team-member.fork` or `team-member.adopt` to
-  the IAM audit with target `team member:<workspace>/<teamMemberId>`.
+  the IAM audit with target `team member:<workspace>/<teamMemberId>`. A takeover by
+  Studio also appends `team-member.adopt`, with actor `studio` and `changedFields`.
+  A catalogue revision that is not newer appends `team-member.adopt-held` once per
+  pair of revisions, with both revisions and digests and the `reason`
+  `catalogue-revision-older` or `catalogue-revision-order-unknown`.
 - **Character sheet (PT-7).** `PUT .../team-members/{teamMemberId}/attributes` requires
   an Owner and fresh step-up, validates focus weights at 100 and A2 only for
   managers, and creates a new activation revision without changing the
@@ -3697,8 +3746,11 @@ from completion backfill, cycle time, throughput, and environment flow metrics.
   an option together with its comment. Entries in a request are ignored. A
   `record-only` request also keeps the commented answers it does not name. A
   receipt written before has no entries; it reads as one entry with the
-  receipt's `confirmedBy` and `confirmedAt`. The Decision Desk and the phone's
-  Decide list leave out a question as soon as its answer is recorded, also while
+  receipt's `confirmedBy` and `confirmedAt`. The server-written `answeredAt`
+  (UTC, AGT-5557) says when the options were chosen or the own answer was given;
+  a later comment on an option and an unchanged repeat keep it, a new text of an
+  own answer renews it, and a receipt without it reads its `confirmedAt`. The
+  Decision Desk and the phone's Decide list leave out a question as soon as its answer is recorded, also while
   the Dossier stays `decision-pending`.
 - A delivering card resolved through `references.workbenches` or a descriptor
   `sourceTaskKeys` back edge receives the Dossier maintenance prompt contract.
@@ -4078,6 +4130,31 @@ documents after core paint, usage after the rich view, Git with its pane,
 history and review evidence on expansion) is documented in the
 [frontend domain](frontend.md) and the task-detail feature README.
 
+## Task output after a position (AGT-5642)
+
+`GET /api/tasks/{jobId}/output` returns the stored `logs/cli-output.log`
+followed by the live lines of the current run. The optional `position` query
+selects the shape of the answer:
+
+- **Without `position`** the answer is the whole output as a list of lines
+  (`timestamp`, `stream`, `text`).
+- **With `position`** the answer is `{ startOver, position, lines }`. With
+  `startOver: false` the lines follow the ones the caller has. With
+  `startOver: true` they are the whole output and replace them. The caller
+  sends the returned `position` with its next request. The first request sends
+  `position=start`.
+
+The position is opaque. It names the run, the place in the stored log and the
+number of the next live line. The server starts over instead of refusing when
+the position is unknown, a new run started, the log was rotated, a line the
+caller does not have was dropped, or a line entered the stored log before the
+live lines. The live buffer keeps the newest 5,000 lines of a run, and dropping
+lines the caller already has does not start over. An unknown task answers
+`startOver: true` with no lines.
+
+`CliOutputPollService` is the caller that follows a running card. It also
+accepts the plain list, which a server without this parameter returns.
+
 ## Conditional board reads (AGT-2703)
 
 `GET /api/tasks/grouped` and `GET /api/tasks/` are validated reads. Both emit a
@@ -4352,6 +4429,10 @@ disk for runner state.
 
 ## Project Git inventory contract
 
+- `GET /api/git/inventory?project=X&view=branches` answers only
+  `{ branches: [{ name, upstream }] }` of that snapshot, for a branch picker
+  (AGT-5641). Project settings read it when General opens. Any other `view`
+  value answers 400.
 - `GET /api/git/inventory` and `GET /api/git/history` return an in-memory
   snapshot and never start Git on the request path. `GitInventoryRefreshHostedService`
   warms every configured project at startup. A cold read returns an explicit

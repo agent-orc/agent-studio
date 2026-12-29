@@ -1,8 +1,9 @@
 import { AuthSessionState } from './auth.service';
+import { ProjectSettingsReads } from './project-settings-reads.service';
 import { projectRegistryIdentity, type TaskServerProjectRegistryEntry } from '../models/project-registry';
 import { computed, Injectable, signal, inject } from '@angular/core';
 import { HttpClient, HttpErrorResponse, HttpHeaders, HttpParams } from '@angular/common/http';
-import { Subject, catchError, finalize, forkJoin, map, switchMap, tap, throwError, timer, type Observable } from 'rxjs';
+import { Subject, catchError, finalize, forkJoin, map, of, switchMap, take, tap, throwError, timer, type Observable } from 'rxjs';
 import { isGitFactsWarming, retryWhileWarming } from '../utils/git-facts-warming';
 import { ReadStatus } from '../utils/first-load';
 import { sortLaneLikeBoard } from './lane-sort.util';
@@ -31,6 +32,7 @@ import type {
   RegistryWorkspaceListItem,
   CrashRecoveryActionResult,
   CrashRecoveryPending,
+  CliOutputDelta,
   CliOutputLine,
   RunnerStatus,
   CliSettings,
@@ -254,6 +256,28 @@ export type TaskStoreEvent =
   | { kind: 'snapshot' };
 const EMPTY_ARCHIVE: TaskInfo[] = [];
 
+/** What the clients read of one project in `GET /api/projects/settings`. */
+export interface ProjectSettingsEntry {
+  autoCommit: boolean;
+  crashRecoveryEnabled: boolean;
+  autoPushStrategy: 'never' | 'on-completed' | 'always-immediate';
+  integrationBranch?: string | null;
+  runnerMode: string | null;
+  pickupMode: 'auto' | 'manual' | 'paused';
+  executionLocation: string;
+  orchestratorModel: string | null;
+  buildProfilePickupAllowed?: boolean;
+  buildProfile?: { status?: string | null } | null;
+  // F35: resolved per-lane sort strategy map (every lane key present).
+  laneSortStrategies?: Record<string, string>;
+  pipelineSteps?: Record<string, PipelineStepSetting>;
+  pipelineStepOrder?: string[];
+  pipelineStepsByType?: Record<string, Record<string, PipelineStepSetting>>;
+  pipelineStepOrderByType?: Record<string, string[]>;
+  // Per-CLI effective permission mode (YOLO default), one entry per CLI.
+  cliModes?: Record<string, { mode: string; source: string; args: string[] }>;
+}
+
 /** Select only lanes, including when the Task Server sends a generatedAt timestamp. */
 function boardLanes(snapshot: Partial<GroupedJobs>): GroupedJobs {
   return {
@@ -456,6 +480,7 @@ export class TaskService {
   private http = inject(HttpClient);
   private errorDialog = inject(ErrorDialogService);
   private jobsHub = inject(JobsHubClient);
+  private readonly projectSettings = inject(ProjectSettingsReads);
   private readonly notifications = inject(NotificationService);
 
   private readonly baseUrl = '/api';
@@ -487,6 +512,9 @@ export class TaskService {
   // move that also re-stamps siblings). Coalesce them into one silent re-pull,
   // still far under the 1 s cross-tab budget.
   private static readonly PUSH_DEBOUNCE_MS = 120;
+  /** A first connect this soon after the board answered does not read it again. */
+  private static readonly FIRST_CONNECT_MS = 10_000;
+  private hubConnected = false;
 
   /** True while the job-events socket is connected (diagnostics / e2e). */
   readonly pushConnected = this.jobsHub.connected;
@@ -601,11 +629,44 @@ export class TaskService {
   private projectPickupModeRevision = 0;
   private laneSortStrategyTick = 0;
 
-  /** Re-read slow-moving project settings used by the board. */
+  private readonly slim = signal(false);
+  /** True while the feed holds the slim board of a page without cards (AGT-5641). */
+  readonly slimBoard = this.slim.asReadonly();
+  /** The next read asks for every card, because the page filters them. */
+  private wholeBoardNext = false;
+  private readonly wholeBoardRead = new Subject<{ grouped: GroupedJobs } | { error: unknown }>();
+  private readonly whole = signal(false);
+  /** True while `grouped` came from a read of every card, so nothing is held back. */
+  readonly wholeBoard = this.whole.asReadonly();
+
+  /** A page without cards: the feed carries what the shell counts and the Decisions rows show. */
+  readSlimBoard(): void {
+    if (this.boardRead.loadedAt() === null) this.slim.set(true);
+    this.refresh();
+  }
+
+  /** The cards come once the caller knows what to read; the runner status does not wait. */
+  expectBoardCards(): void {
+    this.loading.set(true);
+    if (this.shellAccess.operator()) this.refreshRunnerStatus();
+  }
+
+  /** A page with cards; `whole` when a filter needs the cards beyond the first page of each lane. */
+  readBoardCards(whole: boolean): void {
+    const fromSlim = this.slim();
+    this.slim.set(false);
+    this.wholeBoardNext = whole;
+    this.refresh();
+    if (fromSlim) this.refreshLaneSortStrategies();
+  }
+
+  /** Re-read slow-moving project settings used by the board. A page without cards does not need them. */
   refreshLaneSortStrategies(): void {
-    if (!this.shellAccess.operator()) return;
+    if (!this.shellAccess.operator() || this.slim()) return;
     const pickupModeRevision = this.projectPickupModeRevision;
-    this.getAllProjectSettings().subscribe({
+    this.http.get<Record<string, { laneSortStrategies?: Record<string, string>; pickupMode?: 'auto' | 'manual' | 'paused' }>>(
+      `${this.baseUrl}/projects/settings`, { params: { view: 'board' } },
+    ).subscribe({
       next: (all) => {
         const map: Record<string, Record<string, string>> = {};
         const pickupModes: Record<string, 'auto' | 'manual' | 'paused'> = {};
@@ -642,7 +703,13 @@ export class TaskService {
     this.refreshGrouped(false);
   }
 
+  /** Every card. The first read of a filtered board already asks for them, so it is not repeated. */
   getFullBoard(): Observable<GroupedJobs> {
+    if (this.whole()) return of(this.grouped());
+    if (this.wholeBoardNext) return this.wholeBoardRead.pipe(take(1), map(answer => {
+      if ('error' in answer) throw answer.error;
+      return answer.grouped;
+    }));
     return this.readBoard(new HttpParams().set('full', true)).pipe(map(body => {
       const grouped = boardLanes(body);
       uniqueJobsFromGrouped(grouped);
@@ -669,9 +736,13 @@ export class TaskService {
     if (!this.groupedRefreshQueue.tryStart(silent)) return;
 
     const pages = this.requestedBoardPages;
+    const slim = this.slim();
+    const whole = !slim && this.wholeBoardNext;
     const expands = Object.entries(pages).map(([lane, count]) => `${lane}:${count}`).join(',');
     let params = new HttpParams().set('includeLegacyReviewLane', false);
-    if (expands) params = params.set('expand', expands);
+    if (slim) params = params.set('view', 'brief');
+    else if (whole) params = params.set('full', true);
+    else if (expands) params = params.set('expand', expands);
     const revisionAtStart = this.boardRevision;
     const versionAtStart = this.mutationVersion;
     let retryAfterPushRace = false;
@@ -723,6 +794,11 @@ export class TaskService {
           this.gitStateStale.set(body.stale ?? false);
           this.groupedETag = response.headers.get('ETag');
           this.boardRead.succeed();
+          this.whole.set(whole);
+          if (whole) {
+            this.wholeBoardNext = false;
+            this.wholeBoardRead.next({ grouped });
+          }
           this.taskEventSubject.next({ kind: 'snapshot' });
         } else {
           // The optimistic guards discarded this snapshot, so the rendered board
@@ -753,6 +829,11 @@ export class TaskService {
 
         this.groupedETag = null;
         this.boardRead.fail();
+        if (whole) {
+          // The next read is a paged one; a reader of every card asks by itself.
+          this.wholeBoardNext = false;
+          this.wholeBoardRead.next({ error: err });
+        }
         this.error.set(message);
         if (!silent) {
           this.errorDialog.show(err, {
@@ -2586,6 +2667,22 @@ export class TaskService {
     );
   }
 
+  /**
+   * Reads only the output lines after `position`; null reads the whole output
+   * and its position. A server that ignores the position answers with the plain
+   * list, which is the whole output.
+   */
+  getJobOutputAfter(jobId: string, watchPath: string | undefined, position: string | null) {
+    const params = (this.withWatchPath(watchPath).params ?? new HttpParams())
+      .set('position', position ?? 'start');
+    return this.http.get<CliOutputDelta | CliOutputLine[]>(
+      `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/output`,
+      { params },
+    ).pipe(map((answer): CliOutputDelta => Array.isArray(answer)
+      ? { startOver: true, position: null, lines: answer }
+      : answer));
+  }
+
   refreshContextUsage(jobId: string, watchPath?: string) {
     return this.http.post<ContextUsageSnapshot>(
       `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/context-usage/refresh`,
@@ -2766,31 +2863,12 @@ export class TaskService {
 
   /** All per-project settings (auto-commit, auto-push, runner mode, orchestrator model, pipeline-step overrides). */
   getAllProjectSettings() {
-    return this.http.get<
-      Record<
-        string,
-        {
-          autoCommit: boolean;
-          crashRecoveryEnabled: boolean;
-          autoPushStrategy: 'never' | 'on-completed' | 'always-immediate';
-          integrationBranch?: string | null;
-          runnerMode: string | null;
-          pickupMode: 'auto' | 'manual' | 'paused';
-          executionLocation: string;
-          orchestratorModel: string | null;
-          buildProfilePickupAllowed?: boolean;
-          buildProfile?: { status?: string | null } | null;
-          // F35: resolved per-lane sort strategy map (every lane key present).
-          laneSortStrategies?: Record<string, string>;
-          pipelineSteps?: Record<string, PipelineStepSetting>;
-          pipelineStepOrder?: string[];
-          pipelineStepsByType?: Record<string, Record<string, PipelineStepSetting>>;
-          pipelineStepOrderByType?: Record<string, string[]>;
-          // Per-CLI effective permission mode (YOLO default), one entry per CLI.
-          cliModes?: Record<string, { mode: string; source: string; args: string[] }>;
-        }
-      >
-    >(`${this.baseUrl}/projects/settings`);
+    return this.http.get<Record<string, ProjectSettingsEntry>>(`${this.baseUrl}/projects/settings`);
+  }
+
+  /** One project's entry of the same answer, shared by the cards of a page (AGT-5641). */
+  getProjectSettings(projectName: string): Observable<ProjectSettingsEntry | undefined> {
+    return this.projectSettings.read<ProjectSettingsEntry>(projectName);
   }
 
   /**
@@ -3747,6 +3825,7 @@ export class TaskService {
       this.pushRefreshHandle = null;
     }
     this.jobsHub.stop();
+    this.hubConnected = false;
   }
 
   /**
@@ -3796,13 +3875,23 @@ export class TaskService {
       runnerStatusChanged: () => { if (this.shellAccess.operator()) this.refreshRunnerStatus(true); },
       cliStarted: () => this.scheduleSilentRefresh(),
       cliFinished: () => this.scheduleSilentRefresh(),
-      // Initial connect + every reconnect: re-pull the full board so anything
-      // emitted while the socket was down is reconciled.
+      // Every reconnect: re-pull the board so anything emitted while the
+      // socket was down is reconciled. The first connect of a page follows the
+      // board read it just made, so it does not repeat it (AGT-5641); the
+      // heartbeat reconciles a change that fell between the two.
       reconnected: () => {
         this.taskEventSubject.next({ kind: 'reconnected' });
-        this.refresh(true);
+        const first = !this.hubConnected;
+        this.hubConnected = true;
+        if (!first || !this.boardReadIsRecent()) this.refresh(true);
       },
     });
+  }
+
+  /** True while the first board read runs, and shortly after it answered. */
+  private boardReadIsRecent(): boolean {
+    const at = this.boardRead.loadedAt();
+    return at === null ? this.boardRead.state() === 'not-loaded' : Date.now() - at < TaskService.FIRST_CONNECT_MS;
   }
 
   /** Coalesce a burst of push events into a single silent board re-fetch. */

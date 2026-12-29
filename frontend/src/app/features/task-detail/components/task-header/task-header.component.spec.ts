@@ -139,6 +139,19 @@ describe('TaskHeaderComponent - identity', () => {
     expect(query(conceptCard, 'detail-mode-badge')?.getAttribute('data-mode')).toBe('concept');
   });
 
+  it.each([
+    [{ mode: 'coding', allowWebAccess: true }, true],
+    [{ allowWebAccess: true }, true],
+    [{ mode: 'planning', allowWebAccess: true }, true],
+    [{ mode: 'research', allowWebAccess: true }, false],
+    [{ mode: 'research', allowWebAccess: true, cliType: 'gemini' }, true],
+    [{ mode: 'coding', allowWebAccess: false }, false],
+    [{ mode: 'coding' }, false],
+  ] as [Partial<TaskInfo>, boolean][])('says when a run may read the web and change files: %j (AGT-5655)', async (card, shown) => {
+    const notice = query(await build({ info: info(card) }), 'detail-web-access');
+    expect(notice?.textContent?.trim() ?? null).toBe(shown ? 'This run may read the web and change files.' : null);
+  });
+
   it('shows the review round budget and the recorded spend', async () => {
     const fixture = await build({
       info: info({

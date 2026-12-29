@@ -301,7 +301,8 @@ public sealed class NetworkedSecurityEndpointTests
 
         clock.Advance(TimeSpan.FromSeconds(30));
         using var stepUp = await browser.PostAsJsonAsync("/api/auth/step-up",
-            new StepUpRequest(SecondFactorCodes.CurrentTotp(totp, clock.GetUtcNow().UtcDateTime)));
+            new StepUpRequest(SecondFactorCodes.CurrentTotp(totp, clock.GetUtcNow().UtcDateTime), Purpose: new(
+                StepUpActions.HostEnrollmentApprove, "POST", approval, null, JsonSerializer.Serialize(new { projects = new[] { ids[0] } }))));
         stepUp.EnsureSuccessStatusCode();
         using var widening = await browser.PostAsJsonAsync(approval, new { projects = new[] { ids[2] } });
         await AssertEnrollmentError(widening, HttpStatusCode.BadRequest, "enrollment-project-widening");
@@ -695,7 +696,7 @@ public sealed class NetworkedSecurityEndpointTests
         Assert.Equal(HttpStatusCode.NotFound, (await anonymous.PostAsJsonAsync("/api/clients/register", new { displayName = "open-runner", kind = "service" })).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.PostAsync("/hubs/jobs/negotiate", null)).StatusCode);
 
-        using var browser = factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://studio.test"), HandleCookies = true });
+        using var browser = factory.CreateStepUpClient(arrangeAccess: true);
         browser.DefaultRequestHeaders.Add("Sec-Fetch-Site", "same-origin");
         var bootstrap = await browser.PostAsJsonAsync("/api/auth/bootstrap", new
         {

@@ -31,6 +31,9 @@
   color: var(--studio-fg-muted);
 }
 
+// Below the tiles, like the question on the page of a member.
+.ask { margin-block-start: var(--studio-spacing-5); }
+
 @media (width < 768px) {
   .opening {
     flex-direction: column;

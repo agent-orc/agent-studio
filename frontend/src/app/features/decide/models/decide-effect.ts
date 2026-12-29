@@ -1,5 +1,6 @@
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { cardStartText, cardStartTone } from '../../../models/decision-card-starts.model';
+import { DECISION_STEPS } from '../../../models/decision-progress.model';
 import { laneName } from '../../../models/lane-presentation';
 import type { DecisionCardStarts, DocumentDecisionEntry } from '../../../models/project-docs.model';
 import { evidenceValue, type DecisionDetail } from '../../operator-attention';
@@ -25,10 +26,6 @@ export interface DecideEffect {
 
 interface Progress { readonly step: StateWord; readonly heldBy: string | null; readonly cards: readonly DecideEffectCard[] }
 
-const STEPS: Readonly<Record<string, StateWord>> = {
-  decided: { tone: 'neutral', label: 'Decided' }, 'in-work': { tone: 'info', label: 'In work' },
-  checked: { tone: 'success', label: 'Checked' }, live: { tone: 'success', label: 'Live' },
-};
 const CARD_KEY = /^[A-Z][A-Z0-9]*-\d+$/;
 
 /** A card always appears with its title, never with its key. */
@@ -59,7 +56,7 @@ function text(question: DecideQuestion, reply: DecideReply): string {
 /** The field `progress` of a confirmed decision, or null when the server does not send it. */
 export function readProgress(entry: DocumentDecisionEntry | null | undefined): Progress | null {
   const progress = entry?.progress as { step?: unknown; cards?: unknown; heldBy?: unknown } | null | undefined;
-  const step = typeof progress?.step === 'string' ? STEPS[progress.step] : undefined;
+  const step = DECISION_STEPS.find(candidate => candidate.id === progress?.step);
   if (!progress || !step) return null;
   const rows = (Array.isArray(progress.cards) ? progress.cards : []) as { key?: string; title?: string | null; lane?: string | null }[];
   const cards = rows.map((card, index): DecideEffectCard => ({ key: card.key ?? String(index), title: cardTitle(card),

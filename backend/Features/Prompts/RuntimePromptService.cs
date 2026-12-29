@@ -25,6 +25,7 @@ public sealed partial class RuntimePromptService
     public const string RunnerReissueTreatmentV1 = "runner-reissue-treatment-v1.md";
     public const string CardShortVersion = "card-short-version.md";
     public const string MorningRoundVoice = "morning-round-voice.md";
+    public const string PhoneVoice = "phone-voice.md";
     public const string SummaryProtocol = "summary-protocol.md";
     public const string CommitMessage = "commit-message.md";
     public const string ModeFramingReadOnly = "mode-framing-readonly.md";
@@ -36,6 +37,7 @@ public sealed partial class RuntimePromptService
     public const string CodeQualityChecklist = "code-quality-checklist.md";
     public const string ModeFramingDossierMaintenance = "mode-framing-dossier-maintenance.md";
     public const string ModeFramingWeb = "mode-framing-web.md";
+    public const string ModeFramingWebReadOnly = "mode-framing-web-readonly.md";
     public const string ProposalFeedbackRefine = "proposal-feedback-refine.md";
     public const string ProposalDraftGenerate = "proposal-draft-generate.md";
     public const string WikiSearchExpand = "wiki-search-expand.md";
@@ -152,7 +154,7 @@ public sealed partial class RuntimePromptService
     /// deliverable contract; concept gets its repository-dossier contract; coding
     /// gets approval, in-run verification scope, the delivery checklist and the
     /// before and after pictures of an interface change; web access
-    /// appends the web block.
+    /// appends the web block, and research with web access also the limits of its tools.
     /// A non-empty result ends with a blank-line separator so it slots in front
     /// of the following section cleanly.
     /// </summary>
@@ -181,7 +183,11 @@ public sealed partial class RuntimePromptService
             parts.Add(Render(ModeFramingPicturePairs, NoValues, context).Trim());
         }
         if (allowWebAccess)
+        {
             parts.Add(Render(ModeFramingWeb, NoValues, context).Trim());
+            if (TaskModes.Normalize(mode) == TaskModes.Research)
+                parts.Add(Render(ModeFramingWebReadOnly, NoValues, context).Trim());
+        }
         if (parts.Count == 0) return string.Empty;
         return string.Join("\n\n", parts) + "\n\n";
     }

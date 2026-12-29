@@ -263,7 +263,7 @@ item to the Owner. See
 
 The page speed measurement publishes `page-speed.over-limit` (AGT-5639), one per
 main page and deploy that moved a value of the page over its limit. The event is
-installation-wide, suggests no operation, and names the page, the deploy, both
+installation-wide, suggests `owner.decide`, and names the page, the deploy, both
 values and the limit in `reason`. The `evidence` link opens Insights. The event
 stays the same while the value stays over its limit and clears when a later
 deploy measures it within. See
@@ -330,11 +330,12 @@ already and never refreshes the task index.
 | `version` | `name` without a commit hash, `switchedAt` and `healthy` of the last recorded switch of this server. `healthy` is null while a switch runs or when none is recorded |
 | `subscriptions` | Per AI provider with a current weekly reading: `usedPercent` of the most used weekly window and `resetsAt`. A provider without a current reading is left out |
 | `recoveries` | Number of changes the Studio found after a crash that wait for a person to decide, without the trivial metadata files. `null` when it cannot be read or the caller may not see it |
+| `quickChanges` | At most 10 rows, the least sure first, one per target with quick changes (AGT-5585): `project`, `target` (`Beta` or `Master`), `percent`, `open`, `estimate` and `lastFullCheckAt`. `percent` is null until Studio counted the changes after its start. See [How sure the live version is](quick-changes.md#how-sure-the-live-version-is) |
 | `unavailable` | Names of the parts that could not be read |
 
 A part that cannot be read is `null` and named in `unavailable`; the route still
 answers 200 with the other parts. The names are `timeZone`, `running`, `counts`,
-`days`, `health`, `version`, `subscriptions` and `recoveries`. `health` can be
+`days`, `health`, `version`, `subscriptions`, `recoveries` and `quickChanges`. `health` can be
 named and still carry a value: then some of its checks did not answer, and `good` means only
 that the others found nothing.
 
@@ -343,6 +344,38 @@ caller without installation-wide `workspace.operate` gets an empty
 `subscriptions` list, `null` for `recoveries` and a `health` built from the
 readable attention items; none of them is named as unavailable. A caller who cannot read the project this server is deployed
 from gets no switch record in `version`.
+
+## Card brief
+
+`GET /api/operator/cards/{key}/brief` (AGT-5587) answers the page of one card on
+the [phone view](../system/domains/frontend.md#phone-view-agt-5394). `key` is a
+card key or id. It needs the permission of the card detail, `project.read` on
+the project of the card, and a Product session may call it for its projects. It
+only reads, starts no Git process, never refreshes the task index and is sent
+with `Cache-Control: no-store`. The card detail `GET /api/tasks/{id}` also
+carries the prompt, log and files, and for a long prompt alone it is larger than
+40 KB; it has neither the step times nor the live version.
+
+All text is plain: no Markdown, and a card or document named in a text appears
+with its title instead of its key.
+
+| Field | Content |
+|---|---|
+| `at`, `timeZone` | As in [Now](#now) |
+| `key`, `title`, `project` | The card and the name of its project |
+| `state` | `not-started`, `in-line`, `in-work`, `in-review`, `waits-for-person`, `stuck`, `finished`, `live`, or `closed` for a card archived without being finished |
+| `running` | Somebody works on the card now |
+| `summary` | The short version of the card, else its summary; at most four sentences. `null` without one |
+| `steps` | The recorded steps of the last round in the order `coding`, `review`, `merge`, `finished`, each with `startedAt` and `endedAt`. A time nobody recorded is `null`, a step nobody recorded is missing. A card that waits for its next round has none |
+| `waitsFor` | At most 20 cards that have to be done first: `key`, `title` and `state`, which can also be `waits-for-release`. All three are `null` for a card that does not exist or that the caller cannot read |
+| `result` | What came out, at most three sentences: the solution line of `status.md`, else the first sentences of the agent's `results/status.md`. `null` before the delivery and without a report |
+| `pictures`, `pictureCount` | Addresses of the first six result pictures, and how many there are |
+| `version` | `name` without a commit hash, and `liveSince`. For the project this server is built from it is the switch that brought the card live; for other projects the first successful production deployment whose release lists the card, unless that place went back to an older release. `null` while the card is not known to be live |
+| `unavailable` | Parts that could not be read: `timeZone`, `steps`, `waitsFor`, `result`, `version`. The route still answers 200 |
+
+An unknown card answers 404, a card of a project the caller cannot read 403,
+both without a body. While the server still builds its task index the route
+answers 503 with `{"state":"warming"}`.
 
 ## Queue evidence
 
@@ -628,6 +661,13 @@ members. Notices are not part of it.
       "dueAt": "2026-12-28T00:00:00Z", "dueReason": "The question asks for an answer by then."
     }
   ],
+  "answers": [
+    {
+      "id": "PROJ-1|cluster-plan|D-1", "project": "PROJ-1", "projectName": "Agent Studio",
+      "title": "When do the wikis move?", "answer": "On a weekday evening",
+      "answeredAt": "2026-12-27T06:00:00Z", "step": "in-work"
+    }
+  ],
   "unread": 0
 }
 ```
@@ -641,11 +681,13 @@ members. Notices are not part of it.
 | `heldCards`, `choices`, `recommended` | Other cards that wait for the answer and are not finished, the number of choices and the label of the recommended one. Absent when there is none. The recommendation for finished work is in the detail only. |
 | `dueAt`, `dueReason` | The date the server knows for the answer, as UTC time, and one short sentence that says what the date means. The sources are the due date of a decision card, document question or request of a team member, the planned milestone that an open waiting card works for, the end of the team permission (also for a team that stands still) and the expiry of an operator approval; the earliest one counts. A day without a time is midnight. Both are absent when the server knows no date; the age of a question is never one. |
 | `ownerReason` | Only for a finished card that the reader, as the Owner, must accept: the reason `sentence`, `selectable` (false while the card has an open question) and `checkHref`, the page of a later green full check. |
+| `answers` | The document questions answered in the last seven days, newest first, with the [step](decision-cards.md#how-far-the-cards-of-an-answer-are) of their cards. They wait for nobody and are in no count. The live state comes from the background refresh of the delivery facts; until it has run, a live answer reads as `checked`. A project whose cards or documents cannot be read shows no answers; `unread` does not count it for this. |
 | `unread` | Projects and documents that could not be read for this answer, for example before the wiki is loaded. Their questions are missing. |
 
 The answer stays below 60 KB. With many items it shortens the titles and texts
 together, and leaves `options` out when the titles get shorter than 80
-characters; it never drops an item.
+characters; it never drops an item. Old `answers` are left out when they do not
+fit beside the items.
 
 Read a decision request in full, with `optionNotes` for what each option leads
 to, from `GET /api/workspaces/{member.workspaceId}/team-members/items/{subjectKey}`.
@@ -753,6 +795,70 @@ the table, 400 `invalid-target` for a missing or negative target or more than
 100 percent, and 404 `project-not-found`. A number the project does not have
 yet is accepted; its verdict is `not-measured` until there is a value.
 
+### Read how every server is doing
+
+`GET /api/operator/servers/brief` answers for every machine of the installation
+how busy it is and whether something will run out. It needs `project.read`, like
+the [capacity route](#capacity). A reader without
+`workspace.operate` for the whole workspace gets `restricted: true` and no
+machine. It answers 404 `route-not-on-task-server` where a separate Task Server
+holds the cards.
+
+```json
+{
+  "at": "2026-12-28T09:05:00Z",
+  "servers": [
+    {
+      "id": "studio", "name": "Studio server", "job": "The studio",
+      "state": "warning", "sentence": "No backup since 22 December.",
+      "processor": 34.2, "memory": 61, "disk": 71.4, "readingAt": "2026-12-28T09:04:12Z",
+      "running": 0, "freePlaces": null, "hold": null,
+      "forecast": "At this pace the disk is 90 percent full in five weeks.",
+      "backup": { "lastGoodAt": "2026-12-22T02:10:00Z" },
+      "cards": [],
+      "history": [{ "day": "2026-12-28", "processor": 31.5, "memory": 60.2, "disk": 71.4 }]
+    }
+  ]
+}
+```
+
+One entry is one machine. Runner processes, gate workers and the Studio itself
+belong to the same machine when they share the host id or the kernel, or when
+one is a container of the other. Retired runners are left out. Machines that
+need a look come first.
+
+| Field | Meaning |
+| --- | --- |
+| `id`, `name` | The name comes from the placement file, else from the report. Neither holds an address, a user name or a path; an id that could is replaced by a digest. |
+| `job` | What the machine is there for, from the roles that run on it. |
+| `state` | `ok`, `warning`, or `none` while the machine reports but nobody measures it. |
+| `sentence` | The most important fact: the reason of the warning, else the forecast, a short hold, or the running cards. |
+| `processor`, `memory`, `disk` | Percent at `readingAt`, null when nobody measures it. `disk` is the fullest file system. |
+| `running`, `cards` | How many cards run there, and at most eight of them with key, title and project. Null for a machine that only tests. |
+| `freePlaces` | Cards or tests the machine could take now. Zero during a hold, null when nobody knows. |
+| `hold` | Why it takes no new work. Null while one of its processes still takes some. |
+| `forecast` | Only with at least seven values and a disk that grew from most values to the next. |
+| `backup` | Only for the machine of the Studio, which holds the workspace. `lastGoodAt` is the last good one of `GET /api/operator/backups`, null when there is none; `unread` is true when it could not be read. |
+| `history` | At most fourteen UTC days, oldest first. A day without a reading is missing. |
+| `shortened` | `cards` or `history` when the answer left them out to stay below 30 KB. Absent when it is complete. |
+
+A machine has the state `warning` in these cases, and the first one that applies
+gives the sentence:
+
+1. It has not reported for 15 minutes.
+2. The disk is more than 90 percent full.
+3. At the pace of the stored days the disk is 90 percent full within 14 days.
+4. It needs a backup and has no good one from the last 48 hours.
+5. It has taken no new work for more than an hour.
+
+A busy processor or a full memory alone is no warning.
+
+Every five minutes the Studio takes what the machines report anyway and keeps
+one value per UTC day in `<TaskRepository>/server-history/<id>.json`: the
+average of processor and memory and the last value of the disk. Days before
+the first pass stay empty. A request reads the kept reports and asks no machine.
+A damaged file is kept as `<id>.json.unreadable` and the history starts again.
+
 ### Read what changed
 
 `GET /api/journal` answers with the deploys, milestones, closed improvement
@@ -814,14 +920,15 @@ lists only goals of projects the person can read. It starts no Git process.
 | `goals[].state` | The [computed state](goals.md) of a goal, or the stored state of a limit. |
 | `members[].state` | `working` or a code of `team.reason`. `nextRunAt` is present only for a member that works; a time in the past means that the run waits for a free place. |
 | `members[].session` | The session the member works in now: `at` (its start), `kind` as in `next[].kind` below, and `target`, the title of the goal or the name of the member's project. Absent while none runs. |
+| `members[].chat` | `handle` and `projectName` of the chat the member answers in, as in the detail of a member. Absent while it cannot answer. |
 | `lastRun`, `activity` | Results only: completed reports, entries of goal sessions, checked cards and proposed milestones. A planned run that did not happen is not a result. `activity` holds the last 20. |
 
 The answer stays below 40 KB with 30 members and 20 goals: with many entries it
 shortens the texts together and never drops one.
 
 With `?view=work` the same address adds what the tab Work of the Team page
-shows, and leaves out `waitsForKeys`, `responsible` and `session`, which `lead`
-and `next` cover. Every other value of `view` gives the answer above.
+shows, and leaves out `waitsForKeys`, `responsible`, `session` and `chat`; `lead`
+and `next` cover the first ones. Every other value of `view` gives the answer above.
 
 | Field with `view=work` | Meaning |
 | --- | --- |

@@ -1,0 +1,24 @@
+{
+  "about": "The style text of a team member (AGT-5550): \"Tone: <words>. Habit: <habit>.\" A slider from 0 to 34 gives its first word, from 66 to 100 its second word, and between them none. An empty part is left out. At most 240 characters.",
+  "maxLength": 240,
+  "cases": [
+    { "name": "nothing chosen", "tone": {}, "habit": "", "text": "" },
+    { "name": "sliders in the middle give no word", "tone": { "warmth": 50, "directness": 50, "scepticism": 50, "humour": 50, "length": 50, "formality": 50 }, "habit": "", "text": "" },
+    { "name": "the last value of the first word and the first value of the second word", "tone": { "warmth": 34, "directness": 66 }, "habit": "", "text": "Tone: cool, direct." },
+    { "name": "one step inside the middle on both sides", "tone": { "warmth": 35, "directness": 65 }, "habit": "", "text": "" },
+    { "name": "every first word", "tone": { "warmth": 0, "directness": 0, "scepticism": 0, "humour": 0, "length": 0, "formality": 0 }, "habit": "", "text": "Tone: cool, careful, trusting, serious, brief, casual." },
+    { "name": "every second word", "tone": { "warmth": 100, "directness": 100, "scepticism": 100, "humour": 100, "length": 100, "formality": 100 }, "habit": "", "text": "Tone: warm, direct, sceptical, dry humour, detailed, formal." },
+    { "name": "a habit alone", "tone": {}, "habit": "Names the source of every number", "text": "Habit: Names the source of every number." },
+    { "name": "tone and habit", "tone": { "directness": 80, "scepticism": 90 }, "habit": "Separates proof from assumption", "text": "Tone: direct, sceptical. Habit: Separates proof from assumption." },
+    { "name": "a habit that ends with a full stop gets no second one", "tone": {}, "habit": " Counts in hours per card. ", "text": "Habit: Counts in hours per card." },
+    { "name": "a habit that ends with a question mark keeps it", "tone": {}, "habit": "Asks: what stops without it?", "text": "Habit: Asks: what stops without it?" },
+    { "name": "line breaks and tabs become one space", "tone": {}, "habit": "Names\nthe\t source", "text": "Habit: Names the source." },
+    { "name": "a habit of spaces and stops is empty", "tone": { "length": 10 }, "habit": " . ", "text": "Tone: brief." },
+    {
+      "name": "the longest words and a habit of 160 characters stay within the limit",
+      "tone": { "warmth": 0, "directness": 0, "scepticism": 100, "humour": 100, "length": 100, "formality": 0 },
+      "habit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "text": "Tone: cool, careful, sceptical, dry humour, detailed, casual. Habit: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa."
+    }
+  ]
+}

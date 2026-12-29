@@ -59,6 +59,14 @@ export interface TeamMember {
   /** The session that runs now. */
   readonly session?: { readonly at: string; readonly kind: string; readonly target?: string };
   readonly nextRunAt?: string;
+  /** The chat that reaches the member; absent while it cannot answer, and from an older server. */
+  readonly chat?: TeamChat;
+}
+
+export interface TeamChat {
+  readonly handle: string;
+  /** The project the member answers in. */
+  readonly projectName: string;
 }
 
 export interface TeamTarget {

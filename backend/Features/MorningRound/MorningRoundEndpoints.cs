@@ -30,7 +30,11 @@ internal static class MorningRoundEndpoints
         registrations.AddSingleton<RoundSpeechSignal>();
         registrations.AddSingleton<RoundSpeechService>();
         if (!publicDemoExecutionProfile)
+        {
+            // Hosted services stop in reverse order: this one stops after the watcher (1160) and the worker below, which end rounds.
+            registrationOrder.Add(1155, () => registrations.AddHostedService(services => services.GetRequiredService<MorningRoundService>()));
             registrationOrder.Add(1449, () => registrations.AddHostedService<MorningRoundWorker>().AddHostedService<RoundSpeechWorker>());
+        }
     }
 
     internal static void MapMorningRoundEndpoints(this IEndpointRouteBuilder app)

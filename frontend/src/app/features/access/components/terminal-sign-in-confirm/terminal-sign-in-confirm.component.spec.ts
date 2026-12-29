@@ -42,6 +42,7 @@ function fakeSignIn(found: TerminalSignInLookup | null = lookup()) {
       service.confirmed.set(done);
       return done;
     }),
+    confirmRequest: TerminalSignInService.prototype.confirmRequest,
     deny: vi.fn(async (...code: [string]) => { void code; service.denied.set(true); return true; }),
   };
   return service;
@@ -116,6 +117,8 @@ describe('TerminalSignInConfirmComponent', () => {
     lifetime.dispatchEvent(new Event('change'));
     fixture.detectChanges();
 
+    expect(byTestId('step-up-action')?.textContent?.trim())
+      .toBe('You confirm: sign in opsagent@workstation as ops console, lifetime 2 hours, with Accept with override.');
     await click('terminal-sign-in-confirm');
     expect(service.confirm).toHaveBeenCalledWith(
       { code: 'WDJBMJHT', operatorAgentId: 'opa_ops', classes: ['cards.accept-override'], lifetimeHours: 2 });

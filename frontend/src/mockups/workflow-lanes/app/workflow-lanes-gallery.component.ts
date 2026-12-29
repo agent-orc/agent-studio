@@ -81,16 +81,14 @@ const STUB: Partial<TaskService> = {
         },
       ],
     }) as unknown as ReturnType<TaskService['getPipelineCatalogue']>,
-  getAllProjectSettings: () =>
+  getProjectSettings: () =>
     of({
-      'Agent Task Processor': {
-        autoCommit: true,
-        autoPushStrategy: 'on-completed',
-        runnerMode: null,
-        orchestratorModel: null,
-        pipelineSteps: {},
-      },
-    }) as unknown as ReturnType<TaskService['getAllProjectSettings']>,
+      autoCommit: true,
+      autoPushStrategy: 'on-completed',
+      runnerMode: null,
+      orchestratorModel: null,
+      pipelineSteps: {},
+    }) as unknown as ReturnType<TaskService['getProjectSettings']>,
 };
 
 @Component({

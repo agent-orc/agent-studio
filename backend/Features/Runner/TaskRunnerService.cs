@@ -1898,6 +1898,26 @@ public class TaskRunnerService : BackgroundService
         return CliOutputLogParser.ParseFile(logPath);
     }
 
+    /// <summary>
+    /// The lines of <see cref="GetJobOutput"/> after <paramref name="position"/>,
+    /// or all of them when that position does not fit the current output.
+    /// </summary>
+    public TaskOutputResponse GetJobOutputAfter(string jobId, string? watchPath, string position)
+    {
+        var info = _scanner.FindJob(jobId, watchPath);
+        if (info == null) return TaskOutputReader.Read(position, null, null, null);
+        // A remote run writes straight to the stored log; its attempt names the run.
+        var runs = _attemptAuthority?.ReadBoardAuthoritySnapshot().Runs;
+        var attempt = runs is not null && runs.TryGetValue(TaskIdentity.AuthorityKey(info), out var run)
+            ? run.AttemptId
+            : null;
+        return TaskOutputReader.Read(
+            position,
+            TaskPaths.CliOutputLog(info.FolderPath),
+            _router.Get(info.CliType).GetOutputSnapshot(info.TaskKey),
+            attempt);
+    }
+
     /// <summary>Looks up the CliExecution for a job from the right CLI backend.</summary>
     public CliExecution? GetExecutionForJob(TaskInfo info)
         => _router.Get(info.CliType).GetExecution(info.TaskKey);

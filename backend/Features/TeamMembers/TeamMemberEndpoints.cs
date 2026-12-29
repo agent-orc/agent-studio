@@ -22,7 +22,8 @@ public sealed record SteeringReconcileRequest(string? Resolution, string? Head);
 /// activation and on adopting into a live activation, and for nothing more on
 /// pause, resume, deactivate and fork. Refusals answer
 /// <c>{ error, message }</c> with the store's status, for example
-/// <c>403 step-up-required</c>.
+/// <c>403 step-up-required</c>, and one given for another request with
+/// <c>403 step-up-other-action</c>.
 /// </summary>
 public static class TeamMemberEndpoints
 {
@@ -40,6 +41,7 @@ public static class TeamMemberEndpoints
         OperatorBriefEndpoints.Map(teamMembers);
         TeamBriefEndpoints.Map(teamMembers);
         TeamMemberOperatorEndpoints.Map(teamMembers);
+        PresentationSampleEndpoints.Map(teamMembers);
 
         teamMembers.MapGet("/items", (string id, TeamMemberItemStore items) => Results.Ok(items.List(id)))
             .RequirePermission(IamPermissions.WorkspaceRead);

@@ -114,6 +114,14 @@ export class RoundPlayerService {
     this.start(owner, [member], [parts], false);
   }
 
+  /** Another speed for what plays, from the next word on. */
+  setRate(owner: object, rate: number): void {
+    const run = this.run();
+    if (!run || run.owner !== owner || !this.audio) return;
+    this.run.set({ ...run, members: run.members.map(member => ({ ...member, rate })) });
+    this.audio.defaultPlaybackRate = this.audio.playbackRate = rate;
+  }
+
   stop(): void {
     this.halt();
     this.run.set(null);

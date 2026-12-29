@@ -355,7 +355,11 @@ public static class RemoteGateWorker
                 ? Convert.ToHexStringLower(SHA256.HashData(invocationBytes)) : null,
         };
         var responsePath = Path.Combine(directory, "response.json");
-        await File.WriteAllTextAsync(responsePath + ".tmp", JsonSerializer.Serialize(response, RemoteBuildTestGateRunner.Json));
+        var serialized = JsonSerializer.SerializeToUtf8Bytes(response, RemoteBuildTestGateRunner.Json);
+        if (serialized.Length > 16 * 1024 * 1024 && result.Processes.Any(process => process.CaseReport is not null))
+            serialized = JsonSerializer.SerializeToUtf8Bytes(response with { Result = result.WithoutCaseReports() },
+                RemoteBuildTestGateRunner.Json);
+        await File.WriteAllBytesAsync(responsePath + ".tmp", serialized);
         File.Move(responsePath + ".tmp", responsePath, overwrite: true);
         Phase("result-written");
         if (sessionLost)

@@ -59,6 +59,7 @@
 .chart--stacked .tier-members { display: grid; justify-content: stretch; gap: var(--studio-spacing-2); margin-block-start: var(--studio-spacing-1); }
 .chart--stacked .tier + .tier { margin-block-start: var(--studio-spacing-4); }
 .member-node {
+  position: relative;
   display: grid;
   align-content: start;
   gap: var(--studio-spacing-1);
@@ -70,12 +71,25 @@
   border-radius: var(--studio-radius-sm);
   background: var(--studio-bg-surface);
   color: var(--studio-text-primary);
-  cursor: pointer;
-  font: inherit;
   font-size: var(--studio-font-size-sm);
   line-height: 1.3;
+}
+.node-details {
+  display: grid;
+  gap: var(--studio-spacing-1);
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
   text-align: start;
 }
+.node-details:focus-visible { outline: none; }
+// The whole card selects the member; picture and name lie above it.
+.node-details::after { content: ''; position: absolute; inset: 0; }
+.node-identity app-member-button { position: relative; z-index: 1; }
 .chart--stacked .member-node { inline-size: 100%; }
 // Name and role keep two lines on every card, so all cards have one height.
 .node-text {
@@ -88,9 +102,9 @@
 .node-identity { block-size: 2lh; }
 .node-identity strong { min-width: 0; }
 .member-node small { block-size: 2lh; }
-.member-node:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
-.member-node:hover, .member-node[aria-current='true'] { border-color: var(--studio-accent); }
-.member-node[aria-current='true'], tr.selected { background: var(--studio-bg-selected); }
+.member-node:has(.node-details:focus-visible) { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
+.member-node:hover, .member-node.selected { border-color: var(--studio-accent); }
+.member-node.selected, tr.selected { background: var(--studio-bg-selected); }
 .node-identity, .inspector-heading { display: flex; gap: var(--studio-spacing-2); align-items: center; }
 .initials {
   display: grid;
@@ -132,6 +146,20 @@ small { display: block; font-size: var(--studio-font-size-sm); }
   padding: var(--studio-spacing-3);
 }
 .inspector-section { border-top: 1px solid var(--studio-border); gap: var(--studio-spacing-1); }
+.look {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--studio-spacing-3);
+  padding: var(--studio-spacing-3);
+  border-top: 1px solid var(--studio-border);
+  color: var(--studio-text-primary);
+  text-decoration: none;
+}
+.look:hover { background: var(--studio-bg-hover); }
+.look:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: -2px; }
+.look strong { font-size: var(--studio-font-size-md); }
+.look app-studio-icon { display: flex; flex: none; color: var(--studio-text-muted); }
 .inspector h3 { margin: 0; font-size: var(--studio-font-size-sm); }
 .inspector p, .inspector ul, .facts, .facts dd { margin: 0; }
 .inspector ul { padding-inline-start: var(--studio-spacing-4); }
@@ -172,6 +200,8 @@ th, td { padding: var(--studio-spacing-2); border-bottom: 1px solid var(--studio
 thead { background: var(--studio-bg-muted); color: var(--studio-text-muted); }
 td:nth-child(2), td:nth-child(3) { min-width: 6rem; }
 .number { text-align: end; }
+// The column stays as wide as the longest word.
+.list-name { overflow-wrap: break-word; }
 .name-button {
   padding: 0;
   border: 0;

@@ -1,14 +1,15 @@
 import { ChangeDetectionStrategy, Component, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
-import { studioProjectSlug } from '../../../../../core/navigation/studio-project-slug.util';
-import { ChatComposerHandoffService } from '../../../../../services/chat-composer-handoff.service';
 import { PublicDemoModeService } from '../../../../../services/public-demo-mode.service';
 import { MobileFaceComponent } from '../../../kit/mobile-face/mobile-face';
 import { MobileLinkDirective } from '../../../kit/mobile-link/mobile-link';
 import { MobilePageComponent } from '../../../kit/mobile-page/mobile-page';
 import { MobileStateComponent } from '../../../kit/mobile-state/mobile-state';
+import { MobileTalkButtonComponent } from '../../../kit/mobile-talk-button/mobile-talk-button';
+import { memberTopic, talkPerson } from '../../../models/talk-topic';
 import { budgetPercent, goalState, memberState, nextRunText, roleId, sessionText, stepsText, type TeamMemberDetail } from '../../../models/team-brief';
 import { MobileRouteService } from '../../../services/mobile-route.service';
+import { MobileTalkService } from '../../../services/mobile-talk.service';
 import { TeamBriefService, readFailure } from '../../../services/team-brief.service';
 import { TeamResultsComponent } from '../team-results/team-results';
 
@@ -16,7 +17,8 @@ import { TeamResultsComponent } from '../team-results/team-results';
 @Component({
   selector: 'app-mobile-team-member',
   imports: [
-    MobileFaceComponent, MobileLinkDirective, MobilePageComponent, MobileStateComponent, StatusIndicatorComponent, TeamResultsComponent,
+    MobileFaceComponent, MobileLinkDirective, MobilePageComponent, MobileStateComponent, MobileTalkButtonComponent, StatusIndicatorComponent,
+    TeamResultsComponent,
   ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './team-member.html',
@@ -27,7 +29,7 @@ export class TeamMemberComponent {
 
   private readonly team = inject(TeamBriefService);
   private readonly route = inject(MobileRouteService);
-  private readonly chat = inject(ChatComposerHandoffService);
+  private readonly talk = inject(MobileTalkService);
   private readonly readOnly = inject(PublicDemoModeService).readOnly;
   protected readonly state = signal<'loading' | 'ready' | 'gone' | 'error' | 'offline'>('loading');
   private readonly detail = signal<TeamMemberDetail | null>(null);
@@ -42,8 +44,14 @@ export class TeamMemberComponent {
     return {
       detail, member, face: roleId(member.role), state: memberState(member), next: nextRunText(member, new Date()),
       work: sessionText(member),
-      budget, bar: Math.min(100, budget ?? 0), chat: this.readOnly() ? null : detail.chat ?? null,
+      budget, bar: Math.min(100, budget ?? 0), person: this.readOnly() ? null : talkPerson(member, detail.chat),
     };
+  });
+  /** What a conversation from here is about; null while the member can only be written to. */
+  protected readonly topic = computed(() => {
+    const view = this.view();
+    return view?.person && this.talk.way(view.person.project) === 'talk'
+      ? memberTopic(view.person, view.member, this.team.brief(), new Date(), view.detail.purpose) : null;
   });
   /** The goals this member answers for; null when the server does not name who does. */
   protected readonly goals = computed(() => {
@@ -61,21 +69,19 @@ export class TeamMemberComponent {
       this.memberId();
       untracked(() => void this.load());
     });
+    effect(() => {
+      const project = this.view()?.person?.project;
+      if (project) untracked(() => void this.talk.check(project));
+    });
   }
 
   protected back(): void {
     this.route.up([]);
   }
 
-  /**
-   * Opens the Studio chat of the member's project with the member addressed. The
-   * browser Back button returns here, and a new tab still starts in the phone view.
-   */
   protected write(): void {
-    const chat = this.view()?.chat;
-    if (!chat) return;
-    this.chat.address(chat.handle);
-    this.route.openStudio(`#/projects/${studioProjectSlug(chat.projectName)}`);
+    const person = this.view()?.person;
+    if (person) this.talk.write(person);
   }
 
   protected async load(): Promise<void> {

@@ -1,0 +1,26 @@
+:host { display: contents; }
+
+// Stands above the link that covers the whole row.
+.m-talk-small {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  display: grid;
+  place-items: center;
+  align-content: center;
+  min-width: calc(var(--studio-mobile-tap) + var(--studio-spacing-2));
+  min-height: calc(var(--studio-mobile-tap) + var(--studio-spacing-1));
+  padding: 0;
+  border: 1px solid var(--studio-border);
+  border-radius: 10px;
+  background: var(--studio-bg-surface);
+  color: var(--studio-accent);
+  font: inherit;
+  font-size: var(--studio-mobile-small);
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+
+  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
+  &:disabled { opacity: 0.5; cursor: not-allowed; }
+}

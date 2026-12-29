@@ -32,7 +32,7 @@ public sealed partial class TeamMemberOccurrenceService
         var grounds = LoadGrounds(_root, receipt.ClaimToken, receipt.GroundsDigest);
         if (grounds is null || grounds.HistoryFrom is null ||
             activation is not { State: TeamMemberStates.Active or TeamMemberStates.Shadow } ||
-            activation.ActivationRevision != grounds.ActivationRevision ||
+            !activation.SameTerms(grounds.ActivationRevision) ||
             activation.Place is { Kind: TeamMemberPlaces.Project } place &&
                 (_projects.FindById(place.Id) is not { Archived: false } project || project.WorkspaceId != request.WorkspaceId) ||
             !_security.HasLiveTeamMemberGrant(request.WorkspaceId, activation.InstanceId ?? activation.TeamMemberId))

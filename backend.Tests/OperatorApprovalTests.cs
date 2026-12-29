@@ -295,8 +295,7 @@ public sealed class OperatorApprovalTests : IDisposable
         var session = _store.Login("first.owner", Password, "operator-approval-tests", SecondFactorCodes.CurrentTotp(_totpSecret, Now)).SessionToken;
         var owner = _store.AuthenticateSession(session)!;
         _clock.Advance(TimeSpan.FromSeconds(30));
-        _store.VerifyStepUp(owner, SecondFactorCodes.CurrentTotp(_totpSecret, Now));
-        return owner;
+        return _store.ConfirmStepUp(owner, StepUpActions.OperatorApprovalDecide, SecondFactorCodes.CurrentTotp(_totpSecret, Now));
     }
 
     private static SecurityOperationException Refused<T>(Func<T> action) => Assert.Throws<SecurityOperationException>(() => action());

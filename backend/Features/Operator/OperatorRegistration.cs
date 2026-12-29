@@ -119,6 +119,7 @@ internal static class OperatorRegistration
         registrationOrder.Add(1355, () => registrations.AddSingleton<IOperatorDecisionFactSource, OperatorServerCheckoutFactSource>());
         registrations.AddSingleton<OperatorPressureReader>();
         registrations.AddSingleton<OperatorNowReader>();
+        registrations.AddSingleton<OperatorCardBriefReader>();
         // Resolved per read: the deploy fact titles a job by the Deploy area's names (AGT-3987).
         registrationOrder.Add(1370, () =>
         {
@@ -172,6 +173,12 @@ internal static class OperatorRegistration
         registrations.AddSingleton<ProjectBriefCollector>();
         if (!publicDemoExecutionProfile)
             registrationOrder.Add(1417, () => registrations.AddHostedService<ProjectBriefWorker>());
+        registrations.AddSingleton<ServerBackupSource>();
+        registrations.AddSingleton<ServerHistoryStore>();
+        registrations.AddSingleton<ServersBriefReader>();
+        registrations.AddSingleton<ServerHistoryCollector>();
+        if (!publicDemoExecutionProfile)
+            registrationOrder.Add(1418, () => registrations.AddHostedService<ServerHistoryWorker>());
         registrations.AddOperatorPush(publicDemoExecutionProfile, registrationOrder);
     }
 }

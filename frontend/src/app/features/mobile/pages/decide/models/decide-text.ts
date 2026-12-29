@@ -60,7 +60,7 @@ export function waitsOf(question: DecideQuestion): { readonly text: string; read
 }
 
 export interface DecideAdvice {
-  readonly member: Pick<TeamMember, 'name' | 'role'> | null;
+  readonly member: { readonly id: string; readonly name: string; readonly role: string; readonly workspaceId?: string } | null;
   readonly option: string;
   readonly reason: string | null;
 }
@@ -74,9 +74,17 @@ export function adviceOf(question: DecideQuestion, members: readonly TeamMember[
   const id = identityKindOf(requester) === 'team-member' ? requester.split(/[:/]/)[1] : undefined;
   // The actor carries the ID of the member or, for the only member of a role, the role.
   const sameRole = members.filter(row => roleId(row.role) === id);
-  const member = question.item.member ?? (question.kind !== 'card' ? null
+  const asking = question.item.member;
+  const member = asking ? { ...asking, id: asking.instanceId } : (question.kind !== 'card' ? null
     : members.find(row => id ? row.id === id : row.name === requester) ?? (sameRole.length === 1 ? sameRole[0] : null));
   return { member, option: option.label, reason: (advice && evidenceValue(advice.reason)) || null };
+}
+
+/** The member of the team behind a recommendation; a question of a member names it only by its id. */
+export function adviserOf(question: DecideQuestion, members: readonly TeamMember[]): TeamMember | null {
+  const member = adviceOf(question, members)?.member;
+  const asked = question.item.member;
+  return (member && members.find(row => asked ? row.id === asked.instanceId : row === member)) ?? null;
 }
 
 /** The rows of "Details and proof" a person can read; machine names stay out. */

@@ -171,6 +171,7 @@ function inferredQueryKeys(method, routePath) {
   }
   if (routePath === '/api/tasks/{taskId}/runs/{runIndex}/diff' || routePath === '/api/tasks/{taskId}/screenshot') add('path');
   if (routePath === '/api/tasks/{taskId}/dependents') add('kind');
+  if (routePath === '/api/tasks/{taskId}/output') add('position');
   if (routePath === '/api/tasks/{taskId}/stop') add('reason');
   if (/^\/api\/epics\/\{epicId\}/.test(routePath)) add('watchPath');
   if (/\/tasks\/\{taskId\}\/(attachments|results)\//.test(routePath) || routePath.endsWith('/screenshot')) add('watchPath');

@@ -49,6 +49,31 @@ describe('MemberPlayerComponent', () => {
     expect(player.speaker()).toBeNull();
   });
 
+  it('shows the picture of the member, and the drawing of the role without one', () => {
+    fixture.componentRef.setInput('portrait', '/api/workspaces/w/portraits/p');
+    answer();
+    find('member-play')!.click();
+    fixture.detectChanges();
+    const face = () => find('round-speaker-face') as HTMLImageElement;
+    expect(face().getAttribute('src')).toBe('/api/workspaces/w/portraits/p');
+    expect(face().alt).toBe('Picture of Rowan');
+    face().dispatchEvent(new Event('error'));
+    fixture.detectChanges();
+    expect(face().getAttribute('src'), 'a picture that does not load').toBe('assets/portraits/chief-of-staff.svg');
+    fixture.componentRef.setInput('portrait', null);
+    fixture.detectChanges();
+    expect(face().getAttribute('src')).toBe('assets/portraits/chief-of-staff.svg');
+  });
+
+  it('starts once on its own when a click opened it', () => {
+    fixture.componentRef.setInput('autostart', true);
+    answer();
+    expect(find('member-stop')).not.toBeNull();
+    find('member-stop')!.click();
+    fixture.detectChanges();
+    expect(find('member-play')).not.toBeNull();
+  });
+
   it('shows only the text of its member while nothing can be played', () => {
     answer('limit');
     expect(find('round-notice-limit')).not.toBeNull();

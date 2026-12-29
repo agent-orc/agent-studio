@@ -11,10 +11,10 @@
       (reasonChange)="editReason($event.index, $event.reason)" />
     @if (loading()) { <p role="status">Checking whether the cards can be accepted…</p> }
     @if (error(); as message) { <p class="owner-confirm-error" role="alert">{{ message }}</p> }
-    @if (factor()) {
+    @if (factor(); as target) {
       <section aria-label="Second factor" data-testid="owner-confirm-factor">
-        <p role="alert">This acceptance needs your second factor. The open cards are sent right after that.</p>
-        <app-owner-step-up codeLabel="Verify and accept" inputTestId="owner-confirm-code" (verified)="submit()" />
+        <p role="alert">This acceptance needs your second factor. It is sent right after that, and another card may ask for its own.</p>
+        <app-owner-step-up [purpose]="target" codeLabel="Verify and accept" inputTestId="owner-confirm-code" (verified)="submit()" />
       </section>
     }
   </div>

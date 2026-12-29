@@ -52,7 +52,7 @@ while (($#)); do
     -H)
       if [[ "$2" == @* ]]; then grep -Fq 'Authorization: Bearer test-token' "${2#@}"; fi
       shift 2 ;;
-    --data) body=$2; shift 2 ;;
+    --data-binary) body=$(cat "${2#@}"); shift 2 ;;
     http*) url=$1; shift ;;
     *) shift ;;
   esac
@@ -62,6 +62,14 @@ if [[ "$url" == */release-candidates/* ]]; then
   if [[ "$FAKE_VERDICT_STATUS" == missing ]]; then printf 'null}\n'
   else printf '{"status":"%s"}}\n' "$FAKE_VERDICT_STATUS"; fi
 else
+  if [[ "${FAKE_RETRY_HISTORY:-}" == 1 ]]; then
+    if [[ ! -f "$FAKE_PUBLISHED_VERDICT.first" ]]; then
+      printf '%s\n' "$body" > "$FAKE_PUBLISHED_VERDICT.first"
+      printf '202'
+      exit 0
+    fi
+    cmp -s "$FAKE_PUBLISHED_VERDICT.first" <(printf '%s\n' "$body") || exit 1
+  fi
   printf '%s\n' "$body" > "$FAKE_PUBLISHED_VERDICT"
   printf '%s\n' "$body"
 fi
@@ -83,12 +91,18 @@ grep -Fxq 'npm run lint' "$FAKE_COREPACK_CALLS"
 ! grep -Fxq 'npm run lint:ci' "$FAKE_COREPACK_CALLS"
 
 : > "$FAKE_DOTNET_CALLS"
-FAKE_VERDICT_STATUS=missing "$repo/scripts/release/promotion-full-gate.sh" --repo "$repo" \
+FAKE_RETRY_HISTORY=1 FAKE_VERDICT_STATUS=missing "$repo/scripts/release/promotion-full-gate.sh" --repo "$repo" \
   --project Demo --verdict-api http://example.invalid --token-file "$test_root/token" \
   > "$test_root/mismatch.log"
 test "$(grep -c '^test .*Category!=MachineBound' "$FAKE_DOTNET_CALLS")" -eq 9
 test "$(grep -c '^test .*Deployment_regression_scenario_smoke' "$FAKE_DOTNET_CALLS")" -eq 1
 grep -Fq '"status": "green"' "$FAKE_PUBLISHED_VERDICT"
+python3 - "$FAKE_PUBLISHED_VERDICT" <<'PY'
+import json, sys
+check = json.load(open(sys.argv[1]))['check']
+assert check['finished']
+assert len([step for step in check['stages'] if step['suite']]) == 11
+PY
 grep -Fxq PROMOTION_FULL_GATE=passed "$test_root/mismatch.log"
 ! grep -Fxq PROMOTION_FULL_GATE=reused "$test_root/mismatch.log"
 

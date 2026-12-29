@@ -1,3 +1,4 @@
+import { ProjectSettingsReads } from '../../../../services/project-settings-reads.service';
 import { ChangeDetectionStrategy, Component, OnInit, computed, inject, input, signal } from '@angular/core';
 import { AuthSessionState } from '../../../../services/auth.service';
 import { HttpClient, type HttpErrorResponse } from '@angular/common/http';
@@ -46,6 +47,7 @@ export class ProjectRepositoryCardComponent implements OnInit {
   readonly disabled = input(false);
 
   private readonly http = inject(HttpClient);
+  private readonly settings = inject(ProjectSettingsReads);
   private readonly auth = inject(AuthSessionState);
   readonly coAuthorLocked = computed(() => {
     const status = this.auth.status();
@@ -71,9 +73,8 @@ export class ProjectRepositoryCardComponent implements OnInit {
   ];
 
   ngOnInit(): void {
-    this.http.get<Record<string, ProjectRepositorySettings>>('/api/projects/settings').subscribe({
-      next: all => {
-        const project = all?.[this.projectName()];
+    this.settings.read<ProjectRepositorySettings>(this.projectName()).subscribe({
+      next: project => {
         const visibility = project?.repositoryVisibility;
         this.visibility.set(visibility === 'private' || visibility === 'public' ? visibility : null);
         this.savedVisibility.set(this.visibility());

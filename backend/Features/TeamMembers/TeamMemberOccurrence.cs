@@ -68,6 +68,9 @@ public sealed record TeamMemberGroundsV1(int SchemaVersion, string OccurrenceKey
     public IReadOnlyList<TeamMemberFigureDraft>? MeasuredFigures { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? DepartmentWatchReason { get; init; }
+    /// <summary>AGT-5640: the first sentence of a good report, written by the platform from the measurements.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DepartmentGoodReason { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public DateTimeOffset? HistoryFrom { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -239,6 +242,8 @@ public static class TeamMemberOutputValidator
                 return "decision-option-notes-invalid";
             if (PlatformRole.Validate(item, activation, grounds, previous) is { } platformError)
                 return platformError;
+            if (PerformanceEngineerRole.Validate(item, activation, grounds) is { } pageSpeedError)
+                return pageSpeedError;
             if (item.Lesson is not null && (item.Kind != TeamMemberItemKinds.Proposal || !ImprovementScoutRole.Is(activation)))
                 return "proposal-lesson-invalid";
             // Only a proposal that becomes a card needs a Dossier.
@@ -547,11 +552,12 @@ public sealed partial class TeamMemberOccurrenceService
         TeamMemberLeaseV1? ClaimAdmitted(IReadOnlyList<string> workspaces)
         {
             foreach (var workspace in workspaces)
-            foreach (var receipt in _scheduling.Receipts(workspace).Where(r =>
+            foreach (var planned in _scheduling.Receipts(workspace).Where(r =>
                          r.State == TeamMemberOccurrenceStates.Admitted && r.HostId == host.RunnerId)
                          .OrderBy(r => r.WindowEndUtc))
             {
-                var activation = _activations.FindByRecordKey(workspace, receipt.TeamMemberId);
+                var activation = _activations.FindByRecordKey(workspace, planned.TeamMemberId);
+                var receipt = activation?.Current(planned) ?? planned;
                 var fleet = receipt.RoleId == FleetOperatorPolicy.RoleId;
                 if (fleet && !request.FleetDiagnosisSupported)
                 {
@@ -691,7 +697,7 @@ public sealed partial class TeamMemberOccurrenceService
                         {
                             DesignWalk = walk, Sources = sources, TriggerRefs = [.. grounds.TriggerRefs, id],
                             ReportTemplate = DepartmentReport.Template,
-                            MeasuredFigures = null, DepartmentWatchReason = null, HistoryFrom = null,
+                            MeasuredFigures = null, DepartmentWatchReason = null, DepartmentGoodReason = null, HistoryFrom = null,
                             HistoryTo = null, HistoryFigures = null, Goals = null, Notes = null, NoteProject = null,
                             OmittedSourceCount = 0, OmittedSources = [],
                         };
@@ -888,6 +894,7 @@ public sealed partial class TeamMemberOccurrenceService
             (grounds.ReportTemplate == DepartmentReport.Template ? DepartmentReport.Prompt + "\n" : "") +
             (grounds.HistoryFrom is not null ? HistoryPrompt + "\n" : "") +
             (PlatformRole.Is(activation) ? PlatformRole.Prompt + "\n" : "") +
+            (PerformanceEngineerRole.Is(activation) ? PerformanceEngineerRole.Prompt + "\n" : "") +
             (ImprovementScoutRole.Is(activation) ? ImprovementScoutRole.Prompt : "") +
             DecisionGroundsPrompt + goalPrompt + (grounds.CardPlanning is null ? "" : TeamMemberCardPlanning.Prompt) +
             (grounds.DistributionRound is null ? "" : QuotaStewardRounds.Prompt) + (grounds.NoteProject is null || hiringShadow ? "" : NoteChangesPrompt) +
@@ -1072,7 +1079,7 @@ public sealed partial class TeamMemberOccurrenceService
         if (activation is null || grounds is null)
             return Fail("grounds-unavailable");
         if (activation.State is not (TeamMemberStates.Active or TeamMemberStates.Shadow) ||
-            activation.ActivationRevision != grounds.ActivationRevision ||
+            !activation.SameTerms(grounds.ActivationRevision) ||
             activation.Place is { Kind: TeamMemberPlaces.Project } place &&
                 (_projects.FindById(place.Id) is not { Archived: false } placedProject || placedProject.WorkspaceId != receipt.WorkspaceId) ||
             !_security.HasLiveTeamMemberGrant(completion.WorkspaceId, activation.InstanceId ?? activation.TeamMemberId) ||
@@ -1692,7 +1699,9 @@ public sealed partial class TeamMemberOccurrenceService
         var sources = new List<TeamMemberGroundsSourceV1>();
         var measurements = department ? _departments.Read(activation, allowed, windowStart, windowEnd) : null;
         if (measurements is not null)
-            sources.Add(measurements.Source);
+            sources.AddRange([measurements.Source, .. measurements.Details]);
+        if (PerformanceEngineerRole.Is(activation))
+            sources.AddRange(PerformanceEngineerRole.CardSources(priorItems, key => _cards.FindJob(key)));
         if (historyAllowed)
             sources.AddRange(_history!.Sources(activation, allowed, windowStart, windowEnd));
         var deploymentHosting = receipt.RoleId == "deployment-hosting";
@@ -1736,7 +1745,7 @@ public sealed partial class TeamMemberOccurrenceService
             if (project.RepositoryPath is not { } repository) continue;
             if ((activation.RoleId ?? activation.Descriptor.Id) is not
                 ("platform" or "deployment-hosting" or "product-manager" or "documentation-editor" or "improvement-scout" or
-                 "security-officer" or "reliability-engineer" or "quality-lead" or "design-lead")) continue;
+                 "security-officer" or "reliability-engineer" or "quality-lead" or "design-lead" or PerformanceEngineerRole.Id)) continue;
             var docsRoot = Path.Combine(repository, "docs");
             if (deploymentHosting)
             {
@@ -1786,7 +1795,7 @@ public sealed partial class TeamMemberOccurrenceService
         }
         if ((activation.RoleId ?? activation.Descriptor.Id) is "security-officer" or "reliability-engineer"
             or "quality-lead" or "design-lead" or "product-manager" or "documentation-editor"
-            or "improvement-scout" or PlatformRole.Id)
+            or "improvement-scout" or PlatformRole.Id or PerformanceEngineerRole.Id)
         {
             var scoutLookback = (activation.RoleId ?? activation.Descriptor.Id) == "improvement-scout"
                 ? receipt.TriggerRefs.Contains("investigation", StringComparer.Ordinal) ? 90 : 14
@@ -1905,6 +1914,7 @@ public sealed partial class TeamMemberOccurrenceService
             ReportTemplate = department ? DepartmentReport.Template : null,
             MeasuredFigures = measurements?.Figures,
             DepartmentWatchReason = measurements?.WatchReason,
+            DepartmentGoodReason = measurements?.GoodReason,
             HistoryFrom = historyAllowed ? windowStart : null,
             HistoryTo = historyAllowed ? windowEnd : null,
             HistoryFigures = historyAllowed ? _reports.LatestFigureNames(receipt.WorkspaceId, receipt.InstanceId) : null,

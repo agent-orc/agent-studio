@@ -3,8 +3,9 @@
     @if (session.error(); as text) {
       <p class="decisions__error" role="alert" data-testid="goal-decisions-error">{{ text }}</p>
     }
+    <p class="decisions__counts" data-testid="goal-decision-counts">{{ counts() }}</p>
     <app-dossier-decision-rail layout="page" [headingLevel]="2" [states]="session.states()" [canDecide]="canDecide()" [notice]="notice()"
-      [locked]="locked()" [busy]="session.busy()" [active]="session.active()" [cardStarts]="session.cardStarts()"
+      [locked]="locked()" [busy]="session.busy()" [active]="session.active()" [cardStarts]="session.cardStarts()" [planner]="planner()"
       (mark)="session.mark($event)" (note)="session.note($event)"
       (confirm)="session.confirm($event)" (addComment)="session.addComment($event)" (reveal)="reveal($event)" />
   </div>

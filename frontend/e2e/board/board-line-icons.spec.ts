@@ -100,7 +100,7 @@ async function openBoard(page: Page, viewport: { width: number; height: number }
   }));
   await page.route('**/api/operator/attention', (route) => json(route, { items: [] }));
   await page.route('**/api/operator/backups', (route) => json(route, { state: 'ok', warnings: [], offHost: {} }));
-  await page.route('**/api/workbenches', (route) => json(route, { items: [], count: 0 }));
+  await page.route('**/api/workbenches*', (route) => json(route, { items: [], count: 0 }));
   await page.route('**/api/clients', (route) => json(route, [{ id: 'local-default', displayName: 'Local', kind: 'agent-instance' }]));
   await page.route(/\/api\/clients\/[^/]+\/telemetry/, (route) => json(route, { points: [], findings: [], window: '14d' }));
   await page.route('**/api/cli/quota**', (route) => json(route, { at: '2026-12-20T08:00:00Z', ttlSeconds: 600, snapshots: [] }));

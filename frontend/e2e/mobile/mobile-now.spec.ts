@@ -1,9 +1,11 @@
+import { quickWishFlow } from '../helpers/quick-wish';
 import { expect, test, type Page, type Route } from '@playwright/test';
 import { mkdirSync } from 'fs';
 import * as path from 'path';
 import type { NowResponse } from '../../src/app/features/mobile/pages/now/models/now.model';
 import { emptyCopy } from '../helpers/mobile-phone';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
+import { CODING_SERVER, NO_BACKUP, STUDIO_SERVER, TEST_SERVER, serversOf } from '../../src/app/features/mobile/testing/server-fixtures';
 
 /**
  * AGT-5398, AGT-5588: Operations `#/m/now` at 390x844. The backend is mocked; the
@@ -53,6 +55,14 @@ const HEALTHY: NowResponse = {
   recoveries: 0,
   unavailable: [],
 };
+const SURENESS: NowResponse = {
+  ...HEALTHY,
+  quickChanges: [
+    { project: 'Website', target: 'Beta', percent: 90, open: 5, estimate: true, lastFullCheckAt: '2026-12-26T22:10:00Z' },
+    { project: 'Agent Studio', target: 'Master', percent: 97, open: 3, estimate: false, lastFullCheckAt: '2026-12-27T08:15:00Z' },
+    { project: 'Shop', target: 'Beta', percent: 100, open: 0, estimate: true, lastFullCheckAt: null },
+  ],
+};
 const PROBLEM: NowResponse = {
   ...HEALTHY,
   health: {
@@ -96,6 +106,7 @@ async function open(page: Page, answer: NowResponse | null, theme: 'light' | 'da
     backend.reads++;
     return backend.answer ? json(route, backend.answer) : route.fulfill({ status: 503, body: '' });
   });
+  await page.route('**/api/operator/servers/brief', route => json(route, serversOf([NO_BACKUP, CODING_SERVER, STUDIO_SERVER, TEST_SERVER])));
   await page.route('**/api/operator/attention/brief', route => json(route, { counts: {}, unread: 0, items: [
     { occurrenceId: 'q1', subjectKind: 'card', subjectKey: 'ALPHA-1', group: 'questions', title: 'Which region?', shortText: '',
       waitingSince: '2026-12-26T09:00:00Z', heldCards: 7 },
@@ -126,7 +137,7 @@ test('healthy: the technology, then the work, then the days, and the usage behin
   await expect(page.getByTestId('mobile-now-state')).toHaveText('Updated just now.');
   await expect(page.getByTestId('mobile-page-title')).toHaveText('The technology works');
   await expect(page.getByTestId('mobile-now-technology').locator('.m-row')).toHaveText([
-    /Websites\s*Not measured/, /Studio\s*Version 0\.42\.0, live since Saturday, 18:20/, /Test server\s*Not measured/,
+    /Websites\s*Not measured/, /Studio\s*Version 0\.42\.0, live since Saturday, 18:20/, /Servers\s*One of four servers needs a look\./,
     /Connection to the providers\s*Claude and Codex answer/,
   ]);
   await expect(page.getByTestId('mobile-now-waiting')).toHaveText(
@@ -322,5 +333,45 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(page.getByTestId('mobile-state-error')).toBeVisible();
     await capture(page, `first-read-failed--${theme}`);
     expect(backend.errors).toEqual([]);
+  });
+}
+
+quickWishFlow(390, async (page, theme, install) => {
+  await open(page, HEALTHY, theme);
+  await install();
+  await expect(page.getByTestId('mobile-now-state')).toBeVisible();
+});
+
+test('says how sure the live versions with quick changes are (AGT-5585)', async ({ page }) => {
+  const backend = await open(page, HEALTHY);
+  const section = page.getByTestId('mobile-now-quick-changes');
+  await expect(page.getByTestId('mobile-now-counts')).toBeVisible();
+  await expect(section, 'an answer without the figure').toHaveCount(0);
+  backend.answer = SURENESS;
+  await page.clock.runFor(20_000);
+  await expect(section.locator('.m-row')).toHaveText([
+    /Website, Beta\s*90 % sure, estimate\s*5 open changes\. Last full check on Saturday, 23:10\./,
+    /Agent Studio, Master\s*97 % sure\s*3 open changes\. Last full check today at 09:15\./,
+    /Shop, Beta\s*100 % sure, estimate\s*No open change\. No full check yet\./,
+  ]);
+  await expectFits(page);
+  backend.answer = { ...HEALTHY, quickChanges: null, unavailable: ['quickChanges'] };
+  await page.clock.runFor(20_000);
+  await expect(section).toHaveText('Not available right now.');
+  await expect(page.getByTestId('mobile-page-title')).toHaveText('The technology works');
+  expect(backend.errors).toEqual([]);
+});
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`screenshots of the figure in ${theme} at both widths`, async ({ page }) => {
+    await open(page, SURENESS, theme);
+    const directory = path.join(RESULTS_DIR, '..', 'phone-now');
+    mkdirSync(directory, { recursive: true });
+    for (const [width, height] of [[1440, 1300], [390, 1700]]) {
+      await page.setViewportSize({ width, height });
+      await expect(page.getByTestId('mobile-now-quick-changes')).toBeVisible();
+      await expectFits(page);
+      await page.screenshot({ path: path.join(directory, `after-${width}-${theme}.png`) });
+    }
   });
 }

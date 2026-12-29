@@ -57,6 +57,9 @@
     "hover-inspector": [
       "features/hover-inspector/index.ts"
     ],
+    "member-presentation": [
+      "features/member-presentation/index.ts"
+    ],
     "operator-attention": [
       "features/operator-attention/index.ts"
     ],
@@ -72,6 +75,7 @@
     "project-cycle-time": [
       "features/project-cycle-time/index.ts"
     ],
+    "quick-wish": ["features/quick-wish/index.ts"],
     "project-detail": [
       "features/project-detail/index.ts"
     ],
@@ -132,6 +136,9 @@
     "studio-releases": [
       "features/studio-releases/index.ts"
     ],
+    "member-menu": [
+      "features/member-menu/index.ts"
+    ],
     "member-pictures": [
       "features/member-pictures/lazy.ts"
     ],
@@ -181,6 +188,9 @@
     ],
     "visible-cli-task": [
       "features/visible-cli-task/index.ts"
+    ],
+    "voice-conversation": [
+      "features/voice-conversation/index.ts"
     ],
     "watcher": [
       "features/watcher/index.ts"

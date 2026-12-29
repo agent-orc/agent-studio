@@ -823,6 +823,13 @@ without controls, and so does everybody once the document is `decided`,
 `documented` or `archived`, because the confirm route takes no answer then. A
 document without questions shows no decisions.
 
+One line above the decisions counts "N decided, N in work, N live" (AGT-5557):
+all confirmed answers, and those whose cards are at these two steps. Each
+confirmed answer shows its
+[steps up to live](decision-cards.md#how-far-the-cards-of-an-answer-are) and its
+cards. An answer without cards says "No card yet. NAME plans it." with the
+responsible member of the goal.
+
 Below them stands the page itself (AGT-5554): the title of its document, the
 document in the sandboxed report frame and the link **Open document**. A goal
 without a page shows nothing in this place. The phone page of the goal

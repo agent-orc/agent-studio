@@ -12,8 +12,17 @@
 label { @include m.form-field; }
 input { @include m.form-control('sm'); }
 
-// For a page with large controls: a finger hits them, and iOS does not zoom into the input.
-:host(.touch-size) {
+.factor-action {
+  margin: 0 0 var(--studio-spacing-2);
+  overflow-wrap: anywhere;
+}
+
+[role='alert'],
+[role='status'] { margin: var(--studio-spacing-2) 0 0; }
+[role='alert'] { color: var(--studio-error); }
+
+// Large controls: a finger hits them, and iOS does not zoom into the input.
+@mixin touch-size {
   label {
     flex: 1 1 14rem;
     font-size: var(--studio-mobile-small);
@@ -26,4 +35,10 @@ input { @include m.form-control('sm'); }
     font-family: inherit;
     font-size: var(--studio-mobile-body);
   }
+}
+
+:host(.touch-size) { @include touch-size; }
+
+@media (max-width: 640px) {
+  :host(.touch-size-on-phone) { @include touch-size; }
 }

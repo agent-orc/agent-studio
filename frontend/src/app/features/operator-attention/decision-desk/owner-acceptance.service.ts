@@ -1,9 +1,10 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
-import { stepUpErrorCode } from '../../../services/step-up-error';
+import { STEP_UP_ACTIONS, type StepUpTarget } from '../../../models/step-up.model';
+import { refusedStepUp } from '../../../services/step-up-error';
 import type { OperatorAttentionItem } from '../models/operator-attention.model';
-import { DecisionActionService, decisionError, decisionErrorCode, staleDecision } from './decision-action.service';
+import { DecisionActionService, decisionError, staleDecision } from './decision-action.service';
 import { decisionDetailQuery, type DecisionDetail } from './decision-detail';
 
 const DETAIL_PATH = '/api/operator/attention/detail';
@@ -22,8 +23,8 @@ export interface OwnerReadyCard {
 
 export type OwnerAnswer =
   | { readonly kind: 'applied' }
-  /** The factor is missing or too old; nothing was sent for this card. */
-  | { readonly kind: 'step-up' }
+  /** The server wants a second factor given for exactly this card's request; nothing was applied. */
+  | { readonly kind: 'step-up'; readonly target: StepUpTarget }
   | { readonly kind: 'skipped' | 'failed'; readonly cause: string };
 
 /**
@@ -56,11 +57,6 @@ export class OwnerAcceptanceService {
     }
   }
 
-  /** The server answered the last request of this card, so the next one is a new request. */
-  renew(card: OwnerReadyCard): OwnerReadyCard {
-    return { ...card, key: operationKey() };
-  }
-
   async accept(card: OwnerReadyCard, reason: string, attempt = 0): Promise<OwnerAnswer> {
     const { detail, action, key } = card;
     try {
@@ -68,17 +64,19 @@ export class OwnerAcceptanceService {
         { occurrenceId: detail.occurrenceId, revision: detail.revision, idempotencyKey: key, reason }));
       if (receipt?.status === 'applied') return { kind: 'applied' };
       if (receipt?.status === 'pending-approval') return { kind: 'skipped', cause: 'This acceptance waits for an approval.' };
-      return this.refusal(receipt?.failure ?? receipt);
+      return this.refusal(card, receipt?.failure ?? receipt);
     } catch (error: unknown) {
       // A lost response is sent once more with the same key; the server returns the recorded receipt.
       if (error instanceof HttpErrorResponse && (error.status === 0 || error.status >= 502) && attempt === 0)
         return this.accept(card, reason, 1);
-      return this.refusal(error);
+      return this.refusal(card, error);
     }
   }
 
-  private refusal(error: unknown): OwnerAnswer {
-    if ([stepUpErrorCode(error), decisionErrorCode(error)].includes('step-up-required')) return { kind: 'step-up' };
+  private refusal({ detail }: OwnerReadyCard, error: unknown): OwnerAnswer {
+    // The key stays: the confirmation admits only the unchanged request. Phone and round name the same action.
+    const target = refusedStepUp(error, STEP_UP_ACTIONS.teamMemberChange, `You confirm: accept card ${detail.subjectKey}.`);
+    if (target) return { kind: 'step-up', target };
     if (staleDecision(error)) return { kind: 'skipped', cause: 'The card changed after this confirmation opened. Nothing was applied.' };
     return { kind: 'failed', cause: decisionError(error, 'The server did not confirm this acceptance.') };
   }

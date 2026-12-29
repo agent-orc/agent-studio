@@ -197,28 +197,100 @@ that is already allowed to edit that project's checkout.
   newer session. The Owner can do this for any user. Live hub
   connections recheck their session every 15 seconds so revocation closes them.
   Revoking sessions from a user's Access row requires a fresh
-  authenticator code, recovery code, or passkey assertion. Verification grants
-  one session administration action and expires after five minutes. Sign-in
-  itself does not grant step-up authority.
+  authenticator code, recovery code, or passkey assertion for exactly that
+  revocation. Sign-in itself does not grant step-up authority.
   Disabling a person asks for confirmation and revokes open sessions immediately.
   A correct-password sign-in to a disabled account explains its state. A signed-in
   person with no project access sees a single instruction to ask the owner.
+- **A step-up confirms one named action (AGT-5464).** On the networked monolith
+  a confirmation names a catalogued action (`StepUpActions`) and the exact
+  request it is for: method, path, query, and body. Studio computes the
+  parameter digest of that request with the function that also binds operator
+  approvals, and stores the action and the digest with the confirmation. The
+  confirmation admits that request once within five minutes. Another action,
+  or the same route with other content, answers 403 `step-up-other-action` and
+  leaves the confirmation in place, so the confirmed action still works. No
+  confirmation, a used one, or an expired one answers 403 `step-up-required`.
+  A session holds one confirmation at a time; a new one replaces it. A
+  confirmation from before this rule has no action and counts as none.
+
+  | Method and route | Body and answer |
+  |---|---|
+  | `POST /api/auth/step-up` | With an authenticator or recovery code: `code` and `purpose`. With a passkey: `passkey`, the assertion for the last options; its purpose came with them. Answers 204. |
+  | `POST /api/auth/passkeys/step-up-options` | `purpose`. Answers the passkey options and keeps the purpose with the pending challenge. |
+
+  `purpose` carries `action`, `method`, `path` (escaped, without the query),
+  `query` (as sent, empty for none), and `body` (the exact body text, empty
+  for none). A purpose Studio cannot use answers 400 before the factor is
+  checked, so a code is not spent: `step-up-purpose-required`,
+  `step-up-action-unknown`, `step-up-purpose-invalid`, or
+  `step-up-content-too-large` (a body above 16 MiB).
+
+  The Studio dialog states the action in one sentence above the code field and
+  the passkey button, and asks again when the content changes. A bulk decision
+  of approvals is one request, so one confirmation covers exactly the shown
+  list. `StepUpPurposeGuardTests` lists every caller that spends a
+  confirmation and fails for one without a catalogued action. The standalone
+  Task Server keeps its own step-up, which is not bound to an action.
+- **Creating or widening access needs a fresh second factor (AGT-5465).** The
+  store method that saves the change spends the step-up, after it has checked
+  the request, so a refused request creates nothing and an invalid one costs no
+  confirmation. Without a step-up the answer is 403 `step-up-required`, with one
+  for another request 403 `step-up-other-action`. Taking access away needs none,
+  so an emergency never waits for a code.
+
+  | Change | Route | Step-up action |
+  |---|---|---|
+  | API token | `POST /api/auth/api-tokens` | `api-token.create` |
+  | Service account with a role | `POST /api/auth/iam/service-accounts` | `service-account.create` |
+  | Service account token | `POST /api/auth/iam/service-accounts/{id}/tokens` | `service-account.token.create` |
+  | Role binding | `POST /api/auth/iam/bindings` | `role-binding.add` |
+  | New members of a group that carries a role | `PUT /api/auth/iam/groups/{id}` | `group.members.add` |
+  | Operator agent with a role | `POST /api/auth/iam/operator-agents` | `operator-agent.create` |
+  | Operator agent session, and its renewal | `POST /api/auth/iam/operator-agents/{id}/sessions`, `POST .../sessions/{sessionId}/renew` | `operator-session.start`, `operator-session.renew` |
+  | New user, invitation | `POST /api/auth/users`, `POST /api/auth/invitations` | `user.create`, `user.invite` |
+  | More access for a user, or enabling one | `PUT /api/auth/users/{id}` | `user.access.widen` |
+  | Password reset by the Owner | `POST /api/auth/users/{id}/reset-password` | `user.password.reset` |
+  | Runner enrollment code | `POST /api/auth/runner-enrollments`, management command `runner-enrollment-create` | `runner-enrollment.create` |
+  | New runner credential | `POST /api/auth/runners/{id}/credentials`, management command `runner-credential-rotate` | `runner.credential.issue` |
+  | More projects for a runner | `PUT /api/auth/runners/{id}/projects` | `runner.projects.add` |
+  | Automatic credential renewal turned on | `PUT /api/auth/runners/{id}/renewal` | `runner.renewal.enable` |
+  | None: revoking a token, session, credential, code or standing grant; removing a binding, member, group, agent or account; disabling a user; less access or fewer projects; renewal off; the kill switch | the matching `DELETE`, `PUT`, `revoke` and `end-all` routes | |
+
+  Ending the sessions of another user keeps the `session.revoke` step-up of the
+  person's row; in an emergency, disabling that user ends them without one. The
+  first Owner of a new installation is created without a step-up, because no
+  factor exists yet. In Settings > Access and Settings > Task Server the
+  dialog opens over the form; closing it changes nothing and keeps every entry.
+  A script confirms with `POST /api/auth/step-up` first, for exactly the body
+  it sends next; `deploy/networked/rehearse-runbooks.sh rotate` shows it.
+  `AccessRouteStepUpGuardTests` holds the inventory of all access routes and
+  fails for a new route without a mark.
 - The project setting **Release finished cards after a green deploy**
   (`PUT /api/projects/{projectName}/green-deploy-release`, AGT-5469) replaces a
   person's release decision, so only an active Owner's Studio session changes
-  it, and every change in either direction consumes one fresh step-up. A
+  it, and every change in either direction consumes one fresh step-up with the
+  action `project.green-deploy-release.set` for the exact setting request. A
   project maintainer, an operator agent and every API token are refused with
   403 `owner-required` or a permission error; an Owner without a step-up gets
-  403 `step-up-required`. The IAM audit records each change as
-  `project.green-deploy-release.set`. The
+  403 `step-up-required`, and one with a step-up for another request or value
+  403 `step-up-other-action`. The control-plane audit records each change under
+  the same name. The
   [task contract](../../system/domains/tasks.md#release-after-a-green-deploy-agt-5469)
-  describes what the setting releases.
+  shows the `purpose` to send and describes what the setting releases.
 - The project setting **Read the morning round aloud** (AGT-5606) sends the
   texts of the morning round to Google, which may use them in the free tier. It
   is off by default, and only the Owner changes it, signed in as a person. With
   the setting off, a round sends nothing. The key is sent in a header and
   appears in no answer, log or file outside the secret store. The
   [speech contract](../../system/contracts/filesystem.md#speech-agt-5606)
+  lists the routes.
+- The project setting **Daily update to listen to** (AGT-5594) sends the script
+  of the daily update to Google, which may use it in the free tier. It is off by
+  default, and only the Owner changes it, signed in as a person. One project of
+  the update that is switched off stops the sound of the whole update. A person
+  gets an episode only with the right to read every project in it. The
+  [daily update contract](../../system/contracts/filesystem.md#daily-update-agt-5594)
   lists the routes.
 - On the networked monolith, `GET /api/auth/status` returns the signed-in
   user's factor capabilities in `user.hasFactor` and `user.hasPasskey`.
@@ -229,7 +301,8 @@ that is already allowed to edit that project's checkout.
   returns HTTP 401 with `error` set to `totp-already-used`. Retry with the
   next authenticator code or an unused recovery code.
 - Adding or replacing an authenticator or passkey on an account with an existing
-  factor requires a fresh, session-bound step-up. A recovery-code sign-in grants
+  factor requires a fresh, session-bound step-up for that setup. It admits the
+  start of the setup and its completion. A recovery-code sign-in grants
   one factor enrollment within five minutes and Studio displays the number of
   remaining codes. Factor binding, replacement, recovery-code use, and recovery
   code regeneration are recorded in the IAM audit with actor, session, and time.
@@ -678,7 +751,9 @@ account role and does not use human sign-in.
   samples for a caller without installation-wide `workspace.operate`. Such a
   caller never starts a quota probe. `GET /api/operator/now` has the same
   permission and project filter; it leaves host, server load and subscription
-  facts out for such a caller.
+  facts out for such a caller. `GET /api/operator/cards/{key}/brief` requires
+  `project.read` on the project of the card, like the card detail, and does not
+  name cards of other projects that the caller cannot read.
 - Secret routes (AGT-3222) declare `secrets.read` for metadata reads and
   `secrets.write` for put, rotate, revoke, and delete, at the workspace
   (`/api/secrets/workspace`, which needs a workspace binding), project
@@ -1013,7 +1088,8 @@ authorization pattern (RFC 8628) with a Studio step-up as the confirmation.
   deny a sign-in the Owner did not start. Lookup, confirm and deny
   (`/api/auth/iam/operator-sign-ins/{lookup,confirm,deny}`) need an active
   Owner (`owner-required`) with the browser's CSRF token. Confirm consumes a
-  fresh step-up (`step-up-required` without one); deny needs none.
+  fresh step-up for this sign-in (`step-up-required` without one,
+  `step-up-other-action` for another choice); deny needs none.
 - **Codes.** An unknown code answers 404 `signin-code-unknown`, an expired one
   410 `signin-code-expired`, a used one 409 `signin-code-used`, a denied one
   409 `signin-code-denied`. Five unknown codes entered by one Owner within 15
@@ -1137,7 +1213,7 @@ principals, for the optional terminal session, and for every operation at
   | Method and route | Permission | Body and answer |
   |---|---|---|
   | `GET /api/auth/iam/operator-confirmation-levels` | `access.read` | Answers every level-gated operation: `operation`, `title`, `tier`, `level`, `defaultLevel`, `changeable`, `floor`, `refusedToOperatorSessions` (a hard refusal), `changedAt`, `changedBy`. |
-  | `PUT /api/auth/iam/operator-confirmation-levels/{operation}` | `access.manage`, active Owner's Studio session, fresh step-up | Takes `level` (`free`, `click`, or `second-factor`) and an optional `note` (at most 500 characters). Answers the operation's entry. Refusals: 400 `invalid-confirmation-level` or `invalid-note`, 403 `human-session-required`, `owner-required`, or `step-up-required`, 404 `operation-not-catalogued`, 409 `confirmation-level-fixed` or `confirmation-level-below-floor`. |
+  | `PUT /api/auth/iam/operator-confirmation-levels/{operation}` | `access.manage`, active Owner's Studio session, fresh step-up | Takes `level` (`free`, `click`, or `second-factor`) and an optional `note` (at most 500 characters). Answers the operation's entry. Refusals: 400 `invalid-confirmation-level` or `invalid-note`, 403 `human-session-required`, `owner-required`, `step-up-required`, or `step-up-other-action`, 404 `operation-not-catalogued`, 409 `confirmation-level-fixed` or `confirmation-level-below-floor`. |
   | `PUT /api/auth/iam/operator-confirmation-levels` | `access.manage`, active Owner's Studio session, fresh step-up | One save of the levels page (AGT-4748): takes `changes` (1 or more `{ operation, level }`, each operation at most once) and an optional `note` for all of them. Every change is checked before the step-up is spent; one refused change refuses the whole save and leaves the step-up unspent. On success one step-up is spent and each change gets its own audit entry. Answers the changed entries in request order. Refusals: as the single change, except an unknown operation is 400 `operation-not-catalogued`; also 400 `invalid-confirmation-level-changes` (no changes or too many) and `duplicate-confirmation-level-change`. |
   | `GET /api/operator/access` | `workspace.read` | The calling principal: `actor`, `kind` (`api-token`, `operator-session`, `user`, or `local`), `delegatedBy`, `roles` (`role`, `scope`, `project`), `levels` (as above), and `switch`. |
   | `GET /api/operator/approvals/{id}` | `workspace.read`, the requesting token or session | The caller's own approval request: `id`, `operation`, `level`, `state`, `link`, `requestedAt`, `expiresAt`, `decidedBy`, `decidedAt`, `decisionNote`, `approvalExpiresAt`. Another principal's id answers 404 `approval-not-found`. |
@@ -1257,13 +1333,13 @@ refused before any role binding is read.
   `issuedAt`, `expiresAt`, `renewedAt`, `renewedBy`, `revokedAt`,
   `revokedBy`, `reason`, `revokeReason`, `state` (`active`, `expired`, or
   `revoked`), and `usesLastHour`. The step-up comes from
-  `POST /api/auth/step-up` within the five minutes before the change and is
-  used up by it. Refusals answer `error` and a message: 400
+  `POST /api/auth/step-up` within the five minutes before the change, names
+  exactly this change, and is used up by it. Refusals answer `error` and a message: 400
   `grant-operation-required`, `grant-operation-invalid` (not catalogued or not
   T1), `invalid-scope`, `grant-scope-mismatch` (for example a host operation
   in a project scope), `invalid-rate`, `invalid-window`, `invalid-lifetime`,
-  `reason-required`, or `invalid-reason`; 403 `owner-required` or
-  `step-up-required`; 404 `operator-agent-not-found` (unknown or disabled
+  `reason-required`, or `invalid-reason`; 403 `owner-required`,
+  `step-up-required`, or `step-up-other-action`; 404 `operator-agent-not-found` (unknown or disabled
   agent) or `standing-grant-not-found`.
 - Grant changes are written to the IAM audit (`standing-grant.create`,
   `.renew`, `.revoke`). Each operator request's audit entry names the
@@ -1326,7 +1402,7 @@ whether the person is the Owner who may renew.
 The SM-2 End all operator access action also disables team member principals
 and revokes their sessions and grants.
 
-The Owner sets the team duration with one fresh step-up:
+The Owner sets the team duration with one fresh step-up for exactly that choice:
 `PUT .../grant-duration` takes `7-days`, `30-days`, `90-days` or `until-ended`,
 and renews every active team member in the same save (AGT-5466). Its answer has
 the same `grants` and `skipped`, and it saves the choice even when no member has
@@ -1509,9 +1585,12 @@ with step-up; an optional push notification only links there).
   content that can propose but never authorize. The masked view is for
   review only; the digest binds the exact bytes.
 - **Deciding.** Only an active Owner approves or rejects, in Settings →
-  Access → Waiting requests, in the Decision Desk, or on the phone page. Each decision consumes a fresh step-up
-  (`POST /api/auth/step-up` within the five minutes before, single use);
-  without one the decision is refused with 403 `step-up-required`. A
+  Access → Waiting requests, in the Decision Desk, or on the phone page. Each
+  decision consumes a fresh step-up
+  (`POST /api/auth/step-up` within the five minutes before, single use) for
+  exactly this decision and its note; without one the decision is refused with
+  403 `step-up-required`, with one for something else with 403
+  `step-up-other-action`. A
   request at `click` needs no step-up (AGT-4747). Several selected requests
   are decided in one bulk decision that spends one step-up for all of them
   (AGT-4748). The
@@ -1557,9 +1636,9 @@ with step-up; an optional push notification only links there).
   | Method and route | Permission | Body and answer |
   |---|---|---|
   | `GET /api/auth/iam/operator-approvals?principalId=<opa id>` | `access.read` | Answers every approval, newest first: `id` (`apr_*`), `principalId`, `principalName`, `sessionId`, `actor`, `delegatedBy`, `operation`, `operationTitle`, `tier`, `method`, `path`, `query`, `parameters`, `parameterDigest`, `target`, `instructionSource`, `reason`, `requestedAt`, `expiresAt`, `state` (`pending`, `approved`, `rejected`, `used`, `expired`, or `cancelled`), `decidedBy`, `decidedAt`, `decisionNote`, `approvalExpiresAt`, `usedAt`, `resultStatus`, `cancelledAt`, `cancelReason`, and `explanation` (`sentence`, `effect`, `undo`, `contentNotice`). |
-  | `POST /api/auth/iam/operator-approvals/{id}/approve` | `access.manage`, active Owner, fresh step-up | Takes optional `note` (at most 500 characters). Answers the approval. Refusals: 403 `owner-required`, `step-up-required`, or `human-session-required`; 404 `approval-not-found`; 409 `approval-expired`, `approval-decided`, `approval-cancelled`, or `approval-used`; 400 `invalid-note`. |
+  | `POST /api/auth/iam/operator-approvals/{id}/approve` | `access.manage`, active Owner, fresh step-up | Takes optional `note` (at most 500 characters). Answers the approval. Refusals: 403 `owner-required`, `step-up-required`, `step-up-other-action`, or `human-session-required`; 404 `approval-not-found`; 409 `approval-expired`, `approval-decided`, `approval-cancelled`, or `approval-used`; 400 `invalid-note`. |
   | `POST /api/auth/iam/operator-approvals/{id}/reject` | `access.manage`, active Owner, fresh step-up | As approve. |
-  | `POST /api/auth/iam/operator-approvals/decide` | `access.manage`, active Owner's Studio session; a fresh step-up when any named request is decided at `second-factor` | Decides several waiting requests at once (AGT-4748). Takes `approve` (`true` or `false`, required) and `items` (1 to 100 `{ id, note? }`, each id at most once). A request that is no longer waiting is answered with its refusal and does not block the others. If any request to decide needs a second factor, one step-up covers them all and is spent once; without it nothing is decided (403 `step-up-required`). Each decision gets its own audit entry with `bulkSize`. Answers one outcome per item in request order: `id`, `approval` (the decided approval or `null`), `error`, and `message` (for example `approval-not-found`, `approval-decided`, `approval-expired`). Refusals: 400 `invalid-approval-decisions`, `duplicate-approval-decision`, or `invalid-note`; 403 `owner-required`, `step-up-required`, or `human-session-required`. |
+  | `POST /api/auth/iam/operator-approvals/decide` | `access.manage`, active Owner's Studio session; a fresh step-up when any named request is decided at `second-factor` | Decides several waiting requests at once (AGT-4748). Takes `approve` (`true` or `false`, required) and `items` (1 to 100 `{ id, note? }`, each id at most once). A request that is no longer waiting is answered with its refusal and does not block the others. If any request to decide needs a second factor, one step-up for exactly this list covers them all and is spent once; without it nothing is decided (403 `step-up-required`), and with one for another list neither (403 `step-up-other-action`). Each decision gets its own audit entry with `bulkSize`. Answers one outcome per item in request order: `id`, `approval` (the decided approval or `null`), `error`, and `message` (for example `approval-not-found`, `approval-decided`, `approval-expired`). Refusals: 400 `invalid-approval-decisions`, `duplicate-approval-decision`, or `invalid-note`; 403 `owner-required`, `step-up-required`, `step-up-other-action`, or `human-session-required`. |
 
   Settled approvals stay in the identity store for 30 days.
   `OperatorApprovalFlowTests` cover the end-to-end flow, the override
@@ -1950,7 +2029,7 @@ script policy.
 
 Only the shell may use the microphone (`FrontendShellPermissionsPolicy`,
 `microphone=(self)`) and connect to `wss://generativelanguage.googleapis.com`, for
-the [voice conversation](../setup/voice-conversation.md) (AGT-5520). API
+the [voice conversation](../setup/voice-conversation.md) (AGT-5520, AGT-5595). API
 responses, the control plane and the public demo keep `microphone=()` and no
 foreign connection. An edge that serves shell and API sets the policy per path.
 
@@ -1989,13 +2068,19 @@ stream that API tokens may read. SignalR stays closed to tokens.
   to one sweep interval.
 - `GET /api/operator/attention/brief` returns the same person's waiting
   decisions, open Dossier questions, team decisions and decision requests of team
-  members as short plain text. It declares `project.read` and applies the same
+  members as short plain text, and the document answers of the last seven days
+  with the step of their cards. It declares `project.read` and applies the same
   project scope; team decisions and requests of members appear only for the Owner. It starts no Git process and publishes nothing.
 - `GET /api/operator/projects/brief` returns the stages and numbers of the
   projects the person can read. It declares `project.read`, applies the same
   project scope to the totals, and starts no Git process.
   `PUT` and `DELETE /api/projects/{projectName}/success-measure` declare
   `project.settings.write`.
+- `GET /api/operator/servers/brief` returns the load, the last backup and the
+  running cards of every machine. It declares `project.read`. Like the hosts of
+  the capacity route it shows a machine only to a reader with
+  `workspace.operate` for the whole workspace; everybody else gets an empty
+  list. The answer holds no address, user name or path, and no reason text of a runner.
 - `GET /api/operator/watcher/lease` reads the lease. `POST` takes it, `POST
   .../lease/{leaseId}/heartbeat` renews it, and `DELETE .../lease/{leaseId}`
   releases it. The writes declare `project.runs.operate` with project

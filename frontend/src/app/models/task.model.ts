@@ -2484,6 +2484,17 @@ export interface CliOutputLine {
   internalDetail?: string;
 }
 
+/**
+ * The CLI output after a position. With `startOver` the lines are the whole
+ * output and replace the lines the page has. `position` goes into the next
+ * request; it is null when the server knows no positions.
+ */
+export interface CliOutputDelta {
+  startOver: boolean;
+  position: string | null;
+  lines: CliOutputLine[];
+}
+
 export interface ProjectRunnerStatus {
   projectName: string;
   mode: string;

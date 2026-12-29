@@ -2879,7 +2879,8 @@ public sealed partial class BatchGatePilotService
             try
             {
                 if (Service<GateRunLedger>() is { } ledger)
-                    ledger.Append(GateRunLedger.FromResult(new BuildTestGateRequest(repo, run.CandidateSha, "batch-gate")
+                {
+                    var request = new BuildTestGateRequest(repo, run.CandidateSha, "batch-gate")
                     {
                         Project = project, GateId = "batch-gate", IntegrationRef = run.BaseSha,
                         LedgerRunId = run.BatchRunId + (rerunCause == "infrastructure-red" ? "-retry" : ""),
@@ -2889,8 +2890,12 @@ public sealed partial class BatchGatePilotService
                         LedgerCards = manifest.Members.Select(member => member.TaskKey).ToArray(),
                         LedgerType = rerunCause is null ? null : "clean-diagnostic-rerun",
                         LedgerTriggerEvent = rerunCause ?? "batch-formed:" + run.BatchId,
-                    }, result, requestedAtUtc ?? started, _time.GetUtcNow(), result.GateStartedAtUtc?.AddMilliseconds(result.GateQueueWaitMs),
-                        gateHostLoadAtStart, GateRunLedger.HostLoad()));
+                        RequiredTestLevel = level,
+                    };
+                    ledger.Record(GateRunLedger.FromResult(request, result, requestedAtUtc ?? started, _time.GetUtcNow(),
+                        result.GateStartedAtUtc?.AddMilliseconds(result.GateQueueWaitMs), gateHostLoadAtStart,
+                        GateRunLedger.HostLoad()), request, result);
+                }
             }
             catch (Exception exception)
             {
@@ -2899,6 +2904,7 @@ public sealed partial class BatchGatePilotService
         }
         using var stream = new FileStream(run.EvidencePath,
             FileMode.Append, FileAccess.Write, FileShare.None);
+        result = result.WithoutCaseReports();
         var bytes = JsonSerializer.SerializeToUtf8Bytes(result);
         stream.Write(bytes);
         stream.WriteByte((byte)'\n');

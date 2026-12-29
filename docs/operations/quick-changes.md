@@ -1,4 +1,4 @@
-# Quick changes (AGT-5565, AGT-5566, AGT-5567, AGT-5568, AGT-5571, AGT-5573)
+# Quick changes (AGT-5565, AGT-5566, AGT-5567, AGT-5568, AGT-5570, AGT-5571, AGT-5573, AGT-5574, AGT-5585)
 
 A quick change is a card whose change goes live after a short check, while its
 normal review, integration and all tests follow afterwards. It contains only
@@ -16,9 +16,66 @@ the normal way takes it back.
 With the target `master` the change goes [directly live in Master](#live-in-master).
 This is for urgent small corrections, for example a text on the website. The
 normal case stays Beta first. Both ways work only for applications with static files.
+Agent Studio itself has no Beta; a change of its interface goes live
+[another way](#live-in-master-of-agent-studio).
 
-At most [five quick changes are open](#five-open-changes) per project and target.
+Studio computes [how sure the live version is](#how-sure-the-live-version-is) from
+the changes whose tests are still open. A quick change waits when that would fall
+below 90 percent.
 A large deploy [contains every quick change that is live](#large-deploys-contain-the-live-changes).
+
+## Right now and Undo
+
+On a computer open the project, then **Deploy** and **Overview**. On a phone open
+**Now** (Operations) and check the project name. If there are several projects,
+choose the one to change. Write a small wish, such as “Keep the price heading on
+one line on a phone”. Choose **Beta** or **Master** and press **Right now** once.
+The form offers only targets you can deploy to. It disappears when quick changes
+are off or you lack the rights. When a target cannot work, read the deploy note.
+
+The card goes first in Ready. A run in progress keeps its place. The clock
+includes the wait for a free runner. Follow **Waiting**, **Coding** and **Short
+check**. At **Live** the clock stops. Open the wide and narrow pictures at full
+size and follow the link to the live page. In the case of the Studio interface,
+open Studio again to see the new version. **All tests** follows on the normal
+review and integration path. A refusal or a red short check shows “This became
+a normal card”, the reason and a link to the card.
+
+**Undo** shows the keys of later changes that would go back too. Check the list
+and confirm once. Studio restores the version before the chosen card through
+the [same rollback as a red result](#taken-back). The host must confirm the
+switch before the page shows **Taken back**. The card still goes towards
+`develop`. Close or change it there if the wish should end.
+
+### Requests from Deploy and Now
+
+The paths below start at `/api/projects/{projectName}/deploy`. Both POSTs
+require `project.cards.write` and the [deploy right of the target](#mark-a-card).
+The server checks the recorded target on Undo. Missing rights return 403.
+
+* `GET /quick-wishes` requires project read access. It returns the project,
+  `quickChanges`, `quickChangesNote`, the permitted `targets` with a `note` per
+  target, marked `cards` with their key, title, lane and mark, and `changes`.
+  Each change contains the existing `record`, whether it is part of the current
+  live version (`current`) and the keys built on it (`above`). The mark time is
+  `quick.at`. For older records without a card use the first state time. The
+  shared jobs hub sends `quickChangeUpdated` after a record is saved. The views
+  read the snapshot again after a notification or reconnect.
+* `POST /quick-changes` accepts
+  `{ "text": "Fix the phone heading", "target": "beta", "requestId": "wish-12" }`.
+  Text takes 1 to 10,000 characters, the ID 1 to 128, after trimming. The target
+  must be `beta` or `master`. A malformed request returns 400. A project that
+  cannot accept the wish returns 409 and a message. The 200 response contains
+  `key`, `id`, `state`, `quick` and `createdAt`. Retry a lost response with the
+  same project and request ID to get the same card. Use a fresh ID for a new wish.
+* `POST /quick-changes/{id}/undo` takes the returned card `key` as `id` and needs
+  no body. A missing record returns 404. A change outside the live stack returns
+  409. A 202 response returns the record with the durable reason `Undone by
+  <name>`. Its state stays `live` or `tested` until the release worker or
+  `studio-quick` finishes. The state then becomes `taken-back`. Repeating Undo
+  returns the pending record (202) or the finished record (200) without another
+  rollback. Read the [pictures](#states) with the card key and the picture names
+  in `check.pictures`.
 
 ## Mark a card
 
@@ -44,7 +101,7 @@ the right to deploy to the target:
 | 403 `quick-deploy-right-required` | The person may not deploy to the target |
 | 404 | The card is unknown |
 | 409 `quick-refused` | The setting is `off`; the setting is `beta` and the target is `master`; nothing is live at the target; or the card is not a coding card |
-| 409 `card-delivered` | The coding run has delivered. From then on the mark cannot be set, and it can be removed only while the change is [`waiting`](#five-open-changes) |
+| 409 `card-delivered` | The coding run has delivered. From then on the mark cannot be set, and it can be removed only while the change is [`waiting`](#when-a-change-waits) |
 | 409 `card-quick-busy` | A run is being admitted at this moment; try again |
 
 The setting is `quickChanges` in the
@@ -56,10 +113,13 @@ catalogue.
 
 ## The live version
 
-- The project the running Studio is built from: Master is the commit of the live
+- The project the running Studio is built from: Master is the commit of the
+  interface. That is the last quick change that is
+  [live there](#live-in-master-of-agent-studio), and otherwise the commit of the
+  server: the one its build names, or in a build without a release identity the live
   release in the [instance deploy record](instance-deploy-records.md). While a
-  failed or stalled run leaves open which release the server runs, there is no
-  live version.
+  failed or stalled run leaves open which release the server runs, there is no live
+  version.
 - Every other project, and Beta: the commit of the release that the last healthy
   deploy job put on the environment. Jobs of a tenant, a preview or a runbook do
   not count, and a stopped environment has no live version.
@@ -103,26 +163,121 @@ delivery of a card decides; a later review round goes the normal way only.
 If Studio stops in between, the next round starts again from step 1. If Git
 cannot read the delivery or the live commit, Studio tries again for 30 minutes
 after the delivery and then refuses the quick change. For a change that waited,
-the 30 minutes start when a place became free.
+the 30 minutes start when it may start; after a restart of Studio they start again.
 
-## Five open changes
+## How sure the live version is
+
+Between two full checks the live version contains changes whose tests are not
+known yet. For each target with quick changes Studio computes how likely it is
+that the live version has no fault the full check would find. This figure decides
+when a quick change waits (AGT-5585).
+
+**The figure counts only faults for which a test exists.** A fault that no test
+finds is in no number here.
+
+### The figure
 
 A quick change is open from `prepared` until it is `tested`, `refused`,
-`check-red` or `taken-back`. At most five are open per project and target. The
-number is fixed; there is no setting for it.
+`check-red` or `taken-back`. This holds for Beta and for Master.
 
-A delivery that passes the rule while five are open gets the state `waiting` with
-the reason "Five quick changes are still being tested." Nothing is committed for
-it yet. When a place is free, Studio starts the oldest waiting change by itself.
-It then creates the quick commit on top of the version that is live at that time.
+In [Master of Agent Studio itself](#live-in-master-of-agent-studio) a change can wait
+in `check-green`, for example while automatic deployment is on hold. A full check
+that contains it counts there too: a green one sets `testedAtUtc`, and the change is
+no longer open although it still waits to go live. A [red result](#taken-back) of the
+card makes it `refused` at once.
+
+The figure is (1 - fault rate) to the power of the number of open changes, in
+percent, rounded down. At a fault rate of 1 percent:
+
+| Open changes | 0 | 1 | 5 | 6 | 10 | 11 |
+|---|---|---|---|---|---|---|
+| Figure | 100 % | 99 % | 95 % | 94 % | 90 % | 89 % |
+
+### The fault rate
+
+Studio counts the changes on the integration branch of a project over the last 60
+days. The fault rate is the number of changes with a confirmed fault, divided by
+all changes whose full check gave a result.
+
+- One change is one commit on the first-parent line of the integration branch,
+  normally one integrated card.
+- A full check is a test run after integration that left out no test suite and
+  ended green, or red with named tests. The changes up to the newest one count.
+  Studio keeps the last 512 test runs of a project, so with more runs than that in
+  60 days the time is shorter.
+- A fault is confirmed when Studio found the change that caused it and noted that
+  the check of the card had missed it. A change with two faults counts once.
+- Faults of the environment and flaky tests do not count.
+
+With fewer than 200 such changes Studio uses 2 percent and marks the figure with
+the word "estimate". Then five open changes are 90 percent and six are 88.
+
+### The goal and the hold line
+
+Both are in the project settings under **Deploy approval**. Only the Owner changes
+them, and each change is in the audit log of the deploy area.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `quickChangeGoal` | 95 | Below this figure the full check of the project [comes first](#the-full-check-comes-first) |
+| `quickChangeHoldLine` | 90 | A quick change waits when the figure would be below this value with the change included |
+
+Both are whole numbers from 50 to 99, and the hold line is lower than the goal.
+They are stored on the Studio server in `deploy-settings.json`, not in
+`project.yml`. A missing value means the default.
+
+### When a change waits
+
+A delivery that passes the rule but would bring the figure below the hold line gets
+the state `waiting`. Its reason is, for example, "Beta would be 89 % sure. The next
+full check comes first." Nothing is committed for it yet. When the figure allows
+it, for example after a green full check, Studio starts the oldest waiting change
+by itself. It then creates the quick commit on top of the version that is live at
+that time.
 
 Remove the mark to cancel a waiting change. It becomes `refused` with the reason
 "The quick mark was removed while the change was waiting." and never starts. A
 waiting card that is coded again or archived is refused as well.
 
-Beta and Master have their own five places each. The interface of Studio itself
-does not go live in Master this way yet: there, a green change stays in
-`check-green` and keeps its place.
+Beta and Master have their own figures. When one single change already brings the
+figure below the hold line, no quick change can start, not even after a green full
+check. With the default this happens at a fault rate above 10 percent. The Owner
+can then lower the hold line.
+
+### The full check comes first
+
+While a target of a project is below its goal, its full check gets the next free
+place of a host that takes full checks:
+
+- Its check stands before the waiting checks of all other projects. A check that
+  waited longer is queued again behind it.
+- The next merge starts the check at once, and the check runs all test suites
+  also in the testing strategy `fast`.
+- When the last run left out a suite and no merge follows, Studio asks for one
+  full check of the current commit.
+
+Work that runs is not stopped, and a place that a host already holds for another
+check stays with it.
+
+### Where the figure is shown
+
+The project deploy area and the page Operations of the phone view show the
+percentage, the number of open changes and the time of the last full check. Both
+show a target while quick changes can go there or one is open. The deploy area also
+shows the fault rate and the two limits.
+
+`GET /api/projects/{projectName}/deploy/quick-changes/figure` returns the same. It
+needs `project.read`. An unknown project is 404.
+
+| Field | Value |
+|---|---|
+| `goal`, `holdLine` | The two settings |
+| `rate` | `percent`, `changes`, `faults` and `estimate`. Null after a start of Studio until it counted the changes for the first time |
+| `lastFullCheckAtUtc` | When the last full check gave a result. Null when none did |
+| `targets` | List of `{ target, name, percent, open, waiting }`. `percent` is null while `rate` is null |
+
+A read never starts Git. After a new full check the first read gets the previous
+rate while Studio counts again in the background.
 
 ## States
 
@@ -131,18 +286,19 @@ A card has one record per project, in
 
 | State | Meaning |
 |---|---|
-| `waiting` | [Five changes are open](#five-open-changes). No quick commit exists yet. |
+| `waiting` | [The live version would not be sure enough](#when-a-change-waits). No quick commit exists yet. |
 | `prepared` | The quick commit exists. Nothing is live yet. |
 | `refused` | The change does not qualify or did not go live. `reason` says why. The card goes on as a normal card. |
 | `checking` | The [short check](#the-short-check) waits for a gate host or runs there. |
-| `check-green` | The short check passed. The built files and pictures of its run are stored. |
+| `check-green` | The short check passed. The built files and pictures of its run are stored. In the Master of Agent Studio itself, a `reason` names what the change waits for. |
 | `check-red` | The short check failed. `reason` says why. The card goes on as a normal card. |
 | `live` | The change is live at its target and its tests are still running. A `reason` on this state means that Studio is taking the change back for that reason. |
 | `tested` | The change is live at its target or part of a later version there, and all tests passed. |
-| `taken-back` | A red result took the change back. `reason` says why. |
+| `taken-back` | The person or a red result took the change back. `reason` says why. |
 
 Besides the rule and the reasons under [Live in Beta](#live-in-beta) and
-[Live in Master](#live-in-master), these cases
+[Live in Master](#live-in-master), and those for
+[Agent Studio itself](#live-in-master-of-agent-studio), these cases
 give `refused`: the change conflicts with the live
 version or is already live, another version went live while Studio prepared the
 commit, the setting was turned off, nothing is live any more, the delivery is
@@ -151,8 +307,9 @@ again before Studio could prepare it.
 
 `GET /api/projects/{projectName}/deploy/quick-changes` returns the records, newest
 first, and needs `project.read`. Each record has `project`, `cardKey`, `target`,
-`deliveryCommit`, `quickCommit`, `baseCommit`, `state`, `reason` and `states`, a
-list of `{ state, atUtc }`. `markedBy` names who set the mark; it is null in records
+`deliveryCommit`, `quickCommit`, `baseCommit`, `state`, `reason`, `testedAtUtc`
+([only for the Master of Studio itself](#the-figure)) and `states`, a list of
+`{ state, atUtc }`. `markedBy` names who set the mark; it is null in records
 from before AGT-5571. `quickCommit` is null for a refused and a waiting change. An
 unknown project is 404.
 
@@ -178,13 +335,19 @@ AGT-5567, and for a change that never went live, it is null.
 
 | Field of `live` | Value |
 |---|---|
-| `releaseId` | The quick release |
-| `atUtc` | When the healthy deploy finished |
-| `previousReleaseId` | The release that was live before |
-| `address` | The address of the target |
+| `releaseId` | The quick release. Null in the Master of Studio itself |
+| `atUtc` | When the healthy deploy finished, or when `studio-quick` reported the switch |
+| `previousReleaseId` | The release that was live before. Null in the Master of Studio itself |
+| `address` | The address of the target. Null in the Master of Studio itself |
+| `previousSiteSha256` | Only in the Master of Studio itself: the version the link pointed to before. Null when there was no link |
 
 A record with the target `master` also has `inBeta`, `{ releaseId, atUtc }`. It is
 null until a [healthy Staging release contains the card](#the-change-reaches-beta).
+
+After the first job for `studio-quick` a record also has `job`: `id`, `kind`
+(`switch` or `take-back`), `siteSha256`, `previousSiteSha256`, `expectedLiveCommit`,
+`state` (`offered`, `switching`, `succeeded` or `failed`), `atUtc` of that state and
+`problem`, the reason of a failed job.
 
 ## The short check
 
@@ -283,7 +446,8 @@ prepare the commit, or Studio could not read the commit or store the files.
 
 ## Live in Beta
 
-Every ten seconds Studio takes the records one step
+This section is about every change except one for the Master of Agent Studio itself,
+which [goes another way](#live-in-master-of-agent-studio). Every ten seconds Studio takes the records one step
 further. Each step reads the stored releases, deployments and evidence again, so a
 restart continues where the last round stopped.
 
@@ -367,6 +531,9 @@ answers which cards are missing in a commit. It needs `project.read`.
 | 409 | Studio cannot read the commit, so it cannot tell |
 | 503 | Studio is still comparing the commit. Ask again after two seconds |
 
+In Master of Studio itself a change counts from the moment `studio-quick` begins to
+set the link.
+
 A read never starts Git. The first question about a commit starts the comparison
 in the background and gets 503; the answer then stays for 90 seconds. While no
 quick change is live, the first question gets 200 at once.
@@ -396,6 +563,9 @@ Studio takes a `live` change back when one of these happens:
 - When a normal release has replaced the change, nothing is rolled back. The
   record still becomes `taken-back`.
 
+In Master of Studio itself the same cases count, and `studio-quick` sets the link
+back instead of a rollback. See [below](#live-in-master-of-agent-studio).
+
 ### Tested
 
 A change becomes `tested` when it is integrated and a green test run after
@@ -407,13 +577,14 @@ test suite does not count.
 | State | Text |
 |---|---|
 | `waiting` | Quick change is waiting, with the reason |
+| `check-green` | Short check passed, with the reason when the change waits |
 | `live` | Live in Beta since <time>, tests are still running |
 | `tested` | Live in Beta, all tests passed |
 | `taken-back` | Taken back: <reason> |
 
 All states except `waiting` have a link to the Beta. For the target `master` the
 texts and the link name Master, and "In Beta since <time>" follows once
-`inBeta` is set.
+`inBeta` is set. A change in the Master of Agent Studio has no link and no `inBeta`.
 
 ## Live in Master
 
@@ -469,3 +640,102 @@ The deploy audit has one entry `release-created` for the quick release. It names
 card, the full commit, the person who set the mark, and the gate run of the short
 check with the words "not the full check". If Studio stops before the job is
 queued, the entry can appear twice.
+
+## Live in Master of Agent Studio
+
+Agent Studio has no Beta. The Owner decided on 27 December 2026 that small changes
+of its interface may go straight to the running Studio (AGT-5570). This is a
+deliberate exception to the rule that Production needs a green full check:
+
+- It holds only for quick changes of the interface. The [rule](#the-rule) keeps
+  server files, packages, sign-in, rights, security and stored data out.
+- A green [short check](#the-short-check) is enough to go live. Review, integration
+  and all tests follow, and a red result takes the change back.
+- Every normal version, and every change of the server, still needs the green full
+  check described in [Deploy the Docker installation](setup/studio-deploy.md).
+
+Studio cannot write the interface it runs with. The program `studio-quick` on the
+Studio host does it: it asks Studio for a job every five seconds and points the link
+`web-live/current` to another folder. No container restarts, and the version before
+stays ready in its own folder. The Owner
+[installs the program](setup/studio-deploy.md#install-the-program-for-quick-changes)
+once. While it has not asked for two minutes, the deploy settings of Agent Studio
+show the note "Quick changes need the program studio-quick on the Studio host.",
+also when quick changes are off.
+
+### When a change goes live
+
+Studio offers a job for a change in `check-green` with the target `master` when all
+of these hold. Otherwise the record names the reason.
+
+| Condition | `reason` | Then |
+|---|---|---|
+| The setting is `beta-and-master` | Quick changes are off for this application. / Quick changes of this application may only go to Beta. | The change waits |
+| Automatic deployment is not on hold | The Owner placed automatic deployment on hold. | The change waits |
+| No normal deploy or preparation runs | A deploy is running. | The change waits. After a held deploy lock Studio offers the job again after a minute |
+| Studio knows the live version | Studio does not know which version is live in Master. | The change waits |
+| The program asks for work | Quick changes need the program studio-quick on the Studio host. | The change waits |
+| The live commit is still `baseCommit` | Another version went live in Master during the check. Start the quick change again. | `refused` |
+| No red result of the normal way exists | The reason under [Taken back](#taken-back) | `refused`, also while another condition holds the change back |
+| The built files are stored | The built files of the short check are no longer stored. | `refused` |
+
+### The job
+
+1. The program takes the deploy lock of `studio-deploy`. If it is held, or a switch
+   was interrupted, the job ends with "A deploy is running."
+2. It downloads `site.tar.gz`, compares the digest and unpacks the files into
+   `web-live/<digest>`. An archive with a link, a special file or a path outside the
+   folder is refused. The hashed files of the version before are added, so that open
+   tabs keep working.
+3. It asks Studio once more. Studio checks the conditions again and that the link of
+   the host is the one it expects.
+4. It sets the link in one step.
+5. It requests the start page and its main script through the public address and
+   compares both with the unpacked files. After a difference it sets the old link
+   again.
+6. It reports the result and releases the lock. The state becomes `live`, or
+   `refused` with the reason.
+
+One job runs at a time. If the program or Studio stops in between, Studio hands out
+the same job again and every step can run twice. A job that had reached `switching`
+stays open while the lock is held, because the link may already be set.
+
+From the switch on, the quick commit is the live commit of the interface, and the
+next quick change builds on it. The server keeps the commit of the last normal
+deploy. While the two differ, the live state in the header reads "Interface <short
+commit>, server <short commit>", and `GET /api/system/version` returns
+`interfaceCommit`.
+
+### Taken back in Master
+
+The [same cases](#taken-back) take a change back as in Beta. Studio stores the reason
+and offers a job that sets the link to the version before the change, or removes it
+when there was none. Changes that were built on top go with it. If the job fails,
+Studio offers it again after a minute, and the state stays `live` until then. A new
+change goes live only after the red one is gone.
+
+Hold, setting and conditions above do not stop a take back.
+
+### After a normal deploy
+
+A normal deploy [must contain every live quick change](#large-deploys-contain-the-live-changes).
+It removes the link, so its commit is live again for the interface and the server.
+The records stay `live` until their tests are done and then become `tested`. If one
+turns red after the deploy, it becomes `taken-back` without a job, because the link
+is already gone; the version itself stays. A deploy that goes back restores the link,
+and the quick change counts as live again.
+
+### The routes of the program
+
+The routes accept only a deploy reporter token with the scope `quick`, see
+[Credential](instance-deploy-records.md#credential). Everything else gets 401.
+
+| Route | Answer |
+|---|---|
+| `POST /api/instance/quick/claim` | 200 `{ id, kind, cardKey, siteSha256, previousSiteSha256, expectedLiveCommit }`, or 204 without a job. `siteSha256` null removes the link |
+| `GET /api/instance/quick/{id}/site` | 200 with `site.tar.gz` of the version in `siteSha256`; 404 for a job that is not open; 410 when the files are no longer stored |
+| `POST /api/instance/quick/{id}/report` with `{ state, currentSiteSha256, reason }` | 200 `{ state }`; 400 for an unknown state; 404 for an unknown job; 409 when Studio does not want the switch any more |
+
+`state` is `switching` directly before the link changes, then `succeeded`, `failed`
+with a `reason`, or `busy` for a held lock. `currentSiteSha256` is the version the
+link points to at that moment. The same report twice changes nothing.

@@ -49,6 +49,19 @@ describe('LiveStateControlComponent', () => {
     expect(host.querySelector('[data-testid="studio-live-update-center"]')).toBeNull();
   });
 
+  it('names the commits of the interface and the server only while a quick change makes them differ', async () => {
+    const quick = '7c1d5e0aa1bb22cc33dd44ee55ff667788990011';
+    const { fixture, host, trigger } = await setup({ version: '0.9.5', commit: COMMIT, interfaceCommit: quick }, []);
+    trigger()!.click();
+    await fixture.whenStable();
+    expect(text(host, 'studio-live-commit')).toBe('Interface 7c1d5e0aa, server 2fe6b7949');
+    for (const same of [null, undefined, COMMIT]) {
+      fixture.componentRef.setInput('build', { version: '0.9.5', commit: COMMIT, interfaceCommit: same });
+      await fixture.whenStable();
+      expect(text(host, 'studio-live-commit')).toBe(COMMIT.slice(0, 12));
+    }
+  });
+
   const text = (host: HTMLElement, id: string) => host.querySelector(`[data-testid="${id}"]`)?.textContent?.trim();
   const STOPPED = { project: 'demo', developState: 'running', lineStop: 'Legacy red receipt', lastGreenSha: null };
   const LAST_RED = { runId: 'red-run', tipSha: '66802627d0aabbccddeeff001122334455667788', finishedAtUtc: '2026-12-27T08:57:00Z',

@@ -89,15 +89,18 @@ describe('JournalPageComponent (AGT-5599)', () => {
   });
 
   it('opens a change with its pictures, its other cards and its sources', async () => {
-    await mount();
+    const page = journalPageFixture();
+    await mount(page);
     expect(all('picture-comparison').length).toBe(1);
     expect(all('journal-cards')[0].querySelectorAll('a').length).toBe(2);
     expect(Array.from(all('journal-sources')[0].querySelectorAll('a')).map(link => [textOf(link), link.getAttribute('href')]))
       .toEqual([['Card DEMO-41', '#/tasks/DEMO-41'], ['Deploy Version 4.6', '#/delivery/history']]);
     expect(text('journal-facts')).toContain('Responsible: Release lead');
 
-    await open('quick:PROJ-001:DEMO-33');
-    expect(textOf(row('quick:PROJ-001:DEMO-33'))).toMatch(/Changed, then taken back · .*10:02 · Fixture Project$/);
+    const change = page.entries.find(entry => entry.id === 'quick:PROJ-001:DEMO-33')!;
+    await open(change.id);
+    const localTime = new Date(change.at).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+    expect(textOf(row(change.id))).toMatch(new RegExp(`Changed, then taken back · .*${localTime} · Fixture Project$`));
     expect(text('journal-taken-back')).toBe('Taken back');
     for (const id of ['picture-comparison', 'journal-cards', 'journal-entry-sentence', 'journal-result', 'journal-decide']) expect(all(id), id).toEqual([]);
   });

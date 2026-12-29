@@ -13,9 +13,18 @@ export interface LiveBuild {
   commit: string | null;
   tag?: string | null;
   deployedAt?: string | null;
+  /** The commit of the interface while a quick change makes it differ from the server (AGT-5570). */
+  interfaceCommit?: string | null;
 }
 
 const COMMIT = /^[a-f0-9]{7,40}$/i;
+
+/** Both short commits while the interface runs a quick change; null when it is the one of the server. */
+export function quickInterface(build: LiveBuild | null | undefined): { interface: string; server: string } | null {
+  return build?.commit && build.interfaceCommit && build.interfaceCommit !== build.commit
+    ? { interface: build.interfaceCommit.slice(0, 9), server: build.commit.slice(0, 9) }
+    : null;
+}
 
 /**
  * One header button for the running build and the develop state (AGT-5402).
@@ -57,6 +66,7 @@ export class LiveStateControlComponent {
     const build = this.build();
     return build?.commit && COMMIT.test(build.commit) ? build : null;
   });
+  readonly quickInterface = computed(() => quickInterface(this.live()));
   /** The version this installation should run: the Update Center's stable checkout, else the release tag. */
   readonly expectedVersion = computed(() => {
     const stable = this.updateCenter ? this.update.productVersion() : '';

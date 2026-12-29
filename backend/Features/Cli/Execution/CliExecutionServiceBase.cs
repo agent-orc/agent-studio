@@ -352,12 +352,13 @@ public partial class GenericCliExecutionService : ICliExecutionService
         string? permissionMode = null,
         string? contextMode = null,
         IReadOnlyDictionary<string, string>? environment = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string? webAccess = null)
     {
         return StartCarAsync(
             jobId, jobKey, prompt, workingDirectory, sessionName,
             resumeSession, model, thinkingLevel, jobFolderPath,
-            permissionMode, contextMode, environment, ct);
+            permissionMode, contextMode, environment, webAccess, ct);
     }
 
     internal static string BuildStartedLineText(
@@ -454,6 +455,11 @@ public partial class GenericCliExecutionService : ICliExecutionService
         // depend on. ReadMerged also falls back to the legacy single-file layout.
         return RunLogStore.ReadMerged(GetOutputLogDir(jobKey));
     }
+
+    public CliOutputSnapshot GetOutputSnapshot(string jobKey)
+        => _processes.TryGetValue(jobKey, out var info)
+            ? info.OutputBuffer.Snapshot()
+            : CliOutputSnapshots.Persisted(GetOutput(jobKey));
 
     public void DiscardPersistedOutput(string jobKey)
     {
@@ -1439,7 +1445,7 @@ public partial class GenericCliExecutionService : ICliExecutionService
         public Process Process { get; }
         public CliExecution Execution { get; set; }
         public string WorkingDirectory { get; }
-        public List<CliOutputLine> OutputBuffer { get; } = [];
+        public CliOutputBuffer OutputBuffer { get; } = new();
         public SessionUsage? LastUsage { get; set; }
         public string? OutputLogPath { get; init; }
         public RunLogStore OutputLog { get; init; } = null!;

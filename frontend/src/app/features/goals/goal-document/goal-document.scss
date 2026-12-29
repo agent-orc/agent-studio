@@ -6,6 +6,7 @@
 
 // The decisions of the document stand above it (AGT-5555).
 .decisions { @include work.panel; }
+.decisions__counts { margin: 0; color: var(--studio-fg); font-size: var(--studio-font-size-sm); font-variant-numeric: tabular-nums; }
 .decisions__error { margin: 0; color: var(--studio-error); }
 
 .document { @include work.panel; }

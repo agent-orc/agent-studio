@@ -148,7 +148,8 @@ public static class RemoteRunPrompt
         string? resultsDirectory = null,
         ArtifactTransferLimitsResponse? artifactLimits = null,
         string? summary = null,
-        string? skillPreface = null)
+        string? skillPreface = null,
+        string? readOnlyCheckout = null)
     {
         ArgumentNullException.ThrowIfNull(taskPrompt);
         var framingBlock = string.IsNullOrWhiteSpace(modeFraming)
@@ -168,11 +169,18 @@ public static class RemoteRunPrompt
                     + "Playwright traces and videos are not kept unless the task explicitly asks for them; "
                     + "do not copy node_modules or bin/obj output into results.")
               + PromptText.NewLine + PromptText.NewLine;
+        // AGT-5655: Codex starts in the results folder, so the checkout must be named.
+        var checkoutBlock = string.IsNullOrWhiteSpace(readOnlyCheckout)
+            ? string.Empty
+            : $"The repository checkout for this run is `{readOnlyCheckout.Trim()}`. It is read-only: read files there "
+              + "by absolute path and write only into the results directory."
+              + PromptText.NewLine + PromptText.NewLine;
         return skillPreface + AgentStudio.TaskServer.Contracts.TaskSummaryText.PrependToLaunch(taskPrompt.TrimEnd(), summary)
             + PromptText.NewLine + PromptText.NewLine
             + "---" + PromptText.NewLine + PromptText.NewLine
             + framingBlock
             + resultsBlock
+            + checkoutBlock
             + "If the task asks for `status.md` or a result SHA, write the report under `JOB_RESULTS_DIR` "
             + "(for example `JOB_RESULTS_DIR/status.md`). Do not create or commit a repository-root `status.md` "
             + "for a card result report; edit that path only when the task explicitly treats it as project content. "

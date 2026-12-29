@@ -24,6 +24,8 @@ public sealed class PostMergeRunStore
         _root = root ?? LocalStateRoot.Combine("agentstudio", "post-merge");
     }
 
+    internal const string ExpiredCustodyReason = "runner claim expired before a terminal receipt";
+
     internal string Root => _root;
 
     internal event Action<string>? GreenRecorded;
@@ -101,7 +103,7 @@ public sealed class PostMergeRunStore
                 ? new PostMergeRunSummary(run.Id, run.Kind, run.Status, run.TipSha, run.StartedAtUtc, run.ExecutionHost)
                 : null;
             var evidence = new PostMergeAcceptanceEvidence(receipts, state.LastGreenSha, window, waitingSince, version, active)
-                { FullChecks = PostMergeGreenRunPolicy.FullChecks(state.Runs) };
+                { FullChecks = PostMergeGreenRunPolicy.FullChecks(state.Runs), FaultRate = FaultRatePolicy.Facts(state) };
             _acceptance[projectId] = (file.LastWriteTimeUtc, file.Length, evidence);
             return evidence;
         }
@@ -308,7 +310,7 @@ public sealed class PostMergeRunStore
                     state = state with { Runs = [.. state.Runs.TakeLast(510), active with
                     {
                         Status = "inconclusive", FinishedAtUtc = now,
-                        Reason = "runner claim expired before a terminal receipt",
+                        Reason = ExpiredCustodyReason,
                     }] };
                 custody = owner is null ? null : new(run.Id, owner, 1, now + PostMergeCustodyPolicy.LeaseDuration);
                 state = state with { DevelopState = state.LineStop is null ? "running" : "red", ActiveRun = run, PendingWindow = state.PendingWindow?.TipSha == run.TipSha ? null : state.PendingWindow };
@@ -634,6 +636,10 @@ internal sealed record PostMergeAcceptanceEvidence(IReadOnlyList<PostMergeLastRe
     /// <summary>The green runs that left out no suite, newest first. Not part of <see cref="Version"/>.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public IReadOnlyList<TaskFullCheck> FullChecks { get; init; } = [];
+
+    /// <summary>AGT-5585: what the fault rate is made of. Not part of <see cref="Version"/>.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public FaultRateFacts FaultRate { get; init; } = FaultRateFacts.None;
 }
 
 public sealed record PostMergeCustody(string RunId, string Owner, long Fence, DateTimeOffset ExpiresAtUtc, string? RecoveryId = null);

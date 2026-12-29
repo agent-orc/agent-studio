@@ -1,0 +1,78 @@
+<app-mobile-page [title]="card()?.title ?? 'Card'" [back]="true" [context]="card()?.project ?? null" data-testid="mobile-page-card" (backRequest)="route.up()">
+  @if (view(); as view) {
+    <p mobileLead class="m-lead m-meta" role="status" data-testid="mobile-card-state">
+      <app-status-indicator [tone]="view.state.tone" [label]="view.state.label" [compact]="true" />
+      <!-- Without a connection the line at the top names the time of the copy. -->
+      @if (!offline()) {
+        @if (failed()) { <span>Could not refresh.</span> }
+        <span>{{ failed() || fromCopy() ? 'This is from ' + age() : 'Updated ' + age() }}.</span>
+      }
+    </p>
+  }
+  <!-- A block of its own: the slot of the page header takes only a block with one element. -->
+  @if (view(); as view) {
+    @if (view.question; as question) {
+      <article class="m-card m-card--accent" data-testid="mobile-card-question">
+        <h2>This needs you</h2>
+        <p>{{ question.title === view.card.title ? question.shortText : question.title }}</p>
+        @if (view.moreQuestions) { <p class="m-meta">{{ view.moreQuestions }}</p> }
+        <a class="btn btn--primary card-link" [href]="view.questionAddress" data-testid="mobile-card-answer"
+           (click)="openQuestion($event, question.occurrenceId)">Open the question</a>
+      </article>
+    }
+
+    <p data-testid="mobile-card-summary">{{ view.card.summary ?? 'This card has no short version yet.' }}</p>
+
+    <h2 class="m-section">Progress</h2>
+    @if (view.stepsMissing) {
+      <p data-testid="mobile-card-steps-missing">Not available right now.</p>
+    } @else {
+      <div class="m-steps" aria-hidden="true">
+        @for (segment of segments; track segment) { <i [class.done]="$index < view.begun"></i> }
+      </div>
+      <app-mobile-steps data-testid="mobile-card-steps" [steps]="view.steps" />
+    }
+
+    @if (view.waitsFor.length > 0) {
+      <h2 class="m-section">Waits for</h2>
+      <div class="m-list" data-testid="mobile-card-waits">
+        @for (wait of view.waitsFor; track wait.key ?? $index) {
+          <div class="m-row" [class.m-open]="wait.key">
+            @if (wait.key) {
+              <div>
+                <h3><a appMobileLink="card" [subPath]="[wait.key]">{{ wait.title }}</a></h3>
+                @if (wait.state) { <p><app-status-indicator [tone]="wait.state.tone" [label]="wait.state.label" [compact]="true" /></p> }
+              </div>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+            } @else {
+              <div><p>A card that you cannot open.</p></div>
+            }
+          </div>
+        }
+      </div>
+    } @else if (view.waitsMissing) {
+      <h2 class="m-section">Waits for</h2>
+      <p>Not available right now.</p>
+    }
+
+    @if (view.result) {
+      <h2 class="m-section">Result</h2>
+      <p data-testid="mobile-card-result">{{ view.result }}</p>
+    }
+    @if (view.pictures.length > 0) {
+      <app-mobile-pictures data-testid="mobile-card-pictures" [pictures]="view.pictures" />
+      @if (view.morePictures) { <p class="m-meta">{{ view.morePictures }}</p> }
+    }
+
+    @if (view.version; as version) {
+      <article class="m-card" data-testid="mobile-card-version">
+        <h2>{{ version.name ? 'Version ' + version.name : 'Current version' }}</h2>
+        <p class="m-meta">{{ version.line }}</p>
+      </article>
+    }
+
+    <a class="btn card-link" [href]="view.address" data-testid="mobile-card-full-studio">Open in the full Studio</a>
+  } @else {
+    <app-mobile-state [kind]="missing()" [message]="missing() === 'empty' ? 'This card does not exist, or you may not open it.' : null" (retry)="retry()" />
+  }
+</app-mobile-page>

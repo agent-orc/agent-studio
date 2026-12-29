@@ -851,6 +851,10 @@ public sealed partial class DeployService
             if (request.BetaReleaseBy == BetaReleaseModes.ReleaseManager
                 && (request.DeployClass ?? _store.ReadSettings(name).DeployClass) == DeployClasses.K3)
                 return DeployOutcome<DeploySettingsResponse>.Invalid(BetaReleasePolicy.OwnerOnlyClass);
+            var current = _store.ReadSettings(name);
+            if (new QuickChangeLimits(request.QuickChangeGoal ?? current.QuickChangeGoal,
+                    request.QuickChangeHoldLine ?? current.QuickChangeHoldLine).Refusal() is { } refusal)
+                return DeployOutcome<DeploySettingsResponse>.Invalid(refusal);
             var saved = _store.SaveSettings(name, request, actor.Id, _clock.GetUtcNow().UtcDateTime);
             if (saved.HoldAutomatic) StopHeldBetaRelease(name);
             return DeployOutcome<DeploySettingsResponse>.Ok(WithNote(name, saved));
@@ -858,8 +862,15 @@ public sealed partial class DeployService
     }
 
     private DeploySettingsResponse WithNote(string project, DeploySettingsResponse settings)
-        => settings with { QuickChangesNote = QuickChangeModes.Note(settings.QuickChanges,
-            Declared(project, QuickMarkTargets.Beta), Declared(project, QuickMarkTargets.Master)) };
+        => settings with
+        {
+            // No deploy job switches the Master of the running Studio; the program studio-quick does (AGT-5570).
+            // Its note does not depend on the setting, so the Owner sees a missing program before switching quick changes on.
+            QuickChangesNote = _instance?.IsSource(project) != true
+                ? QuickChangeModes.Note(settings.QuickChanges,
+                    Declared(project, QuickMarkTargets.Beta), Declared(project, QuickMarkTargets.Master))
+                : _instance.QuickProgramAsks ? null : QuickMasterPolicy.NoProgram,
+        };
 
     private DeploySettingsResponse SettingsFor(string project)
         => _store.ReadSettings(ResolveDeploySettingsProject(project) ?? project);

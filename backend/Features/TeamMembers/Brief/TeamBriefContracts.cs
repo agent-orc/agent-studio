@@ -81,6 +81,8 @@ internal sealed record TeamBriefMember(string Id, string Name, string Role, stri
     public TeamBriefCurrentSession? Session { get; init; }
     /// <summary>A time in the past means that the run waits for a free place.</summary>
     public DateTime? NextRunAt { get; init; }
+    /// <summary>Absent while the member cannot answer, with view=work, and in the detail of one member, which carries it itself.</summary>
+    public TeamBriefChat? Chat { get; init; }
 }
 
 internal sealed record TeamBriefTarget(string Kind, string Title, string Project, string Key)

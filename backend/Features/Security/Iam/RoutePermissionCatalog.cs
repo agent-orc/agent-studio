@@ -266,6 +266,8 @@ public static class RoutePermissionCatalog
             "/api/runner/post-merge/projects/{}/grant",
             "/api/runner/post-merge/projects/{}/close-window");
         Add("GET", IamPermissions.WorkspaceRead, "/api/develop-states");
+        Under("R", IamPermissions.ProjectRead, "/api/projects/{}/test-runs",
+            "checks", "checks/{}", "tests", "tests/{}/history");
         Add("GET", IamPermissions.ProjectRead, "/api/projects/{}/post-merge-runs");
         // AGT-4760: the Owner's environment-fault lift and the owner or operator run-again request.
         Add("POST", IamPermissions.ProjectRunsOperate,
@@ -304,6 +306,8 @@ public static class RoutePermissionCatalog
             "/api/projects/{}/environments/{}/rollback", null, "environmentId");
         Environment("PUT", IamPermissions.EnvironmentProductionDeployApprove, "/api/tasks/{}/release",
             IamEnvironments.Production);
+        Add("POST", IamPermissions.ProjectCardsWrite, "/api/projects/{}/deploy/quick-changes",
+            "/api/projects/{}/deploy/quick-changes/{}/undo");
         Add("R", IamPermissions.WorkspaceRead, "/api/deploy/matrix", "/api/deploy/cards");
         // AGT-4785: the product-state read names its project in the query and checks access to it.
         AddProjectChecked("R", IamPermissions.ProjectRead, "/api/product-state");
@@ -328,6 +332,9 @@ public static class RoutePermissionCatalog
         // deploy reporter token; issuing or revoking one is an Owner action.
         Add("POST", IamPermissions.Anonymous, "/api/instance/deploy/runs", "/api/instance/deploy/runs/{}/finish");
         Add("PUT", IamPermissions.Anonymous, "/api/instance/deploy/runs/{}/steps/{}");
+        // Quick interface changes in Master (AGT-5570): the routes check a reporter token with the scope quick.
+        Add("POST", IamPermissions.Anonymous, "/api/instance/quick/claim", "/api/instance/quick/{}/report");
+        Add("GET", IamPermissions.Anonymous, "/api/instance/quick/{}/site");
         Add("*", IamPermissions.WorkspaceAdminister, "/api/instance/deploy/reporter-tokens",
             "/api/instance/deploy/reporter-tokens/{}", "/api/usage-reader-tokens", "/api/usage-reader-tokens/{}");
         Add("GET", IamPermissions.ProjectRead, "/api/projects/{}/token-usage/by-phase");
@@ -351,8 +358,8 @@ public static class RoutePermissionCatalog
             "/api/projects/{}/deploy/runbooks", "/api/projects/{}/deploy/runbooks/runs",
             "/api/projects/{}/deploy/runbooks/runs/{}", "/api/projects/{}/deploy/runbooks/runs/{}/log",
             "/api/projects/{}/deploy/release-knowledge", "/api/projects/{}/deploy/settings",
-            "/api/projects/{}/deploy/quick-changes", "/api/projects/{}/deploy/quick-changes/{}",
-            "/api/projects/{}/deploy/quick-changes/missing",
+            "/api/projects/{}/deploy/quick-wishes", "/api/projects/{}/deploy/quick-changes", "/api/projects/{}/deploy/quick-changes/{}",
+            "/api/projects/{}/deploy/quick-changes/missing", "/api/projects/{}/deploy/quick-changes/figure",
             "/api/projects/{}/deploy/quick-changes/{}/pictures/{}", "/api/projects/{}/deploy/beta-release");
         Add("PUT", IamPermissions.WorkspaceAdminister, "/api/projects/{}/deploy/settings", "/api/projects/{}/acceptance-rail",
             "/api/projects/{}/green-deploy-release", "/api/projects/{}/voice-conversation");
@@ -434,9 +441,11 @@ public static class RoutePermissionCatalog
         // operate runs in at least one project.
         Add("R", IamPermissions.ProjectRead,
             "/api/operator/decisions", "/api/operator/decisions/stream", "/api/operator/attention", "/api/operator/attention/brief",
-            "/api/operator/projects/brief",
+            "/api/operator/projects/brief", "/api/operator/servers/brief",
             "/api/operator/watcher/lease",
             "/api/operator/capacity", "/api/operator/now", "/api/operator/backups", "/api/operator/push");
+        // AGT-5587: one card on the phone, with the permission of the card detail; the handler checks the card's project.
+        Add("R", IamPermissions.ProjectRead, "/api/operator/cards/{}/brief");
         // AGT-5446: a person who may read the attention list manages the own phones; the handler
         // refuses every principal that is not a signed-in person.
         AddProjectChecked("W", IamPermissions.ProjectRead,

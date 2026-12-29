@@ -471,6 +471,9 @@ public sealed class NetworkedEdgeHardeningOwnHostTests : NetworkedEdgeHardeningT
         using var read = await SendAsync(client, HttpMethod.Get, "/api/auth/session", login.SessionToken, "https://other.studio.test", fetchSite: "cross-site");
         Assert.Equal(HttpStatusCode.OK, read.StatusCode);
 
+        using (var confirmed = new HttpRequestMessage(HttpMethod.Post, "/api/auth/runner-enrollments") { Content = JsonContent.Create(enrollment) })
+            factory.Services.GetRequiredService<AccessSecurityStore>().Admit(
+                await StepUpPurposeRequest.ResolveAsync(await StepUpTestSupport.PurposeOf(confirmed), default));
         using var created = await SendAsync(client, HttpMethod.Post, "/api/auth/runner-enrollments", login.SessionToken, Studio, csrf: login.CsrfToken, body: enrollment);
         created.EnsureSuccessStatusCode();
         var code = (await created.Content.ReadFromJsonAsync<OneTimeEnrollmentResponse>())!.EnrollmentCode;
