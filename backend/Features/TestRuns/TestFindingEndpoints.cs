@@ -61,14 +61,8 @@ internal static class TestFindingEndpoints
             && !string.IsNullOrWhiteSpace(human.User.DisplayName) ? human.User.DisplayName : actor;
         try
         {
-            var saved = store.UpdateFinding(record.Id, testId, fact =>
-            {
-                var plan = FindingPolicy.Decide(fact.Notes, request, name)
-                    ?? throw new InvalidOperationException("Someone has already taken this test.");
-                return plan.CreateCard
-                    ? plan.Notes with { Card = CreateCard(record, fact, actor, mutations, scanner) }
-                    : plan.Notes;
-            });
+            var saved = store.UpdateFinding(record.Id, testId, request, name,
+                fact => CreateCard(record, fact, actor, mutations, scanner));
             return Results.Ok(new UpdateFindingResponse(saved.TakenBy, saved.Cause, saved.Card));
         }
         catch (KeyNotFoundException) { return Results.NotFound(); }
@@ -81,12 +75,14 @@ internal static class TestFindingEndpoints
         // A crash after publication but before the annotation commits must recover the same card.
         var slug = $"test-repair-{project.Id.ToLowerInvariant()}-{fact.TestId}";
         var source = "full-check:" + slug;
-        var existing = scanner.FindJob(slug, project.StorageLocation);
-        if (existing is not null)
+        string? PublishedCard()
         {
+            var existing = scanner.FindJob(slug, project.StorageLocation);
+            if (existing is null) return null;
             if (existing.CreationSource == source) return existing.Id;
             throw new InvalidOperationException("The repair card identifier is already in use.");
         }
+        if (PublishedCard() is { } card) return card;
         var test = QualifiedName(fact);
         var title = $"Repair {test}";
         return mutations.CreateTestFindingCard(new AgentStudio.Shared.CreateTaskRequest
@@ -95,7 +91,7 @@ internal static class TestFindingEndpoints
             TaskType = TaskTypes.Bug, CreationSource = source, CreatedBy = actor,
             PromptMarkdown = $"Investigate {test} in {fact.Suite}.\n\nFull check: {fact.RunId}\n\n{fact.Message}\n\n"
                 + $"Recorded cause: {fact.Notes.Cause ?? "Unknown"}.\n\nVerify the repair with the failing test.",
-        }) ?? throw new InvalidOperationException("Studio could not create the repair card.");
+        }) ?? PublishedCard() ?? throw new InvalidOperationException("Studio could not create the repair card.");
     }
 
     internal static IResult Cards(string project, string runId, TestRunService runs, FullCheckStore store,
