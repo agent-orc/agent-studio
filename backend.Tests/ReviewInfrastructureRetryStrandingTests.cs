@@ -747,7 +747,7 @@ public sealed partial class ReviewInfrastructureRetryStrandingTests : IDisposabl
                     new(Contract.CapabilityProtocol.ProviderAuthentication(CliTypes.Codex), "provider-auth", "ready"),
                     new(Contract.CapabilityProtocol.CliExecution(CliTypes.Claude), "cli-execution", "ready"),
                     new(Contract.CapabilityProtocol.ProviderAuthentication(CliTypes.Claude), "provider-auth", "ready"),
-                    new(Contract.CapabilityProtocol.ModelAcceptance(CliTypes.Codex, ModelIds.Gpt6Sol),
+                    new(Contract.CapabilityProtocol.ModelAcceptance(CliTypes.Codex, ModelIds.Gpt62Sol),
                         "model-acceptance", "ready"),
                     new(Contract.CapabilityProtocol.ModelAcceptance(CliTypes.Claude, ModelIds.ClaudeSonnet5),
                         "model-acceptance", claudeReady ? "ready" : "unknown"),
@@ -1378,7 +1378,7 @@ public sealed partial class ReviewInfrastructureRetryStrandingTests : IDisposabl
             [new("aspect-code-quality", "code-quality", provider, [],
                 ExecutionKind: Contract.ReviewCommandKinds.AgentAspect,
                 CliType: provider,
-                Model: provider == CliTypes.Codex ? ModelIds.Gpt6Sol : ModelIds.ClaudeSonnet5,
+                Model: provider == CliTypes.Codex ? ModelIds.Gpt62Sol : ModelIds.ClaudeSonnet5,
                 ThinkingLevel: provider == CliTypes.Codex ? "medium" : "high",
                 RequiresCheckoutReads: requiresCheckoutReads)],
             ["code-quality"], LibraryVersion: 1), ResultSha);

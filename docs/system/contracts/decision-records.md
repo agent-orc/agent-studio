@@ -416,7 +416,11 @@ An active design decision can wait in Human Review after a passing review
 and successful publication. The move into Human Review records the blocking
 IDs in `lane_changed.details.designDecisionIds` (comma-separated) and the
 questions in `designDecisionReason`. Earlier events omit both details.
-The Owner sees open referrals pinned on the Decision Desk through
+The Owner sees an open referral pinned on the Decision Desk only while it
+blocks acceptance of the card's current delivery. A replacement delivery,
+completion or archival removes the old referral from the desk. The card's
+decision history keeps the original record and its outcome, if any.
+The desk reads these referrals through
 `GET /api/decision-records/team-changes` with kind `design-review-grounds`,
 `status: "open"` and `addresseeKind: "owner"`. The question links to
 `#/decisions/{id}`, where the record supplies the options. A saved outcome

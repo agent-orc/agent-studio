@@ -42,7 +42,6 @@ public sealed record PostMergeCoverage(
     public string? AttentionReason { get; init; }
     public DateTimeOffset? LastNightlyResultAtUtc { get; init; }
     public bool NightlyOverdue { get; init; }
-    internal bool NightlyPriority { get; init; }
 }
 
 /// <summary>The newest post-merge receipt of a project: the tip it checked and when it reported.</summary>
@@ -285,7 +284,6 @@ public sealed class PostMergeCoverageService(ProjectRegistry projects, PostMerge
             PendingWindow = pending, AttentionReason = reason,
             LastNightlyResultAtUtc = nightly.LastResultAtUtc,
             NightlyOverdue = TestingStrategies.ExpectsPostMergeRuns(strategy) && nightly.Overdue,
-            NightlyPriority = nightly.TakesPriority,
             Message = reason ?? PostMergeCoveragePolicy.Message(record.DisplayName, strategy, state, branch, tip, last),
         };
         _latest[record.DisplayName] = coverage;

@@ -138,7 +138,7 @@ public sealed class ModelCallHistoricalEndpointTests : ModelCallEndpointTestBase
     }
 
     [Fact]
-    public async Task Studio_short_context_listings_do_not_price_long_context_requests()
+    public async Task Published_prompt_tiers_price_long_context_requests()
     {
         using var directory = new TempDirectory();
         var credential = Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N");
@@ -166,11 +166,10 @@ public sealed class ModelCallHistoricalEndpointTests : ModelCallEndpointTestBase
         var window = (await owner.GetFromJsonAsync<ModelCallWindow>(
             $"/api/v1/projects/{project}/model-calls/query?fromMs={beforeRelease}&untilMs={at + 1}&card=AGT-1&run=1"))!;
         var rows = window.Responses.OrderBy(row => row.Ordinal).ToArray();
-        // GPT-6.1 Sol and GPT-6 Sol calls carry request size, so they resolve at the published long-context tier.
-        Assert.Equal(new[] { "priced", "unsupported-long-context", "unknown-service-tier", "NoPriceForDate",
+        Assert.Equal(new[] { "priced", "priced", "unknown-service-tier", "NoPriceForDate",
                 "priced", "priced" },
             rows.Select(row => row.PriceStatus));
-        Assert.Equal(3, window.Totals.PricedCalls);
+        Assert.Equal(4, window.Totals.PricedCalls);
         Assert.Equal(272_001, (await owner.GetFromJsonAsync<ModelCallDetail>(
             $"/api/v1/projects/{project}/model-calls/{rows[4].Id}"))!.Price!.PromptTierMinTokens);
         var shortContext = (await owner.GetFromJsonAsync<ModelCallDetail>(
@@ -179,7 +178,8 @@ public sealed class ModelCallHistoricalEndpointTests : ModelCallEndpointTestBase
         Assert.Equal(0.144m + 0.02m + 0.01m, shortContext.ListUsd);
         var longContext = (await owner.GetFromJsonAsync<ModelCallDetail>(
             $"/api/v1/projects/{project}/model-calls/{rows[1].Id}"))!;
-        Assert.Null(longContext.ListUsd);
+        Assert.Equal(272_001, longContext.Price!.PromptTierMinTokens);
+        Assert.Equal(0.288004m + 0.04m + 0.015m, longContext.ListUsd);
     }
 
     [Fact]

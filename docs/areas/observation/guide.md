@@ -103,6 +103,7 @@ Each layer keeps its own truth: the raw telemetry or file, the correlated case, 
 | `GET /api/diagnostics/api-stalls`, `/api-memory`, `/last-crash`, `/memory-footprint`, `POST /api/diagnostics/cpu-sample` | Studio self-diagnostics. |
 | `GET /api/auth/audit/route-usage` (`.csv`) | Route usage report. `?unusedOnly=true` lists unused routes. |
 | `scripts/api-stall-load/run.sh` | Measured load run for API stall and memory investigations. |
+| `scripts/api-stall-load/caller-measurement.sh` | Log reads per background caller before and after AGT-5681, on a generated project. |
 
 ## Limits and known gaps
 

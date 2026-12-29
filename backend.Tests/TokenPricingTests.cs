@@ -42,20 +42,19 @@ public class TokenPricingTests
     public void Estimate_Gpt56SolHistoricalRun_UsesCatalogPriceAtTimestamp()
     {
         var at = new DateTime(2026, 7, 11, 0, 0, 0, DateTimeKind.Utc);
-        var expectedPrice = TokenEconomyPriceProvider.Catalog["gpt-5.6-sol"].History
-            .Where(price => price.ValidFrom <= at)
-            .MaxBy(price => price.ValidFrom)!;
 
         var c = _provider.Estimate("gpt-5.6-sol", 1_000_000, 100_000, 0, 0, at);
 
         Assert.True(c.ModelKnown);
         Assert.Equal(TokenEconomy.PriceStatus.Resolved, c.Status);
-        Assert.True(c.Total > 0m);
+        // The July receipt used the 0.3.9 tariff: $5 input and $30 output per MTok.
+        Assert.Equal(8m, c.Total);
         Assert.NotNull(c.PriceBasis);
-        Assert.Equal(expectedPrice.ValidFrom, c.PriceBasis.ValidFrom);
-        Assert.Equal(expectedPrice.InputPerMTok, c.PriceBasis.InputPerMillion);
-        Assert.Equal(expectedPrice.OutputPerMTok, c.PriceBasis.OutputPerMillion);
+        Assert.Equal(new DateTime(2026, 6, 26, 0, 0, 0, DateTimeKind.Utc), c.PriceBasis.ValidFrom);
+        Assert.Equal(5m, c.PriceBasis.InputPerMillion);
+        Assert.Equal(30m, c.PriceBasis.OutputPerMillion);
     }
+
     [Fact]
     public void Estimate_OpusPrices_MatchAnthropicListed()
     {
@@ -309,12 +308,10 @@ public class TokenPricingTests
         Assert.Equal(cli, identity.Cli);
     }
 
-    // Dated local seeds stand in for TokenEconomy TE-82 until a published
-    // release carries these listings; a published entry replaces the seed.
     [Theory]
     [InlineData(ModelIds.Gpt62Sol, 2.00, 0.10, 10.00, 2.50)]
     [InlineData(ModelIds.Gpt62Astra, 8.00, 0.40, 40.00, 10.00)]
-    public void Gpt62_prices_the_standard_short_context_tariff_from_17_November(
+    public void Gpt62_prices_the_published_short_context_tariff_from_17_November(
         string model, double input, double cachedInput, double output, double cacheWrite)
     {
         var release = new DateTime(2026, 11, 17, 0, 0, 0, DateTimeKind.Utc);
@@ -324,7 +321,7 @@ public class TokenPricingTests
         Assert.Equal(TokenEconomy.PriceStatus.NoPriceForDate, before.Status);
         Assert.Null(before.PriceBasis);
 
-        var cost = TokenTestServices.Pricing().Estimate(model, 1_000_000, 1_000_000, 1_000_000, 1_000_000, release);
+        var cost = TokenTestServices.Pricing().EstimateRequest(model, 100_000, 100_000, 100_000, 50_000, 250_000, release);
         Assert.True(cost.ModelKnown);
         Assert.Equal(model, cost.ModelId);
         var basis = cost.PriceBasis!;
@@ -333,16 +330,14 @@ public class TokenPricingTests
         Assert.Equal((decimal)cachedInput, basis.CacheReadPerMillion);
         Assert.Equal((decimal)output, basis.OutputPerMillion);
         Assert.Equal((decimal)cacheWrite, basis.CacheWritePerMillion);
-        Assert.Equal("https://developers.openai.com/api/docs/pricing", basis.Source);
-        Assert.StartsWith("Standard short-context API tariff (<=272K input)", basis.Note);
-        Assert.Contains("Long-context requests and Fast or Ultrafast service tiers", basis.Note);
-        Assert.Contains("are not priced by this entry", basis.Note);
+        Assert.Equal("https://developers.openai.com/api/docs/pricing", basis.EvidenceUrl);
+        Assert.Null(basis.PromptTierMinTokens);
     }
 
     [Theory]
-    [InlineData(ModelIds.Gpt62Sol)]
-    [InlineData(ModelIds.Gpt62Astra)]
-    public void Gpt62_request_above_272K_prompt_is_unpriced_instead_of_short_context(string model)
+    [InlineData(ModelIds.Gpt62Sol, 4, 15)]
+    [InlineData(ModelIds.Gpt62Astra, 16, 60)]
+    public void Gpt62_distinguishes_known_request_sizes_from_turn_estimates(string model, int input, int output)
     {
         var at = new DateTime(2026, 11, 20, 0, 0, 0, DateTimeKind.Utc);
         var pricing = TokenTestServices.Pricing();
@@ -354,14 +349,22 @@ public class TokenPricingTests
 
         var longContext = pricing.EstimateRequest(model, 72_001, 1_000, 200_000, 0,
             TokenEconomyPriceProvider.Gpt62ShortContextMaxPromptTokens + 1, at);
-        Assert.False(longContext.ModelKnown);
-        Assert.Equal(TokenEconomyPriceProvider.UnsupportedLongContext, longContext.IncompleteReason);
-        Assert.Equal(0m, longContext.Total);
-        Assert.Null(longContext.PriceBasis);
+        Assert.True(longContext.ModelKnown);
+        Assert.Equal(272_001, longContext.PriceBasis!.PromptTierMinTokens);
+        Assert.Equal(input, longContext.PriceBasis.InputPerMillion);
+        Assert.Equal(output, longContext.PriceBasis.OutputPerMillion);
+        Assert.Contains($"Codex credits: {input * 25} input", longContext.PriceBasis.Note);
+
+        var aggregate = pricing.Estimate(model, 72_001, 1_000, 200_000, 0, at);
+        Assert.True(aggregate.ModelKnown);
+        Assert.Equal(limit.PriceBasis!.InputPerMillion, aggregate.PriceBasis!.InputPerMillion);
+        Assert.Null(aggregate.PriceBasis.PromptTierMinTokens);
+        Assert.Contains("Short-context estimate", aggregate.PriceBasis.Note);
+        Assert.DoesNotContain("Short-context estimate", longContext.PriceBasis.Note);
     }
 
     [Fact]
-    public void Fable52_seed_is_dated_from_9_November_with_provenance()
+    public void Fable52_price_is_dated_from_9_November_with_provenance()
     {
         var release = new DateTime(2026, 11, 9, 0, 0, 0, DateTimeKind.Utc);
         var before = TokenTestServices.Pricing().Estimate(ModelIds.ClaudeFable52, 1_000_000, 0, 0, 0, release.AddTicks(-1));
@@ -373,7 +376,7 @@ public class TokenPricingTests
         Assert.Equal(ModelIds.ClaudeFable52, cost.ModelId);
         Assert.Equal(new[] { 8m, 40m, 0.20m, 10m }, new[] { cost.PriceBasis!.InputPerMillion,
             cost.PriceBasis.OutputPerMillion, cost.PriceBasis.CacheReadPerMillion, cost.PriceBasis.CacheWritePerMillion });
-        Assert.Equal("https://platform.claude.com/docs/en/about-claude/pricing", cost.PriceBasis.Source);
+        Assert.Equal("https://platform.claude.com/docs/en/about-claude/pricing", cost.PriceBasis.EvidenceUrl);
     }
 
     // Historical receipts that stored a bare CLI alias keep their dated

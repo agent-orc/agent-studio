@@ -217,6 +217,7 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
             }));
             builder.ConfigureServices(services =>
             {
+                TestHostFactory.RemoveBackgroundHostedServices(services);
                 services.Replace(ServiceDescriptor.Singleton(new PostMergeRunStore(Path.Combine(_root, "post-merge"))));
                 services.Replace(ServiceDescriptor.Singleton<TimeProvider>(_clock));
             });
@@ -266,6 +267,7 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
         response.EnsureSuccessStatusCode();
         var store = factory.Services.GetRequiredService<PostMergeRunStore>();
         var one = registered.Single(project => project.DisplayName == "one");
+        var coverage = factory.Services.GetRequiredService<PostMergeCoverageService>();
         foreach (var (id, at, names) in new[]
                  { ("expired", now.AddDays(-15), new[] { "Runner.Old" }),
                    ("first", now.AddDays(-2), new[] { "Runner.Frequent", "Runner.Rare" }),
@@ -277,8 +279,16 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
             Assert.NotNull(store.Record(one.Id, run));
             Assert.NotNull(store.Record(one.Id, run with { Status = "green", FinishedAtUtc = at,
                 Verdicts = [new("dotnet test", 0, false, FlakyTests: names, Retried: true)] }));
+            if (id == "first") Assert.True(coverage.Evaluate(one).NightlyOverdue);
         }
-        var coverage = factory.Services.GetRequiredService<PostMergeCoverageService>();
+        async Task<bool> NightlyTakesPriority()
+        {
+            var targets = await client.GetFromJsonAsync<PostMergeProjectTarget[]>("/api/runner/post-merge/projects");
+            return targets!.Single(target => target.Project == "one").NightlyPriority;
+        }
+        // The second result supersedes the overdue snapshot while the window waits.
+        Assert.False(await NightlyTakesPriority());
+
         async Task<System.Text.Json.JsonElement> TestingCoverage()
         {
             coverage.Evaluate(one);
@@ -288,11 +298,10 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
         var measured = await TestingCoverage();
         Assert.Equal(now.AddDays(-1), measured.GetProperty("lastNightlyResultAtUtc").GetDateTimeOffset());
         Assert.False(measured.GetProperty("nightlyOverdue").GetBoolean());
-        _clock.Advance(TimeSpan.FromMinutes(1));
-        Assert.True((await TestingCoverage()).GetProperty("nightlyOverdue").GetBoolean());
 
-        var discovered = await client.GetFromJsonAsync<PostMergeProjectTarget[]>("/api/runner/post-merge/projects");
-        Assert.True(discovered!.Single(target => target.Project == "one").NightlyPriority);
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.True(await NightlyTakesPriority());
+        Assert.True((await TestingCoverage()).GetProperty("nightlyOverdue").GetBoolean());
 
         // Admission clears the pending observation, so restore it before checking its projection.
         store.ObserveWindow(one.Id, observation);

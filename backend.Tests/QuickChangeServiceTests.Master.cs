@@ -327,6 +327,56 @@ public sealed partial class QuickChangeServiceTests
     private InstanceDeployService Instance => _factory!.Services.GetRequiredService<InstanceDeployService>();
     private string? InterfaceCommit => _factory!.Services.GetRequiredService<QuickChangeLiveVersion>().Read(Project, QuickMarkTargets.Master);
 
+    [Theory]
+    [InlineData("ShowBoard", "ShowBoard", true)]
+    [InlineData("ShowBoard", "ShowTitle", true)]
+    [InlineData("ShowTitle", "ShowBoard", true)]
+    [InlineData("ShowTitle", "ShowTitle", false)]
+    public void A_method_named_by_another_route_file_on_either_side_blocks_the_delivery(
+        string before, string after, bool refused)
+    {
+        const string file = "backend/Features/Board/Board.cs";
+        Write("backend/Host/Routes.cs", "app.MapGet(pattern, Board.ShowBoard);");
+        Write(file, $"class Board {{ public static int {before}(int id) => id; }}");
+        StudioMaster();
+        Deploy.SaveDeploySettings(Project, new(null, null, QuickScope: QuickScopes.InterfaceAndServer), Owner);
+        Deliver("QC-1", () => Write(file, $"class Board {{ public static long {after}(long id) => id; }}"),
+            target: QuickMarkTargets.Master);
+
+        var record = Prepare("QC-1");
+        if (refused)
+        {
+            Assert.Equal(QuickChangeStates.Refused, record.State);
+            Assert.Contains(file, record.Reason);
+            Assert.Contains("route handler", record.Reason);
+            Assert.Null(record.QuickCommit);
+        }
+        else Assert.Equal(QuickChangeStates.Prepared, record.State);
+    }
+
+    [Fact]
+    public void A_handler_still_used_only_on_the_live_version_blocks_the_replay()
+    {
+        const string file = "backend/Features/Board/Board.cs";
+        const string routes = "backend/Host/Routes.cs";
+        Write(routes, "app.MapGet(pattern, Board.ShowBoard);");
+        Write(file, "class Board { public static int ShowBoard() => 1; }");
+        StudioMaster();
+        Deploy.SaveDeploySettings(Project, new(null, null, QuickScope: QuickScopes.InterfaceAndServer), Owner);
+        Write(routes, "app.MapGet(pattern, Other.ShowTitle);");
+        Commit("replace the handler on develop");
+        Git("push", "-q", "origin", "develop");
+        Deliver("QC-1", () => Write(file, "class Board { public static int ShowBoard() => 2; }"),
+            target: QuickMarkTargets.Master);
+
+        var record = Prepare("QC-1");
+        Assert.Equal(QuickChangeStates.Refused, record.State);
+        Assert.Contains("route handler", record.Reason);
+        Assert.NotNull(record.BaseCommit);
+        Assert.Null(record.QuickCommit);
+        Assert.Empty(Git("for-each-ref", "refs/agent-studio/quick/"));
+    }
+
     [Fact]
     public void The_second_server_card_waits_but_an_interface_delivery_can_go_on()
     {

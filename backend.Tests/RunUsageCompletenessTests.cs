@@ -328,6 +328,39 @@ public sealed class RunUsageCompletenessTests : IDisposable
         Assert.Contains("cache_write=9000", completed.UsageSummary);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Gpt62Sol_turn_above_272K_persists_a_short_context_estimate(bool includeRequests)
+    {
+        var (scanner, receipts) = BuildServices();
+        WriteTask(tokenSummary: null);
+        AppendRun(scanner, Attempt, StartedAt, FinishedAt);
+        var lines = new List<string>();
+        if (includeRequests)
+        {
+            for (var minute = 1; minute <= 3; minute++)
+                lines.Add($"[{Stamp(StartedAt.AddMinutes(minute))}] [stdout] {TokenCount(100_000, 80_000, 1_000, 0)}");
+        }
+        const string turn = """
+            {"type":"turn.completed","usage":{"input_tokens":300000,"cached_input_tokens":240000,"output_tokens":3000}}
+            """;
+        lines.Add($"[{Stamp(StartedAt.AddMinutes(4))}] [stdout] {turn}");
+        WriteCliLog(lines.ToArray());
+
+        Assert.True(receipts.PersistFromLog(scanner.FindJob(JobId, _watchPath)!, Attempt, "runner-1").Persisted);
+
+        var summary = ReadReceipt();
+        var usage = Assert.Single(summary.Entries);
+        Assert.Equal("gpt-6.2-sol", usage.Model);
+        Assert.Equal(60_000, usage.InputTokens);
+        Assert.Equal(240_000, usage.CacheReadTokens);
+        Assert.True(usage.ModelPriced);
+        // 60K fresh at $2, 240K cached at $0.10 and 3K output at $10 per million.
+        Assert.Equal(0.174m, usage.EstimatedApiCostUsd);
+        Assert.Equal(0.174m, summary.EstimatedApiCostUsd);
+    }
+
     private static string TokenCount(long input, long cached, long output, long written)
         => "{\"type\":\"token_count\",\"info\":{\"last_token_usage\":{"
            + $"\"input_tokens\":{input},\"cached_input_tokens\":{cached},\"output_tokens\":{output},"

@@ -4,6 +4,7 @@ using System.Text.Json;
 using AgentStudio.DecisionRecords;
 using AgentStudio.StudioData;
 using AgentStudio.TaskServer.Contracts;
+using AgentStudio.Tasks;
 using AgentStudio.TeamMembers;
 using AgentStudio.TestSupport;
 using Microsoft.Extensions.DependencyInjection;
@@ -186,6 +187,12 @@ public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpoin
         Assert.Equal(TeamDecisionRight.OwnerOnly, record.Timeline[^1].TeamDecision!.Right);
         Assert.Empty(runner.Inputs);
         Assert.Contains(decisions.ForRevision(card, sha), item => item.BlocksAcceptance);
+        var index = services.GetRequiredService<TaskIndexCache>();
+        index.ForceRefresh();
+        index.PublishCore(card with
+        {
+            State = TaskStates.HumanReview, CompletionClaim = new() { ResultSha = sha },
+        });
         const string desk = "/api/decision-records/team-changes";
         var entries = await owner.GetFromJsonAsync<TeamDecisionEntry[]>(desk);
         var entry = Assert.Single(entries!, row => row.Id == record.Id);
@@ -202,6 +209,41 @@ public sealed partial class TeamMemberEndpointsSteeringTests : TeamMemberEndpoin
         Assert.DoesNotContain((await owner.GetFromJsonAsync<TeamDecisionEntry[]>(desk))!, row => row.Id == record.Id);
         Assert.Equal(AspectStatus.Pass,
             (await aspects.DecideVisualConcernsAsync(card, sha, repo, concern, () => sha, default)).Status);
+    }
+
+    [Theory]
+    [InlineData(TaskStates.HumanReview)]
+    [InlineData(TaskStates.Completed)]
+    [InlineData(TaskStates.Archive)]
+    public async Task Desk_only_pins_the_current_delivery_while_the_card_can_still_be_accepted(string state)
+    {
+        using var factory = BuildFactory();
+        using var owner = await OwnerClientAsync(factory);
+        var services = factory.Services;
+        var card = DesignCard(RegisterAlpha(factory)) with { State = TaskStates.HumanReview, Key = "AGT-5684" };
+        var index = services.GetRequiredService<TaskIndexCache>();
+        index.ForceRefresh();
+        var decisions = BuildDesignDecisions(services, new DesignAnswer("accept", _clock));
+        var first = new string('a', 40);
+        var second = new string('b', 40);
+        const string desk = "/api/decision-records/team-changes";
+        Task<StudioDecisionRecord> Refer(string sha) =>
+            decisions.DecideAsync(card, new DesignDecisionGrounds(DesignReviewDecisions.RuleChange,
+                sha, false, null, [], [], [], "Changed design rule."), () => sha, _ => [], default);
+
+        index.PublishCore(card with { CompletionClaim = new() { ResultSha = first } });
+        var original = await Refer(first);
+        Assert.Contains((await owner.GetFromJsonAsync<TeamDecisionEntry[]>(desk))!, row => row.Id == original.Id);
+
+        index.PublishCore(card with { State = state, CompletionClaim = new() { ResultSha = second } });
+        var replacement = await Refer(second);
+        var reads = (index.Hits, index.Misses);
+        var rows = (await owner.GetFromJsonAsync<TeamDecisionEntry[]>(desk))!;
+        Assert.Equal(reads, (index.Hits, index.Misses));
+        Assert.DoesNotContain(rows, row => row.Id == original.Id);
+        Assert.Equal(state == TaskStates.HumanReview, rows.Any(row => row.Id == replacement.Id));
+        var history = await owner.GetFromJsonAsync<StudioDecisionRecord[]>("/api/decision-records?place=card&key=" + card.Key);
+        Assert.Contains(history!, record => record.Id == original.Id && record.Status == StudioDecisionStatuses.Open);
     }
 }
 

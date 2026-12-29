@@ -110,11 +110,12 @@ public sealed class ModelSelectionEffectiveEndpointTests : IDisposable
     }
 
     [Theory]
-    [InlineData(true, 10, "gpt-6.1-sol")]
-    [InlineData(false, 10, "gpt-6-sol")]
-    [InlineData(true, 100, "claude-opus-5-5")]
+    [InlineData("Balanced", true, 10, "gpt-6.2-sol")]
+    [InlineData("Frontier", true, 10, "gpt-6.2-astra")]
+    [InlineData("Frontier", false, 10, "claude-opus-5-5")]
+    [InlineData("Frontier", true, 100, "claude-opus-5-5")]
     public void TeamMember_selection_uses_release_then_price_and_skips_unavailable_candidates(
-        bool newestAccepted, int codexUsed, string expected)
+        string category, bool astraAccepted, int codexUsed, string expected)
     {
         var now = new DateTime(2026, 12, 9, 12, 0, 0, DateTimeKind.Utc);
         var config = new ConfigurationBuilder().AddInMemoryCollection(
@@ -129,9 +130,9 @@ public sealed class ModelSelectionEffectiveEndpointTests : IDisposable
             new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, config),
             timeProvider: new MutableClock(now), pricing: pricing);
         var decision = service.Select(new(new SelectionRequest { Consumer = SelectionConsumers.TeamMember },
-            "test-team-member", Preview: true, TeamMemberCategory: "Frontier",
-            HostAccepts: (_, model) => model is "gpt-6-sol" or "claude-opus-5-5"
-                || newestAccepted && model == "gpt-6.1-sol",
+            "test-team-member", Preview: true, TeamMemberCategory: category,
+            HostAccepts: (_, model) => model is "gpt-6.2-sol" or "claude-opus-5-5"
+                || astraAccepted && model == "gpt-6.2-astra",
             SnapshotOverride: cli => new QuotaSnapshot { CliType = cli!, FetchedAt = now,
                 Windows = [new() { Label = "Weekly", UsedPct = cli == CliTypes.Codex ? codexUsed : 10,
                     ResetAt = now.AddDays(1) }] }));
@@ -139,7 +140,7 @@ public sealed class ModelSelectionEffectiveEndpointTests : IDisposable
         Assert.True(decision.Result.ShouldLaunch, decision.Result.Reason);
         Assert.Equal(expected, decision.Result.Route.Model);
         Assert.Equal("medium", decision.Result.Route.ThinkingLevel);
-        Assert.Equal("Frontier", decision.TeamMemberRouting!.Category);
+        Assert.Equal(category, decision.TeamMemberRouting!.Category);
         Assert.NotNull(decision.TeamMemberRouting.ReleaseDate);
         Assert.True(decision.TeamMemberRouting.PricePerMillion > 0);
     }
@@ -304,7 +305,7 @@ public sealed class ModelSelectionEffectiveEndpointTests : IDisposable
         factory.Services.GetRequiredService<CliQuotaFallbackService>().Set(new CliModelRouteProfile
         {
             CliType = "claude", PrimaryModel = "claude-sonnet-5", FallbackCliType = "codex",
-            FallbackModel = "gpt-6-sol", FallbackThinkingLevel = "high",
+            FallbackModel = "gpt-6.2-sol", FallbackThinkingLevel = "high",
         });
         var request = new SelectionRequest
         {
@@ -330,7 +331,7 @@ public sealed class ModelSelectionEffectiveEndpointTests : IDisposable
         if (kind == "switched")
         {
             Assert.Equal("codex", entry.GetProperty("to").GetProperty("cliType").GetString());
-            Assert.Equal("gpt-6-sol", entry.GetProperty("to").GetProperty("model").GetString());
+            Assert.Equal("gpt-6.2-sol", entry.GetProperty("to").GetProperty("model").GetString());
             Assert.Equal("medium", entry.GetProperty("to").GetProperty("thinkingLevel").GetString());
         }
         Assert.False(string.IsNullOrWhiteSpace(entry.GetProperty("reason").GetString()));
@@ -357,7 +358,7 @@ public sealed class ModelSelectionEffectiveEndpointTests : IDisposable
         fallback.Set(new CliModelRouteProfile
         {
             CliType = CliTypes.Claude, PrimaryModel = ModelIds.ClaudeSonnet5,
-            FallbackCliType = CliTypes.Codex, FallbackModel = ModelIds.Gpt6Sol,
+            FallbackCliType = CliTypes.Codex, FallbackModel = ModelIds.Gpt62Sol,
             FallbackThinkingLevel = "high",
         });
         var wait = new CliQuotaWaitPolicyService(NullLogger<CliQuotaWaitPolicyService>.Instance, config);
@@ -373,7 +374,7 @@ public sealed class ModelSelectionEffectiveEndpointTests : IDisposable
 
         Assert.Equal(QuotaAdmissionOutcome.LaunchFallback, decision.Admission.Outcome);
         Assert.Equal(CliTypes.Codex, decision.Admission.CliType);
-        Assert.Equal(ModelIds.Gpt6Sol, decision.Admission.Model);
+        Assert.Equal(ModelIds.Gpt62Sol, decision.Admission.Model);
         Assert.Null(decision.Result.LedgerId);
     }
 

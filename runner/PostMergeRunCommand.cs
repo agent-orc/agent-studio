@@ -183,7 +183,7 @@ public sealed class PostMergeRunCommand
                         if (_journal is not null)
                         {
                             if (_journal.Terminal is null) PrepareInterruption(reason);
-                            if (OperatingSystem.IsLinux()) await ReapInterruptedAsync(settlement.Token);
+                            if (OperatingSystem.IsLinux() && !await TryReapInterruptedAsync(settlement.Token)) return 1;
                             if (_journal.Fence == 0) { await Post(_journal.Started, settlement.Token); SaveJournal(); }
                             await DeliverTerminalAsync(settlement.Token);
                         }
@@ -242,7 +242,7 @@ public sealed class PostMergeRunCommand
             Step("journal recovery");
             if (_options.StateProjectId is not null && await WasSupersededAsync(placementOnly, ct))
             {
-                if (_journal.ContainerCommandId is not null) await ReapInterruptedAsync(ct);
+                if (_journal.ContainerCommandId is not null && !await TryReapInterruptedAsync(ct)) return 0;
                 CleanupWorkspace(CommandWorkspace);
                 ArchiveJournal();
                 _journal = null;
@@ -253,7 +253,7 @@ public sealed class PostMergeRunCommand
                 // Only a run whose start was never acknowledged must first post its start with an execution grant.
                 if (_journal.Terminal is not null && (!placementOnly || _journal.Fence != 0))
                 {
-                    if (OperatingSystem.IsLinux()) await ReapInterruptedAsync(ct);
+                    if (OperatingSystem.IsLinux() && !await TryReapInterruptedAsync(ct)) return 0;
                     if (_journal.Fence == 0) { await Post(_journal.Started, ct); SaveJournal(); }
                     await DeliverTerminalAsync(ct);
                     return 0;
@@ -277,7 +277,7 @@ public sealed class PostMergeRunCommand
                 }
                 if (deferNightlyRecovery && _journal.Started.Kind == "nightly") return 0;
                 await RecoverAsync(ct);
-                await ReapInterruptedAsync(ct);
+                if (!await TryReapInterruptedAsync(ct, recovery)) return 0;
                 if (_journal.InFlight || _journal.WorkspaceDigest is null || _journal.WorkspaceDigest != CheckpointDigest(ct))
                 {
                     await InterruptAsync("host interrupted with an incomplete command or changed workspace", ct);
@@ -1096,18 +1096,27 @@ public sealed class PostMergeRunCommand
         }
     }
 
-    private async Task ReapInterruptedAsync(CancellationToken ct)
+    private async Task<bool> TryReapInterruptedAsync(CancellationToken ct, IDisposable? activeCheck = null)
     {
-        if (!_journal!.InFlight) return;
-        if (CommandExecutor is not null) return;
+        if (!_journal!.InFlight || CommandExecutor is not null) return true;
+        // A terminal or superseded journal can be processed on a placement-only grant.
+        // Its process snapshot is only safe to sweep while coding claims are closed.
+        var needsSlot = _journal.ContainerProcesses is not null && activeCheck is null;
+        using var cleanup = needsSlot ? StartContainerCheck() : null;
+        if (needsSlot && Container is not null && cleanup is null) return false;
         if (!OperatingSystem.IsLinux())
             throw new IOException("Interrupted post-merge command requires confirmed process cleanup before recovery on this host.");
         // A session number can be recycled across restarts. Only use the saved command identity.
-        if (_journal.ContainerCommandId is { } commandId && Container is { } container)
-            container.Reap(commandId, session: 0, line => _output.WriteLine(line));
+        if (_journal.ContainerCommandId is { } commandId)
+        {
+            if (Container is not { } container)
+                throw new IOException("Container process cleanup is unavailable. Restore the dedicated role before recovery.");
+            container.Reap(commandId, session: 0, _journal.ContainerProcesses, line => _output.WriteLine(line));
+        }
         await WorktreeProcessReaper.ReapAsync(_options.Checkout, line => _output.WriteLine(line), ct);
         if (ReviewAttemptTemp.OwnedBy(ShortTempRoot, CommandWorkspace))
             await WorktreeProcessReaper.ReapAsync(ShortTempRoot, line => _output.WriteLine(line), ct);
+        return true;
     }
 
     private async Task RecoverAsync(CancellationToken ct)
@@ -1326,11 +1335,16 @@ public sealed class PostMergeRunCommand
             _custody = PostMergeLeaseTerm.Send(_clock,
                 journal.Started.StartedAtUtc + PostMergeCustodyPolicy.LeaseDuration - _clock.GetUtcNow());
         }
-        if (_journal.Terminal is not null) { await DeliverTerminalAsync(ct); return 0; }
+        if (_journal.Terminal is not null)
+        {
+            if (journal is null && !await TryReapInterruptedAsync(ct)) return 0;
+            await DeliverTerminalAsync(ct);
+            return 0;
+        }
         if (journal is null)
         {
             await RecoverAsync(ct);
-            await ReapInterruptedAsync(ct);
+            if (!await TryReapInterruptedAsync(ct)) return 0;
         }
         if (journal is null && (_journal.InFlight || _journal.WorkspaceDigest is null || _journal.WorkspaceDigest != CheckpointDigest(ct)))
         { await InterruptAsync("host interrupted with an incomplete command or changed workspace", ct); return 1; }
@@ -1768,6 +1782,7 @@ public sealed class PostMergeRunCommand
         var input = CommandInput(configuration with { StartLoadPerCore = null, PeakLoadPerCore = null });
         Guid? containerCommandId = Container is null ? null
             : Guid.ParseExact(envelope.Environment[TestEnvelope.CompilationId]!, "N");
+        Dictionary<int, long>? before = null;
         if (_journal is not null)
         {
             lock (_journalGate)
@@ -1787,9 +1802,11 @@ public sealed class PostMergeRunCommand
                     duration?.Invoke(cached.DurationMs);
                     return (cached.ExitCode, cached.TimedOut, cached.Output);
                 }
+                if (CommandExecutor is null) before = Container?.Snapshot();
                 _runningCommands++;
                 _journal.InFlight = true;
                 _journal.ContainerCommandId = containerCommandId;
+                _journal.ContainerProcesses = before;
                 SaveJournal();
             }
         }
@@ -1804,11 +1821,18 @@ public sealed class PostMergeRunCommand
         var directory = _testTemp ?? Path.GetTempPath();
 
         var session = 0;
-        void CleanupChildren()
+        void CleanupChildren(Exception? primary = null)
         {
             if (containerCommandId is not { } commandId || session == 0) return;
-            Container!.Reap(commandId, session, line => _output.WriteLine(line));
+            var started = session;
             session = 0;
+            try { Container!.Reap(commandId, started, before, line => _output.WriteLine(line)); }
+            catch (Exception failure) when (primary is not null)
+            {
+                primary.Data["ContainerCleanup"] = failure;
+                // Keep the journal in flight for recovery and preserve the original stack.
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(primary);
+            }
         }
 
         void Checkpoint(int exit, bool timedOut, string text)
@@ -1855,6 +1879,7 @@ public sealed class PostMergeRunCommand
                     _keptDigest = (_journal.WorkspaceDigest, writes);
                     _journal.InFlight = false;
                     _journal.ContainerCommandId = null;
+                    _journal.ContainerProcesses = null;
                     SaveJournal();
                 }
             }
@@ -1875,6 +1900,7 @@ public sealed class PostMergeRunCommand
         var childEnvironment = envelope.Environment;
         var executable = FullCheckInstrumentation.Instrument(command, directory, prefix, childEnvironment);
         var launch = envelope.Launch("sh", ["-c", executable]);
+        if (_journal is null) before = Container?.Snapshot();
         try
         {
             var run = PhysicalCgroup is not null && PhysicalGrant is { } grant
@@ -1904,14 +1930,16 @@ public sealed class PostMergeRunCommand
             Checkpoint(result.ExitCode, false, output);
             return (result.ExitCode, false, output);
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        catch (OperationCanceledException error) when (!ct.IsCancellationRequested)
         {
-            Checkpoint(124, true, "Post-merge test command exceeded its time limit.");
-            throw new TimeoutException("Post-merge test command exceeded its time limit.");
+            var timeoutError = new TimeoutException("Post-merge test command exceeded its time limit.", error);
+            CleanupChildren(timeoutError);
+            Checkpoint(124, true, timeoutError.Message);
+            throw timeoutError;
         }
-        catch
+        catch (Exception error)
         {
-            CleanupChildren();
+            CleanupChildren(error);
             throw;
         }
     }
@@ -2000,6 +2028,7 @@ internal sealed record PostMergeHostJournal(PostMergeRunRecord Started, PostMerg
     public string? RecoveryId { get; set; }
     public bool InFlight { get; set; }
     public Guid? ContainerCommandId { get; set; }
+    public Dictionary<int, long>? ContainerProcesses { get; set; }
     public string? WorkspaceDigest { get; set; }
     public List<PostMergeHostCommand?> Commands { get; init; } = [];
     public PostMergeRunRecord? Checkpoint { get; set; }

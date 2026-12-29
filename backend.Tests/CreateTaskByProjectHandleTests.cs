@@ -170,7 +170,7 @@ public class CreateTaskByProjectHandleTests : IDisposable
         var created = scanner.FindJob("new-while-conserving", _watchPath);
         Assert.NotNull(created);
         Assert.Equal(CliTypes.Codex, created.CliType);
-        Assert.Equal(ModelIds.Gpt6Sol, created.Model);
+        Assert.Equal(ModelIds.Gpt62Sol, created.Model);
         Assert.Equal("medium", created.ThinkingLevel);
         Assert.Equal(pinBefore, File.ReadAllText(pinFile));
     }
