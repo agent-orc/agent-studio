@@ -261,6 +261,9 @@ public sealed class AccessWideningStepUpTests(AccessWideningStepUpTests.StudioHo
         internal HttpClient Browser => _owner;
         internal void Advance(TimeSpan by) => _clock.Advance(by);
 
+        internal HttpClient MachineClient() => _factory.CreateClient(new WebApplicationFactoryClientOptions
+            { BaseAddress = new Uri("https://studio.test"), HandleCookies = false });
+
         internal async Task<HttpClient> NewBrowserAsync()
         {
             var client = _factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://studio.test"), HandleCookies = true });

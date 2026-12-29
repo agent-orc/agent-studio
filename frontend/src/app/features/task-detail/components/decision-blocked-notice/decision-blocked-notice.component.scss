@@ -15,6 +15,22 @@
   font-size: var(--studio-compat-type-13);
 }
 
+.decision-blocked__design {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-1) var(--studio-spacing-2);
+  font-weight: 400;
+  overflow-wrap: anywhere;
+
+  .decision-blocked__title { margin-inline-start: var(--studio-spacing-0); }
+}
+
+.decision-blocked--resolved {
+  background: var(--studio-bg-elevated);
+  border-color: var(--studio-border);
+}
+
 .decision-blocked__body { display: grid; gap: var(--studio-spacing-1); min-width: 0; }
 .decision-blocked__line,
 .decision-blocked__hint { margin: var(--studio-spacing-0); }
@@ -26,7 +42,7 @@
   padding: var(--studio-spacing-0);
   border: 0;
   background: transparent;
-  color: var(--studio-wiki-link);
+  color: var(--studio-link-ink);
   font: inherit;
   text-decoration: underline;
   cursor: pointer;

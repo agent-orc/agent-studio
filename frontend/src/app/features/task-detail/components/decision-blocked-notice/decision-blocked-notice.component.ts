@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
+import { sentenceCase } from '../../../../domain/goals/goal-labels';
 import type { TaskInfo } from '../../../../models/task.model';
 import { decisionBlockers } from '../../../../models/decision-card-presentation';
 import { TaskReferenceNavigationService } from '../../../../services/task-reference-navigation.service';
@@ -26,6 +27,7 @@ export class DecisionBlockedNoticeComponent {
   private readonly taskNavigation = inject(TaskReferenceNavigationService);
 
   readonly job = input.required<TaskInfo>();
+  protected readonly outcomeLabel = sentenceCase;
 
   readonly blockers = computed<BlockingDecision[]>(() => {
     const job = this.job();

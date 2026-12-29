@@ -268,8 +268,10 @@ that is already allowed to edit that project's checkout.
   attempted change returns 409 `confirming-device-required` with “Confirm this
   on your confirming device.” It spends the verification and records the exact
   action for 15 minutes. Open **Access > Waiting requests** and reload on the
-  confirming device. Check the target, parameters and deadline, select
-  **Confirm request**, then verify a fresh factor. The confirming browser sends
+  confirming device. In an unmarked browser, select **View requests with a security key**
+  and use the registered key to read requests from other sessions. Check the
+  target, parameters and deadline, select **Confirm request**, then verify a
+  fresh factor on a marked browser or use the security key again. The confirming browser sends
   the original request. One-time credentials and factor setup appear there.
   Studio binds the request to the same user, action and digest, checks the
   current authority and spends the request under the identity-store lock. An
@@ -293,6 +295,7 @@ that is already allowed to edit that project's checkout.
   | Method and route | Details |
   |---|---|
   | `GET /api/auth/confirming-devices` | Returns `devices` (id, markedAt, current), `hasSecurityKey`, `factors` (id, name, securityKey) and `requests` (id, action, method, path, query, body, operation, expiresAt). A marked browser sees the Owner's queue. Other browsers see requests of their own session. |
+  | `POST /api/auth/confirming-devices/requests` | Send `{}` with a fresh `device.requests` passkey step-up. A registered security key returns the same overview with the Owner's full queue once. Missing or malformed JSON and unexpected fields return 400 before the proof is spent. An ordinary factor returns 403 `security-key-required`. Reading leaves the browser unmarked. Confirming still needs a fresh proof for the selected request. |
   | `POST /api/auth/confirming-devices` | Send `{}` with `device.mark`. The first browser may use a second factor alone. A later remote confirmation activates the initiating browser's candidate hash. Success returns 204. |
   | `DELETE /api/auth/confirming-devices/{id}` | Use a device id from the overview with `device.remove`. Returns 204 or 404 for an unknown or removed id. |
   | `DELETE /api/auth/factors/{id}` | Use a factor id from the overview with `factor.remove`. Returns 204, 404 for an unknown factor or 409 `last-factor` if no other registered factor would remain. |

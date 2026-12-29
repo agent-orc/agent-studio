@@ -192,6 +192,12 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
             AND substr(d.source, 1, length($excludedSourcePrefix)) != $excludedSourcePrefix
             """, key, excludedSourcePrefix: excludedSourcePrefix);
 
+    internal IReadOnlyList<StudioDecisionRecord> OpenDesignDecisions() =>
+        ReadWhere("""
+            d.source LIKE $key AND (SELECT json_extract(s.body, '$.status') FROM decision_steps s
+                WHERE s.id = d.id ORDER BY sequence DESC LIMIT 1) = 'open'
+            """, "design.%");
+
     internal IReadOnlyList<StudioDecisionRecord> PendingCardAcceptances() =>
         ReadWhere("""
             $key = '' AND EXISTS (SELECT 1 FROM decision_steps s WHERE s.id = d.id

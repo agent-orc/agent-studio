@@ -28,6 +28,7 @@ import {
 import {
   executionContextDisclosure,
   timelineDecisionRecordLink,
+  timelineDesignDecisionIds,
   timelineDetailEntries,
   timelineEventReason,
   timelineEventSummary,
@@ -252,9 +253,8 @@ export class TaskTimelinePaneComponent {
   readonly eventTitle = timelineEventTitle;
   readonly eventSummary = timelineEventSummary;
   readonly eventReason = timelineEventReason;
-  /** AGT-5248: a distribution move links its decision record. */
   readonly decisionRecordLink = timelineDecisionRecordLink;
-
+  readonly designDecisionIds = timelineDesignDecisionIds;
   eventIdentity(event: TaskTimelineEvent): string {
     return [
       event.ts,

@@ -275,6 +275,10 @@ public record TaskInfo
     /// </summary>
     public AgentStudio.Shared.AcceptanceAttemptGap? AcceptanceAttemptGap { get; init; }
 
+    /// <summary>Active design decisions for the current delivery on the Human Review detail read.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<TaskDesignDecision>? DesignDecisions { get; init; }
+
     /// <summary>
     /// Snapshot of the auto-mode "stuck loop" counter for this job, populated
     /// at endpoint-read time from the in-memory state on the project's

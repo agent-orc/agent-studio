@@ -11,7 +11,7 @@ public sealed class TestQuarantineCheckPolicyTests
     private static readonly RedTestLiftRun Fail = Pass with { Result = RedTestResult.Fail };
     private static readonly RedTestLiftRun Unknown = Pass with { Result = RedTestResult.Unknown };
     private static readonly RedTestLiftRun BeforeRepair = Fail with { ContainsRepairIntegration = false };
-    private static readonly DevelopCheckFacts Idle = new(false, false, false, false, true, 0);
+    private static readonly DevelopCheckFacts Idle = new(false, false, false, false, true, 0, EvidenceCurrent: true);
 
     public static TheoryData<RedTestLiftRun[], int?, bool> Evidence => new()
     {
@@ -40,6 +40,7 @@ public sealed class TestQuarantineCheckPolicyTests
     [
         Idle with { RunActive = true }, Idle with { WindowPending = true }, Idle with { CheckQueued = true },
         Idle with { DevelopStopped = true }, Idle with { UsesPostMergeRuns = false },
+        Idle with { EvidenceCurrent = false },
         Idle with { RequestsForTip = TestQuarantineCheckPolicy.MaximumRequestsPerTip },
     ];
 
@@ -60,6 +61,31 @@ public sealed class TestQuarantineCheckPolicyTests
     [InlineData(null, true, false, false, "Both green develop checks passed; the hold ends at its next evaluation.")]
     public void The_waiting_text_names_the_check_and_its_state(int? awaited, bool repairInTip, bool running, bool requested, string expected)
         => Assert.Equal(expected, TestQuarantineCheckPolicy.Describe(awaited, repairInTip, running, requested));
+
+    [Fact]
+    public void A_queued_check_must_measure_a_repaired_tip_and_serve_the_named_hold()
+    {
+        var at = DateTimeOffset.UnixEpoch;
+        var state = PostMergeProjectState.Empty("demo");
+        PostMergeQuarantineCheck check = new("q", 2, ["fixed"]);
+        Assert.True(TestQuarantineCheckPolicy.Requested(state with { PendingWindow = new("fixed", at, at, 30, null) }, check));
+        Assert.False(TestQuarantineCheckPolicy.Requested(state with { PendingWindow = new("fixed", null, at, 30, null) }, check));
+        Assert.True(TestQuarantineCheckPolicy.Requested(state with { NightlyRequiredTipSha = "fixed" }, check));
+        Assert.False(TestQuarantineCheckPolicy.Requested(state with { GateSubjectId = "other" }, check));
+
+        var fresh = state with
+        {
+            FreshRun = new("fixed", at, "Studio", "check"),
+            QuarantineCheckRequests = [new("fixed", at, "check", ["q", "other"])],
+        };
+        Assert.False(TestQuarantineCheckPolicy.Requested(fresh with { NightlyRequiredTipSha = "older" }, check));
+        Assert.False(TestQuarantineCheckPolicy.Requested(fresh with { PendingWindow = new("older", at, at, 30, null) }, check));
+        Assert.True(TestQuarantineCheckPolicy.Requested(fresh with { PendingWindow = new("fixed", null, at, 30, null) }, check));
+        Assert.True(TestQuarantineCheckPolicy.Requested(fresh, check));
+        Assert.False(TestQuarantineCheckPolicy.Requested(fresh, check with { QuarantineId = "unrelated" }));
+        Assert.False(TestQuarantineCheckPolicy.Requested(fresh, check with { RepairTips = ["newer"] }));
+        Assert.True(TestQuarantineCheckPolicy.Requested(fresh with { FreshRun = new("fixed", at.AddMinutes(1), "owner", "again") }, check));
+    }
 
     [Fact]
     public void A_report_without_an_opening_time_is_no_pending_window()

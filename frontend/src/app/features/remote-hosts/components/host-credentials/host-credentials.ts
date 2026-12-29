@@ -81,7 +81,13 @@ export class HostCredentialsComponent {
   readonly accountNotices = computed(() => this.credentials.view()?.accountNotices
     ?.filter(notice => this.hostAliases().has(notice.hostId.toLowerCase()))
     .map(notice => ({ ...notice, label: credentialAccountNoticeLabel(notice) })) ?? []);
-  readonly summary = computed(() => credentialSummary(this.rows(), this.credentials.state()));
+  readonly summary = computed(() => {
+    const entries = this.codexEntries().length;
+    if (entries && !this.rows().length && this.credentials.state() === 'ready') {
+      return `Codex: ${this.codexSignedIn()} of ${entries} signed in`;
+    }
+    return credentialSummary(this.rows(), this.credentials.state());
+  });
   private readonly openRows = signal<ReadonlySet<string>>(new Set());
   readonly presented = computed(() => this.rows().map(row => ({
     row,

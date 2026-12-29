@@ -2893,7 +2893,6 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
                     await ReissueOnBlockAsync(workspace, entry, pending, current, report, repeatedBlock: null, ct);
                 return;
             }
-            if (_aspectRunner.DesignDecisions.Refusal(current, designSha) is not null) return;
         }
 
         if (ReviewConcernRoundStore.Read(current.FolderPath) is { StillOpen: true } usedConcernRound)

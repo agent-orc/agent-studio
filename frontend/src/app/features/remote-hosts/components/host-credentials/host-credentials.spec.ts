@@ -112,7 +112,13 @@ describe('HostCredentialsComponent', () => {
     const reporting = { ...HOST, capabilityHealth: [
       { key: 'codex-sign-in:1', category: 'codex-sign-in', identity: '1', isFresh: true, credentialHealth: 'valid', signal: 'ok' },
     ] } as unknown as RemoteHost;
-    expect(mount([], 'owner', reporting).querySelector(sentence)).toBeNull();
+    const signedIn = mount([], 'owner', reporting);
+    expect(signedIn.querySelector(sentence)).toBeNull();
+    expect(signedIn.querySelector('[data-testid="remote-host-detail-toggle-credentials"]')?.textContent)
+      .toContain('Codex: 1 of 1 signed in');
+    expect(signedIn.querySelector('[data-testid="host-credentials-empty"]')).toBeNull();
+    expect(signedIn.textContent).not.toContain('No credentials registered');
+    expect(element.querySelector('[data-testid="host-credentials-empty"]')).toBeTruthy();
   });
 
   it('provider incident reads as a scheduled retry with no action', () => {

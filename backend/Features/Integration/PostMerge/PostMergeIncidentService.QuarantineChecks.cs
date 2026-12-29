@@ -14,7 +14,11 @@ namespace AgentStudio.Integration;
 public sealed partial class PostMergeIncidentService
 {
     /// <summary>The active held quarantines of a project against its newest known develop tip.</summary>
-    internal sealed record HeldQuarantineChecks(string Tip, IReadOnlyList<HeldQuarantineCheckFacts> Facts);
+    internal sealed record HeldQuarantineChecks(string Tip, string? LastRunId, IReadOnlyList<HeldQuarantineCheckFacts> Facts);
+
+    private static string? NewestTip(PostMergeProjectState state)
+        => state.PendingWindow?.TipSha ?? state.ActiveRun?.TipSha
+            ?? state.Runs.LastOrDefault()?.TipSha ?? state.LastWindowTipSha;
 
     /// <summary>
     /// Reads what each held quarantine waits for and stores it, because the waiting text of a card is
@@ -36,8 +40,7 @@ public sealed partial class PostMergeIncidentService
             LogQuarantineCheckRequests(project, state);
             var held = _quarantines.Active(project.Id, repositoryPath: null, _clock.GetUtcNow())
                 .Where(entry => entry.Kind == "held").ToArray();
-            var newest = state.PendingWindow?.TipSha ?? state.ActiveRun?.TipSha
-                ?? state.Runs.LastOrDefault()?.TipSha ?? state.LastWindowTipSha;
+            var newest = NewestTip(state);
             if (held.Length == 0 || newest is null)
             {
                 _store.SetQuarantineChecks(project.Id, []);
@@ -54,7 +57,7 @@ public sealed partial class PostMergeIncidentService
                 checks.Add(new(entry.Id, MonolithTransitionAdapter.QuarantineAwaitedCheck(runs), repaired));
             }
             _store.SetQuarantineChecks(project.Id, checks);
-            return new(newest, facts);
+            return new(newest, state.Runs.LastOrDefault()?.Id, facts);
         }
     }
 
@@ -64,26 +67,33 @@ public sealed partial class PostMergeIncidentService
     {
         lock (_gate)
         {
-            var state = _store.Read(project.Id);
-            var served = MonolithTransitionAdapter.QuarantineCheckRequest(new(
-                RunActive: state.ActiveRun is not null,
-                WindowPending: MonolithTransitionAdapter.PostMergeWindowPending(state.PendingWindow),
-                CheckQueued: CheckQueued(state),
-                DevelopStopped: state.LineStop is not null || state.DevelopState == "red",
-                usesPostMergeRuns,
-                state.QuarantineCheckRequests.Count(request => request.TipSha == held.Tip)), held.Facts);
-            if (served.Count == 0) return null;
-            var reason = "Held quarantines await a green check of a develop tip with the repair: "
-                + string.Join(", ", served.Select(item => $"{item.Test} (check "
-                    + $"{MonolithTransitionAdapter.QuarantineAwaitedCheck(item.CoveringRuns)} of 2)")) + ".";
             var requested = _store.RequestQuarantineCheck(project.Id, "Studio",
-                new(held.Tip, _clock.GetUtcNow(), reason, served.Select(item => item.QuarantineId).ToArray()));
+                state => CreateQuarantineCheckRequest(state, held, usesPostMergeRuns));
             if (requested is null) return null;
             // The request stands and is placed now; the next pass writes a row that fails here.
             StoreOrRetry(project, () => LogQuarantineCheckRequests(project, requested), "The log row of a quarantine check");
-            _logger.LogInformation("Fresh develop check of {Tip} requested for {Project}: {Reason}", held.Tip, project.Id, reason);
+            _logger.LogInformation("Fresh develop check of {Tip} requested for {Project}: {Reason}", held.Tip, project.Id,
+                requested.FreshRun!.Reason);
             return requested;
         }
+    }
+
+    private PostMergeQuarantineCheckRequest? CreateQuarantineCheckRequest(PostMergeProjectState state,
+        HeldQuarantineChecks held, bool usesPostMergeRuns)
+    {
+        var served = MonolithTransitionAdapter.QuarantineCheckRequest(new(
+            RunActive: state.ActiveRun is not null,
+            WindowPending: MonolithTransitionAdapter.PostMergeWindowPending(state.PendingWindow),
+            CheckQueued: CheckQueued(state),
+            DevelopStopped: state.LineStop is not null || state.DevelopState == "red",
+            usesPostMergeRuns,
+            RequestsForTip: state.QuarantineCheckRequests.Count(request => request.TipSha == held.Tip),
+            EvidenceCurrent: NewestTip(state) == held.Tip && state.Runs.LastOrDefault()?.Id == held.LastRunId), held.Facts);
+        if (served.Count == 0) return null;
+        var reason = "Held quarantines await a green check of a develop tip with the repair: "
+            + string.Join(", ", served.Select(item => $"{item.Test} (check "
+                + $"{MonolithTransitionAdapter.QuarantineAwaitedCheck(item.CoveringRuns)} of 2)")) + ".";
+        return new(held.Tip, _clock.GetUtcNow(), reason, served.Select(item => item.QuarantineId).ToArray());
     }
 
     /// <summary>The request is stored first, with its count. Each row's ID makes a repeat harmless.</summary>
@@ -114,6 +124,6 @@ public sealed partial class PostMergeIncidentService
         return MonolithTransitionAdapter.DescribeQuarantineCheck(check is null ? 1 : check.AwaitedCheck,
             repairInTip: check?.RepairTips.Count > 0,
             running: state.ActiveRun is { } active && check?.RepairTips.Contains(active.TipSha) == true,
-            requested: CheckQueued(state) || MonolithTransitionAdapter.PostMergeWindowPending(state.PendingWindow));
+            requested: check is not null && MonolithTransitionAdapter.QuarantineCheckRequested(state, check));
     }
 }

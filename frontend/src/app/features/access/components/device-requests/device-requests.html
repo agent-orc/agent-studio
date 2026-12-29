@@ -6,6 +6,13 @@
     <button class="btn" type="button" (click)="result.set('')">Close result</button>
   </section>
 }
+@if (devices.canUseKey() && !result() && !selected()) {
+  <button type="button" class="btn" [appPendingButton]="busy()" pendingLabel="Verifying security key…"
+          (click)="viewWithKey()">View requests with a security key</button>
+  @if (checked() && !busy() && !error() && !devices.requests().length) {
+    <p role="status">No waiting requests.</p>
+  }
+}
 @if (error()) { <p class="access-error" role="alert">{{ error() }}</p> }
 @for (item of devices.requests(); track item.id) {
   <section class="device-request" data-testid="device-request">
@@ -19,7 +26,8 @@
     @if (busy() && selected() === item.id) {
       <button type="button" class="btn" [appPendingButton]="true" pendingLabel="Confirming…">Confirm request</button>
     } @else if (selected() === item.id) {
-      <app-owner-step-up [purpose]="target()" codeLabel="Verify and confirm" (verified)="confirm()">
+      <app-owner-step-up [purpose]="target()" [securityKeyOnly]="devices.canUseKey()"
+                         codeLabel="Verify and confirm" (verified)="confirm()">
         <button type="button" class="btn btn--ghost" (click)="selected.set(null)">Cancel</button>
       </app-owner-step-up>
     } @else {

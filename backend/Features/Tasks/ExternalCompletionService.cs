@@ -324,6 +324,7 @@ public sealed class ExternalCompletionService
                     ExternalCompletionStatus.MoveFailed, "Task disappeared before the lane move.", jobId);
             case MoveJobStatus.TargetFolderExists:
             case MoveJobStatus.DirectoryLocked:
+            case MoveJobStatus.DesignDecisionRequired:
             case MoveJobStatus.IntegrationFailed:
             case MoveJobStatus.SourceStateMismatch when acquirePublicationGuard is not null:
                 return new ExternalCompletionOutcome(ExternalCompletionStatus.MoveConflict, move.Message, jobId);

@@ -1,4 +1,5 @@
 using AgentStudio.TaskServer.Contracts;
+using AgentStudio.TeamMembers;
 using System.Text.Json;
 
 namespace AgentStudio.DecisionRecords;
@@ -232,6 +233,11 @@ public sealed record StudioDecisionRecord(string Id, string? Project, string Que
             DecisionCitationV1.Cited => 1,
             _ => 0,
         }).First());
+
+    internal bool EscalatedToOwner() =>
+        (Timeline[0].DesignGrounds is { Shadow: false } || Timeline[0].ProdPromotion is not null
+            || Timeline[0].BetaRelease is not null)
+        && Timeline[^1] is { TeamDecision.Role: TeamDecisionCoordinator.Outcome, Choice: null };
 
     internal StudioDecisionStep EffectiveStep
     {

@@ -3,7 +3,8 @@ import path from 'node:path';
 import { test, expect, type Page, type Route } from '@playwright/test';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
 import { openSidebarItem } from '../helpers/studio-nav';
-import { openPane } from '../helpers/task-panes';
+import { readinessItem } from '../../src/app/features/acceptance-readiness/testing/acceptance-readiness.fixtures';
+import { openPane, openPaneTab } from '../helpers/task-panes';
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
 import { exampleDecisionDocument, exampleProgressDocument } from '../../src/app/features/goals/testing/goal-page.fixture';
 import { fixtureMilestoneList } from '../../src/app/features/progress-story/testing/milestone-fixtures';
@@ -37,6 +38,8 @@ interface Fixture {
   pipelineExecution?: Record<string, unknown> | null;
   /** AGT-5555: the Dossier the Concept tab opens. */
   dossierPath?: string;
+  designDecisions?: { id: string; kind: string; question: string; choice: string | null;
+    blocksAcceptance: boolean; message: string }[];
 }
 
 const CONCEPT: Fixture = {
@@ -216,7 +219,7 @@ async function mockApplication(page: Page, f: Fixture, move: (route: Route) => P
   await page.route(new RegExp(`/api/tasks/(?:${f.ref}|${f.id})/core(\\?|$)`), route => json(route, core(f)));
   // Human Review also reads full detail for the authoritative integration verdict.
   await page.route(new RegExp(`/api/tasks/${f.id}(\\?|$)`), route => json(route, {
-    info: { ...task(f), integration: f.gitIntegration },
+    info: { ...task(f), integration: f.gitIntegration, designDecisions: f.designDecisions },
   }));
   await page.route(`**/api/tasks/${f.id}/details/documents**`, route => {
     const name = new URL(route.request().url()).searchParams.get('name');
@@ -282,6 +285,84 @@ async function screenshot(page: Page, fileName: string, extra: string[] = []): P
 
 test.describe('Concept and held Accept in Human review (AGT-3704)', () => {
   test.use({ serviceWorkers: 'block' });
+
+  test('design decision on an integrated delivery', async ({ page }) => {
+    const decision = { id: 'DEC-AGT-5074', kind: 'design.rule.change', blocksAcceptance: true,
+      message: 'Design decision DEC-AGT-5074 (design.rule.change) must be resolved before acceptance.',
+      question: 'Should the design rule changes on AGT-3651 be accepted?', choice: null };
+    const f: Fixture = { ...INTEGRATED, designDecisions: [decision] };
+    await page.clock.install();
+    await mockApplication(page, f, route => json(route, {}));
+    await page.route('**/api/tasks/*/details/usage**', route =>
+      json(route, resource(f, 'usage', { tokenSummary: null, lastUsage: null, contextUsage: null })));
+    await page.route('**/api/tasks/*/details/history**', route =>
+      json(route, resource(f, 'history', { promptHistory: [], titleHistory: [], log: [] })));
+    await page.route('**/api/usage/cockpit**', route => json(route, { workspaceId: null, clis: [], cost: null }));
+    await page.route('**/api/tasks/acceptance-readiness**', route => {
+      const held = f.designDecisions?.[0]?.blocksAcceptance;
+      const readiness = held ? 'owner-decision' : 'ready';
+      return json(route, { checkedAtUtc: '2026-12-29T12:29:18Z', counts: { [readiness]: 1 },
+        items: [readinessItem(f.id, readiness, { taskKey: key(f), key: f.ref, projectName: 'fixture', latestResultRef: null,
+          ...(held ? { stage: 'decision', headline: 'Owner decision', reason: decision.message,
+            refusal: decision.message, overrideAllowed: false } : {}) })] });
+    });
+    await page.route('**/api/decision-records?**', route => json(route, []));
+    await page.route('**/api/tasks/*/delivery-claim**', route => json(route, {
+      integrated: true, integrationBranch: 'develop', deliveryRef: f.gitIntegration?.['deliveryRef'],
+      containmentStatus: 'integrated', releaseBranch: 'main', released: false,
+    }));
+    await page.route('**/api/tasks/*/timeline**', route => json(route, [{
+      ts: '2026-12-29T12:29:18Z', kind: 'lane_changed', actor: 'engine-decision',
+      summary: '4-auto-review → 5-human-review', details: { from: '4-auto-review', to: '5-human-review',
+        reason: 'Remote delivery integrated into develop before Human Review.',
+        designDecisionIds: decision.id, designDecisionReason: 'Acceptance depended on DEC-AGT-5074 (design.rule.change). ' + decision.question },
+    }]));
+    await openCoreFirst(page, f);
+    await expect(page.getByTestId('detail-panes')).toBeVisible();
+    const notice = page.getByTestId('design-decision');
+    const href = '#/decisions/' + decision.id;
+    await expect(page.getByTestId('delivery-claim-integration-state')).toContainText('In develop');
+    await expect(notice).toContainText(decision.question);
+    await expect(notice).toContainText(decision.kind);
+    await expect(notice.getByRole('link', { name: decision.question })).toHaveAttribute('href', href);
+    await expect(page.getByTestId('studio-triage-action-mark-done')).toBeDisabled();
+    const stage = process.env['PICTURE_STAGE'] ?? 'after';
+    const capture = async (view: string) => {
+      for (const width of [1440, 390]) {
+        await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+        for (const value of ['light', 'dark'] as const) {
+          await theme(page, value);
+          if (view === 'timeline') {
+            if (!(await page.getByTestId('timeline-event').count())) await openPaneTab(page, 'timeline');
+            await page.getByTestId('timeline-event').first().scrollIntoViewIfNeeded();
+          }
+          if (view === 'card') {
+            await expect(notice).toBeInViewport({ ratio: 1 });
+            await expect(notice.getByRole('link')).toBeInViewport({ ratio: 1 });
+          }
+          await expect(page.getByTestId('task-resource-status').filter({ hasText: 'unavailable' })).toHaveCount(0);
+          await expect(page.getByTestId('timeline-history-error')).toHaveCount(0);
+          if (RESULTS_DIR) await page.screenshot({ animations: 'disabled',
+            path: path.join(RESULTS_DIR, view, `${stage}-${width}-${value}.png`) });
+        }
+      }
+      await page.setViewportSize({ width: 1440, height: 900 });
+    };
+    await capture('card');
+    await openPaneTab(page, 'timeline');
+    await expect(page.getByTestId('timeline-event').first()).toBeVisible();
+    const event = page.getByTestId('timeline-event').first();
+    await expect(event.getByRole('link', { name: 'View ' + decision.id })).toHaveAttribute('href', href);
+    await expect(event).toContainText(decision.question);
+    await capture('timeline');
+    f.designDecisions = [{ ...decision, choice: 'accept', blocksAcceptance: false }];
+    await page.clock.fastForward(31_000);
+    await expect(notice).toContainText('Design decision recorded');
+    await expect(notice).toContainText('Accept');
+    await expect(page.getByTestId('acceptance-next-steps-reason')).toHaveCount(0);
+    await expect(notice).not.toContainText('Acceptance blocked');
+    await expect(page.getByTestId('studio-triage-action-mark-done')).toBeEnabled();
+  });
 
   test('a concept card shows an enabled Accept with the Git pane closed', async ({ page }) => {
     const traffic = await mockApplication(page, CONCEPT, route => json(route, {}));

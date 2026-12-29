@@ -33,8 +33,9 @@ public sealed record CompletionAdmissionPreview(
 {
     internal TaskIntegrationStatus? Integration { get; init; }
 
-    /// <summary>A written operator reason cannot bypass the batch gate or a required research report.</summary>
-    public bool OverrideAllowed => Stage != CompletionAdmissionStages.BatchGate && Content?.MissingReport is null;
+    /// <summary>A written operator reason cannot bypass a required decision, a batch gate or a required research report.</summary>
+    public bool OverrideAllowed => Stage is not (CompletionAdmissionStages.BatchGate or CompletionAdmissionStages.Decision)
+        && Content?.MissingReport is null;
 
     public static CompletionAdmissionPreview Admitted(string message, CompletionContentFacts? content,
         TaskIntegrationVerification? verification)

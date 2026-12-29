@@ -29,8 +29,9 @@ public sealed class AccessSecurityMiddleware
     /// <summary>The id of the Owner approval a T2 operator request runs under (SM-5).</summary>
     public const string OperatorApprovalItem = "AccessSecurity.OperatorApproval";
     /// <summary>The parameter digest of a write whose session holds an unspent step-up confirmation.</summary>
-    internal const string ConfirmationContentItem = "AccessSecurity.ConfirmationContent";
     internal const string RequestDigestItem = "AccessSecurity.RequestDigest";
+    /// <summary>The bounded request content used to show and replay a waiting confirmation in memory.</summary>
+    internal const string ConfirmationContentItem = "AccessSecurity.ConfirmationContent";
     private const string ParameterDigestItem = "AccessSecurity.ParameterDigest";
     private const string TaskResolutionItem = "AccessSecurity.TaskResolution";
     private const string AuditTargetItem = "AccessSecurity.AuditTarget";
@@ -394,8 +395,8 @@ public sealed class AccessSecurityMiddleware
     }
 
     /// <summary>
-    /// While the session holds an unspent confirmation, its next writes carry
-    /// their own digest, so the store can compare it with the confirmed one.
+    /// With a pending step-up, attach the write's digest for comparison and, for
+    /// small API requests, the exact content the Owner may need to confirm elsewhere.
     /// </summary>
     private async Task AttachStepUpDigestAsync(HttpContext context, string path, string? sessionToken)
     {

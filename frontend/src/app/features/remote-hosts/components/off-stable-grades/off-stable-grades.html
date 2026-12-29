@@ -1,11 +1,9 @@
 @if (cards().length) {
   <section class="off-stable-grades" data-testid="off-stable-grades" aria-labelledby="off-stable-grades-title">
     <h4 id="off-stable-grades-title">
-      <button type="button" class="off-stable-grades__toggle" data-testid="off-stable-grades-toggle"
-        [attr.aria-expanded]="expanded()" (click)="expanded.set(!expanded())">
-        <app-disclosure-marker [open]="expanded()" />
-        <span>Graded by a build that is not Stable · <span data-testid="off-stable-grades-count">{{ cards().length }}</span></span>
-      </button>
+      <sui-section-header title="Graded outside Stable" [count]="cards().length"
+        testid="off-stable-grades-toggle" [collapsible]="true" [collapsed]="!expanded()"
+        (collapsedChange)="setCollapsed($event)" />
     </h4>
     @if (expanded()) {
       <ol class="off-stable-grades__list">

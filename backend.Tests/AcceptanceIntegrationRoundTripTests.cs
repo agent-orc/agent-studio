@@ -209,7 +209,8 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
         PostMergeRunStore? postMergeRuns = null,
         bool canonicalRepository = false,
         Func<ProcessStartInfo, string?, TimeSpan, CancellationToken, GitProcessResult>? integrationGit = null,
-        IReadOnlyList<string>? reviewedPaths = null)
+        IReadOnlyList<string>? reviewedPaths = null,
+        IServiceProvider? services = null)
     {
         var repositoryId = canonicalRepository ? Contract.RepositoryIdentityContract.FromUrl(_origin)! : "PROJ-FIXTURE";
         var deliveryRef = taskKey == TaskKey ? DeliveryRef : $"runner/agent-runner-01/{taskKey}";
@@ -378,7 +379,7 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
             timeline: timeline,
             pipelineLog: pipeline,
             attemptAuthority: authority,
-            configuration: config);
+            configuration: config, services: services);
         return new Deps(
             scanner,
             states,
