@@ -2105,8 +2105,17 @@ unreported claim expires with its lease and is queued again.
   their downstream consumers, and all projects required by the tests and guards
   in one MSBuild solution-filter invocation. Configuration and ambiguous changes
   select the full solution. `--full` also selects the full solution. Focused
-  tests and guards use `--no-build` and must match tests for each filter. The
-  wrapper runs frontend lint and writes a JSON receipt with the source snapshot,
+  tests and guards use `--no-build` and exclude MachineBound tests. When a
+  named filter matches zero tests, `verify` lists the matching MachineBound
+  tests from the same build without running them. A positive count means the
+  summary marks the class as skipped. Its JSON test step records `testClass`,
+  `skipReason: "MachineBound"`, `excludedTests`, `matchedTests: 0` and
+  `exitCode: 0`. Mixed classes run their eligible tests. Unknown names, failed
+  discovery and empty guard filters fail verification. If every named filter
+  was skipped, the receipt sets `allNamedTestsSkipped` to true and fails with
+  "No named test ran" even when guards pass. With no `--test` arguments,
+  the build, guards and lint determine the result.
+  The wrapper runs frontend and repository lint and writes a JSON receipt with the source snapshot,
   selected projects, per-step timing and test counts, alongside the log. Changes
   to tracked or non-ignored source inputs during the run invalidate the receipt.
   Interrupted checks and checks that observe input changes leave a recovery
