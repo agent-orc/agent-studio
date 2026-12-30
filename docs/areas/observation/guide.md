@@ -104,6 +104,7 @@ Each layer keeps its own truth: the raw telemetry or file, the correlated case, 
 | `GET /api/auth/audit/route-usage` (`.csv`) | Route usage report. `?unusedOnly=true` lists unused routes. |
 | `scripts/api-stall-load/run.sh` | Measured load run for API stall and memory investigations. |
 | `scripts/api-stall-load/caller-measurement.sh` | Log reads per background caller before and after AGT-5681, on a generated project. |
+| `scripts/api-stall-load/card-writes.sh` | Response and stage times of move, attention and continue on a generated board of 2,800 cards (AGT-5691). |
 
 ## Limits and known gaps
 

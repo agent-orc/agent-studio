@@ -628,7 +628,7 @@ public class TaskStateMachine
             }
         }
 
-        return _scanner.FindJob(jobId, watchPath);
+        return _scanner.FindCurrentJob(jobId, watchPath);
     }
 
     /// <summary>
@@ -655,7 +655,7 @@ public class TaskStateMachine
         string? expectedSourceState = null,
         bool beforePendingIntents = false, string? operationId = null)
     {
-        var info = _scanner.FindJob(jobId, watchPath);
+        var info = _scanner.FindCurrentJob(jobId, watchPath);
         if (info == null) return 0;
 
         if (operationId is not null && info.State != expectedSourceState) return 0;
@@ -673,9 +673,7 @@ public class TaskStateMachine
         // order (placed cards by order, then key), and cards nobody placed
         // keep the unpinned sentinel so they keep flowing by lane entry
         // below the placed head instead of being frozen in scan order.
-        var ready = _scanner.ScanAllJobs()
-            .Where(j => j.WatchPath == info.WatchPath && j.State == TaskStates.Ready)
-            .ToList();
+        var ready = _scanner.ReadCurrentLane(info.WatchPath, TaskStates.Ready);
         ready.Sort(LaneSortStrategies.GetComparer(LaneSortStrategies.LaneEntry));
 
         // Build the new ordering: existing pending-intent jobs first (keep
@@ -697,12 +695,7 @@ public class TaskStateMachine
         ordered.AddRange(rest);
 
         var step = 10;
-        for (int i = 0; i < ordered.Count; i++)
-        {
-            TaskJsonFile.UpdateOrder(ordered[i].FolderPath, (i + 1) * step, _logger);
-            _scanner.PublishCoreFromFolder(ordered[i].FolderPath, ordered[i].WatchPath, ordered[i].ProjectName, ordered[i].State);
-        }
-        _scanner.InvalidateCache();
+        WriteOrders(ordered.Select((card, i) => (card, (i + 1) * step)));
         _notifier?.PublishBulkChanged();
 
         return ordered.FindIndex(j => j.Id == id) + 1;
@@ -1697,12 +1690,11 @@ public class TaskStateMachine
     /// saved.</returns>
     public bool SetOrderInLane(string jobId, string? watchPath, int targetIndex, string? expectedState = null)
     {
-        var info = _scanner.FindJob(jobId, watchPath);
+        var info = _scanner.FindCurrentJob(jobId, watchPath);
         if (info == null) return false;
         if (expectedState is not null && info.State != expectedState) return false;
 
-        var laneJobs = _scanner.ScanAllJobs()
-            .Where(j => j.WatchPath == info.WatchPath && j.State == info.State)
+        var laneJobs = _scanner.ReadCurrentLane(info.WatchPath, info.State)
             .OrderBy(j => j.Order)
             .ThenBy(j => j.Id, StringComparer.Ordinal)
             .ToList();
@@ -1719,17 +1711,33 @@ public class TaskStateMachine
         ordered.Add(moved);
         ordered.AddRange(others.Skip(slot));
 
-        var written = true;
-        for (int i = 0; i < ordered.Count; i++)
+        var placed = WriteOrders(ordered.Select((card, i) => (card, i + 1)));
+        // A sibling that left the lane since the scan no longer affects its order.
+        return ordered.All(card => placed.Contains(card.FolderPath)
+            || (card != moved && !Directory.Exists(card.FolderPath)));
+    }
+
+    /// <summary>
+    /// Saves the lane positions of cards just read from their files and
+    /// publishes those cards only (AGT-5691). A card already in its place is
+    /// not written. Returns the folders whose card has its position.
+    /// </summary>
+    private HashSet<string> WriteOrders(IEnumerable<(TaskInfo Card, int Order)> positions)
+    {
+        using var trace = TaskSwitchTrace.Span("lane.order");
+        var placed = new HashSet<string>(StringComparer.Ordinal);
+        var changed = new List<TaskInfo>();
+        foreach (var (card, order) in positions)
         {
-            // A sibling that left the lane since the scan no longer affects its order.
-            written &= TaskJsonFile.UpdateOrder(ordered[i].FolderPath, i + 1, _logger)
-                || (ordered[i] != moved && !Directory.Exists(ordered[i].FolderPath));
-            _scanner.PublishCoreFromFolder(ordered[i].FolderPath, ordered[i].WatchPath,
-                ordered[i].ProjectName, ordered[i].State);
+            if (card.Order != order)
+            {
+                changed.Add(card);
+                if (!TaskJsonFile.UpdateOrder(card.FolderPath, order, _logger)) continue;
+            }
+            placed.Add(card.FolderPath);
         }
-        _scanner.InvalidateCache();
-        return written;
+        _scanner.PublishRouting(changed);
+        return placed;
     }
 
     internal void OrderReadyByGoal(string watchPath, IReadOnlyList<AgentStudio.Goals.GoalView> goals,
@@ -1747,7 +1755,7 @@ public class TaskStateMachine
         {
             var card = ordered[index];
             written &= TaskJsonFile.UpdateOrder(card.FolderPath, index + 1, _logger);
-            _scanner.PublishCoreFromKnownFolder(card.FolderPath);
+            _scanner.PublishCoreFromKnownFolder(card.FolderPath, onBoard: false);
         }
         _scanner.InvalidateCache();
         _notifier?.PublishBulkChanged();
@@ -1792,7 +1800,7 @@ public class TaskStateMachine
                 if (folder == null) continue;
             }
             TaskJsonFile.UpdateOrder(folder, i + 1, _logger);
-            _scanner.PublishCoreFromKnownFolder(folder);
+            _scanner.PublishCoreFromKnownFolder(folder, onBoard: false);
         }
         _scanner.InvalidateCache();
         // A bulk reorder rewrites many order fields, possibly across lanes;

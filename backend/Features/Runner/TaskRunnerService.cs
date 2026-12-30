@@ -720,7 +720,7 @@ public class TaskRunnerService : BackgroundService
     public async Task<ContinueJobResponse> ContinueJobAsync(string jobId, string followupPrompt, string? watchPath = null, string? modelOverride = null, string? cliTypeOverride = null, string? thinkingLevelOverride = null, string? mode = null, string? modeOverride = null, string? author = null, CancellationToken ct = default, string? reason = null, string? triggeredBy = null, string? baseRef = null, string? operationId = null, string? decisionId = null)
     {
         _executionAdmission?.Demand(ExecutionAdmissionPath.Continue);
-        var info = _scanner.FindJob(jobId, watchPath);
+        var info = _scanner.FindCurrentJob(jobId, watchPath);
         if (info == null) throw new TaskOperationException("Job not found", 404);
         if (MonolithTransitionAdapter.IsInstallationAssignment(info.CreationSource))
             throw new TaskOperationException(AgentStudio.OrchestrationDecisions.AssignmentCardPolicy.Refusal, 409);
@@ -783,8 +783,9 @@ public class TaskRunnerService : BackgroundService
         followupPrompt = DeliveryFailureEvidence.Append(info.FolderPath, followupPrompt);
         var roundId = decisionId is null ? null : operationId ?? Guid.NewGuid().ToString("N");
         var queuedForPickup = admission.Action == FollowUpAdmissionAction.Queue;
-        await RecordUserFollowUpAsync(info, jobId, followupPrompt, normalizedMode, watchPath,
-            appendToBrief: !(queuedForPickup && liveRun), ct);
+        using (TaskSwitchTrace.Span("continue.transcript"))
+            await RecordUserFollowUpAsync(info, jobId, followupPrompt, normalizedMode, watchPath,
+                appendToBrief: !(queuedForPickup && liveRun), ct);
 
         var triggerReason = string.IsNullOrWhiteSpace(reason)
             ? $"Operator requested: {RunTriggerMetadata.PromptPreview(followupPrompt)}"

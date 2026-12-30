@@ -280,6 +280,24 @@ public sealed class ContinueRoundBaseEndpointTests : IDisposable
     }
 
     [Fact]
+    public async Task Isolation_that_starts_after_the_first_check_refuses_the_continue_under_the_gate()
+    {
+        SeedReviewedCard("AGT-ISO-LATE", TaskStates.AutoReview);
+        var checks = 0;
+        await using var factory = BuildFactory(isolationFlightActive: true, _ => Interlocked.Increment(ref checks) > 1);
+        using var client = Client(factory);
+        var flight = SeedIsolatingFlight(factory, "AGT-ISO-LATE");
+
+        var round = await client.PostAsJsonAsync(Route("AGT-ISO-LATE", "continue"), new { prompt = "Fix the failing test." });
+
+        await AssertIsolationRefusalAsync(round, flight.BatchId);
+        Assert.Equal(2, checks);
+        var folder = Path.Combine(WatchPath, TaskStates.AutoReview, "AGT-ISO-LATE");
+        Assert.True(Directory.Exists(folder));
+        Assert.False(File.Exists(Path.Combine(folder, "pending-intent.json")));
+    }
+
+    [Fact]
     public async Task Red_parent_without_a_live_flight_allows_a_continue_round()
     {
         SeedReviewedCard("AGT-RED-IDLE", TaskStates.AutoReview);
@@ -475,7 +493,8 @@ public sealed class ContinueRoundBaseEndpointTests : IDisposable
     private string Route(string id, string action)
         => $"/api/tasks/{id}/{action}?watchPath={Uri.EscapeDataString(WatchPath)}";
 
-    private WebApplicationFactory<Program> BuildFactory(bool isolationFlightActive = false)
+    private WebApplicationFactory<Program> BuildFactory(bool isolationFlightActive = false,
+        Func<string, bool>? activeFlight = null)
     {
         foreach (var state in TaskStates.All)
             Directory.CreateDirectory(Path.Combine(WatchPath, state));
@@ -504,7 +523,7 @@ public sealed class ContinueRoundBaseEndpointTests : IDisposable
                     // its live flight while exercising the endpoint guard.
                     services.RemoveAll<BatchIsolationGuard>();
                     services.AddSingleton(sp => new BatchIsolationGuard(
-                        sp.GetRequiredService<BatchGateStore>(), activeFlight: _ => true));
+                        sp.GetRequiredService<BatchGateStore>(), activeFlight: activeFlight ?? (_ => true)));
                 }
             });
         });

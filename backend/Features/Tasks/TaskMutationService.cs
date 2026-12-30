@@ -1123,6 +1123,10 @@ public partial class TaskMutationService
         string folderPath,
         Func<TaskCommitInfo, bool> isContained)
     {
+        // Most cards wait for no replacement; those need no Git reads (AGT-5691).
+        if (ReadPersistedCommitChain(folderPath) is { } chain
+            && !chain.Any(TaskCommitSupersession.IsReplacementPending))
+            return new CommitSupersessionWriteResult(true, 0);
         var metadata = PrepareCommitMetadata(folderPath, []);
         lock (TaskJsonFile.SyncRoot(folderPath))
         {
@@ -1151,8 +1155,9 @@ public partial class TaskMutationService
     /// </summary>
     public bool SetCompletionClaimOnFolder(string folderPath, TaskCompletionClaim? claim)
     {
-        return TaskJsonFile.UpdateField(folderPath, "completionClaim", claim!, _logger)
-            && Updated(folderPath);
+        if (!TaskJsonFile.UpdateField(folderPath, "completionClaim", claim!, _logger)) return false;
+        _scanner.PublishRoutingFromKnownFolder(folderPath);
+        return true;
     }
 
     /// <summary>
@@ -2518,11 +2523,14 @@ public partial class TaskMutationService
             if (knownTask is not null && string.Equals(NormalizePath(knownTask.FolderPath), normalizedFolder,
                     StringComparison.OrdinalIgnoreCase))
                 return EnrichCommitMetadataAtRoot(knownTask, commits, resolvedShas);
-            var task = _scanner.ScanAllJobsWithArchive().FirstOrDefault(candidate =>
-                string.Equals(
-                    NormalizePath(candidate.FolderPath),
-                    normalizedFolder,
-                    StringComparison.OrdinalIgnoreCase));
+            // The resident card of this folder names its repository; only a
+            // folder the index does not know needs a look at every card.
+            var task = _scanner.FindResidentByFolder(folderPath)
+                ?? _scanner.ScanAllJobsWithArchive().FirstOrDefault(candidate =>
+                    string.Equals(
+                        NormalizePath(candidate.FolderPath),
+                        normalizedFolder,
+                        StringComparison.OrdinalIgnoreCase));
             if (task is null) return commits.ToList();
 
             var metadata = _git.GetCommitMeta(
@@ -3571,9 +3579,8 @@ public partial class TaskMutationService
             // Clear the badge only after the replacement prompt is safe.
             if (useCardRoute) QuotaFallbackMarker.Clear(info.FolderPath, _logger);
             // PendingIntent appears on TaskInfo (kanban card shows the intent),
-            // so the snapshot must be invalidated for the next read to see it.
-            _scanner.InvalidateCache(changedPath: path);
-            _scanner.PublishCoreFromKnownFolder(info.FolderPath);
+            // so the next read of the board must see it. Only this card changed.
+            _scanner.PublishRoutingFromFolder(info.FolderPath, info.WatchPath, info.ProjectName, info.State);
             return intent;
         }
         catch (Exception ex)
