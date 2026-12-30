@@ -37,6 +37,92 @@ namespace AgentStudio.Tests;
 public sealed class QuotaFallbackCrossPathTests : IDisposable
 {
     [Theory]
+    [InlineData("indeterminate", true, false)]
+    [InlineData("healthy", false, false)]
+    [InlineData("busy", true, false)]
+    [InlineData("indeterminate", true, true)]
+    public async Task Restarting_host_waits_for_codex_and_a_verified_host_claims_the_original_preference(
+        string health, bool modelReady, bool secondHost)
+    {
+        const string key = "AGT-CODEX-STARTUP";
+        SeedTask(TaskStates.Ready, key, "Codex preference", "Run on the planned route.",
+            cliType: CliTypes.Codex, model: ModelIds.Gpt62Sol, thinkingLevel: "medium");
+        SeedExhaustedQuota(CliTypes.Codex, 26, TimeSpan.FromHours(3));
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId);
+        await RegisterCodingRunnerAsync(client, http, advertiseStandardCodex: modelReady, codexHealth: health);
+        await AssignRemoteAsync(http);
+        await AddRepositoryUrlAsync(http, "https://github.com/example/startup.git");
+        var registry = factory.Services.GetRequiredService<V1ReviewExecutorRegistry>();
+        var request = new RClaim(RunnerId, ProjectName, "host", 1, "remote-runner",
+            IdempotencyKey: "startup", CapabilityInstanceId: registry.CurrentInstanceId(RunnerId));
+        var first = await client.ClaimAsync(request, CancellationToken.None);
+        Assert.Equal(RClaimStatus.Empty, first.Status);
+        var card = factory.Services.GetRequiredService<TaskScannerService>().FindJob(key, _watchPath)!;
+        Assert.Equal(TaskStates.Ready, card.State);
+        Assert.Contains("checking its sign-ins", RemoteDispatchRejectionStore.Read(card.FolderPath)?.Reason);
+        Assert.Null(QuotaWaitMarker.TryRead(card.FolderPath));
+
+        var next = secondHost ? "second-runner" : RunnerId;
+        using var nextClient = new RClient(http, next);
+        await RegisterCodingRunnerAsync(nextClient, http, advertiseStandardCodex: true, codexHealth: "healthy",
+            runnerId: next);
+        var claim = await ClaimWithSuccessfulPreflightAsync(nextClient, request with
+        {
+            RunnerId = next, CapabilityInstanceId = registry.CurrentInstanceId(next), IdempotencyKey = "verified",
+        });
+        Assert.Equal(RClaimStatus.Claimed, claim.Status);
+        Assert.Equal(ModelIds.Gpt62Sol, claim.RunSpec?.Model);
+    }
+
+    [Theory]
+    [InlineData("unavailable", 0)]
+    [InlineData("indeterminate", 10)]
+    public async Task Host_fallback_names_the_refusal_or_elapsed_probe_and_is_not_an_active_quota_switch(
+        string authentication, int elapsedMinutes)
+    {
+        const string key = "AGT-CODEX-TIMEOUT";
+        SeedTask(TaskStates.Ready, key, "Codex preference", "Run on the planned route.",
+            cliType: CliTypes.Codex, model: ModelIds.Gpt62Sol, thinkingLevel: "medium");
+        SeedExhaustedQuota(CliTypes.Codex, 26, TimeSpan.FromHours(3));
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 12, 30, 1, 13, 35, TimeSpan.Zero));
+        using var factory = BuildFactory(services => services.AddSingleton<TimeProvider>(clock));
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId);
+        await RegisterCodingRunnerAsync(client, http, advertiseStandardCodex: true,
+            observedAt: clock.GetUtcNow().UtcDateTime, codexHealth: authentication);
+        await AssignRemoteAsync(http);
+        await AddRepositoryUrlAsync(http, "https://github.com/example/timeout.git");
+        var registry = factory.Services.GetRequiredService<V1ReviewExecutorRegistry>();
+        var instance = registry.CurrentInstanceId(RunnerId);
+        if (elapsedMinutes > 0)
+        {
+            clock.Advance(TimeSpan.FromSeconds(599));
+            Assert.Equal(Contract.ModelAcceptanceAdmission.Pending,
+                registry.ModelAdmission(RunnerId, instance, CliTypes.Codex, ModelIds.Gpt62Sol));
+            clock.Advance(TimeSpan.FromSeconds(1));
+        }
+        var claim = await ClaimWithSuccessfulPreflightAsync(client, new RClaim(
+            RunnerId, ProjectName, "host", 1, "remote-runner",
+            IdempotencyKey: "startup-fallback", CapabilityInstanceId: instance), clock.GetUtcNow().UtcDateTime);
+        Assert.Equal(RClaimStatus.Claimed, claim.Status);
+        Assert.Equal(ModelIds.ClaudeSonnet5, claim.RunSpec?.Model);
+        var folder = Path.Combine(_watchPath, TaskStates.Progress, key);
+        var events = factory.Services.GetRequiredService<TimelineLog>().ReadAll(folder);
+        var activated = Assert.Single(events, item => item.Kind == TimelineEventKinds.QuotaFallbackActivated);
+        Assert.Equal(Contract.SelectionRules.HostCapability, activated.Details!["reason"]);
+        if (elapsedMinutes > 0) Assert.Contains("10 minutes", activated.Summary);
+        var fallback = QuotaFallbackMarker.TryRead(folder)?.ModelFallback;
+        Assert.Equal(Contract.SelectionRules.HostCapability, fallback?.Reason);
+        Assert.Null(fallback?.UsedPct);
+        var ledger = factory.Services.GetRequiredService<ModelSelectionLedger>();
+        Assert.Contains(ledger.Query(project: ProjectName).Events, entry => entry.Kind == "switched"
+            && entry.Rule == Contract.SelectionRules.HostCapability && entry.ReturnToPrimaryAt is null);
+        Assert.DoesNotContain(ledger.Active(), entry => entry.Kind == "switched");
+    }
+
+    [Theory]
     [InlineData(false, CliTypes.Claude, ModelIds.ClaudeSonnet5)]
     [InlineData(true, CliTypes.Claude, ModelIds.ClaudeSonnet5)]
     public async Task Monolith_claim_switches_capacity_model_on_one_host(
@@ -488,7 +574,7 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
             var key = Contract.CapabilityProtocol.ModelAcceptance(CliTypes.Codex, ModelIds.Gpt62Sol);
             Assert.Equal("host-capability-missing", rejection.Code);
             Assert.Equal(key, rejection.Capability);
-            Assert.Equal($"Host capability missing on {ProjectName}: {key}. Upgrade or repair the host probe.", rejection.Reason);
+            Assert.Contains("10 minutes", rejection.Reason);
             Assert.Equal(PickupHoldMechanisms.HostCapabilityMissing, held.Hold.Mechanism);
         }
     }
@@ -798,7 +884,7 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
         Assert.Equal(ProjectName, call.Request.Project);
         Assert.Equal(new Contract.SelectionPins(CliTypes.Claude, ModelIds.ClaudeOpus5, "high"), call.Request.Pins);
         Assert.NotNull(call.Request.Host);
-        Assert.NotNull(call.HostAccepts);
+        Assert.NotNull(call.HostAdmission);
         Assert.NotNull(call.CorrectnessFloor);
     }
 
@@ -826,15 +912,16 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
 
     private static async Task<string> RegisterCodingRunnerAsync(
         RClient client, HttpClient http, bool advertiseStandardCodex = false, DateTime? observedAt = null,
-        string? claudeVersion = null, string claudeAuthentication = "ready")
+        string? claudeVersion = null, string claudeAuthentication = "ready", string? codexHealth = null,
+        string runnerId = RunnerId)
     {
         var observationTime = observedAt ?? DateTime.UtcNow;
         var clientId = await client.RegisterAsync(ProjectName, "service", CancellationToken.None);
         var instanceId = $"{Environment.MachineName}:{Environment.ProcessId}";
         var registration = await http.PutAsJsonAsync(
-            $"/api/v1/runners/{RunnerId}",
+            $"/api/v1/runners/{runnerId}",
             new Contract.RegisterRunnerRequest(
-                ProjectName, "test-host", instanceId, "1.0.0", Contract.TaskServerProtocol.Current,
+                ProjectName, runnerId, instanceId, "1.0.0", Contract.TaskServerProtocol.Current,
                 [Contract.ReviewCapabilities.CodingExecutor]));
         registration.EnsureSuccessStatusCode();
 
@@ -854,7 +941,10 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
                 Version: cliType == CliTypes.Claude ? claudeVersion : null));
             capabilities.Add(new Contract.AdvertisedCapabilityDto(
                 Contract.CapabilityProtocol.ProviderAuthentication(cliType), "provider-auth",
-                cliType == CliTypes.Claude ? claudeAuthentication : "ready"));
+                cliType == CliTypes.Claude ? claudeAuthentication : codexHealth == "unavailable" ? "unavailable" : "ready",
+                Signal: cliType == CliTypes.Codex && codexHealth == "busy" ? "busy" : null,
+                HealthOutcome: cliType == CliTypes.Codex && codexHealth is not ("unavailable" or "busy") ? codexHealth : "healthy",
+                ServiceAvailability: "unknown", CredentialHealth: "unknown"));
         }
         foreach (var (provider, model) in new[]
                  {
@@ -878,10 +968,11 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
                 Contract.CapabilityProtocol.ModelAcceptance(CliTypes.Codex, ModelIds.Gpt62Sol),
                 "model-acceptance", "ready"));
         var advertised = await http.PutAsJsonAsync(
-            $"/api/v1/runners/{RunnerId}/capabilities",
+            $"/api/v1/runners/{runnerId}/capabilities",
             new Contract.CapabilityAdvertisementRequest(
-                RunnerId, instanceId, Contract.CapabilityProtocol.CurrentSchemaVersion,
-                observationTime, 180, observationTime.Ticks, capabilities));
+                runnerId, instanceId, Contract.CapabilityProtocol.CurrentSchemaVersion,
+                observationTime, 900, observationTime.Ticks, capabilities,
+                CredentialHealthVersion: codexHealth is null or "busy" ? null : 2));
         advertised.EnsureSuccessStatusCode();
         return clientId;
     }

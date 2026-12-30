@@ -20,6 +20,35 @@ public sealed class ModelSelectionReturnTests
     };
 
     [Fact]
+    public void Replayed_host_refusal_releases_the_next_start_and_preserves_a_real_quota_switch()
+    {
+        using var directory = new TestDirectory();
+        var clock = new FakeTimeProvider(new DateTimeOffset(Start));
+        var config = Config(directory.Path);
+        var ledger = new LoggingModelSelectionLedger(NullLogger<LoggingModelSelectionLedger>.Instance, config, clock);
+        var facts = Facts(Start, 26, 10) with
+        {
+            HostAdmission = (cli, _) => cli == "claude"
+                ? ModelAcceptanceAdmission.Unavailable : ModelAcceptanceAdmission.Accepted,
+        };
+        var result = ModelSelectionPlanner.Plan(Request, facts);
+        Assert.Equal(SelectionOutcome.Fallback, result.Outcome);
+        var host = SelectionLedgerEntry.For(Request, result, "simulation", "host", Start)!;
+        ledger.Record(host);
+        Assert.Null(ledger.GetActive(Request));
+        var legacy = host with { Rule = SelectionRules.QuotaCap,
+            Reason = "claude unavailable (host authentication or model acceptance unavailable); switching to codex" };
+        Assert.Equal(SelectionOutcome.Primary, ModelSelectionPlanner.Plan(Request, Facts(Start, 26, 10) with
+            { ActiveSwitch = legacy }).Outcome);
+
+        var quota = ModelSelectionPlanner.Plan(Request, Facts(Start, 96, 10));
+        ledger.Record(SelectionLedgerEntry.For(Request, quota, "simulation", "quota", Start)!);
+        ledger.Record(host with { Id = "host-again", At = Start.AddMinutes(5) });
+        var replay = new LoggingModelSelectionLedger(NullLogger<LoggingModelSelectionLedger>.Instance, config, clock);
+        Assert.Equal("quota", replay.GetActive(Request)?.Id);
+    }
+
+    [Fact]
     public void Recorded_quota_history_at_94_and_96_switches_once_and_returns_once()
     {
         using var directory = new TestDirectory();

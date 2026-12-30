@@ -204,7 +204,10 @@ public sealed record SelectionFacts
     public CliFallbackPreference? OperatorSwitch { get; init; }
     /// <summary>False for a provider the operator conserves; such a provider is never a fallback target.</summary>
     public Func<string, bool>? FallbackProviderAllowed { get; init; }
-    /// <summary>Host acceptance of the primary route; null when no host claims (local runs).</summary>
+    /// <summary>Admission evidence for the resolved route on this runner instance.</summary>
+    public Func<string, string?, ModelAcceptanceAdmission>? HostAdmission { get; init; }
+    internal bool HostTimedOut { get; init; }
+    /// <summary>Boolean compatibility check for callers that supply a conclusive answer.</summary>
     public Func<string, string?, bool>? HostAccepts { get; init; }
     /// <summary>Host acceptance of a fallback route; defaults to <see cref="HostAccepts"/>.</summary>
     public Func<string, string?, bool>? HostAcceptsFallback { get; init; }

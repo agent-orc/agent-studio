@@ -3449,7 +3449,7 @@ public partial class ProjectRunner
                         ? QuotaFallbackMarker.DescribeStatus(receipt)
                         : route.Reason;
                 }
-                var fallbackNote = $"Fallback: {route.CliType}/{route.Model}; reason: quota ({route.Reason})";
+                var fallbackNote = QuotaAdmissionRecorder.DescribeFallback(route, admissionPlan.ModelFallback);
                 _logger.LogWarning(
                     "cli_quota_fallback_activated jobId={JobId} primaryCli={PrimaryCli} fallbackCli={FallbackCli} fallbackModel={FallbackModel} reason={Reason}",
                     jobId, info.CliType, route.CliType, route.Model, route.Reason);
