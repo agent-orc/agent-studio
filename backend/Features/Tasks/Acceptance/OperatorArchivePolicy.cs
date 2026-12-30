@@ -113,9 +113,7 @@ public static class OperatorArchivePolicy
             RequestedAt = DateTime.UtcNow,
         };
         if (!TaskJsonFile.UpdateField(card.FolderPath, "archiveRequest", request, logger)) return false;
-        var scanner = context.RequestServices.GetRequiredService<TaskScannerService>();
-        scanner.InvalidateCache();
-        scanner.PublishCoreFromKnownFolder(card.FolderPath);
+        context.RequestServices.GetRequiredService<TaskScannerService>().PublishRoutingFromKnownFolder(card.FolderPath);
         timeline.Append(card.FolderPath, TimelineEventKinds.ArchiveRequested, actor,
             $"Asked the Owner to archive this card: {reason}",
             details: new Dictionary<string, string>

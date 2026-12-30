@@ -618,7 +618,7 @@ public static class TaskRunnerEndpoints
             return Results.BadRequest(new { error = "Prompt is required" });
 
         var mode = ContinueModes.Normalize(req.Mode);
-        var prior = scanner.FindJob(jobId, watchPath);
+        var prior = scanner.FindCurrentJob(jobId, watchPath);
         string? decisionId = null;
         if (req.TriggeredBy is { } triggeredBy)
         {
@@ -645,6 +645,12 @@ public static class TaskRunnerEndpoints
             ContinueJobResponse resp;
             try
             {
+                // The lookups above ran before the gate; the runner service
+                // reads the card again, and a batch may isolate it since.
+                if (queue && scanner.FindCurrentJob(jobId, watchPath) is { } card
+                    && isolation.Find(card) is { } isolatingNow)
+                    return Results.Json(AgentStudio.Gates.BatchIsolationGuardPolicy.Body(isolatingNow),
+                        statusCode: StatusCodes.Status409Conflict);
                 using var write = TaskSwitchTrace.Span("continue.write");
                 resp = await runner.ContinueJobAsync(jobId, req.Prompt, watchPath, req.Model, req.CliType,
                     req.ThinkingLevel, mode, req.ModeOverride, author: TimelineActors.Human(caller), ct: ct,

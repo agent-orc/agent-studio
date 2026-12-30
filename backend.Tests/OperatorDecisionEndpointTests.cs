@@ -414,6 +414,51 @@ public sealed class OperatorDecisionEndpointTests : IDisposable
     }
 
     [Fact]
+    public async Task Only_the_Owner_takes_a_held_card_over_and_waits_for_the_claim_gate()
+    {
+        using var factory = BuildFactory();
+        using var holder = BearerClient(factory, Token(factory, "first operator", StudioRoles.Operator, "alpha"));
+        using var other = BearerClient(factory, Token(factory, "second operator", StudioRoles.Operator, "alpha"));
+        using var owner = Client(factory, Login(factory));
+        const string path = "/api/tasks/alpha-backlog/attention?project=alpha";
+        var store = factory.Services.GetRequiredService<AgentStudio.Operator.OperatorCoordinationStore>();
+        var card = factory.Services.GetRequiredService<TaskScannerService>().FindJob("alpha-backlog")!;
+        int Handoffs() => store.Read(null, 0, kind: "handoff").Count(entry => entry.CardKeys.Contains(card.TaskKey));
+        using (var first = await holder.PostAsync(path, null)) Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        var held = store.Current(card.TaskKey)!.Holder;
+
+        using (var refused = await other.PostAsync(path, null))
+        {
+            Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+            var body = await Json(refused);
+            Assert.Equal(("attention-held", held),
+                (body.GetProperty("error").GetString(), body.GetProperty("holder").GetString()));
+        }
+
+        Task<HttpResponseMessage> takeover;
+        await AgentStudio.RunnerProtocol.LeaseEndpoints.ClaimGate.WaitAsync();
+        try
+        {
+            takeover = owner.PostAsync(path, null);
+            await Task.WhenAny(takeover, Task.Delay(500));
+            // A write of the holder that passed its lease check ends first.
+            Assert.False(takeover.IsCompleted);
+            Assert.Equal(held, store.Current(card.TaskKey)!.Holder);
+            Assert.Equal(0, Handoffs());
+        }
+        finally { AgentStudio.RunnerProtocol.LeaseEndpoints.ClaimGate.Release(); }
+
+        using (var taken = await takeover) Assert.Equal(HttpStatusCode.OK, taken.StatusCode);
+        Assert.NotEqual(held, store.Current(card.TaskKey)!.Holder);
+        Assert.Equal(1, Handoffs());
+        // The Owner's own lease is renewed without another handoff.
+        using (var renewed = await owner.PostAsync(path, null)) Assert.Equal(HttpStatusCode.OK, renewed.StatusCode);
+        Assert.Equal(1, Handoffs());
+        using var late = await holder.PostAsync(path, null);
+        Assert.Equal(HttpStatusCode.Conflict, late.StatusCode);
+    }
+
+    [Fact]
     public async Task Operator_batch_move_cannot_bypass_card_attention()
     {
         using var factory = BuildFactory();
