@@ -197,7 +197,7 @@ public sealed class TaskLiveStatusProjection(
                 if (authority!.Reviews.TryGetValue(authorityKey, out var activity)) current = activity;
                 if (reviewQueueEntries?.TryGetValue(authorityKey, out var entry) == true) queued = entry;
             }
-            var reviewLine = ReviewQueueFor(
+            return ReviewQueueFor(
                 authorityKey is not null,
                 current,
                 queued,
@@ -206,8 +206,9 @@ public sealed class TaskLiveStatusProjection(
                 nowUtc,
                 reviewHost,
                 configuration is null ? null : AutoReviewStrandingWatchdog.RetryOverdueLimit(configuration),
-                UnclaimableOf(current));
-            return WithIntegrationQueue(reviewLine, integrationQueue?.PositionOf(job.ProjectName, job.Id));
+                UnclaimableOf(current),
+                job.FolderPath,
+                integrationQueue?.PositionOf(job.ProjectName, job.Id));
         }
 
         return null;
@@ -304,10 +305,9 @@ public sealed class TaskLiveStatusProjection(
     /// AGT-3094: the queue line of an Auto Review card. A canonical card is
     /// described from its current ReviewAttempt in the authority snapshot, so
     /// a leased review names its actual lease holder and a review that nothing
-    /// will pick up again reads as stalled instead of as a normal wait. Legacy
-    /// cards, and a canonical card whose review already passed and now waits
-    /// on integration, keep the local post-processing wait (AGT-2842, AGT-2860).
-    /// Pure, so every state is pinned directly.
+    /// will pick up again reads as stalled instead of as a normal wait. After
+    /// review, the settlement for this attempt owns the integration wait.
+    /// Older passed reviews keep their local post-processing wait.
     /// </summary>
     internal static TaskLiveQueue? ReviewQueueFor(
         bool canonical,
@@ -318,7 +318,9 @@ public sealed class TaskLiveStatusProjection(
         DateTime nowUtc,
         AgentStudio.TaskServer.Contracts.HostTelemetrySnapshotDto? host = null,
         TimeSpan? retryOverdueLimit = null,
-        TaskLiveReviewUnclaimable? unclaimable = null)
+        TaskLiveReviewUnclaimable? unclaimable = null,
+        string? taskFolder = null,
+        DeliveryIntegrationQueuePosition? integrationPosition = null)
     {
         if (!canonical)
         {
@@ -326,7 +328,7 @@ public sealed class TaskLiveStatusProjection(
                 && (localPosition.HasValue || localWait is not null)
                 && ReviewHostHold(host) is { } hostHold)
                 return new TaskLiveQueue { Kind = "review", Reason = hostHold };
-            return LocalReviewQueue(localPosition, localWait);
+            return WithIntegrationQueue(LocalReviewQueue(localPosition, localWait), integrationPosition);
         }
 
         // A priority-only entry reads as Completed but has no attempt behind it.
@@ -387,10 +389,21 @@ public sealed class TaskLiveStatusProjection(
             };
         }
 
-        if (review.Outcome is ReviewTerminalOutcome.Pass or ReviewTerminalOutcome.IntegrationBranchDefect)
-            return LocalReviewQueue(localPosition, localWait, postReview: true)
-                ?? new TaskLiveQueue { Kind = "review", State = TaskLiveQueueStates.Integration,
-                    Reason = "waiting for delivery integration" };
+        var pendingDelivery = taskFolder is not null && PendingDeliveryFor(taskFolder, review.AttemptId);
+        if (pendingDelivery
+            || review.Outcome is ReviewTerminalOutcome.Pass or ReviewTerminalOutcome.IntegrationBranchDefect)
+        {
+            const string fallback = "waiting for delivery integration";
+            var wait = LocalReviewQueue(localPosition, localWait, postReview: true)
+                ?? new TaskLiveQueue { Kind = "review", State = TaskLiveQueueStates.Integration, Reason = fallback };
+            var line = WithIntegrationQueue(wait, integrationPosition)!;
+            if (!pendingDelivery) return line;
+
+            var followUp = FollowUpFor(taskFolder!, review.AttemptId);
+            if (string.IsNullOrWhiteSpace(followUp)) return line;
+            var reason = line.Reason ?? (line.Position is { } slot ? $"{fallback} at position {slot}" : fallback);
+            return line with { Reason = $"{reason.TrimEnd('.')}. Findings went to {followUp}." };
+        }
 
         var outcome = OutcomeToken(review);
         // AGT-3690: an infrastructure failure names its classification and the
@@ -435,6 +448,28 @@ public sealed class TaskLiveStatusProjection(
             {
                 Lost = lost,
             };
+    }
+
+    private static bool PendingDeliveryFor(string folder, string attemptId)
+    {
+        if (string.IsNullOrWhiteSpace(folder)) return false;
+        var settlement = RemoteDeliverySettlementStore.Read(folder);
+        return settlement is { ShouldIntegrate: true, Stage: RemoteDeliverySettlementStage.IntegrationPending }
+            && RemoteDeliverySettlementStore.MatchesAttempt(settlement, attemptId);
+    }
+
+    private static string? FollowUpFor(string folder, string attemptId)
+    {
+        try
+        {
+            return ReviewRoundBudgetStore.Read(folder).Rounds?
+                .LastOrDefault(round => round?.AttemptId == attemptId)?.FollowUpTaskKey;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            SilentCatch.Note(ex, "TaskLiveStatusProjection: follow-up unavailable during the board read");
+            return null;
+        }
     }
 
     private TaskLiveReviewUnclaimable? UnclaimableOf(BoardReviewActivity? review)

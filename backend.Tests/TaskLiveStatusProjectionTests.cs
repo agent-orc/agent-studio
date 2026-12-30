@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Globalization;
 
 using AgentStudio.Cli;
+using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Projects;
 using AgentStudio.Runner;
 using AgentStudio.Tasks;
@@ -531,6 +532,63 @@ public sealed class TaskLiveStatusProjectionTests
         Assert.Equal(expected, missing.Reason);
         Assert.Equal(TaskLiveQueueStates.Stalled, withoutAttempt.State);
         Assert.Equal(expected, withoutAttempt.Reason);
+    }
+
+    [Theory]
+    [InlineData("review_6", true, RemoteDeliverySettlementStage.IntegrationPending, true)]
+    [InlineData("review_5", true, RemoteDeliverySettlementStage.IntegrationPending, false)]
+    [InlineData("review_6", false, RemoteDeliverySettlementStage.IntegrationPending, false)]
+    [InlineData("review_6", true, RemoteDeliverySettlementStage.IntegrationSettled, false)]
+    public void ReviewQueue_ProductFailureUsesOnlyTheCurrentPendingIntegration(
+        string attempt, bool shouldIntegrate, RemoteDeliverySettlementStage stage, bool waiting)
+    {
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            var review = new BoardReviewActivity(AttemptLifecycleState.Failed, null,
+                AttemptId: "review_6", Outcome: ReviewTerminalOutcome.ProductFailure);
+            RemoteDeliverySettlementStore.Write(folder.FullName, new RemoteDeliverySettlementRecord
+            {
+                ReviewAttemptId = attempt, ShouldIntegrate = shouldIntegrate, Stage = stage,
+            });
+            ReviewRoundBudgetStore.Record(folder.FullName, ReviewRoundBudgetLedger.Empty,
+                new("review_5", [], [], FollowUpTaskKey: "AGT-OLD"));
+            const string hold = "A held test covers backend/Features/Runner. Next check at 06:00 UTC.";
+            var position = new DeliveryIntegrationQueuePosition(1, 1, [], null) { WaitReason = hold };
+            TaskLiveQueue Project() => TaskLiveStatusProjection.ReviewQueueFor(true, review, null, null, null, Now,
+                taskFolder: folder.FullName, integrationPosition: position)!;
+
+            var line = Project();
+            if (!waiting)
+            {
+                Assert.Equal(TaskLiveQueueStates.Stalled, line.State);
+                Assert.Contains("operator decision needed", line.Reason);
+                return;
+            }
+
+            Assert.Equal(TaskLiveQueueStates.Integration, line.State);
+            Assert.Equal(hold, line.Reason);
+            ReviewRoundBudgetStore.Record(folder.FullName, ReviewRoundBudgetLedger.Empty,
+                new("review_6", [], [], FollowUpTaskKey: "AGT-5704"));
+            var routed = Project();
+            Assert.Equal(TaskLiveQueueStates.Integration, routed.State);
+            Assert.Equal(hold + " Findings went to AGT-5704.", routed.Reason);
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ReviewQueue_ProductFailureWithoutSettlementNeedsAnOperatorDecision()
+    {
+        var review = new BoardReviewActivity(AttemptLifecycleState.Failed, null,
+            AttemptId: "review_6", Outcome: ReviewTerminalOutcome.ProductFailure);
+        var line = TaskLiveStatusProjection.ReviewQueueFor(true, review, null, null, null, Now)!;
+
+        Assert.Equal(TaskLiveQueueStates.Stalled, line.State);
+        Assert.Contains("operator decision needed", line.Reason);
     }
 
     [Fact]

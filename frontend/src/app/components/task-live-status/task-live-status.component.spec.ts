@@ -648,7 +648,7 @@ describe('TaskLiveStatusComponent', () => {
   it('names an integration wait without describing a review slot', () => {
     fixture.componentRef.setInput('task', task({
       liveStatus: { attempt: 1, activeStep: null, nextSteps: [], latestEventAt: null,
-        queue: { kind: 'review', state: 'integration', reason: 'waiting for integration recovery' } },
+        queue: { kind: 'review', state: 'integration', position: 2, reason: 'waiting for integration recovery' } },
     }));
     fixture.detectChanges();
     const root = fixture.nativeElement.querySelector('[data-testid="task-live-status"]') as HTMLElement;
