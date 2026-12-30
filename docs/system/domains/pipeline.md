@@ -881,9 +881,16 @@ commands, without which Studio refuses the receipt (AGT-5677). Shards of a suite
 that was still running are not part of it. Such a receipt
 does not advance the completed-window tip. Raw inconclusive evidence remains
 under `.post-merge-evidence/`. The command home stays in the checkout. New runs
-share a short, owner-checked temp directory across commands and restarts
-(`/tmp/pm-<digest>/t` on Unix). The digest covers its contents, including
-Git metadata in nested repositories. For a linked worktree, both the per-worktree
+reuse a short, owner-checked temp path (`/tmp/pm-<digest>/t` on Unix).
+After collecting reports and stopping the command's processes, the runner empties
+`t` before calculating the checkpoint digest. Parallel shards share this directory
+until the last shard finishes. Commands pass inputs through the checkout or command
+home. Cleanup removes links without following them. A cleanup failure preserves
+the command result and prevents reuse of that checkpoint. The runner logs the
+path and reports each refusal cause once per run.
+Recovery checks the saved digest before any cleanup. The digest covers the checkout
+and the whole short temp root, including files added to `t` after the checkpoint
+and Git metadata in nested repositories. For a linked worktree, both the per-worktree
 and common Git directories must be covered by the digest. The digest includes
 the linked worktree's effective Git configuration, including active includes.
 The pinned checkout's digest covers Git configuration, refs, and the resolved

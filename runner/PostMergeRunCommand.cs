@@ -707,7 +707,7 @@ public sealed class PostMergeRunCommand
             }
             _journal!.Checkpoint = Finished();
             Step("workspace checkpoint");
-            _journal.WorkspaceDigest = KeptCheckpointDigest() ?? CheckpointDigest(ct);
+            _journal.WorkspaceDigest = _tempCleanupFailed ? null : KeptCheckpointDigest() ?? CheckpointDigest(ct);
             SaveJournal();
             if (AfterCheckpoint is not null) await AfterCheckpoint(ct).WaitAsync(ct);
         }
@@ -874,13 +874,6 @@ public sealed class PostMergeRunCommand
                     RequireRealDirectory(path);
             }
             return target;
-        }
-
-        static void RequireRealDirectory(string directory)
-        {
-            var attributes = File.GetAttributes(directory);
-            if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
-                throw new IOException("Checkpoint targets must have real directories as ancestors.");
         }
 
         void ValidateCommonDirectory(string gitDir, bool checkoutGitDir = false)
@@ -1055,6 +1048,49 @@ public sealed class PostMergeRunCommand
     // checksum leaves the journal and its temporary copy out.
     private long _workspaceWrites;
     private (string? Digest, long Writes) _keptDigest;
+    private bool _tempCleanupFailed;
+    private readonly HashSet<string> _checkpointWarnings = new(StringComparer.Ordinal);
+
+    private void WarnCheckpointOnce(string message)
+    {
+        if (_checkpointWarnings.Add(message)) _output.WriteLine(message);
+    }
+
+    private static void RequireRealDirectory(string directory)
+    {
+        var attributes = File.GetAttributes(directory);
+        if ((attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
+            throw new IOException("Checkpoint targets must have real directories as ancestors.");
+    }
+
+    private bool EmptyCommandTemp(CancellationToken ct)
+    {
+        var root = ShortTempRoot;
+        var temp = Path.Combine(root, "t");
+        // Completed steps in legacy journals can depend on checkout-local temp.
+        if (_testTemp != temp) return true;
+
+        try
+        {
+            if (!OwnsShortTemp(root, CommandWorkspace))
+                throw new IOException($"The post-merge temp directory has a different owner: {root}");
+            RequireRealDirectory(temp);
+
+            // Purge is best-effort. A checkpoint needs proof that the folder is empty,
+            // including when the purge could not enumerate it.
+            ct.ThrowIfCancellationRequested();
+            ReviewTempResidue.Purge(temp, root);
+            var remaining = Directory.EnumerateFileSystemEntries(temp).FirstOrDefault();
+            if (remaining is not null)
+                throw new IOException($"Command temp entry could not be removed: {remaining}");
+            return true;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            WarnCheckpointOnce($"post-merge checkpoint cannot be reused: cleanup failed at {temp}: {exception.Message}");
+            return false;
+        }
+    }
 
     private void WorkspaceWritten() => Interlocked.Increment(ref _workspaceWrites);
 
@@ -1082,12 +1118,12 @@ public sealed class PostMergeRunCommand
             _ = pending.ContinueWith(task => _ = task.Exception, CancellationToken.None,
                 TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
             ct.ThrowIfCancellationRequested();
-            _output.WriteLine($"post-merge checkpoint timed out at {progress.Entry}");
+            WarnCheckpointOnce($"post-merge checkpoint timed out at {progress.Entry}");
             return null;
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
-            _output.WriteLine($"post-merge checkpoint cannot be reused: {exception.Message}");
+            WarnCheckpointOnce($"post-merge checkpoint cannot be reused: {exception.Message}");
             return null;
         }
         finally
@@ -1874,8 +1910,10 @@ public sealed class PostMergeRunCommand
                 envelope.Dispose();
                 if (_runningCommands == 0)
                 {
+                    // Parallel shards share t. Their reports and processes must all be finished.
+                    _tempCleanupFailed = !EmptyCommandTemp(ct);
                     var writes = Interlocked.Read(ref _workspaceWrites);
-                    _journal.WorkspaceDigest = CheckpointDigest(ct);
+                    _journal.WorkspaceDigest = _tempCleanupFailed ? null : CheckpointDigest(ct);
                     _keptDigest = (_journal.WorkspaceDigest, writes);
                     _journal.InFlight = false;
                     _journal.ContainerCommandId = null;

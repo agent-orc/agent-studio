@@ -431,6 +431,11 @@ public partial class ProjectRunner
         get { lock (_configurationGate) return (_pendingEntry ?? _entry).Name; }
     }
 
+    internal bool HasPendingCardWork
+    {
+        get { lock (_configurationGate) return _configurationJobs.Count != 0; }
+    }
+
     private bool ConfigurationPending
     {
         get { lock (_configurationGate) return _pendingEntry is not null; }
