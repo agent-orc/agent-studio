@@ -83,8 +83,7 @@ public sealed partial class RemoteRunnerEndToEndTests
         var dial = TokenEconomy.EffortDial.Default;
         var pick = dial.Pick(50, workClass, provider, condition.Length == 0 ? [] : [condition]);
         var rung = large ? dial.Escalate(workClass, provider, pick.Rung.Id)! : pick.Rung;
-        var model = type == TaskTypes.Bug && cli == CliTypes.Claude ? ModelIds.ClaudeSonnet56 : rung.ModelId;
-        Assert.Equal((cli, model, rung.Effort.ToString().ToLowerInvariant()),
+        Assert.Equal((cli, rung.ModelId, rung.Effort.ToString().ToLowerInvariant()),
             (spec.CliType, spec.Model, spec.ThinkingLevel));
         var replay = await client.ClaimAsync(request, CancellationToken.None);
         Assert.Equal((spec.CliType, spec.Model, spec.ThinkingLevel),

@@ -138,7 +138,7 @@ public sealed class ModelRoutingPolicyRegistry
             rung = next;
         string? level = rung.Effort.ToString().ToLowerInvariant();
         var model = rung.ModelId;
-        if (floor is not null && !RouteMeetsFloor(model, level, floor))
+        if (floor is not null && !DialMeetsFloor(cli, model, level, floor))
         {
             var vendor = cli == CliTypes.Claude ? floor.VendorOverrides.GetValueOrDefault("anthropic") : null;
             model = vendor?.Model ?? floor.Model;
@@ -346,6 +346,50 @@ public sealed class ModelRoutingPolicyRegistry
     public bool RouteMeetsFloor(string model, string? thinkingLevel, ModelRoutingTier? floor)
         => ModelSelectionPlanner.RouteMeetsFloor(
             Policy.Tiers, model, thinkingLevel, floor, ModelMetadataRegistry.NormalizeId);
+
+    /// <summary>
+    /// Whether a dial pick clears the card's correctness floor. The ladder
+    /// only lists the exact model+thinking combinations its own tiers use by
+    /// default, so a Claude family upgrade the dial picked on its own (e.g.
+    /// Opus at a thinking level the ladder never pairs with Opus) is not a
+    /// registered route even though Opus already outranks a Sonnet floor at
+    /// any thinking level. For Claude, compare model family first and only
+    /// fall back to the ladder lookup when the family itself is unknown; for
+    /// every other provider the ladder lookup still applies unchanged
+    /// (AGT-5661).
+    /// </summary>
+    private bool DialMeetsFloor(string cli, string model, string? thinkingLevel, ModelRoutingTier floor)
+    {
+        if (cli != CliTypes.Claude)
+            return RouteMeetsFloor(model, thinkingLevel, floor);
+        var floorRoute = floor.VendorOverrides.GetValueOrDefault("anthropic");
+        var floorModel = floorRoute?.Model ?? floor.Model;
+        var floorLevel = floorRoute?.ThinkingLevel ?? floor.ThinkingLevel;
+        var modelFamily = ClaudeFamilyRank(ModelSelectionPlanner.NormalizeModelForFloor(model));
+        var floorFamily = ClaudeFamilyRank(ModelSelectionPlanner.NormalizeModelForFloor(floorModel));
+        if (modelFamily is null || floorFamily is null)
+            return RouteMeetsFloor(model, thinkingLevel, floor);
+        return modelFamily != floorFamily
+            ? modelFamily > floorFamily
+            : ClaudeThinkingAtLeast(thinkingLevel, floorLevel);
+    }
+
+    private static int? ClaudeFamilyRank(string model) => model switch
+    {
+        ModelIds.ClaudeHaiku55 => 0,
+        ModelIds.ClaudeSonnet56 => 1,
+        ModelIds.ClaudeOpus56 => 2,
+        _ => null,
+    };
+
+    private static readonly string[] ClaudeThinkingOrder = ["low", "medium", "high", "xhigh", "max"];
+
+    private static bool ClaudeThinkingAtLeast(string? actual, string? required)
+    {
+        var actualRank = Array.FindIndex(ClaudeThinkingOrder, v => string.Equals(v, actual, StringComparison.OrdinalIgnoreCase));
+        var requiredRank = Array.FindIndex(ClaudeThinkingOrder, v => string.Equals(v, required, StringComparison.OrdinalIgnoreCase));
+        return actualRank >= 0 && requiredRank >= 0 && actualRank >= requiredRank;
+    }
 
     private static ModelRoutingTier Stronger(ModelRoutingTier? left, ModelRoutingTier right)
         => left == null || right.Rank > left.Rank ? right : left;

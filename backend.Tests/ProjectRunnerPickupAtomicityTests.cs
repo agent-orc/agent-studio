@@ -393,13 +393,12 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
         var dial = EffortDial.Default;
         var pick = dial.Pick(50, workClass, provider, condition.Length == 0 ? [] : [condition]);
         var rung = large ? dial.Escalate(workClass, provider, pick.Rung.Id)! : pick.Rung;
-        var model = type == TaskTypes.Bug && cli == CliTypes.Claude ? ModelIds.ClaudeSonnet56 : rung.ModelId;
         Assert.True(host.StartCalled, $"{attempt.Rejection?.Reason}: {attempt.Rejection?.Message}");
-        Assert.Equal((model, rung.Effort.ToString().ToLowerInvariant()), host.LaunchRoute);
+        Assert.Equal((rung.ModelId, rung.Effort.ToString().ToLowerInvariant()), host.LaunchRoute);
         var receipt = Directory.EnumerateFiles(_watchPath, ModelQualificationService.LogFileName, SearchOption.AllDirectories);
         using var record = JsonDocument.Parse(Assert.Single(File.ReadAllLines(Assert.Single(receipt))));
         Assert.Equal(rung.Id, record.RootElement.GetProperty("dial").GetProperty("rungId").GetString());
-        Assert.Equal(model, record.RootElement.GetProperty("selectedModel").GetString());
+        Assert.Equal(rung.ModelId, record.RootElement.GetProperty("selectedModel").GetString());
     }
 
     [Fact]
