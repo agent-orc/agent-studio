@@ -163,15 +163,15 @@ public sealed partial class LeasePlacementEndpointsTests
         using var http = factory.CreateClient();
         using var client = new RClient(http, RunnerId);
         await PrepareSignInHostAsync(client, http, factory);
-        await AdvertiseHostAsync(http, client, RunnerId, [], ["ok"], placesInUse: 2, placeLimit: 3);
+        await AdvertiseHostAsync(http, client, RunnerId, CurrentCodingRoutes(), ["ok"], placesInUse: 2, placeLimit: 3);
         var rejected = await Assert.ThrowsAsync<HttpRequestException>(() =>
-            AdvertiseHostAsync(http, client, RunnerId, [], ["busy"], placesInUse: 1, placeLimit: 3));
+            AdvertiseHostAsync(http, client, RunnerId, CurrentCodingRoutes(), ["busy"], placesInUse: 1, placeLimit: 3));
         Assert.Equal(System.Net.HttpStatusCode.BadRequest, rejected.StatusCode);
         Assert.Equal("LP-X-1", KeyOf(await ClaimWithSuccessfulPreflightAsync(client, Claim("x1"))));
         Assert.Equal(RClaimStatus.Empty, (await client.ClaimAsync(Claim("full"), CancellationToken.None)).Status);
         Assert.Equal(AllInUse, (string?)(await TaskAsync(http, "LP-X-2"))["waitingReason"]);
 
-        await AdvertiseHostAsync(http, client, RunnerId, [], ["ok"], placesInUse: 1, placeLimit: 3);
+        await AdvertiseHostAsync(http, client, RunnerId, CurrentCodingRoutes(), ["ok"], placesInUse: 1, placeLimit: 3);
         Assert.Equal("LP-X-2", KeyOf(await client.ClaimAsync(Claim("x2"), CancellationToken.None)));
     }
 
