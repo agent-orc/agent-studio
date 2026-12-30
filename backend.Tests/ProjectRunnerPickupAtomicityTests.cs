@@ -427,63 +427,54 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
     [Fact]
     public async Task ImmediateCliFinish_WaitsForDurableStartHandshakeBeforeFinalization()
     {
-        WriteJob(TaskStates.Ready, "job-fast-finish");
-        using var outputReadGate = new ManualResetEventSlim(false);
-        var outputReadEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        const string job = "job-fast-finish";
+        WriteJob(TaskStates.Ready, job);
+        var progressFolder = Path.Combine(_watchPath, TaskStates.Progress, job);
+        var firstRead = new TaskCompletionSource<List<SessionEvent>>(TaskCreationOptions.RunContinuationsAsynchronously);
         var cli = new ImmediateFinishCliService
         {
+            // Capture what was durable when finalization began. Waiting for TickAsync
+            // before reading could hide a late start write or an early closeout.
             BeforeFirstOutputRead = () =>
             {
-                outputReadEntered.TrySetResult();
-                outputReadGate.Wait(WaitLimit);
+                try
+                {
+                    firstRead.SetResult(TaskSessionLog.ReadSessionEventsInFolder(progressFolder, requireComplete: true));
+                }
+                catch (Exception ex)
+                {
+                    firstRead.SetException(ex);
+                }
             },
         };
         var runner = BuildRunner(cli);
         runner.SetMode("auto-continuous");
 
         var tick = runner.TickAsync(CancellationToken.None);
-        var progressFolder = Path.Combine(_watchPath, TaskStates.Progress, "job-fast-finish");
         try
         {
-            try
-            {
-                await cli.FinishRaised.Task.WaitAsync(WaitLimit);
+            await cli.FinishRaised.Task.WaitAsync(WaitLimit);
 
-                // Keep StartAsync suspended after it raised OnFinished. Without the
-                // handoff gate, the background finalizer releases the execution slot
-                // and writes post-processing state while admission is still waiting.
-                await Task.Delay(200);
-                Assert.Equal(1, runner.GetStatus().OccupiedSlots);
-                Assert.True(Directory.Exists(progressFolder));
-                Assert.False(File.Exists(Path.Combine(progressFolder, "logs", "session-events.jsonl")));
-            }
-            finally
-            {
-                // A failed assertion must release the fake start and let the
-                // finalizer finish before the fixture deletes its workspace.
-                cli.AllowStartReturn.TrySetResult();
-                await tick.WaitAsync(WaitLimit);
-            }
-
-            // The fake pauses finalization after the start handshake and before
-            // the closeout rewrite, so this reads the complete durable start.
-            await outputReadEntered.Task.WaitAsync(WaitLimit);
-            var startEvents = Path.Combine(progressFolder, "logs", "session-events.jsonl");
-            Assert.True(File.Exists(startEvents), "the confirmed start must be durable before finalization is released");
-            Assert.Contains("\"kind\"", File.ReadAllText(startEvents), StringComparison.OrdinalIgnoreCase);
+            // Give the queued finalizer a chance to run while StartAsync is suspended.
+            await Task.WhenAny(firstRead.Task, Task.Delay(200));
+            Assert.False(firstRead.Task.IsCompleted, "finalization began before StartAsync returned");
+            Assert.Equal(1, runner.GetStatus().OccupiedSlots);
+            Assert.True(Directory.Exists(progressFolder));
+            Assert.False(File.Exists(TaskPaths.SessionEventsLog(progressFolder)));
         }
         finally
         {
-            outputReadGate.Set();
+            cli.AllowStartReturn.TrySetResult();
+            await tick.WaitAsync(WaitLimit);
         }
 
-        var slotWait = Stopwatch.StartNew();
-        while (runner.GetStatus().OccupiedSlots != 0 && slotWait.Elapsed < WaitLimit)
-            await Task.Delay(20);
+        var started = Assert.Single(await firstRead.Task.WaitAsync(WaitLimit));
+        Assert.Equal("start", started.Kind);
+        Assert.Null(started.FinishedAt);
         Assert.Equal(0, runner.GetStatus().OccupiedSlots);
 
         string? CurrentFolder() => TaskStates.All
-            .Select(lane => Path.Combine(_watchPath, lane, "job-fast-finish"))
+            .Select(lane => Path.Combine(_watchPath, lane, job))
             .FirstOrDefault(Directory.Exists);
 
         string[]? lines = null;
@@ -509,7 +500,8 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
             $"Last session log read: {(lines is null ? "<unread>" : string.Join(Environment.NewLine, lines))}");
         Assert.Single(lines!);
         Assert.NotNull(recorded);
-        Assert.Equal(RunStatuses.Stopped, recorded!.Status);
+        Assert.Equal(started.Ts, recorded.Ts);
+        Assert.Equal(RunStatuses.Stopped, recorded.Status);
         Assert.Equal(TerminalRunOutcomeKinds.Interrupted, recorded.Result);
         Assert.Equal(-1, recorded.ExitCode);
         Assert.Equal(0.01, recorded.DurationSeconds);
