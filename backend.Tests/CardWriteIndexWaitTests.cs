@@ -361,6 +361,7 @@ public sealed class CardWriteIndexWaitTests(ITestOutputHelper output) : IDisposa
         builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["TaskRepository"] = _root,
+            [AgentStudio.Cli.DemoQuotaSnapshots.ModeKey] = AgentStudio.Cli.DemoQuotaSnapshots.EmptyFixtureMode,
             ["Security:Profile"] = "local",
             ["WatchPaths:0:Name"] = Project,
             ["WatchPaths:0:Path"] = Watch,
