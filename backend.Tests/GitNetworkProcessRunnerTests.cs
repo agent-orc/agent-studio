@@ -129,6 +129,110 @@ public sealed class GitNetworkProcessRunnerTests : IDisposable
         Assert.Contains("resource exhaustion", result.StandardError, StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// AGT-5706: while a collection stopped the process, a Git command ended and
+    /// its deadline passed. The command was then reported as timed out.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait("Category", "MachineBound")]
+    public async Task A_command_that_ended_before_the_backend_looked_again_keeps_its_result(bool synchronous)
+    {
+        var timeout = TimeSpan.FromMilliseconds(50);
+        var startInfo = new ProcessStartInfo("git")
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        startInfo.ArgumentList.Add("--version");
+        // The deadline runs from before the start, so it has passed when the runner first looks at the child.
+        Process? EndedPastTheDeadline(ProcessStartInfo info)
+        {
+            var process = Process.Start(info)!;
+            process.WaitForExit();
+            Thread.Sleep(timeout * 2);
+            return process;
+        }
+
+        var result = synchronous
+            ? GitNetworkProcessRunner.Run(startInfo, timeout: timeout, startProcess: EndedPastTheDeadline)
+            : await GitNetworkProcessRunner.RunAsync(
+                startInfo, stdin: null, timeout, CancellationToken.None, EndedPastTheDeadline);
+
+        Assert.Equal(GitProcessFailureKind.None, result.FailureKind);
+        Assert.Equal(0, result.ExitCode);
+        Assert.StartsWith("git version", result.StandardOutput, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(10, 20)]
+    [InlineData(27, 3)]
+    [InlineData(29, 3)]
+    [InlineData(30, 3)]
+    [InlineData(67, 3)]
+    public void An_ended_command_gets_time_for_its_output_even_past_the_deadline(int elapsedSeconds, int budgetSeconds)
+        => Assert.Equal(
+            TimeSpan.FromSeconds(budgetSeconds),
+            GitNetworkProcessRunner.OutputDrainBudget(TimeSpan.FromSeconds(30), TimeSpan.FromSeconds(elapsedSeconds)));
+
+    [SkippableTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait("Category", "MachineBound")]
+    public async Task An_ended_command_whose_output_is_still_held_open_times_out(bool synchronous)
+    {
+        Skip.If(OperatingSystem.IsWindows(), "The fake command is a POSIX shell line.");
+        var timeout = TimeSpan.FromMilliseconds(50);
+        var startInfo = new ProcessStartInfo("/bin/sh")
+        {
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+        };
+        startInfo.ArgumentList.Add("-c");
+        // The background child inherits the pipes, outlives both drains and ends by itself.
+        startInfo.ArgumentList.Add("echo partial; sleep 12 &");
+
+        var result = synchronous
+            ? GitNetworkProcessRunner.Run(startInfo, timeout: timeout)
+            : await GitNetworkProcessRunner.RunAsync(startInfo, stdin: null, timeout, CancellationToken.None);
+
+        Assert.Equal(GitProcessFailureKind.TimedOut, result.FailureKind);
+        Assert.Equal(-1, result.ExitCode);
+        Assert.Empty(result.StandardOutput);
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task An_ended_command_that_never_got_its_input_times_out()
+    {
+        var timeout = TimeSpan.FromMilliseconds(50);
+        var startInfo = new ProcessStartInfo("git")
+        {
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            CreateNoWindow = true,
+        };
+        startInfo.ArgumentList.Add("--version");
+
+        var result = await GitNetworkProcessRunner.RunAsync(
+            startInfo, stdin: "input", timeout, CancellationToken.None, info =>
+            {
+                var process = Process.Start(info)!;
+                process.WaitForExit();
+                Thread.Sleep(timeout * 2);
+                return process;
+            });
+
+        Assert.Equal(GitProcessFailureKind.TimedOut, result.FailureKind);
+        Assert.Equal(-1, result.ExitCode);
+    }
+
     public void Dispose()
     {
         if (!Directory.Exists(_tempDir)) return;

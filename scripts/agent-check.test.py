@@ -212,10 +212,10 @@ class AgentCheckTests(unittest.TestCase):
         self.assertIn("consumer/Consumer.csproj", receipt["projects"])
         self.assertNotIn("unrelated/Unrelated.csproj", receipt["projects"])
         self.assertEqual([step["name"] for step in receipt["steps"]],
-                         ["build", *(["test"] * 5), "lint", "repository-lint"])
+                         ["build", *(["test"] * 6), "lint", "repository-lint"])
         self.assertEqual(receipt["steps"][-1]["command"], ["node", "scripts/lint-repository.mjs"])
         tests = [step for step in receipt["steps"] if step["name"] == "test"]
-        self.assertEqual([step["matchedTests"] for step in tests], [2] * 5)
+        self.assertEqual([step["matchedTests"] for step in tests], [2] * 6)
         self.assertTrue(all("--no-build" in step["command"] for step in tests))
         solution = checkout / "agent-taskboard.sln"
         solution.write_text(solution.read_text() + "\n")
@@ -455,7 +455,7 @@ class AgentCheckTests(unittest.TestCase):
         stale = self.run_author_fixture(checkout)
         self.assertEqual(stale["exitCode"], 1)
         self.assertIn("Worktree inputs changed before the result was returned.", stale["diagnostics"])
-        self.assertEqual([step["exitCode"] for step in stale["steps"]], [0] * 7)
+        self.assertEqual([step["exitCode"] for step in stale["steps"]], [0] * 8)
         retry = self.run_author_fixture(checkout)
         self.assertEqual(retry["exitCode"], 0)
         self.assertIn("--no-incremental", retry["steps"][0]["command"])
@@ -467,7 +467,7 @@ class AgentCheckTests(unittest.TestCase):
         self.assertEqual(receipt["steps"][1]["matchedTests"], 0)
         self.assertEqual(receipt["steps"][1]["exitCode"], 1)
         guards = [step for step in receipt["steps"][3:] if step["name"] == "test"]
-        self.assertEqual([step["matchedTests"] for step in guards], [2] * 4)
+        self.assertEqual([step["matchedTests"] for step in guards], [2] * 5)
 
     def test_author_skips_machine_only_and_runs_mixed_class(self):
         receipt = self.run_author_fixture(self.make_author_checkout(), "--test", "backend", "MachineOnly",
@@ -979,9 +979,8 @@ class AgentCheckTests(unittest.TestCase):
         projects = re.findall(r"(?m)^    - dotnet test (\S+) --no-build", test_section)
         # After the split of backend.Tests (AGT-4750) its guards run in its Guards project only.
         guards = [project for project in projects if re.fullmatch(r"backend\.Tests/Guards/[^/]+\.csproj", project)]
-        guardless = {agent_check.OTHER_PROJECTS[name] for name in agent_check.GUARDLESS_PROJECTS}
         expected = []
-        for project in (project for project in projects if project not in guardless):
+        for project in projects:
             listed = guards if guards and project.startswith("backend.Tests/") else [project]
             expected.extend(listed if listed[0] not in expected else [])
         _, commands = agent_check.check_commands(agent_check.parse_check(["guards"]))
@@ -1015,7 +1014,7 @@ class AgentCheckTests(unittest.TestCase):
             _, guards = agent_check.check_commands(agent_check.parse_check(["guards"]))
             self.assertEqual([command[2] for command in guards], [
                 "backend.Tests/Guards/OrchestratorApi.Guards.Tests.csproj",
-                *(path for name, path in agent_check.OTHER_PROJECTS.items() if name not in agent_check.GUARDLESS_PROJECTS)])
+                *agent_check.OTHER_PROJECTS.values()])
 
             # Without the solution filter every backend project runs on its own;
             # with it one parallel run replaces them.
