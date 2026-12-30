@@ -477,28 +477,37 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
             outputReadGate.Set();
         }
 
-        var sessionEvents = Path.Combine(progressFolder, "logs", "session-events.jsonl");
-
         var slotWait = Stopwatch.StartNew();
         while (runner.GetStatus().OccupiedSlots != 0 && slotWait.Elapsed < WaitLimit)
             await Task.Delay(20);
         Assert.Equal(0, runner.GetStatus().OccupiedSlots);
 
+        string? CurrentFolder() => TaskStates.All
+            .Select(lane => Path.Combine(_watchPath, lane, "job-fast-finish"))
+            .FirstOrDefault(Directory.Exists);
+
+        string[]? lines = null;
         SessionEvent? recorded = null;
         var closeoutWait = Stopwatch.StartNew();
         while (recorded?.FinishedAt is null && closeoutWait.Elapsed < WaitLimit)
         {
             try
             {
-                var lines = File.ReadAllLines(sessionEvents);
-                if (lines.Length == 1)
-                    recorded = JsonSerializer.Deserialize<SessionEvent>(lines[0], TaskJsonFile.ReadOpts);
+                if (CurrentFolder() is { } folder)
+                {
+                    lines = File.ReadAllLines(TaskPaths.SessionEventsLog(folder));
+                    if (lines.Length == 1)
+                        recorded = JsonSerializer.Deserialize<SessionEvent>(lines[0], TaskJsonFile.ReadOpts);
+                }
             }
-            catch (IOException) { /* The closeout writer may still hold this file on Windows. */ }
+            catch (IOException) { /* The card may move after lookup or the writer may still hold the file. */ }
             catch (JsonException) { /* A read may overlap the closeout rewrite. */ }
             if (recorded?.FinishedAt is null) await Task.Delay(20);
         }
-        Assert.Single(File.ReadAllLines(sessionEvents));
+        Assert.True(recorded?.FinishedAt is not null,
+            $"Timed out waiting for closeout in {CurrentFolder() ?? "no lane found for job-fast-finish"}. " +
+            $"Last session log read: {(lines is null ? "<unread>" : string.Join(Environment.NewLine, lines))}");
+        Assert.Single(lines!);
         Assert.NotNull(recorded);
         Assert.Equal(RunStatuses.Stopped, recorded!.Status);
         Assert.Equal(TerminalRunOutcomeKinds.Interrupted, recorded.Result);
