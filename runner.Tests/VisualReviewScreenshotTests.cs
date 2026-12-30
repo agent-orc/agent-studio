@@ -7,6 +7,100 @@ namespace AgentRunner.Tests;
 
 public sealed class VisualReviewScreenshotTests
 {
+    [Fact]
+    public async Task Current_card_web_access_and_run_route_images_precede_their_baselines()
+    {
+        var groups = new[] { "baseline/card-web-access/after", "baseline/run-route/after",
+            "card-web-access/after", "run-route/after", "run-route/before", "run-route/initial" };
+        var names = (from prefix in groups
+                     from width in new[] { 390, 1440 }
+                     from theme in new[] { "dark", "light" }
+                     select $"results/{prefix}-{width}-{theme}.png").ToArray();
+        var bytes = VisualScreenshotFixture.Png(390, 800);
+        var root = Path.Combine(Path.GetTempPath(), $"visual-review-{Guid.NewGuid():N}");
+        try
+        {
+            var evidence = await VisualReviewScreenshotBundle.CaptureAsync(
+                names.Select(name => Artifact(name, name, bytes)).ToArray(),
+                (artifact, _) => Task.FromResult<ArtifactContentDto?>(VisualScreenshotFixture.Content(artifact, bytes)),
+                root, default);
+            var index = File.ReadAllText(Path.Combine(root, "visual-evidence", "index.json"));
+            using var json = System.Text.Json.JsonDocument.Parse(index);
+            var selected = json.RootElement.GetProperty("screenshots").EnumerateArray()
+                .Select(image => image.GetProperty("name").GetString()!).ToArray();
+            Assert.Equal(12, selected.Length);
+            Assert.Equal(names[8..16].Order(), selected.Take(8).Order());
+            Assert.All(selected.Skip(8), name => Assert.False(VisualReviewEvidence.IsAfterScreenshot(name)));
+            Assert.Equal(2, selected.Skip(8).Count(name => name.Contains("run-route")));
+            var prompt = VisualReviewScreenshotBundle.PromptSection(VisualReviewScreenshotBundle.LoadEvidence(root), root);
+            Assert.Equal(evidence, VisualReviewScreenshotBundle.LoadEvidence(root));
+            foreach (var name in names.Except(selected))
+            {
+                Assert.Contains(name, index);
+                Assert.Contains(name, prompt);
+            }
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
+    public async Task Missing_run_ids_give_ten_views_a_turn_before_any_repeat_regardless_of_input_order()
+    {
+        var bytes = VisualScreenshotFixture.Png(390, 800);
+        var artifacts = (from view in Enumerable.Range(0, 10)
+                         from width in new[] { 390, 1440 }
+                         from theme in new[] { "dark", "light" }
+                         let name = $"view-{view}/after-{width}-{theme}.png"
+                         select Artifact(name, name, bytes) with
+                         {
+                             RunId = string.Empty, CreatedAt = DateTime.UnixEpoch.AddDays(view),
+                         }).ToArray();
+        async Task<string[]> Pick(ArtifactDto[] input)
+        {
+            var root = Path.Combine(Path.GetTempPath(), $"visual-review-{Guid.NewGuid():N}");
+            var reads = new List<string>();
+            try
+            {
+                await VisualReviewScreenshotBundle.CaptureAsync(input, (item, _) =>
+                {
+                    reads.Add(item.Name);
+                    return Task.FromResult<ArtifactContentDto?>(VisualScreenshotFixture.Content(item, bytes));
+                }, root, default);
+                return reads.ToArray();
+            }
+            finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+        }
+        var chosen = await Pick(artifacts);
+        Assert.Equal(await Pick(artifacts.Reverse().ToArray()), chosen);
+        Assert.Equal(12, chosen.Length);
+        Assert.Equal(10, chosen.Take(10).Select(Path.GetDirectoryName).Distinct().Count());
+        Assert.Equal("view-0/after-1440-dark.png", chosen[0]);
+        Assert.Equal("view-0/after-390-light.png", chosen[10]);
+    }
+
+    [Fact]
+    public async Task Latest_run_precedes_older_views_and_unmatched_baselines_are_never_read()
+    {
+        var bytes = VisualScreenshotFixture.Png(390, 800);
+        var earlier = Artifact("a", "a/after.png", bytes);
+        var current = Artifact("z", "z/after.png", bytes) with { RunId = "current", CreatedAt = DateTime.UnixEpoch.AddDays(1) };
+        var orphan = current with { Name = "orphan/initial.png", ArtifactId = "orphan" };
+        var root = Path.Combine(Path.GetTempPath(), $"visual-review-{Guid.NewGuid():N}");
+        var reads = new List<string>();
+        try
+        {
+            var evidence = await VisualReviewScreenshotBundle.CaptureAsync([earlier, orphan, current],
+                (artifact, _) =>
+                {
+                    reads.Add(artifact.Name);
+                    return Task.FromResult<ArtifactContentDto?>(VisualScreenshotFixture.Content(artifact, bytes));
+                }, root, default);
+            Assert.Equal([current.Name, earlier.Name], reads);
+            Assert.Contains(orphan.Name, evidence);
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
     [Theory]
     [InlineData("clean-footer.png", "pass")]
     [InlineData("run-on-footer.png", "concerns")]
@@ -112,6 +206,7 @@ public sealed class VisualReviewScreenshotTests
                 (_, _) => Task.FromResult<ArtifactContentDto?>(new ArtifactContentDto(
                     before.ArtifactId, before.RunId, before.Name, before.MediaType,
                     before.Sha256, Convert.ToBase64String(bytes), before.SizeBytes)), root, default);
+            Assert.Empty(Directory.GetFiles(Path.Combine(root, "visual-evidence"), "*-image-*"));
             Assert.Contains(before.Name, evidence);
             Assert.False(VisualReviewScreenshotBundle.HasReadableAfterScreenshot(root));
 
@@ -148,7 +243,7 @@ public sealed class VisualReviewScreenshotTests
             Assert.StartsWith($"- \"{after.Name}\"", evidence);
             Assert.Contains("omitted by the 12-image review limit", evidence);
             Assert.Contains("bars/before-079.png", evidence);
-            Assert.Contains("further names omitted", evidence);
+            Assert.Contains("bars/before-099.png", evidence);
             Assert.Equal(12, Directory.GetFiles(Path.Combine(root, "visual-evidence"), "*-image-*").Length);
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
@@ -309,6 +404,30 @@ public sealed class VisualReviewScreenshotTests
     }
 
     [Fact]
+    public async Task Retrying_preparation_replaces_the_index_and_ignores_stale_after_files()
+    {
+        var bytes = VisualScreenshotFixture.Png(320, 180);
+        var after = Artifact("after", "bars/after.png", bytes);
+        var baseline = Artifact("old", "baseline/bars/after.png", bytes);
+        var root = Path.Combine(Path.GetTempPath(), $"visual-review-{Guid.NewGuid():N}");
+        try
+        {
+            Task<string> Capture() => VisualReviewScreenshotBundle.CaptureAsync([after, baseline],
+                (item, _) => Task.FromResult<ArtifactContentDto?>(VisualScreenshotFixture.Content(item, bytes)), root, default);
+            Assert.Equal(await Capture(), await Capture());
+            Assert.True(VisualReviewScreenshotBundle.HasReadableAfterScreenshot(root));
+
+            var evidence = await VisualReviewScreenshotBundle.CaptureAsync([after, baseline],
+                (_, _) => Task.FromResult<ArtifactContentDto?>(null), root, default);
+            Assert.False(VisualReviewScreenshotBundle.HasReadableAfterScreenshot(root));
+            Assert.Contains(baseline.Name, evidence);
+            Assert.DoesNotContain("before-image-", evidence);
+            Assert.Equal(evidence, VisualReviewScreenshotBundle.LoadEvidence(root));
+        }
+        finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public async Task Screenshot_removed_after_preparation_is_named_unavailable_on_reload()
     {
         var bytes = VisualScreenshotFixture.Png(320, 180);
@@ -354,6 +473,10 @@ public sealed class VisualReviewScreenshotTests
         => Assert.Equal(expected, VisualReviewScreenshotBundle.Theme(name));
 
     [Theory]
+    [InlineData(@"results\BASELINE\bars\after-390-light.png", false)]
+    [InlineData("bars/after.initial_390.png", false)]
+    [InlineData("bars/baseline-390.png", false)]
+    [InlineData("initialization/baselines/after.png", true)]
     [InlineData("bars/before-1920-light.png", false)]
     [InlineData("before.png", false)]
     [InlineData("bars/before/1920-light.png", false)]

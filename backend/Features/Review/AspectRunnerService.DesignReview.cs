@@ -46,7 +46,8 @@ public sealed partial class AspectRunnerService
         var rules = DesignReviewReferences.LoadSoftRules(repository).Rules.Where(rule => ids.Contains(rule.Id)).ToArray();
         if (rules.Length == 0) return verdict;
 
-        var selected = LocalVisualScreenshotEvidence.Select(card.FolderPath, repository);
+        var selected = LocalVisualScreenshotEvidence.Select(card.FolderPath, repository,
+            _pipelineLog?.Read(card.FolderPath)?.StartedAt);
         var results = Path.Combine(card.FolderPath, "results");
         var grounds = new DesignDecisionGrounds(DesignReviewDecisions.ReviewUi, resultSha, decisions.IsShadow(),
             CredentialRedactor.Redact(string.Join("\n", verdict.Summary, verdict.Body, verdict.EvidenceChecked)),

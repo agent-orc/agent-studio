@@ -29,17 +29,19 @@ public static class VisualReviewEvidence
         || name.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase)
         || name.EndsWith(".webp", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Unmarked screenshots represent the delivered view; explicit before images do not.</summary>
-    public static bool IsAfterScreenshot(string name)
-    {
-        var normalized = name.Replace('\\', '/');
-        var parts = normalized.Split('/');
-        return !parts.Select((part, index) => index == parts.Length - 1
-                ? Path.GetFileNameWithoutExtension(part) : part)
-            .Any(part => System.Text.RegularExpressions.Regex.IsMatch(part,
-                @"(^before($|[-_.])|[-_.]before($|[-_.]))",
-                System.Text.RegularExpressions.RegexOptions.IgnoreCase));
-    }
+    public const int MaximumImages = 12;
+
+    public static string OmissionNote(IReadOnlyList<string> names) =>
+        $"Screenshots omitted from this review: {System.Text.Json.JsonSerializer.Serialize(names)}";
+
+    internal static bool IsBaselineMarker(string token) =>
+        token.Equals("before", StringComparison.OrdinalIgnoreCase)
+        || token.Equals("baseline", StringComparison.OrdinalIgnoreCase)
+        || token.Equals("initial", StringComparison.OrdinalIgnoreCase);
+
+    public static bool IsAfterScreenshot(string name) =>
+        (Path.ChangeExtension(name.Replace('\\', '/'), null) ?? name)
+            .Split(['/', '-', '_', '.']).All(token => !IsBaselineMarker(token));
 
     /// <summary>
     /// Turns a verdict on a frontend change without a readable screenshot into a

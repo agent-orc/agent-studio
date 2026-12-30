@@ -49,8 +49,6 @@ public sealed partial class AspectRunnerService
     /// </summary>
     public Func<string, string, string, string, TimeSpan, CancellationToken, Task<string>> CliRunner { get; set; }
 
-    private Func<string, string, string, string, string?, TimeSpan, string, string, string, CancellationToken, string?, Task<string>>? _thinkingAwareCliRunner;
-
     /// <summary>
     /// Backoff before the single environmental retry of an aspect whose reviewing
     /// CLI call died with no verdict (AGT-2021). Defaults to the AGT-1944
@@ -85,22 +83,17 @@ public sealed partial class AspectRunnerService
         DesignDecisions = designDecisions;
         _versions = versions;
         CliRunner = DefaultRunCliAsync;
-
-        // Wire production CLI invocation to the OneShot service so prompts
-        // travel via stdin (the failure mode this fix exists to prevent
-        // was multi-KB prompts passed as -p argv on Windows). Tests that
-        // construct the service with no registry get DefaultRunCliAsync
-        // and substitute their own stub via the CliRunner property.
-        if (_oneShotRegistry != null)
-        {
-            _thinkingAwareCliRunner = RunViaOneShotAsync;
-        }
     }
 
     internal async Task<string> RunViaOneShotAsync(string aspectId, string cli, string model, string prompt,
         string? thinkingLevel, TimeSpan timeout, string jobFolderPath, string project, string jobId,
-        CancellationToken ct, string? repositoryPath = null)
+        CancellationToken ct, string? repositoryPath = null, LocalVisualScreenshotEvidence.Selection? visualEvidence = null)
     {
+        IReadOnlyList<CliOneShotImage>? Attachments() => aspectId == "visual-review"
+            ? LocalVisualScreenshotEvidence.Images(visualEvidence ?? LocalVisualScreenshotEvidence.Select(
+                jobFolderPath, repositoryPath, _pipelineLog?.Read(jobFolderPath)?.StartedAt), repositoryPath)
+            : null;
+
         var oneShot = _oneShotRegistry?.Get(cli);
         if (oneShot == null)
         {
@@ -132,8 +125,7 @@ public sealed partial class AspectRunnerService
                 var selected = await _oneShotRegistry!.RunSelectedAsync(new CliOneShotRequest(
                     admitted.CliType, admitted.Model ?? model, prompt)
                 {
-                    InlineImages = aspectId == "visual-review"
-                        ? LocalVisualScreenshotEvidence.Images(jobFolderPath, repositoryPath) : null,
+                    InlineImages = Attachments(),
                     ThinkingLevel = admitted.ThinkingLevel,
                     Timeout = timeout,
                     Source = AdHocUsageSources.ReviewDecision,
@@ -154,8 +146,7 @@ public sealed partial class AspectRunnerService
             Model: model,
             Prompt: prompt)
         {
-            InlineImages = aspectId == "visual-review"
-                ? LocalVisualScreenshotEvidence.Images(jobFolderPath, repositoryPath) : null,
+            InlineImages = Attachments(),
             ThinkingLevel = thinkingLevel,
             Timeout = timeout,
             Source = AdHocUsageSources.ReviewDecision,
@@ -464,11 +455,14 @@ public sealed partial class AspectRunnerService
                 promptOverride,
                 pipelineStepId);
             var reviewAttempt = inputs.ReviewAttemptId ?? Guid.NewGuid().ToString("N");
+            LocalVisualScreenshotEvidence.Selection? visualEvidence = null;
             if (def.Id == "visual-review")
             {
                 CaptureVisualReviewVersions(inputs.Project, inputs.JobId, reviewAttempt,
                     inputs.RepositoryPath, "HEAD", cliBinary, model, thinkingLevel);
-                prompt += LocalVisualScreenshotEvidence.PromptSection(inputs.JobFolderPath, inputs.RepositoryPath);
+                visualEvidence = LocalVisualScreenshotEvidence.Select(inputs.JobFolderPath, inputs.RepositoryPath,
+                    _pipelineLog?.Read(inputs.JobFolderPath)?.StartedAt);
+                prompt += LocalVisualScreenshotEvidence.PromptSection(inputs.JobFolderPath, inputs.RepositoryPath, visualEvidence);
                 if (inputs.ChangedPaths is not null)
                     prompt += "\n## Changed files at the reviewed result\n"
                               + (inputs.ChangedPaths.Count == 0
@@ -499,7 +493,8 @@ public sealed partial class AspectRunnerService
             {
                 var deferredReason = (string?)null;
                 (response, ok, callUsage, durationMs, deferredReason) =
-                    await InvokeAspectCliAsync(def, inputs, cliBinary, model, thinkingLevel, prompt, perAspectTimeout, ct);
+                    await InvokeAspectCliAsync(def, inputs, cliBinary, model, thinkingLevel, prompt,
+                        perAspectTimeout, ct, visualEvidence);
                 spentInput += callUsage?.InputTokens ?? 0;
                 spentOutput += callUsage?.OutputTokens ?? 0;
                 spentCacheRead += callUsage?.CacheReadTokens ?? 0;
@@ -588,7 +583,7 @@ public sealed partial class AspectRunnerService
                 RecordReviewSkillFindings(inputs.Project, inputs.JobId, inputs.JobId, reviewAttempt, def.Id,
                     AgentStudio.TaskServer.Contracts.ReviewFindingIdentity.ReadSkillFindings(response));
 
-            if (def.Id == "visual-review" && !LocalVisualScreenshotEvidence.HasAfterScreenshot(inputs.JobFolderPath)
+            if (visualEvidence is { Delivered.Length: 0 }
                 && verdict.Status != AspectStatus.Block)
             {
                 var changedVisual = (inputs.ChangedPaths
@@ -887,15 +882,16 @@ public sealed partial class AspectRunnerService
         string? thinkingLevel,
         string prompt,
         TimeSpan perAspectTimeout,
-        CancellationToken ct)
+        CancellationToken ct,
+        LocalVisualScreenshotEvidence.Selection? visualEvidence)
     {
         try
         {
             var sw = AdHocClaudeInvoker.StartTiming();
-            var rawResponse = _thinkingAwareCliRunner is null
+            var rawResponse = _oneShotRegistry is null
                 ? await CliRunner(def.Id, cliBinary, model, prompt, perAspectTimeout, ct)
-                : await _thinkingAwareCliRunner(def.Id, cliBinary, model, prompt, thinkingLevel,
-                    perAspectTimeout, inputs.JobFolderPath, inputs.Project, inputs.JobId, ct, inputs.RepositoryPath);
+                : await RunViaOneShotAsync(def.Id, cliBinary, model, prompt, thinkingLevel,
+                    perAspectTimeout, inputs.JobFolderPath, inputs.Project, inputs.JobId, ct, inputs.RepositoryPath, visualEvidence);
             sw.Stop();
             var durationMs = sw.ElapsedMilliseconds;
             var deferredReason = DeferredReason(rawResponse);

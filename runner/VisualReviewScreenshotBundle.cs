@@ -18,7 +18,7 @@ internal static class VisualReviewScreenshotBundle
     internal const string DirectoryName = "visual-evidence";
     internal const string IndexFileName = "index.json";
     internal const string NoScreenshots = "No delivered screenshots were attached to this run.";
-    private const int MaximumImages = 12;
+    private const int MaximumImages = VisualReviewEvidence.MaximumImages;
     private const int MaximumFailureDetails = 8;
     private const long MaximumImageBytes = VisualReviewEvidence.MaximumImageBytes;
     private const long MaximumTotalBytes = 100L * 1024 * 1024;
@@ -29,8 +29,8 @@ internal static class VisualReviewScreenshotBundle
     {
         try
         {
-            return await CaptureAsync(await client.ListRunArtifactsAsync(runId, ct),
-                (artifact, token) => client.GetArtifactContentAsync(runId, artifact.ArtifactId, token),
+            return await CaptureAsync(await client.ListRunArtifactsAsync(runId, ct, includeEarlier: true),
+                (artifact, token) => client.GetArtifactContentAsync(runId, artifact.ArtifactId, token, includeEarlier: true),
                 attemptRoot, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -50,11 +50,14 @@ internal static class VisualReviewScreenshotBundle
         Func<ArtifactDto, CancellationToken, Task<ArtifactContentDto?>> readContent,
         string attemptRoot, CancellationToken ct)
     {
-        var artifacts = runArtifacts
-            .Where(VisualReviewEvidence.IsScreenshot)
-            .OrderBy(artifact => VisualReviewEvidence.IsAfterScreenshot(artifact.Name) ? 0 : 1)
-            .ThenBy(artifact => artifact.Name, StringComparer.Ordinal)
-            .ToArray();
+        var artifacts = runArtifacts.Where(VisualReviewEvidence.IsScreenshot).ToArray();
+        // A legacy list with no run ids is one delivery. File timestamps inside
+        // a single delivery never determine the order of its views.
+        var latestRun = artifacts.Where(item => !string.IsNullOrWhiteSpace(item.RunId))
+            .OrderByDescending(item => item.CreatedAt).ThenBy(item => item.RunId, StringComparer.Ordinal)
+            .FirstOrDefault()?.RunId;
+        var selection = new VisualScreenshotSelection<ArtifactDto>(artifacts, item => item.Name,
+            item => item.FromReviewedRun ?? (latestRun is null || item.RunId == latestRun));
         var directory = Path.Combine(attemptRoot, DirectoryName);
         if (artifacts.Length == 0)
         {
@@ -65,7 +68,7 @@ internal static class VisualReviewScreenshotBundle
         Directory.CreateDirectory(directory);
         var copiedImages = new List<VisualScreenshot>();
         var failures = new List<string>();
-        var omittedBySize = new List<string>();
+        var omittedBySize = 0;
         var failedCount = 0;
         void AddFailure(string detail)
         {
@@ -80,17 +83,12 @@ internal static class VisualReviewScreenshotBundle
         }
         long total = 0;
         var copied = 0;
-        var omittedByCount = new List<string>();
-        foreach (var artifact in artifacts)
+        foreach (var artifact in selection.Candidates())
         {
-            if (copied == MaximumImages)
-            {
-                omittedByCount.Add(artifact.Name);
-                continue;
-            }
+            if (copied == MaximumImages) break;
             if (artifact.SizeBytes > MaximumImageBytes || total + artifact.SizeBytes > MaximumTotalBytes)
             {
-                omittedBySize.Add(artifact.Name);
+                omittedBySize++;
                 continue;
             }
             string? temporaryPath = null;
@@ -123,10 +121,11 @@ internal static class VisualReviewScreenshotBundle
                 var path = Path.Combine(directory, fileName);
                 temporaryPath = Path.Combine(directory, $"capture-{Guid.NewGuid():N}.tmp");
                 await File.WriteAllBytesAsync(temporaryPath, bytes, ct);
-                File.Move(temporaryPath, path);
+                File.Move(temporaryPath, path, overwrite: true);
                 temporaryPath = null;
                 total += bytes.LongLength;
                 copied++;
+                selection.Attach(artifact.Name);
                 copiedImages.Add(new VisualScreenshot(artifact.Name, fileName, mediaType, Theme(artifact.Name)));
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -146,16 +145,13 @@ internal static class VisualReviewScreenshotBundle
         }
         if (failedCount > failures.Count)
             failures.Add($"- {failedCount - failures.Count} more failed screenshots omitted from this list.");
-        if (omittedBySize.Count > 0)
-            failures.Add($"- Screenshots omitted by the {MaximumImageBytes / (1024 * 1024)} MiB per-image or " +
-                $"{MaximumTotalBytes / (1024 * 1024)} MiB total size limit ({omittedBySize.Count}): " +
-                $"{string.Join(", ", omittedBySize.Take(80).Select(name => JsonSerializer.Serialize(name)))}" +
-                (omittedBySize.Count > 80 ? $"; {omittedBySize.Count - 80} further names omitted" : string.Empty) + ".");
-        if (omittedByCount.Count > 0)
-            failures.Add($"- Screenshots omitted by the {MaximumImages}-image review limit " +
-                $"({omittedByCount.Count}): {string.Join(", ", omittedByCount.Take(80).Select(name => JsonSerializer.Serialize(name)))}" +
-                (omittedByCount.Count > 80 ? $"; {omittedByCount.Count - 80} further names omitted" : string.Empty) + ".");
-        var captured = new VisualScreenshotIndex(copiedImages, failures, transferError);
+        if (omittedBySize > 0)
+            failures.Add($"- {omittedBySize} screenshots omitted by the {MaximumImageBytes / (1024 * 1024)} MiB per-image or " +
+                $"{MaximumTotalBytes / (1024 * 1024)} MiB total size limit.");
+        if (copied == MaximumImages && artifacts.Length > copied + failedCount + omittedBySize)
+            failures.Add($"- Additional screenshots were omitted by the {MaximumImages}-image review limit.");
+
+        var captured = new VisualScreenshotIndex(copiedImages, failures, transferError, selection.Omitted);
         await WriteIndexAsync(attemptRoot, captured, ct);
         return Render(captured, directory);
     }
@@ -196,6 +192,8 @@ internal static class VisualReviewScreenshotBundle
             var theme = string.IsNullOrEmpty(screenshot.Theme) ? string.Empty : $" ({screenshot.Theme} theme)";
             lines.Add($"- {JsonSerializer.Serialize(screenshot.Name)}: {JsonSerializer.Serialize(path)}{theme}");
         }
+        if (index.Omitted is { Count: > 0 })
+            unavailable.Add("- " + VisualReviewEvidence.OmissionNote(index.Omitted));
         var text = string.Join('\n', lines.Concat(unavailable).Concat(index.Notes ?? []));
         return text.Length == 0 ? NoScreenshots : text;
     }
@@ -238,8 +236,9 @@ internal static class VisualReviewScreenshotBundle
     internal static bool HasReadableAfterScreenshot(string attemptRoot)
     {
         var directory = Path.Combine(attemptRoot, DirectoryName);
-        return Directory.Exists(directory)
-            && Directory.EnumerateFiles(directory, "after-image-*", SearchOption.TopDirectoryOnly).Any();
+        return ReadIndex(attemptRoot)?.Screenshots?.Any(image =>
+            VisualReviewEvidence.IsAfterScreenshot(image.Name)
+            && File.Exists(Path.Combine(directory, Path.GetFileName(image.Path)))) == true;
     }
 
     /// <summary>Why delivered screenshots did not reach this attempt; null when no transfer failed.</summary>
@@ -317,7 +316,8 @@ internal static class VisualReviewScreenshotBundle
 internal sealed record VisualScreenshotIndex(
     IReadOnlyList<VisualScreenshot> Screenshots,
     IReadOnlyList<string> Notes,
-    string? TransferError = null);
+    string? TransferError = null,
+    IReadOnlyList<string>? Omitted = null);
 
 /// <summary>
 /// One copied screenshot: the delivered artifact name used as citation, the

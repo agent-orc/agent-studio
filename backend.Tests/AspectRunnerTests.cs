@@ -157,7 +157,7 @@ public class AspectRunnerTests : IDisposable
             File.WriteAllBytes(Path.Combine(results, $"after-{i:D2}.png"), [1, 2, 3]);
         File.WriteAllBytes(Path.Combine(results, "after-99.png"), ValidPng());
 
-        Assert.True(LocalVisualScreenshotEvidence.HasAfterScreenshot(_jobFolder));
+        Assert.EndsWith("after-99.png", Assert.Single(LocalVisualScreenshotEvidence.Select(_jobFolder, null).Delivered));
         Assert.Contains("after-99.png", LocalVisualScreenshotEvidence.PromptSection(_jobFolder));
         Assert.Single(LocalVisualScreenshotEvidence.Images(_jobFolder));
     }

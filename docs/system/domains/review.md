@@ -1383,14 +1383,29 @@ The executor fetches bounded image artifacts from the source run's `results/`
 delivery, preserves the screenshot names, and places read-only copies beside
 the exact-SHA review checkout. The visual prompt receives those paths, the
 authoritative diff, the hard visual rules, and the relevant admin design rules.
-After screenshots take priority over before screenshots at both the remote
-100-image cap and the local eight-image attachment cap. Both caps count only
-images with valid bounded headers, so unavailable or invalid artifacts cannot
-crowd out a later valid after screenshot. Each artifact read is isolated, so a
+Local and remote review each open at most twelve images. The shared selection
+rule considers readable pictures in this order.
+
+1. After pictures written during the reviewed run come first. The card server
+   compares modification times with the run creation time. Local review uses
+   the current pipeline start. For artifact lists with several run IDs, the
+   latest creation time identifies the newest group. Without run information,
+   all pictures count as one group.
+2. After pictures from earlier runs fill the next slots.
+3. Before pictures qualify only for views with an attached after picture.
+   A failed transfer cannot qualify a view.
+
+Within each group, take one picture per view before repeating a view. Start in
+ordinal path order. Prefer a different theme and viewport width on the next
+turn for that view. The view is the path after removing the stage, width,
+theme and source label described in [Before and after pictures](../contracts/protocol-style.md#417-before-and-after-pictures).
+Only images with valid bounded headers use slots. Each artifact read is isolated, so a
 failed remote artifact cannot stop later images from loading.
-The prompt lists readable image paths first, then up to eight artifact failure
-details and a count of further failures, so corrupt artifacts cannot bury a
-valid screenshot path in the review context.
+The index records every omitted name in `omitted`. The prompt lists readable
+paths first, then omitted names, up to eight failure details and the count of
+further failures. Local review names omissions after its numbered attachments.
+The runner accepts up to 2 MiB per screenshot and 100 MiB in total. Local
+attachments accept up to 8 MiB each. Both paths check the 80 million pixel limit.
 An artifact must have a PNG, JPEG, or WebP header matching its extension before
 it uses an image slot; matching size and digest alone do not prove the header is
 valid. The server does not decode pixels, so later image viewing can still
@@ -1407,9 +1422,10 @@ prompt.
 Name delivered screenshots under `results/` by surface, stage, viewport width,
 and theme, for example `bars/before-1920-light.png` and
 `bars/after-1920-light.png`. Use the same suffix for matching before and after
-views. A `before` path segment or filename marker (`before-`, `-before`, or
-equivalent underscore or dot separators) marks baseline evidence. An unmarked
-image counts as an after view. At least one readable after image is required;
+views. A `before`, `baseline` or `initial` marker in any folder or filename marks
+baseline evidence, even under a name such as `baseline/board/after-390-dark.png`.
+Markers are case insensitive whole parts separated by slashes, dashes,
+underscores or dots. An unmarked image counts as an after view. At least one readable after image is required;
 include both light and dark themes and a narrow viewport when those surfaces
 change. The Result of the card compares matching views and takes numbered marks
 from `results/picture-pairs.json`; see
@@ -1428,10 +1444,9 @@ Both the local aspect runner and the remote review add the soft rules of
 each delivered after screenshot whose view is mapped in
 `docs/design/reference/routes.json`, in the screenshot's theme (AGT-5041). The
 local runner reads both from the project checkout and attaches references
-inline within its eight-image cap: after screenshots first, references next,
-before screenshots in the remaining slots. The remote review reads them from
-the Result-SHA checkout and lists absolute reference paths while the copied
-screenshots leave room under its twelve-image cap. The reviewer starts the
+inline. Both review paths add references only when the selected delivered
+pictures leave room under the twelve-image cap. The remote review reads them
+from the Result-SHA checkout and lists absolute reference paths. The reviewer starts the
 summary of each soft-rule concern with the rule id (`DR-<n>: ...`) and reports
 a difference from a reference only when a soft rule covers it. Matching and
 regeneration are described in

@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using AgentStudio.Shared;
 using AgentStudio.TaskServer.Contracts;
 
@@ -32,7 +31,7 @@ public sealed record DeliveredPicture(string Path, int? Width);
 /// in the name, or the width of the picture when the name has none. The view is
 /// the rest of the path. A picture without a partner is in no pair.
 /// </summary>
-public static partial class PicturePairing
+public static class PicturePairing
 {
     public static IReadOnlyList<PicturePair> Pair(IEnumerable<DeliveredPicture> pictures)
         => pictures
@@ -65,41 +64,7 @@ public static partial class PicturePairing
 
     private static Described Describe(DeliveredPicture picture)
     {
-        var path = picture.Path.Replace('\\', '/');
-        var name = path.StartsWith("results/", StringComparison.OrdinalIgnoreCase) ? path["results/".Length..] : path;
-        var stem = SourceLabel().Replace(name[..^Path.GetExtension(name).Length], string.Empty);
-        var theme = DesignReviewReferences.Theme(name);
-
-        var folders = stem.Split('/').Select(part => part.Split(Separators, StringSplitOptions.RemoveEmptyEntries).ToList()).ToList();
-        int? width = null;
-        var themeRemoved = false;
-        for (var folder = folders.Count - 1; folder >= 0; folder--)
-        for (var index = folders[folder].Count - 1; index >= 0; index--)
-        {
-            var token = folders[folder][index];
-            if (width is null && Viewport().Match(token) is { Success: true } match)
-                width = int.Parse(match.Groups["width"].Value, System.Globalization.CultureInfo.InvariantCulture);
-            else if (!themeRemoved && string.Equals(token, theme, StringComparison.OrdinalIgnoreCase))
-                themeRemoved = true;
-            else if (!IsStage(token))
-                continue;
-            folders[folder].RemoveAt(index);
-        }
-        var view = string.Join('/', folders.Where(parts => parts.Count > 0).Select(parts => string.Join('-', parts)))
-            .ToLowerInvariant();
-        return new Described(picture.Path, VisualReviewEvidence.IsAfterScreenshot(name),
-            stem.Split([.. Separators, '/']).Any(IsStage), view.Length == 0 ? "page" : view, width ?? picture.Width, theme);
+        var name = ScreenshotName.Parse(picture.Path);
+        return new Described(picture.Path, name.IsAfter, name.Named, name.View, name.Width ?? picture.Width, name.Theme);
     }
-
-    private static readonly char[] Separators = ['-', '_', '.'];
-
-    private static bool IsStage(string token)
-        => token.Equals("before", StringComparison.OrdinalIgnoreCase) || token.Equals("after", StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>The source label of section 4.4 of the protocol contract; it does not name the view.</summary>
-    [GeneratedRegex("--(real|mocked|pinned)(-[^/]*)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex SourceLabel();
-
-    [GeneratedRegex(@"^w?(?<width>\d{3,4})(px)?(x\d{3,4})?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex Viewport();
 }

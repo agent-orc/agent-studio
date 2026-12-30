@@ -123,22 +123,24 @@ public sealed class VisualReviewDesignRulesTests : IDisposable
     }
 
     [Fact]
-    public void References_stay_within_the_eight_image_limit_and_after_screenshots_keep_priority()
+    public void References_stay_within_the_twelve_image_limit_and_after_screenshots_keep_priority()
     {
         var results = Path.Combine(_jobFolder, "results", "board");
-        for (var i = 0; i < 8; i++)
+        for (var i = 0; i < 12; i++)
             File.Copy(Fixture("scale-filter-chips.png"), Path.Combine(results, $"after-{i}-light.png"));
 
-        Assert.Equal(8, LocalVisualScreenshotEvidence.Images(_jobFolder, _repository).Count);
+        Assert.Equal(12, LocalVisualScreenshotEvidence.Images(_jobFolder, _repository).Count);
         Assert.Contains("No reference image is attached",
             LocalVisualScreenshotEvidence.PromptSection(_jobFolder, _repository));
 
-        File.Delete(Path.Combine(results, "after-7-light.png"));
+        File.Delete(Path.Combine(results, "after-11-light.png"));
         File.Copy(Fixture("scale-filter-chips.png"), Path.Combine(results, "before-1440-light.png"));
         var images = LocalVisualScreenshotEvidence.Images(_jobFolder, _repository);
-        Assert.Equal(8, images.Count);
-        Assert.Contains("Image 8 (reference)", LocalVisualScreenshotEvidence.PromptSection(_jobFolder, _repository));
-        Assert.DoesNotContain("before-1440-light.png", LocalVisualScreenshotEvidence.PromptSection(_jobFolder, _repository));
+        Assert.Equal(12, images.Count);
+        Assert.Contains("Image 12 (reference)", LocalVisualScreenshotEvidence.PromptSection(_jobFolder, _repository));
+        Assert.Contains("before-1440-light.png", LocalVisualScreenshotEvidence.PromptSection(_jobFolder, _repository));
+        Assert.DoesNotContain(LocalVisualScreenshotEvidence.Select(_jobFolder, _repository).Delivered,
+            path => path.EndsWith("before-1440-light.png", StringComparison.Ordinal));
     }
 
     /// <summary>
