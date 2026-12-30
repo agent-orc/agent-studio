@@ -60,16 +60,13 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
         var outcome = await runner.StartJobManualAsync(job, CancellationToken.None);
         Assert.NotNull(outcome.Execution);
         using var deadline = new CancellationTokenSource(WaitLimit);
-        string? revisionPath;
-        do
-        {
-            revisionPath = Directory.EnumerateFiles(_watchPath, "skill-selection-*-r2.json", SearchOption.AllDirectories)
-                .SingleOrDefault();
-            if (revisionPath is null || runner.GetStatus().ActiveJobId is not null)
-                await Task.Delay(20, deadline.Token);
-        }
-        while (revisionPath is null || runner.GetStatus().ActiveJobId is not null);
+        // The execution slot is released before finalization moves the job to review.
+        var reviewFolder = Path.Combine(_watchPath, TaskStates.AutoReview, job);
+        while (!Directory.Exists(reviewFolder))
+            await Task.Delay(20, deadline.Token);
 
+        var revisionPath = Directory.EnumerateFiles(reviewFolder, "skill-selection-*-r2.json", SearchOption.AllDirectories)
+            .Single();
         var turns = launches.ToArray();
         Assert.Equal(2, turns.Length);
         Assert.Contains("TASKBOARD-SKILL-STUDIO-DOTNET", turns[0].Prompt);

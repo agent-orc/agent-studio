@@ -171,7 +171,12 @@ for (const width of [1440, 390]) {
       return link.evaluate(node => (node.contains(document.activeElement) || node.querySelector(':focus') !== null)
         && getComputedStyle(document.activeElement!).outlineStyle !== 'none');
     }, { intervals: [50] }).toBe(true);
+    await expect(page.getByRole('tooltip')).toHaveText("Open the Projects section of the runner's access page");
     await shoot(page, `board/link-focus-${width}`);
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('tooltip')).toHaveCount(0);
+    await expect(link).toBeFocused();
+    await expectWholeReason(page);
 
     await link.click();
     await expect(page).toHaveURL(/#\/users\?runner=runner_hosting01coding$/);

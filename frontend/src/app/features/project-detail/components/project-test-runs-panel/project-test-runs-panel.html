@@ -84,7 +84,7 @@
               @for (run of group; track run.check.runId) {
                 <button type="button" class="bar" [attr.data-tone]="verdict(run).tone"
                         [attr.aria-label]="(run.check.finishedAtUtc | date:'d MMM y, HH:mm') + ' ' + describe(run)"
-                        [title]="(run.check.finishedAtUtc | date:'d MMM y, HH:mm') + ' · ' + describe(run)"
+                        [appTooltip]="(run.check.finishedAtUtc | date:'d MMM y, HH:mm') + ' · ' + describe(run)"
                         (click)="check(run.check.runId)">
                   <span [style.height.%]="elapsed(run.check) * 100 / max()">
                     <b>{{ !run.check.finished ? '!' : run.redCount || (run.missingSuites || !run.total ? '?' : '0') }}</b>
