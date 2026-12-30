@@ -1828,20 +1828,21 @@ filesystem mutation under `agent-taskboard-workspace/projects/**` or
   in `5-human-review` for a human acceptance decision unless the project Owner
   opts in through Settings, Automatic acceptance.
   `GET /api/projects/{projectName}/acceptance-rail` returns `enabled` (default
-  false), `dailyCap` (default 10) and `canEdit`. A signed-in Owner may
-  `PUT` both `enabled` (boolean) and `dailyCap` (positive integer); missing
-  or invalid values return 400, unauthorised writes return 403 and unknown
-  projects return 404. The settings persist in project-settings.json and
-  apply on the next rail pass. In guarded mode only a coding delivery with
+  false) and `canEdit`. A signed-in Owner may `PUT` a boolean `enabled`.
+  Missing or invalid values return 400, unauthorised writes return 403 and
+  unknown projects return 404. Older callers may send `dailyCap` alongside
+  `enabled`. Studio ignores it and returns only `enabled` and `canEdit`.
+  Existing project-settings.json files retain each project's switch and
+  other settings. Studio ignores legacy daily counters and drops them on
+  the next settings write. In guarded mode only a coding delivery with
   a current settled Pass review and verified published integration, or a
   delivery with `docs-only` acceptance evidence (see below), can be
   accepted. Other documentation-only deliveries, decision cards, owner
   decisions and holds stay in Human Review. A routine Human Review
-  acceptance request is satisfied by the rail when it completes the card. Existing autonomy and completion admission checks still apply.
-  Each daily slot is reserved durably per project before the move, counted
-  by UTC date; a refused move still in Human Review releases it, and an
-  interrupted move conservatively consumes it. The cap refusal is logged
-  with the card identity. The acceptance-rail actor records reviewId and
+  acceptance request is satisfied by the rail when it completes the card.
+  Existing autonomy and completion admission checks still apply.
+  The rail accepts every eligible card without a daily limit. It rechecks
+  the project switch immediately before the move. The acceptance-rail actor records reviewId and
   integrationSha in the acceptance timeline action and the lane-change reason.
   The temporary
   badge-only migration mode retains automatic acceptance when the Git-derived

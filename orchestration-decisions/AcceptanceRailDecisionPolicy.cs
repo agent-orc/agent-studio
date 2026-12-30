@@ -52,7 +52,6 @@ public sealed record AcceptanceRailOperatorFacts(
 public sealed record GuardedAcceptanceFacts(bool Enabled, bool CodingDelivery, bool CurrentPass,
     bool IntegratedVerified, bool HeldForOwner, bool AdmissionPassed,
     string? ReviewId = null, string? IntegrationSha = null,
-    int DailyCap = 10, int UsedToday = 0, DateOnly? UtcDay = null,
     bool DocsOnlyEvidence = false);
 
 public enum AcceptanceRailVerdictAction
@@ -171,7 +170,6 @@ public static class AcceptanceRailDecisionPolicy
         if (!facts.IntegratedVerified) return "The delivery needs verified integration.";
         if (facts.HeldForOwner) return "The card is held for an owner decision.";
         if (!facts.AdmissionPassed) return "The completion admission checks must pass.";
-        if (facts.UsedToday >= facts.DailyCap) return $"Daily acceptance cap of {facts.DailyCap} reached (UTC).";
         return null;
     }
 
