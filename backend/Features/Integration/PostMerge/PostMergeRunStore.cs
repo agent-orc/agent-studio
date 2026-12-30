@@ -587,6 +587,29 @@ public sealed class PostMergeRunStore
         }
     }
 
+    /// <summary>
+    /// AGT-5701: a drained runner gives the window free. Its dedicated request ends, and a pending
+    /// window no longer names its host. The progress of a live run stays.
+    /// </summary>
+    internal void LeaveWindow(string projectId, string runnerId, string hostId)
+    {
+        lock (_gate)
+        {
+            var state = ReadLocked(projectId);
+            var asked = ReadMetadata(PathFor(projectId))?.DedicatedRequest;
+            var ends = asked?.RunnerId == runnerId;
+            var wait = PostMergeClaimProtocol.DedicatedHostWait(hostId);
+            var named = state.PendingWindow is { OwnerRunId: null } window && (window.HostId == hostId
+                || window.AdmissionReason is { } reason
+                    && (reason == wait || reason.StartsWith(wait + ":", StringComparison.Ordinal)));
+            if (!ends && !named) return;
+            if (named)
+                state = state with { PendingWindow = state.PendingWindow! with { HostId = null,
+                    AdmissionReason = state.PendingWindow.AdmissionReason is null ? null : PostMergeClaimProtocol.AvailableHostWait } };
+            WriteLocked(projectId, state, dedicated: ends ? null : asked, replaceDedicated: true);
+        }
+    }
+
     private sealed record StoredMetadata(PostMergeCustody? Custody, PostMergeWindowObservation? PendingWindow,
         DateTimeOffset? AdmissionWaitingSinceUtc, PostMergeWindowGrant? Grant, CreateGateSubjectRequest? GateCreation,
         PostMergeDedicatedRequest? DedicatedRequest);

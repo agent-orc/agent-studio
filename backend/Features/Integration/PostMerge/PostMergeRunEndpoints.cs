@@ -104,18 +104,28 @@ public static class PostMergeRunEndpoints
             var grant = current!.Lease with { ExpiresAtUtc = now + PostMergeClaimProtocol.GrantDuration };
             store.WriteGrant(record.Id, current with { Lease = grant });
             // AGT-5583: a dedicated host that holds the window still asks for it, so no other host takes it between two runs.
-            if (store.ReadDedicatedRequest(record.Id) is { } asked && asked.RunnerId == host.RunnerId)
+            // AGT-5701: a drained host keeps its running check but asks for no further window.
+            if (PostMergeWindowClaims.IsDrained(context))
+                store.LeaveWindow(record.Id, host.RunnerId, host.HostId);
+            else if (store.ReadDedicatedRequest(record.Id) is { } asked && asked.RunnerId == host.RunnerId)
                 store.WriteDedicatedRequest(record.Id, asked with { AskedAtUtc = now });
             return Results.Ok(grant);
         }).AddEndpointFilter(PostMergeWindowClaims.SerializeAsync);
         app.MapPost("/api/runner/post-merge/projects/{project}/placement", async (string project,
             PostMergeWindowObservation observation, string? kind, ProjectRegistry registry,
-            PostMergeGateScheduler scheduler, ProjectSettingsService settings, CancellationToken ct) =>
+            PostMergeGateScheduler scheduler, ProjectSettingsService settings, HttpContext context,
+            PostMergeRunStore store, CancellationToken ct) =>
         {
             var record = registry.FindByIdOrDisplayName(project) ?? registry.FindByShortCode(project);
             if (record is null) return Results.NotFound();
             if (!IsSha(observation.TipSha) || kind is not (null or "window" or "nightly"))
                 return Results.BadRequest();
+            // AGT-5701: a drain after the claim also ends here, before the host queues or starts a check.
+            if (context.Items[typeof(PostMergeWindowGrant)] is PostMergeWindowGrant grant && PostMergeWindowClaims.IsDrained(context))
+            {
+                store.LeaveWindow(record.Id, grant.RunnerId, grant.HostId);
+                return PostMergeWindowClaims.Refuse(context, PostMergeClaimProtocol.RunnerDrained);
+            }
             var branch = settings.Get(record.DisplayName).IntegrationBranch;
             return Results.Ok(await scheduler.PlaceAsync(record, observation.TipSha,
                 new(record.DisplayName, string.IsNullOrWhiteSpace(branch) ? "develop" : branch, kind ?? "window"), ct));

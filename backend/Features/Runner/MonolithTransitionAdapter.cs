@@ -130,6 +130,8 @@ public static class MonolithTransitionAdapter
         => PostMergeSchedulingPolicy.ClaimGateHoldsWindow(gate, maxLoad);
     public static bool PostMergeLeftToDedicatedHost(DateTimeOffset? dedicatedAskedAt, DateTimeOffset now)
         => PostMergeSchedulingPolicy.LeftToDedicatedHost(dedicatedAskedAt, now);
+    public static bool PostMergeDrainRefusesWindow(bool drained, bool runsCheck, bool ownsGrant, bool recovering)
+        => PostMergeSchedulingPolicy.DrainRefusesWindow(drained, runsCheck, ownsGrant, recovering);
     public static bool PostMergeMayClaimWindow(bool grantLive, bool ownsGrant, bool mayRecover, bool mayReplace,
         bool codingHasCapacity, bool mayObserveAndPlace)
         => PostMergeSchedulingPolicy.MayClaimWindow(grantLive, ownsGrant, mayRecover, mayReplace,

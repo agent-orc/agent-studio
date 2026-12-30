@@ -384,6 +384,11 @@ public static class PostMergeClaimProtocol
 
     /// <summary>AGT-5583: the waiting reason of a window that is left to a dedicated host.</summary>
     public static string DedicatedHostWait(string host) => $"window waits for dedicated host {host}";
+
+    /// <summary>AGT-5701: the refusal for a runner whose drain was requested in Studio.</summary>
+    public const string RunnerDrained = "runner is drained";
+    /// <summary>AGT-5701: the waiting reason that replaces one of a drained host.</summary>
+    public const string AvailableHostWait = "window waits for an available host";
 }
 
 public sealed record PostMergeClaimRequest(string RepositoryUrl, string Branch, string ReadTip,

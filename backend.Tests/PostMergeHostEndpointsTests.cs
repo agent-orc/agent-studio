@@ -1134,6 +1134,167 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
         }
     }
 
+    /// <summary>AGT-5701: a drained dedicated host gives a waiting window free, and a resumed one can claim again.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DrainedDedicatedHostLeavesTheWindowToAnotherHostUntilItIsResumed(bool drainedHostClaimsFirst)
+    {
+        using var factory = CreateIsolatedFactory(networked: true);
+        var fixture = await DrainFixture.CreateAsync(this, factory);
+        using var heavy = fixture.Heavy;
+        using var normal = fixture.Normal;
+        await fixture.GrantAsync(heavy, fixture.Asking);
+        using (var observed = await heavy.PostAsJsonAsync(fixture.Route + "/window",
+                   fixture.Observation with { AdmissionReason = "window waits for dedicated host heavy-host: run of PROJ-003 active" }))
+            observed.EnsureSuccessStatusCode();
+        await fixture.ReleaseAsync(heavy);
+        await fixture.RefusedAsync(normal, fixture.Request, "window waits for dedicated host heavy-host");
+
+        fixture.Drain();
+        if (drainedHostClaimsFirst)
+        {
+            // An invalid claim is refused before it changes anything.
+            await fixture.RefusedAsync(heavy, fixture.Asking with { ReadTip = "" },
+                "Claim does not match the discovered target or probe requirements.");
+            Assert.NotNull(fixture.Store.ReadDedicatedRequest(fixture.Project.Id));
+            await fixture.RefusedAsync(heavy, fixture.Asking, "runner is drained");
+            AssertLeft();
+        }
+        await fixture.GrantAsync(normal, fixture.Request);
+        AssertLeft();
+        await fixture.ReleaseAsync(normal);
+
+        Assert.NotNull(factory.Services.GetRequiredService<ClientIdentityStore>().ResumeDrain(fixture.HeavyId));
+        await fixture.GrantAsync(heavy, fixture.Asking);
+        Assert.Equal(fixture.HeavyId, fixture.Store.ReadDedicatedRequest(fixture.Project.Id)!.RunnerId);
+
+        void AssertLeft()
+        {
+            Assert.Null(fixture.Store.ReadDedicatedRequest(fixture.Project.Id));
+            var pending = fixture.Store.Read(fixture.Project.Id).PendingWindow!;
+            Assert.Equal(("window waits for an available host", (string?)null), (pending.AdmissionReason, pending.HostId));
+        }
+    }
+
+    /// <summary>AGT-5701: a drain lets the running check finish: renewal, recovery and result delivery.</summary>
+    [Fact]
+    public async Task DrainedHostFinishesItsRunningCheckAndTakesNoFurtherWindow()
+    {
+        using var factory = CreateIsolatedFactory(networked: true);
+        var fixture = await DrainFixture.CreateAsync(this, factory);
+        using var heavy = fixture.Heavy;
+        using var normal = fixture.Normal;
+        var asking = fixture.Asking with { PlacementOnly = false };
+        var owner = Guid.NewGuid().ToString("N");
+        var running = new PostMergeRunRecord("running-check", fixture.Project.DisplayName, "window", asking.ReadTip, null, null, null, 1,
+            ["test"], [], "running", _clock.GetUtcNow(), null);
+        await fixture.GrantAsync(heavy, asking);
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(running, 0));
+
+        fixture.Drain();
+        using (var renewed = await heavy.PostAsync(fixture.Route + "/grant", null)) renewed.EnsureSuccessStatusCode();
+        Assert.Null(fixture.Store.ReadDedicatedRequest(fixture.Project.Id));
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(running, 1, "renew"));
+
+        // A restarted daemon has lost its grant and recovers the run as custody owner.
+        await fixture.ReleaseAsync(heavy);
+        await fixture.RefusedAsync(heavy, asking, "runner is drained");
+        await fixture.GrantAsync(heavy, asking with { RecoveryOwner = owner });
+        Assert.Null(fixture.Store.ReadDedicatedRequest(fixture.Project.Id));
+        var terminal = running with { Status = "green", FinishedAtUtc = _clock.GetUtcNow(), Verdicts = [new("test", 0, false)] };
+        Assert.Equal(HttpStatusCode.OK, await PostAsync(terminal, 1));
+        Assert.Equal("green", Assert.Single(fixture.Store.Read(fixture.Project.Id).Runs).Status);
+
+        // The grant is still live, but without a running check it opens no further window.
+        await fixture.RefusedAsync(heavy, asking with { RecoveryOwner = owner }, "runner is drained");
+        await fixture.ReleaseAsync(heavy);
+        await fixture.GrantAsync(normal, fixture.Request);
+
+        async Task<HttpStatusCode> PostAsync(PostMergeRunRecord run, long fence, string? operation = null)
+        {
+            using var message = new HttpRequestMessage(HttpMethod.Post, fixture.Route + "/runs") { Content = JsonContent.Create(run) };
+            message.Headers.Add("X-Post-Merge-Owner", owner);
+            message.Headers.Add("X-Post-Merge-Fence", fence.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            if (operation is not null) message.Headers.Add("X-Post-Merge-Operation", operation);
+            using var response = await heavy.SendAsync(message);
+            return response.StatusCode;
+        }
+    }
+
+    /// <summary>AGT-5701: a drain that comes after the claim still stops the gate placement and the start.</summary>
+    [Fact]
+    public async Task DrainedHostCannotPlaceAWindowOnAGate()
+    {
+        using var factory = CreateIsolatedFactory(networked: true);
+        var fixture = await DrainFixture.CreateAsync(this, factory);
+        using var heavy = fixture.Heavy;
+        using var normal = fixture.Normal;
+        await fixture.GrantAsync(heavy, fixture.Asking);
+        using (var placed = await heavy.PostAsJsonAsync(fixture.Route + "/placement", fixture.Observation))
+            placed.EnsureSuccessStatusCode();
+
+        fixture.Drain();
+        using (var refused = await heavy.PostAsJsonAsync(fixture.Route + "/placement", fixture.Observation))
+        {
+            Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+            Assert.Equal("runner is drained", Assert.Single(refused.Headers.GetValues(PostMergeClaimProtocol.RefusalHeader)));
+        }
+        Assert.Null(fixture.Store.ReadDedicatedRequest(fixture.Project.Id));
+        await fixture.ReleaseAsync(heavy);
+        await fixture.GrantAsync(normal, fixture.Request);
+        using var peer = await normal.PostAsJsonAsync(fixture.Route + "/placement", fixture.Observation);
+        peer.EnsureSuccessStatusCode();
+    }
+
+    private sealed record DrainFixture(WebApplicationFactory<Program> Factory, ProjectRecord Project, PostMergeRunStore Store,
+        HttpClient Heavy, string HeavyId, HttpClient Normal, PostMergeClaimRequest Request, PostMergeWindowObservation Observation)
+    {
+        public string Route => $"/api/runner/post-merge/projects/{Project.Id}";
+        public PostMergeClaimRequest Asking => Request with { Dedicated = true, PlacementOnly = true };
+
+        public static async Task<DrainFixture> CreateAsync(PostMergeHostEndpointsTests test, WebApplicationFactory<Program> factory)
+        {
+            var project = test.Register(factory.Services, "drained");
+            string[] scopes = [RunnerScopes.Claim, RunnerScopes.Lease, RunnerScopes.Completion];
+            var heavy = RunnerClient(factory, "heavy-host", [project.Id], scopes, out var heavyId);
+            var normal = RunnerClient(factory, "normal-host", [project.Id], scopes, out _);
+            foreach (var client in new[] { heavy, normal })
+                client.DefaultRequestHeaders.Add(PostMergeClaimProtocol.InstanceHeader, "test-instance");
+            factory.Services.GetRequiredService<ClientIdentityStore>().EnsureEnrolledRunner(heavyId, "heavy-host");
+            var target = Assert.Single((await normal.GetFromJsonAsync<PostMergeProjectTarget[]>("/api/runner/post-merge/projects"))!);
+            var tip = new string('a', 40);
+            var now = test._clock.GetUtcNow();
+            return new(factory, project, factory.Services.GetRequiredService<PostMergeRunStore>(), heavy, heavyId, normal,
+                new(target.RepositoryUrl, target.Branch, tip, 0, 0.1), new(tip, now.AddHours(-1), now, 30, null));
+        }
+
+        public void Drain()
+            => Assert.NotNull(Factory.Services.GetRequiredService<ClientIdentityStore>().RequestDrain(HeavyId, retireAfterDrain: false));
+
+        public async Task RefusedAsync(HttpClient client, PostMergeClaimRequest claim, string reason)
+        {
+            using var refused = await client.PostAsJsonAsync(Route + "/claim", claim);
+            Assert.Equal(HttpStatusCode.NoContent, refused.StatusCode);
+            Assert.Equal(reason, Assert.Single(refused.Headers.GetValues(PostMergeClaimProtocol.RefusalHeader)));
+        }
+
+        public async Task GrantAsync(HttpClient client, PostMergeClaimRequest claim)
+        {
+            using var response = await client.PostAsJsonAsync(Route + "/claim", claim);
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var grant = (await response.Content.ReadFromJsonAsync<PostMergeGrant>())!;
+            client.DefaultRequestHeaders.Remove(PostMergeClaimProtocol.GrantHeader);
+            client.DefaultRequestHeaders.Add(PostMergeClaimProtocol.GrantHeader, grant.Id);
+        }
+
+        public async Task ReleaseAsync(HttpClient client)
+        {
+            using var released = await client.PostAsync(Route + "/grant?release=true", null);
+            Assert.Equal(HttpStatusCode.NoContent, released.StatusCode);
+        }
+    }
+
     /// <summary>AGT-5583: Studio admits execution against the claiming host's own limit, also above the coding claim gate.</summary>
     [Theory]
     [InlineData(1.2, null, null, false)]
