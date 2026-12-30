@@ -58,6 +58,7 @@ AgentStudio.Cli.ModelSelectionLedger | Singleton | AgentStudio.Cli.ModelSelectio
 AgentStudio.Cli.ModelSelectionPolicyStore | Singleton | AgentStudio.Cli.ModelSelectionPolicyStore
 AgentStudio.Cli.ModelSelectionService | Singleton | AgentStudio.Cli.ModelSelectionService
 AgentStudio.Cli.NpmGlobalInstaller | Singleton | AgentStudio.Cli.NpmGlobalInstaller
+AgentStudio.Cli.OneShotHostAvailability | Singleton | AgentStudio.Cli.OneShotHostAvailability
 AgentStudio.Cli.ProviderRoutingHealth | Singleton | AgentStudio.Cli.ProviderRoutingHealth
 AgentStudio.Cli.QuotaAdmissionRecorder | Singleton | AgentStudio.Cli.QuotaAdmissionRecorder
 AgentStudio.Cli.QuotaAdmissionService | Singleton | factory -> AgentStudio.Cli.QuotaAdmissionService

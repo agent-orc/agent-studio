@@ -107,6 +107,7 @@ internal static class CliRegistration
                     sp.GetRequiredService<AgentStudio.Runner.ILoadThrottleGate>(),
                     sp.GetRequiredService<ILogger<LoadAwareCliOneShot>>()),
                 sp.GetRequiredService<StepPromptLog>()));
+        registrations.AddSingleton<OneShotHostAvailability>();
         registrations.AddSingleton<CliOneShotRegistry>();
         if (!publicDemoExecutionProfile)
             registrationOrder.Add(1480, () => registrations.AddHostedService<CleanContextRetentionHostedService>());

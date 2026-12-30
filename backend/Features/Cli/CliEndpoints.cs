@@ -49,8 +49,8 @@ public static class CliEndpoints
     {
         if (!string.IsNullOrWhiteSpace(pipelineType) && !AgentStudio.Shared.PipelineTypes.IsValid(pipelineType))
             return Results.BadRequest(new { error = "Unknown pipelineType." });
-        var teamMember = await selection.GetTeamMemberAsync(project, clients, registry, time, ct);
-        return Results.Ok(new { project, pipelineType, routes = selection.Get(project, pipelineType).Append(teamMember),
+        var routes = await selection.GetRoutesAsync(project, pipelineType, clients, registry, time, ct);
+        return Results.Ok(new { project, pipelineType, routes,
             teamMemberCategories = TeamMemberModelCategory.Categories });
     }
 
@@ -146,16 +146,10 @@ public static class CliEndpoints
         app.MapPut("/api/model-selection/policy/consumers/{consumer}",
             (string consumer, ConsumerModelPolicy setting, ModelSelectionPolicyStore policy) =>
         {
+            if (ModelSelectionPolicyStore.ValidateConsumer(consumer, setting) is { } error)
+                return Results.BadRequest(new { error });
             if (!policy.Get().Consumers.ContainsKey(consumer))
                 return Results.BadRequest(new { error = "Unknown consumer class." });
-            if (setting.CostGuardFactor is <= 0)
-                return Results.BadRequest(new { error = "costGuardFactor must be positive." });
-            if (setting.Primary is { } primary && !CliTypes.IsValid(primary.Cli))
-                return Results.BadRequest(new { error = "Primary route has an unknown CLI." });
-            if (setting.Fallbacks?.Routes.Any(route => !CliTypes.IsValid(route.Cli)) == true)
-                return Results.BadRequest(new { error = "Fallback route has an unknown CLI." });
-            if (ModelSelectionPolicyStore.ValidateConsumerCategory(consumer, setting) is { } error)
-                return Results.BadRequest(new { error });
             return Results.Ok(policy.SetConsumer(consumer, setting));
         });
         app.MapGet("/api/model-selection/events", (string? provider, string? project,
