@@ -15,7 +15,7 @@ public partial class TaskMutationService
     private static readonly string[] RoutingFields =
     [
         "cliType", "agent", "model", "thinkingLevel", "pinMode", "modelExplicit",
-        "thinkingLevelExplicit", "sessionName", "useOwnSession",
+        "thinkingLevelExplicit", "sessionName", "useOwnSession", "nextRoundRouteSetAt",
     ];
 
     private T WithRoutingCard<T>(TaskInfo known, Func<TaskInfo, RunAttemptDto?, bool, T> action, T refused)
@@ -45,6 +45,15 @@ public partial class TaskMutationService
 
     private bool WriteRoutingFields(TaskInfo card, Dictionary<string, object> fields)
     {
+        // Reapplying a field or editing only the pin must preserve a pending round.
+        bool Changed(string field, string? current) =>
+            fields.TryGetValue(field, out var value)
+            && !string.Equals(value as string ?? "", current ?? "", StringComparison.Ordinal);
+
+        if (card.NextRoundRouteSetAt.HasValue && !fields.ContainsKey("nextRoundRouteSetAt")
+            && (Changed("cliType", card.CliType) || Changed("model", card.Model)
+                || Changed("thinkingLevel", card.ThinkingLevel)))
+            fields["nextRoundRouteSetAt"] = JsonSerializer.SerializeToElement<DateTime?>(null);
         fields["routingRevision"] = Guid.NewGuid();
         var obsolete = RejectionIsObsolete(card,
             fields.TryGetValue("cliType", out var cli) ? cli as string : card.CliType,
@@ -116,6 +125,7 @@ public partial class TaskMutationService
         Set("agent", route.Cli);
         Set("model", route.Model);
         Set("thinkingLevel", route.Thinking);
+        fields.Remove("nextRoundRouteSetAt");
         Set("pinMode", route.Pin);
         Set("modelExplicit", true);
         Set("thinkingLevelExplicit", true);

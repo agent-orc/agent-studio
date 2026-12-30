@@ -1405,11 +1405,12 @@ public static partial class LeaseEndpoints
                         // fallback family (e.g. claude-only during a codex outage)
                         // can still claim a codex-configured card once quota
                         // routes it to claude.
-                        var pendingRoute = task.PendingIntent?.ModelFallback;
-                        var hardPin = CodingSelectionCalls.HasHardPin(task);
-                        var requestedCli = pendingRoute?.CliType ?? task.CliType;
-                        var requestedModel = pendingRoute?.To ?? task.Model;
-                        var requestedThinking = pendingRoute?.ThinkingLevel ?? task.ThinkingLevel;
+                        var codingCall = CodingSelectionCalls.For(task, task.ProjectName, hostActiveRuns, now, null);
+                        var pins = codingCall.Request.Pins;
+                        var hardPin = pins.Mode == AgentStudio.TaskServer.Contracts.SelectionPinMode.Hard;
+                        var requestedCli = pins.CliType;
+                        var requestedModel = pins.Model;
+                        var requestedThinking = pins.ThinkingLevel;
                         if (!string.IsNullOrWhiteSpace(requestedModel)
                             && capabilityRegistry.TakeExpiredModelCapacity(req.RunnerId.Trim(),
                                 CliTypes.Normalize(requestedCli), requestedModel))
@@ -1420,51 +1421,30 @@ public static partial class LeaseEndpoints
                         // MS-5 selection remains the admission boundary; health
                         // marks supply host facts and a pending switch supplies the
                         // route for this fresh attempt.
-                        ModelSelectionCall SelectionCall(string? cli, string? model, string? thinking,
-                            string executionPath) => new(
-                            new AgentStudio.TaskServer.Contracts.SelectionRequest
+                        var claimCall = codingCall with
+                        {
+                            Request = codingCall.Request with
                             {
-                                Consumer = AgentStudio.TaskServer.Contracts.SelectionConsumers.Coding,
-                                Project = task.ProjectName,
-                                TaskKey = task.Key ?? (string.IsNullOrEmpty(task.TaskKey) ? task.Id : task.TaskKey),
-                                Pins = new AgentStudio.TaskServer.Contracts.SelectionPins(
-                                    cli,
-                                    pendingRoute is not null || executionPath == "remote-coding-claim-capacity"
-                                        ? model : !hardPin && task.PreferenceExpiresAt > DateTime.UtcNow
-                                        ? task.PreferenceModel ?? task.Model : task.Model,
-                                    pendingRoute is not null || executionPath == "remote-coding-claim-capacity"
-                                        ? thinking : !hardPin && task.PreferenceExpiresAt > DateTime.UtcNow
-                                        ? task.PreferenceThinkingLevel ?? task.ThinkingLevel : task.ThinkingLevel,
-                                    hardPin ? AgentStudio.TaskServer.Contracts.SelectionPinMode.Hard
-                                        : AgentStudio.TaskServer.Contracts.SelectionPinMode.Preference),
-                                IsExplicitPin = task.ModelExplicit,
-                                Continuation = CodingSelectionCalls.ContinuationFor(task),
-                                PipelineType = PipelineTypes.Resolve(task),
-                                TaskMode = task.Mode,
-                                WorkClass = TaskModes.IsConcept(task.Mode) ? AgentStudio.TaskServer.Contracts.SelectionWorkClasses.Concept
-                                    : AgentStudio.TaskServer.Contracts.SelectionWorkClasses.Coding,
-                                TaskType = task.TaskType,
                                 Host = new AgentStudio.TaskServer.Contracts.SelectionHost(req.RunnerName),
                             },
-                            executionPath,
-                            hostActiveRuns,
-                            HostAccepts: (provider, candidateModel) => UsesProviderFederation(task.ProjectName, provider)
+                            ExecutionPath = "remote-coding-claim",
+                            HostAccepts = (provider, candidateModel) => UsesProviderFederation(task.ProjectName, provider)
                                 ? FederationCapable(provider)
                                 : capabilityRegistry.AcceptsModel(req.RunnerId.Trim(), req.CapabilityInstanceId, provider, candidateModel),
-                            HostAcceptsFallback: (provider, candidateModel) => UsesProviderFederation(task.ProjectName, provider)
+                            HostAcceptsFallback = (provider, candidateModel) => UsesProviderFederation(task.ProjectName, provider)
                                 ? FederationCapable(provider)
                                 : capabilityRegistry.ModelAdmission(req.RunnerId.Trim(), req.CapabilityInstanceId, provider, candidateModel)
                                     == AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmission.Accepted,
-                            CorrectnessFloor: () =>
+                            CorrectnessFloor = () =>
                             {
                                 var promptPath = Path.Combine(task.FolderPath, "prompt.md");
                                 var promptText = File.Exists(promptPath)
                                     ? File.ReadAllText(promptPath) : string.Empty;
                                 return modelRouting.CorrectnessFloor(task.TaskType, task.Title, promptText);
                             },
-                            DecisionKey: req.IdempotencyKey);
-                        var selection = modelSelection.Select(SelectionCall(
-                            requestedCli, requestedModel, requestedThinking, "remote-coding-claim"));
+                            DecisionKey = req.IdempotencyKey,
+                        };
+                        var selection = modelSelection.Select(claimCall);
                         var quotaPlan = selection.Admission;
                         var unauthorizedOnHost = !UsesProviderFederation(task.ProjectName, CliTypes.Normalize(requestedCli))
                             && capabilityRegistry.IsProviderUnauthorized(
@@ -1489,9 +1469,15 @@ public static partial class LeaseEndpoints
                                         choice.CliType, choice.To)
                                         != AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmission.Accepted)
                                     continue;
-                                var candidatePlan = modelSelection.Select(SelectionCall(
-                                    choice.CliType, choice.To, choice.ThinkingLevel,
-                                    "remote-coding-claim-capacity")).Admission;
+                                var candidatePlan = modelSelection.Select(claimCall with
+                                {
+                                    Request = claimCall.Request with
+                                    {
+                                        Pins = new(choice.CliType, choice.To, choice.ThinkingLevel),
+                                        Continuation = null,
+                                    },
+                                    ExecutionPath = "remote-coding-claim-capacity",
+                                }).Admission;
                                 if (!candidatePlan.ShouldLaunch
                                     || !modelRouting.RouteMeetsFloor(candidatePlan.Model ?? choice.To,
                                         candidatePlan.ThinkingLevel, floor)) continue;
@@ -1889,6 +1875,7 @@ public static partial class LeaseEndpoints
                             Message: "The selected card was parked by an operator; retry the claim.")));
                     if (currentRoute is null || currentRoute.CliType != candidate.CliType ||
                         currentRoute.Model != candidate.Model || currentRoute.ThinkingLevel != candidate.ThinkingLevel ||
+                        currentRoute.NextRoundRouteSetAt != candidate.NextRoundRouteSetAt ||
                         currentRoute.PinMode != candidate.PinMode || currentRoute.ModelExplicit != candidate.ModelExplicit ||
                         currentRoute.ThinkingLevelExplicit != candidate.ThinkingLevelExplicit ||
                         currentRoute.UseOwnSession != candidate.UseOwnSession)
@@ -2186,6 +2173,8 @@ public static partial class LeaseEndpoints
                         ThinkingLevel = runSpec.ThinkingLevel,
                         // An older runner ignores the level, so the record claims none.
                         WebAccess = req.EnforcesWebAccess ? runSpec.WebAccess : null,
+                        RouteChange = CodingRoutePolicy.RouteChange(candidate, runSpec.CliType,
+                            runSpec.Model, runSpec.ThinkingLevel, candidateQuotaPlan),
                         Cwd = candidate.FolderPath,
                         ExecutionLocation = new TaskExecutionLocation
                         {
@@ -2277,7 +2266,7 @@ public static partial class LeaseEndpoints
                         ContinuationBaseRef: continuationBase?.Ref,
                         ContinuationBaseSha: continuationBase?.CommitSha,
                         ContinuationBaseReason: continuationBase?.Reason,
-                        PreviousSession: AgentStudio.Runner.SessionContinuationLedgerStore.Latest(claimedFolderPath),
+                        PreviousSession: CodingSelectionCalls.PreviousSession(candidate, claimedFolderPath),
                         MechanicalDelta: AgentStudio.Runner.SessionContinuationLedgerStore.ConsumeDelta(claimedFolderPath),
                         FreshRunReason: AgentStudio.Runner.SessionContinuationLedgerStore.ConsumeFreshReason(claimedFolderPath)), admission.ReasonCode));
                 }
@@ -4311,7 +4300,7 @@ public static partial class LeaseEndpoints
     {
         var cliType = CliTypes.Normalize(admissionPlan?.CliType ?? task.CliType);
         var projectSettings = settings.Get(task.ProjectName);
-        var pendingFallback = task.PendingIntent?.ModelFallback;
+        var pendingFallback = CodingRoutePolicy.PendingFallback(task);
         var model = pendingFallback?.To ?? admissionPlan?.Model ?? task.Model;
         var thinkingLevel = pendingFallback?.ThinkingLevel ?? admissionPlan?.ThinkingLevel ?? task.ThinkingLevel;
 

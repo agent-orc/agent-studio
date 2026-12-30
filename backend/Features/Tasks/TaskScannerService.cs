@@ -1043,6 +1043,9 @@ public partial class TaskScannerService : ITaskScanner
                 // legacy and is conservatively treated as an explicit pin.
                 ModelExplicit = !raw.TryGetProperty("modelExplicit", out var modelExplicit)
                     || modelExplicit.ValueKind != JsonValueKind.False,
+                NextRoundRouteSetAt = raw.TryGetProperty("nextRoundRouteSetAt", out var routeSetAt)
+                    && routeSetAt.ValueKind == JsonValueKind.String && routeSetAt.TryGetDateTime(out var chosenAt)
+                    ? chosenAt : null,
                 PinMode = raw.TryGetProperty("pinMode", out var pinMode) ? pinMode.GetString() ?? "preference" : "preference",
                 EstimatedSize = raw.TryGetProperty("estimatedSize", out var estimatedSize) && estimatedSize.ValueKind == JsonValueKind.String
                     ? estimatedSize.GetString() : null,

@@ -1,3 +1,4 @@
+using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.Operator;
 using AgentStudio.Runner;
 using AgentStudio.TaskServer.Contracts;
@@ -162,6 +163,7 @@ public sealed class TaskRoutingPublicationRaceTests : IDisposable
             {"id":"routing","title":"Routing","state":"2-ready","order":10,
              "agent":"claude","cliType":"claude","model":"claude-opus-5-5","thinkingLevel":"high",
              "modelExplicit":false,"pinMode":"hard","sessionName":"previous",
+             "nextRoundRouteSetAt":"2026-11-28T11:00:00Z",
              "remoteDispatchRejection":{"code":"host-capability-missing","capability":"model-acceptance:claude:claude-opus-5-5"}}
             """);
         var mutations = Mutations(fixture);
@@ -170,6 +172,7 @@ public sealed class TaskRoutingPublicationRaceTests : IDisposable
         var next = mutations.WriteCardRoute("routing", fixture.WatchPath, request, "apply", Clock);
         Assert.Equal("applied", next.Status);
         Assert.Equal("codex", fixture.Scanner.FindJob("routing", fixture.WatchPath)?.CliType);
+        Assert.Null(fixture.Scanner.FindJob("routing", fixture.WatchPath)?.NextRoundRouteSetAt);
         Assert.Null(fixture.Scanner.FindJob("routing", fixture.WatchPath)?.RemoteDispatchRejection);
         Assert.Equal(next, mutations.WriteCardRoute("routing", fixture.WatchPath, request, "apply", Clock));
         Assert.Equal("applied", mutations.WriteCardRoute("routing", fixture.WatchPath, request, "undo", Clock).Status);
@@ -210,6 +213,9 @@ public sealed class TaskRoutingPublicationRaceTests : IDisposable
             Assert.Equal(ModelIds.ClaudeOpus55, root.GetProperty("model").GetString());
             Assert.Equal("high", root.GetProperty("thinkingLevel").GetString());
             Assert.Equal("hard", root.GetProperty("pinMode").GetString());
+            var chosenAt = root.GetProperty("nextRoundRouteSetAt").GetDateTime();
+            Assert.Equal(DateTimeKind.Utc, chosenAt.Kind);
+            Assert.Equal(chosenAt, fixture.Scanner.FindPublishedJob("routing", fixture.WatchPath)?.NextRoundRouteSetAt);
             Assert.True(root.GetProperty("modelExplicit").GetBoolean());
             Assert.Equal("", root.GetProperty("sessionName").GetString());
         }
@@ -221,6 +227,58 @@ public sealed class TaskRoutingPublicationRaceTests : IDisposable
         Assert.Equal(ModelIds.ClaudeOpus55, recorded.Details["toModel"]);
         Assert.Equal("preference", recorded.Details["fromPinMode"]);
         Assert.Equal("hard", recorded.Details["toPinMode"]);
+    }
+
+    [Fact]
+    public void Failed_route_write_withdraws_its_fresh_reason_and_a_retry_publishes_one_complete_choice()
+    {
+        var fixture = CreateFixture($$"""
+            {"id":"routing","key":"TST-41","title":"Routing","state":"2-ready","order":10,
+             "agent":"codex","cliType":"codex","model":"{{ModelIds.Gpt6Sol}}","thinkingLevel":"medium",
+             "sessionName":"existing"}
+            """);
+        var timeline = new TimelineLog(NullLogger<TimelineLog>.Instance);
+        var writer = new RefuseFirstRouteWrite(fixture.Folder);
+        var mutations = Mutations(fixture, timeline: timeline, writer: writer);
+        CardRouteWrite Apply() => mutations.SetJobRoute("routing", CliTypes.Claude, ModelIds.ClaudeOpus55,
+            "high", "preference", fixture.WatchPath);
+        var original = File.ReadAllText(fixture.TaskPath);
+
+        Assert.Equal(CardRouteWriteStatus.Refused, Apply().Status);
+        Assert.True(writer.SawFreshReason);
+        Assert.Equal(original, File.ReadAllText(fixture.TaskPath));
+        Assert.Null(SessionContinuationLedgerStore.PeekFreshReason(fixture.Folder));
+        Assert.DoesNotContain(timeline.ReadAll(fixture.Folder), row => row.Kind == TimelineEventKinds.RouteChanged);
+
+        Assert.Equal(CardRouteWriteStatus.Applied, Apply().Status);
+        var published = fixture.Scanner.FindPublishedJob("routing", fixture.WatchPath)!;
+        Assert.NotNull(published.NextRoundRouteSetAt);
+        Assert.Equal(ModelIds.ClaudeOpus55, published.Model);
+        Assert.Equal(SessionContinuationLedgerStore.RouteProviderChangedReason,
+            SessionContinuationLedgerStore.PeekFreshReason(fixture.Folder));
+        Assert.Single(timeline.ReadAll(fixture.Folder), row => row.Kind == TimelineEventKinds.RouteChanged);
+
+        Assert.True(mutations.SetJobThinkingLevel("routing", "high", fixture.WatchPath));
+        Assert.Equal(published.NextRoundRouteSetAt,
+            fixture.Scanner.FindPublishedJob("routing", fixture.WatchPath)?.NextRoundRouteSetAt);
+        Assert.True(mutations.SetJobThinkingLevel("routing", "medium", fixture.WatchPath));
+        Assert.Null(fixture.Scanner.FindPublishedJob("routing", fixture.WatchPath)?.NextRoundRouteSetAt);
+    }
+
+    private sealed class RefuseFirstRouteWrite(string folder) : IAtomicJsonFileWriter
+    {
+        public bool SawFreshReason { get; private set; }
+
+        public void Write(string path, string content)
+        {
+            if (!SawFreshReason)
+            {
+                SawFreshReason = SessionContinuationLedgerStore.PeekFreshReason(folder)
+                    == SessionContinuationLedgerStore.RouteProviderChangedReason;
+                throw new IOException("Injected route publication failure.");
+            }
+            new AtomicJsonFileWriter().ReplaceExisting(path, content);
+        }
     }
 
     [Fact]
@@ -263,6 +321,9 @@ public sealed class TaskRoutingPublicationRaceTests : IDisposable
 
         Route(CliTypes.Codex, ModelIds.Gpt62Sol);
         Assert.Null(Reason());
+        var changed = fixture.Scanner.FindPublishedJob("routing", fixture.WatchPath)!;
+        Assert.Null(CodingSelectionCalls.ContinuationFor(changed));
+        Assert.Null(CodingSelectionCalls.PreviousSession(changed, fixture.Folder));
         Route(CliTypes.Claude, ModelIds.ClaudeOpus55);
         Assert.Equal("route-provider-changed", Reason());
         // The session is still the Codex one, so a second Claude route stays fresh.
@@ -344,11 +405,11 @@ public sealed class TaskRoutingPublicationRaceTests : IDisposable
     }
 
     private static TaskMutationService Mutations(Fixture fixture, AttemptAuthorityService? authority = null,
-        TimelineLog? timeline = null) => new(fixture.Scanner,
+        TimelineLog? timeline = null, IAtomicJsonFileWriter? writer = null) => new(fixture.Scanner,
         new ClientIdentityStore(fixture.Config, NullLogger<ClientIdentityStore>.Instance),
         new ProjectRegistry(fixture.Config, NullLogger<ProjectRegistry>.Instance),
         new TaskChangeNotifier(NullLogger<TaskChangeNotifier>.Instance),
-        NullLogger<TaskMutationService>.Instance, timeline: timeline, routingAuthority: authority);
+        NullLogger<TaskMutationService>.Instance, timeline: timeline, routingAuthority: authority, fileWriter: writer);
 
     private sealed class Fixture(IConfiguration config, WatcherRaceScanner scanner,
         string watchPath, string folder, string taskPath)

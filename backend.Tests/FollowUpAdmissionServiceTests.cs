@@ -789,6 +789,10 @@ public sealed class FollowUpAdmissionServiceTests : IDisposable
 
         var failure = await Assert.ThrowsAsync<TaskOperationException>(Continue);
         Assert.Equal(500, failure.Status);
+        var published = Build().Scanner.FindJob(slug, _watchPath)!;
+        Assert.Equal((CliTypes.Codex, ModelIds.Gpt62Sol, "high"),
+            (published.CliType, published.Model, published.ThinkingLevel));
+        Assert.NotNull(published.NextRoundRouteSetAt);
         Assert.Null(ReadIntent(folder));
         Assert.NotNull(QuotaFallbackMarker.TryRead(folder));
         Assert.False(Directory.Exists(Path.Combine(_watchPath, TaskStates.Ready, slug)));
@@ -800,6 +804,7 @@ public sealed class FollowUpAdmissionServiceTests : IDisposable
         var recovered = Build().Scanner.FindJob(slug, _watchPath)!;
         Assert.Equal((CliTypes.Codex, ModelIds.Gpt62Sol, "high"),
             (recovered.CliType, recovered.Model, recovered.ThinkingLevel));
+        Assert.NotNull(recovered.NextRoundRouteSetAt);
         Assert.True(recovered.PendingIntent?.UseCardRoute);
         Assert.Equal("Check the round.", recovered.PendingIntent!.Prompt);
     }

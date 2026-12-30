@@ -1,5 +1,6 @@
 using System.Text.Json;
 using AgentStudio.Runner;
+using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Shared;
 using Xunit;
 
@@ -22,7 +23,162 @@ public sealed class CodingSelectionContinuationTests
             PinMode = pinMode,
             PendingIntent = useCardRoute is null ? null : new PendingIntent { UseCardRoute = useCardRoute.Value },
         };
-        Assert.Equal(expected, CodingSelectionCalls.HasHardPin(card));
+        Assert.Equal(expected, CodingRoutePolicy.HasHardPin(card));
+    }
+
+    [Theory]
+    [InlineData(-1, "id", "codex", "sol", "high", false)]
+    [InlineData(0, "id", "codex", "sol", "high", true)]
+    [InlineData(1, null, "codex", "sol", "high", false)]
+    [InlineData(1, " ", "codex", "sol", "high", false)]
+    [InlineData(1, "id", null, "sol", "high", false)]
+    [InlineData(1, "id", "claude", "sol", "high", false)]
+    [InlineData(1, "id", "codex", null, "high", false)]
+    [InlineData(1, "id", "codex", "other", "high", false)]
+    [InlineData(1, "id", "codex", "sol", "medium", false)]
+    [InlineData(1, "id", "codex", "sol", "high", true)]
+    public void Capture_requires_a_valid_session_and_the_selected_route(int offset, string? id,
+        string? cli, string? model, string? thinking, bool expected)
+    {
+        var card = new TaskInfo { CliType = "codex", Model = "sol", ThinkingLevel = "high",
+            NextRoundRouteSetAt = DateTime.UnixEpoch };
+        var at = DateTime.UnixEpoch.AddTicks(offset);
+        Assert.Equal(expected, CodingRoutePolicy.CapturedOnRoute(card, at, id, cli, model, thinking));
+        Assert.False(CodingRoutePolicy.CapturedOnRoute(card with { NextRoundRouteSetAt = null },
+            at, id, cli, model, thinking));
+    }
+
+    [Fact]
+    public void Unknown_provider_cannot_fulfil_a_Claude_choice_via_normalization()
+    {
+        var card = new TaskInfo { CliType = "claude", Model = "opus", NextRoundRouteSetAt = DateTime.UnixEpoch };
+        Assert.False(CodingRoutePolicy.CapturedOnRoute(card, DateTime.UnixEpoch, "session", "remote-runner", "opus", null));
+    }
+
+    [Theory]
+    [InlineData("hard", false, false, false, false, "chosen", false)]
+    [InlineData("preference", true, false, false, false, "chosen", false)]
+    [InlineData("preference", false, true, true, false, "fallback", false)]
+    [InlineData("hard", false, true, true, false, "chosen", false)]
+    [InlineData("preference", false, false, true, false, "chosen", false)]
+    [InlineData("preference", false, false, false, true, "temporary", false)]
+    [InlineData("preference", false, false, false, false, "temporary", true)]
+    public void Selection_resolves_all_overrides_before_offering_the_session(
+        string pin, bool explicitRound, bool rejection, bool awaiting, bool fresh, string model, bool continues)
+    {
+        var card = new TaskInfo
+        {
+            CliType = "codex", Model = "chosen", PinMode = pin, ModelExplicit = false,
+            PreferenceModel = "temporary", PreferenceExpiresAt = DateTime.UnixEpoch.AddDays(1),
+            PendingIntent = new PendingIntent
+            {
+                UseCardRoute = explicitRound,
+                ModelFallback = rejection ? new ModelFallbackInfo("chosen", "fallback", "provider-rejection") : null,
+            },
+        };
+        var last = new SelectionContinuation("claude", "earlier", "high");
+        var request = CodingRoutePolicy.Request(card, "project", DateTime.UnixEpoch, last, awaiting, fresh);
+        Assert.Equal(model, request.Pins.Model);
+        Assert.Equal(continues ? last : null, request.Continuation);
+        Assert.Equal(awaiting || rejection && pin != "hard", request.IsExplicitPin);
+    }
+
+    [Theory]
+    [InlineData("provider-rejection", "refused the previous model")]
+    [InlineData("model-capacity", "at capacity")]
+    [InlineData("quota-cap", "reached its quota")]
+    [InlineData("quota", "reached its quota")]
+    [InlineData("reason from the operator", "reason from the operator")]
+    public void Route_detail_reports_the_applied_switch(string code, string reason)
+    {
+        var card = new TaskInfo
+        {
+            CliType = "codex", Model = "requested", ThinkingLevel = "medium",
+            PendingIntent = new PendingIntent { ModelFallback = new ModelFallbackInfo("requested", "actual", code) },
+        };
+        var detail = CodingRoutePolicy.RouteChange(card, "claude", "actual", "high", null);
+        Assert.Contains("claude / actual / high", detail);
+        Assert.Contains(reason, detail);
+        Assert.Null(CodingRoutePolicy.RouteChange(card, "codex", "requested", "medium", null));
+    }
+
+    [Fact]
+    public void A_torn_ledger_cannot_authorize_resume_even_after_a_matching_row()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "torn-ledger-" + Guid.NewGuid().ToString("N"));
+        var card = new TaskInfo { FolderPath = folder, CliType = "codex", Model = "chosen",
+            NextRoundRouteSetAt = DateTime.UnixEpoch };
+        try
+        {
+            SessionContinuationLedgerStore.Append(folder, new SessionContinuationLedgerEntry(
+                "chosen", "TST-1", "codex", "repo", "worktree", "branch", null, null, null, null,
+                "session", "fresh-run", null, false, 0, null, null, null, null, null,
+                DateTime.UnixEpoch, Model: card.Model));
+            File.AppendAllText(Path.Combine(folder, SessionContinuationLedgerStore.LedgerFileName), "{");
+            Assert.True(CodingSelectionCalls.AwaitingRoundSession(card));
+            Assert.Null(CodingSelectionCalls.ContinuationFor(card));
+            Assert.Null(CodingSelectionCalls.PreviousSession(card, folder));
+        }
+        finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
+    }
+
+    [Fact]
+    public void Only_a_captured_session_on_the_chosen_route_releases_the_next_round_choice()
+    {
+        var folder = Path.Combine(Path.GetTempPath(), "round-choice-" + Guid.NewGuid().ToString("N"));
+        var chosenAt = DateTime.UnixEpoch.AddDays(1);
+        var card = new TaskInfo
+        {
+            FolderPath = folder, CliType = "codex", Model = "gpt-6.2-sol", ThinkingLevel = "high",
+            NextRoundRouteSetAt = chosenAt, PreferenceModel = "old-preference", PreferenceExpiresAt = chosenAt.AddDays(1),
+        };
+        var session = new SessionContinuationLedgerEntry("earlier", "TST-1", "codex", "repo", "worktree",
+            "branch", null, null, null, null, "session", "fresh-run", null, false, 0, null, null, null,
+            null, null, chosenAt.AddMinutes(-1), Model: card.Model, ThinkingLevel: "high");
+        SelectionRequest Launch(TaskInfo info) => CodingSelectionCalls.For(info, "project", 0, chosenAt, null).Request;
+        try
+        {
+            SessionContinuationLedgerStore.Append(folder, session);
+            Assert.Null(Launch(card).Continuation);
+            Assert.Equal(card.Model, Launch(card).Pins.Model);
+            Assert.Equal(card.Model, Launch(card with { NextRoundRouteSetAt = null }).Continuation?.SessionModel);
+            var later = session with { RecordedAtUtc = chosenAt.AddHours(1) };
+            Assert.Null(CodingSelectionCalls.PreviousSession(card, folder));
+            SessionContinuationLedgerStore.Append(folder, later with { AttemptId = "empty", CapturedSessionId = null });
+            Assert.Null(Launch(card).Continuation);
+            var fallback = new ModelFallbackInfo(card.Model!, "claude-opus-5-6", "quota", "claude", "medium");
+            var pending = card with { PendingIntent = new PendingIntent { ModelFallback = fallback } };
+            Assert.Equal(("claude", fallback.To, "medium"),
+                (Launch(pending).Pins.CliType, Launch(pending).Pins.Model, Launch(pending).Pins.ThinkingLevel));
+            Assert.Null(Launch(pending).Continuation);
+            Assert.Contains("reached its quota", CodingRoutePolicy.RouteChange(pending, "claude",
+                fallback.To, "medium", null));
+            var pinnedFallback = Launch(pending with { PinMode = "hard" });
+            Assert.Equal(SelectionPinMode.Hard, pinnedFallback.Pins.Mode);
+            Assert.Equal(card.Model, pinnedFallback.Pins.Model);
+            var refusal = pending with
+            {
+                PendingIntent = new PendingIntent { ModelFallback = fallback with { Reason = "provider-rejection" } },
+            };
+            Assert.Equal(fallback.To, Launch(refusal).Pins.Model);
+            Assert.Contains("refused the previous model", CodingRoutePolicy.RouteChange(refusal, "claude",
+                fallback.To, "medium", null));
+            var switched = later with { AttemptId = "fallback", Provider = "claude", Model = fallback.To };
+            SessionContinuationLedgerStore.Append(folder, switched);
+            Assert.Null(Launch(card).Continuation);
+            SessionContinuationLedgerStore.Append(folder, later with { AttemptId = "chosen" });
+            Assert.Equal(new SelectionContinuation("codex", card.Model, "high"), Launch(card).Continuation);
+            Assert.Equal("chosen", CodingSelectionCalls.PreviousSession(card, folder)?.AttemptId);
+            Assert.Null(Launch(pending).Continuation);
+            Assert.Equal(fallback.To, Launch(pending).Pins.Model);
+            SessionContinuationLedgerStore.Append(folder, switched with { AttemptId = "later-fallback" });
+            Assert.Equal(fallback.To, Launch(card).Continuation?.SessionModel);
+            var pinned = Launch(card with { PinMode = "hard" });
+            Assert.Null(pinned.Continuation);
+            Assert.Equal(SelectionPinMode.Hard, pinned.Pins.Mode);
+            Assert.Equal(card.Model, pinned.Pins.Model);
+        }
+        finally { if (Directory.Exists(folder)) Directory.Delete(folder, true); }
     }
 
     [Theory]
@@ -43,6 +199,11 @@ public sealed class CodingSelectionContinuationTests
                 CliType = "claude", Model = "claude-sonnet-5", ThinkingLevel = "high",
                 PinMode = hardPin ? "hard" : "preference" };
             var continuation = CodingSelectionCalls.ContinuationFor(info);
+            Assert.Null(CodingSelectionCalls.ContinuationFor(info with { NextRoundRouteSetAt = DateTime.UnixEpoch.AddDays(1) }));
+            var edited = info with { NextRoundRouteSetAt = DateTime.UnixEpoch, CliType = "codex",
+                Model = "gpt-6-sol", ThinkingLevel = "high" };
+            Assert.True(CodingSelectionCalls.AwaitingRoundSession(edited));
+            Assert.False(CodingSelectionCalls.AwaitingRoundSession(edited with { ThinkingLevel = "medium" }));
             if (hardPin) Assert.Null(continuation);
             else
             {

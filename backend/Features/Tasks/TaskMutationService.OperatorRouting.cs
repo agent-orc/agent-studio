@@ -47,6 +47,7 @@ public partial class TaskMutationService
                 ["thinkingLevel"] = level ?? "",
                 ["thinkingLevelExplicit"] = !string.IsNullOrWhiteSpace(thinkingLevel),
                 ["pinMode"] = pinMode,
+                ["nextRoundRouteSetAt"] = DateTime.UtcNow,
             };
             // A new CLI cannot resume the previous CLI's session.
             if (!string.Equals(cli, current.CliType, StringComparison.OrdinalIgnoreCase)) fields["sessionName"] = "";
