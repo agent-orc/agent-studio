@@ -87,4 +87,37 @@ public sealed class GitFactPolicyTests
     public void RepositoryHealth_KeepsServingTheLastGoodGenerationOnFailure(bool hasGeneration, bool restored,
         string? failure, bool fenced, string expected)
         => Assert.Equal(expected, GitRepositoryHealthPolicy.State(hasGeneration, restored, failure, fenced));
+
+    [Theory]
+    [InlineData(4, 4, true)]
+    [InlineData(4, 5, false)] // another producer published
+    [InlineData(4, 0, false)] // the store was replaced
+    public void CardRows_TrustTheKeptHashesOnlyForTheStoredGeneration(long kept, long stored, bool trusted)
+        => Assert.Equal(trusted, GitCardRowPolicy.TrustsKeptHashes(kept, stored));
+
+    [Theory]
+    [InlineData("", "a=1 b=1", "0 1", "")]
+    [InlineData("a=1 b=1", "a=1 b=1", "", "")]
+    [InlineData("a=1 b=1", "a=1 b=2 c=1", "1 2", "")]
+    [InlineData("a=1 b=1", "b=1", "", "a")]
+    [InlineData("a=1 b=1", "", "", "a b")]
+    [InlineData("a=1", "A=1", "0", "a")]
+    // A repeated key: the last row wins, also when it equals the stored one.
+    [InlineData("a=1", "a=2 a=1", "0 1", "")]
+    [InlineData("a=1", "a=1 a=2", "1", "")]
+    public void CardRows_PlanWritesNewAndChangedRowsAndDeletesTheRest(string stored, string published,
+        string writes, string deletes)
+    {
+        static (string TaskKey, string Hash)[] Rows(string text)
+            => text.Split(' ', StringSplitOptions.RemoveEmptyEntries)
+                .Select(row => row.Split('=')).Select(row => (row[0], row[1])).ToArray();
+
+        var plan = GitCardRowPolicy.Plan(
+            Rows(stored).ToDictionary(row => row.TaskKey, row => row.Hash, StringComparer.Ordinal), Rows(published));
+
+        Assert.Equal(writes, string.Join(' ', plan.Writes));
+        Assert.Equal(deletes, string.Join(' ', plan.Deletes.Order(StringComparer.Ordinal)));
+        Assert.Equal(Rows(published).GroupBy(row => row.TaskKey).ToDictionary(row => row.Key, row => row.Last().Hash),
+            plan.Hashes);
+    }
 }
