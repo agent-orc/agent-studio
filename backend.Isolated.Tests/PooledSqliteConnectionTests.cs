@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.TestSupport;
 using Microsoft.Data.Sqlite;
 using Xunit;
