@@ -1066,7 +1066,8 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
 
         // The dedicated host's own condition says more and stays; the state then names load, memory or slot.
         foreach (var reason in new[] { "load/core 1.65, above the limit of 1.50", "memory available 10%",
-                     "coding slots 5/5 in use, no free coding slot" })
+                     "coding slots 5/5 in use, no free coding slot",
+                     "container is busy: 2 coding cards running, the check needs an empty container" })
         {
             await GrantAsync(heavy, asking);
             using (var observed = await heavy.PostAsJsonAsync(route + "/window", observation with { AdmissionReason = reason, HostId = "forged" }))
@@ -1086,6 +1087,15 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
         Advance(TimeSpan.FromMinutes(5));
         await RefusedAsync();
         Advance(TimeSpan.FromSeconds(1));
+        await GrantAsync(normal, request);
+        await ReleaseAsync(normal);
+
+        // A busy container yields with a placement-only claim on the same window.
+        await GrantAsync(heavy, asking);
+        await ReleaseAsync(heavy);
+        await RefusedAsync();
+        await GrantAsync(heavy, asking with { Dedicated = false, OccupiedSlots = 2 });
+        await ReleaseAsync(heavy);
         await GrantAsync(normal, request);
         await ReleaseAsync(normal);
 

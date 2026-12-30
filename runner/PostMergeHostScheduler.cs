@@ -37,8 +37,16 @@ public static class PostMergeCodingShare
 /// </summary>
 public static class PostMergeCodingAdmission
 {
-    public static string? Share(CoverageHostLoad host, int maxSlots)
-        => PostMergeCodingShare.Refusal(host.ReservableSlots, maxSlots);
+    public static string? Share(CoverageHostLoad host, int maxSlots, bool requiresEmptyContainer = false)
+    {
+        var occupied = host.ReservableSlots;
+        if (requiresEmptyContainer && !PostMergeSchedulingPolicy.ContainerIdle(occupied))
+        {
+            var cards = occupied == 1 ? "coding card" : "coding cards";
+            return FormattableString.Invariant($"container is busy: {occupied} {cards} running, the check needs an empty container");
+        }
+        return PostMergeCodingShare.Refusal(occupied, maxSlots);
+    }
 
     /// <summary>Slot ceiling and load, which a due window is promoted past.</summary>
     public static string? SlotsOrLoad(CoverageHostLoad host, int maxSlots,
@@ -55,9 +63,9 @@ public static class PostMergeCodingAdmission
 
     /// <summary>What a due window waits for, from the host sample its admission was decided on.</summary>
     internal static PostMergeCapacityWait Wait(string? condition, CoverageHostLoad host, int maxSlots, bool memoryRefuses,
-        double maxLoadPerCore = PostMergeClaimProtocol.MaxLoadPerCore)
+        double maxLoadPerCore = PostMergeClaimProtocol.MaxLoadPerCore, bool requiresEmptyContainer = false)
         => new(condition ?? "coding host has no execution capacity",
-            OtherRefuses: memoryRefuses || Share(host, maxSlots) is not null
+            OtherRefuses: memoryRefuses || Share(host, maxSlots, requiresEmptyContainer) is not null
                 || PostMergeSchedulingPolicy.CodingSlotsFull(host.ReservableSlots, maxSlots),
             LoadRefuses: PostMergeSchedulingPolicy.LoadAboveLimit(host.LoadPerCore, maxLoadPerCore));
 }
@@ -82,8 +90,9 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
     internal Action<string?>? CodingCapacityReserved { get; init; }
     internal Func<string?>? MemoryRefusal { get; init; }
     internal Func<string, CancellationToken, Task<(int ExitCode, bool TimedOut, string Output)>>? CommandExecutor { get; init; }
-    /// <summary>AGT-5583: a dedicated host keeps the window's place but never closes coding slots for it.</summary>
     private readonly bool _dedicated = hostOptions?.PostMergeDedicated == true;
+    private readonly bool _reservesCodingCapacity = PostMergeSchedulingPolicy.ReservesCodingCapacity(
+        hostOptions?.PostMergeDedicated == true, hostOptions?.CheckContainer is not null);
     private readonly double _maxLoadPerCore = hostOptions?.PostMergeMaxLoadPerCore ?? PostMergeClaimProtocol.MaxLoadPerCore;
     private string? _waitingProject;
     private string? _waitingCondition;
@@ -265,7 +274,7 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
             {
                 if (YieldedProject() is not null) return;
                 _waitingProject = projectId;
-                _reservedSince = _dedicated ? null : clock.GetUtcNow();
+                _reservedSince = _reservesCodingCapacity ? clock.GetUtcNow() : null;
             }
             // The current sample counts first: a slot condition that refuses again restarts the load wait.
             if (_waitingProject == projectId)
@@ -279,7 +288,7 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
         }
     }
 
-    private void PublishReservation() => CodingCapacityReserved?.Invoke(_dedicated ? null : _waitingCondition);
+    private void PublishReservation() => CodingCapacityReserved?.Invoke(_reservedSince is null ? null : _waitingCondition);
 
     /// <summary>Releases the reservation now, of any project when <paramref name="projectId"/> is null.</summary>
     private void ReleaseReservation(string? projectId)
@@ -375,8 +384,6 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
         var placementOnly = activeProjectId is not null;
         var activeRunRefusal = placementOnly ? $"run of {activeProjectId} active" : null;
         if (activeKind == "nightly") activeRunRefusal = $"nightly run of {activeProjectId} active";
-        if (activeRunRefusal is not null && _dedicated)
-            activeRunRefusal = $"{PostMergeClaimProtocol.DedicatedHostWait(hostOptions!.Hostname)}: {activeRunRefusal}";
         if (!System.Text.RegularExpressions.Regex.IsMatch(project.ProjectId, "^PROJ-[0-9]{3,}$"))
             throw new IOException("Post-merge target has an invalid stable project ID.");
 
@@ -433,6 +440,14 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
                 },
             };
 
+        var planRefused = hostOptions?.CheckContainer?.RefusedProject == project.ProjectId;
+        // The poll can reach the bound before the watchdog. Yield before renewing the dedicated request.
+        if (_dedicated) YieldOverdueReservation();
+        var dedicated = PostMergeSchedulingPolicy.RequestsDedicatedWindow(
+            _dedicated, planRefused, YieldedProject() == project.ProjectId);
+        if (activeRunRefusal is not null && dedicated)
+            activeRunRefusal = $"{PostMergeClaimProtocol.DedicatedHostWait(hostOptions!.Hostname)}: {activeRunRefusal}";
+
         var worker = Command(mode, output);
         // Also beside another project's run: the owner lets this host deliver a stored result (AGT-5652).
         journal = worker.RecoveryJournal();
@@ -441,10 +456,8 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
         if (nightly && journal is not null && journal.Started.Kind != mode) return ProjectOutcome.None;
 
         var load = probeHost();
-        var planRefused = hostOptions?.CheckContainer?.RefusedProject == project.ProjectId;
         var capacityUnavailable = planRefused
-            || hostOptions?.CheckContainer is not null && !PostMergeSchedulingPolicy.ContainerIdle(load.ReservableSlots)
-            || PostMergeCodingAdmission.Share(load, maxSlots()) is not null
+            || PostMergeCodingAdmission.Share(load, maxSlots(), hostOptions?.CheckContainer is not null) is not null
             || PostMergeCodingAdmission.SlotsOrLoad(load, maxSlots(), _maxLoadPerCore) is not null
             || MemoryRefusal?.Invoke() is not null;
         var term = PostMergeLeaseTerm.Send(clock, PostMergeClaimProtocol.GrantDuration);
@@ -453,7 +466,7 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
                 load.LoadPerCore, journal?.Owner)
             {
                 PlacementOnly = placementOnly || capacityUnavailable,
-                MaxLoadPerCore = _maxLoadPerCore, Dedicated = _dedicated && !planRefused,
+                MaxLoadPerCore = _maxLoadPerCore, Dedicated = dedicated,
             }, token), ct);
         if (response.StatusCode is HttpStatusCode.NoContent or HttpStatusCode.NotFound)
         {

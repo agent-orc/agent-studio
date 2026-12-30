@@ -219,7 +219,7 @@ public sealed class PostMergeRunCommand
     private double MaxLoadPerCore => _hostOptions?.PostMergeMaxLoadPerCore ?? PostMergeClaimProtocol.MaxLoadPerCore;
 
     private string? CodingRefusal(CoverageHostLoad host) => MemoryRefusal?.Invoke()
-        ?? PostMergeCodingAdmission.Share(host, _options.MaxSlots)
+        ?? PostMergeCodingAdmission.Share(host, _options.MaxSlots, Container is not null)
         ?? (host.ReservableSlots >= _options.MaxSlots
             ? $"coding slots {host.ReservableSlots}/{_options.MaxSlots} in use, no free coding slot" : null);
 
@@ -227,7 +227,7 @@ public sealed class PostMergeRunCommand
         => PriorityNightly ? AdmissionRefusal(host) : CodingRefusal(host);
 
     private string? AdmissionRefusal(CoverageHostLoad host) => MemoryRefusal?.Invoke()
-        ?? PostMergeCodingAdmission.Share(host, _options.MaxSlots)
+        ?? PostMergeCodingAdmission.Share(host, _options.MaxSlots, Container is not null)
         ?? PostMergeCodingAdmission.SlotsOrLoad(host, _options.MaxSlots, MaxLoadPerCore);
 
     private async Task<int> ExecuteClaimedAsync(CancellationToken ct, bool observeOnly, bool placementOnly,
@@ -265,7 +265,7 @@ public sealed class PostMergeRunCommand
                     var load = _probeHost();
                     OnRunNeedsCodingCapacity?.Invoke(PostMergeCodingAdmission.Wait(
                         PlacementOnlyReason ?? AdmissionRefusal(load), load, _options.MaxSlots,
-                        MemoryRefusal?.Invoke() is not null, MaxLoadPerCore) with { RecoveryRunId = _journal.Started.Id });
+                        MemoryRefusal?.Invoke() is not null, MaxLoadPerCore, Container is not null) with { RecoveryRunId = _journal.Started.Id });
                     return 0;
                 }
                 using var recovery = StartContainerCheck();
@@ -303,7 +303,7 @@ public sealed class PostMergeRunCommand
         // but never past the coding share: a suite started beside a full coding
         // host is what pushed the host into swap on 27.11.2026.
         var codingShareReason = _options.GateExecution
-            ? null : PostMergeCodingAdmission.Share(host, _options.MaxSlots);
+            ? null : PostMergeCodingAdmission.Share(host, _options.MaxSlots, Container is not null);
         var memoryReason = _options.GateExecution ? null : MemoryRefusal?.Invoke();
         admissionReason = memoryReason ?? codingShareReason ?? admissionReason;
         if (placementOnly) admissionReason = PlacementOnlyReason ?? admissionReason ?? "coding host has no execution capacity";
@@ -454,7 +454,7 @@ public sealed class PostMergeRunCommand
                 : PriorityNightly && admissionReason is not null;
             if (waitingForCapacity && destination?.Executor == "run")
                 OnRunNeedsCodingCapacity?.Invoke(PostMergeCodingAdmission.Wait(
-                    admissionReason, host, _options.MaxSlots, memoryReason is not null, MaxLoadPerCore));
+                    admissionReason, host, _options.MaxSlots, memoryReason is not null, MaxLoadPerCore, Container is not null));
         }
         var promoted = _options.Mode == "window"
             && (fresh || PostMergeSchedulingPolicy.DeadlineReached(windowOpened, windowMinutes, now));
@@ -508,7 +508,7 @@ public sealed class PostMergeRunCommand
                 await ObserveWindow(tip, windowOpened, _clock.GetUtcNow(), windowMinutes, refusal, ct);
             if (_options.Mode == "window" || PriorityNightly)
                 OnRunNeedsCodingCapacity?.Invoke(PostMergeCodingAdmission.Wait(refusal, admissionHost, _options.MaxSlots,
-                    MemoryRefusal?.Invoke() is not null, MaxLoadPerCore));
+                    MemoryRefusal?.Invoke() is not null, MaxLoadPerCore, Container is not null));
             return 0;
         }
         using var check = StartContainerCheck();
