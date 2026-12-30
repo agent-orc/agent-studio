@@ -70,4 +70,28 @@ public sealed class GitPipeDrainThreadsTests
         release.Set();
         Assert.Equal(Enumerable.Range(0, count), await Task.WhenAll(drains).WaitAsync(Deadline));
     }
+
+    // AGT-5717: a drain thread that inherits its caller's context keeps the
+    // caller's host in memory while it is idle.
+    [Fact]
+    public async Task A_new_drain_thread_does_not_inherit_the_context_of_its_caller()
+    {
+        // More than the threads other tests can have left idle, so some are new.
+        const int count = 64;
+        var context = new AsyncLocal<string?> { Value = "caller" };
+        using var allStarted = new CountdownEvent(count);
+        using var release = new ManualResetEventSlim();
+        var drains = Enumerable.Range(0, count).Select(_ => GitPipeDrainThreads.Run(() =>
+        {
+            var inherited = context.Value;
+            allStarted.Signal();
+            release.Wait();
+            return inherited;
+        })).ToArray();
+
+        var started = allStarted.Wait(Deadline);
+        release.Set();
+        Assert.True(started, $"{allStarted.CurrentCount} drains never started");
+        Assert.All(await Task.WhenAll(drains).WaitAsync(Deadline), Assert.Null);
+    }
 }

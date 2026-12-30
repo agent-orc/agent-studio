@@ -70,10 +70,9 @@ public sealed class ProjectSkillPinStore(IConfiguration configuration)
     {
         if (_path is null) throw new InvalidOperationException("Skill pins require the installation task repository.");
         Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-        var connection = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = _path }.ToString());
+        var connection = PooledSqliteConnection.Open(new SqliteConnectionStringBuilder { DataSource = _path }.ToString());
         try
         {
-            connection.Open();
             using var schema = Command(connection, Schema);
             schema.ExecuteNonQuery();
             return connection;
