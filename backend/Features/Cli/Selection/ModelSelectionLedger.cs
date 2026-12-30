@@ -71,6 +71,7 @@ public sealed class LoggingModelSelectionLedger : IModelSelectionLedger
             ReturnToPrimaryAt = entry.ReturnToPrimaryAt is { } returnAt
                 ? new DateTimeOffset(DateTime.SpecifyKind(returnAt, DateTimeKind.Utc)) : null,
             ClosesId = entry.ClosesId,
+            EffortDial = entry.EffortDial,
             DistributionMoveId = entry.DistributionMoveId,
             NearbyResetWait = entry.NearbyResetWait,
             AdmissionOutcome = entry.AdmissionOutcome?.ToString().ToLowerInvariant(),
@@ -94,6 +95,7 @@ public sealed class LoggingModelSelectionLedger : IModelSelectionLedger
         null, entry.ReturnToPrimaryAt?.UtcDateTime)
     {
         QuotaSubscriptionKey = entry.Quota?.SubscriptionKey,
-        AccountQuota = entry.AccountQuota
+        AccountQuota = entry.AccountQuota,
+        EffortDial = entry.EffortDial
     };
 }

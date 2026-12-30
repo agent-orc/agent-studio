@@ -20,6 +20,32 @@ The events route sorts by `at` descending, then `id` descending. Pages contain u
 
 Each effective route has `consumer`, nullable `stepId`, `configured` (`cliType`, nullable `model`, nullable `thinkingLevel`), nullable `effective` with the same shape, `rule`, and nullable `reason`. `effective: null` means admission would wait. An unknown `pipelineType` returns HTTP 400 with `{ "error": "Unknown pipelineType." }`. This is a read-only projection and does not create a ledger event.
 
+### One-shot summary routing
+
+`PUT /api/model-selection/policy/consumers/one-shot` accepts
+`{"route":"token-economy"}` and returns the full updated policy. This is the
+shipped default. The route applies to `one-shot` and its named consumers, including
+titles, summaries, tags and classification. The handler returns HTTP 400 for an unknown one-shot route,
+for `token-economy` on other consumers, or for `token-economy` combined with
+an explicit primary or fallback array. To pin a model,
+send a `primary` with `cli`, `model` and optional `thinking` in place of the route.
+Project and explicit step selections take precedence.
+
+Studio asks Token Economy's default effort dial for `summary` at its default
+position. Claude is first. When Claude has exhausted its quota or no eligible
+execution host accepts its model, admission checks the Codex pick for the same
+class and position. Both choices go through quota and host checks.
+In `GET /api/model-selection/effective`, the `one-shot` row with a null `stepId`
+and the named one-shot rows show the resolved primary under `configured`.
+The admitted CLI, model and level appear under `effective`, which is null while waiting.
+
+The first read of a stored `one-shot` primary naming `claude-haiku-4-5` replaces
+that primary with the route and increments `revision` once. The operator audit
+records `one-shot-policy-migrated` with the previous model, route and revision.
+The selection ledger records a `policy-migrated` event for `one-shot`.
+Other stored primaries stay in place, including Haiku 5.5. Later owner edits survive restart, including a new explicit
+choice of Haiku 4.5.
+
 ### Team member category routing
 
 `teamMemberCategories` lists the exact tier names published by the installed
@@ -173,6 +199,12 @@ Each missing-equivalence entry has `consumer`, nullable `stepId`, `preferred` (a
 `POST /api/model-selection/events` accepts one `ModelSelectionEvent` JSON object. `id`, `kind`, and `consumer` must be nonempty; otherwise the route returns HTTP 400 with `{ "error": "Missing selection event fields." }`. On a valid request it returns HTTP 200 with `{ "added": boolean, "id": string }`. A repeated `id` returns `added: false`, including an ID absorbed into a collapsed waiting event. Identical waiting events for one card on the same UTC day collapse into one stored event with an incremented `count` and `collapsedIds`.
 
 The base event fields are `id`, `at` (UTC timestamp), `kind`, `consumer`, optional `host`, `project`, `pipelineType`, `stepId`, `taskKey`, `attemptId`, `round`, `from`, `to`, `rule`, `reason`, `evidence`, `quota`, `equivalence`, `returnToPrimaryAt`, `closesId`, `pricePerMTok`, and `count`. `from` and `to` each contain `cliType`, `model`, and `thinkingLevel`. `evidence` contains `excerpt` and `classifierKind`; the writer redacts secrets and truncates the excerpt to 300 characters. `quota` contains `provider`, `window`, `usedPct`, `capPct`, `projectedPct`, `resetAt`, `snapshotAgeSeconds`, and the `windowPaces` map for the primary provider. `equivalence` contains `capabilityClass`, `catalogueVersion`, and `source`. `pricePerMTok` contains `from` and `to`. The kinds are `switched`, `waiting`, `refused`, `returned`, `health-marked`, `health-cleared`, and `operator-switch`. A closing event identifies the open event with `closesId`.
+
+For a dial selection, `GET /api/model-selection/events` includes an optional
+`effortDial` object with `libraryVersion` (Token Economy package version),
+`workClass` (`summary`), `position` (integer) and `rung` (published rung ID).
+The rung follows the selected provider, including a switch to Codex.
+Older events and explicit model selections may omit this object.
 
 Execution tracking adds `selected`, `started` and `executed` kinds and these fields:
 

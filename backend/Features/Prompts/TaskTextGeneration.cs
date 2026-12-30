@@ -47,15 +47,17 @@ internal sealed class TaskTextGeneration(
         return text;
     }
 
-    private string ResolveModel()
+    private string? ConfiguredModel()
         => (options.PreferredModelKey is { } key ? configuration[key] : null)
            ?? configuration["TitleGeneration:Model"]
-           ?? configuration["ClaudeCli:SummaryModel"]
-           ?? ModelFamilyResolver.Resolve(ModelFamilies.ClaudeHaiku);
+           ?? configuration["ClaudeCli:SummaryModel"];
+
+    private string ResolveModel() => ConfiguredModel() ?? ModelFamilyResolver.Resolve(ModelFamilies.ClaudeHaiku);
 
     public async Task<(bool Ok, string? Raw, string? Error)> InvokeAsync(string prompt, CancellationToken ct)
     {
-        var model = ResolveModel();
+        var configuredModel = ConfiguredModel();
+        var model = configuredModel ?? ModelFamilyResolver.Resolve(ModelFamilies.ClaudeHaiku);
         var timeoutSeconds = options.TimeoutSeconds;
         var oneShot = oneShotRegistry?.Get("claude");
         if (oneShot != null)
@@ -67,6 +69,7 @@ internal sealed class TaskTextGeneration(
                 Source = options.Source,
                 RecordUsage = false, // GenerateAsync records the parsed result.
                 SelectionConsumer = options.SelectionConsumer,
+                IsExplicitPin = configuredModel is not null,
             }, ct).ConfigureAwait(false);
             if (!result.Ok) return (false, null, result.Error);
             var compatible = CliOneShotCompatibility.ToClaudeResultEnvelope(result, model);

@@ -8,6 +8,20 @@ public sealed class CodexExecutionModelCatalogueTests
     private static readonly DateTime Now = new(2026, 11, 28, 10, 0, 0, DateTimeKind.Utc);
 
     [Fact]
+    public void One_shot_checks_model_acceptance_across_fresh_open_hosts()
+    {
+        var codex = Host("ready", Now, Capability(CapabilityProtocol.CliExecution(CliTypes.Codex)),
+            Capability(CapabilityProtocol.ModelAcceptance(CliTypes.Codex, ModelIds.Gpt62Sol)));
+        var claude = Host("stale", Now.AddMinutes(-4),
+            Capability(CapabilityProtocol.CliExecution(CliTypes.Claude), version: "2.1.293"),
+            Capability(CapabilityProtocol.ModelAcceptance(CliTypes.Claude, ModelIds.ClaudeHaiku55)));
+        var accepts = CodexExecutionModelCatalogue.OneShotAcceptance([codex, claude], Now);
+        Assert.True(accepts!(CliTypes.Codex, ModelIds.Gpt62Sol));
+        Assert.False(accepts(CliTypes.Claude, ModelIds.ClaudeHaiku55));
+        Assert.False(accepts(CliTypes.Codex, ModelIds.Gpt62Astra));
+    }
+
+    [Fact]
     public void Fleet_advertisements_drive_availability_and_keep_older_pins_selectable()
     {
         var coding = Host("coding", Now,

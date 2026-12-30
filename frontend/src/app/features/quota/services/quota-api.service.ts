@@ -305,6 +305,11 @@ export class QuotaApiService {
   }
 
   setConsumerPolicy(consumer: string, setting: ConsumerModelPolicy) {
+    // The editor merges a primary edit into the last policy response. Send only the active choice.
+    if (consumer === 'one-shot') {
+      const explicit = setting.primary !== null || Array.isArray(setting.fallbacks);
+      setting = { ...setting, route: explicit ? null : 'token-economy' };
+    }
     return this.http.put<ModelSelectionPolicy>(
       `${this.baseUrl}/model-selection/policy/consumers/${encodeURIComponent(consumer)}`, setting);
   }

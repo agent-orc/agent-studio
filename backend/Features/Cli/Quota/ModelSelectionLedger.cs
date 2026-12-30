@@ -41,6 +41,7 @@ public sealed record ModelSelectionEvent
     public ModelSelectionEquivalence? Equivalence { get; init; }
     public DateTimeOffset? ReturnToPrimaryAt { get; init; }
     public string? ClosesId { get; init; }
+    public EffortDialEvidence? EffortDial { get; init; }
     public string? DistributionMoveId { get; init; }
     public string? ExecutionId { get; init; }
     public string? ExecutionProvider { get; init; }
@@ -111,6 +112,7 @@ public sealed class ModelSelectionLedger
                     && e.PipelineType == sanitized.PipelineType && e.StepId == sanitized.StepId
                     && e.AttemptId == sanitized.AttemptId && e.Round == sanitized.Round
                     && e.Quota?.SubscriptionKey == sanitized.Quota?.SubscriptionKey
+                    && e.EffortDial == sanitized.EffortDial
                     && e.AccountQuota == sanitized.AccountQuota
                     && e.DistributionMoveId == sanitized.DistributionMoveId
                     && e.AdmissionOutcome == sanitized.AdmissionOutcome
