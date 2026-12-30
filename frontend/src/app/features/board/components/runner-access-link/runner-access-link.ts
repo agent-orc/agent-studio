@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, Injector, computed, inject, input } from '@angular/core';
+import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { TaskState, type TaskInfo } from '../../../../models/task.model';
 import { isOwnerRemedy } from '../../../../models/remedy-action.model';
 import { AuthSessionState } from '../../../../services/auth.service';
@@ -7,6 +8,7 @@ import { RemedyNavigationService } from '../../../../services/remedy-navigation.
 /** AGT-5675: a Ready card no assigned runner may take leads the Owner to the page that allows its project. */
 @Component({
   selector: 'app-runner-access-link',
+  imports: [AppTooltipDirective],
   templateUrl: './runner-access-link.html',
   styleUrl: './runner-access-link.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
