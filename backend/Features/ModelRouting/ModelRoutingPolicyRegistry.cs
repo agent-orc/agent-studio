@@ -124,10 +124,7 @@ public sealed class ModelRoutingPolicyRegistry
             (_, _, TaskTypes.Chore, false) => "mechanical",
             _ => "feature-logic",
         };
-        var conditions = new List<string>();
-        if (critical) conditions.Add("correctness-critical");
-        if (workClass != "research" && type == TaskTypes.Chore && !DocumentationOnly(card, prompt))
-            conditions.Add("code-change");
+        var conditions = DialConditions(card, prompt, workClass, critical);
 
         var dial = EffortDial.Default;
         var provider = cli == CliTypes.Codex ? DialCli.Codex : DialCli.Claude;
@@ -165,9 +162,23 @@ public sealed class ModelRoutingPolicyRegistry
         @"\b(?:docs?|documentation|config(?:uration)?)\s*[- ]only\b|\bonly (?:touch|edit|update|change) (?:the )?(?:docs?|documentation|config(?:uration)?)\b",
         RegexOptions.IgnoreCase | RegexOptions.NonBacktracking);
 
+    internal static IReadOnlyList<string> DialConditions(TaskInfo card, string prompt, string workClass, bool critical)
+    {
+        var conditions = new List<string>();
+        if (critical) conditions.Add("correctness-critical");
+        if (workClass != "research" && TaskTypes.Normalize(card.TaskType) == TaskTypes.Chore
+            && !DocumentationOnly(card, prompt))
+            conditions.Add("code-change");
+        return conditions;
+    }
+
     private static bool DocumentationOnly(TaskInfo card, string prompt)
-        => card.Tags.Any(tag => tag is "docs-only" or "config-only" or "configuration-only")
+        => IsDocumentation(card.TaskType)
+            || card.Tags.Any(tag => IsDocumentation(tag) || tag is "config-only" or "configuration-only")
             || DocumentationScope.IsMatch(card.Title) || DocumentationScope.IsMatch(prompt);
+
+    private static bool IsDocumentation(string value)
+        => value?.Trim().ToLowerInvariant() is "docs" or "documentation" or "docs-only" or "documentation-only";
 
     public ModelRoutingRecommendation Recommend(
         string? taskType,

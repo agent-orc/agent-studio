@@ -101,6 +101,9 @@ public class CreateTaskByProjectHandleTests : IDisposable
         Assert.True(string.IsNullOrEmpty(cleared.ThinkingLevel));
         var call = AgentStudio.Runner.CodingSelectionCalls.For(cleared, Project, 0, DateTime.UnixEpoch,
             services.GetRequiredService<ModelQualificationService>());
+        Assert.False(call.Request.IsExplicitPin);
+        Assert.Null(call.Request.Continuation);
+        Assert.Equal("feature-logic", call.Qualification?.Dial?.WorkClass);
         Assert.Equal((created.Model, created.ThinkingLevel), (call.Request.Pins.Model, call.Request.Pins.ThinkingLevel));
     }
 

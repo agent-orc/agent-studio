@@ -15,11 +15,10 @@ internal static class CodingSelectionCalls
 
     internal static bool HasHardPin(TaskInfo info) => CodingRoutePolicy.HasHardPin(info);
 
-    internal static bool IsPinned(TaskInfo info)
-        => HasHardPin(info) || info.ModelExplicit && !string.IsNullOrWhiteSpace(info.Model);
+    internal static bool IsPinned(TaskInfo info) => CodingRoutePolicy.IsPinned(info);
 
     internal static ModelFallbackInfo? PendingRoute(TaskInfo info)
-        => IsPinned(info) ? null : info.PendingIntent?.ModelFallback;
+        => CodingRoutePolicy.PendingFallback(info);
 
     internal static ModelSelectionCall For(TaskInfo info, string project, int occupiedSlots,
         DateTime nowUtc, ModelQualificationService? qualification, bool preview = false)
@@ -27,12 +26,14 @@ internal static class CodingSelectionCalls
         var history = ReadHistory(info);
         var pinned = IsPinned(info);
         var pending = PendingRoute(info);
-        var continuation = CodingRoutePolicy.Continuation(info, history.Last, history.AwaitingSession, history.Fresh);
-        var prompt = new Lazy<string>(() => ProjectRunner.ReadPromptText(Path.Combine(info.FolderPath, "prompt.md")));
-        var freshStart = pending is null && continuation is null && !pinned && !history.AwaitingSession;
-        var decision = freshStart ? qualification?.ForStart(info, prompt.Value) : null;
         var request = CodingRoutePolicy.Request(info, project, nowUtc, history.Last, history.AwaitingSession,
             history.Fresh);
+        var continuation = request.Continuation;
+        var prompt = new Lazy<string>(() => ProjectRunner.ReadPromptText(Path.Combine(info.FolderPath, "prompt.md")));
+        // An automatic route edit fences off older sessions, but supplies no model of its own.
+        var freshStart = pending is null && continuation is null && !pinned
+            && (!history.AwaitingSession || info.PinMode == "auto");
+        var decision = freshStart ? qualification?.ForStart(info, prompt.Value) : null;
         if (decision is not null)
         {
             request = request with
@@ -47,7 +48,6 @@ internal static class CodingSelectionCalls
         else if (qualification is not null)
         {
             var source = pinned ? "task-override"
-                : pending is not null ? "pending-switch"
                 : continuation is not null ? "continuation"
                 : "pending-switch";
             decision = ModelQualificationDecision.Retained(info, source,

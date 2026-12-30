@@ -241,6 +241,29 @@ public sealed class ModelQualificationTests
     }
 
     [Theory]
+    [InlineData(TaskTypes.Chore, "docs")]
+    [InlineData(TaskTypes.Chore, "documentation")]
+    [InlineData(TaskTypes.Chore, "docs-only")]
+    [InlineData("documentation", null)]
+    public void DocumentationChoreUsesTheUnrestrictedMechanicalRung(string type, string? tag)
+    {
+        var card = Task("Refresh the handbook", type, false, false) with { Tags = tag is null ? [] : [tag] };
+        // The current library can return the same rung with and without the condition.
+        Assert.Empty(ModelRoutingPolicyRegistry.DialConditions(card, "Correct the examples.", "mechanical", false));
+        var pick = TokenEconomy.EffortDial.Default.Pick(50, "mechanical", TokenEconomy.DialCli.Codex);
+        var decision = Service(false).ForStart(card, "Correct the examples.")!;
+        Assert.Equal(pick.Rung.Id, decision.Dial?.RungId);
+        Assert.Equal(pick.Rung.ModelId, decision.SelectedModel);
+    }
+
+    [Fact]
+    public void CodeChoreKeepsTheCodeChangeCondition()
+    {
+        var card = Task("Adjust a script", TaskTypes.Chore, false, false) with { Tags = ["quality"] };
+        Assert.Equal(["code-change"], ModelRoutingPolicyRegistry.DialConditions(card, "", "mechanical", false));
+    }
+
+    [Theory]
     [InlineData("hard", false)]
     [InlineData("preference", true)]
     public void ExplicitRouteWinsOverPendingSwitch(string pinMode, bool modelExplicit)
@@ -257,6 +280,8 @@ public sealed class ModelQualificationTests
         var call = CodingSelectionCalls.For(card, "demo", 0, DateTime.UnixEpoch, Service(false));
         Assert.Equal((card.CliType, card.Model, card.ThinkingLevel),
             (call.Request.Pins.CliType, call.Request.Pins.Model, call.Request.Pins.ThinkingLevel));
+        Assert.Null(CodingSelectionCalls.PendingRoute(card));
+        Assert.Null(call.Request.Continuation);
         Assert.Equal("task-override", call.Qualification?.SelectionSource);
         Assert.Null(call.Qualification?.Dial);
     }

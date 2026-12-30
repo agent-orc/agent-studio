@@ -28,8 +28,9 @@ owns the models and reasoning levels. The following rows apply in order.
 | Chore | `mechanical` | `code-change` unless limited to documentation or configuration |
 | Bug or feature | `feature-logic` | Use the selected rung |
 
-A chore marked `docs-only`, `config-only` or `configuration-only`, or explicitly
-limited to those files in the title or brief, omits the code-change condition.
+A chore marked `docs`, `documentation`, `docs-only`, `documentation-only`,
+`config-only` or `configuration-only`, or explicitly limited to those files
+in the title or brief, omits the code-change condition.
 Intake writes `estimatedSize` as `large` or `small`. An absent estimate counts
 as small. A bug's baseline hard floor still applies to its feature-logic pick.
 Studio checks the selected model and level against the registry's correctness
