@@ -1,7 +1,7 @@
 import { test, expect } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
+import { dismissDevErrorDialog, setSettledTheme, setTheme } from '../helpers/theme';
 
 import { stubMockedStudioSession } from '../helpers/mocked-shell';
 test('consumer policy previews historical costs before saving and renders both themes', async ({ page }) => {
@@ -9,7 +9,7 @@ test('consumer policy previews historical costs before saving and renders both t
   const pageErrors: string[] = [];
   page.on('pageerror', error => pageErrors.push(error.message));
   const writes: unknown[] = [];
-  const consumerOverrides: Record<string, unknown> = {};
+  const consumerOverrides: Record<string, { primary: { cli: string; model: string; thinking: string | null } | null }> = {};
   let activeSwitches = [{
     id: 'switch-1', kind: 'switched', at: '2026-11-04T12:00:00Z', consumer: 'coding', project: 'alpha', taskKey: 'AGT-1',
     from: { cliType: 'claude', model: 'claude-opus-5', thinkingLevel: 'high' },
@@ -22,8 +22,9 @@ test('consumer policy previews historical costs before saving and renders both t
     const policy = {
       version: 1,
       consumers: {
-        teamMember: { category: 'Balanced', route: null, primary: null, fallbacks: null },
+        'team-member': { category: 'Balanced', route: null, primary: null, fallbacks: null },
         coding: { route: 'qualification', primary: null, fallbacks: 'catalogue' },
+        'one-shot': { route: 'token-economy', primary: null, fallbacks: 'catalogue' },
         'review-aspect': { route: null, primary: { cli: 'claude', model: 'claude-opus-5', thinking: 'high' },
           fallbacks: [{ cli: 'codex', model: 'gpt-6-sol', thinking: 'high' }] },
         ...consumerOverrides,
@@ -38,6 +39,10 @@ test('consumer policy previews historical costs before saving and renders both t
       consumerOverrides[path.split('/').pop()!] = setting;
       await route.fulfill({ json: { ...policy, consumers: { ...policy.consumers, ...consumerOverrides } } }); return;
     }
+    const pinned = consumerOverrides['one-shot']?.primary;
+    const summaryRoute = pinned
+      ? { cliType: pinned.cli, model: pinned.model, thinkingLevel: pinned.thinking }
+      : { cliType: 'claude', model: 'claude-haiku-5-5', thinkingLevel: 'low' };
     const body = path === '/api/token-pricing/route-models' ? { models: [
       { cli: 'claude', model: 'claude-opus-5', label: 'Opus 5', thinkingLevels: ['high'], price: { inputPerMillion: 5, outputPerMillion: 25 } },
       { cli: 'claude', model: 'claude-sonnet-5', label: 'Sonnet 5', thinkingLevels: ['low', 'medium', 'high'], price: { inputPerMillion: 3, outputPerMillion: 15 } },
@@ -46,9 +51,13 @@ test('consumer policy previews historical costs before saving and renders both t
         savingUsd: 23.87, savingPercent: 60, projectedWeeklySavingUsd: 23.87, unpricedActual: 0, unpricedAlternative: 0,
         coverage: 'complete', qualityCaveat: 'Model quality and retries may change. Same tokens at historical prices.',
         correctnessFloor: 'Correctness floors still apply at admission. This preview does not authorize a downgrade.' }
+      : path === '/api/develop-states' ? []
+      : path === '/api/system/restart' ? { restarting: false }
       : path === '/api/model-selection/policy' ? policy
       : path === '/api/model-selection/active' ? activeSwitches
       : path === '/api/model-selection/effective' ? { teamMemberCategories: ['Light', 'Balanced', 'Frontier'], routes: [
+        { consumer: 'one-shot', stepId: null, configured: summaryRoute, effective: summaryRoute,
+          rule: 'consumer-default', reason: null },
         { consumer: 'team-member', stepId: null,
           configured: { cliType: '', model: null, thinkingLevel: 'medium' },
           effective: { cliType: 'codex', model: 'gpt-6-luna', thinkingLevel: 'medium' },
@@ -121,6 +130,44 @@ test('consumer policy previews historical costs before saving and renders both t
   expect(writes[1]).toMatchObject({ category: 'Light', primary: null, fallbacks: null });
   await expect(teamMember).toContainText('gpt-6-luna');
   await expect(teamMember).toContainText('Newest eligible release in the Light tier.');
+  // Watch the save and refresh cycle after the mocked shell has finished loading.
+  page.on('console', message => {
+    if (message.type() === 'error') pageErrors.push(message.text());
+  });
+  const oneShot = editor.getByTestId('consumer-policy-one-shot');
+  const primary = oneShot.getByRole('combobox', { name: 'Primary route for one-shot', exact: true });
+  const save = oneShot.getByRole('button', { name: 'Save route', exact: true });
+  const inherited = oneShot.getByText('claude · claude-haiku-5-5 · low', { exact: true });
+  async function captureRoute(state: 'pinned' | 'inherited') {
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      for (const theme of ['light', 'dark'] as const) {
+        await setSettledTheme(page, theme);
+        const anchor = width === 390 ? editor.getByTestId('consumer-policy-coding') : teamMember;
+        await anchor.evaluate(row => row.scrollIntoView({ block: 'center', behavior: 'instant' }));
+        await expect(oneShot).toBeInViewport({ ratio: 1 });
+        expect(await oneShot.evaluate(row => row.scrollWidth <= row.clientWidth + 1)).toBe(true);
+        await page.screenshot({ path: join(results, `one-shot-${state}-${width}-${theme}.png`) });
+      }
+    }
+  }
+  await expect(inherited).toBeVisible();
+  await primary.selectOption('claude:claude-sonnet-5');
+  await oneShot.getByRole('combobox', { name: 'Thinking for one-shot', exact: true }).selectOption('high');
+  await oneShot.getByRole('button', { name: 'Preview weekly saving' }).click();
+  await save.click();
+  await expect.poll(() => writes.length).toBe(3);
+  expect(writes[2]).toMatchObject({ primary: { cli: 'claude', model: 'claude-sonnet-5', thinking: 'high' }, route: null });
+  await expect(oneShot.getByText('claude · claude-sonnet-5 · high', { exact: true })).toBeVisible();
+  await captureRoute('pinned');
+  await primary.selectOption('');
+  await save.click();
+  await expect.poll(() => writes.length).toBe(4);
+  expect(writes[3]).toMatchObject({ primary: null, route: 'token-economy' });
+  await expect(inherited).toBeVisible();
+  await expect(primary).toHaveValue('');
+  await captureRoute('inherited');
+  await page.setViewportSize({ width: 1280, height: 1000 });
   const economy = page.getByTestId('model-routing-economy-mode');
   await economy.check();
   await expect(page.getByTestId('save-economy-mode')).toBeDisabled();
