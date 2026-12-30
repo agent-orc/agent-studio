@@ -49,6 +49,8 @@ public sealed record RunRecord
     /// recorded before the field existed.
     /// </summary>
     public string? WebAccess { get; init; }
+    /// <summary>The effective coding route and decision when it differs from the card at launch.</summary>
+    public string? RouteChange { get; init; }
     public TaskExecutionLocation? ExecutionLocation { get; init; }
     public int? ExitCode { get; init; }
     public double? DurationSeconds { get; init; }
@@ -739,6 +741,7 @@ public static class RunTimelineBuilder
                 Model = evt.Model,
                 ThinkingLevel = evt.ThinkingLevel,
                 WebAccess = evt.WebAccess,
+                RouteChange = evt.RouteChange,
                 ExecutionLocation = evt.ExecutionLocation is null ? null : evt.ExecutionLocation with { Historical = true },
                 ExitCode = closeout?.ExitCode,
                 DurationSeconds = closeout?.DurationSeconds,

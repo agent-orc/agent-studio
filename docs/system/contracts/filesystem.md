@@ -725,6 +725,14 @@ Each visible state is a folder, and each job is a subfolder inside one state:
 
 The review lanes are explicit (ADR-0025): `4-auto-review` is the durable compatibility key for the visible Post Processing lane, `5-human-review` is the lane for operator approval of accepted work, and `5e-escalated` is the lane for operator decisions the orchestrator could not resolve. The pre-ADR-0025 numbered lanes (`4-review`, `5-completed`, `6-archive`) are migrated automatically on backend boot.
 
+The optional `task.json.nextRoundRouteSetAt` UTC timestamp belongs to the CLI,
+model and thinking level saved by a whole-card route edit or an explicit
+continue request. Its presence marks that route for the next round. It travels
+with the card across lane moves. Missing or null keeps legacy continuation.
+A later route edit supersedes the choice. Session capture on the selected
+route fulfils it through existing session evidence, without another card write.
+See [coding route precedence](../domains/runner.md#coding-route-precedence).
+
 Each job folder uses this structure:
 
 ```
@@ -893,6 +901,12 @@ review prompt inventories. `GET /api/tasks/{id}/runs` projects the authoritative
 current epoch plus the operator-requeue timeline boundaries as
 `reviewAttemptEpoch` and newest-first `reviewAttemptCycles`; the Task Detail Runs
 modal renders that projection beside the CLI run history.
+
+When the selected coding route differs from the card at launch, the start
+event in `logs/session-events.jsonl` records `routeChange`. The same optional
+string appears in `runs[].routeChange` from `GET /api/tasks/{id}/runs` and
+gives the effective provider, model, thinking level and reason. A missing or
+null value omits the row in run details. Earlier records need no migration.
 
 ### parked-blocker.json (optional)
 

@@ -1003,8 +1003,8 @@ public partial class ProjectRunner
     /// </summary>
     private QuotaAdmissionPlan PlanQuotaAdmission(TaskInfo info)
     {
-        var pending = info.PendingIntent?.ModelFallback;
-        var (cli, model, thinking) = RequestedRoute(
+        var pending = CodingRoutePolicy.PendingFallback(info);
+        var (cli, model, thinking) = CodingRoutePolicy.RequestedRoute(
             info.CliType, info.Model, info.ThinkingLevel, pending);
         var plan = _modelSelection?.Select(CodingSelectionCalls.For(
                info, ProjectName, _activeRuns.Count, DateTime.UtcNow,
@@ -1022,10 +1022,6 @@ public partial class ProjectRunner
         return route.ShouldLaunch && _localRunClaims?.ClaudeRefusal(route.CliType) is { } refusal
             ? ClaudeParallelCap.Hold(route, refusal) : route;
     }
-
-    internal static (string? Cli, string? Model, string? Thinking) RequestedRoute(
-        string? cli, string? model, string? thinking, ModelFallbackInfo? pending)
-        => (pending?.CliType ?? cli, pending?.To ?? model, pending?.ThinkingLevel ?? thinking);
 
     internal static QuotaAdmissionPlan ApplyPendingModelRoute(
         QuotaAdmissionPlan plan, ModelFallbackInfo? pending)
@@ -1728,7 +1724,7 @@ public partial class ProjectRunner
             // switch/throttle/wait decision is emitted (de-duplicated per job) so
             // the load-steering is never silent.
             var providerLimit = ActiveProviderLimit(
-                candidate.Info.PendingIntent?.ModelFallback?.CliType ?? candidate.Info.CliType,
+                CodingRoutePolicy.PendingFallback(candidate.Info)?.CliType ?? candidate.Info.CliType,
                 DateTime.UtcNow);
             if (providerLimit is not null)
             {
@@ -3024,8 +3020,9 @@ public partial class ProjectRunner
             // Session ids are CLI-owned. A cross-CLI fallback, and the later
             // return to primary, must start a fresh session even when both CLIs
             // happen to use UUID-shaped ids.
-            var sessionNameForPlan = info.SessionName;
-            IReadOnlyList<string>? sessionChainForPlan = info.SessionChain;
+            var awaitingSession = CodingSelectionCalls.AwaitingRoundSession(info);
+            var sessionNameForPlan = awaitingSession ? null : info.SessionName;
+            IReadOnlyList<string>? sessionChainForPlan = awaitingSession ? [] : info.SessionChain;
             try
             {
                 var priorSessionEvents = _sessions.ReadSessionEvents(jobId, Entry.Path);
@@ -3872,6 +3869,8 @@ public partial class ProjectRunner
                 Cli = cli.CliType,
                 Model = execution.Model ?? runModel,
                 ThinkingLevel = execution.ThinkingLevel ?? runThinkingLevel,
+                RouteChange = CodingRoutePolicy.RouteChange(info, cli.CliType,
+                    execution.Model ?? runModel, execution.ThinkingLevel ?? runThinkingLevel, admissionPlan),
                 WebAccess = webAccess,
                 ExecutionLocation = new TaskExecutionLocation
                 {

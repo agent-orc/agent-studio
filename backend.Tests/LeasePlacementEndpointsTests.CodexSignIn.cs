@@ -53,6 +53,7 @@ public sealed partial class LeasePlacementEndpointsTests
         Assert.Equal((cliType ?? previousCli, model ?? previousModel, cliType is null ? "medium" : "high"),
             (claim.RunSpec!.CliType, claim.RunSpec.Model, claim.RunSpec.ThinkingLevel));
         Assert.Equal("Check the result again.", claim.RunSpec.FollowUp!.Prompt.Trim());
+        Assert.Null(LatestRun("LP-ROUND").RouteChange);
         if (cliType is null) return;
 
         // A redelivery reads the consumed prompt from disk. Even a leftover
@@ -63,6 +64,85 @@ public sealed partial class LeasePlacementEndpointsTests
         Assert.Equal(claim.Lease!.AttemptId, replay.Lease!.AttemptId);
         Assert.Equal((cliType, model, "high"), (replay.RunSpec!.CliType, replay.RunSpec.Model, replay.RunSpec.ThinkingLevel));
         Assert.Equal(claim.RunSpec.FollowUp.Prompt, replay.RunSpec.FollowUp!.Prompt);
+    }
+
+    [Theory]
+    [InlineData("worker-lost", false)]
+    [InlineData("revoke", false)]
+    [InlineData("timeout", false)]
+    [InlineData("worker-lost", true)]
+    public async Task Interrupted_follow_up_keeps_its_route_until_a_session_is_captured(string outcome, bool restart)
+    {
+        SeedReviewedRound(CliTypes.Claude, ModelIds.ClaudeOpus56);
+        using (var factory = BuildFactory())
+        {
+            using var http = factory.CreateClient();
+            using var client = new RClient(http, RunnerId);
+            await PrepareSignInHostAsync(client, http, factory);
+            await AdvertiseRoundHostAsync(http, client, "ok");
+            await ContinueReviewedRoundAsync(factory, http, CliTypes.Codex, ModelIds.Gpt62Sol);
+            var first = await ClaimWithSuccessfulPreflightAsync(client, Claim("first-round"));
+            Assert.Equal("LP-ROUND", KeyOf(first));
+            Assert.Equal(ModelIds.Gpt62Sol, first.RunSpec!.Model);
+            var lease = first.Lease!;
+            await RenewAsync(http, first, null, first.RunSpec.FollowUp!.PromptSha256);
+            Assert.Null(factory.Services.GetRequiredService<TaskMutationService>().ReadStashedPendingIntent(
+                Path.Combine(_watchPath, TaskStates.Progress, "LP-ROUND")));
+            if (outcome == "revoke")
+            {
+                var move = await http.PostAsJsonAsync($"/api/tasks/LP-ROUND/move?watchPath={Uri.EscapeDataString(_watchPath)}",
+                    new { targetState = TaskStates.Ready, runIntent = "revoke" });
+                Assert.True(move.IsSuccessStatusCode, await move.Content.ReadAsStringAsync());
+            }
+            else
+            {
+                const string branch = "agent-studio/salvage/host/LP-ROUND/fence-1";
+                var sha = new string('a', 40);
+                if (outcome == "timeout")
+                {
+                    var completed = await client.CompleteRunAsync(new Wire.RemoteRunCompletionRequest(
+                        lease.TaskKey, lease.LeaseId, lease.FencingToken, RunnerId, "unknown", "Timeout",
+                        Source: ProjectName, AttemptId: lease.AttemptId, AuthorityEpoch: lease.AuthorityEpoch,
+                        IdempotencyKey: "timeout-round", SalvageBranch: branch, SalvageCommitSha: sha,
+                        ResultSha: sha, BaseSha: new string('b', 40), AttemptChainId: lease.LeaseId,
+                        ImmutableResultRef: Contract.FencedGitRefs.ImmutableResult(lease.AttemptId!, lease.FencingToken, sha),
+                        ArtifactManifestDigest: new string('d', 64)),
+                        CancellationToken.None);
+                    Assert.True(completed?.TargetState == TaskStates.Ready, completed?.Message);
+                    Assert.Contains("Automatic continuation", completed!.Message);
+                }
+                (await http.PostAsJsonAsync("/api/runner/lease/release", new Wire.RunLeaseReleaseRequest(
+                    lease.TaskKey, lease.LeaseId, lease.FencingToken, RunnerId, lease.AttemptId, lease.AuthorityEpoch,
+                    "release-round", outcome, SalvageBranch: branch, SalvageCommitSha: sha))).EnsureSuccessStatusCode();
+            }
+            var readyCard = factory.Services.GetRequiredService<TaskScannerService>().FindJob("LP-ROUND", _watchPath)!;
+            Assert.Equal(TaskStates.Ready, readyCard.State);
+            Assert.False(readyCard.PendingIntent?.UseCardRoute == true);
+            var local = CodingSelectionCalls.For(readyCard, ProjectName, 0, _hostClock!.GetUtcNow().UtcDateTime, null);
+            Assert.Null(local.Request.Continuation);
+            Assert.Equal(ModelIds.Gpt62Sol, local.Request.Pins.Model);
+            if (!restart)
+            {
+                CheckRetry(await client.ClaimAsync(Claim("retry"), CancellationToken.None));
+                return;
+            }
+        }
+
+        using var restarted = BuildFactory();
+        using var nextHttp = restarted.CreateClient();
+        using var nextClient = new RClient(nextHttp, RunnerId);
+        await PrepareSignInHostAsync(nextClient, nextHttp, restarted);
+        await AdvertiseRoundHostAsync(nextHttp, nextClient, "ok");
+        CheckRetry(await ClaimWithSuccessfulPreflightAsync(nextClient, Claim("after-restart")));
+
+        void CheckRetry(RClaimResponse retry)
+        {
+            Assert.Equal("LP-ROUND", KeyOf(retry));
+            Assert.Null(retry.PreviousSession);
+            if (outcome != "revoke") Assert.Equal(new string('a', 40), retry.ContinuationBaseSha);
+            Assert.Equal((CliTypes.Codex, ModelIds.Gpt62Sol, "high"),
+                (retry.RunSpec!.CliType, retry.RunSpec.Model, retry.RunSpec.ThinkingLevel));
+        }
     }
 
     [Theory]
@@ -370,6 +450,9 @@ public sealed partial class LeasePlacementEndpointsTests
         var kept = await ClaimWithSuccessfulPreflightAsync(client, Claim("kept"));
         Assert.Equal("LP-KEPT", KeyOf(kept));
         Assert.Equal((CliTypes.Codex, ModelIds.Gpt6Sol), (kept.RunSpec!.CliType, kept.RunSpec.Model));
+        var run = LatestRun("LP-KEPT");
+        Assert.Contains("codex / " + ModelIds.Gpt6Sol + " / medium", run.RouteChange);
+        Assert.Contains("Used the previous session route.", run.RouteChange);
         Assert.Equal("fixture-session", kept.PreviousSession?.CapturedSessionId);
         Assert.Null(kept.FreshRunReason);
     }
@@ -467,12 +550,13 @@ public sealed partial class LeasePlacementEndpointsTests
         => JsonNode.Parse(await http.GetStringAsync("/api/tasks/grouped"))!["progress"]!.AsArray()
             .Single(card => (string?)card!["id"] == key)!;
 
-    private static async Task RenewAsync(HttpClient http, RClaimResponse claim, Wire.RunCapacityWaitDto? wait)
+    private static async Task RenewAsync(HttpClient http, RClaimResponse claim, Wire.RunCapacityWaitDto? wait,
+        string? startedPromptSha256 = null)
     {
         var lease = claim.Lease!;
         var response = await http.PostAsJsonAsync("/api/runner/lease/renew", new Wire.RunLeaseHeartbeatRequest(
             lease.TaskKey, lease.LeaseId, lease.FencingToken, RunnerId, 120, lease.AttemptId, lease.AuthorityEpoch,
-            Guid.NewGuid().ToString("N"), CapacityWait: wait));
+            Guid.NewGuid().ToString("N"), StartedPromptSha256: startedPromptSha256, CapacityWait: wait));
         var renewed = await response.Content.ReadFromJsonAsync<Wire.RunLeaseResponse>();
         Assert.True(renewed!.Granted, renewed.Message);
     }
