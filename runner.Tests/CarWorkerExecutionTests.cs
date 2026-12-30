@@ -44,6 +44,60 @@ public sealed class CarWorkerExecutionTests : IDisposable
         return data;
     }
 
+    [Theory]
+    [Trait("Category", "MachineBound")]
+    [Trait("Category", "ReviewFlaky")]
+    [InlineData(true, false, 2, true)]
+    [InlineData(false, false, 1, false)]
+    [InlineData(true, true, 2, true)]
+    public async Task Codex_auth_failure_retries_once_only_after_refresh(
+        bool renewed, bool renewAgain, int starts, bool valid)
+    {
+        if (NodeMissing()) return;
+        var userHome = Path.Combine(_root, "fixture-user");
+        var home = Directory.CreateDirectory(Path.Combine(userHome, ".codex")).FullName;
+        var auth = Path.Combine(home, "auth.json");
+        var placeholder = Guid.NewGuid().ToString("N");
+        var replacement = Guid.NewGuid().ToString("N");
+        File.WriteAllText(auth, placeholder);
+        var pool = ProviderProcessAdmission.ForHost(userHome);
+        var failure = Path.Combine(_root, "failed.fixture");
+        File.WriteAllText(failure, "#! {\"exitCode\":1}\n!stderr refresh_token_reused\n");
+        var success = Fixture.Load("p1-happy-done.codex.fixture").Path;
+        var attempts = 0;
+        var spawner = new FixtureSpawner(success, start =>
+        {
+            attempts++;
+            var link = Path.Combine(start.Environment["CODEX_HOME"]!, "auth.json");
+            Assert.Equal(auth, new FileInfo(link).LinkTarget);
+            if (attempts > 1)
+            {
+                Assert.Equal(replacement, File.ReadAllText(link));
+                if (!renewAgain) return success;
+            }
+            if (renewed)
+            {
+                File.WriteAllText(auth + ".next", attempts == 1 ? replacement : Guid.NewGuid().ToString("N"));
+                File.Move(auth + ".next", auth, overwrite: true);
+            }
+            return failure;
+        });
+        var worker = Directory.CreateDirectory(Path.Combine(_root, "auth-worker")).FullName;
+        var messages = new List<string>();
+        var run = await CarWorkerExecution.RunAsync(
+            new DetachedJobSpec("node", [], worker, "test", worker, 20, "codex", RunId: "auth"),
+            worker, (_, line) => { lock (messages) messages.Add(line); },
+            options => options with { CodexPath = "node", Spawner = spawner },
+            cleanContextRoot: Path.Combine(_root, "auth-contexts"), cleanContextUserHome: userHome,
+            processAdmission: pool);
+
+        Assert.Equal(starts, attempts);
+        Assert.Equal(valid, pool.CodexInventory().Single().SignedIn);
+        Assert.Equal(renewed && !renewAgain, run.Result.ExitCode == 0);
+        Assert.Contains(messages, line => line.Contains("Codex sign-in 1: credential " + (renewed ? "renewed" : "unchanged")));
+        Assert.DoesNotContain(messages, line => line.Contains(placeholder) || line.Contains(replacement) || line.Contains(File.ReadAllText(auth)));
+    }
+
     [Fact]
     public async Task ConcurrentHeavyCodexWorkersUseDifferentSignIns()
     {
@@ -92,7 +146,7 @@ public sealed class CarWorkerExecutionTests : IDisposable
         var codexHome = Directory.CreateDirectory(Path.Combine(userHome, ".codex")).FullName;
         File.WriteAllText(Path.Combine(codexHome, "auth.json"), "{}");
         var clock = new FakeTimeProvider();
-        var pool = new ProviderProcessAdmission(codexHome, Path.Combine(userHome, ".claude"), clock);
+        var pool = new ProviderProcessAdmission(codexHome, Path.Combine(userHome, ".claude"), clock, codexLimit: 1);
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         using var busy = await pool.AcquireAsync("codex", true, null, deadline.Token);
         var worker = Directory.CreateDirectory(Path.Combine(_root, "waiting-worker")).FullName;
@@ -1055,7 +1109,7 @@ public sealed class CarWorkerExecutionTests : IDisposable
     /// starts <c>node fake-cli.mjs &lt;fixture&gt;</c> in its place - the
     /// injection seam the migration plan calls V1.
     /// </summary>
-    private sealed class FixtureSpawner(string fixturePath) : ICliProcessSpawner
+    private sealed class FixtureSpawner(string fixturePath, Func<ProcessStartInfo, string>? selectFixture = null) : ICliProcessSpawner
     {
         public IReadOnlyList<string>? Argv { get; private set; }
         public string? WorkingDirectory { get; private set; }
@@ -1073,7 +1127,7 @@ public sealed class CarWorkerExecutionTests : IDisposable
             startInfo.FileName = "node";
             startInfo.ArgumentList.Clear();
             startInfo.ArgumentList.Add(FakeCliPath());
-            startInfo.ArgumentList.Add(fixturePath);
+            startInfo.ArgumentList.Add(selectFixture?.Invoke(startInfo) ?? fixturePath);
 
             var process = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
             process.Start();

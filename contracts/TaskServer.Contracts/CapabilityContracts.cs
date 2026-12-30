@@ -118,8 +118,22 @@ public sealed record AdvertisedCapabilityDto(
     // AGT-3948: provider-auth only. True while the CLI's own status command
     // confirms an active session; Since then names when the outcome became
     // indeterminate behind that session.
-    bool? StatusSessionActive = null)
+    bool? StatusSessionActive = null,
+    int? PlacesInUse = null,
+    int? PlaceLimit = null)
 {
+    public void ValidateSignInPlaces()
+    {
+        if (PlacesInUse is null && PlaceLimit is null) return;
+        if (Key?.Trim().StartsWith("codex-sign-in:", StringComparison.OrdinalIgnoreCase) != true
+            || !string.Equals(Category?.Trim(), "codex-sign-in", StringComparison.OrdinalIgnoreCase)
+            || PlaceLimit is not (>= 1 and <= 6) || PlacesInUse is null or < 0 || PlacesInUse > PlaceLimit
+            || (Signal == "busy") != (PlacesInUse == PlaceLimit))
+            throw new ArgumentException(
+                "Codex sign-ins require a placeLimit from 1 to 6 and placesInUse from zero to that limit. " +
+                "Report busy exactly when all places are in use.");
+    }
+
     // Keep the previous in-process constructor available during rolling
     // upgrades. Rich fields are negotiated on the HTTP wire separately.
     [JsonConstructor]
@@ -452,7 +466,9 @@ public sealed record CapabilityHealthDto(
     DateTime? Since = null,
     int? HttpStatus = null,
     string? Request = null,
-    bool? StatusSessionActive = null)
+    bool? StatusSessionActive = null,
+    int? PlacesInUse = null,
+    int? PlaceLimit = null)
 {
     [JsonConstructor]
     public CapabilityHealthDto(

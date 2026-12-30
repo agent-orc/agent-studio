@@ -68,10 +68,26 @@ export class HostCredentialsComponent {
   });
   readonly codexEntries = computed(() => (this.host().capabilityHealth ?? [])
     .filter(item => item.category === 'codex-sign-in' && item.isFresh)
-    .map(item => ({ id: Number(item.identity), signedIn: item.credentialHealth === 'valid', inUse: item.signal === 'busy' }))
+    .map(item => {
+      const signedIn = item.credentialHealth === 'valid'
+        || (item.credentialHealth == null && (item.signal === 'ok' || item.signal === 'busy'));
+      const inUse = item.signal === 'busy' || (item.placesInUse ?? 0) > 0;
+      const count = item.placesInUse != null && item.placeLimit != null
+        ? `${item.placesInUse} of ${item.placeLimit} in use` : null;
+      const status = !signedIn ? 'Sign-in required' : inUse ? 'In use' : 'Signed in';
+      return {
+        id: Number(item.identity), signedIn, inUse, count,
+        label: count ?? status, showWarning: count != null && !signedIn,
+      };
+    })
     .sort((left, right) => left.id - right.id));
-  readonly codexSignedIn = computed(() => this.codexEntries().filter(entry => entry.signedIn).length);
-  readonly codexInUse = computed(() => this.codexEntries().filter(entry => entry.inUse).length);
+  readonly codexSummary = computed(() => {
+    const entries = this.codexEntries();
+    const signedIn = entries.filter(entry => entry.signedIn).length;
+    const summary = `Codex: ${signedIn} of ${entries.length} signed in`;
+    if (entries.some(entry => entry.count != null)) return summary;
+    return `${summary}, ${entries.filter(entry => entry.inUse).length} in use`;
+  });
   readonly canSignIn = computed(() => this.credentials.view()?.role === 'owner');
 
   readonly unavailable = computed(() => this.credentials.state() === 'unavailable');
@@ -84,7 +100,7 @@ export class HostCredentialsComponent {
   readonly summary = computed(() => {
     const entries = this.codexEntries().length;
     if (entries && !this.rows().length && this.credentials.state() === 'ready') {
-      return `Codex: ${this.codexSignedIn()} of ${entries} signed in`;
+      return this.codexSummary();
     }
     return credentialSummary(this.rows(), this.credentials.state());
   });

@@ -113,13 +113,13 @@ describe('TaskLiveStatusComponent', () => {
       execution: { status: 'running' } as TaskInfo['execution'],
       liveStatus: { attempt: 1, activeStep: null, nextSteps: [], queue: {
         kind: 'runner', state: 'capacity-wait', reasonCode: 'codex-sign-in-busy',
-        reason: 'All Codex sign-ins on runner-berlin are in use.', since } },
+        reason: 'All places for Codex sign-ins on runner-berlin are in use.', since } },
     }));
     fixture.detectChanges();
     const root = fixture.nativeElement as HTMLElement;
     const current = root.querySelector('[data-testid="task-live-current"]')?.textContent;
     expect(current).toContain(`Waiting for a free sign-in since ${clock(Date.parse(since))}`);
-    expect(root.textContent).toContain('All Codex sign-ins on runner-berlin are in use.');
+    expect(root.textContent).toContain('All places for Codex sign-ins on runner-berlin are in use.');
     expect(root.textContent).not.toMatch(/running/i);
     expect(root.querySelector('[data-testid="task-live-status"]')?.getAttribute('data-wait-reason'))
       .toBe('codex-sign-in-busy');

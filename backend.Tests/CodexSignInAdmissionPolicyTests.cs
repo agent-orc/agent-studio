@@ -38,6 +38,41 @@ public sealed class CodexSignInAdmissionPolicyTests
     public void Work_without_a_lease_and_a_newer_lease_use_two_entries()
         => Expect(false, CodexSignInAdmissionPolicy.BusyReason, [Busy, Free], After);
 
+    [Fact]
+    public void A_report_counts_places_then_adds_later_leases_and_excludes_invalid_entries()
+    {
+        var three = new CodexSignInEntry(true, false, 0, 3);
+        var twoUsed = three with { PlacesInUse = 2 };
+        var invalid = three with { Valid = false };
+        Expect(true, CodexSignInAdmissionPolicy.FreeReason, [three], Before, Before);
+        Expect(false, CodexSignInAdmissionPolicy.BusyReason, [three], Before, Before, Before);
+        Expect(true, CodexSignInAdmissionPolicy.FreeReason, [twoUsed], Before, Before);
+        Expect(false, CodexSignInAdmissionPolicy.BusyReason, [twoUsed, invalid], After);
+        Expect(false, CodexSignInAdmissionPolicy.BusyReason, [Busy, invalid]);
+    }
+
+    [Theory]
+    [InlineData(null, 3)]
+    [InlineData(0, null)]
+    [InlineData(0, 7)]
+    [InlineData(4, 3)]
+    [InlineData(-1, 3)]
+    public void Malformed_stored_counts_fall_back_to_a_single_place(int? used, int? limit)
+    {
+        var legacy = Free with { PlacesInUse = used, PlaceLimit = limit };
+        Expect(true, CodexSignInAdmissionPolicy.FreeReason, [legacy]);
+        Expect(false, CodexSignInAdmissionPolicy.BusyReason, [legacy], After);
+    }
+
+    [Fact]
+    public void Mixed_reports_count_legacy_and_full_entries_alongside_partial_entries()
+    {
+        var partial = new CodexSignInEntry(true, false, 2, 3);
+        var full = new CodexSignInEntry(true, true, 3, 3);
+        Expect(true, CodexSignInAdmissionPolicy.FreeReason, [Busy, partial, Free, full], After);
+        Expect(false, CodexSignInAdmissionPolicy.BusyReason, [Busy, partial, Free, full], After, After);
+    }
+
     private static readonly DateTime Before = Report.AddMinutes(-5);
     private static readonly DateTime After = Report.AddSeconds(20);
 

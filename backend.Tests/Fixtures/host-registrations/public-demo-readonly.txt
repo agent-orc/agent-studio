@@ -85,6 +85,7 @@ AgentStudio.DailyUpdate.EpisodeFactReader | Singleton | AgentStudio.DailyUpdate.
 AgentStudio.DailyUpdate.EpisodeStore | Singleton | AgentStudio.DailyUpdate.EpisodeStore
 AgentStudio.DecisionRecords.StudioDecisionCostService | Singleton | AgentStudio.DecisionRecords.StudioDecisionCostService
 AgentStudio.DecisionRecords.StudioDecisionStore | Singleton | AgentStudio.DecisionRecords.StudioDecisionStore
+AgentStudio.DecisionRecords.StudioDesignReferrals | Singleton | AgentStudio.DecisionRecords.StudioDesignReferrals
 AgentStudio.DecisionRecords.StudioVersionCapture | Singleton | AgentStudio.DecisionRecords.StudioVersionCapture
 AgentStudio.DecisionRecords.StudioVersionReader | Singleton | AgentStudio.DecisionRecords.StudioVersionReader
 AgentStudio.Deploy.BetaReleaseService | Singleton | AgentStudio.Deploy.BetaReleaseService

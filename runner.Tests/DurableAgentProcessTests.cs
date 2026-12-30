@@ -197,6 +197,21 @@ public sealed class DurableAgentProcessTests
     }
 
     [Fact]
+    public void Codex_limit_reaches_the_detached_worker_and_stops_before_the_agent()
+    {
+        const string setting = "RUNNER_CODEX_RUNS_PER_SIGN_IN";
+        var environment = FixtureEnvironment();
+        environment[setting] = "6";
+        DurableAgentProcess.ApplyWorkerEnvironment(environment, "codex");
+        Assert.Equal("6", environment[setting]);
+        WorkerEdgeCredentialBoundary.ApplyCodingEnvironment(environment, "codex", unattendedCoding: true);
+        Assert.False(environment.ContainsKey(setting));
+        environment[setting] = "6";
+        DurableAgentProcess.ApplyWorkerEnvironment(environment, "claude");
+        Assert.False(environment.ContainsKey(setting));
+    }
+
+    [Fact]
     public void Claude_api_key_is_the_fallback_when_no_oauth_token_is_supplied()
     {
         var environment = FixtureEnvironment();

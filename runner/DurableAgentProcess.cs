@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using AgentStudio.CliHosting;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentRunner;
@@ -242,7 +243,11 @@ internal sealed class DurableAgentProcess
         string? cliType,
         string? tempPath = null, bool federated = false, string? compilationId = null)
     {
+        // The detached worker takes the lease. Its CLI child gets a second, narrower environment.
+        environment.TryGetValue(ProviderProcessAdmission.CodexLimitSetting, out var codexLimit);
         WorkerEdgeCredentialBoundary.ApplyCodingEnvironment(environment, cliType, unattendedCoding: true, federated, compilationId);
+        if (codexLimit is not null && CliSelection.NormalizeCliType(cliType) == CliSelection.CodexCli)
+            environment[ProviderProcessAdmission.CodexLimitSetting] = codexLimit;
         if (tempPath is not null) environment["TMPDIR"] = tempPath;
     }
 
