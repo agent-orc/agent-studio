@@ -1,6 +1,7 @@
 extern alias Runner;
 
 using System.Net.Http.Json;
+using AgentStudio.Cli;
 using AgentStudio.Tasks;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -203,6 +204,7 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
 
     private readonly string _workspace;
     private readonly string _watchPath;
+    private string? _quotaMode = DemoQuotaSnapshots.EmptyFixtureMode;
 
     public QuotaFallbackCrossPathTests()
     {
@@ -229,6 +231,8 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
     /// </summary>
     private void SeedExhaustedQuota(string cliType, double usedPct, TimeSpan resetIn)
     {
+        // These cases need QuotaService to hydrate the test workspace's cache.
+        _quotaMode = null;
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { ["TaskRepository"] = _workspace })
             .Build();
@@ -946,6 +950,7 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
                     cfg.AddInMemoryCollection(new Dictionary<string, string?>
                     {
                         ["TaskRepository"] = _workspace,
+                        [DemoQuotaSnapshots.ModeKey] = _quotaMode,
                         ["WatchPaths:0:Name"] = ProjectName,
                         ["WatchPaths:0:Path"] = _watchPath,
                         ["WatchPaths:0:RootPath"] = _watchPath,
