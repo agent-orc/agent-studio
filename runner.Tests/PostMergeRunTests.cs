@@ -434,7 +434,7 @@ public sealed class PostMergeRunTests
     [InlineData(null)]
     [InlineData(PostMergeWindowSuiteModes.Affected)]
     [InlineData(PostMergeWindowSuiteModes.Routine)]
-    public void MergeWindowNeverContainsANightlySuite(string? mode)
+    public void OrdinaryMergeWindowLeavesOutNightlySuites(string? mode)
     {
         foreach (var path in new[] { "docs/a.md", "global.json" })
         {

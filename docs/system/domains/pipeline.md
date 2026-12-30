@@ -1574,13 +1574,21 @@ Studio makes the same request for held quarantines (AGT-5683). Once a minute
 contains the repair of an active held quarantine and whether a green check is
 still missing for its lift. When nothing runs, waits or stops develop, it
 requests one fresh run that serves all these quarantines and names each of their
-tests. It makes at most two requests per project and tip. The selected suites
-follow the rules above, so in strategy fast a requested run can leave out the
-suite of the held test; that run then does not count for the lift. The rule is
+tests. It makes at most two requests per project and tip. Routine tests keep the project's normal window
+selection. When a served test failed in a nightly suite, Studio takes the suite
+ID and category from its failing receipt or incident. The runner resolves each
+distinct ID against the project's suite definitions on the fetched tip and adds
+only those nightly commands to the window. The coding host uses the window's
+load, memory and slot checks. The receipt records the selected and attempted
+suites and their verdicts. Only a covering result counts toward the two green
+checks in the standard envelope with the repair. The run stays a `window`,
+so the daily nightly result and overdue status keep their previous values.
+The rule is
 `TestQuarantineCheckPolicy` in the
 [decision contract](../contracts/orchestration-decisions.md#red-test-isolation-policies-rt-2).
 The waiting text of a held card ends with the awaited check, for example
-`Awaits the second of two green develop checks; it is requested.`
+`Awaits the second of two green develop checks with backend-nightly; it is requested.`
+If a host cannot run the check, the card shows the admission or closure reason.
 
 The integration executor reads that project state before publication. While
 the latest terminal T3 verdict is red, it compares the delivery's changed

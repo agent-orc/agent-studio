@@ -88,6 +88,28 @@ public sealed class TestQuarantineCheckPolicyTests
     }
 
     [Fact]
+    public void Only_the_matching_fresh_request_can_add_a_nightly_suite_to_a_window()
+    {
+        var at = DateTimeOffset.UnixEpoch;
+        PostMergeQuarantineCheck check = new("q", 1, ["fixed"]) { NightlySuiteId = "processes" };
+        PostMergeQuarantineCheckRequest request = new("fixed", at, "check", ["q"]);
+        var state = PostMergeProjectState.Empty("demo") with
+        {
+            PendingWindow = new("fixed", at, at, 30, null),
+            QuarantineCheckRequests = [request],
+        };
+        Assert.False(TestQuarantineCheckPolicy.Requested(state, check));
+        Assert.Null(state.PendingQuarantineRequest());
+        state = state with { FreshRun = new("fixed", at, "Studio", "check") };
+        Assert.False(TestQuarantineCheckPolicy.Requested(state, check));
+        state = state with { QuarantineCheckRequests = [request with { NightlySuiteIds = ["processes"] }] };
+        Assert.True(TestQuarantineCheckPolicy.Requested(state, check));
+        Assert.False(TestQuarantineCheckPolicy.Requested(state with
+            { FreshRun = new("fixed", at.AddSeconds(1), "owner", "again") }, check));
+        Assert.True(TestQuarantineCheckPolicy.Requested(state with { NightlyRequiredTipSha = "fixed" }, check));
+    }
+
+    [Fact]
     public void A_report_without_an_opening_time_is_no_pending_window()
     {
         var at = DateTimeOffset.UnixEpoch;

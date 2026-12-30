@@ -197,9 +197,11 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
 
     [Theory]
     [Trait("Category", "MachineBound")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task A_fresh_run_request_measures_a_tip_that_already_has_a_receipt(bool requested)
+    [InlineData(false, null)]
+    [InlineData(true, null)]
+    [InlineData(true, "night")]
+    [InlineData(true, "removed")]
+    public async Task A_fresh_run_request_measures_a_tip_that_already_has_a_receipt(bool requested, string? heldSuite)
     {
         // AGT-4760: the red window advanced LastWindowTipSha to the tip, so only a request runs it again.
         Directory.CreateDirectory(_root);
@@ -225,6 +227,14 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
                 category: routine
                 expectedDurationSeconds: 5
                 command: "sh suite.sh"
+              - id: night
+                category: nightly
+                expectedDurationSeconds: 5
+                command: "sh suite.sh held"
+              - id: other
+                category: nightly
+                expectedDurationSeconds: 5
+                command: "sh suite.sh unrelated"
             cachePaths:
             capabilities: [git]
             """);
@@ -240,15 +250,21 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
         var tip = (await Git(seed, "rev-parse", "HEAD")).Trim();
         await Git(_root, "clone", "--quiet", "--branch", "develop", seed, checkout);
         var receipts = new List<PostMergeRunRecord>();
+        var observations = new List<PostMergeWindowObservation>();
         using var http = new HttpClient(new Handler(async request =>
         {
             if (request.Method == HttpMethod.Get)
                 return Json(PostMergeProjectState.Empty("PROJ-002") with
                 {
                     LastGreenSha = green, LastWindowTipSha = tip,
-                    FreshRun = requested ? new PostMergeFreshRunRequest(tip, Now, "owner", "Environment fault") : null,
+                    QuarantineCheckRequests = heldSuite is not null
+                        ? [new(tip, Now, "held", ["q"]) { NightlySuiteIds = [heldSuite] }] : [],
+                    FreshRun = heldSuite is not null ? new(tip, Now, "Studio", "held")
+                        : requested ? new PostMergeFreshRunRequest(tip, Now, "owner", "Environment fault") : null,
                 });
-            if (request.RequestUri!.AbsolutePath.EndsWith("/runs", StringComparison.Ordinal))
+            if (request.RequestUri!.AbsolutePath.EndsWith("/window", StringComparison.Ordinal))
+                observations.Add((await request.Content!.ReadFromJsonAsync<PostMergeWindowObservation>())!);
+            if (request.RequestUri.AbsolutePath.EndsWith("/runs", StringComparison.Ordinal))
                 receipts.Add((await request.Content!.ReadFromJsonAsync<PostMergeRunRecord>())!);
             return new HttpResponseMessage(HttpStatusCode.OK);
         })) { BaseAddress = new Uri("http://test/") };
@@ -259,6 +275,12 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
             .ExecuteAsync(CancellationToken.None);
 
         Assert.True(exit == 0, output.ToString());
+        if (heldSuite == "removed")
+        {
+            Assert.Empty(receipts);
+            Assert.Contains("does not declare nightly suite removed", observations.Last().AdmissionReason);
+            return;
+        }
         if (!requested)
         {
             Assert.Empty(receipts);
@@ -267,6 +289,13 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
         Assert.True(receipts.Select(receipt => receipt.Status).SequenceEqual(["running", "green"]), output.ToString());
         Assert.Equal(tip, receipts[^1].TipSha);
         Assert.Equal(green, receipts[^1].WindowFromSha);
+        var receipt = receipts[^1];
+        Assert.Equal("window", receipt.Kind);
+        string[] expected = heldSuite is not null ? ["routine", "night"] : ["routine"];
+        Assert.Equal(expected, receipt.SuiteSelection!.SelectedSuites);
+        Assert.Equal(expected, receipt.SuiteSelection.AttemptedSuites);
+        Assert.Equal(expected, receipt.Verdicts.Select(verdict => verdict.SuiteId).OfType<string>());
+        Assert.DoesNotContain("sh suite.sh unrelated", receipt.Commands);
     }
 
     [Theory]

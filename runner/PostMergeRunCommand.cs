@@ -493,7 +493,15 @@ public sealed class PostMergeRunCommand
         }
         var checks = _options.Mode == "window" && state.WindowSuites != PostMergeWindowSuiteModes.Routine
             ? PostMergeRunPlan.ReadChecks(_options.Checkout, definition, changed) : [];
-        var (commands, selection) = PostMergeRunPlan.Plan(definition, _options.Mode, changed, state.WindowSuites, checks);
+        var request = _options.Mode == "window" ? state.PendingQuarantineRequest() : null;
+        var (commands, selection) = PostMergeRunPlan.Plan(definition, _options.Mode, changed, state.WindowSuites, checks, request);
+        if (request?.NightlySuiteIds.Except(selection.SelectedSuites).FirstOrDefault() is { } missing)
+        {
+            var reason = $"the project does not declare nightly suite {missing} on this tip";
+            await ObserveWindow(tip, windowOpened, now, windowMinutes, reason, ct);
+            _output.WriteLine($"post-merge waiting: {reason}");
+            return 0;
+        }
         var opened = merges.Count == 0 ? (DateTimeOffset?)null : merges.Min(merge => merge.At);
         var planned = commands.Select(command => (Command: command,
                 Suite: definition.TestSuites.FirstOrDefault(item => item.Command == command)))
