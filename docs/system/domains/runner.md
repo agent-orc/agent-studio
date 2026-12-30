@@ -2076,7 +2076,7 @@ unreported claim expires with its lease and is queued again.
   may use the authored prompt only after a `fallback-unenriched` report has been
   persisted. Developer skill selection uses dispatcher and brief paths and
   records a per-attempt receipt. The delivery path checks the completed diff
-  before review and resumes the same session once for missing skills. See
+  before review and resumes the same session for missing skills, at most three times. See
   the [role skills contract](../contracts/role-skills.md#run-selection-and-receipts).
 - An applied operator Raise or Cut answer on a decision receipt supplies the
   card's `RunSpec.RunTimeoutSeconds` for later remote rounds. The runner passes
