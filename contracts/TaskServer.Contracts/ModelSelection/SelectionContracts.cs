@@ -209,6 +209,15 @@ public sealed record SelectionFacts
     /// <summary>Host acceptance of a fallback route; defaults to <see cref="HostAccepts"/>.</summary>
     public Func<string, string?, bool>? HostAcceptsFallback { get; init; }
     /// <summary>
+    /// True while the claiming host has not yet produced a conclusive
+    /// model-acceptance answer for the primary route - for example, still
+    /// completing its post-restart capability probe. Read only when
+    /// <see cref="HostAccepts"/> reports the primary as not accepted; a
+    /// conclusive refusal (this returns false or null) is the only answer
+    /// that counts as unavailable (AGT-5694).
+    /// </summary>
+    public Func<string, string?, bool>? HostAcceptanceIndeterminate { get; init; }
+    /// <summary>
     /// The declared same-provider sibling (CLI, model) that an older CLI release
     /// already offers, or null. A host that does not accept the requested model
     /// runs a non-hard route on it at the same thinking level.

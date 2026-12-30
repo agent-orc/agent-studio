@@ -13,6 +13,9 @@ namespace AgentStudio.TaskServer.Contracts;
 /// named in <see cref="SelectionResult.Rule"/>:</para>
 /// <list type="number">
 ///   <item>hard pins keep their route or wait; healthy sessions retain their route;</item>
+///   <item>a host with no conclusive model-acceptance answer yet (still
+///   checking its sign-ins) does not claim; only a conclusive refusal counts
+///   as unavailable (AGT-5694);</item>
 ///   <item>the opt-in nearby-reset wait for cheap cards (CAR 0.6);</item>
 ///   <item>the operator switch moves work off a provider until its reset;</item>
 ///   <item>a capped or projected-to-breach primary switches to the operator
@@ -448,8 +451,28 @@ public static class ModelSelectionPlanner
         // equal-strength provider immediately instead of sitting in the queue
         // until the reset, even inside the configured wait threshold.
         var hostUnavailable = facts.HostAccepts?.Invoke(cli, requestedModel) == false;
+        var hostIndeterminate = hostUnavailable && facts.HostAcceptanceIndeterminate?.Invoke(cli, requestedModel) == true;
         var unavailable = facts.ProviderUnavailable(cli) ?? facts.AccountQuotaUnavailable(cli) ?? primarySnapshot?.Error
-            ?? (hostUnavailable && !Strict(cli).Blocked ? "host authentication or model acceptance unavailable" : null);
+            ?? (hostUnavailable && !hostIndeterminate && !Strict(cli).Blocked ? "host authentication or model acceptance unavailable" : null);
+
+        // Rule 1.5 (AGT-5694): while the claiming host has not yet produced a
+        // conclusive model-acceptance answer for the primary route - most
+        // commonly right after a restart, before its capability probe has run
+        // to completion - this host does not claim the card and never
+        // evaluates a fallback switch. Another host that already has a
+        // conclusive answer may claim it immediately. A capped primary still
+        // switches below: quota admission is a separate axis from host
+        // capability and is not held up by this wait.
+        if (hostIndeterminate && !Strict(cli).Blocked)
+        {
+            var key = string.IsNullOrWhiteSpace(requestedModel) ? $"provider-auth:{cli}"
+                : $"model-acceptance:{cli}:{requestedModel}";
+            return Decided(SelectionOutcome.Refused, requestedModel, requestedThinking, SelectionRules.HostCapability,
+                $"{request.Host?.HostId ?? "The claiming host"} is still checking its sign-in for {key}; "
+                + "another host may claim this card now, and this host retries once that answer is ready.",
+                null, Worst(primarySnapshot));
+        }
+
         bool ProviderAllowed(string provider) => facts.ProviderUnavailable(provider) is null
             && facts.AccountQuotaUnavailable(provider) is null
             && facts.SnapshotFor(provider)?.Error is null

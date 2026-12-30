@@ -1455,6 +1455,9 @@ public static partial class LeaseEndpoints
                                 ? FederationCapable(provider)
                                 : capabilityRegistry.ModelAdmission(req.RunnerId.Trim(), req.CapabilityInstanceId, provider, candidateModel)
                                     == AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmission.Accepted,
+                            HostAcceptanceIndeterminate: (provider, candidateModel) => !UsesProviderFederation(task.ProjectName, provider)
+                                && capabilityRegistry.ModelAdmission(req.RunnerId.Trim(), req.CapabilityInstanceId, provider, candidateModel)
+                                    == AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmission.Pending,
                             CorrectnessFloor: () =>
                             {
                                 var promptPath = Path.Combine(task.FolderPath, "prompt.md");

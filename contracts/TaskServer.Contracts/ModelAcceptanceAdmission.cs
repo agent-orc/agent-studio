@@ -9,10 +9,16 @@ public enum ModelAcceptanceAdmission
     Refused,
 }
 
-/// <summary>Rolling-upgrade boundary for named-model claims on one runner instance.</summary>
+/// <summary>
+/// Rolling-upgrade boundary for named-model claims on one runner instance.
+/// The same grace also covers a host that is still checking its sign-ins
+/// right after a restart (AGT-5694): a card keeps its planned route while
+/// the host's model-acceptance protocol has not yet produced a verdict, for
+/// up to this long since the instance started.
+/// </summary>
 public static class ModelAcceptanceAdmissionPolicy
 {
-    public static readonly TimeSpan UnknownGrace = TimeSpan.FromMinutes(2);
+    public static readonly TimeSpan UnknownGrace = TimeSpan.FromMinutes(10);
 
     public static ModelAcceptanceAdmission Evaluate(
         string? model, bool protocolAdvertised, string? status, DateTime? freshUntil,
