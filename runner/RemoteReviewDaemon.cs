@@ -10,7 +10,6 @@ namespace AgentRunner;
 /// </summary>
 public sealed class RemoteReviewDaemon
 {
-    private static readonly TimeSpan CheckoutReadProbeInterval = TimeSpan.FromMinutes(1);
     private readonly RunnerOptions _options;
     private readonly TaskServerClient _client;
     private readonly Action<string> _log;
@@ -356,7 +355,7 @@ public sealed class RemoteReviewDaemon
                 {
                     var probeToken = _client.CheckoutReadProbeToken;
                     var probeDue = codexReviewSandbox is not null
-                        && CapabilityClock.GetElapsedTime(lastCheckoutReadProbe) >= CheckoutReadProbeInterval;
+                        && CapabilityClock.GetElapsedTime(lastCheckoutReadProbe) >= CodexReviewSandboxProbe.Interval;
                     if (probeDue && probeToken is not null && probeToken == probedCheckoutReadToken)
                     {
                         await _client.RenewCheckoutReadProbeAsync(operationToken);

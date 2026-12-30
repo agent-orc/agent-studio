@@ -30,7 +30,8 @@ public static class DispatchRejectionRoutePolicy
             RemoteDispatchRejection.QuotaAdmissionCode or RemoteDispatchRejection.QuotaEvidenceMissingCode
                 => QuotaLeavesRoute(Provider(rejection.QuotaCliType ?? from.Cli), from.Cli, to.Cli),
             ClaudeParallelCap.Code => to.Cli != CliTypes.Claude,
-            RemoteDispatchRejection.CodexSignInBusyCode or RemoteDispatchRejection.CodexSignInRequiredCode
+            RemoteDispatchRejection.CodexResultsWriteUnavailableCode
+                or RemoteDispatchRejection.CodexSignInBusyCode or RemoteDispatchRejection.CodexSignInRequiredCode
                 => to.Cli != CliTypes.Codex,
             _ => false,
         };

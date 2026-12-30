@@ -202,7 +202,10 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
         await AssignAsync(http, ProjectName);
         await AddRepositoryUrlAsync(http, "https://github.com/example/lease-placement.git");
 
-        var claimed = await ClaimWithSuccessfulPreflightAsync(client, Claim("web-1") with { EnforcesWebAccess = true });
+        var claimed = await ClaimWithSuccessfulPreflightAsync(client, Claim("web-1") with
+        {
+            EnforcesWebAccess = true, CodexResultsWrite = new(false, "Sandbox unavailable."),
+        });
 
         Assert.Equal(RClaimStatus.Claimed, claimed.Status);
         Assert.Equal(level, claimed.RunSpec?.WebAccess);

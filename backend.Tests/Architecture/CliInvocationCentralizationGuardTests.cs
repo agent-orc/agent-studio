@@ -158,7 +158,7 @@ public class CliInvocationCentralizationGuardTests
         new("runner/CodexReviewSandboxProbe.cs",
             DocumentedException
             + "AGT-2373 bounds non-card probes outside the execution layer. The Codex sandbox "
-            + "diagnostic subcommand (AGT-4429) has no CAR agent-turn API. This 20-second probe reads "
+            + "diagnostic subcommand (AGT-4429) has no CAR agent-turn API. This 20-second probe reads or writes "
             + "one runner-owned temporary file and sends no prompt or provider request."),
 
         new("runner/Program.cs",

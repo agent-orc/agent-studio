@@ -260,7 +260,12 @@ public static class ChatArtifactSandbox
     /// <summary>The Codex sandbox arguments; they replace <c>--sandbox read-only</c>. The working directory must be the scratch folder.</summary>
     public static IReadOnlyList<string> CodexArguments() =>
     [
-        "--sandbox", "workspace-write",
+        "--sandbox", CodexWriteMode, .. CodexWriteSettings,
+    ];
+
+    public const string CodexWriteMode = "workspace-write";
+    public static IReadOnlyList<string> CodexWriteSettings { get; } =
+    [
         "-c", "sandbox_workspace_write.network_access=false",
         "-c", "sandbox_workspace_write.exclude_slash_tmp=true",
         "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true",

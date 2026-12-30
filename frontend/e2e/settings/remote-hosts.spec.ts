@@ -3,7 +3,7 @@ import { selectWorkspaceSettingsSection } from '../helpers/studio-nav';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
+import { dismissDevErrorDialog, setSettledTheme, setTheme } from '../helpers/theme';
 import { test, expect } from '../fixtures/dev-backend';
 import { chooseFullStudio } from '../helpers/mobile-phone';
 
@@ -147,7 +147,7 @@ async function stubStandaloneJobsHub(page: Page) {
 
 async function stubGroupedHostApis(page: Page, claimGate = false, oneShotRoute = false,
   postMerge?: { status: string; detail: string },
-  expiredSignIn = false,
+  expiredSignIn = false, sandboxChecks = false,
 ) {
   const now = new Date();
   const observed = now.toISOString();
@@ -253,6 +253,8 @@ async function stubGroupedHostApis(page: Page, claimGate = false, oneShotRoute =
         hostAdmission: admission,
         capabilities: [
           capability('executor:coding'),
+          ...(sandboxChecks ? [{ ...capability('coding:codex-results-write'), category: 'coding', advertisedStatus: 'unavailable',
+            detail: 'bwrap: No permissions to create a new namespace.' }] : []),
           ...(expiredSignIn ? [{
             ...capability('provider-auth:claude'), category: 'provider-auth', advertisedStatus: 'unavailable',
             signal: 'sign-in-expired', healthOutcome: 'credential_invalid', reason: 'Claude sign-in expired.',
@@ -300,7 +302,8 @@ async function stubGroupedHostApis(page: Page, claimGate = false, oneShotRoute =
         registeredAt: observed,
         lastSeenAt: observed,
         hostAdmission: admission,
-        capabilities: [capability('executor:review')],
+        capabilities: [capability('executor:review'),
+          ...(sandboxChecks ? [{ ...capability('review:codex-checkout-read'), category: 'review' }] : [])],
         telemetry: {
           observedAt: observed,
           cpuPercent: 37,
@@ -406,6 +409,61 @@ test.describe('Execution Hosts settings section', () => {
     }
     await page.waitForTimeout(400);
     await dismissDevErrorDialog(page);
+  });
+
+  test('shows the Codex sandbox checks on the host', async ({ page }) => {
+    const errors: string[] = [];
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.route('**/api/projects/agent-taskboard/deploy/lanes', route => route.fulfill({ json: [] }));
+    await page.route('**/api/v1/management/credential-view', route => route.fulfill({ json: {
+      role: 'owner', generatedAt: new Date().toISOString(), accountNotices: [], rows: [],
+    } }));
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('console', message => {
+      if (message.type() === 'error') errors.push(message.location().url + ' ' + message.text());
+    });
+    await chooseFullStudio(page);
+    await stubGroupedHostApis(page, false, false, undefined, false, true);
+    await page.goto('/#/workspace/settings/execution-hosts');
+    const panel = page.getByTestId('remote-hosts-panel');
+    await panel.getByRole('button', { name: /^Coding · agent-runner-01 / }).click();
+    const detail = panel.getByTestId('remote-host-detail-row');
+    const toggle = detail.getByTestId('remote-host-detail-toggle-capabilities');
+    await expect(toggle).toContainText('Codex research: Cannot write results');
+    await toggle.click();
+    const section = detail.getByTestId('remote-host-detail-section-capabilities');
+    await expect(section).toContainText('Allow the Codex sandbox on this host');
+    await expect(section).toContainText('bwrap: No permissions to create a new namespace.');
+    await expect(section).toContainText('Codex review: Can read checkout');
+    await expect(section.getByTestId('remote-host-detail-toggle-capabilities')).toBeVisible();
+    for (const width of [1600, 390]) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 950 });
+      for (const theme of ['light', 'dark'] as const) {
+        await setSettledTheme(page, theme);
+        const checks = section.locator('app-host-sandbox-checks');
+        await checks.evaluate(element => element.scrollIntoView({ block: 'center', behavior: 'instant' }));
+        const status = await checks.getByText('Codex research: Cannot write results').boundingBox();
+        const error = await checks.getByText('bwrap:', { exact: false }).boundingBox();
+        if (!status || !error) throw new Error('Missing sandbox verdict or diagnostic');
+        if (width === 390) expect(error.y).toBeGreaterThanOrEqual(status.y + status.height);
+        const bounds = await section.evaluate(element => ({
+          section: element.scrollWidth - element.clientWidth,
+          page: document.documentElement.scrollWidth - window.innerWidth,
+          left: element.getBoundingClientRect().left,
+          right: element.getBoundingClientRect().right,
+        }));
+        const cli = await section.getByTestId('remote-host-cli-versions').boundingBox();
+        if (!cli) throw new Error('Missing CLI versions below sandbox checks');
+        const top = await section.evaluate(element => element.getBoundingClientRect().top);
+        const clip = { x: bounds.left, y: top, width: bounds.right - bounds.left, height: cli.y - top };
+        await page.screenshot({ clip, path: join(SHOT_DIR, `host-${EVIDENCE_PHASE}-${width}-${theme}.png`) });
+        expect.soft(bounds.section).toBeLessThanOrEqual(1);
+        expect.soft(bounds.page).toBeLessThanOrEqual(1);
+        expect.soft(bounds.left).toBeGreaterThanOrEqual(-1);
+        expect.soft(bounds.right).toBeLessThanOrEqual(width + 1);
+      }
+    }
+    expect(errors).toEqual([]);
   });
 
   test('shows Claude sign-in expired on the host and in Needs you', async ({ page }) => {

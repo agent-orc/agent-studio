@@ -113,7 +113,7 @@
         </section>
 
         <section class="detail" data-testid="remote-host-detail-section-capabilities">
-          <app-remote-host-detail-summary label="Capabilities" [summary]="capabilitySummary()"
+          <app-remote-host-detail-summary class="capabilities" label="Capabilities" [summary]="capabilitySummary()"
             testId="remote-host-detail-toggle-capabilities" [expanded]="isSectionExpanded('capabilities')"
             (toggled)="toggleSection('capabilities')" />
           @if (isSectionExpanded('capabilities')) {
@@ -149,11 +149,7 @@
               <app-git-token-capability mode="badges" [status]="h.gitPushStatus" [detail]="h.gitPushDetail" />
             </div>
           }
-          @if (h.capabilities.length) {
-            <ul class="chips" aria-label="Capabilities">
-              @for (cap of h.capabilities; track cap) { <li>{{ cap }}</li> }
-            </ul>
-          }
+          <app-host-sandbox-checks [checks]="sandboxChecks()" [capabilities]="h.capabilities" />
           @if (h.installedClis?.length) {
             <div class="cli-versions" data-testid="remote-host-cli-versions">
               @for (cli of h.installedClis; track cli.name) {

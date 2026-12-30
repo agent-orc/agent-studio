@@ -53,6 +53,8 @@ public sealed partial class RemoteTaskRunner
     private readonly HostOrchestratorJournal? _hostJournal;
     private readonly MonolithResultPushOutbox _resultPushOutbox;
 
+    internal Action<string>? SandboxFailed { get; init; }
+
     internal RepositoryPushRecovery PushRecovery { get; init; } = RepositoryPushRecovery.Host;
 
     public RemoteTaskRunner(
@@ -906,6 +908,8 @@ public sealed partial class RemoteTaskRunner
                     onWorkerStarted: () => preparingWorker = false);
             outcome = execution.Outcome;
             outcomeDecision = execution.Decision;
+            if (outcomeDecision.RawFacts.CodexSandboxFailure is { } failure)
+                SandboxFailed?.Invoke(failure);
             outputLines = execution.OutputLines;
             var latest = _state.LoadAll().FirstOrDefault(candidate => candidate.AttemptId == slot.AttemptId);
             if (latest?.WorkflowDeliveryBlocker is { } recordedBlocker)
@@ -2316,7 +2320,7 @@ public sealed partial class RemoteTaskRunner
         var execution = result.TimedOut
             ? ClassifyTimedOutResult(slot.Lease, workspace, result, 0)
             : ClassifyProcessResult(slot.Lease, workspace, ProcessResultFrom(result), result.LaunchFailed, 0,
-                CliSelection.Describe(_options, slot.RunSpec));
+                CliSelection.Describe(_options, slot.RunSpec), webAccess: slot.RunSpec?.WebAccess);
         // A terminal container export has already closed its execution
         // boundary. It cannot safely launch a corrective host CLI. Apply the
         // same refusal policy before the exported result can report success.
@@ -2434,7 +2438,7 @@ public sealed partial class RemoteTaskRunner
                             sameSessionResumeAttempts,
                             invocation,
                             slot.ModelCapacityRetryAttempts,
-                            MemoryLimitEvidence(result, envelopeObservation));
+                            MemoryLimitEvidence(result, envelopeObservation), slot.RunSpec?.WebAccess);
                     if (result.ContextFallback == MechanicalContextFallback.RequiresFreshClaim)
                     {
                         classified = classified with
@@ -2834,10 +2838,11 @@ public sealed partial class RemoteTaskRunner
         int sameSessionResumeAttempts,
         CliSelection.Selection? invocation = null,
         int modelCapacityRetryAttempts = 0,
-        WorkerMemoryLimitEvidence? memoryLimit = null)
+        WorkerMemoryLimitEvidence? memoryLimit = null,
+        string? webAccess = null)
     {
         var execution = ClassifyDetachedResult(lease, workspace, result, launchFailed, sameSessionResumeAttempts,
-            invocation, modelCapacityRetryAttempts, memoryLimit);
+            invocation, modelCapacityRetryAttempts, memoryLimit, webAccess);
         if (execution.ApprovalOnlyReclassified)
             _log($"[runner] review-requested: reclassified approval-only NeedsInput as Done for {lease.TaskKey}");
         return execution.Result;
@@ -2859,7 +2864,8 @@ public sealed partial class RemoteTaskRunner
         int sameSessionResumeAttempts,
         CliSelection.Selection? invocation = null,
         int modelCapacityRetryAttempts = 0,
-        WorkerMemoryLimitEvidence? memoryLimit = null)
+        WorkerMemoryLimitEvidence? memoryLimit = null,
+        string? webAccess = null)
     {
         var provider = ProviderOutputEvidenceExtractor.Extract(result.StdOut);
         var sessionState = !string.IsNullOrWhiteSpace(provider.SessionId)
@@ -2883,10 +2889,14 @@ public sealed partial class RemoteTaskRunner
             // Only a CLI the kernel killed counts: an agent that lost a test host
             // at the limit and then ended for another reason keeps that reason.
             OomKilled: memoryLimit is { OomKills: > 0 } && (result.Signal == 9 || result.ExitCode == 137));
+        var sentinelOutcome = SentinelScanner.Scan(result.StdOut);
+        if (webAccess == RunWebAccess.ReadOnly && invocation?.CliType == CliSelection.CodexCli
+            && sentinelOutcome.Kind is not (RunOutcomeKind.Done or RunOutcomeKind.NoOp)
+            && CodexReviewCheckoutFailure.ResultsFailure(result, sentinelOutcome.Kind == RunOutcomeKind.Blocked) is { } sandboxFailure)
+            factsAfterExit = factsAfterExit with { CodexSandboxFailure = sandboxFailure };
         var typed = ExecutionOutcomeAdapter.Classify(factsAfterExit);
         if (typed.Outcome == ExecutionOutcomeKind.OutOfMemory && factsAfterExit.OomKilled)
             typed = typed with { Detail = memoryLimit!.Sentence() };
-        var sentinelOutcome = SentinelScanner.Scan(result.StdOut);
         if (result.RunnerFailureReason is { } failureReason)
             typed = typed with { Detail = failureReason };
         var rawOutcome = BuildRunOutcome(typed, provider, sentinelOutcome, result.StdErr);
@@ -2910,6 +2920,8 @@ public sealed partial class RemoteTaskRunner
                 => new RunOutcome(RunOutcomeKind.Done, sentinelOutcome.Reason),
             ExecutionOutcomeKind.ExplicitAgentBlocker when sentinelOutcome.Kind is RunOutcomeKind.Blocked or RunOutcomeKind.NeedsInput
                 => sentinelOutcome,
+            ExecutionOutcomeKind.LaunchFailure when typed.RawFacts.CodexSandboxFailure is { } sandboxFailure
+                => new RunOutcome(RunOutcomeKind.EnvironmentFailure, sandboxFailure),
             ExecutionOutcomeKind.LaunchFailure
                 => new RunOutcome(
                     RunOutcomeKind.EnvironmentFailure,

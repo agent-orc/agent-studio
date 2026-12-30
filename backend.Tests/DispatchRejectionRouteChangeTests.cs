@@ -55,6 +55,8 @@ public sealed class DispatchRejectionRouteChangeTests : IDisposable
     {
         Assert.True(DispatchRejectionRoutePolicy.IsObsolete(new() { Code = RemoteDispatchRejection.CodexSignInRequiredCode },
             CliTypes.Codex, ModelIds.Gpt6Sol, CliTypes.Claude, ModelIds.ClaudeOpus55));
+        Assert.True(DispatchRejectionRoutePolicy.IsObsolete(new() { Code = RemoteDispatchRejection.CodexResultsWriteUnavailableCode },
+            CliTypes.Codex, ModelIds.Gpt6Sol, CliTypes.Claude, ModelIds.ClaudeOpus55));
         Assert.False(DispatchRejectionRoutePolicy.IsObsolete(null, CliTypes.Codex, null, CliTypes.Claude, null));
     }
 

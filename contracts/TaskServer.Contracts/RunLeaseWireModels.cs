@@ -207,7 +207,10 @@ public sealed record RunnerClaimRequest(
     // AGT-5655: this runner enforces RunSpecDto.WebAccess. The server records
     // a run's web access level, and offers a research card with web access,
     // only when the runner says so.
-    bool EnforcesWebAccess = false);
+    bool EnforcesWebAccess = false,
+    CodexResultsWriteProbe? CodexResultsWrite = null);
+
+public sealed record CodexResultsWriteProbe(bool Ready, string Detail);
 
 /// <summary>Host result for the unleased project offered by the previous claim poll.</summary>
 public sealed record RunnerProjectPreflightReport(

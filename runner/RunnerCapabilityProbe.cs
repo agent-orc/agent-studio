@@ -5,6 +5,7 @@ using System.Text.Json;
 using AgentStudio.OrchestrationDecisions;
 using AgentStudio.CliHosting;
 using AgentStudio.TaskServer.Contracts;
+using AgentStudio.TaskServer.Contracts.RunnerWire;
 
 namespace AgentRunner;
 
@@ -151,7 +152,8 @@ internal static class RunnerCapabilityProbe
         string? repositoryAccessRefusal = null,
         Func<string>? postMergeEnvelope = null,
         string? postMergeEnvelopeRefusal = null,
-        string? postMergeAdmissionRefusal = null)
+        string? postMergeAdmissionRefusal = null,
+        CodexResultsWriteProbe? codexResultsWrite = null)
     {
         var list = new List<AdvertisedCapabilityDto>
         {
@@ -232,6 +234,9 @@ internal static class RunnerCapabilityProbe
         }
         if (options.Role == "coding")
         {
+            if (codexResultsWrite is not null)
+                list.Add(Capability(CapabilityProtocol.CodexResultsWrite, "coding", null, options.CodexCliBin,
+                    codexResultsWrite.Ready ? "ready" : "unavailable", codexResultsWrite.Detail));
             // AGT-4760: the detail names the test envelope this daemon's post-merge commands get.
             // A plan refusal keeps placement open so the daemon can recheck a changed tip.
             // A daemon with no usable boundary at startup skips discovery entirely.
@@ -1004,7 +1009,7 @@ internal static class RunnerCapabilityProbe
         }
     }
 
-    private static string? ResolveExecutable(string executable)
+    internal static string? ResolveExecutable(string executable)
     {
         if (string.IsNullOrWhiteSpace(executable)) return null;
         if (executable.Contains(Path.DirectorySeparatorChar)
