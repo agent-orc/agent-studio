@@ -304,64 +304,10 @@ public static partial class TaskCrudEndpoints
                 gitFreshness = gitProjection.ReadFreshness(raw);
             ApplyGitStateHeaders(context, gitFreshness);
 
-            // The board poll was the single biggest response this API
-            // produced (8.5 MB measured on Stable), and on an unchanged board every byte
-            // of it is a byte the client already has. Everything up to here is a
-            // cache read over an already scanned task set; the enrichment
-            // lookups, the per-lane sort and the serialisation below run once
-            // per signature, and a rebuilt body that matches the client's copy
-            // still answers 304 because its tag is derived from its bytes.
-            var variant = $"fixtures={includeFixtures == true}&legacyReviewLane={legacyReviewLane}&completedSummary={completedSummary == true}{sourceVariant}{viewVariant}";
-            string signature;
-            using (TaskSwitchTrace.Span("compose"))
-                signature = BoardReadValidator.FormatETag(boardSignature.Compose(
-                    "tasks/grouped",
-                    variant,
-                    raw,
-                    gitFreshness,
-                    router,
-                    runners,
-                    completedSummary == true));
-
-            byte[] BuildPayload()
-            {
-                var completed = raw.Where(job => job.State == TaskStates.Completed).ToList();
-                var projectInputs = raw;
-                if (completedSummary == true || (window is not null && completed.Count > 0))
-                {
-                    projectInputs = raw.Where(job => job.State != TaskStates.Completed).ToList();
-                    if (completedSummary != true && window is not null)
-                    {
-                        var limit = window.Limit("completed", completed.Count, done: true);
-                        projectInputs.AddRange(BoardCardSummary.OrderCompleted(completed.Select(job => (job, BoardCardSummary.Reference(job))))
-                            .Take(limit).Select(row => row.Item));
-                    }
-                }
-                var jobs = TaskSwitchTrace.Run("body.project", () => cards.Project(projectInputs, eligibleWaiters: scoped));
-                if (completedSummary == true && window is null) jobs.AddRange(completed);
-
-                // Open lanes use their configured board sort. The completed
-                // window needs every identity and date to compute totals, but
-                // enriches only the cards that will be serialized.
-                var lanes = TaskSwitchTrace.Run("body.sort", () => BoardCardSummary.GroupedLanes(cards.LaneSorter(jobs), legacyReviewLane));
-                if (window is not null)
-                {
-                    var enriched = lanes["completed"].ToDictionary(job => job.TaskKey, StringComparer.Ordinal);
-                    lanes["completed"] = completed.Select(job => enriched.GetValueOrDefault(job.TaskKey, job)).ToList();
-                }
-                return TaskSwitchTrace.Run("body.serialize", () => BoardCardSummary.SerializeGrouped(lanes, gitFreshness.GitStateAt, gitFreshness.Stale,
-                    job => completedSummary == true && job.State == TaskStates.Completed
-                        ? BoardCardSummary.SerializeCompleted(job) : BoardCardSummary.Serialize(job), window, brief));
-            }
-            BoardReadBody body;
-            using (TaskSwitchTrace.Span("body"))
-                body = await boardReads.GetOrBuildAsync(signature, "tasks/grouped?" + variant, () =>
-                {
-                    // The shared build may outlive this request; it pins its
-                    // own generation rather than relying on the request scope.
-                    using var buildPin = scanner.PinBoardRead(publication);
-                    return BuildPayload();
-                }, context.RequestAborted);
+            var variant = GroupedVariant(includeFixtures == true, legacyReviewLane, completedSummary == true, sourceVariant, viewVariant);
+            var body = await GroupedBodyAsync(scanner, publication, cards, boardSignature, boardReads,
+                router, runners, raw, scoped, gitFreshness, variant, legacyReviewLane, completedSummary == true,
+                window, brief, context.RequestAborted);
             // Git spawns of this read (acceptance of the board read model card:
             // zero per request on the board, measured per response).
             if (GitProcessTelemetry.CurrentTally() is { } tally)
@@ -1777,6 +1723,95 @@ public static partial class TaskCrudEndpoints
             var index = scanner.GetReferenceIndex();
             return Results.Ok(index.Dependents(info.Key, kind));
         });
+    }
+
+    // Before background writers and Git refreshers start, populate the same
+    // signature gate that serves the default unpaged workspace board. Visibility
+    // remains part of the signature, including on the very first HTTP request.
+    internal static async Task WarmGroupedBoardAsync(IServiceProvider services, TaskIndexPublication publication)
+    {
+        if (services.GetRequiredService<BoardSourceSettings>().Mode == BoardSourceMode.TaskServer)
+            return;
+        var scanner = services.GetRequiredService<TaskScannerService>();
+        using var pin = scanner.PinBoardRead(publication);
+        var visible = publication.Live.Where(job => !job.Fixture).ToList();
+        if (visible.Count == 0) return;
+        await GroupedBodyAsync(scanner, publication, services.GetRequiredService<BoardCardProjector>(),
+            services.GetRequiredService<BoardReadSignatureSource>(), services.GetRequiredService<BoardReadConcurrencyGate>(),
+            services.GetRequiredService<CliRouter>(), services.GetRequiredService<TaskRunnerService>(),
+            visible, visible, services.GetRequiredService<TaskListGitProjectionCache>().ReadFreshness(visible),
+            GroupedVariant(false, true, false, "", ""), true, false, null, false, CancellationToken.None);
+    }
+
+    private static string GroupedVariant(bool fixtures, bool legacyReviewLane, bool completedSummary,
+        string sourceVariant, string viewVariant)
+        => $"fixtures={fixtures}&legacyReviewLane={legacyReviewLane}&completedSummary={completedSummary}{sourceVariant}{viewVariant}";
+
+    private static async Task<BoardReadBody> GroupedBodyAsync(
+        TaskScannerService scanner, TaskIndexPublication? publication, BoardCardProjector cards,
+        BoardReadSignatureSource boardSignature, BoardReadConcurrencyGate boardReads,
+        CliRouter router, TaskRunnerService runners, List<TaskInfo> raw, List<TaskInfo> scoped,
+        GitProjectionFreshness gitFreshness, string variant, bool legacyReviewLane, bool completedSummary,
+        StudioBoardWindow? window, bool brief, CancellationToken ct)
+    {
+        // The board poll was the single biggest response this API
+        // produced (8.5 MB measured on Stable), and on an unchanged board every byte
+        // of it is a byte the client already has. Everything up to here is a
+        // cache read over an already scanned task set; the enrichment
+        // lookups, the per-lane sort and the serialisation below run once
+        // per signature, and a rebuilt body that matches the client's copy
+        // still answers 304 because its tag is derived from its bytes.
+        string signature;
+        using (TaskSwitchTrace.Span("compose"))
+            signature = BoardReadValidator.FormatETag(boardSignature.Compose(
+                "tasks/grouped",
+                variant,
+                raw,
+                gitFreshness,
+                router,
+                runners,
+                completedSummary));
+
+        byte[] BuildPayload()
+        {
+            var completed = raw.Where(job => job.State == TaskStates.Completed).ToList();
+            var projectInputs = raw;
+            if (completedSummary || (window is not null && completed.Count > 0))
+            {
+                projectInputs = raw.Where(job => job.State != TaskStates.Completed).ToList();
+                if (!completedSummary && window is not null)
+                {
+                    var limit = window.Limit("completed", completed.Count, done: true);
+                    projectInputs.AddRange(BoardCardSummary.OrderCompleted(completed.Select(job => (job, BoardCardSummary.Reference(job))))
+                        .Take(limit).Select(row => row.Item));
+                }
+            }
+            var jobs = TaskSwitchTrace.Run("body.project", () => cards.Project(projectInputs, eligibleWaiters: scoped));
+            if (completedSummary && window is null) jobs.AddRange(completed);
+
+            // Open lanes use their configured board sort. The completed
+            // window needs every identity and date to compute totals, but
+            // enriches only the cards that will be serialized.
+            var lanes = TaskSwitchTrace.Run("body.sort", () => BoardCardSummary.GroupedLanes(cards.LaneSorter(jobs), legacyReviewLane));
+            if (window is not null)
+            {
+                var enriched = lanes["completed"].ToDictionary(job => job.TaskKey, StringComparer.Ordinal);
+                lanes["completed"] = completed.Select(job => enriched.GetValueOrDefault(job.TaskKey, job)).ToList();
+            }
+            return TaskSwitchTrace.Run("body.serialize", () => BoardCardSummary.SerializeGrouped(lanes, gitFreshness.GitStateAt, gitFreshness.Stale,
+                job => completedSummary && job.State == TaskStates.Completed
+                    ? BoardCardSummary.SerializeCompleted(job) : BoardCardSummary.Serialize(job), window, brief));
+        }
+        BoardReadBody body;
+        using (TaskSwitchTrace.Span("body"))
+            body = await boardReads.GetOrBuildAsync(signature, "tasks/grouped?" + variant, () =>
+            {
+                // The shared build may outlive this request; it pins its
+                // own generation rather than relying on the request scope.
+                using var buildPin = scanner.PinBoardRead(publication);
+                return BuildPayload();
+            }, ct);
+        return body;
     }
 
     /// <summary>

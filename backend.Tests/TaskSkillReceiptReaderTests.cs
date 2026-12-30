@@ -51,6 +51,19 @@ public sealed class TaskSkillReceiptReaderTests : IDisposable
     }
 
     [Fact]
+    public void Read_ReturnsTheReceiptOfEveryExtension()
+    {
+        var selection = new RunSkillSelection(Receipt("attempt", 1), []);
+        for (var revision = 1; revision <= 4; revision++)
+        {
+            selection.WriteReceipt(Path.Combine(_folder, "results"));
+            selection = selection with { Receipt = selection.Revise([]) };
+        }
+
+        Assert.Equal([1, 2, 3, 4], TaskSkillReceiptReader.Read(_folder).Receipts.Select(entry => entry.Receipt.Revision));
+    }
+
+    [Fact]
     public void Read_NamesUnparsableReceipts_AndIgnoresOtherFiles()
     {
         var results = Path.Combine(_folder, "results");

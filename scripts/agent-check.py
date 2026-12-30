@@ -175,8 +175,8 @@ def check_commands(args):
     return 300 * len(projects), [dotnet_test(project, test_filter) for project in test_targets(projects)]
 
 
-def dotnet_test(project, test_filter):
-    selection = f"({TEST_FILTER})&({test_filter})" if test_filter else TEST_FILTER
+def dotnet_test(project, test_filter, category=TEST_FILTER):
+    selection = f"({category})&({test_filter})" if test_filter else category
     return ["dotnet", "test", str(project), "--no-build", "--filter", selection]
 
 
@@ -408,11 +408,12 @@ def wait_for_command(command, log, deadline, flight_fd):
             child.wait()
 
 
-def log_lines(start, end, log_path):
+def log_lines(start, end, log_path, *, strip=True):
     with log_path.open("rb") as log:
         log.seek(start)
         while log.tell() < end:
-            yield ANSI.sub("", log.readline().decode(errors="replace")).strip()
+            line = ANSI.sub("", log.readline().decode(errors="replace"))
+            yield line.strip() if strip else line.rstrip()
 
 
 def failure_details(lines):
@@ -524,6 +525,22 @@ def matched_tests(directory):
             raise ValueError(f"Missing VSTest counters in {report.name}")
         total += int(counters.attrib["total"])
     return total
+
+
+def machine_bound_count(project, test_class, log, deadline, flight, output_lock):
+    selection = f"FullyQualifiedName~{test_class}"
+    listing = dotnet_test(project, selection, category="Category=MachineBound") + ["--list-tests"]
+    start = log.tell()
+    code, timed_out, cpu = run_command(listing, log, deadline, flight, output_lock)
+    count = 0
+    if not code:
+        # VSTest indents display names, which can omit the class name entirely.
+        lines = log_lines(start, log.tell(), Path(log.name), strip=False)
+        for line in lines:
+            if line.strip() == "The following Tests are available:":
+                count = sum(row.startswith("    ") for row in lines)
+                break
+    return code, timed_out, cpu, count
 
 
 def author_tests(request, projects, changed, solution):
@@ -692,22 +709,23 @@ def run_author(request, results, flight, output_lock):
                      "-p:UseRazorBuildServer=false" if compiler_id else "--disable-build-servers"]
             if recovery:
                 build.append("--no-incremental")
-            checks = [("build", build, None)]
+            checks = [("build", build, None, None)]
             for i, (project, test_filter) in enumerate(tests):
                 reports = scratch / str(i)
                 command = dotnet_test(project, test_filter) + [
                     "--logger", "trx", "--results-directory", str(reports),
                 ]
-                checks.append(("test", command, reports))
-            checks.append(("lint", CHECKS["frontend-lint"][1], None))
-            checks.append(("repository-lint", REPOSITORY_LINT, None))
+                test_class = test_filter.removeprefix("FullyQualifiedName~") if test_filter != GUARD_FILTER else None
+                checks.append(("test", command, reports, test_class))
+            checks.append(("lint", CHECKS["frontend-lint"][1], None, None))
+            checks.append(("repository-lint", REPOSITORY_LINT, None, None))
             build_failed = False
             # If this worker is killed or inputs drift during the check, the
             # next verification must replace potentially mixed build outputs.
             if not recovery:
                 mark_outputs_dirty(output_lock)
             code = 0
-            for name, command, reports in checks:
+            for name, command, reports, test_class in checks:
                 if build_failed and reports is not None:
                     continue
                 reuse_compiler = name == "build" and compiler_id is not None
@@ -725,12 +743,25 @@ def run_author(request, results, flight, output_lock):
                 elif name == "build":
                     step["compiler"] = "new"
                 if reports is not None:
+                    if test_class:
+                        step["testClass"] = test_class
                     try:
                         step["matchedTests"] = matched_tests(reports)
                     except (ET.ParseError, ValueError, KeyError) as error:
                         details.append(f"Invalid VSTest report for {command[2]}: {error}")
                         step["matchedTests"] = 0
-                    if not exit_code and step["matchedTests"] <= 0:
+                        exit_code = exit_code or 1
+                    if not exit_code and step["matchedTests"] == 0 and test_class:
+                        exit_code, timed_out, discovery_cpu, excluded = machine_bound_count(
+                            command[2], test_class, log, deadline, flight, output_lock,
+                        )
+                        step["cpuSeconds"] = round(cpu_seconds + discovery_cpu, 3)
+                        step["wallSeconds"] = round(time.monotonic() - step_started, 3)
+                        if exit_code:
+                            details.append(f"Test discovery failed for {test_class} in {command[2]}")
+                        elif excluded:
+                            step.update(skipReason="MachineBound", excludedTests=excluded)
+                    if not exit_code and step["matchedTests"] <= 0 and "skipReason" not in step:
                         exit_code = 1
                         details.append(f"No tests matched in {command[2]} for {command[5]}")
                 step["exitCode"] = exit_code
@@ -741,6 +772,11 @@ def run_author(request, results, flight, output_lock):
                     details.extend(failure_details(log_lines(start, log.tell(), log_path)))
                 if timed_out:
                     break
+            named_count = sum(test_filter != GUARD_FILTER for _, test_filter in tests)
+            if named_count and sum("skipReason" in step for step in steps) == named_count:
+                receipt["allNamedTestsSkipped"] = True
+                code = code or 1
+                details.insert(0, "No named test ran. All named filters matched only MachineBound tests.")
             if scope.snapshot(request["base"])[2] != fingerprint:
                 raise ValueError("Worktree inputs changed during verification. Run verification again.")
             if not timed_out and (not recovery or not build_failed):
@@ -786,6 +822,11 @@ def finish_author(author, result, results, label):
                 pending_path.unlink(missing_ok=True)
                 if records is not None:
                     (records / pending_path.name).unlink(missing_ok=True)
+    for step in receipt["steps"]:
+        if "skipReason" in step:
+            label += f" | Skipped {step['testClass']} ({step['excludedTests']} {step['skipReason']})"
+    if receipt.get("allNamedTestsSkipped"):
+        label += " | No named test ran"
     return check_summary(label, receipt["exitCode"], receipt["timedOut"], result["budget"],
                          result["started"], log_path,
                          [f"Receipt: {receipt_path}", *details])

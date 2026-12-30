@@ -282,6 +282,29 @@ public sealed class RunSkillSelectorTests : IDisposable
     }
 
     [Fact]
+    public void Three_extensions_are_available_and_a_failure_names_the_missing_skills()
+    {
+        var selection = Selection(("initial", "area-best-practice", 10), ("late", "area-best-practice", 10),
+            ("optional", "task-procedure", 10));
+        foreach (var expected in new int?[] { 1, 2, 3, null })
+        {
+            Assert.Equal(expected, RunSkillPolicy.NextExtension(selection));
+            selection = selection with { Receipt = selection.Revise([]) };
+        }
+
+        var entries = new[]
+        {
+            selection.Receipt.Candidates.Single(entry => entry.SkillId == "late") with { Reason = RunSkillSelection.Extension },
+            selection.Receipt.Candidates.Single(entry => entry.SkillId == "optional") with { Reason = RunSkillSelection.OmittedBudget },
+        };
+        Assert.Equal("code (missing skills: late)", RunSkillPolicy.DeliveryFailure("code", entries));
+        var overflow = entries[0] with { Reason = RunSkillSelection.OmittedBudget };
+        Assert.Equal("code (missing skills: late)", RunSkillPolicy.DeliveryFailure("code", [overflow, entries[1]],
+            new("code", "detail", [overflow])));
+        Assert.Equal("code", RunSkillPolicy.DeliveryFailure("code", [entries[1]]));
+    }
+
+    [Fact]
     public void Legacy_selection_without_role_content_keeps_required_overflow()
     {
         var selection = Selection(("legacy", "task-procedure", 6001)) with { RoleContent = null };

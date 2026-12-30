@@ -783,6 +783,10 @@ sudo systemctl start studio-deploy-messages.service
 sudo journalctl -u studio-deploy-messages.service -n 20
 ```
 
+**API readiness.** The API container probes `GET /healthz/container` over loopback.
+It retries HTTP 503 until the board index is available. The [startup phases](../studio-host-tools.md#api-startup-phases)
+show which checks still hold the switch. Git repairs can continue after readiness.
+
 **Outage watch.** While integration admission is closed, `GET /healthz` has the header `X-Agent-Studio-Planned-Switch: true`. The [outage watch](studio-outage-watch.md#planned-switch) reads it once a minute and then pauses its alarm for at most 10 minutes. The script therefore replaces the server at the earliest 90 seconds after it has closed admission.
 
 ## Runner hosts

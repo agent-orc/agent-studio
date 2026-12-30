@@ -25,16 +25,26 @@ public static class SessionContinuationLedgerStore
         };
 
     public static SessionContinuationLedgerEntry? Latest(string folder)
+        => Latest(folder, null, out _);
+
+    internal static SessionContinuationLedgerEntry? Latest(string folder,
+        Func<SessionContinuationLedgerEntry, bool>? matches, out bool found)
     {
+        found = false;
         var path = Path.Combine(folder, LedgerFileName);
         if (!File.Exists(path)) return null;
         SessionContinuationLedgerEntry? latest = null;
         foreach (var line in File.ReadLines(path))
         {
-            try { latest = JsonSerializer.Deserialize<SessionContinuationLedgerEntry>(line, Json) ?? latest; }
+            try
+            {
+                latest = JsonSerializer.Deserialize<SessionContinuationLedgerEntry>(line, Json) ?? latest;
+                if (!found && latest is not null && matches is not null) found = matches(latest);
+            }
             catch (JsonException exception)
             {
                 SilentCatch.Note(exception, "SessionContinuationLedgerStore: torn row cannot authorize resume");
+                found = false;
                 return null;
             }
         }

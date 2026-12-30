@@ -23,9 +23,13 @@ internal sealed class TaskSwitchTrace
         "mutation.key.floor", "mutation.key.registry",
         "mutation.index", "mutation.timeline",
         // AGT-5318: the parts of a card move, continue or attention mark.
-        "lock.claim-gate", "lock.lane", "lock.card-move", "move.checks", "move.admission",
+        "lock.claim-gate", "lock.lane", "lock.card-move", "move.prepare", "move.checks", "move.admission",
         "move.lane-write", "move.board-projection", "move.follow-up", "move.provenance",
-        "move.events", "move.deferred-enqueue", "continue.write", "continue.supersede", "attention.write"
+        "move.events", "move.deferred-enqueue", "continue.write", "continue.transcript", "continue.supersede", "attention.write",
+        "lane.order",
+        // AGT-5691: the checks inside "move.admission".
+        "admission.recovery", "admission.design", "admission.lineage", "admission.content", "admission.batch-gate",
+        "admission.integration", "admission.contract", "admission.claim", "admission.evidence"
     ];
     private readonly long _started = Stopwatch.GetTimestamp();
     private readonly double[] _elapsed = new double[StageNames.Length];

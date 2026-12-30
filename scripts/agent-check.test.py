@@ -162,7 +162,19 @@ class AgentCheckTests(unittest.TestCase):
             "    if args[1].endswith('.slnf'):\n"
             "        print(json.loads(pathlib.Path(args[1]).read_text())['solution']['projects'])\n"
             "    sys.exit(int(os.getenv('BUILD_CODE', 0)))\n"
-            "if 'NoMatch' not in args[args.index('--filter') + 1]:\n"
+            "selection = args[args.index('--filter') + 1]\n"
+            "if '--list-tests' in args:\n"
+            "    assert '--no-build' in args and 'Category=MachineBound' in selection\n"
+            "    assert 'FullyQualifiedName~MachineOnly' in selection or 'FullyQualifiedName~NoMatch' in selection\n"
+            "    print('The following Tests are available:')\n"
+            "    if 'NoMatch' in selection:\n"
+            "        print('No test matches the given testcase filter')\n"
+            "    else:\n"
+            "        print('    Custom display name\\n    Another test')\n"
+            "    sys.exit(int(os.getenv('LIST_CODE', 0)))\n"
+            "if 'Category=Guard' in selection and os.getenv('EMPTY_GUARDS'):\n"
+            "    sys.exit(0)\n"
+            "if 'NoMatch' not in selection and 'MachineOnly' not in selection:\n"
             "    directory = pathlib.Path(args[args.index('--results-directory') + 1])\n"
             "    directory.mkdir()\n"
             "    (directory / 'fixture.trx').write_text('<TestRun><ResultSummary><Counters total=\"2\"/>"
@@ -189,6 +201,7 @@ class AgentCheckTests(unittest.TestCase):
         receipt = json.loads(receipt_path.read_text())
         self.assertEqual(completed.returncode, receipt["exitCode"])
         self.assertIn(f"Receipt: {receipt_path}", completed.stdout)
+        self.summary = completed.stdout.splitlines()[0]
         return receipt
 
     def test_author_builds_reverse_dependencies_and_runs_every_required_check(self):
@@ -448,11 +461,49 @@ class AgentCheckTests(unittest.TestCase):
         self.assertIn("--no-incremental", retry["steps"][0]["command"])
 
     def test_author_requires_a_match_for_each_focused_filter(self):
-        receipt = self.run_author_fixture(self.make_author_checkout(), "--test", "backend", "NoMatch")
+        receipt = self.run_author_fixture(self.make_author_checkout(), "--test", "backend", "NoMatch",
+                                          "--test", "backend", "PassingTests")
         self.assertEqual(receipt["exitCode"], 1)
         self.assertEqual(receipt["steps"][1]["matchedTests"], 0)
-        guards = [step for step in receipt["steps"][2:] if step["name"] == "test"]
+        self.assertEqual(receipt["steps"][1]["exitCode"], 1)
+        guards = [step for step in receipt["steps"][3:] if step["name"] == "test"]
         self.assertEqual([step["matchedTests"] for step in guards], [2] * 4)
+
+    def test_author_skips_machine_only_and_runs_mixed_class(self):
+        receipt = self.run_author_fixture(self.make_author_checkout(), "--test", "backend", "MachineOnly",
+                                          "--test", "backend", "MixedTests")
+        self.assertEqual(receipt["exitCode"], 0, receipt["diagnostics"])
+        self.assertIn("Skipped MachineOnly (2 MachineBound)", self.summary)
+        skipped, mixed = receipt["steps"][1:3]
+        self.assertEqual(skipped["matchedTests"], 0)
+        self.assertEqual(skipped["exitCode"], 0)
+        self.assertEqual(skipped["testClass"], "MachineOnly")
+        self.assertEqual(skipped["skipReason"], "MachineBound")
+        self.assertEqual(skipped["excludedTests"], 2)
+        self.assertEqual(mixed["matchedTests"], 2)
+        self.assertNotIn("skipReason", mixed)
+        self.assertIn("(Category!=MachineBound)&(FullyQualifiedName~MixedTests)", mixed["command"])
+
+    def test_author_rejects_all_named_filters_skipped_even_with_passing_guards(self):
+        receipt = self.run_author_fixture(self.make_author_checkout(), "--test", "backend", "MachineOnly",
+                                          "--test", "runner", "MachineOnlyToo")
+        self.assertEqual(receipt["exitCode"], 1)
+        self.assertIn("No named test ran", self.summary)
+        self.assertIn("MachineOnlyToo", self.summary)
+        self.assertTrue(all(step["exitCode"] == 0 for step in receipt["steps"]))
+        self.assertTrue(any("No named test ran" in line for line in receipt["diagnostics"]))
+
+    def test_author_rejects_failed_discovery_even_with_partial_output(self):
+        receipt = self.run_author_fixture(self.make_author_checkout(), "--test", "backend", "MachineOnly",
+                                          "--test", "backend", "PassingTests", LIST_CODE="7")
+        self.assertEqual(receipt["exitCode"], 7)
+        self.assertNotIn("skipReason", receipt["steps"][1])
+
+    def test_author_keeps_empty_guards_red_with_skipped_and_passing_classes(self):
+        receipt = self.run_author_fixture(self.make_author_checkout(), "--test", "backend", "MachineOnly",
+                                          "--test", "backend", "PassingTests", EMPTY_GUARDS="1")
+        self.assertEqual(receipt["exitCode"], 1)
+        self.assertEqual([step["exitCode"] for step in receipt["steps"][1:7]], [0, 0, 1, 1, 1, 1])
 
     def test_author_withholds_success_when_inputs_change_and_rebuilds_on_retry(self):
         checkout = self.make_author_checkout()
@@ -479,6 +530,8 @@ class AgentCheckTests(unittest.TestCase):
     def test_playwright_failures_keep_each_browser_and_its_first_assertion(self):
         # Substitute only the package manager. The wrapper still launches the
         # frontend-e2e command and summarizes its failed command log.
+        shutil.copy2(SCRIPT.with_name("npm-frontend.sh"), self.fixture_script.parent)
+        (self.fixture_script.parent.parent / "frontend").mkdir()
         corepack = self.results / "corepack"
         corepack.symlink_to(self.results / "dotnet")
         result = self.run_fixture(

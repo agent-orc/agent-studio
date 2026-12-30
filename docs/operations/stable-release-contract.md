@@ -67,6 +67,14 @@ over the published frontend, and null when the interface is the one of `commit`.
 `GET /healthz` remains body-compatible and adds a tag response header. It adds
 `X-Agent-Studio-Commit` when a published artifact commit is available.
 
+The deploy probe retries HTTP 503 while the API has no published task index.
+`GET /healthz` and the loopback-only `GET /healthz/container` share this
+readiness check with the board. A cold probe starts or joins the first refresh.
+A complete generation remains readable during a refresh. Both routes return
+200 with `"ok"` once ready. The login address check can still return 503 on
+`/healthz` in the networked profile.
+The container route returns 404 to a non-loopback client.
+
 ## Open Studio tabs after a Stable update
 
 The published frontend embeds its source commit, and the backend sends the

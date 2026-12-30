@@ -18,6 +18,19 @@ public static partial class TaskCrudEndpoints
         bool requireCoveringPublicationProof = false, bool fenceSourceGeneration = false,
         bool requireVerifiedPublication = false)
     {
+        expectedState ??= request.ExpectedSourceState;
+        var attention = context.RequestServices.GetRequiredService<AgentStudio.Operator.OperatorCoordinationStore>();
+        // The slow Git reads of an acceptance run before the gate. The admission
+        // under the gate decides from its own reads, which then cost only what
+        // changed in between (AGT-5691). A move that the lane or the card's
+        // lease refuses anyway prepares nothing; the gate gives that answer.
+        PreparedPublication? preparedPublication = null;
+        if (request.TargetState == TaskStates.Completed)
+            using (TaskSwitchTrace.Span("move.prepare"))
+                if (scanner.FindCurrentJob(jobId, watchPath) is { } ahead
+                    && (expectedState is null || ahead.State == expectedState)
+                    && CheckCardWriteCoordination(context, ahead, attention, requireRevision: false) is null)
+                    preparedPublication = transitions.PrepareAcceptance(ahead, ct);
         // Completion and claim use this same gate. Keep the lane move and its
         // authority decision in one ordering so neither can settle in between.
         using (TaskSwitchTrace.Span("lock.claim-gate"))
@@ -26,11 +39,10 @@ public static partial class TaskCrudEndpoints
         var checks = TaskSwitchTrace.Span("move.checks");
         try
         {
-            var card = scanner.FindJob(jobId, watchPath);
+            var card = scanner.FindCurrentJob(jobId, watchPath);
             if (card is null) return Results.NotFound();
             if (approvalItemGuard?.Invoke(card) is { } batchRefusal) return batchRefusal;
             if (beforeMove is not null && await beforeMove(card) is { } refusal) return refusal;
-            expectedState ??= request.ExpectedSourceState;
             if (request.RequireUnstarted && (card.ExecutionLocation?.StartedAt is not null || card.SessionChain.Count > 0
                 || card.SessionName is not null || card.LastUsage is not null || card.Commits.Count > 0
                 || authority.GetTaskProjection(card.Key ?? card.TaskKey).CurrentRunAttempt is not null))
@@ -46,7 +58,6 @@ public static partial class TaskCrudEndpoints
                 if (request.TargetState != TaskStates.Archive || !request.RequireUnstarted || recutPermit is null)
                     return Results.Conflict(new { error = "recut-archive-refused" });
             }
-            var attention = context.RequestServices.GetRequiredService<AgentStudio.Operator.OperatorCoordinationStore>();
             var actor = AgentStudio.Operator.OperatorEndpoints.Actor(context);
             var owner = context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is HumanPrincipal human
                 && human.User.Role == StudioRoles.Owner;
@@ -144,7 +155,8 @@ public static partial class TaskCrudEndpoints
                 batchWithdrawalId: activeBatch?.BatchId,
                 operationId: operationId, requireCoveringPublicationProof: requireCoveringPublicationProof,
                 expectedSourceEnteredLaneAt: fenceSourceGeneration ? card.EnteredLaneAt : null,
-                requireVerifiedPublication: requireVerifiedPublication);
+                requireVerifiedPublication: requireVerifiedPublication,
+                preparedPublication: preparedPublication);
             checks.Dispose();
             var moved = activeBatch is null ? await Move()
                 : await batchGuard.WithdrawAsync(activeBatch, Move);

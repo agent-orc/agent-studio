@@ -591,6 +591,50 @@ asks every card about once a minute. The largest reader left is
 `AcceptedIntegrationBackstopHostedService`, one read per completed or archived
 card every 15 minutes.
 
+## Operator writes on a large board (AGT-5691)
+
+On 29 December 2026 the live API answered `POST /api/tasks/{id}/move`,
+`/attention` and `/continue` in 2.4 to 8 s. Each write waited for the refresh of
+the whole index, and most waits happened under the claim gate, so every other
+write waited behind them. Which reads changed is described under
+[Tasks](../system/domains/tasks.md) with the stage names.
+
+Measured on 30 December 2026 on a generated project of 2,800 cards with 140 in
+Human Review, 40 writes of each kind, one every 1.5 s, while titles, lane order,
+lanes and `task.json` files of other cards changed, two runners asked for work,
+two readers loaded the board and develop advanced. Two runs each of the same
+workspace and load:
+
+| Operation | Median before | p95 before | Median after | p95 after |
+|---|---:|---:|---:|---:|
+| move (accept) | 3,736 to 4,047 ms | 5,155 to 5,455 ms | 184 to 238 ms | 241 to 356 ms |
+| attention | 3,615 to 3,671 ms | 5,027 to 5,368 ms | 3 to 4 ms | 8 to 56 ms |
+| continue | 3,979 to 4,020 ms | 5,022 to 5,431 ms | 155 to 239 ms | 218 to 330 ms |
+
+| Stage (p95) | Before | After |
+|---|---:|---:|
+| move `lock.claim-gate` | 3,663 to 3,731 ms | 200 to 326 ms |
+| move `index.wait` | 1,533 to 1,741 ms | none |
+| move `lock.lane` | 509 to 515 ms | 0 ms |
+| move `move.admission` | 46 to 48 ms | 7 to 12 ms |
+| attention `lock.claim-gate` | 4,684 to 5,330 ms | not taken |
+| continue `lock.claim-gate` | 2,440 to 2,592 ms | 0 to 45 ms |
+| continue `index.wait` | 1,916 to 2,078 ms | none |
+| continue `lane.order` | no stage | 155 to 236 ms |
+
+The generated cards have no batch evidence and a local remote, so this load does
+not reproduce the live `move.admission` of 1.3 to 4 s. The admission stages in
+the live `task-operation-timing` lines show which check takes that time. One
+candidate no longer runs under the claim gate: the fetch of the published branch
+for a card whose batch evidence does not match its delivery.
+
+To repeat the measurement against a published API:
+
+```sh
+node scripts/api-stall-load/generate-workspace.mjs --root <workspace> --shape card-writes --repo .
+scripts/api-stall-load/card-writes.sh <published-api> backend <workspace> <out>
+```
+
 ## Bounded caches (AGT-4799)
 
 On 7 December 2026 the operator measured the live API (`a01bcc72c1`) at a

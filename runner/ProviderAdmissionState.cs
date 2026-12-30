@@ -35,6 +35,11 @@ internal sealed record ProviderAdmissionState(RunCapacityWaitDto? Wait)
         }
     }
 
+    /// <summary>When the worker got its sign-in and could start its agent, or null when it recorded none.</summary>
+    internal static DateTime? AdmittedAtUtc(string workerDirectory)
+        => Read(workerDirectory) is { Wait: null }
+            ? File.GetLastWriteTimeUtc(Path.Combine(workerDirectory, FileName)) : null;
+
     /// <summary>
     /// Whether this worker can no longer give its card back unstarted. A worker
     /// without a wait limit never does.

@@ -47,6 +47,7 @@ public partial class TaskMutationService
                 ["thinkingLevel"] = level ?? "",
                 ["thinkingLevelExplicit"] = pinMode != "auto" && !string.IsNullOrWhiteSpace(thinkingLevel),
                 ["pinMode"] = pinMode,
+                ["nextRoundRouteSetAt"] = DateTime.UtcNow,
             };
             if (pinMode == "auto")
             {

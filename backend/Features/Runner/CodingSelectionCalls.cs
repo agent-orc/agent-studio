@@ -1,23 +1,19 @@
 using AgentStudio.Cli;
 using AgentStudio.ModelRouting;
-using AgentStudio.Pipeline;
-using AgentStudio.Shared;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Tasks;
 
 namespace AgentStudio.Runner;
 
 /// <summary>
-/// The selection call a local coding launch asks for one card. The launch and
-/// the capacity forecast (<c>GET /api/operator/capacity</c>) build it here so
-/// the forecast asks exactly the question the next pickup will ask.
+/// Shared coding route for local launches, remote claims and capacity forecasts.
+/// A remote claim adds the host's acceptance and correctness checks.
 /// </summary>
 internal static class CodingSelectionCalls
 {
     internal const string ExecutionPath = "local-coding-launch";
 
-    internal static bool HasHardPin(TaskInfo info)
-        => info.PinMode is "hard" or "strict" || info.PendingIntent?.UseCardRoute == true;
+    internal static bool HasHardPin(TaskInfo info) => CodingRoutePolicy.HasHardPin(info);
 
     internal static bool IsPinned(TaskInfo info)
         => HasHardPin(info) || info.ModelExplicit && !string.IsNullOrWhiteSpace(info.Model);
@@ -28,43 +24,39 @@ internal static class CodingSelectionCalls
     internal static ModelSelectionCall For(TaskInfo info, string project, int occupiedSlots,
         DateTime nowUtc, ModelQualificationService? qualification, bool preview = false)
     {
+        var history = ReadHistory(info);
         var pinned = IsPinned(info);
         var pending = PendingRoute(info);
-        var continuation = ContinuationFor(info);
+        var continuation = CodingRoutePolicy.Continuation(info, history.Last, history.AwaitingSession, history.Fresh);
         var prompt = new Lazy<string>(() => ProjectRunner.ReadPromptText(Path.Combine(info.FolderPath, "prompt.md")));
-        var decision = pending is null && continuation is null && !pinned
-            ? qualification?.ForStart(info, prompt.Value) : null;
-        var (cli, model, thinking) = ProjectRunner.RequestedRoute(info.CliType,
-            decision?.SelectedModel ?? info.Model, decision?.SelectedThinkingLevel ?? info.ThinkingLevel, pending);
-        if (qualification is not null && (pinned || pending is not null || continuation is not null))
+        var freshStart = pending is null && continuation is null && !pinned && !history.AwaitingSession;
+        var decision = freshStart ? qualification?.ForStart(info, prompt.Value) : null;
+        var request = CodingRoutePolicy.Request(info, project, nowUtc, history.Last, history.AwaitingSession,
+            history.Fresh);
+        if (decision is not null)
         {
-            var source = pinned ? "task-override" : pending is not null ? "pending-switch" : "continuation";
-            decision = ModelQualificationDecision.Retained(info, source,
-                continuation?.SessionCli ?? CliTypes.Normalize(cli), continuation?.SessionModel ?? model,
-                continuation?.SessionThinkingLevel ?? thinking);
-        }
-        var pins = new SelectionPins(cli, model, thinking,
-            HasHardPin(info) ? SelectionPinMode.Hard : SelectionPinMode.Preference);
-        if (!pinned && pending is null && continuation is null && info.PreferenceExpiresAt > nowUtc)
-            pins = pins with
+            request = request with
             {
-                Model = info.PreferenceModel ?? pins.Model,
-                ThinkingLevel = info.PreferenceThinkingLevel ?? pins.ThinkingLevel,
+                Pins = request.Pins with
+                {
+                    Model = decision.SelectedModel,
+                    ThinkingLevel = decision.SelectedThinkingLevel,
+                },
             };
+        }
+        else if (qualification is not null)
+        {
+            var source = pinned ? "task-override"
+                : pending is not null ? "pending-switch"
+                : continuation is not null ? "continuation"
+                : "pending-switch";
+            decision = ModelQualificationDecision.Retained(info, source,
+                continuation?.SessionCli ?? CliTypes.Normalize(request.Pins.CliType),
+                continuation?.SessionModel ?? request.Pins.Model,
+                continuation?.SessionThinkingLevel ?? request.Pins.ThinkingLevel);
+        }
         return new ModelSelectionCall(
-            new SelectionRequest
-            {
-                Consumer = SelectionConsumers.Coding,
-                WorkClass = TaskModes.IsConcept(info.Mode) ? SelectionWorkClasses.Concept : SelectionWorkClasses.Coding,
-                PipelineType = PipelineTypes.Resolve(info),
-                TaskMode = info.Mode,
-                Project = project,
-                TaskKey = CardKey(info),
-                Pins = pins,
-                IsExplicitPin = pinned || pending is not null,
-                Continuation = continuation,
-                TaskType = info.TaskType,
-            },
+            request,
             ExecutionPath,
             occupiedSlots,
             CorrectnessFloor: qualification is null ? null : () => qualification.CorrectnessFloor(info, prompt.Value),
@@ -76,27 +68,67 @@ internal static class CodingSelectionCalls
 
     internal static SelectionContinuation? ContinuationFor(TaskInfo info)
     {
-        if (IsPinned(info) || info.PendingIntent?.ModelFallback is not null
-            || SessionContinuationLedgerStore.PeekFreshReason(info.FolderPath) is not null)
-            return null;
-        return LastSessionRoute(info);
+        var history = ReadHistory(info);
+        return CodingRoutePolicy.Continuation(info, history.Last, history.AwaitingSession, history.Fresh);
     }
 
-    /// <summary>The route of the card's last session, whether or not its next run may continue it.</summary>
-    internal static SelectionContinuation? LastSessionRoute(TaskInfo info)
+    private static (SelectionContinuation? Last, bool AwaitingSession, bool Fresh) ReadHistory(TaskInfo info)
     {
-        var session = SessionContinuationLedgerStore.Latest(info.FolderPath);
-        if (session is { CapturedSessionId.Length: > 0, Model.Length: > 0 })
-            return new(session.Provider, session.Model, session.ThinkingLevel);
-        if (string.IsNullOrWhiteSpace(info.SessionName)) return null;
-        var localSession = TaskSessionLog.ReadSessionEventsInFolder(info.FolderPath).LastOrDefault(entry =>
-            entry.CapturedSessionId == info.SessionName && !string.IsNullOrWhiteSpace(entry.Cli)
-            && !string.IsNullOrWhiteSpace(entry.Model));
-        return localSession is not null
-            ? new(localSession.Cli, localSession.Model, localSession.ThinkingLevel)
-            : new(info.CliType, info.Model, info.ThinkingLevel);
+        if (info.NextRoundRouteSetAt is null &&
+            (CodingRoutePolicy.HasHardPin(info) || CodingRoutePolicy.PendingFallback(info) is not null))
+            return (null, false, false);
+
+        var route = LastSessionRoute(info, out var awaitingSession);
+        return (route, awaitingSession, SessionContinuationLedgerStore.PeekFreshReason(info.FolderPath) is not null);
     }
 
-    internal static string CardKey(TaskInfo info)
-        => info.Key ?? (string.IsNullOrEmpty(info.TaskKey) ? info.Id : info.TaskKey);
+    /// <summary>The route of the card's last session, including one superseded by a route edit.</summary>
+    internal static SelectionContinuation? LastSessionRoute(TaskInfo info) => LastSessionRoute(info, out _);
+
+    internal static bool AwaitingRoundSession(TaskInfo info)
+    {
+        if (info.NextRoundRouteSetAt is null) return false;
+        LastSessionRoute(info, out var awaitingSession);
+        return awaitingSession;
+    }
+
+    internal static SessionContinuationLedgerEntry? PreviousSession(TaskInfo info, string folder)
+    {
+        var entry = ReadLedger(info, folder, out var awaitingSession);
+        return awaitingSession ? null : entry;
+    }
+
+    private static SessionContinuationLedgerEntry? ReadLedger(TaskInfo info, string folder, out bool awaitingSession)
+    {
+        // A claim, a failed capture and a session on a fallback route cannot fulfil the choice.
+        // Once fulfilled, later rounds may continue their own sessions as usual.
+        var session = SessionContinuationLedgerStore.Latest(folder,
+            info.NextRoundRouteSetAt is null ? null : entry => CodingRoutePolicy.CapturedOnRoute(info, entry.RecordedAtUtc,
+                entry.CapturedSessionId, entry.Provider, entry.Model, entry.ThinkingLevel), out var fulfilled);
+        awaitingSession = info.NextRoundRouteSetAt.HasValue && !fulfilled;
+        return session;
+    }
+
+    private static SelectionContinuation? LastSessionRoute(TaskInfo info, out bool awaitingSession)
+    {
+        var session = ReadLedger(info, info.FolderPath, out awaitingSession);
+        if (!awaitingSession && (string.IsNullOrWhiteSpace(info.SessionName) || CapturedRoute(session) is not null))
+            return CapturedRoute(session);
+
+        var events = TaskSessionLog.ReadSessionEventsInFolder(info.FolderPath);
+        if (awaitingSession && events.Any(entry => CodingRoutePolicy.CapturedOnRoute(info, entry.Ts, entry.CapturedSessionId,
+                entry.Cli, entry.Model, entry.ThinkingLevel)))
+            awaitingSession = false;
+        var localSession = events.LastOrDefault(entry =>
+            !string.IsNullOrWhiteSpace(entry.CapturedSessionId) && entry.CapturedSessionId == info.SessionName
+            && !string.IsNullOrWhiteSpace(entry.Cli) && !string.IsNullOrWhiteSpace(entry.Model));
+        if (localSession is not null && (session is null || localSession.Ts > session.RecordedAtUtc))
+            return new(localSession.Cli, localSession.Model, localSession.ThinkingLevel);
+        return CapturedRoute(session) ?? (string.IsNullOrWhiteSpace(info.SessionName)
+            ? null : new(info.CliType, info.Model, info.ThinkingLevel));
+
+        static SelectionContinuation? CapturedRoute(SessionContinuationLedgerEntry? entry)
+            => entry is { CapturedSessionId.Length: > 0, Model.Length: > 0 }
+                ? new(entry.Provider, entry.Model, entry.ThinkingLevel) : null;
+    }
 }

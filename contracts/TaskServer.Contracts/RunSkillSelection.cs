@@ -78,10 +78,11 @@ public sealed record RunSkillSelection(RunSkillReceipt Receipt, IReadOnlyList<Ru
         "Check the current task diff against the following Developer skills. Make any corrections needed, "
         + "verify the result, and finish with the task's required terminal sentinel.\n\n" + Render(entries.Where(entry => entry.Reason == Extension));
 
+    /// <summary>The next receipt revision, with <paramref name="entries"/> applied over the current candidates.</summary>
     public RunSkillReceipt Revise(IReadOnlyList<RunSkillCandidate> entries) =>
         Receipt with
         {
-            Revision = 2,
+            Revision = Receipt.Revision + 1,
             Candidates = Receipt.Candidates.Select(candidate =>
                 entries.FirstOrDefault(entry => entry.SkillId == candidate.SkillId) ?? candidate).ToArray(),
         };
@@ -90,8 +91,9 @@ public sealed record RunSkillSelection(RunSkillReceipt Receipt, IReadOnlyList<Ru
     {
         var name = Path.GetFileName(path);
         return name.StartsWith("skill-selection-", StringComparison.Ordinal)
-            && (name.EndsWith("-r1.json", StringComparison.Ordinal) || name.EndsWith("-r2.json", StringComparison.Ordinal))
-            && name.Length == "skill-selection-".Length + 24 + "-r1.json".Length;
+            && name.Length == "skill-selection-".Length + 24 + "-r1.json".Length
+            && name[^8..^6] == "-r" && name[^6] is >= '1' and <= '9'
+            && name.EndsWith(".json", StringComparison.Ordinal);
     }
 
     public void WriteReceipt(string resultsDirectory, RunSkillReceipt? receipt = null)

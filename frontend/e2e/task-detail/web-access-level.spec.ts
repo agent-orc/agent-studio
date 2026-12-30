@@ -29,10 +29,14 @@ function run(index: number, webAccess?: string) {
   };
 }
 
-async function installRoutes(page: Page, mode: string, allowWebAccess: boolean): Promise<void> {
+async function installRoutes(page: Page, mode: string, allowWebAccess: boolean, model = 'gpt-6.2-sol'): Promise<void> {
   const task = `/api/tasks/${JOB_ID}`;
   // The first run was recorded before the level existed, so its record has no such field.
-  const runs = [run(1), run(2, 'web, may change files')];
+  const runs = [run(1), {
+    ...run(2, 'web, may change files'),
+    cli: 'remote-runner', model, thinkingLevel: 'high',
+    routeChange: `codex / ${model} / high. The previous provider reached its quota.`,
+  }];
   const card = {
     id: JOB_ID, key: JOB_ID, displayKey: JOB_ID, taskKey: `${WATCH_PATH}::${JOB_ID}`,
     title: 'Compare the release notes with the vendor page', state: '2-ready', order: 1, agent: 'claude',
@@ -94,8 +98,8 @@ async function installRoutes(page: Page, mode: string, allowWebAccess: boolean):
   }));
 }
 
-async function openCard(page: Page, mode: string, allowWebAccess: boolean): Promise<void> {
-  await installRoutes(page, mode, allowWebAccess);
+async function openCard(page: Page, mode: string, allowWebAccess: boolean, model?: string): Promise<void> {
+  await installRoutes(page, mode, allowWebAccess, model);
   await page.goto(`/?job=${JOB_ID}&watchPath=${encodeURIComponent(WATCH_PATH)}`);
   await dismissDevErrorDialog(page);
   await expect(page.getByTestId('task-header-telemetry')).toBeVisible({ timeout: 15_000 });
@@ -147,7 +151,11 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     const modal = page.getByTestId('runs-modal');
     await modal.getByTestId('run-icon-2').click();
     await modal.getByTestId('run-trigger-detail').evaluate((row) => row.scrollIntoView({ block: 'center' }));
-    await capture(page, 'run-record-web-access');
+    const route = modal.getByTestId('run-route-change');
+    await expect(route).toContainText('codex / gpt-6.2-sol / high. The previous provider reached its quota.');
+    await expectFits(page, route);
+    expect(await route.evaluate((row) => row.scrollWidth <= row.clientWidth)).toBe(true);
+    await capture(page, 'run-route');
     const level = modal.getByTestId('run-web-access');
     await expect(level).toContainText('web, may change files');
     await expect(level).toContainText(SENTENCE);
@@ -156,8 +164,25 @@ for (const [width, height] of [[1440, 900], [390, 844]] as const) {
     await modal.getByTestId('run-icon-1').click();
     await expect(modal.getByTestId('run-popover-1')).toBeVisible();
     await expect(level).toHaveCount(0);
+    await expect(route).toHaveCount(0);
+    await modal.getByTestId('run-icon-2').click();
+    await expect(route).toContainText('The previous provider reached its quota.');
   });
 }
+
+test('a long model identifier wraps inside the run details on a phone', async ({ page }) => {
+  const model = 'codingmodel'.repeat(7);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openCard(page, 'coding', true, model);
+  await openPane(page, 'runs');
+  await page.getByTestId('activity-runs-open').click();
+  const modal = page.getByTestId('runs-modal');
+  await modal.getByTestId('run-icon-2').click();
+  const route = modal.getByTestId('run-route-change');
+  await expect(route).toContainText(model);
+  await expectFits(page, route);
+  expect(await route.evaluate((row) => row.scrollWidth <= row.clientWidth)).toBe(true);
+});
 
 for (const [mode, allowWebAccess] of [['coding', false], ['research', true]] as const) {
   test(`a ${mode} card ${allowWebAccess ? 'with' : 'without'} web access shows no such sentence`, async ({ page }) => {

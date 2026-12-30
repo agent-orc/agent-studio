@@ -25,6 +25,11 @@ public static class MonolithTransitionAdapter
     internal static IReadOnlyList<RunSkillCandidate> CheckSkillDelivery(
         RunSkillSelection selection, IReadOnlyList<string> paths) => RunSkillPolicy.Delivery(selection, paths);
 
+    internal static int? NextSkillExtension(RunSkillSelection selection) => RunSkillPolicy.NextExtension(selection);
+
+    internal static string SkillDeliveryFailure(string reason, IEnumerable<RunSkillCandidate> entries,
+        RunSkillAdmissionFailure? failure = null) => RunSkillPolicy.DeliveryFailure(reason, entries, failure);
+
     internal static bool ParksIncompatibleProjectDefinition(string? outcome)
         => ProjectDefinitionCompatibilityPolicy.ParksPrelaunchRelease(outcome);
 

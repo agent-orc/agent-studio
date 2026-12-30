@@ -94,6 +94,52 @@ public sealed class ProjectRunnerPickupAtomicityTests : IDisposable
             .OrderBy(candidate => candidate.SkillId, StringComparer.Ordinal));
     }
 
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task Extension_that_changes_a_stylesheet_gets_a_second_same_session_turn()
+    {
+        const string job = "skill-second-extension";
+        const string session = "cba0721e-3bec-4d09-8f25-71886ee2ce10";
+        WriteJob(TaskStates.Ready, job);
+        File.WriteAllText(Path.Combine(_watchPath, TaskStates.Ready, job, "prompt.md"), "Finish the requested work.");
+        var launches = new System.Collections.Concurrent.ConcurrentQueue<(string Prompt, string? Session)>();
+        var cli = new ImmediateFinishCliService(finishedStatus: RunStatuses.Completed)
+        {
+            CapturedSession = session,
+            BeforeFinish = (prompt, cwd, inputSession, _) =>
+            {
+                launches.Enqueue((prompt, inputSession));
+                var file = launches.Count switch
+                {
+                    1 => Path.Combine(cwd, "backend", "Delivery.cs"),
+                    2 => Path.Combine(cwd, "frontend", "src", "delivery.scss"),
+                    _ => null,
+                };
+                if (file is null) return;
+                Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+                File.WriteAllText(file, "// changed");
+            },
+        };
+        cli.AllowStartReturn.TrySetResult();
+        var runner = BuildRunner(cli, promptEnrichment: new PromptEnrichmentService(TokenTestServices.Pricing(),
+            NullLogger<PromptEnrichmentService>.Instance));
+
+        var outcome = await runner.StartJobManualAsync(job, CancellationToken.None);
+        Assert.NotNull(outcome.Execution);
+        using var deadline = new CancellationTokenSource(WaitLimit);
+        while (launches.IsEmpty || runner.GetStatus().ActiveJobId is not null) await Task.Delay(20, deadline.Token);
+
+        var turns = launches.ToArray();
+        Assert.Equal(3, turns.Length);
+        Assert.Contains("TASKBOARD-SKILL-STUDIO-DOTNET", turns[1].Prompt);
+        Assert.Contains("TASKBOARD-SKILL-STUDIO-DESIGN", turns[2].Prompt);
+        Assert.DoesNotContain("TASKBOARD-SKILL-STUDIO-DOTNET", turns[2].Prompt);
+        Assert.Equal([session, session], turns.Skip(1).Select(turn => turn.Session));
+        var receipts = Directory.EnumerateFiles(_watchPath, "skill-selection-*.json", SearchOption.AllDirectories)
+            .Select(Path.GetFileName).Order(StringComparer.Ordinal).Select(name => name![^7..^5]);
+        Assert.Equal(["r1", "r2", "r3"], receipts);
+    }
+
     [Theory]
     [Trait("Category", "MachineBound")]
     [InlineData(false)]

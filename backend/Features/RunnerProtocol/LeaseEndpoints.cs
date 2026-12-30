@@ -926,7 +926,7 @@ public static partial class LeaseEndpoints
                         : client.RetireRequestedAt is not null
                             ? "runner is draining and will retire after active work finishes"
                             : "runner is draining; no new leases are admitted")));
-            await ClaimGate.WaitAsync(ct);
+            await scanner.EnterWithCurrentIndexAsync(ClaimGate, ct);
             try
             {
                 // A successful claim has already moved its selected card to
@@ -1114,12 +1114,14 @@ public static partial class LeaseEndpoints
                 // enough to requeue: wait through the authority grace and require
                 // this assigned runner poll to answer that the task is absent
                 // from its active process set.
-                var progressTasks = scanner.ScanAllJobs()
+                var claimSnapshot = scanner.GetLiveSnapshotWithReferenceIndex();
+                var progressTasks = claimSnapshot.Live
                     .Where(t => !t.Fixture && t.State == TaskStates.Progress)
                     .ToList();
                 DeferredLeaseLogs.RetainProgressTasks(progressTasks
                     .Select(t => t.Key ?? t.TaskKey ?? t.Id)
                     .ToHashSet(StringComparer.OrdinalIgnoreCase));
+                var recovered = false;
                 foreach (var interrupted in progressTasks)
                 {
                     if (!RunnerProjectBinding.Allows(runnerPrincipal, interrupted.ProjectName, projects)) continue;
@@ -1162,6 +1164,7 @@ public static partial class LeaseEndpoints
                     // The same lease check as the stale-progress sweep, again
                     // right before the move: the owner may have re-acquired.
                     if (leases.HoldsRun([interruptedKey])) continue;
+                    recovered = true;
                     var recoveryWrite = leases.CurrentWriteReference(
                         interruptedKey,
                         $"lane-recovery:{interruptedKey}:{req.RunnerId.Trim()}");
@@ -1210,7 +1213,9 @@ public static partial class LeaseEndpoints
                         recoveredSources[interruptedKey] = recoveryWrite.AttemptId;
                 }
 
-                var claimSnapshot = scanner.GetLiveSnapshotWithReferenceIndex();
+                // Only a recovery above changed cards; without one the same
+                // generation answers (AGT-5691).
+                if (recovered) claimSnapshot = scanner.GetLiveSnapshotWithReferenceIndex();
                 var liveSnapshot = claimSnapshot.Live;
                 var waitsOn = claimSnapshot.References;
 
@@ -1419,6 +1424,9 @@ public static partial class LeaseEndpoints
                                 null, "health-cleared", "model-capacity",
                                 CliTypes.Normalize(requestedCli), requestedModel,
                                 $"The capacity retry window ended for {requestedModel} on this host.");
+                        // MS-5 selection remains the admission boundary; health
+                        // marks supply host facts and a pending switch supplies the
+                        // route for this fresh attempt.
                         var claim = coding with
                         {
                             ExecutionPath = "remote-coding-claim",
@@ -1880,6 +1888,7 @@ public static partial class LeaseEndpoints
                         currentRoute.EstimatedSize != candidate.EstimatedSize || currentRoute.TaskType != candidate.TaskType ||
                         currentRoute.Mode != candidate.Mode || currentRoute.Title != candidate.Title ||
                         currentRoute.Model != candidate.Model || currentRoute.ThinkingLevel != candidate.ThinkingLevel ||
+                        currentRoute.NextRoundRouteSetAt != candidate.NextRoundRouteSetAt ||
                         currentRoute.PinMode != candidate.PinMode || currentRoute.ModelExplicit != candidate.ModelExplicit ||
                         currentRoute.ThinkingLevelExplicit != candidate.ThinkingLevelExplicit ||
                         currentRoute.UseOwnSession != candidate.UseOwnSession)
@@ -2181,6 +2190,8 @@ public static partial class LeaseEndpoints
                         ThinkingLevel = runSpec.ThinkingLevel,
                         // An older runner ignores the level, so the record claims none.
                         WebAccess = req.EnforcesWebAccess ? runSpec.WebAccess : null,
+                        RouteChange = CodingRoutePolicy.RouteChange(candidate, runSpec.CliType,
+                            runSpec.Model, runSpec.ThinkingLevel, candidateQuotaPlan),
                         Cwd = candidate.FolderPath,
                         ExecutionLocation = new TaskExecutionLocation
                         {
@@ -2272,7 +2283,7 @@ public static partial class LeaseEndpoints
                         ContinuationBaseRef: continuationBase?.Ref,
                         ContinuationBaseSha: continuationBase?.CommitSha,
                         ContinuationBaseReason: continuationBase?.Reason,
-                        PreviousSession: AgentStudio.Runner.SessionContinuationLedgerStore.Latest(claimedFolderPath),
+                        PreviousSession: CodingSelectionCalls.PreviousSession(candidate, claimedFolderPath),
                         MechanicalDelta: AgentStudio.Runner.SessionContinuationLedgerStore.ConsumeDelta(claimedFolderPath),
                         FreshRunReason: AgentStudio.Runner.SessionContinuationLedgerStore.ConsumeFreshReason(claimedFolderPath)), admission.ReasonCode));
                 }
@@ -2340,10 +2351,13 @@ public static partial class LeaseEndpoints
             var remoteDeliveryFailures = new RemoteDeliveryFailureStore(
                 loggerFactory.CreateLogger<RemoteDeliveryFailureStore>());
             var reportedOutcome = req.Outcome ?? string.Empty;
-            var task = scanner.ScanAllJobs().FirstOrDefault(t =>
-                string.Equals(t.TaskKey, req.TaskKey, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(t.Id, req.TaskKey, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(t.Key, req.TaskKey, StringComparison.OrdinalIgnoreCase));
+            // The gate is held: read this card, do not wait for the whole index.
+            var task = scanner.ReadKnownCard(req.TaskKey) is { } addressed && addressed.State != TaskStates.Archive
+                ? addressed
+                : scanner.ScanAllJobs().FirstOrDefault(t =>
+                    string.Equals(t.TaskKey, req.TaskKey, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(t.Id, req.TaskKey, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(t.Key, req.TaskKey, StringComparison.OrdinalIgnoreCase));
             if (task is null)
                 return Results.NotFound(new RemoteRunCompletionResponse(
                     req.TaskKey, reportedOutcome, TaskStates.Progress, $"No task '{req.TaskKey}'."));
@@ -4753,6 +4767,11 @@ public static partial class LeaseEndpoints
     private static TaskInfo? FindTask(ITaskScanner scanner, string taskKey)
     {
         if (string.IsNullOrWhiteSpace(taskKey)) return null;
+        // Several callers hold the claim gate, where a wait for the whole index
+        // stops every other claim, move and continue (AGT-5691).
+        if (scanner is TaskScannerService cards
+            && cards.ReadKnownCard(taskKey) is { Fixture: false } card && card.State != TaskStates.Archive)
+            return card;
         return scanner.ScanAllJobs().FirstOrDefault(t =>
             !t.Fixture
             && (string.Equals(t.TaskKey, taskKey, StringComparison.OrdinalIgnoreCase)

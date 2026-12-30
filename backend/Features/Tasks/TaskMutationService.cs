@@ -1123,6 +1123,10 @@ public partial class TaskMutationService
         string folderPath,
         Func<TaskCommitInfo, bool> isContained)
     {
+        // Most cards wait for no replacement; those need no Git reads (AGT-5691).
+        if (ReadPersistedCommitChain(folderPath) is { } chain
+            && !chain.Any(TaskCommitSupersession.IsReplacementPending))
+            return new CommitSupersessionWriteResult(true, 0);
         var metadata = PrepareCommitMetadata(folderPath, []);
         lock (TaskJsonFile.SyncRoot(folderPath))
         {
@@ -1151,8 +1155,9 @@ public partial class TaskMutationService
     /// </summary>
     public bool SetCompletionClaimOnFolder(string folderPath, TaskCompletionClaim? claim)
     {
-        return TaskJsonFile.UpdateField(folderPath, "completionClaim", claim!, _logger)
-            && Updated(folderPath);
+        if (!TaskJsonFile.UpdateField(folderPath, "completionClaim", claim!, _logger)) return false;
+        _scanner.PublishRoutingFromKnownFolder(folderPath);
+        return true;
     }
 
     /// <summary>
@@ -2380,6 +2385,9 @@ public partial class TaskMutationService
             // actually rewrites. Preparing it for every card ran Git and a full
             // task-tree walk per card on every boot, and kept a 4,000-card
             // workspace unhealthy for longer than the deploy window.
+            // The shared scan hydrates both legacy and array commits, including
+            // archive. Only candidates need their pre-normalization wire fields.
+            if (task.Commits.Count == 0) continue;
             if (NormalizeLegacyRepositories(ReadPersistedCommitChain(task.FolderPath)) is null) continue;
             var metadata = PrepareCommitMetadata(task.FolderPath, [], task);
             lock (TaskJsonFile.SyncRoot(task.FolderPath))
@@ -2428,6 +2436,7 @@ public partial class TaskMutationService
                          TaskStates.Archive,
                          StringComparison.OrdinalIgnoreCase)))
         {
+            if (task.Commits.Count == 0) continue;
             var missing = ReadMissingCommitMetadataShas(task.FolderPath);
             if (missing.Count == 0) continue;
 
@@ -2518,11 +2527,14 @@ public partial class TaskMutationService
             if (knownTask is not null && string.Equals(NormalizePath(knownTask.FolderPath), normalizedFolder,
                     StringComparison.OrdinalIgnoreCase))
                 return EnrichCommitMetadataAtRoot(knownTask, commits, resolvedShas);
-            var task = _scanner.ScanAllJobsWithArchive().FirstOrDefault(candidate =>
-                string.Equals(
-                    NormalizePath(candidate.FolderPath),
-                    normalizedFolder,
-                    StringComparison.OrdinalIgnoreCase));
+            // The resident card of this folder names its repository; only a
+            // folder the index does not know needs a look at every card.
+            var task = _scanner.FindResidentByFolder(folderPath)
+                ?? _scanner.ScanAllJobsWithArchive().FirstOrDefault(candidate =>
+                    string.Equals(
+                        NormalizePath(candidate.FolderPath),
+                        normalizedFolder,
+                        StringComparison.OrdinalIgnoreCase));
             if (task is null) return commits.ToList();
 
             var metadata = _git.GetCommitMeta(
@@ -3571,9 +3583,8 @@ public partial class TaskMutationService
             // Clear the badge only after the replacement prompt is safe.
             if (useCardRoute) QuotaFallbackMarker.Clear(info.FolderPath, _logger);
             // PendingIntent appears on TaskInfo (kanban card shows the intent),
-            // so the snapshot must be invalidated for the next read to see it.
-            _scanner.InvalidateCache(changedPath: path);
-            _scanner.PublishCoreFromKnownFolder(info.FolderPath);
+            // so the next read of the board must see it. Only this card changed.
+            _scanner.PublishRoutingFromFolder(info.FolderPath, info.WatchPath, info.ProjectName, info.State);
             return intent;
         }
         catch (Exception ex)
@@ -4016,7 +4027,7 @@ public partial class TaskMutationService
     public int BackfillAgentDefaults()
     {
         var count = 0;
-        foreach (var job in _scanner.ScanAllJobs())
+        foreach (var job in _scanner.ScanAllJobsWithArchive())
         {
             if (!string.Equals(job.Agent, AgentTypes.Human, StringComparison.OrdinalIgnoreCase))
                 continue;
@@ -4176,13 +4187,14 @@ public partial class TaskMutationService
     public int BackfillTaskKeys()
     {
         var stamped = 0;
+        var jobs = _scanner.ScanAllJobsWithArchive();
 
         // Raise every keyed project's floor past its on-disk high-water mark
         // before issuing any new number. This repairs a counter that drifted
         // below disk (the same root cause as the duplicate-key bug) so the
         // stamps below land above existing keys.
         var byProject = new Dictionary<string, (string shortCode, int max)>(StringComparer.OrdinalIgnoreCase);
-        foreach (var job in _scanner.ScanAllJobs())
+        foreach (var job in jobs)
         {
             var project = _projectRegistry.FindByStorageLocation(job.WatchPath);
             if (project == null) continue;
@@ -4195,7 +4207,7 @@ public partial class TaskMutationService
         foreach (var (projectId, info) in byProject)
             _projectRegistry.EnsureTaskKeyFloor(projectId, info.max + 1);
 
-        foreach (var job in _scanner.ScanAllJobs())
+        foreach (var job in jobs)
         {
             if (!string.IsNullOrWhiteSpace(job.Key)) continue;
 
@@ -4232,7 +4244,7 @@ public partial class TaskMutationService
         // Group keyed tasks by (projectId, key). A group with >1 member is a
         // collision.
         var groups = new Dictionary<(string ProjectId, string Key), List<TaskInfo>>();
-        foreach (var job in _scanner.ScanAllJobs())
+        foreach (var job in _scanner.ScanAllJobsWithArchive())
         {
             if (string.IsNullOrWhiteSpace(job.Key)) continue;
             var project = _projectRegistry.FindByStorageLocation(job.WatchPath);

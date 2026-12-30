@@ -84,7 +84,7 @@ public sealed class CodingCapacityService(TaskScannerService scanner, ProjectSet
                     HostAcceptsFallback = (cli, model) => executors.ModelAdmission(host.Id, host.InstanceId, cli, model)
                         == ModelAcceptanceAdmission.Accepted,
                 });
-                var plan = ProjectRunner.ApplyPendingModelRoute(decision.Admission, task.PendingIntent?.ModelFallback);
+                var plan = ProjectRunner.ApplyPendingModelRoute(decision.Admission, CodingRoutePolicy.PendingFallback(task));
                 var required = new[] { CapabilityProtocol.CodingExecutor, CapabilityProtocol.CliExecution(plan.CliType),
                     CapabilityProtocol.ProviderAuthentication(plan.CliType) }
                     .Concat(ExecutionLocations.RequiredClassCapability(ProjectExecutionPolicy.ResolveExecutionLocation(project)) is { } cap ? [cap] : []).ToArray();

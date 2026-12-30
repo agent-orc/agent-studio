@@ -101,6 +101,8 @@ public record TaskInfo
     /// </summary>
     public bool ModelExplicit { get; init; } = true;
     public string PinMode { get; init; } = "preference";
+    /// <summary>UTC time of the explicit route choice for the next coding round.</summary>
+    [JsonIgnore] internal DateTime? NextRoundRouteSetAt { get; init; }
     /// <summary>Intake size estimate (<c>small</c> or <c>large</c>); null before intake (AGT-4659).</summary>
     public string? EstimatedSize { get; init; }
     public string? PreferenceModel { get; init; }

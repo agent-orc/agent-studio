@@ -186,6 +186,13 @@ skill.
 Before review, the runner compares changed repository paths with the same
 mode and triggers of skills declared by the role. Fitting missing skills add
 one turn in the original CLI session with an instruction to check the diff.
+The check runs again after that turn. When the new diff calls for skills the
+run has not received, another extension delivers only those skills. A run has at
+most three extensions and receives each skill at most once. The 6,000-token
+allowance covers the launch selection and all extensions together. On a remote
+runner an extension gets the run limit minus the agent time of the turns before
+it; sign-in waits do not count, and `skill-extension-time-exhausted` blocks a
+run without remaining time.
 Only paths the run itself changed count, for remote and local runs. A tracked
 path counts when the worktree differs from the run base and from the merge base
 of `HEAD` with `refs/remotes/origin/<integration branch>`. During an uncommitted
@@ -200,9 +207,27 @@ session extension. The runner uses the captured provider session from the
 durable worker log when the result stdout tail no longer contains it. If the
 session is unavailable, the
 `skill-extension-session-missing` detail names the raw facts, slot input
-session and captured session as the checked sources. A completed
-extension writes `results/skill-selection-<attempt-hash>-r2.json` with
-`extension` on each added entry. The revised receipt also records optional omissions.
+session and captured session as the checked sources. Each completed
+extension writes the next receipt revision, from
+`results/skill-selection-<attempt-hash>-r2.json` to `-r4.json`. A revision holds
+all candidates, with `extension` on every skill added so far, so the skills of
+one extension are the `extension` entries that the revision before it does not
+have. Optional omissions found by a check are recorded in a revision as well.
+A check that ends without another extension can therefore add one more revision,
+up to `-r5.json`.
+
+A run that needs a fourth extension is blocked with
+`skill-extension-changed-scope`. That reason and every other failure to deliver
+a skill the diff calls for end with the undelivered skill ids, for example
+`skill-extension-changed-scope (missing skills: studio/angular, studio/design)`.
+The failure evidence files keep the reason without this list because each file
+names its own skill. A local run reports the same limit with the sentence "The
+last skill extension changed paths requiring another skill." and the same list.
+
+The remote runner stores the revised selection and a separate worker directory
+(`skill-extension`, `skill-extension-2`, `skill-extension-3`, each inside the
+directory of the turn before it) before it starts an extension. A runner that
+restarts during an extension follows that worker and does not start it again.
 A remote completion reports a delivery-check failure as `outcomeDecision.rawFacts.skillDeliveryFailure`.
 The typed outcome blocks delivery even when the provider reported completion.
 Older completion records omit the field and retain their previous outcome.
@@ -554,10 +579,10 @@ skill, digest and event form the unique key. A missing digest has a single
 empty key in storage and is returned as null.
 
 Revision 1 records `selected` for included candidates and `omitted` for the
-other candidates. A completed revision 2 adds `extended` for added skills.
+other candidates. Each later revision adds `extended` for the skills its extension added.
 Confirmed worker launches record `delivered` for included candidates.
 Admission overflow and delivery-check failures record `failed` with the
-failure reason. A budget-refused revision 2 cannot establish an extension.
+failure reason. A budget-refused revision cannot establish an extension.
 Live receipts carry an optional `recordedAt` timestamp. Launch and failure
 evidence travels with the results as `skill-delivery-<attempt-hash>-<candidate-hash>-<event>.json`.
 The server indexes local evidence and remote artifact uploads; a background

@@ -45,6 +45,11 @@ public sealed class ResultVersionStore
         _configuration = configuration;
     }
 
+    // Background scaffolding must recheck the document under the same lock
+    // as a live Result replacement, including the decision to preserve it.
+    internal static object StatusLock(string statusPath)
+        => PathLocks.GetOrAdd(statusPath, static _ => new object());
+
     public ResultWriteOutcome Replace(
         string folderPath,
         string content,
@@ -54,7 +59,7 @@ public sealed class ResultVersionStore
         string? actor = null)
     {
         var statusPath = Path.Combine(folderPath, "status.md");
-        lock (PathLocks.GetOrAdd(statusPath, static _ => new object()))
+        lock (StatusLock(statusPath))
         {
             Directory.CreateDirectory(folderPath);
             var at = NormalizeUtc(producedAtUtc ?? DateTime.UtcNow);

@@ -121,7 +121,7 @@ public static class OperatorCapacityEndpoints
             qualification,
             preview: true));
         return new CapacityForecast(decision.Result.Primary,
-            ProjectRunner.ApplyPendingModelRoute(decision.Admission, task.PendingIntent?.ModelFallback),
+            ProjectRunner.ApplyPendingModelRoute(decision.Admission, CodingRoutePolicy.PendingFallback(task)),
             decision.PinMode, decision.HasContinuation, decision.QuotaSubscriptionKey);
     }
 
