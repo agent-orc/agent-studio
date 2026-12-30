@@ -14,6 +14,7 @@ internal sealed class ListRunArtifactsHandler(RunScreenshotCatalog catalog)
     {
         var (run, screenshots, refusal) = catalog.Open(context, runId);
         if (refusal is not null) return refusal;
+        var includeEarlier = RunScreenshotCatalog.IncludeEarlier(context);
         return Results.Ok(screenshots.Select(screenshot =>
         {
             using var content = screenshot.File.OpenRead();
@@ -26,7 +27,8 @@ internal sealed class ListRunArtifactsHandler(RunScreenshotCatalog catalog)
                 content.Length,
                 screenshot.ArtifactId,
                 run.LastFence,
-                screenshot.File.LastWriteTimeUtc);
+                screenshot.File.LastWriteTimeUtc,
+                FromReviewedRun: includeEarlier ? screenshot.File.LastWriteTimeUtc >= run.CreatedAt : null);
         }).ToArray());
     }
 }

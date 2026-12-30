@@ -239,7 +239,8 @@ public sealed record ArtifactDto(
     DateTime CreatedAt,
     long? Sequence = null,
     string? SourcePath = null,
-    bool PointerOnly = false);
+    bool PointerOnly = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? FromReviewedRun = null);
 
 public sealed record ArtifactTransferLimitsResponse(
     long MaxRequestBodyBytes,
