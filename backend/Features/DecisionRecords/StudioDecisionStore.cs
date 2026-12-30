@@ -265,14 +265,13 @@ public sealed partial class StudioDecisionStore(IConfiguration configuration, Pr
     {
         if (_path is null) throw new InvalidOperationException("Decision records require the installation task repository.");
         Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
-        var connection = new SqliteConnection(new SqliteConnectionStringBuilder
+        var connection = PooledSqliteConnection.Open(new SqliteConnectionStringBuilder
         {
             DataSource = _path,
             ForeignKeys = true,
         }.ToString());
         try
         {
-            connection.Open();
             using var schema = Command(connection, null, """
                 CREATE TABLE IF NOT EXISTS skill_packages (
                     skill TEXT NOT NULL, version TEXT NOT NULL,
