@@ -10,6 +10,10 @@ public sealed record RunSkillAdmissionFailure(string Code, string Detail, IReadO
 public static class RunSkillPolicy
 {
     public const int DefaultBudget = 6000;
+
+    /// <summary>Same-session turns one run may use to read skills its diff calls for.</summary>
+    public const int MaxExtensions = 3;
+
     private const int OptionalSkillSizeLimit = 5000;
 
     public static bool Matches(RunSkillPackage package, string mode, IEnumerable<string> paths)
@@ -201,6 +205,26 @@ public static class RunSkillPolicy
             if (package.Replaces is { } replaced && ids.Contains(replaced)) ids.Add(package.SkillId);
         }
         return ids;
+    }
+
+    /// <summary>
+    /// The number of the next extension, from 1, or null when the run has used all of them.
+    /// Revision 1 is the launch selection and each completed extension adds one revision.
+    /// </summary>
+    public static int? NextExtension(RunSkillSelection selection) =>
+        selection.Receipt.Revision <= MaxExtensions ? selection.Receipt.Revision : null;
+
+    /// <summary>
+    /// The reason a card shows for a failed delivery check. It names the skills the diff
+    /// calls for that the run did not receive; optional omissions are not among them.
+    /// </summary>
+    public static string DeliveryFailure(string reason, IEnumerable<RunSkillCandidate> entries,
+        RunSkillAdmissionFailure? failure = null)
+    {
+        var missing = entries.Where(entry => entry.Reason == RunSkillSelection.Extension
+                || failure?.Skills.Any(skill => skill.SkillId == entry.SkillId) == true)
+            .Select(entry => entry.SkillId).Order(StringComparer.Ordinal).ToArray();
+        return missing.Length == 0 ? reason : $"{reason} (missing skills: {string.Join(", ", missing)})";
     }
 
     public static IReadOnlyList<RunSkillCandidate> Delivery(

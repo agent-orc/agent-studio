@@ -4670,6 +4670,13 @@
           <td>The host retries once on the same entry when the credential changed. A second failure ends the run.
             Only an unchanged failed generation receives an invalid marker. The successful retry returns its own result.</td>
         </tr>
+        <tr id="case-agt-5693-skill-extension-changed-scope">
+          <td>2026-12-30</td>
+          <td><code>AGT-5662</code><br><span class="small">skill-extension-changed-scope (fix <code>AGT-5693</code>)</span></td>
+          <td>No CLI crashed. The run finished after 80 minutes and ended as <code>Blocked</code>. The card reached <code>5e-escalated</code> with its work on a salvage branch.</td>
+          <td>The one allowed skill extension delivered <code>studio/dotnet</code>. The agent corrected a real frontend error in it, and the new diff called for <code>studio/angular</code> and <code>studio/design</code>.</td>
+          <td>The runner starts up to three extensions in the same session, each with only the missing skills. A run that needs a fourth is still blocked, and the reason names the missing skills.</td>
+        </tr>
       </tbody>
     </table>
 
@@ -4712,9 +4719,11 @@
 
     <h3>Developer skill extension</h3>
     <p>Studio checks the delivery diff before releasing the run for review. A missed Developer
-       skill that fits the allowance opens one turn on the existing session and lease. An unavailable
-       session, a required skill over budget, or a new skill requiring another turn blocks delivery
-       with a reason. Optional skills that exceed the size limit or remaining allowance are recorded
+       skill that fits the allowance opens a turn on the existing session and lease. When that turn
+       changes files that call for another skill, a further turn delivers it. A run has at most three
+       such turns and receives each skill once. An unavailable session, a required skill over budget,
+       no remaining run time, or the need for a fourth turn blocks delivery with a reason that names
+       the missing skills. Optional skills that exceed the size limit or remaining allowance are recorded
        as omissions and delivery can proceed.
        The <a href="../system/contracts/role-skills.md#run-selection-and-receipts">role skills contract</a>
        defines the receipt and budget.</p>
