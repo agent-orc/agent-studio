@@ -1,0 +1,42 @@
+@if (!open()) {
+  <button #trigger type="button" class="btn" data-testid="end-hold" [attr.aria-label]="'End hold on ' + entry().test"
+    (click)="start()">End hold</button>
+} @else {
+  <form data-testid="end-hold-form" [attr.aria-label]="'End hold on ' + entry().test" (submit)="$event.preventDefault(); end()">
+    <dl>
+      <div><dt>Test</dt><dd>{{ entry().test }}</dd></div>
+      <div>
+        <dt>Repair card</dt>
+        <dd>
+          <a [href]="'#/tasks/' + repair().key" (click)="$event.preventDefault(); openCard.emit(repair().key)">{{ repair().key }}</a>
+          <span data-testid="end-hold-repair-lane">{{ repair().lane ? laneName(repair().lane) : 'Lane unknown' }}</span>
+        </dd>
+      </div>
+      <div>
+        <dt>Waiting cards</dt>
+        <dd data-testid="end-hold-waiting">
+          @if (waiting().length) {
+            <span class="count">{{ waiting().length }}</span>
+            @for (card of waiting(); track card.key) {
+              <a [href]="'#/tasks/' + card.key" (click)="$event.preventDefault(); openCard.emit(card.key)">{{ card.key }}</a>
+            }
+          } @else { No card waits for this hold. }
+        </dd>
+      </div>
+    </dl>
+    @if (otherHolds()) {
+      <p class="muted">A card that several holds keep back may be listed under only one of them. It waits until all of them end.</p>
+    }
+    <label>Reason (required)
+      <textarea #reasonField rows="3" required data-testid="end-hold-reason" [attr.maxlength]="maximum" [disabled]="pending()"
+        [value]="reason()" (input)="reason.set($any($event.target).value)"></textarea>
+    </label>
+    <p class="muted count">{{ reason().length }} of {{ maximum }} characters</p>
+    @if (error()) { <p role="alert" data-testid="end-hold-error">{{ error() }}</p> }
+    <div class="actions">
+      <button type="submit" class="btn btn--primary" data-testid="end-hold-confirm" [disabled]="!ready() || pending()"
+        [appPendingButton]="pending()" pendingLabel="Ending hold…">End hold</button>
+      <button type="button" class="btn" [disabled]="pending()" (click)="cancel()">Cancel</button>
+    </div>
+  </form>
+}
