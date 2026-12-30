@@ -19,6 +19,23 @@ GIT_TIME = dict(os.environ, GIT_AUTHOR_DATE="2026-11-24T12:00:00Z", GIT_COMMITTE
 
 
 class RegistryHotspotTests(unittest.TestCase):
+    def test_only_unique_valid_registrations_handle_hotspots(self):
+        rules = [
+            dict(path="routes.tsv", wholeFile="rows"),
+            dict(path="services.txt", wholeFile="rows", sorted="ordinal"),
+            dict(path="settings.md", wholeFile="rows", sorted="ignore-case"),
+            dict(path="changes.md", wholeFile="additions"),
+            dict(path="section.md", startMarker="start", endMarker="end"),
+            dict(path="unknown.tsv", wholeFile="lines"),
+            dict(path="bad-order.tsv", wholeFile="rows", sorted="descending"),
+            dict(path="sorted.md", wholeFile="additions", sorted="ordinal"),
+            dict(path="mixed.md", wholeFile="rows", startMarker="start", endMarker="end"),
+            dict(path="duplicate.tsv", wholeFile="rows"),
+            dict(path="duplicate.tsv", wholeFile="additions"),
+        ]
+        self.assertEqual({"routes.tsv": (), "services.txt": (), "settings.md": (), "changes.md": (),
+                          "section.md": ("start", "end")}, dict(hotspots.registered_files(rules)))
+
     def test_three_conflict_leaders_have_bounded_append_registrations(self):
         registrations = [json.loads(p.read_text()) for p in
                          (REPO / ".agent-studio/append-only-registries").glob("*.json")]

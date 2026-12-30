@@ -128,6 +128,48 @@ public sealed class AppendOnlyRegistryMergeTests : IDisposable
         }
     }
 
+    [Fact]
+    [Trait("Category", "Guard")]
+    public void Every_sorted_registration_keeps_its_declared_row_order()
+    {
+        var root = CSharpSourceScanner.RepoRoot();
+        var files = Directory.GetFiles(Path.Combine(root, AppendOnlyRegistry.DirectoryPath), "*.json");
+        var rules = AppendOnlyRegistry.Registered(files.Select(File.ReadAllText));
+        var sorted = rules.Values.Where(rule => rule.Sorted is not null).ToArray();
+        Assert.NotEmpty(sorted);
+        foreach (var rule in sorted)
+        {
+            // Check each list as one side of a conflict so the real resolver reads and compares its keys.
+            var lists = ReadLists(Path.Combine(root, rule.Path)).ToArray();
+            Assert.NotEmpty(lists);
+            foreach (var rows in lists)
+            {
+                Assert.NotEmpty(rows);
+                var result = rule.Resolve(RowListResolutionTests.Hunk(rows, [], []));
+                Assert.True(result.Resolved, result.Refusal);
+            }
+        }
+    }
+
+    private static IEnumerable<string[]> ReadLists(string path)
+    {
+        if (!path.EndsWith(".md", StringComparison.OrdinalIgnoreCase))
+        {
+            yield return File.ReadLines(path)
+                .Where(line => !string.IsNullOrWhiteSpace(line) && !line.StartsWith('#')).ToArray();
+            yield break;
+        }
+
+        // Markdown tables restart their order after each header and separator.
+        var text = File.ReadAllText(path).ReplaceLineEndings("\n");
+        foreach (var block in text.Split("\n\n", StringSplitOptions.RemoveEmptyEntries))
+        {
+            var lines = block.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            var separator = Array.FindIndex(lines, line => line.StartsWith("| ---", StringComparison.Ordinal));
+            if (separator >= 0) yield return lines[(separator + 1)..];
+        }
+    }
+
     [Theory]
     [InlineData("""{"path":"a","wholeFile":"additions"}""", true)]
     [InlineData("""{"path":"a","wholeFile":"rows"}""", true)]
@@ -164,6 +206,25 @@ public sealed class AppendOnlyRegistryMergeTests : IDisposable
         Assert.Equal(integration, Git("rev-parse", "HEAD^1"));
         Assert.Equal(delivery, Git("rev-parse", "HEAD^2"));
         Assert.Equal(string.Empty, Git("status", "--porcelain"));
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public void Git_read_route_census_keeps_the_route_added_by_each_branch()
+    {
+        const string path = "backend.Tests/Architecture/Fixtures/git-read-route-census.tsv";
+        const string ours = "/api/fixture/integration\tfree\t-\t-\t-\n";
+        const string theirs = "/api/fixture/delivery\tfree\t-\t-\t-\n";
+        var root = CSharpSourceScanner.RepoRoot();
+        var registration = File.ReadAllText(Path.Combine(root, AppendOnlyRegistry.DirectoryPath, "git-read-route-census.json"));
+        var original = File.ReadAllText(Path.Combine(root, path));
+        SeedList(path, original, original + ours, original + theirs, registration);
+
+        var result = Service().MergeBranchIntoIntegration(_repo, "delivery", "develop");
+
+        Assert.Equal(MergeIntoIntegrationOutcome.Merged, result.Outcome);
+        Assert.True(result.ConflictsResolved, result.Error);
+        Assert.Equal(original + ours + theirs, File.ReadAllText(Path.Combine(_repo, path)));
     }
 
     [Theory]
