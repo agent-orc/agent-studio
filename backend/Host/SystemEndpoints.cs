@@ -287,7 +287,7 @@ public static class SystemEndpoints
             return Results.Ok();
         });
 
-        app.MapGet("/healthz", (HttpContext context, PublishedArtifactSha published, MergeIntoDevelopRunner integration,
+        app.MapGet("/healthz", (HttpContext context, PublishedArtifactSha published, MergeIntoDevelopRunner integration, TaskIndexCache index,
             IConfiguration configuration, AgentStudio.Security.NetworkedLoginAddressHealth loginAddressHealth) =>
         {
             var identity = ReadBuildIdentity();
@@ -298,6 +298,8 @@ public static class SystemEndpoints
             // on the second host reads this and waits with its alarm.
             if (integration.IsSpeculativeAdmissionHeld)
                 context.Response.Headers[AgentStudio.TaskServer.Contracts.HostRecoveryRoutes.PlannedSwitchHeader] = "true";
+            if (index.TryAcquireBoardRead() is null)
+                return (IResult)Results.StatusCode(StatusCodes.Status503ServiceUnavailable);
             IResult result = AgentStudio.Security.SecurityProfiles.IsNetworked(configuration) && !loginAddressHealth.Healthy
                 ? Results.Problem("A login resolved to a trusted proxy or private address.", statusCode: 503)
                 : Results.Ok("ok");
@@ -306,12 +308,13 @@ public static class SystemEndpoints
 
         // Docker probes the loopback listener so a private login diagnostic does
         // not hold the dependent frontend and edge containers unhealthy.
-        app.MapGet("/healthz/container", (HttpContext context) =>
+        app.MapGet("/healthz/container", (HttpContext context, TaskIndexCache index) =>
         {
-            IResult result = System.Net.IPAddress.IsLoopback(
-                context.Connection.RemoteIpAddress ?? System.Net.IPAddress.None)
-                ? Results.Ok("ok")
-                : Results.NotFound();
+            if (!System.Net.IPAddress.IsLoopback(context.Connection.RemoteIpAddress ?? System.Net.IPAddress.None))
+                return Results.NotFound();
+            IResult result = index.TryAcquireBoardRead() is null
+                ? Results.StatusCode(StatusCodes.Status503ServiceUnavailable)
+                : Results.Ok("ok");
             return result;
         });
 

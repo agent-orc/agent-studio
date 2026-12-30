@@ -308,6 +308,13 @@ the visit before. `<person>` is the SHA-256 of the user id, or `local` in a loca
 installation. The file is runtime state: workspace commits exclude the directory,
 and a deleted or damaged file only loses the line "New since your last visit" once.
 
+Under `<TaskRepository>/.metadata/migrations/`, `result-document-backfill-v1.json`
+and `cli-output-log-rotation-v1.json` record completed historical passes. Each
+holds a JSON array of absolute watch paths sorted by ordinal comparison. The
+backend publishes each file by atomic replacement after the pass succeeds.
+A missing, unreadable or different list triggers an idempotent retry. A restart
+with the same list skips the inventory. Log retention still runs on each boot.
+
 `<TaskRepository>/.metadata/migrations/superseded-commits-v1.json` is the
 durable report and completion marker for the one-time historical delivery-round
 repair. It lists both marked commits and ambiguous cards left untouched. The
@@ -773,8 +780,9 @@ previous receipt before replacing it.
 All backend writers route durable CLI text through `CliOutputLogFile`. The
 active `cli-output.log` and its single `.1` rotation are each limited to 10 MiB.
 Rotation is line-aware and leaves a visible `[cli-output-rotated]` marker in the
-active file. At startup, `CliOutputLogMaintenanceService` applies the same cap
-to oversized legacy logs and adds `**/logs/cli-output.log.1` to the central task
+active file. On its first pass over a workspace, `CliOutputLogMaintenanceService` applies the
+same cap to oversized legacy logs. It records the watched roots in the migration receipt.
+Every boot checks for `**/logs/cli-output.log.1` and adds it to the central task
 repository's `.gitignore`. The workspace evidence committer independently
 excludes that rotation path, including when a legacy rotation was once tracked.
 

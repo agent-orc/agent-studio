@@ -39,6 +39,12 @@ hosts whose environment is `Test` or `Testing`.
 host with each hosted-service start, named sweep, and startup phase. Use an
 isolated directory per test process when measuring startup.
 
+For production timing and the work that must precede the first pickup, follow
+[API startup phases](../studio-host-tools.md#api-startup-phases). A minimal host
+can hold the first publication to exercise a cold read or restored board.
+A full host runs the deferred queue after `ApplicationStarted`. Await
+`StartupRepairAdmission.Drained` before asserting the outcome of a report.
+
 ## Stand-in provider sign-ins
 
 `TestTempRoot.Redirect()` also calls `TestProviderHome.Install()`. It creates

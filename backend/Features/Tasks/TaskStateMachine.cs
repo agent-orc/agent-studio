@@ -1522,6 +1522,9 @@ public class TaskStateMachine
         TaskReferences Rewritten);
 
     public void EnsureStateFoldersAndMigrate()
+        => RebuildLaneMaps(PrepareStateFolders(), null);
+
+    internal IReadOnlyList<string> PrepareStateFolders()
     {
         var watchPaths = _scanner.GetWatchPaths().Select(entry => entry.Path).ToList();
         foreach (var watchPath in watchPaths)
@@ -1547,6 +1550,17 @@ public class TaskStateMachine
             _logger.LogError(ex, "change-project-recovery-failed; staged project changes stay hidden until the next start");
         }
 
+        return watchPaths;
+    }
+
+    internal void RebuildLaneMaps(IReadOnlyList<string> watchPaths, TaskIndexPublication? publication)
+    {
+        var cards = new Dictionary<string, TaskInfo>(FileSystemPathComparer.Instance);
+        if (publication is not null)
+        {
+            foreach (var task in publication.Live.Concat(publication.Archive))
+                cards[task.FolderPath] = task;
+        }
         foreach (var watchPath in watchPaths)
         {
             // Derived index (id/by-key.json + by-state.json) is rebuilt from
@@ -1554,7 +1568,7 @@ public class TaskStateMachine
             // No data-moving migration runs at boot: the layout is fixed and
             // there is a single local instance (an auto-migrating boot against
             // the shared workspace is exactly what corrupted it twice).
-            TaskLayoutIndex.Rebuild(watchPath, _logger);
+            TaskLayoutIndex.Rebuild(watchPath, _logger, cards);
         }
     }
 
@@ -1570,6 +1584,14 @@ public class TaskStateMachine
     internal IReadOnlyList<ChangeProjectRecoveryReport> RecoverInterruptedProjectChanges(IReadOnlyList<string> watchPaths)
     {
         var reports = new List<ChangeProjectRecoveryReport>();
+        // The global key conflict check protects a staged source. Most boots
+        // have no staging folders, so first probe only the bucket names.
+        if (!watchPaths.Select(TaskStorageLayout.JobsRoot).Where(Directory.Exists)
+                .SelectMany(root => Directory.EnumerateDirectories(root))
+                .Where(bucket => !Path.GetFileName(bucket).StartsWith('.'))
+                .Any(bucket => Directory.EnumerateDirectories(bucket, ".*").Any()))
+            return reports;
+
         var visibleKeys = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         var previousKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var watchPath in watchPaths)

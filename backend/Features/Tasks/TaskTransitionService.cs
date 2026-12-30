@@ -1164,12 +1164,28 @@ public sealed class TaskTransitionService
         public static SettledRunRecoveryPreparation None { get; } = new(null, null);
     }
 
+    // Only the historical boot migration uses a receipt. The explicit operator
+    // repair still checks every eligible document. Include watched roots so an
+    // installation adding a legacy project runs the migration for it too.
+    internal void BackfillResultsOnBoot(string? root)
+    {
+        var receipt = new StartupMigrationReceipt(root, _scanner, "result-document-backfill-v1");
+        if (receipt.Completed)
+        {
+            _logger.LogInformation("result-document-backfill already complete");
+            return;
+        }
+        var result = BackfillMissingResultDocuments();
+        if (result.Failures.Count > 0)
+            throw new IOException($"Result migration left {result.Failures.Count} card(s) to retry.");
+        receipt.Complete();
+    }
+
     /// <summary>
     /// One-time, idempotent operator repair for legacy accepted cards whose
     /// Result tab is empty or still shows a scaffold over a real prior result.
     /// Existing non-scaffold status documents are preserved.
-    /// The startup caller invokes this once per process; subsequent boots are
-    /// no-ops because every repaired card now owns a marked status.md.
+    /// Startup records completion only after all candidates succeeded.
     /// </summary>
     public ResultDocumentBackfillOutcome BackfillMissingResultDocuments(DateTime? nowUtc = null)
     {
@@ -1227,38 +1243,34 @@ public sealed class TaskTransitionService
             }
         }
 
-        foreach (var task in missing)
+        foreach (var (task, stale) in missing.Select(task => (task, false))
+                     .Concat(staleScaffolds.Select(task => (task, true))))
         {
-            var integration = integrationByKey.GetValueOrDefault(
+            // The state may have changed since the background pass batched its
+            // integration lookup. Respect the same lane and Result locks as a
+            // foreground transition. Contention keeps this boot retryable.
+            using var lane = _states.TryAcquireLaneMutation(task.WatchPath);
+            if (lane is null || !TaskJsonFile.TryReadStringField(task.FolderPath, "state", _logger, out var current)
+                || (current is not null && current != task.State))
+            {
+                failures.Add($"{task.TaskKey}: lane changed or unavailable");
+                continue;
+            }
+
+            var integration = stale ? null : integrationByKey.GetValueOrDefault(
                 task.TaskKey,
                 _integrationStatus == null
                     ? "Not computed (integration projection unavailable)"
                     : "Unknown (integration projection unavailable for this card)");
-            if (TryEnsureResultDocument(
-                    task,
-                    task.State,
-                    operatorBackfill: true,
-                    refreshOwnedScaffold: false,
-                    at,
-                    integration,
-                    out var error))
+            lock (ResultVersionStore.StatusLock(Path.Combine(task.FolderPath, "status.md")))
             {
-                repaired++;
+                if (TryEnsureResultDocument(task, task.State,
+                        operatorBackfill: !stale, refreshOwnedScaffold: stale,
+                        at, integration, out var error))
+                    repaired++;
+                else
+                    failures.Add($"{task.TaskKey}: {error}");
             }
-            else
-            {
-                failures.Add($"{task.TaskKey}: {error}");
-            }
-        }
-
-        foreach (var task in staleScaffolds)
-        {
-            if (TryEnsureResultDocument(task, task.State,
-                    operatorBackfill: false, refreshOwnedScaffold: true,
-                    at, integrationReferenceOverride: null, out var error))
-                repaired++;
-            else
-                failures.Add($"{task.TaskKey}: {error}");
         }
 
         if (repaired > 0)
