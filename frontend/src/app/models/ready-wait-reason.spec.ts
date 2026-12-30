@@ -128,7 +128,7 @@ describe('sign-in-wait hold (AGT-5481)', () => {
   it('names the sign-in wait instead of a runner refusal', () => {
     expect(readyWaitReason({ ...ready('a'), pickupHold: hold('sign-in-wait') }))
       .toEqual({ kind: 'hold', code: 'sign-in-wait', label: 'codex sign-in' });
-    expect(holdHeadline('sign-in-wait')).toBe('Waiting for a free Codex sign-in');
+    expect(holdHeadline('sign-in-wait')).toBe('Waiting for a free place on a Codex sign-in');
   });
 });
 

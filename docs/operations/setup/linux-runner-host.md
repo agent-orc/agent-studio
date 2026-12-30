@@ -2193,9 +2193,9 @@ operator-owned provisioning path: `agent-runner-deploy config` currently accepts
 only `RUNNER_MAX_PARALLELISM`, not `TEST_ENVELOPE_CORES`. Apply environment changes
 when replacing the affected service process after its active work has drained.
 
-On Linux every command creates a fresh sibling `worker-test-*` leaf under an
-already delegated service subtree. With the default token its `cpu.max` is
-`300000 100000`; changing the token changes the quota to
+On a delegated Linux host every command creates a fresh sibling
+`worker-test-*` leaf under the service subtree. With the default token its
+`cpu.max` is `300000 100000`. Changing the token changes the quota to
 `<cores * 100000> 100000`. The role aggregate and detached coding worker burst
 settings above still serve their existing purposes. Command teardown kills
 remaining residents of the test leaf. Keep `Delegate=cpu pids` and
@@ -2511,6 +2511,12 @@ ordinary role permissions. The runner reads its own `0::` path from
 `/proc/self/cgroup`. Its leaf must expose `cgroup.procs` and a numeric
 `memory.max` in bytes. Use the same user for the daemon and the commands so
 the runner can identify and signal surviving children through `/proc`.
+The daemon checks that its own PID appears in the process list and that all
+listed PIDs are visible in the container. A missing or unreadable list, a PID
+outside the namespace or a writable mount prevents the check from starting.
+Keep the container exclusive during a check. The runner compares the process
+list before and after each command and stops detached descendants even when
+they clear their environment.
 
 Set `RUNNER_ROLE=coding`, `RUNNER_POST_MERGE_ENABLED=true` and
 `RUNNER_POST_MERGE_DEDICATED=true` in the role environment. Keep the existing
@@ -2588,9 +2594,11 @@ three-hour window and twelve-hour nightly service limits.
 The server's existing exact-tip run fencing prevents competing executors from
 running the same project concurrently.
 Commands use the [shared test envelope](#shared-test-command-envelope-rt-6),
-including the coding daemon's `TEST_ENVELOPE_CORES` setting. An undelegated host
-records an unavailable cgroup in the receipt and continues execution; it does
-not wait for delegation before admitting a window or nightly run.
+including the coding daemon's `TEST_ENVELOPE_CORES` setting. A delegated host
+uses a separate `worker` leaf for each command. A host without delegation
+can run the check in a [dedicated container](#container-checks). If neither
+envelope is available at startup, the daemon advertises `unavailable` with
+the reason in **Capacity and leases** and skips polling.
 
 #### Retiring hand-installed timers
 

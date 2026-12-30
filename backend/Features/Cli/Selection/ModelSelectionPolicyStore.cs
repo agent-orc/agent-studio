@@ -5,6 +5,7 @@ using AgentStudio.Operator;
 using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.Projects;
+using AgentStudio.Security;
 using AgentStudio.Shared;
 using AgentStudio.TaskServer.Contracts;
 
@@ -133,6 +134,13 @@ public sealed record ModelSelectionPolicy
     /// </summary>
     public ClaudeParallelSetting ClaudeParallel { get; init; } = new();
 
+    internal const string TokenEconomyRoute = "token-economy";
+    internal static ConsumerModelPolicy DefaultOneShot { get; } =
+        new(Route: TokenEconomyRoute, Fallbacks: ConsumerFallbacks.Catalogue);
+
+    // A pending receipt survives a crash between the policy rename and the ledger append.
+    internal string? OneShotMigration { get; set; }
+
     internal static ConsumerModelPolicy DefaultTeamMember { get; } = new(Category: TeamMemberModelCategory.Default);
 
     private static Dictionary<string, ConsumerModelPolicy> Defaults()
@@ -149,7 +157,7 @@ public sealed record ModelSelectionPolicy
             ["review-grade"] = review,
             ["concept-fit"] = review,
             ["chat"] = new(new ConsumerPolicyRoute(CliTypes.Codex), Fallbacks: ConsumerFallbacks.Catalogue),
-            ["one-shot"] = new(new ConsumerPolicyRoute(CliTypes.Claude, ModelIds.ClaudeHaiku55, "low"), Fallbacks: ConsumerFallbacks.Catalogue),
+            ["one-shot"] = DefaultOneShot,
             ["merge-resolver"] = new(new ConsumerPolicyRoute(CliTypes.Claude, ModelIds.ClaudeOpus56, "medium"), Fallbacks: ConsumerFallbacks.Catalogue),
             ["card-creation"] = new(Route: "qualification", Fallbacks: ConsumerFallbacks.Catalogue),
             [SelectionConsumers.TeamMember] = DefaultTeamMember,
@@ -160,7 +168,7 @@ public sealed record ModelSelectionPolicy
 /// <summary>One workspace policy, with a one-time migration of legacy routes and step pins.</summary>
 public sealed class ModelSelectionPolicyStore(
     IConfiguration config, ProjectSettingsService projects, IModelSelectionLedger ledger,
-    IAtomicJsonFileWriter? writer = null) : IQuotaChangePolicyStore
+    IAtomicJsonFileWriter? writer = null, ControlPlaneAuditLog? audit = null) : IQuotaChangePolicyStore
 {
     private readonly object _lock = new();
     private ModelSelectionPolicy? _cached;
@@ -170,12 +178,12 @@ public sealed class ModelSelectionPolicyStore(
         WriteIndented = true,
         TypeInfoResolver = new DefaultJsonTypeInfoResolver
         {
-            Modifiers = { TeamMemberDataNames.UseStorageProperties, IncludeQuotaChanges },
+            Modifiers = { TeamMemberDataNames.UseStorageProperties, IncludeStorageFields },
         },
     };
 
     // Request details belong to the Owner-only quota route, not policy readers.
-    private static void IncludeQuotaChanges(JsonTypeInfo type)
+    private static void IncludeStorageFields(JsonTypeInfo type)
     {
         if (type.Type != typeof(ModelSelectionPolicy)) return;
         var property = type.CreateJsonPropertyInfo(typeof(IReadOnlyList<QuotaChangeRecord>), "quotaChanges");
@@ -183,6 +191,11 @@ public sealed class ModelSelectionPolicyStore(
         property.Set = (value, requests) => ((ModelSelectionPolicy)value).QuotaChanges =
             (IReadOnlyList<QuotaChangeRecord>)requests!;
         type.Properties.Add(property);
+
+        var receipt = type.CreateJsonPropertyInfo(typeof(string), "oneShotMigration");
+        receipt.Get = value => ((ModelSelectionPolicy)value).OneShotMigration;
+        receipt.Set = (value, id) => ((ModelSelectionPolicy)value).OneShotMigration = (string?)id;
+        type.Properties.Add(receipt);
     }
 
     T IQuotaChangePolicyStore.Transact<T>(Func<ModelSelectionPolicy, (ModelSelectionPolicy? Update, T Result)> change)
@@ -210,6 +223,7 @@ public sealed class ModelSelectionPolicyStore(
                 // Policies written before AGT-4986 keep the team member consumer under the earlier key.
                 if (consumers.Remove(TeamMemberDataNames.LegacyKind, out var previous))
                     consumers.TryAdd(SelectionConsumers.TeamMember, previous);
+                consumers.TryAdd("one-shot", ModelSelectionPolicy.DefaultOneShot);
                 var policyWithComparers = stored with
                 {
                     Consumers = consumers,
@@ -219,13 +233,11 @@ public sealed class ModelSelectionPolicyStore(
                     ModelFallbacks = new(stored.ModelFallbacks, StringComparer.OrdinalIgnoreCase),
                     LegacyProfiles = new(stored.LegacyProfiles, StringComparer.OrdinalIgnoreCase),
                 };
-                if (policyWithComparers.Consumers.GetValueOrDefault(SelectionConsumers.TeamMember) is not { Category: not null } teamMember
-                    || teamMember.Primary is not null || teamMember.Fallbacks is not null || teamMember.Route is not null)
-                {
-                    policyWithComparers.Consumers[SelectionConsumers.TeamMember] = ModelSelectionPolicy.DefaultTeamMember;
-                    policyWithComparers = SavePolicyEdit(policyWithComparers);
-                }
-                return _cached = policyWithComparers;
+                var seedTeamMember = consumers.GetValueOrDefault(SelectionConsumers.TeamMember) is not { Category: not null } teamMember
+                    || teamMember.Primary is not null || teamMember.Fallbacks is not null || teamMember.Route is not null;
+                if (seedTeamMember)
+                    consumers[SelectionConsumers.TeamMember] = ModelSelectionPolicy.DefaultTeamMember;
+                return MigrateOneShot(policyWithComparers, seedTeamMember);
             }
 
             var policy = new ModelSelectionPolicy();
@@ -255,8 +267,50 @@ public sealed class ModelSelectionPolicyStore(
         }
     }
 
-    internal static string? ValidateConsumerCategory(string consumer, ConsumerModelPolicy setting)
+    private ModelSelectionPolicy MigrateOneShot(ModelSelectionPolicy policy, bool policyChanged)
     {
+        if (policy.OneShotMigration is null && policy.Consumers.GetValueOrDefault("one-shot") is
+            { Primary.Model: ModelIds.ClaudeHaiku45 } legacy)
+        {
+            policy.Consumers["one-shot"] = legacy with { Primary = null, Route = ModelSelectionPolicy.TokenEconomyRoute };
+            policy = policy with { OneShotMigration = ModelSelectionLedger.NewId() };
+            policyChanged = true;
+        }
+        if (policyChanged) policy = SavePolicyEdit(policy);
+        if (policy.OneShotMigration is null or "done") return _cached = policy;
+
+        // Both receipts use the stored id so a restart can retry a partial write.
+        _cached = null;
+        const string operation = "one-shot-policy-migrated";
+        if (audit is not null && audit.ReadNewest(entry => entry.Operation == operation
+            && entry.ParameterDigest == policy.OneShotMigration, 1).Count == 0)
+            audit.Append(new(ControlPlaneAuditStreams.Operator, "system", operation, "applied", "consumers.one-shot",
+                ParameterDigest: policy.OneShotMigration,
+                Details: new { policy.Revision, previous = ModelIds.ClaudeHaiku45, route = ModelSelectionPolicy.TokenEconomyRoute }));
+        ledger.Record(new SelectionLedgerEntry(policy.OneShotMigration, DateTime.UtcNow,
+            "policy-migrated", "one-shot", null, null, null, null, null, null, null,
+            "policy-migration", new SelectionRoute(CliTypes.Claude, ModelIds.ClaudeHaiku45, null),
+            OneShotEffortDial.Primary, ModelSelectionPolicy.TokenEconomyRoute,
+            $"Migrated the one-shot primary from {ModelIds.ClaudeHaiku45} to token-economy at revision {policy.Revision}.",
+            null, null, null, null) { EffortDial = OneShotEffortDial.Evidence(OneShotEffortDial.Primary) });
+        return Save(policy with { OneShotMigration = "done" });
+    }
+
+    internal static string? ValidateConsumer(string consumer, ConsumerModelPolicy setting)
+    {
+        if (setting.CostGuardFactor is <= 0)
+            return "costGuardFactor must be positive.";
+        if (setting.Primary is { } primary && !CliTypes.IsValid(primary.Cli))
+            return "Primary route has an unknown CLI.";
+        if (setting.Fallbacks?.Routes.Any(route => route is null || !CliTypes.IsValid(route.Cli)) == true)
+            return "Fallback route has an unknown CLI.";
+        if (consumer.Equals("one-shot", StringComparison.OrdinalIgnoreCase)
+            && setting.Route is not (null or ModelSelectionPolicy.TokenEconomyRoute))
+            return "Unknown one-shot route.";
+        if (setting.Route == ModelSelectionPolicy.TokenEconomyRoute &&
+            (!consumer.Equals("one-shot", StringComparison.OrdinalIgnoreCase) || setting.Primary is not null
+                || setting.Fallbacks is { Mode: null }))
+            return "The token-economy route requires one-shot without explicit routes.";
         if (!string.Equals(consumer, SelectionConsumers.TeamMember, StringComparison.OrdinalIgnoreCase))
             return setting.Category is null ? null : "Only the team member consumer uses a category.";
         if (!TeamMemberModelCategory.IsValid(setting.Category))
@@ -267,16 +321,21 @@ public sealed class ModelSelectionPolicyStore(
 
     public ModelSelectionPolicy SetConsumer(string consumer, ConsumerModelPolicy setting)
     {
+        if (ValidateConsumer(consumer, setting) is { } error) throw new ArgumentException(error);
         lock (_lock)
         {
             var current = Get();
             if (!current.Consumers.ContainsKey(consumer)) throw new ArgumentException("Unknown consumer class.");
-            if (ValidateConsumerCategory(consumer, setting) is { } error) throw new ArgumentException(error);
             var consumers = new Dictionary<string, ConsumerModelPolicy>(current.Consumers, StringComparer.OrdinalIgnoreCase)
             {
                 [consumer] = setting,
             };
-            return SavePolicyEdit(current with { Consumers = consumers });
+            return SavePolicyEdit(current with
+            {
+                Consumers = consumers,
+                OneShotMigration = consumer.Equals("one-shot", StringComparison.OrdinalIgnoreCase)
+                    ? "done" : current.OneShotMigration,
+            });
         }
     }
 

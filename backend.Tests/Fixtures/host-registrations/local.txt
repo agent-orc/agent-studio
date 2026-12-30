@@ -58,6 +58,7 @@ AgentStudio.Cli.ModelSelectionLedger | Singleton | AgentStudio.Cli.ModelSelectio
 AgentStudio.Cli.ModelSelectionPolicyStore | Singleton | AgentStudio.Cli.ModelSelectionPolicyStore
 AgentStudio.Cli.ModelSelectionService | Singleton | AgentStudio.Cli.ModelSelectionService
 AgentStudio.Cli.NpmGlobalInstaller | Singleton | AgentStudio.Cli.NpmGlobalInstaller
+AgentStudio.Cli.OneShotHostAvailability | Singleton | AgentStudio.Cli.OneShotHostAvailability
 AgentStudio.Cli.ProviderRoutingHealth | Singleton | AgentStudio.Cli.ProviderRoutingHealth
 AgentStudio.Cli.QuotaAdmissionRecorder | Singleton | AgentStudio.Cli.QuotaAdmissionRecorder
 AgentStudio.Cli.QuotaAdmissionService | Singleton | factory -> AgentStudio.Cli.QuotaAdmissionService
@@ -84,6 +85,7 @@ AgentStudio.DailyUpdate.EpisodeFactReader | Singleton | AgentStudio.DailyUpdate.
 AgentStudio.DailyUpdate.EpisodeStore | Singleton | AgentStudio.DailyUpdate.EpisodeStore
 AgentStudio.DecisionRecords.StudioDecisionCostService | Singleton | AgentStudio.DecisionRecords.StudioDecisionCostService
 AgentStudio.DecisionRecords.StudioDecisionStore | Singleton | AgentStudio.DecisionRecords.StudioDecisionStore
+AgentStudio.DecisionRecords.StudioDesignReferrals | Singleton | AgentStudio.DecisionRecords.StudioDesignReferrals
 AgentStudio.DecisionRecords.StudioVersionCapture | Singleton | AgentStudio.DecisionRecords.StudioVersionCapture
 AgentStudio.DecisionRecords.StudioVersionReader | Singleton | AgentStudio.DecisionRecords.StudioVersionReader
 AgentStudio.Deploy.BetaReleaseService | Singleton | AgentStudio.Deploy.BetaReleaseService

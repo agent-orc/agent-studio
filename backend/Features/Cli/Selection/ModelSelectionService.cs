@@ -27,6 +27,7 @@ public sealed record ModelSelectionCall(
     string? TeamMemberCategory = null)
 {
     public ModelQualificationDecision? Qualification { get; init; }
+    internal Func<string, string?, bool>? OneShotHostAccepts { get; init; }
 
     /// <summary>The selection call behind a legacy admission request (adapter until MS-6).</summary>
     public static ModelSelectionCall FromAdmission(QuotaAdmissionRequest request)
@@ -247,10 +248,12 @@ public sealed class ModelSelectionService : IModelSelectionService
         var step = PipelineCatalogue.FindStep(request.StepId);
         var stepSettings = PipelineTypeSettings.ForType(project, request.PipelineType)?.PipelineSteps
             ?.GetValueOrDefault(request.StepId ?? "");
+        var summaryDefault = step?.WorkClass == SelectionWorkClasses.Summary && OneShotEffortDial.IsOneShot(request.Consumer);
         request = request with
         {
             WorkClass = request.WorkClass ?? step?.WorkClass ?? SelectionWorkClasses.ForConsumer(request.Consumer),
-            IsExplicitPin = request.IsExplicitPin || step is not null || !string.IsNullOrWhiteSpace(stepSettings?.Model)
+            IsExplicitPin = request.IsExplicitPin || (step is not null && !summaryDefault)
+                || !string.IsNullOrWhiteSpace(stepSettings?.Model)
                 || !string.IsNullOrWhiteSpace(stepSettings?.CliType),
             Pins = stepSettings?.PinMode == "hard" ? request.Pins with { Mode = SelectionPinMode.Hard } : request.Pins,
         };
@@ -260,8 +263,7 @@ public sealed class ModelSelectionService : IModelSelectionService
                 Consumer = step.WorkClass == SelectionWorkClasses.Grade ? SelectionConsumers.ReviewGrade : SelectionConsumers.ReviewAspect,
                 Required = request.Required with { SameClassOnly = true },
             };
-        var consumer = request.Consumer.StartsWith("one-shot:", StringComparison.Ordinal)
-            ? "one-shot" : request.Consumer;
+        var consumer = OneShotEffortDial.IsOneShot(request.Consumer) ? "one-shot" : request.Consumer;
         var workspacePolicy = _policy?.Get();
         var consumerPolicy = workspacePolicy?.Consumers.GetValueOrDefault(consumer);
         var teamMember = consumer == SelectionConsumers.TeamMember;
@@ -271,6 +273,12 @@ public sealed class ModelSelectionService : IModelSelectionService
         if (request.StepId is not null)
             projectOverride = projectOverride?.ByStep?.GetValueOrDefault(request.StepId) ?? projectOverride;
         var preferred = projectOverride?.Primary ?? consumerPolicy?.Primary?.ToSelectionRoute();
+        var useDial = OneShotEffortDial.Applies(request, consumerPolicy, projectOverride);
+        if (useDial)
+        {
+            preferred = OneShotEffortDial.Primary;
+            request = request with { WorkClass = SelectionWorkClasses.Summary };
+        }
         if (!teamMember && !request.IsExplicitPin && call.Qualification is null
             && request.Continuation is null && preferred is not null)
             request = request with { Pins = new SelectionPins(preferred.CliType, preferred.Model,
@@ -281,7 +289,7 @@ public sealed class ModelSelectionService : IModelSelectionService
             ?? (request.IsExplicitPin ? null
                 : consumerPolicy?.Fallbacks?.Routes.Select(route => route.ToSelectionRoute()).ToArray());
         var explicitKey = $"{request.Pins.Model}:{request.Pins.ThinkingLevel}";
-        var modelFallbacks = _policy?.Get().ModelFallbacks;
+        var modelFallbacks = workspacePolicy?.ModelFallbacks;
         if (modelFallbacks is not null && modelFallbacks.TryGetValue(explicitKey, out var explicitFallback))
             configuredFallback = [explicitFallback];
         if (request.Continuation is not null) configuredFallback = null;
@@ -292,7 +300,10 @@ public sealed class ModelSelectionService : IModelSelectionService
         routing = routing with { Profile = cli => profile(cli) is { } preferredProfile
             ? preferredProfile with { FallbackCliType = null, FallbackModel = null, FallbackThinkingLevel = null }
             : null };
-        if (configuredFallback is not null)
+        // The dial publishes both routes for summary, independently of catalogue equivalence.
+        if (useDial)
+            configuredFallback = [OneShotEffortDial.Alternative];
+        else if (configuredFallback is not null)
             configuredFallback = configuredFallback.Where(candidate =>
                 routing.Equivalence?.Routes.Any(pair => pair.FromCliType == request.Pins.CliType
                     && pair.FromModel == request.Pins.Model && pair.FromThinkingLevel == request.Pins.ThinkingLevel
@@ -333,6 +344,7 @@ public sealed class ModelSelectionService : IModelSelectionService
         string? Unavailable(string cli) => _health?.UnavailableReason(cli)
             ?? (bindings is null && snapshotOverride is null && EvidenceFor(cli).Kind == QuotaRoutingEvidenceKind.Missing
                 ? RecoveryAction(cli) : null);
+        var dialHosts = useDial ? call.OneShotHostAccepts : null;
         var facts = new SelectionFacts
         {
             NowUtc = now,
@@ -349,9 +361,9 @@ public sealed class ModelSelectionService : IModelSelectionService
             WaitPolicy = _waitPolicy.Resolve(project),
             OperatorSwitch = _preference?.Get(request.Pins.CliType ?? CliTypes.Claude),
             FallbackProviderAllowed = cli => _preference?.Get(cli).Active != true,
-            HostAccepts = call.HostAccepts,
-            HostAcceptsFallback = call.HostAcceptsFallback,
-            OlderReleaseSibling = _routing is null ? null : _routing.OlderReleaseSibling,
+            HostAccepts = dialHosts ?? call.HostAccepts,
+            HostAcceptsFallback = dialHosts ?? call.HostAcceptsFallback,
+            OlderReleaseSibling = useDial || _routing is null ? null : _routing.OlderReleaseSibling,
             Tiers = _routing?.Policy.Tiers ?? [],
             NormalizeModelId = ModelMetadataRegistry.NormalizeId,
             CorrectnessFloor = call.CorrectnessFloor,
@@ -423,7 +435,8 @@ public sealed class ModelSelectionService : IModelSelectionService
                 RetryAt = null,
             };
         if (moveRefusal is not null) result = result with { Reason = $"{result.Reason}; {moveRefusal}" };
-        result = result with { EquivalentRoutes = routing.Equivalence?.Routes.Where(pair =>
+        result = result with { EquivalentRoutes = useDial ? [OneShotEffortDial.Alternative]
+            : routing.Equivalence?.Routes.Where(pair =>
             pair.FromCliType == result.Primary.CliType && pair.FromModel == result.Primary.Model
             && pair.FromThinkingLevel == result.Primary.ThinkingLevel
             && (!request.Required.SameClassOnly || routing.Equivalence.SameCapabilityClass(pair.FromModel, pair.ToModel)))
@@ -462,14 +475,14 @@ public sealed class ModelSelectionService : IModelSelectionService
                 active.Rule, moveRefusal is null ? "Returned to the primary route after the quota return rule cleared."
                     : $"Returned to the primary route after the quota return rule cleared; {moveRefusal}.",
                 result.Quota, result.Equivalence, null, null) { ClosesId = active.Id }
-            : result.Outcome == SelectionOutcome.Primary && (call.RecordEveryCall || move is not null)
+            : result.Outcome == SelectionOutcome.Primary && (call.RecordEveryCall || useDial || move is not null)
                 ? new SelectionLedgerEntry(ModelSelectionLedger.NewId(), now,
                     SelectionLedgerKinds.Selected, request.Consumer, request.Host?.HostId,
                     request.Project, request.PipelineType, request.StepId, request.TaskKey,
                     request.AttemptId, request.Round, call.ExecutionPath, result.Primary, result.Route,
                     result.Rule, result.Reason, result.Quota, result.Equivalence, null, null)
             : result.Outcome == SelectionOutcome.Fallback && active?.To == result.Route
-                ? (call.RecordEveryCall || move is not null)
+                ? (call.RecordEveryCall || useDial || move is not null)
                     ? new SelectionLedgerEntry(ModelSelectionLedger.NewId(), now,
                         SelectionLedgerKinds.Selected, request.Consumer, request.Host?.HostId,
                         request.Project, request.PipelineType, request.StepId, request.TaskKey,
@@ -491,6 +504,7 @@ public sealed class ModelSelectionService : IModelSelectionService
                 QuotaSubscriptionKey = subscriptionKey,
                 AccountQuota = result.AccountQuota,
                 ExecutorId = request.ExecutorId,
+                EffortDial = useDial ? OneShotEffortDial.Evidence(result.Route) : null,
                 DistributionMoveId = move?.Id,
             };
             try

@@ -785,6 +785,8 @@ public sealed class SummaryGenerationService
         string template = RuntimePromptService.SummaryProtocol)
         => new(selection.Cli, selection.Model, prompt)
         {
+            IsExplicitPin = selection.ModelSource is PipelineStepConfigResolver.ModelSourceStep
+                or PipelineStepConfigResolver.ModelSourceProject or PipelineStepConfigResolver.ModelSourceGlobal,
             ThinkingLevel = selection.ThinkingLevel,
             WorkingDirectory = Directory.Exists(info.FolderPath) ? info.FolderPath : null,
             Timeout = TimeSpan.FromSeconds(ModelTimeoutSeconds),

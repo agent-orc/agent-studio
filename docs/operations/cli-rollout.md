@@ -18,6 +18,36 @@ stops on some lists given as several values), sets the effort explicitly
 known vocabulary. The Linux sandbox change of 2.1.346 does not apply because
 Studio does not enable the Claude Code sandbox.
 
+## Codex credential prerequisite
+
+Codex 0.170.0 or later requires a runner with the AGT-5688 symbolic-link
+binding before the CLI upgrade. The release target is 0.177.4. The newer CLI
+replaces the credential atomically and refuses a file with multiple hard
+links. The case is not limited to a CLI upgrade: the helper
+`packages/app-server-daemon` in the sign-in home updates itself independently
+of the pinned CLI version and contains the same refusal. On 29 December 2026 it
+ran as 0.180.0 on hosts with CLI 0.166.0. Deploy the runner first on each host,
+also when no CLI upgrade is planned. Keep sign-ins local to that host.
+
+The coding and review runner gives an entry with a hard-linked `auth.json` a
+file of its own at startup and before a process takes a place. It does so only
+while all places of the entry are free, and otherwise tries again at the next
+start of a process. The log line names the entry and the number of links:
+`Codex sign-in 1: auth.json now has a file of its own, hard links before 135, after 1.`
+Homes of finished cards keep the old file as a stale copy. The runner never
+reads it back and links such a home to the entry again when a run uses it.
+
+Drain every worker using the sign-in and stop probes. As the runner service
+user with the service environment, run the updated runner with
+`--rebind-provider-auth codex --drained` to replace legacy bindings in managed
+homes. Verify that every pool entry’s `auth.json` has a hard-link count of
+one, including entries with old task homes. If not, restart the runner while
+the entry is idle and check its log. Check that the runner can create
+symbolic links across its sign-in and clean-context directories. Complete this
+check before updating the CLI or resuming workers. The operator updates the CLI
+after runner rollout. A Studio server that receives an older capability report
+counts one place per valid sign-in.
+
 ## Stage and drain
 
 1. Stage a reviewed release and build the candidate images. Inventory runner-01

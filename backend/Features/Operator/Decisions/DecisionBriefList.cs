@@ -91,7 +91,7 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
     StudioDecisionStore records, ProjectRegistry projects, TaskScannerService scanner, AccessSecurityStore security,
     DecisionDeskPersonSteps personSteps, WorkspaceRegistry workspaces, TeamMemberItemStore memberItems,
     TeamMemberActivationStore activations, GoalService goals,
-    DecisionProgressService progress, TimeProvider clock)
+    DecisionProgressService progress, TimeProvider clock, StudioDesignReferrals referrals)
 {
     private static readonly TimeSpan RecentAnswers = TimeSpan.FromDays(7);
 
@@ -169,7 +169,7 @@ internal sealed class DecisionBriefList(OperatorAttentionReadModel attention, De
                 items.AddRange((questions ?? []).Select(question => Dossier(project, question.Workbench, question.Detail, known)));
             }
             var owner = StudioDecisionContext.Owner(viewer, security) is not null;
-            items.AddRange(StudioDecisionEndpoints.TeamEntries(viewer, records, projects, owner)
+            items.AddRange(StudioDecisionEndpoints.TeamEntries(viewer, records, projects, owner, referrals)
                 .Where(entry => owner && entry.Pinned && (entry.Approval is not null || entry.AddresseeKind == "owner"))
                 .Select(entry => records.Read(entry.Id)).OfType<StudioDecisionRecord>()
                 .Where(record => record.Status == StudioDecisionStatuses.Open).Select(record => Record(record, known)));

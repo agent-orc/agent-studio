@@ -135,6 +135,16 @@ internal static class CodexExecutionModelCatalogue
     internal static bool SupportsCardPlanning(RunnerCapabilitySnapshotDto host, DateTime now) =>
         host.Capabilities.Any(item => item.Key == TeamMemberLeaseProtocol.CardPlanningExecutor && Ready(item, now));
 
+    internal static Func<string, string?, bool>? OneShotAcceptance(
+        IReadOnlyList<RunnerCapabilitySnapshotDto>? hosts, DateTime now)
+    {
+        if (hosts is null) return null;
+        return (cli, model) => model is not null && hosts.Any(host =>
+            host.HostAdmission.AdmissionState == "open"
+            && !(host.ProviderAuthorizationVetoes?.Contains(cli, StringComparer.OrdinalIgnoreCase) ?? false)
+            && AcceptsModel(host, cli, model, now));
+    }
+
     private static bool AcceptsModel(RunnerCapabilitySnapshotDto host, string cli, string model, DateTime now)
     {
         if (host.Status != "active" || host.LastSeenAt <= now.AddMinutes(-3))

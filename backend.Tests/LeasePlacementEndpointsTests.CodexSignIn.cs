@@ -26,7 +26,7 @@ namespace AgentStudio.Tests;
 public sealed partial class LeasePlacementEndpointsTests
 {
     private const string SecondRunner = "second-runner";
-    private const string AllInUse = "All Codex sign-ins on the connected hosts are in use.";
+    private const string AllInUse = "All places for Codex sign-ins on the connected hosts are in use.";
 
     /// <summary>The clock of the server under test, so a report is fresh when the claim reads it.</summary>
     private TimeProvider? _hostClock;
@@ -155,6 +155,27 @@ public sealed partial class LeasePlacementEndpointsTests
     }
 
     [Fact]
+    public async Task Partial_occupancy_survives_the_report_and_a_new_lease_takes_the_last_place()
+    {
+        SeedCodexTask("LP-X-1", 1);
+        SeedCodexTask("LP-X-2", 2);
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId);
+        await PrepareSignInHostAsync(client, http, factory);
+        await AdvertiseHostAsync(http, client, RunnerId, [], ["ok"], placesInUse: 2, placeLimit: 3);
+        var rejected = await Assert.ThrowsAsync<HttpRequestException>(() =>
+            AdvertiseHostAsync(http, client, RunnerId, [], ["busy"], placesInUse: 1, placeLimit: 3));
+        Assert.Equal(System.Net.HttpStatusCode.BadRequest, rejected.StatusCode);
+        Assert.Equal("LP-X-1", KeyOf(await ClaimWithSuccessfulPreflightAsync(client, Claim("x1"))));
+        Assert.Equal(RClaimStatus.Empty, (await client.ClaimAsync(Claim("full"), CancellationToken.None)).Status);
+        Assert.Equal(AllInUse, (string?)(await TaskAsync(http, "LP-X-2"))["waitingReason"]);
+
+        await AdvertiseHostAsync(http, client, RunnerId, [], ["ok"], placesInUse: 1, placeLimit: 3);
+        Assert.Equal("LP-X-2", KeyOf(await client.ClaimAsync(Claim("x2"), CancellationToken.None)));
+    }
+
+    [Fact]
     public async Task One_sign_in_carries_one_codex_card_and_the_host_gets_the_next_claude_card()
     {
         SeedCodexTask("LP-X-1", 1);
@@ -201,7 +222,7 @@ public sealed partial class LeasePlacementEndpointsTests
 
         Assert.Equal("LP-X-1", KeyOf(await ClaimWithSuccessfulPreflightAsync(client, Claim("x1"))));
         Assert.Equal(RClaimStatus.Empty, (await client.ClaimAsync(Claim("busy-host"), CancellationToken.None)).Status);
-        Assert.Equal("All Codex sign-ins on test-host are in use. second-host has a free Codex sign-in and can take the card.",
+        Assert.Equal("All places for Codex sign-ins on test-host are in use. second-host has a free place for Codex and can take the card.",
             (string?)(await TaskAsync(http, "LP-X-2"))["waitingReason"]);
 
         var second = await ClaimWithSuccessfulPreflightAsync(other, Claim("free-host", SecondRunner) with
@@ -414,7 +435,7 @@ public sealed partial class LeasePlacementEndpointsTests
         ];
 
     private async Task AdvertiseHostAsync(HttpClient http, RClient client, string runnerId,
-        Contract.AdvertisedCapabilityDto[] capabilities, string[] signals)
+        Contract.AdvertisedCapabilityDto[] capabilities, string[] signals, int? placesInUse = null, int? placeLimit = null)
     {
         var now = _hostClock!.GetUtcNow().UtcDateTime;
         string[] keys =
@@ -433,7 +454,8 @@ public sealed partial class LeasePlacementEndpointsTests
                     capability => capability.Key)
                 .Concat(signals.Select((signal, index) => new Contract.AdvertisedCapabilityDto(
                     $"codex-sign-in:{index + 1}", "codex-sign-in", "ready", Identity: $"{index + 1}", Signal: signal,
-                    CredentialHealth: signal == "signed-out" ? "invalid" : "valid"))).ToArray())))
+                    CredentialHealth: signal == "signed-out" ? "invalid" : "valid",
+                    PlacesInUse: placesInUse, PlaceLimit: placeLimit))).ToArray())))
             .EnsureSuccessStatusCode();
     }
 

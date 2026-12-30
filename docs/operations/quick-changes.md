@@ -691,6 +691,11 @@ and to its replay on the live commit. Studio also refuses the folders `Security/
 `Deploy/` and `Git/` there, package changes, route mappings and files defining
 records stored as JSON in the data folder. `QuickChangePolicy.StoredFiles` lists
 the protected files. Its inventory test checks the list against the source.
+If either version of a file maps routes by a call or an attribute, the whole
+file goes through normal review. This includes edits outside the mapping.
+Studio also refuses a file that declares a method named in a route mapping
+elsewhere in the server. It checks both commits by method name. An ambiguous
+match or unreadable source goes through normal review.
 An unreadable patch goes through the normal checks. Sign-in, rights, deletion
 and stored data always take the normal path.
 

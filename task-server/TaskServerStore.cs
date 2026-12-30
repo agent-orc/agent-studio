@@ -4354,6 +4354,8 @@ public sealed partial class TaskServerStore
                 health_outcome TEXT,
                 service_availability TEXT,
                 credential_health TEXT,
+                places_in_use INTEGER,
+                place_limit INTEGER,
                 advertised_instance_id TEXT,
                 evidence_id TEXT,
                 evidence_excerpt TEXT,
@@ -5041,6 +5043,8 @@ public sealed partial class TaskServerStore
         await EnsureColumnAsync(connection, "runner_capabilities", "health_outcome", "TEXT", ct);
         await EnsureColumnAsync(connection, "runner_capabilities", "service_availability", "TEXT", ct);
         await EnsureColumnAsync(connection, "runner_capabilities", "credential_health", "TEXT", ct);
+        await EnsureColumnAsync(connection, "runner_capabilities", "places_in_use", "INTEGER", ct);
+        await EnsureColumnAsync(connection, "runner_capabilities", "place_limit", "INTEGER", ct);
         await EnsureColumnAsync(connection, "provider_health_circuits", "canary_generation", "TEXT", ct);
         await EnsureColumnAsync(connection, "provider_health_circuits", "canary_source", "TEXT", ct);
         await EnsureColumnAsync(connection, "provider_health_circuits", "evidence_signature", "TEXT", ct);

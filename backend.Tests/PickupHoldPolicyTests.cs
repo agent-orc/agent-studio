@@ -440,12 +440,12 @@ public class PickupHoldPolicyTests
         {
             Code = code,
             RunnerName = "r1",
-            Reason = "All Codex sign-ins on the connected hosts are in use.",
+            Reason = "All places for Codex sign-ins on the connected hosts are in use.",
             RejectedAtUtc = Now,
         });
 
         Assert.Equal(PickupHoldMechanisms.SignInWait, hold!.Mechanism);
-        Assert.Equal("All Codex sign-ins on the connected hosts are in use.", hold.Reason);
+        Assert.Equal("All places for Codex sign-ins on the connected hosts are in use.", hold.Reason);
         Assert.False(hold.Unsatisfiable);
         Assert.Empty(hold.Resolutions);
     }

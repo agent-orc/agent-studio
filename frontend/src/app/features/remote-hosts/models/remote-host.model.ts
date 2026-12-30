@@ -233,6 +233,8 @@ export interface RemoteHostCapabilityHealth {
   /** Negotiated credential-health-v2 fields. Older hosts omit them. */
   healthOutcome?: ProviderHealthOutcome | null;
   credentialHealth?: 'valid' | 'invalid' | 'unknown' | null;
+  placesInUse?: number | null;
+  placeLimit?: number | null;
   serviceAvailability?: 'available' | 'unavailable' | 'limited' | 'unknown' | null;
   /** Optional provider-reported credential expiry. Older runners omit it. */
   expiresAt?: string | null;

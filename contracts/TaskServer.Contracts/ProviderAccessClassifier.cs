@@ -188,6 +188,7 @@ public static partial class ProviderAccessClassifier
         "oauth token expired",
         "access token expired",
         "refresh token expired",
+        "refresh_token_reused",
         "token has expired",
         "invalid api key",
         "invalid_grant",

@@ -241,16 +241,19 @@ public sealed class CliOneShotRegistry
     private readonly Dictionary<string, ICliOneShot> _quotaAware = new(StringComparer.OrdinalIgnoreCase);
     private readonly IModelSelectionService? _selection;
     private readonly QuotaAdmissionRecorder? _quotaRecorder;
+    private readonly OneShotHostAvailability? _hosts;
     private readonly object _dispatcherLock = new();
 
     public CliOneShotRegistry(
         IEnumerable<ICliOneShot> implementations,
         QuotaAdmissionService? quotaAdmission = null,
         QuotaAdmissionRecorder? quotaRecorder = null,
-        IModelSelectionService? modelSelection = null)
+        IModelSelectionService? modelSelection = null,
+        OneShotHostAvailability? hosts = null)
     {
         _byCli = implementations.ToDictionary(i => i.CliType, StringComparer.OrdinalIgnoreCase);
         _selection = modelSelection ?? quotaAdmission?.Selection;
+        _hosts = hosts;
         _quotaRecorder = quotaRecorder;
     }
 
@@ -293,7 +296,11 @@ public sealed class CliOneShotRegistry
     }
 
     private ModelSelectionCall DispatchSelectionCall(CliOneShotRequest request, string source)
-        => SelectionCallFor(request, source) with { HostAcceptsFallback = (cli, _) => _byCli.ContainsKey(cli) };
+        => SelectionCallFor(request, source) with
+        {
+            OneShotHostAccepts = (cli, _) => _byCli.ContainsKey(cli),
+            HostAcceptsFallback = (cli, _) => _byCli.ContainsKey(cli),
+        };
 
     internal async Task<CliOneShotResult> DispatchAsync(
         CliOneShotRequest request,
@@ -307,7 +314,12 @@ public sealed class CliOneShotRegistry
         }
 
         var source = request.StepId ?? request.Source ?? "one-shot";
-        var plan = _selection.Select(DispatchSelectionCall(request, source)).Admission;
+        var call = DispatchSelectionCall(request, source);
+        if (_hosts is not null && !request.IsExplicitPin
+            && OneShotEffortDial.IsOneShot(call.Request.Consumer)
+            && await _hosts.ReadAsync(ct).ConfigureAwait(false) is { } accepts)
+            call = call with { OneShotHostAccepts = (cli, model) => _byCli.ContainsKey(cli) && accepts(cli, model) };
+        var plan = _selection.Select(call).Admission;
         var task = TaskFrom(request);
         if (task is not null)
             _quotaRecorder?.EmitAdmissionDecision(task, plan, source);
@@ -350,6 +362,7 @@ public sealed class CliOneShotRegistry
             CliType = plan.CliType,
             Model = plan.Model ?? request.Model,
             ThinkingLevel = plan.ThinkingLevel,
+            ClaudeMaxOutputTokens = plan.CliType == CliTypes.Claude ? request.ClaudeMaxOutputTokens : null,
             // Provider-native session ids cannot cross CLI families.
             ExtraArgs = string.Equals(plan.CliType, request.CliType, StringComparison.OrdinalIgnoreCase)
                 ? request.ExtraArgs

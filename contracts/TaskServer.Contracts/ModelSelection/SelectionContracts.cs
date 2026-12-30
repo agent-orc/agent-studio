@@ -249,7 +249,13 @@ public sealed record DialSelection(string LibraryVersion, string WorkClass, int 
         => $"Token Economy {LibraryVersion} used {WorkClass} at position {Position} (rung {RungId}) and Studio selected {cli}/{model} at {thinking ?? "default"} effort.";
 }
 
-/// <summary>A route decision recorded by the shared selection service.</summary>
+public sealed record EffortDialEvidence(string LibraryVersion, string WorkClass, int Position, string Rung);
+
+/// <summary>
+/// One selection-ledger event: every result that is not a plain primary
+/// launch. MS-2 stores these entries; MS-5 writes them through the ledger
+/// seam of the selection service.
+/// </summary>
 public sealed record SelectionLedgerEntry(
     string Id,
     DateTime At,
@@ -274,6 +280,7 @@ public sealed record SelectionLedgerEntry(
 {
     public DialSelection? Dial { get; init; }
     public string? ClosesId { get; init; }
+    public EffortDialEvidence? EffortDial { get; init; }
     public string? DistributionMoveId { get; init; }
     public string? ExecutorId { get; init; }
     public bool NearbyResetWait { get; init; }

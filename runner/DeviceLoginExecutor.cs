@@ -390,7 +390,7 @@ public sealed class DeviceLoginPoller(TaskServerClient client, Action<string> lo
             ProviderProcessLease? reservation = null;
             if (claim.Provider == "codex")
             {
-                try { reservation = ProviderProcessAdmission.ForHost().ReserveCodexSignIn(claim.CodexEntryId ?? 1); }
+                try { reservation = ProviderProcessAdmission.ForHost(log: log).ReserveCodexSignIn(claim.CodexEntryId ?? 1); }
                 catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException)
                 {
                     await CompleteAsync(claim.Handle, new("failed", "The Codex sign-in entry could not be opened."));
@@ -463,7 +463,12 @@ public sealed class DeviceLoginPoller(TaskServerClient client, Action<string> lo
             }
             if (result.Result == "completed" && accepted)
             {
-                if (codexSourceHome is not null) File.Delete(Path.Combine(codexSourceHome, ".studio-sign-in-invalid"));
+                if (codexSourceHome is not null)
+                {
+                    File.Delete(Path.Combine(codexSourceHome, ".studio-sign-in-invalid"));
+                    // The follow-up status check takes one place of its own.
+                    signIn?.Dispose();
+                }
                 RunnerModelAcceptanceProbe.Shared.Invalidate(claim.Provider);
                 if (claim.Provider == "codex" && (claim.CodexEntryId is null or 1))
                     await ProviderAuthProbe.Shared.RefreshAsync(codexBinary, ct);

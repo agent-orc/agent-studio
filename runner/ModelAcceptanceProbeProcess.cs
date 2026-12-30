@@ -30,7 +30,7 @@ internal sealed class ModelAcceptanceProbeProcess : IDisposable
             return await RunAgyAsync(options, model, ct);
 
         using var context = contexts.Acquire(provider);
-        if (context is null) return new ProcessResult(1, "", "probe isolation unavailable");
+        if (context is null) return new ProcessResult(1, "", "provider probe clean context or credential link unavailable");
         var selection = CliSelection.Resolve(options, new RunSpecDto(CliType: provider, Model: model));
         var root = Path.Combine(context.HomePath, DirectoryName, options.Role);
         return await ProviderRealRequestHostFlight.RunAsync(

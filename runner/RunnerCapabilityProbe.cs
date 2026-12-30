@@ -747,8 +747,9 @@ internal static class RunnerCapabilityProbe
                 foreach (var entry in ProviderProcessAdmission.ForHost().CodexInventory())
                     capabilities.Add(new AdvertisedCapabilityDto($"codex-sign-in:{entry.Id}", "codex-sign-in",
                         "ready", Identity: entry.Id.ToString(),
-                        Signal: entry.InUse ? "busy" : entry.SignedIn ? "ok" : "signed-out",
-                        CredentialHealth: entry.SignedIn ? "valid" : "invalid"));
+                        Signal: entry.Full ? "busy" : entry.SignedIn ? "ok" : "signed-out",
+                        CredentialHealth: entry.SignedIn ? "valid" : "invalid",
+                        PlacesInUse: entry.PlacesInUse, PlaceLimit: entry.PlaceLimit));
                 CodexPoolProbe.RefreshEntries(binary);
             }
             foreach (var modelCapability in RunnerModelAcceptanceProbe.Shared.Snapshot(

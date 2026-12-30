@@ -7,6 +7,70 @@ namespace TaskServer.Tests;
 
 public sealed class ConnectivityCapabilityStorageTests
 {
+    [Theory]
+    [InlineData(null, 3, "ok")]
+    [InlineData(0, null, "ok")]
+    [InlineData(0, 0, "busy")]
+    [InlineData(0, 7, "ok")]
+    [InlineData(-1, 3, "ok")]
+    [InlineData(4, 3, "busy")]
+    [InlineData(3, 3, "ok")]
+    [InlineData(1, 3, "busy")]
+    public void Invalid_sign_in_counts_are_rejected(int? used, int? limit, string signal)
+    {
+        var entry = new AdvertisedCapabilityDto("codex-sign-in:1", "codex-sign-in",
+            Signal: signal, PlacesInUse: used, PlaceLimit: limit);
+        Assert.Throws<ArgumentException>(entry.ValidateSignInPlaces);
+    }
+
+    [Fact]
+    public void Counts_belong_only_to_codex_sign_ins()
+    {
+        var full = new AdvertisedCapabilityDto("codex-sign-in:1", "codex-sign-in",
+            Signal: "busy", PlacesInUse: 6, PlaceLimit: 6);
+        full.ValidateSignInPlaces();
+        (full with { Signal = "ok", PlacesInUse = 0, PlaceLimit = 1 }).ValidateSignInPlaces();
+        Assert.Throws<ArgumentException>((full with { Key = CapabilityProtocol.Disk }).ValidateSignInPlaces);
+        Assert.Throws<ArgumentException>((full with { Category = "host" }).ValidateSignInPlaces);
+    }
+
+    [Fact]
+    public async Task Occupancy_round_trips_and_a_legacy_report_clears_the_counts()
+    {
+        using var temp = new TempDirectory();
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 10, 16, 12, 0, 0, TimeSpan.Zero));
+        var store = new TaskServerStore(Options.Create(new TaskServerOptions { DataDirectory = temp.Path }), clock);
+        await store.InitializeAsync();
+        await store.RegisterRunnerAsync("runner-a", new RegisterRunnerRequest(
+            "runner", "host-a", "instance-a", "1.0.0", TaskServerProtocol.Current,
+            [ReviewCapabilities.CodingExecutor]), "test", default);
+        var report = new AdvertisedCapabilityDto("codex-sign-in:1", "codex-sign-in", "ready",
+            Identity: "1", Signal: "ok", PlacesInUse: 2, PlaceLimit: 3);
+        async Task<CapabilityHealthDto> RoundTrip(long generation, AdvertisedCapabilityDto entry)
+        {
+            await store.AdvertiseCapabilitiesAsync(new CapabilityAdvertisementRequest(
+                "runner-a", "instance-a", CapabilityProtocol.CurrentSchemaVersion,
+                clock.GetUtcNow().UtcDateTime, 300, generation, [entry]), "test", default);
+            return Assert.Single(Assert.Single(await store.ListRunnerCapabilitySnapshotsAsync(default))
+                .Capabilities, item => item.Key == entry.Key);
+        }
+
+        var current = await RoundTrip(1, report);
+        Assert.Equal(2, current.PlacesInUse);
+        Assert.Equal(3, current.PlaceLimit);
+        await Assert.ThrowsAsync<ArgumentException>(() => RoundTrip(2, report with { PlacesInUse = 4 }));
+        var restarted = new TaskServerStore(Options.Create(new TaskServerOptions { DataDirectory = temp.Path }), clock);
+        await restarted.InitializeAsync();
+        var retained = Assert.Single(Assert.Single(await restarted.ListRunnerCapabilitySnapshotsAsync(default))
+            .Capabilities, item => item.Key == report.Key);
+        Assert.Equal(2, retained.PlacesInUse);
+        Assert.Equal(3, retained.PlaceLimit);
+        var previous = await RoundTrip(2, report with { PlacesInUse = null, PlaceLimit = null, Signal = "busy" });
+        Assert.Null(previous.PlacesInUse);
+        Assert.Null(previous.PlaceLimit);
+        Assert.Equal("busy", previous.Signal);
+    }
+
     [Fact]
     public async Task Failure_fields_survive_capability_storage_and_recovery()
     {

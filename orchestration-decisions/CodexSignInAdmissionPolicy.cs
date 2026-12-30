@@ -1,7 +1,12 @@
 namespace AgentStudio.OrchestrationDecisions;
 
 /// <summary>One Codex sign-in entry as the host last reported it.</summary>
-public sealed record CodexSignInEntry(bool Valid, bool Busy);
+public sealed record CodexSignInEntry(bool Valid, bool Busy, int? PlacesInUse = null, int? PlaceLimit = null)
+{
+    private bool ReportsPlaces => PlaceLimit is >= 1 and <= 6 && PlacesInUse >= 0 && PlacesInUse <= PlaceLimit;
+    internal int Capacity => ReportsPlaces ? PlaceLimit!.Value : 1;
+    internal int Occupied => Busy ? Capacity : ReportsPlaces ? PlacesInUse!.Value : 0;
+}
 
 /// <summary>
 /// The Codex sign-ins of one host at a claim. <paramref name="Entries"/> is empty
@@ -15,10 +20,9 @@ public sealed record CodexSignInFacts(IReadOnlyList<CodexSignInEntry> Entries, D
 public sealed record CodexSignInDecision(bool Admit, string Reason);
 
 /// <summary>
-/// AGT-5481: one Codex process uses one sign-in, so a Codex card starts only
-/// where one is free. The report can be a minute old and a claimed run takes its
+/// A Codex card needs one place on a valid sign-in. The report can be a minute old and a claimed run takes its
 /// sign-in only after its preparation. The leases therefore count next to the
-/// reported busy entries, and work leased after the report counts on top of them.
+/// reported occupied places, and work leased after the report counts on top of them.
 /// </summary>
 public static class CodexSignInAdmissionPolicy
 {
@@ -31,9 +35,9 @@ public static class CodexSignInAdmissionPolicy
     {
         ArgumentNullException.ThrowIfNull(facts);
         if (facts.Entries.Count == 0) return new(true, NotReportedReason);
-        var valid = facts.Entries.Count(entry => entry.Valid);
+        var valid = facts.Entries.Where(entry => entry.Valid).Sum(entry => entry.Capacity);
         if (valid == 0) return new(false, RequiredReason);
-        var busy = facts.Entries.Count(entry => entry is { Valid: true, Busy: true });
+        var busy = facts.Entries.Where(entry => entry.Valid).Sum(entry => entry.Occupied);
         var leasedAfterReport = facts.ActiveSince.Count(since => since > facts.ReportedAt);
         var inUse = Math.Max(facts.ActiveSince.Count, busy + leasedAfterReport);
         return inUse < valid ? new(true, FreeReason) : new(false, BusyReason);

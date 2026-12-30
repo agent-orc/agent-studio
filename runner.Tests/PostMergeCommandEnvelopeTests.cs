@@ -47,6 +47,20 @@ public sealed class PostMergeCommandEnvelopeTests
     public void Container_check_requires_exclusive_capacity(bool checking, int claims, int occupied, bool allowed)
         => Assert.Equal(allowed, PostMergeSchedulingPolicy.ContainerIdle(occupied, checking, claims));
 
+    [Theory]
+    [InlineData(10L, 10L, 1, 21, 21, false)]
+    [InlineData(11L, 10L, 1, 22, 21, true)]
+    [InlineData(11, null, 42, 22, 0, true)]
+    [InlineData(11, null, 77, 21, 21, true)]
+    [InlineData(11, null, 77, 22, 21, false)]
+    [InlineData(11, null, 77, 0, 0, false)]
+    public void Process_ownership_preserves_existing_identities_and_unrelated_trees(
+        long start, long? prior, int parent, int session, int commandSession, bool owned)
+    {
+        var process = new PostMergeContainer.ProcessIdentity(start, parent, session);
+        Assert.Equal(owned, process.BelongsToCommand(prior, runnerPid: 42, commandSession));
+    }
+
     [Fact]
     public void Dedicated_container_checks_the_process_leaf_and_the_largest_stage()
     {
@@ -66,6 +80,10 @@ public sealed class PostMergeCommandEnvelopeTests
                 Assert.Null(Detect(false, true));
             }
             File.WriteAllText(max, "8192");
+            File.WriteAllText(Path.Combine(leaf, "cgroup.procs"), "0");
+            Assert.Null(PostMergeContainer.Detect(false, true, out var reason, root.FullName, "/role"));
+            Assert.Contains("cgroup.procs", reason);
+            File.WriteAllText(Path.Combine(leaf, "cgroup.procs"), Environment.ProcessId.ToString());
             Assert.Null(Detect(false, false));
             Assert.Null(Detect(true, true));
             using (var delegated = new TestCommandEnvelope(TestEnvelope.EmptyEnvironment, reservedCgroup: leaf))
