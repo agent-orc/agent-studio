@@ -179,6 +179,28 @@ def week_of(stamp):
     return (at.date() - dt.timedelta(days=at.weekday())).isoformat()
 
 
+def registered_files(registrations):
+    """Only one valid declaration per path can suppress a hotspot warning."""
+    by_path = collections.defaultdict(list)
+    for rule in registrations:
+        if isinstance(rule, dict) and isinstance(rule.get("path"), str) and rule["path"]:
+            by_path[rule["path"]].append(rule)
+    for path, rules in by_path.items():
+        if len(rules) != 1:
+            continue
+        rule = rules[0]
+        start, end = rule.get("startMarker"), rule.get("endMarker")
+        form, order = rule.get("wholeFile"), rule.get("sorted")
+        if form is None:
+            if (order is None and isinstance(start, str) and start.strip()
+                    and isinstance(end, str) and end.strip() and start != end):
+                yield path, (start, end)
+        elif start is None and end is None:
+            if ((form == "rows" and order in (None, "ordinal", "ignore-case"))
+                    or (form == "additions" and order is None)):
+                yield path, ()
+
+
 def guard(rows, repo, handled, threshold):
     weeks = collections.defaultdict(list)
     for row in rows:
@@ -242,14 +264,16 @@ def main():
     if args.guard:
         config = json.loads((Path(__file__).with_suffix(".json")).read_text())
         handled = {r['path'] for r in config['handled']}
-        for manifest in (args.repo / ".agent-studio/append-only-registries").glob("*.json"):
-            registration = json.loads(manifest.read_text())
-            page = args.repo / registration['path']
-            if page.is_file():
+        manifests = (args.repo / ".agent-studio/append-only-registries").glob("*.json")
+        for path, markers in registered_files(json.loads(file.read_text()) for file in manifests):
+            page = args.repo / path
+            if not page.is_file():
+                continue
+            if markers:
                 content = page.read_text()
-                if (content.count(registration['startMarker']) == 1
-                        and content.count(registration['endMarker']) == 1):
-                    handled.add(registration['path'])
+                if any(content.count(marker) != 1 for marker in markers):
+                    continue
+            handled.add(path)
         threshold = config['weeklyCardLimit']
         pending = [review] if review and start <= instant(review["at"]) < end else []
         drafts = {}
