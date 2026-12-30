@@ -137,7 +137,8 @@ never as a command. The field contract is in
 
 ### 4. A one-off sweep for the existing backlog
 
-`PickupHoldSweep.RunOnce()` runs at boot and reports every card currently held in
+`PickupHoldSweep.RunOnce()` runs in the serial startup repair queue after the API starts
+and reports every card currently held in
 a pickup lane across all projects, with mechanism, reason and age, so the backlog
 that accumulated while the state was invisible becomes visible once. The same
 evaluation is served live by `GET /api/pickup-holds`

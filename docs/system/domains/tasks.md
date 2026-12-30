@@ -2296,10 +2296,14 @@ replaces a real Result.
 When an accepted move finds a scaffold and Result history contains a generated
 summary, it restores the latest real summary instead of refreshing lane-only
 scaffold prose. The displaced scaffold remains in Result history.
-Backend startup runs the same idempotent repair over missing Results in
+After the listener opens, the startup worker repairs missing Results in
 `5-human-review`, `6-completed`, and `7-archive`; repaired missing files are
 marked as operator backfills. It also restores the last generated Result for
 an already Accepted card whose current file is still a scaffold.
+The worker rechecks the lane and locks the Result before writing. A failed
+pass retries on restart. The [migration receipts](../contracts/filesystem.md)
+let later starts skip completed projects. An explicit operator repair still
+checks the current documents.
 
 ## Completion contract (AGT-2817)
 
@@ -4382,9 +4386,10 @@ disk for runner state.
   changed projects in `board-summaries.db` next to `git-facts.db` (override
   `BoardSummaries:StorePath`; schema `BoardSummaryStoreSchema`; cadence
   `BoardSummaries:PersistIntervalSeconds`, default 10 s). Each row keeps its
-  index generation, lane rank and index position. With a persisted board, the
-  boot starts the first index publication in the background instead of before
-  the listener, and until it lands list and grouped reads answer from
+  index generation, lane rank and index position. With a persisted board, task access
+  starts the first publication in the background. Production recovery waits
+  for that publication before admitting claims or opening the listener. Hosts
+  that serve during a held first publication can answer list and grouped reads from
   `RestoredBoard` with `X-Board-State: restored`, `X-Board-Restored-At` and
   `X-Board-Index-Generation`; the grouped body says `stale: true`. Access,
   project and fixture filters apply as on a live read; transitive waiters only

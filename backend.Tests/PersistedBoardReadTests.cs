@@ -523,6 +523,40 @@ public sealed class PersistedBoardReadTests : IDisposable
     }
 
     [Fact]
+    public async Task Deploy_probe_and_concurrent_first_reads_share_the_cold_retry()
+    {
+        var gate = new ScanGate();
+        gate.Fail(1);
+        await using var host = Host(gate);
+        using var client = Client(host);
+        gate.Hold();
+        try
+        {
+            using var cold = await client.GetAsync("/healthz");
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, cold.StatusCode);
+            await Within(gate.Entered(2), "readiness retry");
+            var reads = Enumerable.Range(0, 4)
+                .Select(_ => Get(client, "/api/tasks/grouped")).ToArray();
+            using var second = await client.GetAsync("/healthz");
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, second.StatusCode);
+            Assert.Equal(2, gate.Scans);
+            gate.Release();
+            var answers = await Task.WhenAll(reads);
+            Assert.All(answers, answer =>
+            {
+                Assert.Equal(HttpStatusCode.OK, answer.Status);
+                Assert.Equal(RestoredBoard.Ready, answer.State);
+                Assert.Equal(answers[0].Body, answer.Body);
+            });
+            Assert.Equal(1, gate.Completed);
+            Assert.Equal(1, host.Services.GetRequiredService<BoardReadConcurrencyGate>().Builds);
+            using var ready = await client.GetAsync("/healthz");
+            Assert.Equal(HttpStatusCode.OK, ready.StatusCode);
+        }
+        finally { gate.Release(); }
+    }
+
+    [Fact]
     public async Task Without_a_persisted_board_the_cold_read_waits_for_the_first_publication()
     {
         // Without a persisted board the boot keeps its synchronous first scan;

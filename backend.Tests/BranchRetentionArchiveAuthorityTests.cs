@@ -47,6 +47,28 @@ public sealed class BranchRetentionArchiveAuthorityTests : IDisposable
     }
 
     [Fact]
+    public void Log_rotation_skips_completed_inventory_and_rechecks_a_new_project()
+    {
+        var folder = Path.Combine(_root, "projects", "Demo", "tasks", "000", "DEM-1");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "task.json"), JsonSerializer.Serialize(new
+        {
+            id = "DEM-1", key = "DEM-1", title = "Old card", state = TaskStates.Archive
+        }));
+        var log = TaskPaths.CliOutputLog(folder);
+        Directory.CreateDirectory(Path.GetDirectoryName(log)!);
+        File.WriteAllText(log, "bounded");
+        var maintenance = new CliOutputLogMaintenanceService(_scanner, _configuration,
+            NullLogger<CliOutputLogMaintenanceService>.Instance, _authority, _clock);
+        Assert.Equal(1, maintenance.Run().Scanned);
+        Assert.Equal(0, maintenance.Run().Scanned);
+
+        _configuration["WatchPaths:1:Name"] = "Imported";
+        _configuration["WatchPaths:1:Path"] = Directory.CreateDirectory(Path.Combine(_root, "import")).FullName;
+        Assert.Equal(1, maintenance.Run().Scanned);
+    }
+
+    [Fact]
     public void BootMaintenanceRemovesExpiredShardFromSweepAuthorityAndReadCaches()
     {
         var expired = Shard("expired");
