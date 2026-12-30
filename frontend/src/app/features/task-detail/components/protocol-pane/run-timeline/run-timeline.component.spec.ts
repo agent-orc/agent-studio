@@ -116,6 +116,40 @@ describe('RunTimelineComponent (smoke)', () => {
     expect([...texts].map((text) => text.textContent?.trim())).toEqual(expected);
   });
 
+  it('keeps the route reason with the selected attempt across refresh and prompt changes', async () => {
+    await TestBed.configureTestingModule({
+      imports: [RunTimelineComponent],
+      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(RunTimelineComponent);
+    const previous = runRecord(1, 'start', 'completed', null, 20);
+    const current = {
+      ...runRecord(2, 'continue', 'running', 'Check the result again.', 5),
+      routeChange: 'codex / gpt-6.2-sol / high. The previous provider reached its quota.',
+    };
+    fixture.componentRef.setInput('job', taskInfo());
+    fixture.componentRef.setInput('runs', [previous, current]);
+    const root = fixture.nativeElement as HTMLElement;
+    const row = () => root.querySelector('[data-testid="run-route-change"]');
+    fixture.detectChanges();
+    const icon = root.querySelector<HTMLButtonElement>('[data-testid="run-icon-2"]')!;
+    icon.click();
+    fixture.detectChanges();
+    expect(row()?.textContent).toContain(current.routeChange);
+
+    fixture.componentRef.setInput('runs', [{ ...current, status: 'completed' }, { ...previous }]);
+    fixture.detectChanges();
+    expect(root.querySelector('[data-testid="run-icon-2"]')).toBe(icon);
+    expect(row()?.textContent).toContain(current.routeChange);
+
+    root.querySelector<HTMLButtonElement>('[data-testid="run-icon-1"]')!.click();
+    fixture.detectChanges();
+    expect(row()).toBeNull();
+    icon.click();
+    fixture.detectChanges();
+    expect(row()?.textContent).toContain(current.routeChange);
+  });
+
   it('surfaces captured reissue prompt context from the run header', async () => {
     await TestBed.configureTestingModule({
       imports: [RunTimelineComponent],

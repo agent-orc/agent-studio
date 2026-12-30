@@ -238,7 +238,7 @@ public sealed class CodexOneShot : ICliOneShot
         directory = Path.Combine(Path.GetTempPath(), $"agent-studio-codex-images-{Guid.NewGuid():N}");
         Directory.CreateDirectory(directory);
         var paths = new List<string>();
-        foreach (var image in images.Take(8))
+        foreach (var image in images.Take(VisualReviewEvidence.MaximumImages))
         {
             var bytes = Convert.FromBase64String(image.Base64);
             if (bytes.Length == 0 || bytes.Length > 10 * 1024 * 1024) continue;

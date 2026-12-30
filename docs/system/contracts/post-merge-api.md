@@ -110,8 +110,9 @@ start.
   run keeps its own limit, `COVERAGE_RUN_MAX_LOAD_PER_CORE`.
 - `RUNNER_POST_MERGE_DEDICATED` or `--post-merge-dedicated` sets the host aside
   for the check. It defaults to off. `1` or `true` turns it on, and the flag also
-  works without a value. The host sends `dedicated: true` and reserves no coding
-  slot while its window waits. The window keeps its place in the poll order.
+  works without a value. The host normally sends `dedicated: true`. With a
+  delegated worker subtree it keeps admitting coding cards while the window
+  waits. The window keeps its place in the poll order.
 
 **Dedicated container execution.**
 
@@ -126,6 +127,18 @@ requests placement only while coding slots are occupied. Before starting or
 resuming execution the daemon checks for active work and pending claims under
 the same lock that admits coding. It closes claims for the check and releases
 them on completion, failure or cancellation. The check runs commands serially.
+
+When placement returns `run` for a due window, the container reserves coding
+capacity immediately. It stops taking new cards and lets running cards finish.
+Even one occupied slot prevents execution and counts as a slot wait for the
+50-minute reservation bound. The 10-minute load-only bound applies once load
+is the sole refusal. At either bound the runner reopens coding claims and sends
+`dedicated: false` for this project on its next claim and throughout the
+50-minute yield. A busy container still sends `placementOnly: true`. Studio
+clears that runner's dedicated request on the claim, so another eligible host
+can take the window as soon as the grant is free. The yielding host can also
+start if capacity becomes available. If the window is still waiting when the
+yield ends, the host requests priority and can reserve again.
 
 At the fetched tip the largest stage memory reservation in the project plan
 must fit in `memory.max`. With no declared reservations the initial full-suite
@@ -166,6 +179,7 @@ waits for:
 | Load | `load/core 1.65, above the limit of 1.50` |
 | Memory | the memory admission detail |
 | Slot | `coding slots 5/5 in use, no free coding slot` or the coding share reason |
+| Busy container | `container is busy: 2 coding cards running, the check needs an empty container` |
 
 The dedicated host's own reason replaces the general one, because it names the
 condition on the host that will run the check. `pendingWindow.hostId` names the
@@ -397,8 +411,8 @@ these conditions, each named with its value and limit:
 
 The runner logs `post-merge waiting: <condition>` and records the condition as
 the window's admission reason.
-A [dedicated host](#dedicated-host-and-load-limit) makes no reservation, so the
-rest of this section applies to the other hosts.
+These reservations apply to shared hosts and [dedicated containers](#dedicated-host-and-load-limit).
+A dedicated host with a delegated worker subtree keeps accepting coding work.
 While the reservation holds coding slots, the coding runner reports the claim
 hold `post-merge-reservation` (AGT-5237) with the reason
 `Due post-merge window has reserved coding capacity, waiting for: <condition>.`

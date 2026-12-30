@@ -124,6 +124,13 @@
                 }
               </div>
 
+              @if (r.routeChange) {
+                <div class="run-card__row" data-testid="run-route-change">
+                  <span class="run-card__row-label">Run route</span>
+                  <span class="run-card__route">{{ r.routeChange }}</span>
+                </div>
+              }
+
               @if (r.webAccess) {
                 <div class="run-card__row" data-testid="run-web-access">
                   <span class="run-card__row-label">Web access</span>

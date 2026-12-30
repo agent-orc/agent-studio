@@ -42,14 +42,18 @@ internal sealed class RunScreenshotCatalog(
             return Refuse(StatusCodes.Status403Forbidden, "review-lease-required",
                 "A runner may read the pictures of a run only while it holds the lease of its review.");
 
-        return (run, Select(task.FolderPath, run.CreatedAt), null);
+        return (run, Select(task.FolderPath, run.CreatedAt, IncludeEarlier(context)), null);
     }
+
+    internal static bool IncludeEarlier(HttpContext context) =>
+        string.Equals(context.Request.Query["includeEarlier"], "true", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// The pictures written since the run was created, or every picture of the
-    /// card when the run wrote none. Links are skipped, so no entry leaves <c>results/</c>.
+    /// card when the run wrote none or the reviewer requests earlier evidence.
+    /// Links are skipped, so no entry leaves <c>results/</c>.
     /// </summary>
-    internal static IReadOnlyList<RunScreenshot> Select(string taskFolder, DateTime runCreatedAt)
+    internal static IReadOnlyList<RunScreenshot> Select(string taskFolder, DateTime runCreatedAt, bool includeEarlier = false)
     {
         var results = new DirectoryInfo(Path.Combine(taskFolder, TaskPaths.ResultsDirName));
         if (!results.Exists || results.Attributes.HasFlag(FileAttributes.ReparsePoint)) return [];
@@ -68,6 +72,7 @@ internal sealed class RunScreenshotCatalog(
             })
             .OrderBy(screenshot => screenshot.Name, StringComparer.Ordinal)
             .ToArray();
+        if (includeEarlier) return all;
         var ofRun = all.Where(screenshot => screenshot.File.LastWriteTimeUtc >= runCreatedAt).ToArray();
         return ofRun.Length > 0 ? ofRun : all;
     }

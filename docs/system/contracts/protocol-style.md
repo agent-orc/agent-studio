@@ -281,7 +281,7 @@ after picture.
 
 | Property | Rule |
 |----------|------|
-| Before or after | `VisualReviewEvidence.IsAfterScreenshot`: a `before` folder or name part marks a before picture, every other picture is an after picture. When a view has both, a picture named `after` wins over an unmarked one. |
+| Before or after | `VisualReviewEvidence.IsAfterScreenshot`: a `before`, `baseline` or `initial` folder or name part marks a before picture. These markers match whole parts separated by slashes, dashes, underscores or dots, ignoring case. Every other picture is an after picture. When a view has both, a picture named `after` wins over an unmarked one. |
 | Width | The last name part with three or four digits (`1440`, `1440px`, `1440x900`), otherwise the pixel width of the picture. |
 | Theme | The last `light` or `dark` in the path. A picture that names no theme pairs only with one that names none. |
 | View | The rest of the path below `results/`, without the source label of section 4.4. |

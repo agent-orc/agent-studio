@@ -1577,11 +1577,11 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
     public async Task<Contract.ArtifactContentDto?> GetArtifactContentAsync(
         string runId,
         string artifactId,
-        CancellationToken ct)
+        CancellationToken ct, bool includeEarlier = false)
     {
         using var response = await _http.GetAsync(
-            $"/api/v1/runs/{Uri.EscapeDataString(runId)}/artifacts/{Uri.EscapeDataString(artifactId)}/content",
-            ct);
+            $"/api/v1/runs/{Uri.EscapeDataString(runId)}/artifacts/{Uri.EscapeDataString(artifactId)}/content"
+            + (includeEarlier ? "?includeEarlier=true" : string.Empty), ct);
         if (response.StatusCode == HttpStatusCode.NotFound) return null;
         var detail = await response.Content.ReadAsStringAsync(ct);
         if (!response.IsSuccessStatusCode)
@@ -1590,10 +1590,11 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
     }
 
     public async Task<IReadOnlyList<Contract.ArtifactDto>> ListRunArtifactsAsync(
-        string runId, CancellationToken ct)
+        string runId, CancellationToken ct, bool includeEarlier = false)
     {
         using var response = await _http.GetAsync(
-            $"/api/v1/runs/{Uri.EscapeDataString(runId)}/artifacts", ct);
+            $"/api/v1/runs/{Uri.EscapeDataString(runId)}/artifacts"
+            + (includeEarlier ? "?includeEarlier=true" : string.Empty), ct);
         var detail = await response.Content.ReadAsStringAsync(ct);
         if (!response.IsSuccessStatusCode)
             throw new TaskServerException((int)response.StatusCode, ArtifactReadFailure("Artifact list", response.StatusCode, detail));

@@ -925,7 +925,7 @@ public static partial class LeaseEndpoints
                         : client.RetireRequestedAt is not null
                             ? "runner is draining and will retire after active work finishes"
                             : "runner is draining; no new leases are admitted")));
-            await ClaimGate.WaitAsync(ct);
+            await scanner.EnterWithCurrentIndexAsync(ClaimGate, ct);
             try
             {
                 // A successful claim has already moved its selected card to
@@ -1113,12 +1113,14 @@ public static partial class LeaseEndpoints
                 // enough to requeue: wait through the authority grace and require
                 // this assigned runner poll to answer that the task is absent
                 // from its active process set.
-                var progressTasks = scanner.ScanAllJobs()
+                var claimSnapshot = scanner.GetLiveSnapshotWithReferenceIndex();
+                var progressTasks = claimSnapshot.Live
                     .Where(t => !t.Fixture && t.State == TaskStates.Progress)
                     .ToList();
                 DeferredLeaseLogs.RetainProgressTasks(progressTasks
                     .Select(t => t.Key ?? t.TaskKey ?? t.Id)
                     .ToHashSet(StringComparer.OrdinalIgnoreCase));
+                var recovered = false;
                 foreach (var interrupted in progressTasks)
                 {
                     if (!RunnerProjectBinding.Allows(runnerPrincipal, interrupted.ProjectName, projects)) continue;
@@ -1161,6 +1163,7 @@ public static partial class LeaseEndpoints
                     // The same lease check as the stale-progress sweep, again
                     // right before the move: the owner may have re-acquired.
                     if (leases.HoldsRun([interruptedKey])) continue;
+                    recovered = true;
                     var recoveryWrite = leases.CurrentWriteReference(
                         interruptedKey,
                         $"lane-recovery:{interruptedKey}:{req.RunnerId.Trim()}");
@@ -1209,7 +1212,9 @@ public static partial class LeaseEndpoints
                         recoveredSources[interruptedKey] = recoveryWrite.AttemptId;
                 }
 
-                var claimSnapshot = scanner.GetLiveSnapshotWithReferenceIndex();
+                // Only a recovery above changed cards; without one the same
+                // generation answers (AGT-5691).
+                if (recovered) claimSnapshot = scanner.GetLiveSnapshotWithReferenceIndex();
                 var liveSnapshot = claimSnapshot.Live;
                 var waitsOn = claimSnapshot.References;
 
@@ -1405,11 +1410,12 @@ public static partial class LeaseEndpoints
                         // fallback family (e.g. claude-only during a codex outage)
                         // can still claim a codex-configured card once quota
                         // routes it to claude.
-                        var pendingRoute = task.PendingIntent?.ModelFallback;
-                        var hardPin = CodingSelectionCalls.HasHardPin(task);
-                        var requestedCli = pendingRoute?.CliType ?? task.CliType;
-                        var requestedModel = pendingRoute?.To ?? task.Model;
-                        var requestedThinking = pendingRoute?.ThinkingLevel ?? task.ThinkingLevel;
+                        var codingCall = CodingSelectionCalls.For(task, task.ProjectName, hostActiveRuns, now, null);
+                        var pins = codingCall.Request.Pins;
+                        var hardPin = pins.Mode == AgentStudio.TaskServer.Contracts.SelectionPinMode.Hard;
+                        var requestedCli = pins.CliType;
+                        var requestedModel = pins.Model;
+                        var requestedThinking = pins.ThinkingLevel;
                         if (!string.IsNullOrWhiteSpace(requestedModel)
                             && capabilityRegistry.TakeExpiredModelCapacity(req.RunnerId.Trim(),
                                 CliTypes.Normalize(requestedCli), requestedModel))
@@ -1420,50 +1426,27 @@ public static partial class LeaseEndpoints
                         // MS-5 selection remains the admission boundary; health
                         // marks supply host facts and a pending switch supplies the
                         // route for this fresh attempt.
-                        ModelSelectionCall SelectionCall(string? cli, string? model, string? thinking,
-                            string executionPath) => new(
-                            new AgentStudio.TaskServer.Contracts.SelectionRequest
+                        var claimCall = codingCall with
+                        {
+                            Request = codingCall.Request with
                             {
-                                Consumer = AgentStudio.TaskServer.Contracts.SelectionConsumers.Coding,
-                                Project = task.ProjectName,
-                                TaskKey = task.Key ?? (string.IsNullOrEmpty(task.TaskKey) ? task.Id : task.TaskKey),
-                                Pins = new AgentStudio.TaskServer.Contracts.SelectionPins(
-                                    cli,
-                                    pendingRoute is not null || executionPath == "remote-coding-claim-capacity"
-                                        ? model : !hardPin && task.PreferenceExpiresAt > DateTime.UtcNow
-                                        ? task.PreferenceModel ?? task.Model : task.Model,
-                                    pendingRoute is not null || executionPath == "remote-coding-claim-capacity"
-                                        ? thinking : !hardPin && task.PreferenceExpiresAt > DateTime.UtcNow
-                                        ? task.PreferenceThinkingLevel ?? task.ThinkingLevel : task.ThinkingLevel,
-                                    hardPin ? AgentStudio.TaskServer.Contracts.SelectionPinMode.Hard
-                                        : AgentStudio.TaskServer.Contracts.SelectionPinMode.Preference),
-                                IsExplicitPin = task.ModelExplicit,
-                                Continuation = CodingSelectionCalls.ContinuationFor(task),
-                                PipelineType = PipelineTypes.Resolve(task),
-                                TaskMode = task.Mode,
-                                WorkClass = TaskModes.IsConcept(task.Mode) ? AgentStudio.TaskServer.Contracts.SelectionWorkClasses.Concept
-                                    : AgentStudio.TaskServer.Contracts.SelectionWorkClasses.Coding,
-                                TaskType = task.TaskType,
                                 Host = new AgentStudio.TaskServer.Contracts.SelectionHost(req.RunnerName),
                             },
-                            executionPath,
-                            hostActiveRuns,
-                            CorrectnessFloor: () =>
+                            ExecutionPath = "remote-coding-claim",
+                            HostAdmission = (provider, candidateModel) => UsesProviderFederation(task.ProjectName, provider)
+                                ? (FederationCapable(provider) ? AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmission.Accepted
+                                    : AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmission.Unavailable)
+                                : capabilityRegistry.ModelAdmission(req.RunnerId.Trim(), req.CapabilityInstanceId, provider, candidateModel),
+                            CorrectnessFloor = () =>
                             {
                                 var promptPath = Path.Combine(task.FolderPath, "prompt.md");
                                 var promptText = File.Exists(promptPath)
                                     ? File.ReadAllText(promptPath) : string.Empty;
                                 return modelRouting.CorrectnessFloor(task.TaskType, task.Title, promptText);
                             },
-                            DecisionKey: req.IdempotencyKey)
-                        {
-                            HostAdmission = (provider, candidateModel) => UsesProviderFederation(task.ProjectName, provider)
-                                ? (FederationCapable(provider) ? AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmission.Accepted
-                                    : AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmission.Unavailable)
-                                : capabilityRegistry.ModelAdmission(req.RunnerId.Trim(), req.CapabilityInstanceId, provider, candidateModel),
+                            DecisionKey = req.IdempotencyKey,
                         };
-                        var selection = modelSelection.Select(SelectionCall(
-                            requestedCli, requestedModel, requestedThinking, "remote-coding-claim"));
+                        var selection = modelSelection.Select(claimCall);
                         var quotaPlan = selection.Admission;
                         var unauthorizedOnHost = !UsesProviderFederation(task.ProjectName, CliTypes.Normalize(requestedCli))
                             && capabilityRegistry.IsProviderUnauthorized(
@@ -1488,9 +1471,15 @@ public static partial class LeaseEndpoints
                                         choice.CliType, choice.To)
                                         != AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmission.Accepted)
                                     continue;
-                                var candidatePlan = modelSelection.Select(SelectionCall(
-                                    choice.CliType, choice.To, choice.ThinkingLevel,
-                                    "remote-coding-claim-capacity")).Admission;
+                                var candidatePlan = modelSelection.Select(claimCall with
+                                {
+                                    Request = claimCall.Request with
+                                    {
+                                        Pins = new(choice.CliType, choice.To, choice.ThinkingLevel),
+                                        Continuation = null,
+                                    },
+                                    ExecutionPath = "remote-coding-claim-capacity",
+                                }).Admission;
                                 if (!candidatePlan.ShouldLaunch
                                     || !modelRouting.RouteMeetsFloor(candidatePlan.Model ?? choice.To,
                                         candidatePlan.ThinkingLevel, floor)) continue;
@@ -1897,6 +1886,7 @@ public static partial class LeaseEndpoints
                             Message: "The selected card was parked by an operator; retry the claim.")));
                     if (currentRoute is null || currentRoute.CliType != candidate.CliType ||
                         currentRoute.Model != candidate.Model || currentRoute.ThinkingLevel != candidate.ThinkingLevel ||
+                        currentRoute.NextRoundRouteSetAt != candidate.NextRoundRouteSetAt ||
                         currentRoute.PinMode != candidate.PinMode || currentRoute.ModelExplicit != candidate.ModelExplicit ||
                         currentRoute.ThinkingLevelExplicit != candidate.ThinkingLevelExplicit ||
                         currentRoute.UseOwnSession != candidate.UseOwnSession)
@@ -2194,6 +2184,8 @@ public static partial class LeaseEndpoints
                         ThinkingLevel = runSpec.ThinkingLevel,
                         // An older runner ignores the level, so the record claims none.
                         WebAccess = req.EnforcesWebAccess ? runSpec.WebAccess : null,
+                        RouteChange = CodingRoutePolicy.RouteChange(candidate, runSpec.CliType,
+                            runSpec.Model, runSpec.ThinkingLevel, candidateQuotaPlan),
                         Cwd = candidate.FolderPath,
                         ExecutionLocation = new TaskExecutionLocation
                         {
@@ -2285,7 +2277,7 @@ public static partial class LeaseEndpoints
                         ContinuationBaseRef: continuationBase?.Ref,
                         ContinuationBaseSha: continuationBase?.CommitSha,
                         ContinuationBaseReason: continuationBase?.Reason,
-                        PreviousSession: AgentStudio.Runner.SessionContinuationLedgerStore.Latest(claimedFolderPath),
+                        PreviousSession: CodingSelectionCalls.PreviousSession(candidate, claimedFolderPath),
                         MechanicalDelta: AgentStudio.Runner.SessionContinuationLedgerStore.ConsumeDelta(claimedFolderPath),
                         FreshRunReason: AgentStudio.Runner.SessionContinuationLedgerStore.ConsumeFreshReason(claimedFolderPath)), admission.ReasonCode));
                 }
@@ -2353,10 +2345,13 @@ public static partial class LeaseEndpoints
             var remoteDeliveryFailures = new RemoteDeliveryFailureStore(
                 loggerFactory.CreateLogger<RemoteDeliveryFailureStore>());
             var reportedOutcome = req.Outcome ?? string.Empty;
-            var task = scanner.ScanAllJobs().FirstOrDefault(t =>
-                string.Equals(t.TaskKey, req.TaskKey, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(t.Id, req.TaskKey, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(t.Key, req.TaskKey, StringComparison.OrdinalIgnoreCase));
+            // The gate is held: read this card, do not wait for the whole index.
+            var task = scanner.ReadKnownCard(req.TaskKey) is { } addressed && addressed.State != TaskStates.Archive
+                ? addressed
+                : scanner.ScanAllJobs().FirstOrDefault(t =>
+                    string.Equals(t.TaskKey, req.TaskKey, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(t.Id, req.TaskKey, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(t.Key, req.TaskKey, StringComparison.OrdinalIgnoreCase));
             if (task is null)
                 return Results.NotFound(new RemoteRunCompletionResponse(
                     req.TaskKey, reportedOutcome, TaskStates.Progress, $"No task '{req.TaskKey}'."));
@@ -4319,7 +4314,7 @@ public static partial class LeaseEndpoints
     {
         var cliType = CliTypes.Normalize(admissionPlan?.CliType ?? task.CliType);
         var projectSettings = settings.Get(task.ProjectName);
-        var pendingFallback = task.PendingIntent?.ModelFallback;
+        var pendingFallback = CodingRoutePolicy.PendingFallback(task);
         var model = pendingFallback?.To ?? admissionPlan?.Model ?? task.Model;
         var thinkingLevel = pendingFallback?.ThinkingLevel ?? admissionPlan?.ThinkingLevel ?? task.ThinkingLevel;
 
@@ -4768,6 +4763,11 @@ public static partial class LeaseEndpoints
     private static TaskInfo? FindTask(ITaskScanner scanner, string taskKey)
     {
         if (string.IsNullOrWhiteSpace(taskKey)) return null;
+        // Several callers hold the claim gate, where a wait for the whole index
+        // stops every other claim, move and continue (AGT-5691).
+        if (scanner is TaskScannerService cards
+            && cards.ReadKnownCard(taskKey) is { Fixture: false } card && card.State != TaskStates.Archive)
+            return card;
         return scanner.ScanAllJobs().FirstOrDefault(t =>
             !t.Fixture
             && (string.Equals(t.TaskKey, taskKey, StringComparison.OrdinalIgnoreCase)

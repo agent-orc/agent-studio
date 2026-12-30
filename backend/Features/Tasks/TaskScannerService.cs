@@ -277,11 +277,12 @@ public partial class TaskScannerService : ITaskScanner
     }
 
     /// <summary>Publish one durable mutation to the cache-only core projection.</summary>
-    public void PublishCoreFromFolder(string folder, string watchPath, string projectName, string state)
+    public void PublishCoreFromFolder(string folder, string watchPath, string projectName, string state,
+        bool onBoard = true)
     {
         if (_indexCache is null) return;
         var entry = new WatchPathEntry { Name = projectName, Path = watchPath };
-        _indexCache.PublishCoreFromFolder(folder, () => ReadFolderForPublication(folder, entry, state));
+        _indexCache.PublishCoreFromFolder(folder, () => ReadFolderForPublication(folder, entry, state), onBoard);
     }
 
     /// <summary>Publish a routing edit to both resident projections after its durable write.</summary>
@@ -291,6 +292,31 @@ public partial class TaskScannerService : ITaskScanner
         var entry = new WatchPathEntry { Name = projectName, Path = watchPath };
         _indexCache.PublishRoutingFromFolder(folder,
             () => ScanJobFolder(folder, entry, state, bypassMemo: true));
+    }
+
+    /// <summary>
+    /// AGT-5691: publish a write to a card's own file that changes neither its
+    /// lane, its identity nor its references, so that no reader waits for a
+    /// refresh of every card. A folder the index does not know invalidates it.
+    /// </summary>
+    internal void PublishRoutingFromKnownFolder(string folder)
+    {
+        if (FindResidentByFolder(folder) is { } known)
+            PublishRoutingFromFolder(folder, known.WatchPath, known.ProjectName, known.State);
+        else
+            InvalidateCache();
+    }
+
+    /// <summary>
+    /// AGT-5691: publish cards whose routing one write changed together, such as
+    /// their positions in a lane, in one publication.
+    /// </summary>
+    internal void PublishRouting(IReadOnlyList<TaskInfo> cards)
+    {
+        if (_indexCache is null || cards.Count == 0) return;
+        var watchPaths = GetWatchPaths();
+        _indexCache.PublishRoutingFromFolders(cards
+            .Select(card => (card.FolderPath, (Func<TaskInfo?>)(() => ReadCurrentCard(card, watchPaths)))).ToList());
     }
 
     /// <summary>Publish a newly created card into the resident board and core indexes.</summary>
@@ -332,11 +358,11 @@ public partial class TaskScannerService : ITaskScanner
         => _indexCache is null ? FindJob(jobId, watchPath)
             : _indexCache.GetDetailFacts(jobId, watchPath).Info;
 
-    public void PublishCoreFromKnownFolder(string folder)
+    public void PublishCoreFromKnownFolder(string folder, bool onBoard = true)
     {
         var known = _indexCache?.GetCoreByFolder(folder);
         if (known is not null)
-            PublishCoreFromFolder(folder, known.WatchPath, known.ProjectName, known.State);
+            PublishCoreFromFolder(folder, known.WatchPath, known.ProjectName, known.State, onBoard);
     }
 
     public void MoveCoreFromKnownFolder(string sourceFolder, string targetFolder,
@@ -1043,6 +1069,9 @@ public partial class TaskScannerService : ITaskScanner
                 // legacy and is conservatively treated as an explicit pin.
                 ModelExplicit = !raw.TryGetProperty("modelExplicit", out var modelExplicit)
                     || modelExplicit.ValueKind != JsonValueKind.False,
+                NextRoundRouteSetAt = raw.TryGetProperty("nextRoundRouteSetAt", out var routeSetAt)
+                    && routeSetAt.ValueKind == JsonValueKind.String && routeSetAt.TryGetDateTime(out var chosenAt)
+                    ? chosenAt : null,
                 PinMode = raw.TryGetProperty("pinMode", out var pinMode) ? pinMode.GetString() ?? "preference" : "preference",
                 EstimatedSize = raw.TryGetProperty("estimatedSize", out var estimatedSize) && estimatedSize.ValueKind == JsonValueKind.String
                     ? estimatedSize.GetString() : null,
@@ -1195,8 +1224,82 @@ public partial class TaskScannerService : ITaskScanner
         return string.Equals(Path.GetFileName(jobsDir), TaskStorageLayout.JobsDirName, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// The card with this id or key. A lookup answers from the published index
+    /// while that index is current. Otherwise it reads the card's own files and
+    /// does not wait for the refresh of every other card (AGT-5691).
+    /// </summary>
     public TaskInfo? FindJob(string jobId, string? watchPath = null)
-        => FindJob(jobId, watchPath, usePublicationIndex: false);
+        => ReadLocatedCard(jobId, watchPath, evenWhenIndexIsCurrent: false)
+            ?? FindJob(jobId, watchPath, usePublicationIndex: false);
+
+    /// <summary>
+    /// The card as its own files say now, for a decision that must see the last
+    /// completed write to it (AGT-5691). An unknown or ambiguous identity falls
+    /// back to the published index and waits for it.
+    /// </summary>
+    public TaskInfo? FindCurrentJob(string jobId, string? watchPath = null)
+        => ReadLocatedCard(jobId, watchPath, evenWhenIndexIsCurrent: true)
+            ?? FindJob(jobId, watchPath, usePublicationIndex: false);
+
+    /// <summary>
+    /// <see cref="FindCurrentJob"/> without the wait for the index: null when
+    /// the identity is unknown, names several cards or its folder moved.
+    /// </summary>
+    internal TaskInfo? ReadKnownCard(string jobId) => ReadLocatedCard(jobId, watchPath: null, evenWhenIndexIsCurrent: true);
+
+    private TaskInfo? ReadLocatedCard(string jobId, string? watchPath, bool evenWhenIndexIsCurrent)
+    {
+        if (_indexCache?.LocateCard(jobId, watchPath, out var current) is not { } known
+            || current && !evenWhenIndexIsCurrent) return null;
+        using var lookup = TaskSwitchTrace.Span("index.lookup");
+        return ReadCurrentCard(known, GetWatchPaths()) is { } card && MatchesTaskIdentity(card, jobId) ? card : null;
+    }
+
+    /// <summary>
+    /// Null when the card is no longer in this folder or its project is gone;
+    /// where it went is a question for the index.
+    /// </summary>
+    private TaskInfo? ReadCurrentCard(TaskInfo known, List<WatchPathEntry> watchPaths)
+        => watchPaths.FirstOrDefault(item => WatchPathComparison.PathsEqual(item.Path, known.WatchPath)) is { } entry
+            ? ScanJobFolder(known.FolderPath, entry, known.State, bypassMemo: true) : null;
+
+    /// <summary>
+    /// Takes <paramref name="gate"/> with an index that already holds every
+    /// completed write, so the holder reads every card without a wait
+    /// (AGT-5691). The refresh runs before the gate; a write that finished
+    /// meanwhile gives the gate back for one more refresh. After three rounds
+    /// the holder keeps the gate and waits as before.
+    /// </summary>
+    internal async Task EnterWithCurrentIndexAsync(SemaphoreSlim gate, CancellationToken ct)
+    {
+        for (var round = 1; ; round++)
+        {
+            if (_indexCache is not null) ScanAllJobs();
+            await gate.WaitAsync(ct);
+            if (_indexCache is null || round == 3 || _indexCache.AnswersWithoutWaiting()) return;
+            gate.Release();
+        }
+    }
+
+    /// <summary>The card the index knows in this folder, for its project and id; its other facts can be older.</summary>
+    internal TaskInfo? FindResidentByFolder(string folder) => _indexCache?.GetResidentTaskByFolder(folder);
+
+    /// <summary>
+    /// The cards of one lane, each as its own files say now, without waiting
+    /// for a refresh of the whole index (AGT-5691).
+    /// </summary>
+    internal List<TaskInfo> ReadCurrentLane(string watchPath, string state)
+    {
+        if (_indexCache is null)
+            return ScanAllJobsRaw().Where(card => card.State == state
+                && WatchPathComparison.PathsEqual(card.WatchPath, watchPath)).ToList();
+        var watchPaths = GetWatchPaths();
+        return _indexCache.GetAllResidentTasks()
+            .Where(card => card.State == state && WatchPathComparison.PathsEqual(card.WatchPath, watchPath))
+            .Select(card => ReadCurrentCard(card, watchPaths))
+            .OfType<TaskInfo>().Where(card => card.State == state).ToList();
+    }
 
     internal TaskInfo? FindJobInPublication(string jobId, string? watchPath)
         => FindJob(jobId, watchPath, usePublicationIndex: true);

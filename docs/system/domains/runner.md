@@ -2115,8 +2115,17 @@ unreported claim expires with its lease and is queued again.
   their downstream consumers, and all projects required by the tests and guards
   in one MSBuild solution-filter invocation. Configuration and ambiguous changes
   select the full solution. `--full` also selects the full solution. Focused
-  tests and guards use `--no-build` and must match tests for each filter. The
-  wrapper runs frontend lint and writes a JSON receipt with the source snapshot,
+  tests and guards use `--no-build` and exclude MachineBound tests. When a
+  named filter matches zero tests, `verify` lists the matching MachineBound
+  tests from the same build without running them. A positive count means the
+  summary marks the class as skipped. Its JSON test step records `testClass`,
+  `skipReason: "MachineBound"`, `excludedTests`, `matchedTests: 0` and
+  `exitCode: 0`. Mixed classes run their eligible tests. Unknown names, failed
+  discovery and empty guard filters fail verification. If every named filter
+  was skipped, the receipt sets `allNamedTestsSkipped` to true and fails with
+  "No named test ran" even when guards pass. With no `--test` arguments,
+  the build, guards and lint determine the result.
+  The wrapper runs frontend and repository lint and writes a JSON receipt with the source snapshot,
   selected projects, per-step timing and test counts, alongside the log. Changes
   to tracked or non-ignored source inputs during the run invalidate the receipt.
   Interrupted checks and checks that observe input changes leave a recovery
@@ -4099,17 +4108,43 @@ card), promotes the card to the top of `2-ready` with transition detail
 A manual start carries no prompt, so nothing is persisted; the promotion alone
 carries the intent.
 
-An explicit continue route is written under the card's routing fence and
-published to the task index before promotion. The pending intent saves
-`useCardRoute: true` with the prompt. For that round, coding selection uses
-the card's CLI, model and thinking level as a hard pin. An older session or
-temporary model preference cannot change the provider used for admission.
-Lease replay ignores the previous quota fallback as soon as the intent is
-durable. Studio clears the fallback marker after saving the prompt and before
-promotion. The intent takes precedence if the server restarts during cleanup.
-Lease redelivery reads the pin from the same stashed intent as the prompt.
-An absent `useCardRoute` field keeps the usual selection policy for existing
-intents and follow-ups without overrides.
+### Coding route precedence
+
+Local launches, capacity forecasts and remote coding claims collect session
+evidence in `CodingSelectionCalls.For`. The shared `CodingRoutePolicy` uses that
+evidence to select a route. An explicit continue request calls
+`SetJobRoute`, just like `PUT /api/tasks/{jobId}/route`. Under the routing fence
+Studio publishes the CLI, model, thinking level, pin mode and UTC
+`nextRoundRouteSetAt` together before promotion. The pending intent saves
+`useCardRoute: true` with the prompt. The card keeps the route when a later
+queue write fails. A retry can publish the prompt with that route.
+
+1. A hard pin holds its route. A follow-up with `useCardRoute: true` pins the
+   requested route for admission and lease redelivery. A new explicit follow-up
+   clears the previous quota marker after saving its prompt. During cleanup,
+   replay reads the stashed intent and ignores that marker.
+2. A pending provider-refusal or quota fallback selects the next attempt's
+   route. Quota and host admission may also switch an eligible preference
+   for one launch. A fallback leaves the card's round choice intact.
+3. Until a session is captured on the chosen route at or after the recorded
+   time, the card's route takes priority over an older session and temporary
+   preferences. A worker start consumes the prompt only. Worker loss, timeout
+   with salvage, revocation, a move to Ready and a backend restart all retry
+   the same choice. A claim or a ledger row without a session id cannot
+   satisfy it. The CLI, model and thinking level must match the saved choice.
+   A blank model or level accepts the provider default. A torn ledger row
+   keeps the next attempt fresh. A later model, CLI or level edit supersedes
+   the choice. Saving the existing values preserves it.
+4. After capture, the usual continuation rules apply to the latest session.
+   A fresh-run reason still suppresses continuation. Cards without the
+   timestamp follow their existing intent, pin and session rules.
+
+When the effective route differs from the card, the Runs detail shows the
+CLI, model, thinking level and reason recorded at launch. For example, a
+claim that follows the previous session's route names that session choice
+even when quota admission approved the primary.
+
+### Remote pickup
 
 For remote execution, Run now queues the Ready card, but the assigned runner
 claims only while project pickup is Auto. The Ready card's CURRENT line uses the

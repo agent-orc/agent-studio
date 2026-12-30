@@ -1,6 +1,7 @@
 extern alias Runner;
 
 using System.Net.Http.Json;
+using AgentStudio.Tasks;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -373,6 +374,9 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
         await AddRepositoryUrlAsync(
             http,
             $"https://github.com/example/quota-claim-fallback-{configuredCli}.git");
+        var mutations = factory.Services.GetRequiredService<TaskMutationService>();
+        Assert.Equal(CardRouteWriteStatus.Applied, mutations.SetJobRoute(taskKey, configuredCli,
+            configuredModel, configuredThinking, "preference", _watchPath).Status);
 
         var claimRequest = new RClaim(
             RunnerId,
@@ -389,6 +393,11 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
         Assert.Equal(expectedCli, claim.RunSpec!.CliType);
         Assert.Equal(expectedModel, claim.RunSpec.Model);
         Assert.Equal(expectedThinking, claim.RunSpec.ThinkingLevel);
+        var runs = await http.GetFromJsonAsync<AgentStudio.Runner.RunTimeline>(
+            $"/api/tasks/{taskKey}/runs?project={ProjectName}");
+        var run = Assert.Single(runs!.Runs);
+        Assert.Contains($"{expectedCli} / {expectedModel} / {expectedThinking}", run.RouteChange);
+        Assert.Contains("quota", run.RouteChange, StringComparison.OrdinalIgnoreCase);
 
         // An idempotent re-delivery is the same launch, so it must replay the
         // already-resolved spec rather than rebuilding the capped card route.

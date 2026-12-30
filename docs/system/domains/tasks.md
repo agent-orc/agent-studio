@@ -427,6 +427,38 @@ answer from `<TaskRepository>/.metadata/move-follow-ups/` (see
 and 221 to 767 ms after it, depending on host IO load; the remaining largest
 part is the flushed lane write itself.
 
+Since AGT-5691 these three writes do not wait for the shared index refresh:
+
+- **The card itself.** `TaskScannerService.FindCurrentJob` locates the card
+  through the resident index and reads its files, so a decision about the card
+  sees the last completed write, also while a refresh runs. A card the index
+  cannot locate, or that moved meanwhile, takes the waiting path as before. A
+  change is published for its card alone (`PublishRouting`,
+  `ReplaceOnBoard`), also in the published board generation. A decision that
+  needs other cards, such as the reference index behind a decision card, still
+  reads the whole index and can wait.
+- **Before the claim gate.** `move.prepare` does the slow reads of an acceptance
+  before `lock.claim-gate`: the integration facts, which are cached for the refs
+  they were read from, and the fetch of the published branch when the batch
+  evidence of the card does not match its delivery. It decides and writes
+  nothing, and it does not run for a move that the expected lane or the card's
+  attention lease refuses. When that fetch fails, the acceptance is refused; an
+  older known tip does not count as proof. The admission under the gate reads the card, its evidence and the
+  newest known branch tip again and decides from those. A runner claim waits for
+  the index refresh before it takes the gate (`EnterWithCurrentIndexAsync`).
+- **Under the claim gate.** A move, a queued continue and the takeover of an
+  attention lease from another holder still exclude a claim. Marking a card for
+  attention with a free, expired or own lease does not take the gate.
+- **Stages of the admission.** `move.admission` holds what is left after
+  `admission.recovery`, `.design`, `.lineage`, `.content`, `.batch-gate`,
+  `.integration` (one read shared by every check), `.contract`, `.claim` and
+  `.evidence`. `continue.transcript` is the transcript entry of a continue and
+  `lane.order` the new order of the target lane, which writes only the cards
+  whose position changes.
+
+[API memory](../../operations/api-memory.md#operator-writes-on-a-large-board-agt-5691)
+has the measured times.
+
 When a create request leaves the model or thinking level to policy, the create
 path previews the routing policy over the CLI model catalogue. It waits at most
 250 ms for that catalogue (`RequestPathModelCatalogue`) and otherwise uses the

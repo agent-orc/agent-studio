@@ -549,6 +549,7 @@ public sealed class ModelSelectionService : IModelSelectionService
 
         var admission = QuotaAdmissionPlan.From(result) with
         {
+            ContinuesSession = request.Continuation is not null,
             BetterCandidates = _betterCandidates.FindRoute(
                 result.Route.Model,
                 result.Route.ThinkingLevel,
