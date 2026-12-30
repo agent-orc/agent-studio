@@ -50,6 +50,13 @@ public static class PostMergeSchedulingPolicy
     public static bool ContainerIdle(int codingSlots, bool checking = false, int pendingClaims = 0)
         => !checking && pendingClaims == 0 && codingSlots == 0;
 
+    // A dedicated worker subtree can run beside coding work. A shared container must drain.
+    public static bool ReservesCodingCapacity(bool dedicated, bool requiresEmptyContainer)
+        => !dedicated || requiresEmptyContainer;
+
+    public static bool RequestsDedicatedWindow(bool dedicated, bool planRefused, bool yielding)
+        => dedicated && !planRefused && !yielding;
+
     public static bool CodingHostHasCapacity(int occupiedSlots, int slots, double? loadPerCore, double maxLoadPerCore)
         => !CodingSlotsFull(occupiedSlots, slots) && !LoadAboveLimit(loadPerCore, maxLoadPerCore);
 
