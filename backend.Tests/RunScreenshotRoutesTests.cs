@@ -112,6 +112,37 @@ public sealed class RunScreenshotRoutesTests : IDisposable
             File.GetLastWriteTimeUtc(Path.Combine(CardFolder, name))), picture);
     }
 
+    [Fact]
+    public async Task Local_and_remote_review_choose_the_same_pictures_across_two_runs()
+    {
+        var first = AcquireRun("first");
+        await UploadAsync(first, ("results/earlier/after.png", Light), ("results/unrelated/initial.png", Dark));
+        foreach (var file in Directory.GetFiles(Path.Combine(CardFolder, "results"), "*", SearchOption.AllDirectories))
+            File.SetLastWriteTimeUtc(file, first.CreatedAt.AddHours(-1));
+        Settle(first);
+
+        var second = AcquireRun("second");
+        var current = (from view in Enumerable.Range(0, 3)
+                       from width in new[] { 390, 1440 }
+                       from theme in new[] { "dark", "light" }
+                       select ($"results/latest-{view}/after-{width}-{theme}.png", Light)).ToArray();
+        await UploadAsync(second, current[..11]);
+        await ClaimReviewAsync(second);
+
+        using var client = new RClient(_reviewer.Http, _reviewer.Id);
+        var attempt = Path.Combine(_root, "attempt");
+        await RBundle.CaptureAsync(client, second.AttemptId, attempt, message => Assert.Fail(message), default);
+        using var index = JsonDocument.Parse(File.ReadAllText(Path.Combine(attempt, "visual-evidence", "index.json")));
+        var remote = index.RootElement.GetProperty("screenshots").EnumerateArray()
+            .Select(shot => shot.GetProperty("name").GetString()).ToArray();
+        var local = LocalVisualScreenshotEvidence.Select(CardFolder, null, second.CreatedAt);
+        Assert.Equal(12, remote.Length);
+        Assert.Equal("results/earlier/after.png", remote[^1]);
+        Assert.Equal(remote, local.Delivered.Select(path => Path.GetRelativePath(CardFolder, path).Replace('\\', '/')));
+        Assert.Equal(["unrelated/initial.png"], local.Omitted);
+        Assert.Contains("unrelated/initial.png", LocalVisualScreenshotEvidence.PromptSection(CardFolder, null, second.CreatedAt));
+    }
+
     [Theory]
     [InlineData(true, new[] { "results/c.png" })]
     [InlineData(false, new[] { "results/a.png", "results/b.png" })]

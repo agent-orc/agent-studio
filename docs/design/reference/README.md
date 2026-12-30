@@ -24,10 +24,10 @@ appears rightmost in its path as a whole segment, separated by `/`, `-`, `_` or
 | `footer/after-1920-light.png` | none | none |
 
 The theme comes from the screenshot name and defaults to light. Before
-screenshots get no reference. References share the existing image limits: the
-local review attaches at most eight images (after screenshots, then references,
-then before screenshots); the remote review lists references only while the
-copied screenshots leave room under its twelve-image limit.
+screenshots get no reference. Both review paths attach delivered pictures first and use
+the remaining slots under the twelve-image limit for references. The
+[visual review selection rule](../../system/domains/review.md#screenshot-backed-visual-review)
+defines which views receive a slot.
 
 ## Regenerate
 

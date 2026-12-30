@@ -69,6 +69,19 @@ are none. `name` is the path from the card folder, `artifactId` and
 | 404 `artifact-not-found` | The id is not in the list. |
 | 413 `artifact-too-large` | The picture is above 2 MiB. The list still names it with its size. |
 
+For visual review the runner adds `?includeEarlier=true` to both GET requests.
+The list then includes earlier pictures still in the card folder and the content
+route accepts their listed IDs. Only the value `true` (case insensitive)
+enables this option. The list adds `fromReviewedRun` to each picture, true when
+its last write time is at or after the requested run's creation time. The
+`runId` remains the review subject used to fetch content. Both requests use
+the same access checks, error responses and transfer limit as the default list.
+Older clients can omit the query and receive the default selection above.
+Older responses can omit the flag. The runner groups those pictures by run ID
+and treats a list without run IDs as one delivery. The
+[visual review selection rule](../domains/review.md#screenshot-backed-visual-review)
+defines attachment order and omissions.
+
 The standalone Task Server serves the same two addresses from its run ledger,
 with every artifact of the run instead of only pictures.
 
