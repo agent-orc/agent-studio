@@ -41,7 +41,8 @@ internal static class PostMergeTestRetry
         Func<IReadOnlyList<string>, IReadOnlyList<string>> blockingTests,
         Func<string, Task<(int ExitCode, bool TimedOut, string Output)>> run,
         Action<PostMergeTestRun>? record = null, string sha = "",
-        Func<string, Task<(int ExitCode, bool TimedOut, string Output)>>? referenceRun = null)
+        Func<string, Task<(int ExitCode, bool TimedOut, string Output)>>? referenceRun = null,
+        string? wholeRepeatReason = null, Action<string>? log = null)
     {
         var observed = verdict.FailedTests ?? PostMergeAttributor.FailedTests(verdict.OutputTail ?? "");
         var blocking = blockingTests(observed);
@@ -72,7 +73,7 @@ internal static class PostMergeTestRetry
         var timedOut = false;
         // Repeating each .NET method separately records partial recovery accurately.
         // Unrecognized test output and other suite kinds repeat the original command.
-        if (blocking.Count > 0 && blocking.All(test =>
+        if (wholeRepeatReason is null && blocking.Count > 0 && blocking.All(test =>
                 PostMergeAttributor.FocusedCommand(verdict.Command, [test]) is not null))
         {
             foreach (var test in blocking)
@@ -90,6 +91,8 @@ internal static class PostMergeTestRetry
                 TimedOut = failed.Count > 0 && timedOut, FailedTests = failed, FlakyTests = flaky, Retried = true };
         }
 
+        log?.Invoke("post-merge repeats the whole command: "
+            + (wholeRepeatReason ?? "no focused filter fits this command and its failed tests"));
         var repeated = await Timed(verdict.Command, blocking.Count > 0 ? blocking : observed);
         var passed = repeated.ExitCode == 0 && !repeated.TimedOut;
         if (!passed) passed = await Reference(verdict.Command, blocking.Count > 0 ? blocking : observed);
