@@ -1448,13 +1448,6 @@ public static partial class LeaseEndpoints
                             },
                             executionPath,
                             hostActiveRuns,
-                            HostAccepts: (provider, candidateModel) => UsesProviderFederation(task.ProjectName, provider)
-                                ? FederationCapable(provider)
-                                : capabilityRegistry.AcceptsModel(req.RunnerId.Trim(), req.CapabilityInstanceId, provider, candidateModel),
-                            HostAcceptsFallback: (provider, candidateModel) => UsesProviderFederation(task.ProjectName, provider)
-                                ? FederationCapable(provider)
-                                : capabilityRegistry.ModelAdmission(req.RunnerId.Trim(), req.CapabilityInstanceId, provider, candidateModel)
-                                    == AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmission.Accepted,
                             CorrectnessFloor: () =>
                             {
                                 var promptPath = Path.Combine(task.FolderPath, "prompt.md");
@@ -1462,7 +1455,13 @@ public static partial class LeaseEndpoints
                                     ? File.ReadAllText(promptPath) : string.Empty;
                                 return modelRouting.CorrectnessFloor(task.TaskType, task.Title, promptText);
                             },
-                            DecisionKey: req.IdempotencyKey);
+                            DecisionKey: req.IdempotencyKey)
+                        {
+                            HostAdmission = (provider, candidateModel) => UsesProviderFederation(task.ProjectName, provider)
+                                ? (FederationCapable(provider) ? AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmission.Accepted
+                                    : AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmission.Unavailable)
+                                : capabilityRegistry.ModelAdmission(req.RunnerId.Trim(), req.CapabilityInstanceId, provider, candidateModel),
+                        };
                         var selection = modelSelection.Select(SelectionCall(
                             requestedCli, requestedModel, requestedThinking, "remote-coding-claim"));
                         var quotaPlan = selection.Admission;
@@ -1518,6 +1517,15 @@ public static partial class LeaseEndpoints
                         }
                         if (quotaPlan.IsDeferred)
                         {
+                            if (quotaPlan.Selection is { Outcome: AgentStudio.TaskServer.Contracts.SelectionOutcome.Wait,
+                                Rule: AgentStudio.TaskServer.Contracts.SelectionRules.HostCapability })
+                            {
+                                QuotaWaitMarker.Clear(task.FolderPath);
+                                quotaAdmissionRecorder.EmitAdmissionDecision(task, quotaPlan, source: "remote-claim", host: req.RunnerId);
+                                RecordRejection(task, "host-capability-missing", quotaPlan.Reason,
+                                    CapabilityProtocol.RouteCapability(quotaPlan.CliType, quotaPlan.Model));
+                                continue;
+                            }
                             if (quotaPlan.Outcome == QuotaAdmissionOutcome.HostCapabilityMissing)
                             {
                                 QuotaWaitMarker.Clear(task.FolderPath);

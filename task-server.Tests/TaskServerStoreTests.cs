@@ -3449,7 +3449,7 @@ public sealed class TaskServerModelCapabilityStoreTests(InitializedStoreFixture 
         Assert.Contains("verifying model-acceptance:codex:gpt-6-sol", pending.Message);
         Assert.DoesNotContain("reset", pending.Message, StringComparison.OrdinalIgnoreCase);
 
-        clock.Advance(TimeSpan.FromMinutes(3));
+        clock.Advance(TimeSpan.FromMinutes(10));
         var refused = await store.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default);
         Assert.Equal("empty", refused.Status);
         Assert.Contains("Host capability missing on", refused.Message);

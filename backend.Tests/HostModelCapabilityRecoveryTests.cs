@@ -54,17 +54,23 @@ public sealed class HostModelCapabilityRecoveryTests
 
         // Keep provider evidence fresh beyond the model-verdict startup grace.
         registry.AdvertiseCapabilities("runner-a", new Contract.CapabilityAdvertisementRequest(
-            "runner-a", "instance-a", 2, clock.GetUtcNow().UtcDateTime, 600, 1,
+            "runner-a", "instance-a", 2, clock.GetUtcNow().UtcDateTime, 900, 1,
             [.. ReadyProvider(), new Contract.AdvertisedCapabilityDto(
                 Contract.CapabilityProtocol.ModelAcceptance("codex", "gpt-6-luna"),
                 "model-acceptance", "unknown")]));
         Assert.Equal(Contract.ModelAcceptanceAdmission.Pending,
             registry.ModelAdmission("runner-a", "instance-a", "codex", "gpt-6-sol"));
-        clock.Advance(TimeSpan.FromMinutes(3));
+        clock.Advance(TimeSpan.FromMinutes(4));
+        Assert.Equal(Contract.ModelAcceptanceAdmission.Pending,
+            registry.ModelAdmission("runner-a", "instance-a", "codex", "gpt-6-sol"));
+        registry.Register("runner-a", new Contract.RegisterRunnerRequest(
+            "runner-a", "host-a", "instance-a", "0.9.4", Contract.TaskServerProtocol.Current,
+            [Contract.ReviewCapabilities.CodingExecutor]));
+        clock.Advance(TimeSpan.FromMinutes(6));
         Assert.Equal(Contract.ModelAcceptanceAdmission.Refused,
             registry.ModelAdmission("runner-a", "instance-a", "codex", "gpt-6-sol"));
         registry.AdvertiseCapabilities("runner-a", new Contract.CapabilityAdvertisementRequest(
-            "runner-a", "instance-a", 2, clock.GetUtcNow().UtcDateTime, 600, 2,
+            "runner-a", "instance-a", 2, clock.GetUtcNow().UtcDateTime, 900, 2,
             [.. ReadyProvider(), new Contract.AdvertisedCapabilityDto(
                 Contract.CapabilityProtocol.CodingExecutor, "executor", "ready")]));
         Assert.Equal(Contract.ModelAcceptanceAdmission.Refused,
@@ -161,7 +167,7 @@ public sealed class HostModelCapabilityRecoveryTests
             clock.GetUtcNow().UtcDateTime, 180, 1, capabilities));
 
         Assert.Equal(cliReady && authReady
-                ? Contract.ModelAcceptanceAdmission.Accepted : Contract.ModelAcceptanceAdmission.Unavailable,
+                ? Contract.ModelAcceptanceAdmission.Accepted : Contract.ModelAcceptanceAdmission.Pending,
             registry.ModelAdmission("runner-a", "instance-a", "codex", "gpt-6-sol"));
     }
 

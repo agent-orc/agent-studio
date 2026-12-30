@@ -156,9 +156,14 @@ public sealed class QuotaAdmissionRecorder
             plan.ModelFallback is null ? string.Empty : JsonSerializer.Serialize(plan.ModelFallback));
     }
 
+    internal static string DescribeFallback(CliRouteDecision route, ModelFallbackInfo? fallback)
+        => fallback?.Reason is AgentStudio.TaskServer.Contracts.SelectionRules.HostCapability or "host-cli-release"
+            ? $"Fallback: {route.CliType}/{route.Model}; {route.Reason}"
+            : $"Fallback: {route.CliType}/{route.Model}; reason: quota ({route.Reason})";
+
     /// <summary>
-    /// Record that a run/claim actually switched CLI families for quota
-    /// reasons. Mirrors the <c>cli_quota_fallback_activated</c> block in
+    /// Record the fallback route and its cause when the claim starts.
+    /// Mirrors the <c>cli_quota_fallback_activated</c> block in
     /// <c>ProjectRunner.RunCliAsync</c>.
     /// </summary>
     public void EmitFallbackActivated(
@@ -169,7 +174,7 @@ public sealed class QuotaAdmissionRecorder
         string source,
         ModelFallbackInfo? modelFallback = null)
     {
-        var fallbackNote = $"Fallback: {route.CliType}/{route.Model}; reason: quota ({route.Reason})";
+        var fallbackNote = DescribeFallback(route, modelFallback);
         _selectionIds.TryGetValue($"{info.Id}|{source}", out var selectionId);
         selectionId ??= _ledger is null ? null : RecordFallback(info, primaryCli, primaryModel, route, source, modelFallback);
         _logger.LogWarning(
@@ -188,7 +193,7 @@ public sealed class QuotaAdmissionRecorder
                 ["primaryModel"] = primaryModel ?? string.Empty,
                 ["fallbackCli"] = route.CliType,
                 ["fallbackModel"] = route.Model ?? string.Empty,
-                ["reason"] = route.FallbackReason ?? "quota-cap",
+                ["reason"] = modelFallback?.Reason ?? route.FallbackReason ?? "quota-cap",
                 ["quotaDetail"] = route.Reason ?? string.Empty,
                 ["catalogueVersion"] = route.CatalogueVersion ?? string.Empty,
                 ["modelFallback"] = modelFallback is null

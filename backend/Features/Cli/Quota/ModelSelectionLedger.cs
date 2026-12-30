@@ -354,7 +354,8 @@ public sealed class ModelSelectionLedger
                 || prior.Host == entry.Host)).ToArray())
             _active.Remove(prior.Id);
         if (entry.Kind == "waiting") _active[entry.Id] = entry;
-        if (entry.Kind is "switched" or "operator-switch")
+        // Host switches describe one launch. Replay keeps any genuine quota clock intact.
+        if (entry.Kind is ("switched" or "operator-switch") && entry.Rule != SelectionRules.HostCapability)
         {
             foreach (var earlier in _active.Values.Where(e => e.Kind is "switched" or "operator-switch"
                 && e.Consumer == entry.Consumer && e.Project == entry.Project && e.TaskKey == entry.TaskKey
