@@ -3986,9 +3986,26 @@ their authoritative checks; display state never grants permission to mutate.
 - **Telemetry.** Every run logs `git-index-run` with its repository, trigger,
   outcome, elapsed time, and total and per-command Git spawn counts. It includes
   the attempted input version if captured, distinct process runner failures,
-  and the index error if one occurred. A run over
-  `GitStateIndex:SlowRunWarnMs` (default 5 s) also
-  logs the slowest subcommand. `GitProcessTelemetry` (the same accounting used
+  and the index error if one occurred. `readTasksMs`, `captureInputMs`,
+  `projectionMs`, `cardFactPassMs` and `storePublishMs` show where the time
+  went: the first two are sums over the start and the end of the run, a step
+  the run did not reach is 0, and the rest of `ms` lies outside these steps
+  (for example resolving the configuration). `cardRowsWritten` and
+  `cardRowsDeleted` count the `card_git_facts` rows the publish changed. A run
+  over `GitStateIndex:SlowRunWarnMs` (default 5 s) also logs
+  `git-index-run-slow` with the slowest subcommand (`slowestCommand`), or with
+  the slowest of these steps (`slowestStep`) when it ran no Git command.
+- **Incremental card rows (AGT-5697).** A publish writes only the
+  `card_git_facts` rows that differ from the stored ones and deletes the rows
+  of cards that left the repository. The producer keeps one hash per row after
+  a commit; the first publish of a process, and any after a failed, rejected
+  or foreign publish, compares with the stored rows instead. A row's
+  `generation` is the one that last wrote it. The current generation has the
+  state `current-incremental`, or `current` if an older release wrote it, and
+  readers take the newest of both. An older release looks only for `current`,
+  so after a rollback it recomputes the projection instead of restoring an
+  incomplete set of cards.
+- **Git process rollups.** `GitProcessTelemetry` (the same accounting used
   for every other `git-info` request) retains a rolling per-label window so
   `GET /api/admin/git-telemetry` can report p50/p95 and spawns/minute per
   endpoint. Call counts and spawn totals come from per-minute buckets and

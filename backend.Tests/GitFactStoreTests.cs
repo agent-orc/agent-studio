@@ -115,10 +115,10 @@ public sealed class GitFactStoreTests : IDisposable
         Assert.Equal(2, loaded.Repository.ConfigGeneration);
         Assert.Equal("https://example.invalid/origin.git", loaded.Repository.Config!.OriginUrl);
         Assert.Equal(new[] { "/home/user/.gitconfig" }, loaded.Repository.Config.AbsentSources);
-        // Card rows are replaced per publish.
+        // The row of a card that left the publication is deleted.
         Assert.Equal("a", Assert.Single(loaded.Cards).TaskKey);
         Assert.Null(store.LoadCurrent("other"));
-        Assert.Equal(1, CountRows("SELECT COUNT(*) FROM git_ref_generations WHERE state = 'current'"));
+        Assert.Equal(1, CountRows("SELECT COUNT(*) FROM git_ref_generations WHERE state <> 'superseded'"));
     }
 
     [Fact]
