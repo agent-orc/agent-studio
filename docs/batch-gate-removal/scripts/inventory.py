@@ -28,6 +28,44 @@ seed = re.compile(
     r"batch-(?:map|member|formation|record|infrastructure|detail|withdraw)|batch-(?:run|result):", re.I)
 decl = re.compile(r"\b(?:class|struct|interface|enum|record(?:\s+(?:class|struct))?|type)\s+([A-Z]\w+)")
 word = re.compile(r"[A-Za-z_]\w*")
+# Check the wire identifiers independently of feature names, including in tests
+# which the original scan missed or proposed keeping in full.
+gate_kind = re.compile(
+    r"\bGateSubjectKinds\s*\.\s*Batch\b|[\x22']batch-(?:gate|base)[\x22']|"
+    r"batch-candidates/|\bBatch_subject_|\b(?:SubjectKind|GateId)\s*[:=]+\s*\x22batch\x22", re.I)
+runner_contract = re.compile(
+    r'\b(?:GateSubjectKinds|RemoteGateDaemon|FullCheckInstrumentation|FullCheckReport|'
+    r'GateClaimResponse|GateRegistrationCapabilities|RecordGateExecutionChoiceAsync)\b|'
+    r'\x22gate\x22')
+
+# Reviewed direct gate callers, execution helpers and gate-role support.
+# Source lines are resolved against the selected revision, including partial clients.
+runner = {
+    "PostMergeFailedTests.cs": ("PostMergeRunCommand.cs", "PostMergeFailedTests.Read", "Keep post-merge failure names and safe retries from suite reports."),
+    "Program.cs": ("Program.cs", 'options.Role == "gate"', "Start the gate daemon for the gate role."),
+    "RunnerOptions.cs": ("Program.cs", "RunnerOptions.Parse", "Validate the gate identity and role."),
+    "HostAgentSupervisor.cs": ("Program.cs", "HostAgentSupervisor.ExecuteAsync", "Drain both persisted claim slots before restart."),
+    "RemoteGateDaemon.cs": ("Program.cs", "new RemoteGateDaemon", "Keep promotion suite recognition, command reports, verification proof, leases and cleanup."),
+    "RunnerCapabilityProbe.cs": ("TaskServerClient.cs", "GateRegistrationCapabilities", "Advertise the gate executor, Git, bundles and post-merge support."),
+    "TaskServerClient.cs": ("RemoteGateDaemon.cs", "ClaimGateAsync", "Keep claim, bundle download, renewal, phases, containment and report submission."),
+    "TaskServerClient.AttemptExecution.cs": ("RemoteGateDaemon.cs", "RecordGateExecutionChoiceAsync", "Record the fenced verification execution choice."),
+    "FullCheckInstrumentation.cs": ("RemoteGateDaemon.cs", "FullCheckInstrumentation.Instrument", "Keep frontend JSON and backend TRX capture for promotion and post-merge."),
+    "PostMergeRunCommand.cs": ("RemoteGateDaemon.cs", "new PostMergeRunCommand", "Keep the separate post-merge protocol and its call to the shared instrumenter."),
+    "RemoteReviewWorkspace.cs": ("RemoteGateDaemon.cs", "new RemoteReviewWorkspace", "Keep exact source checkout and cleanup for verification."),
+    "WorkerCgroup.cs": ("RemoteGateDaemon.cs", "WorkerCgroup.PreparePhysical", "Keep physical grants, command limits and release."),
+    "PhysicalLaunch.cs": ("RemoteGateDaemon.cs", "PhysicalLaunchException", "Keep gate CPU allocation and launch failure reporting."),
+    "ProcessRunner.cs": ("RemoteGateDaemon.cs", "ProcessRunner.RunAsync", "Keep isolated execution and commit and tree checks."),
+    "CliProcessReaper.cs": ("RemoteGateDaemon.cs", "CliProcessReaper.ReapWorkspaceAsync", "Clean up interrupted workers on recovery."),
+    "HostSourceCacheMaintenance.cs": ("RemoteGateDaemon.cs", "HostSourceCacheMaintenance.", "Stop cache maintenance with the daemon."),
+    "RunnerDiskAdmission.cs": ("RemoteGateDaemon.cs", "new RunnerDiskAdmission", "Pause claims under critical disk pressure."),
+    "HostTelemetrySampler.cs": ("RemoteGateDaemon.cs", "new HostTelemetrySampler", "Keep executor telemetry for admission."),
+    "Execution/AttemptExecutionChoices.cs": ("RemoteGateDaemon.cs", "new AttemptExecutionChoiceRecorder", "Keep durable execution choice before launch."),
+    "WorkContainers/AttemptContainmentCapability.cs": ("RemoteGateDaemon.cs", "AttemptContainmentCapability.Decide", "Keep gate role containment selection."),
+    "WorkContainers/RoleImageManifest.cs": ("WorkContainers/WorkContainerCommand.cs", "RoleImageManifest.", "Keep the gate image role for verification."),
+    "WorkContainers/WorkContainerCommand.cs": ("Program.cs", "WorkContainerCommand.RunAsync", "Keep the verification role and execution-choice route."),
+    "WorkContainers/WorkContainerLaunchPlan.cs": ("WorkContainers/WorkContainerCommand.cs", "WorkContainerLaunchPlanner.", "Keep restrictions on the gate startup probe."),
+    "WorkContainers/WorkContainerProof.cs": ("WorkContainers/WorkContainerCommand.cs", "WorkContainerProof.RunAsync", "Keep gate startup and resource proof."),
+}
 source = {".cs", ".ts", ".html", ".scss", ".js", ".mjs", ".py", ".sh", ".csproj",
           ".json", ".yml", ".yaml", ".md", ".txt", ".ps1", ".css", ".props", ".targets", ".csx"}
 docs = (".agents/", ".claude/", "docs/", "prompts/", ".github/")
@@ -232,6 +270,66 @@ retire = {
 }
 # Move protected assertions in BGR-2 before BGR-4 removes the obsolete paths.
 split = {
+    "RunnerCredentialBindingTests.cs": "BGR-2 split RunnerGateClaimBindingTests and RunnerGateClaimMissingPolicyTests. Keep Run, Merge, Promotion and PostMerge for both policy states. BGR-4 remove Batch false and true rows, subject binding digest and batch candidate setup after drain.",
+    "GateVerificationAuthorityTests.cs": "BGR-2 keep bundle identity, host proof, lease loss and cross-host authority. BGR-4 retire the remote monolith member acceptance fact.",
+    "GateAuthorityTests.cs": "BGR-2 keep immutable subjects, restart, fencing, retries and quotas. BGR-4 retire the combined candidate SHA and membership fact.",
+    "GateSubjectKindRulesTests.cs": "BGR-2 preserve ordinary mappings, bundle validation and replay. BGR-4 remove batch-gate and batch-base mappings and the batch ID fixture after compatibility checks.",
+    "ClaimedGateTransportTests.cs": "BGR-2 protect bridge, canary, merge, promotion, evidence and fallback routing. BGR-4 remove only the claimed batch-base row.",
+    "PostMergeGateSchedulerTests.cs": "BGR-2 keep merge priority, post-merge exclusion and fencing. BGR-4 replace the legacy Batch then Merge queue pair with two surviving ordinary subjects and retain FIFO.",
+    "FullCheckCapturePolicyTests.cs": "BGR-2 exercise full execution, cache exclusion, review exclusion and reporting with merge-into-main. BGR-4 drop the live batch-gate request.",
+    "FullCheckHistoryTests.cs": "BGR-2 use promotion for live capture and keep historical batch rows, cleanup and invalid reports. BGR-4 drop live batch requests.",
+    "GateTransportRecoveryTests.cs": "Keep develop and main recovery under per-card settings in BGR-2. Drop SetBatchGate in BGR-4.",
+    "RemoteGateDaemonTests.cs": "BGR-2 add a promotion report assertion for a recognised suite on the ordinary path. Keep SHA, bundle proof, lease, restart, cleanup and post-merge tests in BGR-4. No existing Batch case.",
+    "IntegrationCompilePlanTests.cs": "Keep per-card compile plans in BGR-2. Remove the BatchPreCheck row in BGR-4.",
+    "ProjectExecutionStageTests.cs": "Keep ordinary stage dispatch in BGR-2. Drop the BatchPreCheck row in BGR-4.",
+    "ProjectTestSelectionTests.cs": "Keep affected suites and per-card selection in BGR-2. Drop the member union and batch pre-check fixture in BGR-4.",
+    "VerifyCommandPlannerTests.cs": "Keep bounded selection and ordinary verification commands in BGR-2. Remove the batch pre-check invocation in BGR-4.",
+    "RuntimeAssetPublicationTests.cs": "Keep single-card publication protection and missing or incompatible evidence in BGR-2. Remove PublishBatchCandidate comparisons in BGR-4.",
+    "AgentSkillFrontmatterTests.cs": "Keep skill budgets in BGR-2. Remove the operator-batch-gate row with the skill in BGR-4.",
+    "TeamMemberEndpointsTests.SkillLibrary.cs": "Keep operator library access in BGR-2. Drop the retired batch skill from the expected set in BGR-4.",
+    "TestHostFactoryTests.cs": "Keep host isolation checks in BGR-2. Retire pilot hosted service assertions in BGR-4.",
+    "StageHandlerTests.cs": "Keep ordinary review transitions in BGR-2. Remove the batch release trigger in BGR-4.",
+    "DecisionRuleVersionTests.cs": "Keep invalid trigger rejection in BGR-2. Replace the BatchPlan example in BGR-4.",
+    "OrchestrationExecutionModeTests.cs": "Keep rollout defaults and refusal tests in BGR-2. Remove BatchPlan switch cases in BGR-4.",
+    "MonolithOrchestrationRecoverySupersessionTests.cs": "Keep recovery fencing in BGR-2. Replace the BatchPlan occurrence in BGR-4.",
+    "OrchestratorDecisionReceiptTests.cs": "Keep decision receipts in BGR-2. Drop BatchPlan configuration in BGR-4.",
+    "LocalStateRootGuardTests.cs": "Keep instance path isolation in BGR-2. Replace the batch storage factory with the archive root in BGR-4.",
+    "MonolithDecisionBoundaryTests.cs": "Keep service registration guards in BGR-2. Remove the pilot mapping in BGR-4.",
+    "TaskFolderAccessIsolationTest.cs": "Keep path access guards in BGR-2. Update the retired storage root entry in BGR-4.",
+    "DiskProbeIsolationGuardTests.cs": "Keep disk admission and isolation in BGR-2. Replace the pilot service fixture in BGR-4.",
+    "triage-merge-status.spec.ts": "Keep merge status and refusal recovery. Replace the batch-gate stage and drop the isolation hold.",
+    "acceptance-next-steps.component.spec.ts": "Keep the next round and override refusal. Replace the batch-gate stage with ordinary missing evidence.",
+    "acceptance-primary-reason.spec.ts": "Keep review advice and remove the live batch-gate stage.",
+    "operator-attention.model.spec.ts": "Keep ordinary alert grouping and historical causes. Drop live batch targets.",
+    "acceptance-refusal.model.spec.ts": "Keep structured refusal decoding and archive errors. Drop live batch-gate retry instructions.",
+    "AcceptanceReadinessPolicyTests.cs": "Keep missing-evidence refusal and archived classifications. Replace live batch stage with the strict per-card stage.",
+    "PerTaskFallbackPolicyTests.cs": "Keep exact candidate identity, refusal, retry and historical path decoding. Replace live batch ownership and replay inputs.",
+    "IntegrationConflictCaptureTests.cs": "Keep ordinary conflict capture and path ownership. Remove calls to ReplayBatchMember.",
+    "OperationalStallDetectorTests.cs": "Keep host, lease and queue delays. Remove running cohort timeouts and panel advice.",
+    "OperatorAttentionTests.cs": "Keep stale decision filtering and current task attention. Remove active red batch membership checks.",
+    "OperatorNowProjectionTests.cs": "Keep environment incidents and ordinary stalls. Drop batch queue and missing executor labels.",
+    "StallInterventionPolicyTests.cs": "Keep slot safety and retry budgets. Remove batch reconciliation facts and effects.",
+    "StallInterventionScenarioTests.cs": "Keep task and host recovery. Remove stale member closure and the pilot control fake.",
+    "operator-attention-list.spec.ts": "Keep ordinary actions and filtering. Remove stuck batch links and isolation rows.",
+    "settings-standards.spec.ts": "Keep validation, preview and discard on a surviving setting. Drop the batch editor and fixtures.",
+    "all-projects.spec.ts": "Keep inheritance checks on an ordinary setting. Remove the batchGate standard.",
+    "testing-strategy.spec.ts": "Keep strict selection and post-merge defaults. Replace the cohort description with per-card checks.",
+    "server-error-message.spec.ts": "Keep actionable server errors. Retire active batch isolation wording.",
+    "escalation-summary.util.spec.ts": "Keep old diagnostic parsing for the archive. Drop live isolation prompts.",
+    "transition-rollout.spec.ts": "Keep warnings for missing transition proof. Replace BatchAdmission with a surviving transition.",
+    "transition-rollout-status.spec.ts": "Keep missing effect severity. Replace the BatchAdmission fixture.",
+    "studio-deploy.test.py": "Keep deploy window and push wait checks. Remove the batch-gate/state stub with the deployment preflight request.",
+    "fake-studio.mjs": "Keep task and operator command fixtures. Remove batch triage and member ejection stubs.",
+    "GreenDeployReleasePolicyTests.cs": "Keep exact-SHA deploy checks and old source labels. Replace the live BatchGateBaseVerdict with a shared full-suite verdict.",
+    "FlowEpisodeClassifierTests.cs": "Keep elapsed-time attribution and archived segment decoding. Use current gate names for live waits.",
+    "flow-health.fixtures.ts": "Keep archived metrics and ordinary card fixtures. Remove live batch settings and report imports.",
+    "BatchLaneAdmissionTests.cs": "Keep ordinary reservation fairness, deadlines and archive metrics. Remove flight slots and live batch requests.",
+    "BatchGatePilotServiceTests.cs": "Keep shared runner helpers and move ordinary assertions. Remove pilot setup and batch-gate and batch-base request hooks.",
+    "ClaimedBatchGateRunnerTests.cs": "Protect claimed promotion evidence and failure handling on the shared executor in BGR-2. Retire claimed member dispatch in BGR-4.",
+    "BatchGateGitReplayTests.cs": "Preserve exact-ref fencing and conflict evidence. Retire batch candidate refs and replay.",
+    "BatchGateSelectionIntegrationTests.cs": "Preserve changed-path selection on ordinary tasks. Retire cohort inputs.",
+    "OperatorBatchTriageTests.cs": "Keep ledger totals and ordinary operator permissions. Retire live batch triage fixtures.",
+    "AcceptanceIntegrationRoundTripTests.StrandingRecovery.cs": "Keep stranded delivery recovery and history. Remove the live batch store setup after parity.",
     "BatchGateReviewPlanTests.cs": "Keep merge-base sizing, test discovery, no-change and docs-only review. Replace strict deferral with per-card checks.",
     "BatchGatePilotServiceTests.IsolationRetry.cs": "Keep parsed red, red tip, missing report and infrastructure outcomes in per-card checks. Remove isolation flights.",
     "BatchGatePilotServiceTests.BaseCheck.cs": "Keep guard, targeted repeat and red baseline fallback. Remove reuse of a batch tip for new work.",
@@ -273,7 +371,6 @@ split = {
     "GateRunLedgerTests.cs": "Keep usage, attribution and old rows. Replace the active batch lease fixture.",
     "TestingStrategySettingHandoffTests.cs": "Keep transitions, cancellation and integration. Replace batch handoff with per-card strict.",
     "TestingStrategyTests.cs": "Keep testing modes and defaults. Replace strict batch selection with the per-card suite.",
-    "GateSubjectKindRulesTests.cs": "Keep ordinary wire kinds and old evidence decoding. Retire new batch dispatch.",
 }
 protected = {"BatchGateProbeClassifierTests.cs", "GateShardVerdictPolicyTests.cs"}
 
@@ -320,6 +417,8 @@ def action(p, k, group):
 
 
 def area(p):
+    if p.startswith("runner/"):
+        return "runner"
     if p.startswith("frontend/"):
         return "web"
     if p.startswith(("contracts/", "orchestration-decisions", "orchestrator-engine", "task-server")):
@@ -333,8 +432,20 @@ def area(p):
 
 refs = defaultdict(dict)
 hits = {}
+gate_checks = {}
 for path, content in files.items():
     by_type = types.intersection(set(word.findall(content)))
+    if path.startswith("runner/") and path[7:] in runner:
+        by_type.add(runner[path[7:]][1])
+    if path.startswith(("runner/", "runner.Tests/")) and path.endswith(".cs"):
+        by_type.update(runner_contract.findall(content))
+    if (path.endswith((".cs", ".spec.ts")) and "batch" in content.lower()
+            and gate_kind.search(content) and not path.endswith("/TagMaintenanceTests.cs")):
+        sites = [i for i, line in enumerate(content.splitlines(), 1) if gate_kind.search(line)]
+        if sites:
+            by_type.add("batch gate kind")
+            if kind(path) == "test":
+                gate_checks[path] = sites
     match = seed.search(path) or (None if by_type else seed.search(content))
     if not match and not by_type:
         continue
@@ -396,11 +507,32 @@ def row(p):
                   action=action(p, k, group), area=area(p), matches=hits[p])
     if k == "product":
         result.update(caller=witness(p, incoming), callers=sorted(incoming.values()), uses=dependency(p))
+        if p.startswith("runner/"):
+            caller, token, retained = runner[p[7:]]
+            other = "runner/" + caller
+            line = next(i for i, s in enumerate(files[other].splitlines(), 1) if token in s)
+            site = f"{other}:{line} ({token})"
+            result["caller"] = site if other != p else f"No external caller identified. Site {site}"
+            result["callers"] = [site] if other != p else []
+            result["scope"] = retained
+            result["delivery"] = "BGR-2 verify shared work. BGR-4 retain."
+            if p == "runner/RemoteGateDaemon.cs":
+                result["delivery"] = "BGR-2 prove promotion reports. BGR-4 drop only the Batch alternative at line 419 after drain."
         if group == "strict":
             result["review"] = ("Remove only the batch branch at every listed boundary. Keep the host."
                                 if any(disposition(other) != "strict" for other in incoming)
                                 else "Internal references only" if incoming else "Check implicit wiring before retirement")
     if k == "test":
+        if p.startswith("runner.Tests/"):
+            result["scope"] = "BGR-2 and BGR-4 keep shared gate role and reporting coverage. No Batch subject found."
+        if p == "backend.Tests/TagMaintenanceTests.cs":
+            result["scope"] = "Keep the tag slug examples. They format a title and never create gate work."
+        if p == "runner.Tests/RemoteReviewWorkspaceTests.Attribution.cs":
+            result["scope"] = "Keep crash attribution. The historical stack frame is text in a simulated abort."
+        if p == "runner.Tests/DiskProbeBootstrap.cs":
+            result["scope"] = "Keep shared disk admission. Only a comment mentions the pilot."
+        if p in gate_checks:
+            result["gateKindLines"] = gate_checks[p]
         result["declarations"] = len(re.findall(r"^\s*\[(?:Fact|Theory)\b" if p.endswith(".cs")
                                                 else r"^\s*(?:it|test)\s*\(", body, re.M))
         name = Path(p).name
@@ -422,6 +554,13 @@ def row(p):
 
 rows = [row(p) for p in sorted(hits)]
 
+# The broad search covered subject aliases and both legacy dispatch IDs. Mixed files
+# need an explicit split even if all their batch references came from a helper.
+assert all(r["action"] == "rewrite" for r in rows if r["path"] in gate_checks), [
+    r["path"] for r in rows if r["path"] in gate_checks and r["action"] != "rewrite"]
+assert all(r.get("scope") for r in rows if r["path"] in gate_checks), [
+    r["path"] for r in rows if r["path"] in gate_checks and not r.get("scope")]
+assert {r["path"][7:] for r in rows if r["path"].startswith("runner/")} == set(runner)
 
 assert {Path(r["path"]).name for r in rows if r["action"] == "retire"} == set(retire)
 assert all(r["scope"] for r in rows if r["action"] == "retire")
@@ -461,6 +600,8 @@ for name, select in (("all", lambda p: True), ("planner", lambda p: planner.sear
     summary["options"][name]["web"] = total([r for r in candidates if r["path"].endswith(".ts")])
 summary["testActions"] = {a: total([r for r in rows if r["action"] == a])
                           for a in ("retire", "rewrite", "keep")}
+summary["gateKindTests"] = total([r for r in rows if r["path"] in gate_checks])
+summary["runnerTests"] = total([r for r in rows if r["path"].startswith("runner.Tests/")])
 summary["areas"] = {a: total([r for r in rows if r["area"] == a and r["kind"] == "product"])
                     for a in sorted({r["area"] for r in rows if r["kind"] == "product"})}
 summary["outsideGate"] = total([r for r in rows if r["kind"] == "product" and r["path"].startswith("backend/")
