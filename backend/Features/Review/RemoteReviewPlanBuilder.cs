@@ -524,10 +524,8 @@ public sealed partial class RemoteReviewPlanBuilder
             : _git.ChangedPathsAgainstMergeBase(repositoryPath, deliveryBase, resultSha!);
         if (TaskModes.IsConcept(task.Mode))
         {
-            // A pickup diff can miss an earlier round's index edit. Keep any
-            // additional paths the caller already knows about as well.
-            if (fullPaths is not null && changedFiles is not null)
-                fullPaths = fullPaths.Union(changedFiles, StringComparer.Ordinal).ToArray();
+            // Placement checks the net delivery. A pickup can also list files
+            // that this round restored to their integration versions.
             return (fullPaths, deliveryBase, false, false);
         }
         if (fullPaths is { Count: > 0 })

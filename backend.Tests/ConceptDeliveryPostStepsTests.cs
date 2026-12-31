@@ -137,12 +137,42 @@ public sealed class ConceptDeliveryPostStepsTests : IDisposable
     public async Task Concept_review_and_placement_agree_on_the_committed_index_diff(string rows, string? refusedFile)
     {
         var sha = SeedDelivery(touchProductCode: false, rows, refusedFile == IndexPath ? null : refusedFile);
+        await AssertReviewAndPlacementAsync(sha, [Entrypoint], refusedFile);
+    }
+
+    [Theory]
+    [Trait("Category", "MachineBound")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Review_and_placement_agree_when_a_later_round_restores_the_index_or_breaks_the_header(bool restoreIndex)
+    {
+        var firstRound = SeedDelivery(touchProductCode: false, ExistingRow + OwnRow);
+        Git("checkout", "task/concept-delivery");
+        Git("restore", "--source=develop", IndexPath);
+        if (!restoreIndex)
+        {
+            var path = Path.Combine(_repository, IndexPath);
+            var original = File.ReadAllText(path);
+            File.WriteAllText(path, original.Insert(original.IndexOf('\n') + 1, OwnRow));
+        }
+        Git("commit", "-am", "revise index");
+        var sha = Git("rev-parse", "HEAD");
+        var pickup = _git.ChangedPathsAgainstMergeBase(_repository, firstRound, sha);
+        Assert.NotNull(pickup);
+        Assert.Equal(IndexPath, Assert.Single(pickup));
+        Git("checkout", "main");
+
+        await AssertReviewAndPlacementAsync(sha, pickup, restoreIndex ? null : IndexPath);
+    }
+
+    private async Task AssertReviewAndPlacementAsync(string sha, IReadOnlyList<string> pickup, string? refusedFile)
+    {
         var card = SeedCard();
         var config = new ConfigurationBuilder().Build();
         var prompts = new RuntimePromptService(config, NullLogger<RuntimePromptService>.Instance);
         var aspects = new AspectRunnerService(prompts, NullLogger<AspectRunnerService>.Instance);
         var plan = new RemoteReviewPlanBuilder(aspects, config, _git).Build(
-            card, _repository, null, "develop", sha, changedFiles: [Entrypoint], immutableResultRef: "task/concept-delivery");
+            card, _repository, null, "develop", sha, changedFiles: pickup, immutableResultRef: "task/concept-delivery");
         var result = await _steps.IntegrateAsync(card, Request(sha), () =>
         {
             Assert.Null(refusedFile);

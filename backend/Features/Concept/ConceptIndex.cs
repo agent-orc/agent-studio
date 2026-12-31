@@ -32,29 +32,40 @@ internal static class ConceptIndex
         var added = false;
         var inHunk = false;
         var adjacentRow = false;
-        var needsFollowingRow = false;
+        var afterAddition = false;
         while (lines.ReadLine() is { } line)
         {
             if (line.StartsWith("@@ ", StringComparison.Ordinal))
             {
-                if (needsFollowingRow) return false;
+                if (afterAddition && !adjacentRow) return false;
                 inHunk = true;
                 adjacentRow = false;
+                afterAddition = false;
                 continue;
             }
             if (!inHunk) return false;
             if (line.StartsWith(' '))
             {
-                adjacentRow = IsTableRow(line[1..].Trim());
-                if (needsFollowingRow && !adjacentRow) return false;
-                needsFollowingRow = false;
+                var row = line[1..].Trim();
+                var isRow = IsTableRow(row);
+                // A header only forms a table when its delimiter immediately follows it.
+                if (afterAddition && (IsTableDelimiter(row) || (!adjacentRow && !isRow))) return false;
+                adjacentRow = isRow;
+                afterAddition = false;
                 continue;
             }
             if (!line.StartsWith('+') || !IsOwnRow(line[1..].Trim(), prefix)) return false;
-            needsFollowingRow = !adjacentRow;
+            afterAddition = true;
             added = true;
         }
-        return added && !needsFollowingRow;
+        return added && (!afterAddition || adjacentRow);
+    }
+
+    private static bool IsTableDelimiter(string row)
+    {
+        var cells = row.Trim('|').Split('|', StringSplitOptions.TrimEntries);
+        return cells.Length == 2 && cells.All(cell =>
+            cell.Trim(':') is { Length: > 0 } marks && marks.All(c => c == '-'));
     }
 
     private static bool IsTableRow(string row)
