@@ -42,11 +42,11 @@ public static partial class PostMergeAttributor
         if (tests.Any(test => !Regex.IsMatch(test, @"^[A-Za-z_][A-Za-z0-9_.+`]*$"))) return null;
         var clauses = tests.Select(test => "FullyQualifiedName~" + test);
         var filter = string.Join("|", clauses);
-        var existing = Regex.Match(command, @"(?<!\S)--filter(?:\s+|=)(?:""(?<filter>[^""]+)""|'(?<filter>[^']+)'|(?<filter>[^\s]+))");
-        return existing.Success
-            ? command.Remove(existing.Index, existing.Length).Insert(existing.Index,
-                "--filter \"(" + existing.Groups["filter"].Value + ")&(" + filter + ")\"")
-            : command + " --filter \"" + filter + "\"";
+        var existing = Regex.Match(command, """(?<!\S)--filter(?:\s+|=)(?:"(?<filter>[^"]+)"|(?<single>'(?<filter>[^']+)')|(?<filter>[^\s]+))""");
+        if (!existing.Success) return command + " --filter \"" + filter + "\"";
+        var quote = existing.Groups["single"].Success ? "'" : "\"";
+        var narrowed = $"--filter {quote}({existing.Groups["filter"].Value})&({filter}){quote}";
+        return command.Remove(existing.Index, existing.Length).Insert(existing.Index, narrowed);
     }
 
     public static bool SameTest(string reported, string test) => string.Equals(reported, test, StringComparison.Ordinal);
