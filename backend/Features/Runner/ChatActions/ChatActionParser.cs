@@ -29,7 +29,7 @@ public static class ChatActionParser
     private const int MaxRationaleLength = 1000;
 
     private static readonly Regex Block = new(
-        @"^[ \t]*```[ \t]*studio-action[ \t]*\r?\n(?<body>.*?)^[ \t]*```[ \t]*$\r?\n?",
+        @"^[ \t]*```[ \t]*studio-action[ \t]*\r?\n(?<body>.*?)^[ \t]*```[ \t]*(?:\r?\n|\z)",
         RegexOptions.Multiline | RegexOptions.Singleline | RegexOptions.CultureInvariant,
         TimeSpan.FromSeconds(1));
 
