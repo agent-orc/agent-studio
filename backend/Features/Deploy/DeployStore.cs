@@ -1,4 +1,5 @@
 using System.Text.Json;
+using AgentStudio.Projects;
 using AgentStudio.Infrastructure.Persistence;
 using AgentStudio.TaskServer.Contracts;
 
@@ -28,7 +29,14 @@ public sealed class DeployStore
 
     internal event Action<string>? QuickChangeSaved;
 
-    public DeployStore(IConfiguration configuration) => _configuration = configuration;
+    private readonly ProjectSettingsService _settings;
+
+    public DeployStore(IConfiguration configuration, ProjectSettingsService? settings = null)
+    {
+        _configuration = configuration;
+        _settings = settings ?? new ProjectSettingsService(
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<ProjectSettingsService>.Instance, configuration);
+    }
 
     public IReadOnlyList<Release> ReadReleases(string project)
         => ReadReleaseRecords(project).Select(item => item.Release).ToArray();
@@ -231,23 +239,17 @@ public sealed class DeployStore
         public QuickChangeLimits Limits() => QuickChangeLimits.Effective(QuickChangeGoal, QuickChangeHoldLine);
     }
 
-    private StoredDeploySettings LoadSettings(string project)
+    internal static (DeploySettingsResponse Settings, IReadOnlyList<DeployAuditEntry> Changes) ReadLegacySettings(string path)
     {
-        var path = Path.Combine(ProjectRoot(project), "deploy-settings.json");
-        return File.Exists(path)
-            ? JsonSerializer.Deserialize<StoredDeploySettings>(File.ReadAllText(path), _json)
-                ?? throw new JsonException("Deploy settings are empty.")
-            : new(DeployClasses.K2, false, []);
-    }
-
-    internal DeploySettingsResponse ReadSettings(string project)
-    {
-        var settings = LoadSettings(project);
+        var settings = JsonSerializer.Deserialize<StoredDeploySettings>(File.ReadAllText(path), new JsonSerializerOptions(JsonSerializerDefaults.Web))
+            ?? throw new JsonException("Deploy settings are empty.");
         var deployClass = DeployClasses.Effective(settings.DeployClass);
         var limits = settings.Limits();
-        return new(deployClass, settings.HoldAutomatic, QuickChangeModes.Effective(settings.QuickChanges),
-            BetaReleaseModes.Effective(settings.BetaReleaseBy, deployClass), limits.Goal, limits.HoldLine) { QuickScope = settings.QuickScope ?? QuickScopes.Interface };
+        return (new DeploySettingsResponse(deployClass, settings.HoldAutomatic, QuickChangeModes.Effective(settings.QuickChanges),
+            BetaReleaseModes.Effective(settings.BetaReleaseBy, deployClass), limits.Goal, limits.HoldLine) { QuickScope = settings.QuickScope ?? QuickScopes.Interface }, settings.Changes ?? []);
     }
+
+    internal DeploySettingsResponse ReadSettings(string project) => _settings.Deployment(project);
 
     /// <summary>
     /// Sets the choices of a project while Studio creates it, without an audit
@@ -256,13 +258,8 @@ public sealed class DeployStore
     /// </summary>
     internal DeployProjectChoices InitializeChoices(string project, DeployProjectChoices choices)
     {
-        lock (_auditGate)
-        {
-            var old = LoadSettings(project);
-            WriteSettings(project, old with { QuickChanges = choices.QuickChanges, BetaReleaseBy = choices.BetaReleaseBy });
-            return new(QuickChangeModes.Effective(old.QuickChanges),
-                BetaReleaseModes.Effective(old.BetaReleaseBy, DeployClasses.Effective(old.DeployClass)));
-        }
+        var old = _settings.UpdateDeployment(project, new(null, null, choices.QuickChanges, choices.BetaReleaseBy), "project-creation", null);
+        return new(old.QuickChanges, old.BetaReleaseBy);
     }
 
     /// <summary>
@@ -271,43 +268,15 @@ public sealed class DeployStore
     /// bring an earlier choice back.
     /// </summary>
     internal DeploySettingsResponse SaveSettings(string project, DeploySettingsRequest request, string actor, DateTime now)
-    {
-        lock (_auditGate)
+        => _settings.UpdateDeployment(project, request, actor, (old, saved) =>
         {
-            var old = LoadSettings(project);
-            var held = request.HoldAutomatic ?? old.HoldAutomatic;
-            var oldClass = DeployClasses.Effective(old.DeployClass);
-            var deployClass = request.DeployClass ?? oldClass;
-            var oldQuick = QuickChangeModes.Effective(old.QuickChanges);
-            var quick = request.QuickChanges ?? oldQuick;
-            var oldReleaseBy = BetaReleaseModes.Effective(old.BetaReleaseBy, oldClass);
-            var releaseBy = BetaReleaseModes.Effective(request.BetaReleaseBy ?? oldReleaseBy, deployClass);
-            var oldLimits = old.Limits();
-            var limits = new QuickChangeLimits(request.QuickChangeGoal ?? oldLimits.Goal, request.QuickChangeHoldLine ?? oldLimits.HoldLine);
-            var oldScope = old.QuickScope ?? QuickScopes.Interface;
-            var scope = request.QuickScope ?? oldScope;
-            var saved = new DeploySettingsResponse(deployClass, held, quick, releaseBy, limits.Goal, limits.HoldLine) { QuickScope = scope };
-            if (oldClass == deployClass && old.HoldAutomatic == held && oldQuick == quick && oldReleaseBy == releaseBy
-                && oldScope == scope && oldLimits == limits) return saved;
-
-            var entry = new DeployAuditEntry(now, actor, "deploy-settings-changed", null, null, null,
-                $"Deploy class {oldClass} to {deployClass}. Automatic hold {old.HoldAutomatic} to {held}. "
-                + $"Quick changes {oldQuick} to {quick}. Quick scope {oldScope} to {scope}. Beta release by {oldReleaseBy} to {releaseBy}. "
-                + $"Quick change goal {oldLimits.Goal} to {limits.Goal}. Hold line {oldLimits.HoldLine} to {limits.HoldLine}.");
-            WriteSettings(project, new(deployClass, held, [.. old.Changes, entry], quick, releaseBy, limits.Goal, limits.HoldLine, scope));
-            return saved;
-        }
-    }
-
-    private void WriteSettings(string project, StoredDeploySettings settings)
-    {
-        var root = ProjectRoot(project);
-        Directory.CreateDirectory(root);
-        var path = Path.Combine(root, "deploy-settings.json");
-        var temporary = WriteFlushed(path, settings);
-        try { File.Move(temporary, path, overwrite: true); }
-        finally { File.Delete(temporary); }
-    }
+            if (old == saved) return null;
+            return new DeployAuditEntry(now, actor, "deploy-settings-changed", null, null, null,
+                $"Deploy class {old.DeployClass} to {saved.DeployClass}. Automatic hold {old.HoldAutomatic} to {saved.HoldAutomatic}. "
+                + $"Quick changes {old.QuickChanges} to {saved.QuickChanges}. Quick scope {old.QuickScope} to {saved.QuickScope}. "
+                + $"Beta release by {old.BetaReleaseBy} to {saved.BetaReleaseBy}. "
+                + $"Quick change goal {old.QuickChangeGoal} to {saved.QuickChangeGoal}. Hold line {old.QuickChangeHoldLine} to {saved.QuickChangeHoldLine}.");
+        });
 
     /// <summary>Newest first, including settings changes committed with the settings.</summary>
     public IReadOnlyList<DeployAuditEntry> ReadAudit(string project, int limit)
@@ -315,7 +284,7 @@ public sealed class DeployStore
         var path = Path.Combine(ProjectRoot(project), "audit.jsonl");
         lock (_auditGate)
         {
-            var settings = LoadSettings(project).Changes.Reverse();
+            var settings = _settings.DeploymentAudit(project).Reverse();
             var runs = File.Exists(path)
                 ? File.ReadLines(path).Where(line => line.Length > 0)
                     .Select(line => JsonSerializer.Deserialize<DeployAuditEntry>(line, _line)!).Reverse()

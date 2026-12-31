@@ -6,10 +6,8 @@ using AgentStudio.TaskServer.Contracts;
 namespace AgentStudio.Projects;
 
 /// <summary>
-/// Per-project preferences that persist across restarts (auto-commit toggle today;
-/// future per-project flags fit here too). Stored as a single JSON map next to
-/// the task repository; falls back to LocalAppData when the repository path is
-/// not configured so the file always lives on a writable disk.
+/// Owns the installation catalogue, sparse overrides and project-local preferences. Reads
+/// resolve inherited settings. Writers publish the complete installation in one replacement.
 /// </summary>
 public partial class ProjectSettingsService
 {
@@ -25,10 +23,20 @@ public partial class ProjectSettingsService
     public ProjectSettingsService(
         ILogger<ProjectSettingsService> logger,
         IConfiguration config,
-        IAtomicJsonFileWriter? fileWriter = null)
+        IAtomicJsonFileWriter? fileWriter = null,
+        ProjectRegistry? projects = null,
+        WorkspaceSettingsService? workspaces = null,
+        CliQuotaWaitPolicyService? quota = null,
+        IHttpContextAccessor? http = null,
+        TimeProvider? clock = null)
     {
         _logger = logger;
         _config = config;
+        _projects = projects;
+        _workspaces = workspaces;
+        _quota = quota;
+        _http = http;
+        _clock = clock ?? TimeProvider.System;
         _fileWriter = fileWriter ?? new AtomicJsonFileWriter();
     }
 
@@ -43,29 +51,25 @@ public partial class ProjectSettingsService
     /// </summary>
     public long Version
     {
-        get { lock (_lock) return _version; }
+        get { EnsureLoaded(); lock (_lock) return _version; }
     }
 
     public ProjectSettings Get(string projectName)
     {
         EnsureLoaded();
-        lock (_lock)
-        {
-            var resolved = ResolveAliasLocked(projectName);
-            return _cache.TryGetValue(resolved, out var s)
-                ? ProjectExecutionPolicy.Migrate(s)
-                : ProjectExecutionPolicy.Migrate(new ProjectSettings());
-        }
+        var workspace = WorkspaceFor(projectName);
+        lock (_lock) return EffectiveLocked(ResolveAliasLocked(projectName), workspace);
     }
 
     public Dictionary<string, ProjectSettings> GetAll()
     {
         EnsureLoaded();
+        var projects = ProjectNames();
+        var workspaces = projects.ToDictionary(name => name, WorkspaceFor, StringComparer.OrdinalIgnoreCase);
         lock (_lock)
         {
-            return _cache.ToDictionary(
-                kv => kv.Key,
-                kv => ProjectExecutionPolicy.Migrate(kv.Value),
+            return _cache.Keys.Union(projects, StringComparer.OrdinalIgnoreCase).ToDictionary(
+                key => key, key => EffectiveLocked(key, workspaces.GetValueOrDefault(key)),
                 StringComparer.OrdinalIgnoreCase);
         }
     }
@@ -275,8 +279,8 @@ public partial class ProjectSettingsService
         {
             var key = ResolveAliasLocked(projectName);
             var current = _cache.TryGetValue(key, out var s) ? s : new ProjectSettings();
-            _cache[key] = current with { CrashRecoveryEnabled = enabled };
-            Persist();
+            SaveOwnLocked(key, current with { CrashRecoveryEnabled = enabled },
+                nameof(ProjectSettings.CrashRecoveryEnabled));
         }
     }
 
@@ -312,8 +316,8 @@ public partial class ProjectSettingsService
         {
             var key = ResolveAliasLocked(projectName);
             var current = _cache.TryGetValue(key, out var s) ? s : new ProjectSettings();
-            _cache[key] = current with { AutomaticFailureContinuationsEnabled = enabled };
-            Persist();
+            SaveOwnLocked(key, current with { AutomaticFailureContinuationsEnabled = enabled },
+                nameof(ProjectSettings.AutomaticFailureContinuationsEnabled));
         }
     }
 
@@ -324,12 +328,12 @@ public partial class ProjectSettingsService
         {
             var key = ResolveAliasLocked(projectName);
             var current = _cache.TryGetValue(key, out var value) ? value : new ProjectSettings();
-            _cache[key] = current with
+            SaveOwnLocked(key, current with
             {
                 MaxDeliveredReviewRounds = Math.Clamp(maxDeliveredReviewRounds, 1, 20),
                 MaxAutoReissueAttempts = Math.Clamp(maxAutoReissueAttempts, 0, 20),
-            };
-            Persist();
+            },
+                nameof(ProjectSettings.MaxDeliveredReviewRounds), nameof(ProjectSettings.MaxAutoReissueAttempts));
         }
     }
 
@@ -342,8 +346,8 @@ public partial class ProjectSettingsService
         {
             var key = ResolveAliasLocked(projectName);
             var current = _cache.TryGetValue(key, out var value) ? value : new ProjectSettings();
-            _cache[key] = current with { CodingEmergencyLimitSeconds = seconds };
-            Persist();
+            SaveOwnLocked(key, current with { CodingEmergencyLimitSeconds = seconds },
+                nameof(ProjectSettings.CodingEmergencyLimitSeconds));
         }
     }
 
@@ -436,8 +440,8 @@ public partial class ProjectSettingsService
         {
             var key = ResolveAliasLocked(projectName);
             var current = _cache.TryGetValue(key, out var value) ? value : new ProjectSettings();
-            _cache[key] = current with { BatchGate = options };
-            Persist();
+            SaveOwnLocked(key, current with { BatchGate = options },
+                nameof(ProjectSettings.BatchGate));
         }
     }
 
@@ -469,8 +473,8 @@ public partial class ProjectSettingsService
         {
             var key = ResolveAliasLocked(projectName);
             var current = _cache.TryGetValue(key, out var s) ? s : new ProjectSettings();
-            _cache[key] = current with { IntegrationGateReviewReuse = enabled };
-            Persist();
+            SaveOwnLocked(key, current with { IntegrationGateReviewReuse = enabled },
+                nameof(ProjectSettings.IntegrationGateReviewReuse));
         }
     }
 
@@ -520,8 +524,8 @@ public partial class ProjectSettingsService
         {
             var key = ResolveAliasLocked(projectName);
             var current = _cache.TryGetValue(key, out var s) ? s : new ProjectSettings();
-            _cache[key] = current with { AutoPushStrategy = normalized };
-            Persist();
+            SaveOwnLocked(key, current with { AutoPushStrategy = normalized },
+                nameof(ProjectSettings.AutoPushStrategy));
         }
     }
 
@@ -538,8 +542,8 @@ public partial class ProjectSettingsService
         {
             var key = ResolveAliasLocked(projectName);
             var current = _cache.TryGetValue(key, out var s) ? s : new ProjectSettings();
-            _cache[key] = current with { MaxParallelism = clamped };
-            Persist();
+            SaveOwnLocked(key, current with { MaxParallelism = clamped },
+                nameof(ProjectSettings.MaxParallelism));
         }
         _logger.LogInformation("Max parallelism set to {Max} for project {Project}", clamped, projectName);
     }
@@ -610,7 +614,7 @@ public partial class ProjectSettingsService
                 : null;
             if (remoteExecutionEnabled == false)
                 resolvedLocation = ExecutionLocations.Local;
-            _cache[key] = current with
+            SaveOwnLocked(key, current with
             {
                 PickupMode = resolvedPickup,
                 ExecutionLocation = resolvedLocation,
@@ -619,8 +623,9 @@ public partial class ProjectSettingsService
                 ExecutionRunner = disabledLegacyRunner
                                   ?? (resolvedLocation == ExecutionLocations.Local ? null : resolvedLocation),
                 RemoteExecutionEnabled = resolvedLocation != ExecutionLocations.Local,
-            };
-            Persist();
+            },
+                pickupMode is null ? null : nameof(ProjectSettings.PickupMode),
+                executionLocation is null && remoteExecutionEnabled != false ? null : nameof(ProjectSettings.ExecutionLocation));
         }
         _logger.LogInformation(
             "project-execution-settings project={Project} pickupMode={PickupMode} executionLocation={ExecutionLocation}",
@@ -697,9 +702,29 @@ public partial class ProjectSettingsService
             // casing in a case-insensitive dictionary.
             _cache.Remove(current);
             _cache[current] = settings;
+            var priorInstallation = _installation;
+            var before = _own;
+            _own = new(before, StringComparer.OrdinalIgnoreCase);
+            var prior = _own.GetValueOrDefault(previous);
+            if (renamed)
+            {
+                _own.Remove(previous);
+                var audit = new Dictionary<string, List<AgentStudio.Deploy.DeployAuditEntry>>(
+                    _installation.DeployAudit, StringComparer.OrdinalIgnoreCase);
+                if (audit.Remove(previous, out var changes)) audit[current] = changes;
+                _installation = _installation with { DeployAudit = audit };
+            }
+            var pins = _own[current] = prior is null ? new() : new(prior);
+            if (updateExecutionRunner)
+            {
+                pins["executionLocation"] = JsonSerializer.SerializeToElement(settings.ExecutionLocation);
+                pins["pickupMode"] = JsonSerializer.SerializeToElement(settings.PickupMode);
+            }
             try { PersistStrict(); }
             catch
             {
+                _own = before;
+                _installation = priorInstallation;
                 _cache = cacheBefore;
                 throw;
             }
@@ -708,7 +733,7 @@ public partial class ProjectSettingsService
             _logger.LogInformation(
                 "project-settings-rekeyed previous={Previous} current={Current} runnerUpdated={RunnerUpdated}",
                 previous, current, updateExecutionRunner);
-            return settings;
+            return EffectiveLocked(current, null);
         }
     }
 
@@ -723,13 +748,13 @@ public partial class ProjectSettingsService
         {
             var key = ResolveAliasLocked(projectName);
             var current = _cache.TryGetValue(key, out var value) ? value : new ProjectSettings();
-            _cache[key] = current with
+            SaveOwnLocked(key, current with
             {
                 MaxReviewConcernRounds = Math.Clamp(maxConcernRounds, 0, 10),
                 ScopedReviewAfterFinding = scopedReviewAfterFinding,
                 ScopedReviewMaximumDeltaFiles = Math.Clamp(scopedReviewMaximumDeltaFiles, 0, 1000),
-            };
-            Persist();
+            },
+                nameof(ProjectSettings.MaxReviewConcernRounds), nameof(ProjectSettings.ScopedReviewAfterFinding), nameof(ProjectSettings.ScopedReviewMaximumDeltaFiles));
         }
     }
 
@@ -740,8 +765,8 @@ public partial class ProjectSettingsService
         {
             var key = ResolveAliasLocked(projectName);
             var current = _cache.TryGetValue(key, out var value) ? value : new ProjectSettings();
-            _cache[key] = current with { RequireDifferentReviewHost = required };
-            Persist();
+            SaveOwnLocked(key, current with { RequireDifferentReviewHost = required },
+                nameof(ProjectSettings.RequireDifferentReviewHost));
         }
     }
 
@@ -769,8 +794,8 @@ public partial class ProjectSettingsService
                 CauseBreakerCardThreshold = thresholds.Cards,
                 CauseBreakerWindowHours = (int)thresholds.Window.TotalHours,
             };
-            _cache[key] = updated;
-            Persist();
+            SaveOwnLocked(key, updated,
+                nameof(ProjectSettings.CauseBreakerEnabled), nameof(ProjectSettings.CauseBreakerAttemptThreshold), nameof(ProjectSettings.CauseBreakerCardThreshold), nameof(ProjectSettings.CauseBreakerWindowHours));
             _logger.LogInformation(
                 "cause-breaker-settings project={Project} enabled={Enabled} attempts={Attempts} cards={Cards} windowHours={WindowHours}",
                 key, enabled, updated.CauseBreakerAttemptThreshold, updated.CauseBreakerCardThreshold,
@@ -1125,6 +1150,11 @@ public partial class ProjectSettingsService
             var key = ResolveAliasLocked(projectName);
             var current = _cache.TryGetValue(key, out var s) ? s : new ProjectSettings();
             var isUser = string.Equals(source, "user", StringComparison.OrdinalIgnoreCase);
+            // Applying an inherited setting can trigger the runner's persistence callback.
+            // That acknowledgement must not turn a follower into an override.
+            if (!isUser && _own.GetValueOrDefault(key)?.ContainsKey("pickupMode") != true
+                && PickupModes.FromRunnerMode(mode) == EffectiveLocked(key, null).PickupMode)
+                return;
             // Legacy-record backfill: entries written before DesiredRunnerMode
             // existed carry the operator's intent only in RunnerMode. A
             // system-sourced flip is about to overwrite that mirror — and the
@@ -1136,13 +1166,13 @@ public partial class ProjectSettingsService
             var desired = current.DesiredRunnerMode;
             if (!isUser && string.IsNullOrWhiteSpace(desired) && !string.IsNullOrWhiteSpace(current.RunnerMode))
                 desired = current.RunnerMode;
-            _cache[key] = current with
+            SaveOwnLocked(key, current with
             {
                 RunnerMode = mode,
                 DesiredRunnerMode = isUser ? mode : desired,
                 PickupMode = PickupModes.FromRunnerMode(mode),
-            };
-            Persist();
+            },
+                nameof(ProjectSettings.PickupMode));
         }
     }
 
@@ -1216,8 +1246,8 @@ public partial class ProjectSettingsService
         {
             var key = ResolveAliasLocked(projectName);
             var current = _cache.TryGetValue(key, out var s) ? s : new ProjectSettings();
-            _cache[key] = current with { BriefCheck = setting };
-            Persist();
+            SaveOwnLocked(key, current with { BriefCheck = setting },
+                nameof(ProjectSettings.BriefCheck));
         }
     }
 
@@ -1270,26 +1300,26 @@ public partial class ProjectSettingsService
     }
 
     public void SetAcceptanceRail(string projectName, bool enabled)
-        => UpdateStrict(projectName, current => current with { AcceptanceRailMayAccept = enabled });
+        => UpdateStrict(projectName, current => current with { AcceptanceRailMayAccept = enabled }, nameof(ProjectSettings.AcceptanceRailMayAccept));
 
     public void SetReleaseAfterGreenDeploy(string projectName, bool enabled)
-        => UpdateStrict(projectName, current => current with { ReleaseAfterGreenDeploy = enabled });
+        => UpdateStrict(projectName, current => current with { ReleaseAfterGreenDeploy = enabled }, nameof(ProjectSettings.ReleaseAfterGreenDeploy));
 
     public void SetVoiceConversation(string projectName, bool enabled)
-        => UpdateStrict(projectName, current => current with { VoiceConversation = enabled });
+        => UpdateStrict(projectName, current => current with { VoiceConversation = enabled }, nameof(ProjectSettings.VoiceConversation));
 
     public void SetReadMorningRoundAloud(string projectName, bool enabled)
-        => UpdateStrict(projectName, current => current with { ReadMorningRoundAloud = enabled });
+        => UpdateStrict(projectName, current => current with { ReadMorningRoundAloud = enabled }, nameof(ProjectSettings.ReadMorningRoundAloud));
 
     public void SetDailyUpdateAloud(string projectName, bool enabled)
-        => UpdateStrict(projectName, current => current with { DailyUpdateAloud = enabled });
+        => UpdateStrict(projectName, current => current with { DailyUpdateAloud = enabled }, nameof(ProjectSettings.DailyUpdateAloud));
 
     /// <summary>Null removes the measure of success.</summary>
     public void SetSuccessMeasure(string projectName, SuccessMeasure? measure)
         => UpdateStrict(projectName, current => current with { SuccessMeasure = measure });
 
     /// <summary>Keeps the previous settings when the write fails, and lets the caller see the failure.</summary>
-    private void UpdateStrict(string projectName, Func<ProjectSettings, ProjectSettings> update)
+    private void UpdateStrict(string projectName, Func<ProjectSettings, ProjectSettings> update, string? property = null)
     {
         EnsureLoaded();
         lock (_lock)
@@ -1298,6 +1328,11 @@ public partial class ProjectSettingsService
             var existed = _cache.TryGetValue(key, out var previous);
             var current = previous ?? new ProjectSettings();
             var updated = update(current);
+            if (property is not null)
+            {
+                SaveOwnLocked(key, updated, property);
+                return;
+            }
             if (updated == current) return;
             _cache[key] = updated;
             try { PersistStrict(); }
@@ -1307,7 +1342,6 @@ public partial class ProjectSettingsService
                 else _cache.Remove(key);
                 throw;
             }
-            _version++;
         }
     }
 
@@ -1319,8 +1353,8 @@ public partial class ProjectSettingsService
         {
             var key = ResolveAliasLocked(projectName);
             var current = _cache.TryGetValue(key, out var s) ? s : new ProjectSettings();
-            _cache[key] = current with { AutonomyLevel = clamped };
-            Persist();
+            SaveOwnLocked(key, current with { AutonomyLevel = clamped },
+                nameof(ProjectSettings.AutonomyLevel));
         }
         _logger.LogInformation("Autonomy level set to {Level} for project {Project}", clamped, projectName);
     }
@@ -1340,12 +1374,12 @@ public partial class ProjectSettingsService
         {
             var key = ResolveAliasLocked(projectName);
             var current = _cache.TryGetValue(key, out var s) ? s : new ProjectSettings();
-            _cache[key] = current with
+            SaveOwnLocked(key, current with
             {
                 WaitOnQuotaEnabled = enabled,
                 WaitOnQuotaThresholdMinutes = threshold,
-            };
-            Persist();
+            },
+                nameof(ProjectSettings.WaitOnQuotaEnabled), nameof(ProjectSettings.WaitOnQuotaThresholdMinutes));
         }
         _logger.LogInformation(
             "Project wait-on-quota override set: project={Project} enabled={Enabled} thresholdMinutes={Threshold}",
@@ -1511,7 +1545,6 @@ public partial class ProjectSettingsService
             {
                 if (existed) _cache[key] = current;
                 else _cache.Remove(key);
-                _version--;
                 throw;
             }
         }
@@ -1921,32 +1954,17 @@ public partial class ProjectSettingsService
         lock (_lock)
         {
             if (_loaded) return;
-            _loaded = true;
-            var path = ResolveStorePath();
-            if (path == null || !File.Exists(path)) return;
             try
             {
-                var json = File.ReadAllText(path);
-                var doc = JsonSerializer.Deserialize<Dictionary<string, ProjectSettings>>(
-                    json, new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-                if (doc != null)
-                {
-                    _cache = doc.ToDictionary(
-                        kv => kv.Key,
-                        kv => ProjectExecutionPolicy.Migrate(kv.Value),
-                        StringComparer.OrdinalIgnoreCase);
-                    _version++;
-                    if (MigrateLegacyPipelineSettings())
-                    {
-                        Persist();
-                        _logger.LogInformation(
-                            "Migrated legacy flat pipeline settings to task, bug, and feature types");
-                    }
-                }
+                LoadSettings(ResolveStorePath());
+                _loaded = true;
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "Failed to read project-settings.json — starting with defaults");
+                _cache.Clear();
+                _own.Clear();
+                _logger.LogError(ex, "Unable to load project-settings.json.");
+                throw;
             }
         }
     }
@@ -2008,12 +2026,10 @@ public partial class ProjectSettingsService
     {
         // Every mutation funnels through here, so this is the one place that
         // has to move the version. Callers already hold _lock.
-        _version++;
         var path = ResolveStorePath();
-        if (path == null) return;
         try
         {
-            _fileWriter.Write(path, SerializeCache());
+            WriteInstallation(path);
         }
         catch (Exception ex)
         {
@@ -2075,15 +2091,15 @@ public partial class ProjectSettingsService
         {
             var key = ResolveAliasLocked(projectName);
             var current = _cache.TryGetValue(key, out var settings) ? settings : new ProjectSettings();
-            var oldStrategy = TestingStrategies.Resolve(current);
-            _cache[key] = current with
+            var oldStrategy = TestingStrategies.Resolve(EffectiveLocked(key, null));
+            SaveOwnLocked(key, current with
             {
                 Testing = normalized is null ? null : new ProjectTestingSettings { Strategy = normalized },
-            };
-            Persist();
+            },
+                nameof(ProjectSettings.Testing));
             _logger.LogInformation("Testing strategy set to {Strategy} for project {Project}",
                 normalized ?? $"default ({TestingStrategies.Default})", projectName);
-            return (oldStrategy, TestingStrategies.Resolve(_cache[key]));
+            return (oldStrategy, TestingStrategies.Resolve(EffectiveLocked(key, null)));
         }
     }
 
@@ -2181,10 +2197,9 @@ public partial class ProjectSettingsService
     private void PersistStrict()
     {
         var path = ResolveStorePath();
-        if (path == null) return;
         try
         {
-            _fileWriter.Write(path, SerializeCache());
+            WriteInstallation(path);
         }
         catch (Exception ex)
         {
@@ -2193,14 +2208,6 @@ public partial class ProjectSettingsService
                 $"Could not persist project settings at '{path}'.", ex);
         }
     }
-
-    private string SerializeCache() =>
-        JsonSerializer.Serialize(
-            _cache.ToDictionary(
-                kv => kv.Key,
-                kv => ProjectExecutionPolicy.Migrate(kv.Value),
-                StringComparer.OrdinalIgnoreCase),
-            new JsonSerializerOptions { WriteIndented = true });
 
     private string ResolveAliasLocked(string projectName)
     {
@@ -2229,7 +2236,7 @@ public partial class ProjectSettingsService
         _aliases[previous] = current;
     }
 
-    private string? ResolveStorePath()
+    private string ResolveStorePath()
     {
         var taskRepo = _config["TaskRepository"];
         if (!string.IsNullOrWhiteSpace(taskRepo))

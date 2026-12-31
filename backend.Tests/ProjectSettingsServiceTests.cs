@@ -245,8 +245,11 @@ public sealed class ProjectSettingsServiceTests : IDisposable
 
         using var persisted = System.Text.Json.JsonDocument.Parse(File.ReadAllText(StorePath()));
         var project = persisted.RootElement.GetProperty("legacy");
-        Assert.Equal(expectedPickupMode, project.GetProperty("PickupMode").GetString());
-        Assert.Equal(expectedLocation, project.GetProperty("ExecutionLocation").GetString());
+        Assert.Equal(expectedPickupMode != PickupModes.Manual, project.TryGetProperty("PickupMode", out _));
+        Assert.Equal(expectedLocation != ExecutionLocations.Local, project.TryGetProperty("ExecutionLocation", out _));
+        var reloaded = Build().Get("legacy");
+        Assert.Equal(expectedPickupMode, reloaded.PickupMode);
+        Assert.Equal(expectedLocation, reloaded.ExecutionLocation);
     }
 
     [Fact]
