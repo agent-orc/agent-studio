@@ -1376,6 +1376,7 @@ public static partial class LeaseEndpoints
                     foreach (var task in scanWindow.Skip(scanFrom))
                     {
                         var readyKey = task.Key ?? task.TaskKey ?? task.Id;
+                        Console.Error.WriteLine($"AGT5780-DEBUG loop-enter task={task.Id} model={task.Model} cli={task.CliType}");
                         // AGT-4774: the attempt authority refuses a new lease while
                         // the current attempt owns its completion. Skip the card
                         // instead of offering it and emptying the claim.
@@ -1464,6 +1465,7 @@ public static partial class LeaseEndpoints
                         };
                         var selection = modelSelection.Select(claim);
                         var quotaPlan = selection.Admission;
+                        Console.Error.WriteLine($"AGT5780-DEBUG task={task.Id} requestedCli={requestedCli} requestedModel={requestedModel} outcome={quotaPlan.Outcome} isDeferred={quotaPlan.IsDeferred} model={quotaPlan.Model} reason={quotaPlan.Reason}");
                         var unauthorizedOnHost = !UsesProviderFederation(task.ProjectName, CliTypes.Normalize(requestedCli))
                             && capabilityRegistry.IsProviderUnauthorized(
                             req.RunnerId.Trim(), CliTypes.Normalize(requestedCli));
