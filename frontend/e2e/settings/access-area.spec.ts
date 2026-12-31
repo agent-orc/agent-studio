@@ -132,8 +132,8 @@ async function stubNetworkedOwner(page: Page, hasPasskey = false): Promise<Retur
   // Deploy reporter tokens (AGT-5137): the Owner lists, issues and revokes them.
   await page.route('**/api/instance/deploy/reporter-tokens', route => {
     if (route.request().method() !== 'POST') return json(route, state.reporterTokens);
-    const body = route.request().postDataJSON() as { name: string; expiresAt: string | null };
-    const token = { id: 'rpt_e2e', name: body.name, scopes: ['deploy.report'], createdAt: '2026-12-16T09:00:00Z', createdBy: 'usr_owner',
+    const body = route.request().postDataJSON() as { name: string; expiresAt: string | null; scopes: string[] };
+    const token = { id: 'rpt_e2e', name: body.name, scopes: body.scopes, createdAt: '2026-12-16T09:00:00Z', createdBy: 'usr_owner',
       expiresAt: body.expiresAt, lastUsedAt: null, revokedAt: null };
     state.reporterTokens.push(token);
     return json(route, { token, secret: reporterSecret });
@@ -281,50 +281,66 @@ test('creating an API token asks for the second factor over the form and keeps i
   expect(pageErrors).toEqual([]);
 });
 
-test('Owner issues a deploy reporter token, sees its secret once and revokes another', async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
+test('Owner issues a deploy reporter token for quick changes, sees its secret once and revokes it', async ({ page }) => {
+  const leaks: string[] = [];
+  page.on('console', message => {
+    if (message.text().includes(reporterSecret)) leaks.push(message.type());
+  });
   await stubNetworkedOwner(page);
   const access = await openAccess(page);
   const section = access.getByTestId('access-deploy-reporter-tokens-section');
-  await expect(section.getByTestId('access-deploy-reporter-token-rpt_stage')).toContainText('stage deploy chain');
-
-  await section.getByTestId('access-deploy-reporter-token-open').click();
   const panel = access.getByTestId('access-detail-panel');
-  await panel.getByTestId('access-deploy-reporter-token-name').fill('prod deploy chain');
+  const capture = async (view: string, target: Locator) => {
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      for (const theme of ['light', 'dark'] as const) {
+        await setSettledTheme(page, theme);
+        await target.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
+        expect(await target.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+        await page.screenshot({ path: join(resultDir, view, `after-${width}-${theme}.png`), animations: 'disabled', caret: 'hide' });
+      }
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+  };
+  await expect(section.getByTestId('access-deploy-reporter-token-rpt_stage')).toContainText('stage deploy chain');
+  await section.getByTestId('access-deploy-reporter-token-open').click();
+  const use = panel.getByRole('combobox', { name: 'Use', exact: true });
+  await expect(use).toHaveValue('deploy.report');
+  await use.press('ArrowDown');
+  await expect(use).toHaveValue('quick');
+  await panel.getByTestId('access-deploy-reporter-token-name').fill('studio-quick');
   await panel.getByTestId('access-deploy-reporter-token-expiry').fill('2027-06-30');
+  await use.focus();
+  await capture('form', panel);
   await panel.getByTestId('access-deploy-reporter-token-issue').click();
   const issued = panel.getByTestId('access-deploy-reporter-token-issued');
   await expect(issued).toContainText('This secret is shown only now.');
   await expect(issued.getByTestId('access-deploy-reporter-token-issued-value')).toHaveText(reporterSecret);
-  mkdirSync(resultDir, { recursive: true });
-  for (const theme of ['light', 'dark'] as const) {
-    await setTheme(page, theme);
-    await page.screenshot({ path: join(resultDir, `deploy-reporter-token-issued-${theme}.png`) });
-  }
-
+  await expect(issued).toContainText('STUDIO_QUICK_TOKEN=<secret>');
+  await expect(issued).toContainText('/etc/agent-studio/studio-quick.env');
+  await capture('secret', panel);
   await issued.getByTestId('access-deploy-reporter-token-issued-done').click();
   await expect(page.getByText(reporterSecret)).toHaveCount(0);
   const rows = section.locator('[data-testid^="access-deploy-reporter-token-rpt_"]');
   await expect(rows).toHaveCount(2);
-  await expect(rows.first()).toContainText('prod deploy chain');
+  await expect(rows.first()).toContainText('studio-quick');
   await expect(rows.first()).toContainText('30 Jun 2027');
   await expect(rows.first()).toContainText('Created by Robert');
-  await section.scrollIntoViewIfNeeded();
-  for (const theme of ['light', 'dark'] as const) {
-    await setTheme(page, theme);
-    await page.screenshot({ path: join(resultDir, `deploy-reporter-tokens-section-${theme}.png`) });
-  }
-  await page.setViewportSize({ width: 390, height: 844 });
-  await section.scrollIntoViewIfNeeded();
-  await page.screenshot({ path: join(resultDir, 'deploy-reporter-tokens-section-390px.png') });
-  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(rows.first()).toContainText('Put quick changes live');
+  await expect(rows.last()).toContainText('Report deploys');
+  await capture('list', section);
 
-  await section.getByTestId('access-deploy-reporter-token-revoke-rpt_stage').click();
+  await section.getByTestId('access-deploy-reporter-token-revoke-rpt_e2e').click();
   const dialog = page.getByTestId('confirm-dialog');
-  await expect(dialog).toContainText('Revoke stage deploy chain?');
+  await expect(dialog).toContainText('Revoke studio-quick?');
+  await expect(dialog).toContainText('A quick change that is already live stays live.');
+  await capture('revoke', dialog);
   await dialog.getByRole('button', { name: 'Revoke token' }).click();
   await expect(rows).toHaveCount(1);
-  await expect(section.getByTestId('access-deploy-reporter-token-rpt_stage')).toHaveCount(0);
+  await expect(section.getByTestId('access-deploy-reporter-token-rpt_e2e')).toHaveCount(0);
+  expect(leaks).toEqual([]);
+  expect(await page.evaluate(secret => [localStorage, sessionStorage].some(storage =>
+    JSON.stringify(storage).includes(secret)), reporterSecret)).toBe(false);
 });
 
 test('Owner sees factor changes and verifies the current factor before replacement', async ({ page }) => {

@@ -11,6 +11,6 @@
               [attr.aria-label]="'Revoke ' + row.name" [disabled]="reporters.busy()" (click)="revoke(row)">Revoke</button>
     </ng-template>
     <app-empty-state gridEmpty [compact]="true" title="No deploy reporter tokens"
-                     body="Issue one for the deploy chain, so each deploy reports its start, steps and end to the Production view." />
+                     body="Issue a token for the deploy chain or for studio-quick." />
   </app-data-grid>
 </div>

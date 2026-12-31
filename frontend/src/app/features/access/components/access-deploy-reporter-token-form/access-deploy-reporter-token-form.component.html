@@ -2,12 +2,26 @@
   <app-secret-reveal testId="access-deploy-reporter-token-issued" [title]="'New deploy reporter token ' + result.token.name" [value]="result.secret"
                      [note]="'This secret is shown only now.' + (result.token.expiresAt ? ' It expires ' + time(result.token.expiresAt) + '.' : '')"
                      copyLabel="Copy secret" (dismissed)="done()">
-    <p class="access-hint">Store it in the file the deploy scripts read. They send it as <code>Authorization: Bearer</code> to <code>/api/instance/deploy/runs</code>.</p>
+    @if (result.token.scopes[0] === 'quick') {
+      <p class="access-hint">On the Studio host, save <code>STUDIO_QUICK_TOKEN=&lt;secret&gt;</code> in
+        <code>/etc/agent-studio/studio-quick.env</code>. Replace <code>&lt;secret&gt;</code> with the value above. Only root may read this file.</p>
+    } @else {
+      <p class="access-hint">Store it in the file the deploy scripts read. They send it as <code>Authorization: Bearer</code> to <code>/api/instance/deploy/runs</code>.</p>
+    }
   </app-secret-reveal>
 } @else {
   <div class="access-form" data-testid="access-deploy-reporter-token-form">
+    <label class="access-field">Use
+      <select #purpose required data-testid="access-deploy-reporter-token-use" aria-describedby="reporter-use-hint"
+              [disabled]="reporters.busy()" (change)="use.set(uses[purpose.selectedIndex])">
+        @for (option of uses; track option.scope) {
+          <option [value]="option.scope" [selected]="option.scope === use().scope">{{ option.label }}</option>
+        }
+      </select>
+    </label>
+    <p class="access-hint" id="reporter-use-hint">{{ use().hint }}</p>
     <label class="access-field">Name
-      <input data-testid="access-deploy-reporter-token-name" autocomplete="off" [attr.maxlength]="nameMax" placeholder="deploy chain on runner-01"
+      <input data-testid="access-deploy-reporter-token-name" autocomplete="off" [attr.maxlength]="nameMax" [placeholder]="use().scope === 'quick' ? 'studio-quick' : 'deploy chain on runner-01'"
              [value]="name()" (input)="name.set($any($event.target).value)" />
     </label>
     <label class="access-field reporter-expiry">Expires on (optional)
@@ -25,6 +39,6 @@
         <span class="access-hint">Issuing the token…</span>
       }
     </div>
-    <p class="access-hint">The token can only report deploys. Without an expiry it works until you revoke it. Studio shows its secret once.</p>
+    <p class="access-hint">Without an expiry it works until you revoke it. Studio shows its secret once.</p>
   </div>
 }

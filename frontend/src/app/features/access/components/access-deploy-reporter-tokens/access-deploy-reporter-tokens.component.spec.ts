@@ -31,7 +31,11 @@ describe('AccessDeployReporterTokensComponent', () => {
     }).compileComponents();
     http = TestBed.inject(HttpTestingController);
     const loaded = TestBed.inject(DeployReporterTokensService).load();
-    http.expectOne(DEPLOY_REPORTER_TOKENS_PATH).flush(reporterTokens());
+    http.expectOne(DEPLOY_REPORTER_TOKENS_PATH).flush(reporterTokens().map(token => {
+      if (token.id === 'rpt_new') return { ...token, scopes: ['quick'] };
+      if (token.id === 'rpt_old') return { ...token, scopes: ['future.scope'] };
+      return token;
+    }));
     await loaded;
     fixture = TestBed.createComponent(AccessDeployReporterTokensComponent);
     fixture.detectChanges();
@@ -62,10 +66,18 @@ describe('AccessDeployReporterTokensComponent', () => {
     expect(rows()[2].textContent).toContain('(expired)');
   });
 
+  it('shows the use of each token and preserves an unknown scope', () => {
+    expect(rows().map(row => row.querySelector('[data-label="Use"]')?.textContent?.trim()))
+      .toEqual(['Put quick changes live', 'Report deploys', 'future.scope']);
+  });
+
   it('revokes after the confirmation with one DELETE and removes one row', async () => {
     byTestId<HTMLButtonElement>('access-deploy-reporter-token-revoke-rpt_mid')!.click();
     await tick();
-    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'Revoke stage chain?', confirmLabel: 'Revoke token', kind: 'danger' }));
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Revoke stage chain?', message: expect.stringContaining('can no longer report deploys'),
+      confirmLabel: 'Revoke token', kind: 'danger',
+    }));
     const request = http.expectOne(`${DEPLOY_REPORTER_TOKENS_PATH}/rpt_mid`);
     expect(request.request.method).toBe('DELETE');
     request.flush(null, { status: 204, statusText: 'No Content' });
@@ -77,6 +89,10 @@ describe('AccessDeployReporterTokensComponent', () => {
     confirm.mockResolvedValueOnce(false);
     byTestId<HTMLButtonElement>('access-deploy-reporter-token-revoke-rpt_new')!.click();
     await settle();
+    expect(confirm).toHaveBeenCalledWith(expect.objectContaining({
+      message: expect.stringContaining('No new quick change goes to Master through Studio until studio-quick has a new token.'),
+    }));
+    expect(confirm.mock.calls[0][0].message).toContain('A quick change that is already live stays live.');
     http.expectNone(`${DEPLOY_REPORTER_TOKENS_PATH}/rpt_new`);
     expect(rows()).toHaveLength(3);
   });
