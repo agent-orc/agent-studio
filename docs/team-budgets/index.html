@@ -741,7 +741,7 @@ main tr .heat{background:color-mix(in srgb,var(--cat-1) calc(var(--v)*.45),var(-
 <h2>Recommendation</h2>
 <div class="callout" data-tone="accent"><h3>One team pool and one weekly limit per member</h3><p>Choose C. Keep the existing token limits on upgrade. The Owner can change the total, allocate a reserve and edit members together. Keep the chief of staff in a proposal role. A saved subscription share needs enough evidence to support a hold.</p></div>
 <h3>Display and limits</h3>
-<p>On the phone, tap the member’s name for detail. On desktop, select a row’s name to open the same view. An 80% warning, a forecast above the limit, a hold for the next question and a missing reading all have text labels. A save above the next call’s maximum can release a held question while the member still shows a forecast warning.</p>
+<p>On the phone, tap the member’s name for detail. On desktop, select a row’s name to open the same view. An 80% warning, a forecast above the limit, a hold for the next question and a missing reading all have text labels. The question stays held until the remaining budget covers its full maximum. The forecast warning can still apply after release.</p>
 <p>Choose Display to switch totals, balances, forecasts, detail, history and the preview. In an edit, Limit unit controls what the system will enforce. The keyboard and phone editor retain the typed value when the display changes. Saving a different unit keeps the same current equivalent unless the Owner changes the amount. Preview both values, remaining reserve, held work and effective period before confirming.</p>
 <p>The three entry points are a single member’s Edit budget, Edit budgets for several people and Edit total for the workspace. An invalid edit stays open. It names the deficit or the amount already used. History records the reason, actor, old and new terms. A project view shows only permitted members. Holding the last USD in two browser tabs still requires an atomic server check in production.</p>
 <p>Preview the shortfall against both the pool and the member. For example, a 200,000-token increase would let a waiting 50,000-token question start, leave 150,000 for the member after settlement at that amount and reduce the unallocated reserve by 200,000. The estimate uses the model mix in Example A.</p>
@@ -946,14 +946,14 @@ main tr .heat{background:color-mix(in srgb,var(--cat-1) calc(var(--v)*.45),var(-
 <figure class="evidence-figure media-breakout">
 <div class="evidence-captures pair"><div class="evidence-capture"><img id="wideView" src="assets/overview-1440-light.png" alt="Weekly member grid"></div><div class="evidence-capture"><img id="phoneView" class="mobile" src="assets/overview-390-light.png" alt="Member list with labelled amounts"></div></div>
 <figcaption><span class="figure-claim" id="claim">The held question appears beside its member.</span><span class="figure-as-of" id="asof"></span></figcaption></figure>
-<details><summary>All original captures by state</summary><p>As of 31 December 2026 for every link. Source is the local Budgets example with invented values, Playwright Chromium, UTC, reduced motion, desktop 1440 × 900 or phone 390 × 844. Select the corresponding state above to compare themes or open one capture below at its original size.</p><ul><li><b>Weekly overview</b> · A held member, a forecast above the limit and the reserve appear together.<br><a href="assets/overview-1440-light.png">1440 light</a> · <a href="assets/overview-390-light.png">390 light</a> · <a href="assets/overview-1440-dark.png">1440 dark</a> · <a href="assets/overview-390-dark.png">390 dark</a></li><li><b>Dollar display</b> · The pool, allocations, reserve, forecast and every member amount use USD.<br><a href="assets/dollars-1440-light.png">1440 light</a> · <a href="assets/dollars-390-light.png">390 light</a> · <a href="assets/dollars-1440-dark.png">1440 dark</a> · <a href="assets/dollars-390-dark.png">390 dark</a></li><li><b>Share display</b> · Each converted amount carries the estimate mark.<br><a href="assets/share-1440-light.png">1440 light</a> · <a href="assets/share-390-light.png">390 light</a> · <a href="assets/share-1440-dark.png">1440 dark</a> · <a href="assets/share-390-dark.png">390 dark</a></li><li><b>Held question</b> · The member detail explains the held question and the next reset.<br><a href="assets/held-1440-light.png">1440 light</a> · <a href="assets/held-390-light.png">390 light</a> · <a href="assets/held-1440-dark.png">1440 dark</a> · <a href="assets/held-390-dark.png">390 dark</a></li><li><b>Member detail</b> · The four purposes reconcile to the member’s recorded use.<br><a href="assets/detail-1440-light.png">1440 light</a> · <a href="assets/detail-390-light.png">390 light</a> · <a href="assets/detail-1440-dark.png">1440 dark</a> · <a href="assets/detail-390-dark.png">390 dark</a></li><li><b>Pool preview</b> · The total change leaves all assigned limits in place and changes the reserve.<br><a href="assets/pool-1440-light.png">1440 light</a> · <a href="assets/pool-390-light.png">390 light</a> · <a href="assets/pool-1440-dark.png">1440 dark</a> · <a href="assets/pool-390-dark.png">390 dark</a></li><li><b>Batch preview</b> · Four editable limits share one reserve preview.<br><a href="assets/batch-1440-light.png">1440 light</a> · <a href="assets/batch-390-light.png">390 light</a> · <a href="assets/batch-1440-dark.png">1440 dark</a> · <a href="assets/batch-390-dark.png">390 dark</a></li><li><b>Dollar limit</b> · The editor shows a dollar input with a token preview.<br><a href="assets/money-limit-1440-light.png">1440 light</a> · <a href="assets/money-limit-390-light.png">390 light</a> · <a href="assets/money-limit-1440-dark.png">1440 dark</a> · <a href="assets/money-limit-390-dark.png">390 dark</a></li><li><b>Share limit</b> · The entered unit is share while the preview uses USD.<br><a href="assets/quota-limit-1440-light.png">1440 light</a> · <a href="assets/quota-limit-390-light.png">390 light</a> · <a href="assets/quota-limit-1440-dark.png">1440 dark</a> · <a href="assets/quota-limit-390-dark.png">390 dark</a></li><li><b>Excess allocation</b> · A shortfall disables the batch action and names the amount needed.<br><a href="assets/over-1440-light.png">1440 light</a> · <a href="assets/over-390-light.png">390 light</a> · <a href="assets/over-1440-dark.png">1440 dark</a> · <a href="assets/over-390-dark.png">390 dark</a></li><li><b>Below recorded use</b> · A limit below recorded use blocks the save.<br><a href="assets/below-1440-light.png">1440 light</a> · <a href="assets/below-390-light.png">390 light</a> · <a href="assets/below-1440-dark.png">1440 dark</a> · <a href="assets/below-390-dark.png">390 dark</a></li><li><b>Applied change</b> · The question can resume and the reserve decreases.<br><a href="assets/saved-1440-light.png">1440 light</a> · <a href="assets/saved-390-light.png">390 light</a> · <a href="assets/saved-1440-dark.png">1440 dark</a> · <a href="assets/saved-390-dark.png">390 dark</a></li><li><b>Two members</b> · Two changes take effect together while their net transfer preserves reserve.<br><a href="assets/transfer-1440-light.png">1440 light</a> · <a href="assets/transfer-390-light.png">390 light</a> · <a href="assets/transfer-1440-dark.png">1440 dark</a> · <a href="assets/transfer-390-dark.png">390 dark</a></li><li><b>History</b> · The Owner, date, old and new units, effect and reason appear in history.<br><a href="assets/history-1440-light.png">1440 light</a> · <a href="assets/history-390-light.png">390 light</a> · <a href="assets/history-1440-dark.png">1440 dark</a> · <a href="assets/history-390-dark.png">390 dark</a></li><li><b>Subscription readings</b> · Two sign-ins have distinct reset times and one weekly reference.<br><a href="assets/capacity-1440-light.png">1440 light</a> · <a href="assets/capacity-390-light.png">390 light</a> · <a href="assets/capacity-1440-dark.png">1440 dark</a> · <a href="assets/capacity-390-dark.png">390 dark</a></li><li><b>Old reading</b> · West needs a refresh while the reference stays fixed.<br><a href="assets/stale-1440-light.png">1440 light</a> · <a href="assets/stale-390-light.png">390 light</a> · <a href="assets/stale-1440-dark.png">1440 dark</a> · <a href="assets/stale-390-dark.png">390 dark</a></li><li><b>Share edit held</b> · A stale reading disables the proposed share limit.<br><a href="assets/unavailable-1440-light.png">1440 light</a> · <a href="assets/unavailable-390-light.png">390 light</a> · <a href="assets/unavailable-1440-dark.png">1440 dark</a> · <a href="assets/unavailable-390-dark.png">390 dark</a></li></ul></details>
+<details><summary>All original captures by state</summary><p>As of 31 December 2026 for every link. Source is the local Budgets example with invented values, Playwright Chromium, UTC, reduced motion, desktop 1440 × 900 or phone 390 × 844. Select the corresponding state above to compare themes or open one capture below at its original size.</p><ul><li><b>Weekly overview</b> · A held member, a forecast above the limit and the reserve appear together.<br><a href="assets/overview-1440-light.png">1440 light</a> · <a href="assets/overview-390-light.png">390 light</a> · <a href="assets/overview-1440-dark.png">1440 dark</a> · <a href="assets/overview-390-dark.png">390 dark</a></li><li><b>Dollar display</b> · The pool, allocations, reserve, forecast and every member amount use USD.<br><a href="assets/dollars-1440-light.png">1440 light</a> · <a href="assets/dollars-390-light.png">390 light</a> · <a href="assets/dollars-1440-dark.png">1440 dark</a> · <a href="assets/dollars-390-dark.png">390 dark</a></li><li><b>Share display</b> · Each converted amount carries the estimate mark.<br><a href="assets/share-1440-light.png">1440 light</a> · <a href="assets/share-390-light.png">390 light</a> · <a href="assets/share-1440-dark.png">1440 dark</a> · <a href="assets/share-390-dark.png">390 dark</a></li><li><b>Held question</b> · The member detail shows the cost of the question and when the budget resets.<br><a href="assets/held-1440-light.png">1440 light</a> · <a href="assets/held-390-light.png">390 light</a> · <a href="assets/held-1440-dark.png">1440 dark</a> · <a href="assets/held-390-dark.png">390 dark</a></li><li><b>Member detail</b> · The four purposes reconcile to the member’s recorded use.<br><a href="assets/detail-1440-light.png">1440 light</a> · <a href="assets/detail-390-light.png">390 light</a> · <a href="assets/detail-1440-dark.png">1440 dark</a> · <a href="assets/detail-390-dark.png">390 dark</a></li><li><b>Pool preview</b> · The total change leaves all assigned limits in place and changes the reserve.<br><a href="assets/pool-1440-light.png">1440 light</a> · <a href="assets/pool-390-light.png">390 light</a> · <a href="assets/pool-1440-dark.png">1440 dark</a> · <a href="assets/pool-390-dark.png">390 dark</a></li><li><b>Batch preview</b> · Four editable limits share one reserve preview.<br><a href="assets/batch-1440-light.png">1440 light</a> · <a href="assets/batch-390-light.png">390 light</a> · <a href="assets/batch-1440-dark.png">1440 dark</a> · <a href="assets/batch-390-dark.png">390 dark</a></li><li><b>Dollar limit</b> · The editor shows a dollar input with a token preview.<br><a href="assets/money-limit-1440-light.png">1440 light</a> · <a href="assets/money-limit-390-light.png">390 light</a> · <a href="assets/money-limit-1440-dark.png">1440 dark</a> · <a href="assets/money-limit-390-dark.png">390 dark</a></li><li><b>Share limit</b> · The entered unit is share while the preview uses USD.<br><a href="assets/quota-limit-1440-light.png">1440 light</a> · <a href="assets/quota-limit-390-light.png">390 light</a> · <a href="assets/quota-limit-1440-dark.png">1440 dark</a> · <a href="assets/quota-limit-390-dark.png">390 dark</a></li><li><b>Excess allocation</b> · A shortfall disables the batch action and names the amount needed.<br><a href="assets/over-1440-light.png">1440 light</a> · <a href="assets/over-390-light.png">390 light</a> · <a href="assets/over-1440-dark.png">1440 dark</a> · <a href="assets/over-390-dark.png">390 dark</a></li><li><b>Below recorded use</b> · A limit below recorded use blocks the save.<br><a href="assets/below-1440-light.png">1440 light</a> · <a href="assets/below-390-light.png">390 light</a> · <a href="assets/below-1440-dark.png">1440 dark</a> · <a href="assets/below-390-dark.png">390 dark</a></li><li><b>Applied change</b> · The question can resume and the reserve decreases.<br><a href="assets/saved-1440-light.png">1440 light</a> · <a href="assets/saved-390-light.png">390 light</a> · <a href="assets/saved-1440-dark.png">1440 dark</a> · <a href="assets/saved-390-dark.png">390 dark</a></li><li><b>Two members</b> · Two changes take effect together while their net transfer preserves reserve.<br><a href="assets/transfer-1440-light.png">1440 light</a> · <a href="assets/transfer-390-light.png">390 light</a> · <a href="assets/transfer-1440-dark.png">1440 dark</a> · <a href="assets/transfer-390-dark.png">390 dark</a></li><li><b>Partial increase preview</b> · The editor allows the increase and shows the remaining gap before saving.<br><a href="assets/short-preview-1440-light.png">1440 light</a> · <a href="assets/short-preview-390-light.png">390 light</a> · <a href="assets/short-preview-1440-dark.png">1440 dark</a> · <a href="assets/short-preview-390-dark.png">390 dark</a></li><li><b>Partial increase</b> · Ivo has 30,000 tokens left and still needs 20,000 more for the question.<br><a href="assets/short-1440-light.png">1440 light</a> · <a href="assets/short-390-light.png">390 light</a> · <a href="assets/short-1440-dark.png">1440 dark</a> · <a href="assets/short-390-dark.png">390 dark</a></li><li><b>Exact increase</b> · With 50,000 tokens left, the question fits even though the forecast exceeds the limit.<br><a href="assets/exact-1440-light.png">1440 light</a> · <a href="assets/exact-390-light.png">390 light</a> · <a href="assets/exact-1440-dark.png">1440 dark</a> · <a href="assets/exact-390-dark.png">390 dark</a></li><li><b>Partial transfer</b> · A transfer from Mira leaves Ivo 10,000 tokens short and keeps the reserve at 370,000.<br><a href="assets/partial-1440-light.png">1440 light</a> · <a href="assets/partial-390-light.png">390 light</a> · <a href="assets/partial-1440-dark.png">1440 dark</a> · <a href="assets/partial-390-dark.png">390 dark</a></li><li><b>New week</b> · Weekly use resets to zero and the question fits the renewed limit.<br><a href="assets/week-1440-light.png">1440 light</a> · <a href="assets/week-390-light.png">390 light</a> · <a href="assets/week-1440-dark.png">1440 dark</a> · <a href="assets/week-390-dark.png">390 dark</a></li><li><b>Question removed</b> · Removing the question ends the hold and preserves the 1,000,000 tokens already used.<br><a href="assets/removed-1440-light.png">1440 light</a> · <a href="assets/removed-390-light.png">390 light</a> · <a href="assets/removed-1440-dark.png">1440 dark</a> · <a href="assets/removed-390-dark.png">390 dark</a></li><li><b>History</b> · The Owner, date, old and new units, effect and reason appear in history.<br><a href="assets/history-1440-light.png">1440 light</a> · <a href="assets/history-390-light.png">390 light</a> · <a href="assets/history-1440-dark.png">1440 dark</a> · <a href="assets/history-390-dark.png">390 dark</a></li><li><b>Subscription readings</b> · Two sign-ins have distinct reset times and one weekly reference.<br><a href="assets/capacity-1440-light.png">1440 light</a> · <a href="assets/capacity-390-light.png">390 light</a> · <a href="assets/capacity-1440-dark.png">1440 dark</a> · <a href="assets/capacity-390-dark.png">390 dark</a></li><li><b>Old reading</b> · West needs a refresh while the reference stays fixed.<br><a href="assets/stale-1440-light.png">1440 light</a> · <a href="assets/stale-390-light.png">390 light</a> · <a href="assets/stale-1440-dark.png">1440 dark</a> · <a href="assets/stale-390-dark.png">390 dark</a></li><li><b>Share edit held</b> · A stale reading disables the proposed share limit.<br><a href="assets/unavailable-1440-light.png">1440 light</a> · <a href="assets/unavailable-390-light.png">390 light</a> · <a href="assets/unavailable-1440-dark.png">1440 dark</a> · <a href="assets/unavailable-390-dark.png">390 dark</a></li></ul></details>
 <p>Use member names for purpose detail, then Overview to return. A reset discards the demonstration history. The held question appears beside its member. Editing a 12% limit in the USD display previews the new maximum and reserve together.</p><p>As of 31 December 2026. Each image above comes from the embedded example in Chromium with invented data and Studio’s semantic colour, spacing and type values from <code>frontend/projects/studio-ui/src/styles/_tokens-semantic.scss</code>. Each capture covers the complete Budgets panel at the named viewport. The header and example instructions sit outside the panel.</p></section>
 
 <section id="boundaries"><h2>Ownership and rollout</h2>
 <p>Keep one policy per activation instance. The Owner sees all projects in the workspace and a separate installation subtotal. Preserve every tighter installation cap. The installation Owner can lower a role limit within its own scope. The role and workspace permissions still decide who can request a session.</p>
 <p>On first read, show the existing token pool and the effective token allowance, including past transfers. Keep the hire estimate and its team approval threshold as recruiting terms. Make the imported values read-only until reconciliation covers pool-only work. Read the stored fields on older hosts and deploy the reader to all hosts before enabling new writes. A restart can replay the import without spending twice.</p>
 <p>Work with one pending revision in an editor. Save pool and edits as a batch, reject an obsolete version with a fresh preview and require a reason. Proposed transfers can use only the donor’s unspent, unreserved amount. Record the accepted reason and the recipient’s native amount. Leaving the display or switching themes cannot commit changes.</p>
-<p>The production view adds warnings, retained change records and queue recovery. The example uses a fixed date, model mix and readings. It simulates a save in memory. Edit total changes the pool within the example reference. To try a transfer after the suggested release, change the held member’s share to 11% and the second member’s tokens to 1,100,000 in one batch. The reserve stays at 200,000 tokens.</p>
+<p>The production view adds warnings, retained change records and queue recovery. The example uses a fixed model mix and readings. It simulates a save in memory. Edit total changes the pool within the example reference. Try raising Ivo’s limit to 1,030,000 tokens. His question still needs 20,000 more. In Edit budgets, move 20,000 from Mira to Ivo to cover the gap. From Ivo’s detail, start the next week to check the question against fresh limits or remove the question to cancel it without spending.</p>
 </section>
 <section id="open-decisions" data-document-section="open-decisions" data-concept-section="open-decisions"><h2>Open decisions</h2><p>Each first option is a working recommendation. Record an alternative wherever its trade-off fits the team better.</p>
 <div class="decision" data-decision-id="measure" data-decision-kind="single" data-decision-label="What should a limit protect?"><h3>D1 · What should a limit protect?</h3>
@@ -1119,18 +1119,22 @@ const roles = ['Support','Quality','Chief of staff','Security'];
 const purposes = ['Reports','Morning round','Goals','Questions'];
 const usage = [[30,10,20,40],[30,20,20,10],[25,10,15,10],[12,6,6,6]];
 const sum = list => list.reduce((total,x)=>total+x,0);
-const spent = usage.map(sum);
+const questionTokens = 50000; // Example maximum for Ivo’s pending question.
 const initial = [100,100,100,60,400];
 // Full precision equivalents for the fixed example mix and the frozen weekly reference.
 const value = [10000,.032,.1];
 const units = ['Tokens','USD','Quota share'];
-let limits, basis, log, view, draft, display, stale, notice, who;
+let limits, basis, log, view, draft, display, stale, notice, who, spent, nextWeek, waiting;
 const fmt = (n,u=display,approx=true)=>{
   const raw = Math.abs(n)<1e-8?0:n*value[u];
-  const v = raw.toLocaleString('en-US',{minimumFractionDigits:u===1?2:0,maximumFractionDigits:u===1?4:3});
+  const digits = Math.abs(raw)>0 && Math.abs(raw)<.001 ? 7 : (u===1?4:3);
+  const v = raw.toLocaleString('en-US',{minimumFractionDigits:u===1?2:0,maximumFractionDigits:digits});
   return (approx && u===2?'≈ ':'')+['','$',''][u]+v+(u===2?'%':'');
 };
 function reset(){
+  nextWeek=false;
+  waiting=true;
+  spent=usage.map(sum);
   limits=initial.slice();
   basis=[0,0,0,0,0];
   display=0;
@@ -1143,14 +1147,35 @@ function reset(){
 const btn=(action,label,cl='')=>`<button type="button" class="${cl}" data-action="${action}">${label}</button>`;
 const group=(key,items,active)=>`<div class="switch" role="group" aria-label="${key}">${items.map((s,i)=>`<button data-action="${key}:${i}" aria-pressed="${active===i}">${s}</button>`).join('')}</div>`;
 const reserve = a=>a[4]-sum(a.slice(0,4));
-const status=(i,a=limits)=>stale && (basis[i]===2||basis[4]===2)?'Reading needed':spent[i]+1e-8>=a[i]?'Held':spent[i]*7/4>a[i]+1e-8?'At risk':'On track';
-const state=(s)=>`<strong class="${s==='Held'||s==='Reading needed'?'stop':s==='At risk'?'warn':''}">${s}</strong>`;
+function missingTokens(a){
+ // The fixed model mix makes both budgets comparable in whole tokens.
+ const available=Math.min(a[0]-spent[0],a[4]-sum(spent));
+ return Math.max(0,questionTokens-Math.round(available*value[0]));
+}
+function shortfall(a){
+ const missing=missingTokens(a);
+ const tokens=fmt(missing/value[0],0)+(missing===1?' token':' tokens');
+ return display===0?tokens:fmt(missing/value[0]);
+}
+function status(i,a=limits,terms=basis){
+ if(i===0 && waiting && missingTokens(a)>0)return 'Held';
+ if(stale && (terms[i]===2||terms[4]===2))return 'Reading needed';
+ if(spent[i]+1e-8>=a[i])return i===0?'Limit reached':'Held';
+ return spent[i]*7/4>a[i]+1e-8?'At risk':'On track';
+}
+function questionStatus(a=limits,terms=basis){
+ if(!waiting)return 'Question removed';
+ if(missingTokens(a)>0)return 'Question held · '+shortfall(a)+' short';
+ return status(0,a,terms)==='Reading needed'?'Question paused · refresh readings':'Question fits';
+}
+const state=(s)=>`<strong class="${s==='Held'||s==='Limit reached'||s==='Reading needed'?'stop':s==='At risk'?'warn':''}">${s}</strong>`;
 const amount=(label,n)=>`<div><small>${label}</small><b>${fmt(n)}</b></div>`;
+const forecast=n=>nextWeek?'<div><small>Forecast</small><b>Too early</b></div>':amount('Forecast',n*7/4);
 function overview(){
   const pool=limits[4], used=sum(spent), free=reserve(limits);
   return `<div class="panel">
   <div class="line"><b>Weekly pool · ${units[display]}</b>${btn('pool','Edit total')}</div>
-  <div class="numbers">${amount('Total',pool)}${amount('Used',used)}${amount('Left',pool-used)}${amount('Forecast',used*7/4)}${amount('Reserve',free)}</div>
+  <div class="numbers">${amount('Total',pool)}${amount('Used',used)}${amount('Left',pool-used)}${forecast(used)}${amount('Reserve',free)}</div>
   <div class="track" aria-label="Pool allocation"><i style="width:${100*used/pool}%"></i><i style="width:${100*(pool-used-free)/pool}%"></i></div>
   <div class="key"><span>Used ${fmt(used)}</span><span>Unspent allocation ${fmt(pool-used-free)}</span><span>Reserve ${fmt(free)}</span></div></div>
   <div class="line bar"><b>Members</b>${btn('edit','Edit budgets','primary')}</div>
@@ -1160,19 +1185,36 @@ function overview(){
    <div data-basis="Limit · ${units[basis[i]]}"><small>Limit</small>${fmt(limits[i])}<small>${basis[i]===2?fmt(limits[i],2,false)+" saved":units[basis[i]]+" limit"}</small></div>
    <div><small>Used</small>${fmt(spent[i])}<div class="track"><i style="width:${100*spent[i]/limits[i]}%"></i></div></div>
    <div><small>Left</small>${fmt(limits[i]-spent[i])}</div>
-   <div><small>Forecast</small>${fmt(spent[i]*7/4)}</div>
-   <div>${state(status(i))}${status(i)==='Held'?'<small>'+(i?'Next report waiting':'Question held · Monday')+'</small>':''}</div>
+   <div><small>Forecast</small>${nextWeek?'Too early':fmt(spent[i]*7/4)}</div>
+   <div>${state(status(i))}${i===0?'<small>'+questionStatus()+'</small>':status(i)==='Held'?'<small>Next report waiting</small>':''}</div>
   </div>`).join('')}</div>
-  <div class="line foot"><span>Forecast uses four days. Limits reset Monday at 00:00 UTC.</span>${btn('capacity','Subscription readings')}</div>`
+  <div class="line foot"><span>${nextWeek?'Forecast available after one full day.':'Forecast uses four days.'} Limits reset Monday at 00:00 UTC.</span>${btn('capacity','Subscription readings')}</div>`
+}
+function explanation(label){
+ if(label==='Held'){
+  const need=who?'Report on hold.':'Question needs '+fmt(questionTokens/value[0])+'. '+shortfall(limits)+' short.';
+  return need+(nextWeek?' Ask the Owner for reserve.':' Ask the Owner for reserve or wait until Monday.');
+ }
+ if(label==='Reading needed')return 'Share limit paused. Refresh subscription readings.';
+ if(label==='At risk')return 'Forecast exceeds the limit. Review the reserve.';
+ if(label==='Limit reached')return 'No weekly budget left.';
+ return 'Weekly limit in '+units[basis[who]];
+}
+function questionRow(){
+ const label=waiting?'Question · '+fmt(questionTokens/value[0]):'Question removed';
+ const outcome=waiting && status(0)!=='Held'?'<small>'+questionStatus()+'</small>':'';
+ return `<div class="line"><span>${label}${outcome}</span>
+ <div class="unit">${nextWeek?'':btn('week','Start next week')}${waiting?btn('remove','Remove question'):''}</div></div>`;
 }
 function detail(){
  const s=spent[who], cap=limits[who];
  return `<div class="line bar"><b>${people[who]} · ${roles[who]}</b>${btn('single','Edit budget','primary')}</div>
- <div class="panel"><div class="numbers">${amount('Limit',cap)}${amount('Used',s)}${amount('Left',cap-s)}${amount('Forecast',s*7/4)}</div>
- <div class="line">${state(status(who))}<span>${status(who)==='Held'?(who?'Report':'Question')+' on hold. Ask the Owner for reserve or wait until Monday.':status(who)==='Reading needed'?'Share limit paused. Refresh subscription readings.':status(who)==='At risk'?'Forecast exceeds the limit. Review the reserve.':'Weekly limit in '+units[basis[who]]}</span></div></div>
- <div class="bar"><b>Use by purpose</b></div><div class="panel">${purposes.map((p,i)=>`<div class="purpose"><span>${p}</span><div class="track"><i style="width:${usage[who][i]*100/s}%"></i></div><b>${fmt(usage[who][i])}</b></div>`).join('')}</div>
+ <div class="panel"><div class="numbers">${amount('Limit',cap)}${amount('Used',s)}${amount('Left',cap-s)}${forecast(s)}</div>
+ <div class="line">${state(status(who))}<span>${explanation(status(who))}</span></div>
+ ${who===0?questionRow():''}</div>
+ <div class="bar"><b>Use by purpose</b></div><div class="panel">${purposes.map((p,i)=>`<div class="purpose"><span>${p}</span><div class="track"><i style="width:${s?usage[who][i]*100/s:0}%"></i></div><b>${fmt(nextWeek?0:usage[who][i])}</b></div>`).join('')}</div>
  <div class="foot">GPT-6.1 Sol · North and West · Standard requests</div>
- <div class="bar"><b>Latest change</b></div><div class="panel"><div class="line"><span>${esc(log.find(row=>row.who===who)?.reason||'Initial allowance')}<small>Owner · effective this week</small></span>${btn('history','View history')}</div></div>`
+ <div class="bar"><b>Latest change</b></div><div class="panel"><div class="line"><span>${esc(log.find(row=>row.who===who)?.reason||'Initial allowance')}<small>Owner · ${nextWeek?'recurring limit':'effective this week'}</small></span>${btn('history','View history')}</div></div>`
 }
 const native=(v,u)=>Number((v*value[u]).toFixed(8));
 function fields(){
@@ -1194,8 +1236,11 @@ function preview(){
  stale&&(list.some(i=>draft.units[i]===2||basis[i]===2)||basis[4]===2)?'Refresh the reading before setting a quota limit.':
  r< -1e-8?'Allocations exceed the pool by '+fmt(-r)+'. Reduce a limit or edit the total.':
  !list.length?'Change a limit or its unit to see the effect.':!draft.reason.trim()?'Give a reason to save this change.':'';
+ const showQuestion=waiting && list.includes(0) && a[0]>=spent[0] && r>=-1e-8 && (!why || missingTokens(a)>0);
  document.querySelector('#preview').innerHTML= (list.some(i=>draft.units[i]===2||basis[i]===2)?'<div class="line">Estimated share · Monday capacity ±10%. Review at reset.</div>':'')+(why?`<div class="line warn">${why}</div>`:'')+
- (a.every(v=>Number.isFinite(v)&&v>=0&&v<=1000)?list.map(i=>`<div class="line"><span>${people[i]||'Pool'} · ${units[draft.units[i]]}</span><b>${fmt(limits[i])} → ${fmt(a[i])}</b><span>${i===4?'Total':fmt(Math.max(0,a[i]-spent[i]))+' left · '+(a[i]>spent[i]+1e-8?(spent[i]*7/4>a[i]+1e-8?'At risk':'On track'):'Held')}</span></div>`).join('')+`<div class="line"><b>Reserve</b><b>${fmt(reserve(limits))} → ${fmt(Math.max(0,r))}</b></div>`:'');
+ (a.every(v=>Number.isFinite(v)&&v>=0&&v<=1000)?list.map(i=>`<div class="line"><span>${people[i]||'Pool'} · ${units[draft.units[i]]}</span><b>${fmt(limits[i])} → ${fmt(a[i])}</b><span>${i===4?'Total':fmt(Math.max(0,a[i]-spent[i]))+' left · '+status(i,a,draft.units)}</span></div>`).join('')+
+ (showQuestion?`<div class="line">${questionStatus(a,draft.units)}</div>`:'')+
+ `<div class="line"><b>Reserve</b><b>${fmt(reserve(limits))} → ${fmt(Math.max(0,r))}</b></div>`:'');
  demo.querySelector('[data-action="apply"]').disabled=!!why;
 }
 function history(){
@@ -1209,7 +1254,7 @@ function capacity(){
  <div class="line foot"><span>${stale?'West is stale. Refresh before setting a share limit. Saved estimates keep Monday’s reference.':'Each account contributes once. Shorter windows can still stop a call.'}</span>${btn('age',stale?'Refresh West':'Simulate stale reading')}</div>`
 }
 function render(){
- demo.innerHTML=`<div class="line top"><div><b>Budgets</b><small>Team · 28 Dec to 3 Jan · UTC</small></div>${btn('reset','Reset example')}</div>
+ demo.innerHTML=`<div class="line top"><div><b>Budgets</b><small>Team · ${nextWeek?'4 to 10 Jan':'28 Dec to 3 Jan'} · UTC</small></div>${btn('reset','Reset example')}</div>
  <div class="line toolbar"><div class="tabs">${['Overview','History'].map((x,i)=>`<button data-action="${i?'history':'overview'}" aria-pressed="${view===(i?'history':'overview')}">${x}</button>`).join('')}</div>
  <div class="unit">Display ${group('display',units,display)}</div></div>
  <div class="body">${display===2||basis.includes(2)?'<div class="hint">≈ Estimated share · weekly capacity ±10%'+(stale?' · West stale':'')+'</div>':''}${notice?'<div role="status" class="hint">'+notice+'</div>':''}
@@ -1219,7 +1264,7 @@ function render(){
  demo.querySelectorAll('.link').forEach(button=>button.setAttribute('aria-label',button.textContent+', weekly use by purpose'))
 }
 function edit(ids){
- draft={ids,units:basis.slice(),limits:limits.slice(),reason:ids[0]===4?'Increase the weekly reserve':ids[0]===0?'Cover the next question':'Adjust the weekly forecast'};
+ draft={ids,units:basis.slice(),limits:limits.slice(),reason:ids[0]===4?'Increase the weekly reserve':ids[0]===0&&waiting?'Cover the next question':'Adjust the weekly forecast'};
  if(limits[ids[0]]===initial[ids[0]])draft.limits[ids[0]]+=Math.min(ids[0]===4?50:20,Math.max(0,ids[0]===4?1000-limits[4]:reserve(limits)));
  view='editor';
 }
@@ -1255,8 +1300,17 @@ demo.onclick=e=>{
  case 'cancel':view='overview';break;
  case 'age':stale=!stale;break;
  case 'apply':
-  for(const i of changed())log.unshift({who:i,from:limits[i],to:draft.limits[i],old:basis[i],unit:draft.units[i],time:'Thu 23:59',actor:'Owner',reason:draft.reason.trim()});
+  for(const i of changed())log.unshift({who:i,from:limits[i],to:draft.limits[i],old:basis[i],unit:draft.units[i],time:nextWeek?'Mon 4 Jan 00:01':'Thu 23:59',actor:'Owner',reason:draft.reason.trim()});
   notice=changed().length===1?'Saved one limit. See History for the reason.':'Saved the selected limits together. See History for the reason.';limits=draft.limits;basis=draft.units;view='overview';break;
+ case 'week':
+  nextWeek=true;
+  spent.fill(0);
+  notice='New week. Weekly use reset and saved limits repeated.';
+  break;
+ case 'remove':
+  waiting=false;
+  notice='Question removed. Recorded use stays the same.';
+  break;
  case 'reset':reset();break;
  }
  render();
@@ -1271,7 +1325,7 @@ const statesList = [
  ['overview','Weekly overview','A held member, a forecast above the limit and the reserve appear together.'],
  ['dollars','Dollar display','The pool, allocations, reserve, forecast and every member amount use USD.'],
  ['share','Share display','Each converted amount carries the estimate mark.'],
- ['held','Held question','The member detail explains the held question and the next reset.'],
+ ['held','Held question','The member detail shows the cost of the question and when the budget resets.'],
  ['detail','Member detail','The four purposes reconcile to the member’s recorded use.'],
  ['pool','Pool preview','The total change leaves all assigned limits in place and changes the reserve.'],
  ['batch','Batch preview','Four editable limits share one reserve preview.'],
@@ -1281,6 +1335,12 @@ const statesList = [
  ['below','Below recorded use','A limit below recorded use blocks the save.'],
  ['saved','Applied change','The question can resume and the reserve decreases.'],
  ['transfer','Two members','Two changes take effect together while their net transfer preserves reserve.'],
+ ['short-preview','Partial increase preview','The editor allows the increase and shows the remaining gap before saving.'],
+ ['short','Partial increase','Ivo has 30,000 tokens left and still needs 20,000 more for the question.'],
+ ['exact','Exact increase','With 50,000 tokens left, the question fits even though the forecast exceeds the limit.'],
+ ['partial','Partial transfer','A transfer from Mira leaves Ivo 10,000 tokens short and keeps the reserve at 370,000.'],
+ ['week','New week','Weekly use resets to zero and the question fits the renewed limit.'],
+ ['removed','Question removed','Removing the question ends the hold and preserves the 1,000,000 tokens already used.'],
  ['history','History','The Owner, date, old and new units, effect and reason appear in history.'],
  ['capacity','Subscription readings','Two sign-ins have distinct reset times and one weekly reference.'],
  ['stale','Old reading','West needs a refresh while the reference stays fixed.'],
