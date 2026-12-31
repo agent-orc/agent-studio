@@ -1418,6 +1418,14 @@ covers it through the suite of the test:
   decides what a base suite is, not its name.
 - Any other suite must be selected and have a verdict.
 
+For a line stop, a held test or a report-only test, the checked tip must contain
+the commit recorded in the repair card's `integration-verification.json`.
+When another card already fixed the test, the repair can deliver the develop
+commit itself and leave no integration record (AGT-5765). In that case Studio
+uses the current delivery commit only after its review passed and the card
+reached Human Review, Completed or Archive. The commit must be the checked tip
+or an ancestor of it. The card can stay in Human Review while the stop ends.
+
 The suite passed when all its verdicts have exit code 0. A failed suite, a
 missing envelope and unknown ancestry do not count. A stop that was stored
 before a change of this rule needs no edit: the next receipt or the periodic
