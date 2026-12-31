@@ -1,12 +1,12 @@
 {
   "summary": {
-    "develop": "ab51d1164fd0a1fa80189edec4287e7d3a53dae2",
-    "command": "python3 -I docs/batch-gate-removal/scripts/inventory.py ab51d1164fd0a1fa80189edec4287e7d3a53dae2",
+    "develop": "73ffcc3c88e831518435d8fddd25041a2a25acce",
+    "command": "python3 -I docs/batch-gate-removal/scripts/inventory.py 73ffcc3c88e831518435d8fddd25041a2a25acce",
     "totals": {
       "product": {
         "shared": {
-          "files": 305,
-          "lines": 163207,
+          "files": 312,
+          "lines": 163540,
           "declarations": 0
         },
         "history": {
@@ -15,16 +15,16 @@
           "declarations": 0
         },
         "strict": {
-          "files": 61,
-          "lines": 6221,
+          "files": 54,
+          "lines": 5888,
           "declarations": 0
         }
       },
       "test": {
         "shared": {
-          "files": 266,
-          "lines": 121992,
-          "declarations": 2959
+          "files": 298,
+          "lines": 130203,
+          "declarations": 3179
         },
         "history": {
           "files": 3,
@@ -32,15 +32,15 @@
           "declarations": 66
         },
         "strict": {
-          "files": 69,
-          "lines": 16106,
-          "declarations": 454
+          "files": 37,
+          "lines": 7895,
+          "declarations": 234
         }
       },
       "doc": {
         "shared": {
           "files": 166,
-          "lines": 180009,
+          "lines": 180011,
           "declarations": 0
         },
         "history": {
@@ -75,14 +75,25 @@
     "options": {
       "all": {
         "product": {
-          "files": 61,
-          "lines": 6221,
+          "files": 54,
+          "lines": 5888,
           "declarations": 0
         },
         "test": {
-          "files": 40,
-          "lines": 8294,
-          "declarations": 258
+          "files": 12,
+          "lines": 1785,
+          "declarations": 75
+        },
+        "backend": {
+          "files": 8,
+          "lines": 1364,
+          "declarations": 62,
+          "cases": 130
+        },
+        "web": {
+          "files": 4,
+          "lines": 421,
+          "declarations": 13
         }
       },
       "planner": {
@@ -92,9 +103,20 @@
           "declarations": 0
         },
         "test": {
-          "files": 12,
-          "lines": 3066,
-          "declarations": 107
+          "files": 7,
+          "lines": 1090,
+          "declarations": 57
+        },
+        "backend": {
+          "files": 7,
+          "lines": 1090,
+          "declarations": 57,
+          "cases": 113
+        },
+        "web": {
+          "files": 0,
+          "lines": 0,
+          "declarations": 0
         }
       }
     },
@@ -150,19 +172,19 @@
     },
     "testActions": {
       "retire": {
-        "files": 40,
-        "lines": 8294,
-        "declarations": 258
+        "files": 12,
+        "lines": 1785,
+        "declarations": 75
       },
       "rewrite": {
-        "files": 85,
-        "lines": 22600,
-        "declarations": 600
+        "files": 193,
+        "lines": 72890,
+        "declarations": 1668
       },
       "keep": {
-        "files": 213,
-        "lines": 109035,
-        "declarations": 2621
+        "files": 133,
+        "lines": 65254,
+        "declarations": 1736
       }
     },
     "areas": {
@@ -336,7 +358,7 @@
       "kind": "test",
       "lines": 322,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "batch-gate"
@@ -348,7 +370,7 @@
       "kind": "test",
       "lines": 91,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGateStore"
@@ -360,7 +382,7 @@
       "kind": "test",
       "lines": 698,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGateBaseCheckSources",
@@ -381,7 +403,7 @@
       "kind": "test",
       "lines": 154,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGateStore"
@@ -405,7 +427,7 @@
       "kind": "test",
       "lines": 572,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchExclusionReason",
@@ -421,7 +443,7 @@
       "kind": "test",
       "lines": 367,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGateBaseCheckSources",
@@ -437,7 +459,7 @@
       "kind": "test",
       "lines": 657,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGateStore",
@@ -489,7 +511,7 @@
       "kind": "test",
       "lines": 241,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "batch-gate"
@@ -539,7 +561,7 @@
       "kind": "test",
       "lines": 1595,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGateAdmissionRecoveryTests",
@@ -657,7 +679,7 @@
       "kind": "test",
       "lines": 643,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGatePilotServiceTests"
@@ -669,7 +691,7 @@
       "kind": "test",
       "lines": 267,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchFlightClaimPolicy",
@@ -687,7 +709,7 @@
       "kind": "test",
       "lines": 515,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGateFormationOptions",
@@ -733,7 +755,9 @@
         "BatchFlightStage",
         "BatchGateStartPolicy"
       ],
-      "declarations": 11
+      "declarations": 11,
+      "scope": "Batch flight expiry, heartbeat and retry decisions.",
+      "cases": 30
     },
     {
       "path": "backend.Tests/BatchFormationPlannerDecisionTests.cs",
@@ -754,7 +778,9 @@
         "BatchPlanExcludedMember",
         "BatchThresholdPlan"
       ],
-      "declarations": 11
+      "declarations": 11,
+      "scope": "Look-ahead, formation thresholds and member replay selection.",
+      "cases": 31
     },
     {
       "path": "backend.Tests/BatchFormationPolicyTests.cs",
@@ -778,7 +804,9 @@
         "BatchRepackWaiting",
         "BatchRetiringFact"
       ],
-      "declarations": 18
+      "declarations": 18,
+      "scope": "Cohort selection, repacking and intent recovery.",
+      "cases": 28
     },
     {
       "path": "backend.Tests/BatchFormationReplayTests.cs",
@@ -839,7 +867,8 @@
         "GateNarrowCheckPlanTests",
         "GateNarrowCheckRunnerTests"
       ],
-      "declarations": 13
+      "declarations": 13,
+      "scope": "Move GateNarrowCheckPlanTests and GateNarrowCheckRunnerTests. Replace batch baseline carry with exact-commit coverage."
     },
     {
       "path": "backend.Tests/BatchGateCancellationTests.cs",
@@ -901,7 +930,7 @@
       "path": "backend.Tests/BatchGateEngineAdmissionTests.cs",
       "kind": "test",
       "lines": 508,
-      "group": "strict",
+      "group": "shared",
       "action": "rewrite",
       "area": "other consumers",
       "matches": [
@@ -912,7 +941,8 @@
         "BatchGateStore",
         "BatchGateSubject"
       ],
-      "declarations": 11
+      "declarations": 11,
+      "scope": "Keep per-card wait, retry and deduplication. Retire batch ownership writes."
     },
     {
       "path": "backend.Tests/BatchGateEngineApplierContractTests.cs",
@@ -1030,7 +1060,9 @@
         "BatchGateWriteStage",
         "BatchPhase"
       ],
-      "declarations": 5
+      "declarations": 5,
+      "scope": "Durable repacking and exclusive batch generation ownership.",
+      "cases": 17
     },
     {
       "path": "backend.Tests/BatchGateGitReplayTests.cs",
@@ -1238,15 +1270,16 @@
       "path": "backend.Tests/BatchGateMalformedStateRouteTests.cs",
       "kind": "test",
       "lines": 25,
-      "group": "strict",
-      "action": "retire",
+      "group": "shared",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGateMalformedStateRouteTests",
         "BatchGatePilotServiceTests",
         "BatchGateStore"
       ],
-      "declarations": 1
+      "declarations": 1,
+      "scope": "Keep corrupt manifest isolation in the reader. Remove the live state route."
     },
     {
       "path": "backend.Tests/BatchGatePilotReportTests.cs",
@@ -1272,7 +1305,7 @@
       "path": "backend.Tests/BatchGatePilotServiceTests.BaseCheck.cs",
       "kind": "test",
       "lines": 274,
-      "group": "strict",
+      "group": "shared",
       "action": "rewrite",
       "area": "other consumers",
       "matches": [
@@ -1285,7 +1318,8 @@
         "BatchGateStore",
         "BatchPhase"
       ],
-      "declarations": 6
+      "declarations": 6,
+      "scope": "Keep guard, targeted repeat and red baseline fallback. Remove reuse of a batch tip for new work."
     },
     {
       "path": "backend.Tests/BatchGatePilotServiceTests.BaseMove.cs",
@@ -1324,8 +1358,8 @@
       "path": "backend.Tests/BatchGatePilotServiceTests.Eject.cs",
       "kind": "test",
       "lines": 89,
-      "group": "strict",
-      "action": "retire",
+      "group": "shared",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGatePilotEjectTests",
@@ -1335,7 +1369,8 @@
         "BatchGateStore",
         "BatchPhase"
       ],
-      "declarations": 2
+      "declarations": 2,
+      "scope": "Keep recorded actor, reason and release fencing on restored data. Remove active ejection."
     },
     {
       "path": "backend.Tests/BatchGatePilotServiceTests.EligibilityRecovery.cs",
@@ -1421,8 +1456,8 @@
       "path": "backend.Tests/BatchGatePilotServiceTests.FlakySuspect.cs",
       "kind": "test",
       "lines": 280,
-      "group": "strict",
-      "action": "retire",
+      "group": "shared",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchFlakySuspect",
@@ -1438,14 +1473,15 @@
         "BatchPhase",
         "BatchPublishDecision"
       ],
-      "declarations": 6
+      "declarations": 6,
+      "scope": "Keep repeat evidence, ledger and per-card rerun outcomes. Remove cohort isolation and regating."
     },
     {
       "path": "backend.Tests/BatchGatePilotServiceTests.FlightClaims.cs",
       "kind": "test",
       "lines": 582,
-      "group": "strict",
-      "action": "retire",
+      "group": "shared",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchFlightClaim",
@@ -1463,7 +1499,8 @@
         "BatchPhase",
         "IntegrationReservationKinds"
       ],
-      "declarations": 8
+      "declarations": 8,
+      "scope": "Keep per-task reservation identity and exclusion. Remove flight expiry and takeover."
     },
     {
       "path": "backend.Tests/BatchGatePilotServiceTests.FlightLiveness.cs",
@@ -1489,8 +1526,8 @@
       "path": "backend.Tests/BatchGatePilotServiceTests.FlightProgress.cs",
       "kind": "test",
       "lines": 51,
-      "group": "strict",
-      "action": "retire",
+      "group": "shared",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchFlightClaim",
@@ -1499,7 +1536,8 @@
         "BatchGatePilotServiceTests",
         "BatchGateStore"
       ],
-      "declarations": 0
+      "declarations": 0,
+      "scope": "Keep diagnostic helpers through the last flight migration. Remove them with the last caller."
     },
     {
       "path": "backend.Tests/BatchGatePilotServiceTests.FlightQueue.cs",
@@ -1520,14 +1558,16 @@
         "BatchGateStore",
         "BatchPhase"
       ],
-      "declarations": 3
+      "declarations": 3,
+      "scope": "Formed batch order and pilot queue positions.",
+      "cases": 3
     },
     {
       "path": "backend.Tests/BatchGatePilotServiceTests.Formation.cs",
       "kind": "test",
       "lines": 557,
-      "group": "strict",
-      "action": "retire",
+      "group": "shared",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchAdvisorView",
@@ -1539,7 +1579,8 @@
         "BatchPhase",
         "BatchPlanDecision"
       ],
-      "declarations": 17
+      "declarations": 17,
+      "scope": "Keep per-card suite scope, tested SHA, machine slots and conflict handoff. Remove batch formation and paused ownership."
     },
     {
       "path": "backend.Tests/BatchGatePilotServiceTests.FormationAdmission.cs",
@@ -1595,7 +1636,7 @@
       "path": "backend.Tests/BatchGatePilotServiceTests.IsolationRetry.cs",
       "kind": "test",
       "lines": 330,
-      "group": "strict",
+      "group": "shared",
       "action": "rewrite",
       "area": "other consumers",
       "matches": [
@@ -1604,14 +1645,15 @@
         "BatchGatePilotServiceTests",
         "BatchGateStore"
       ],
-      "declarations": 11
+      "declarations": 11,
+      "scope": "Keep parsed red, red tip, missing report and infrastructure outcomes in per-card checks. Remove isolation flights."
     },
     {
       "path": "backend.Tests/BatchGatePilotServiceTests.LaneIdle.cs",
       "kind": "test",
       "lines": 250,
-      "group": "strict",
-      "action": "retire",
+      "group": "shared",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchFlightExpiryOutcome",
@@ -1630,7 +1672,8 @@
         "BatchLaneIdleSummary",
         "BatchPhase"
       ],
-      "declarations": 5
+      "declarations": 5,
+      "scope": "Keep per-task reservation release and historical intervals. Remove pilot idle causes."
     },
     {
       "path": "backend.Tests/BatchGatePilotServiceTests.MergedTreeFallback.cs",
@@ -1697,8 +1740,8 @@
       "path": "backend.Tests/BatchGatePilotServiceTests.Planning.cs",
       "kind": "test",
       "lines": 626,
-      "group": "strict",
-      "action": "retire",
+      "group": "shared",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGateAdvisorOptions",
@@ -1712,7 +1755,8 @@
         "BatchGateStore",
         "BatchPhase"
       ],
-      "declarations": 22
+      "declarations": 22,
+      "scope": "Keep verification accounting, fetched diffs and stale-base safeguards. Remove look-ahead and deferred admission."
     },
     {
       "path": "backend.Tests/BatchGatePilotServiceTests.Publication.cs",
@@ -1745,8 +1789,8 @@
       "path": "backend.Tests/BatchGatePilotServiceTests.Quarantine.cs",
       "kind": "test",
       "lines": 119,
-      "group": "strict",
-      "action": "retire",
+      "group": "shared",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGateManifest",
@@ -1761,7 +1805,8 @@
         "BatchPhase",
         "OperatorBatchGateFactSource"
       ],
-      "declarations": 2
+      "declarations": 2,
+      "scope": "Keep isolation of damaged records and restored reads. Remove pilot restart and panel state."
     },
     {
       "path": "backend.Tests/BatchGatePilotServiceTests.Recovery.cs",
@@ -1794,7 +1839,7 @@
       "path": "backend.Tests/BatchGatePilotServiceTests.ReleaseAttribution.cs",
       "kind": "test",
       "lines": 590,
-      "group": "strict",
+      "group": "shared",
       "action": "rewrite",
       "area": "other consumers",
       "matches": [
@@ -1804,7 +1849,8 @@
         "BatchGateStore",
         "BatchPhase"
       ],
-      "declarations": 9
+      "declarations": 9,
+      "scope": "Keep imported integration repair and receipt checks. Remove formation and pilot release."
     },
     {
       "path": "backend.Tests/BatchGatePilotServiceTests.Scenarios.cs",
@@ -1832,7 +1878,9 @@
         "BatchGateStore",
         "BatchPhase"
       ],
-      "declarations": 7
+      "declarations": 7,
+      "scope": "Speculative successors and ordered batch publication.",
+      "cases": 7
     },
     {
       "path": "backend.Tests/BatchGatePilotServiceTests.SuiteRefusals.cs",
@@ -1857,8 +1905,8 @@
       "path": "backend.Tests/BatchGatePilotServiceTests.TickReads.cs",
       "kind": "test",
       "lines": 289,
-      "group": "strict",
-      "action": "retire",
+      "group": "shared",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGateFormationOptions",
@@ -1877,7 +1925,8 @@
         "BatchGateStore",
         "BatchPhase"
       ],
-      "declarations": 5
+      "declarations": 5,
+      "scope": "Keep Unchanged_accepted_integration_backstop_poll and its poll counters. Remove pilot, manifest, isolation and restart polling."
     },
     {
       "path": "backend.Tests/BatchGatePilotServiceTests.cs",
@@ -2058,7 +2107,8 @@
         "BatchGatePolicy",
         "BatchGateReviewPlanTests"
       ],
-      "declarations": 26
+      "declarations": 26,
+      "scope": "Keep merge-base sizing, test discovery, no-change and docs-only review. Replace strict deferral with per-card checks."
     },
     {
       "path": "backend.Tests/BatchGateRiskModelTests.cs",
@@ -2337,8 +2387,8 @@
       "path": "backend.Tests/BatchGateWaitingBatchTests.cs",
       "kind": "test",
       "lines": 197,
-      "group": "strict",
-      "action": "retire",
+      "group": "shared",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchExclusionReason",
@@ -2351,7 +2401,8 @@
         "BatchPhase",
         "PerTaskFallbackRules"
       ],
-      "declarations": 3
+      "declarations": 3,
+      "scope": "Keep the per-task handoff and status. Retire the wait for batch partners."
     },
     {
       "path": "backend.Tests/BatchIntegrationReservationServiceTests.cs",
@@ -2479,7 +2530,9 @@
         "BatchStackingPolicy",
         "BatchStackingPolicyTests"
       ],
-      "declarations": 2
+      "declarations": 2,
+      "scope": "Eligibility and predecessor receipts for stacking.",
+      "cases": 9
     },
     {
       "path": "backend.Tests/BatchTriagePolicyTests.cs",
@@ -2514,7 +2567,7 @@
       "kind": "test",
       "lines": 514,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGateFormationOptions",
@@ -2532,7 +2585,7 @@
       "kind": "test",
       "lines": 438,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGateManifest",
@@ -2609,7 +2662,7 @@
       "kind": "test",
       "lines": 556,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGateManifest",
@@ -2634,7 +2687,7 @@
       "kind": "test",
       "lines": 189,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGateExecutionFact",
@@ -2713,7 +2766,7 @@
       "kind": "test",
       "lines": 1031,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGateManifest",
@@ -2764,14 +2817,16 @@
         "BatchPlanInput",
         "BatchPlanObservation"
       ],
-      "declarations": 5
+      "declarations": 5,
+      "scope": "Calibration of batch size and admission risk.",
+      "cases": 5
     },
     {
       "path": "backend.Tests/EngineApplierContractGuardTests.cs",
       "kind": "test",
       "lines": 197,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGatePilotServiceTests"
@@ -2783,7 +2838,7 @@
       "kind": "test",
       "lines": 370,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGateStore"
@@ -2820,7 +2875,7 @@
       "kind": "test",
       "lines": 2743,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGatePilotService",
@@ -2846,7 +2901,7 @@
       "kind": "test",
       "lines": 213,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGatePilotService",
@@ -2859,7 +2914,7 @@
       "kind": "test",
       "lines": 1533,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "ActiveBatchMemberGuard",
@@ -2889,7 +2944,7 @@
       "kind": "test",
       "lines": 1428,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "ActiveBatchMemberGuard",
@@ -2918,14 +2973,15 @@
       "kind": "test",
       "lines": 263,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGatePilotService",
         "BatchGatePilotServiceTests",
         "BatchGateStore"
       ],
-      "declarations": 6
+      "declarations": 6,
+      "scope": "Keep ordinary pipeline completion. Replace the pending batch check with per-card verification."
     },
     {
       "path": "backend.Tests/FlowEpisodeClassifierTests.cs",
@@ -2995,7 +3051,7 @@
       "kind": "test",
       "lines": 353,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGateFormationOptions",
@@ -3017,7 +3073,7 @@
       "kind": "test",
       "lines": 224,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGateOwnershipStore",
@@ -3025,28 +3081,30 @@
         "BatchGatePilotServiceTests",
         "BatchGateStore"
       ],
-      "declarations": 2
+      "declarations": 2,
+      "scope": "Keep non-batch decisions in a neutral host. Remove only batch result effects."
     },
     {
       "path": "backend.Tests/GateResultShadowObservationTests.cs",
       "kind": "test",
       "lines": 510,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGatePilotService",
         "BatchGatePilotServiceTests",
         "EngineBatchAdmission"
       ],
-      "declarations": 8
+      "declarations": 8,
+      "scope": "Keep ordinary shadow comparisons. Replace the pilot fixture and remove batch rows."
     },
     {
       "path": "backend.Tests/GateRunLedgerTests.cs",
       "kind": "test",
       "lines": 233,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGateExecutionFact",
@@ -3059,7 +3117,8 @@
         "LedgeredBuildTestGateRunner",
         "SameCodeRerunPurposes"
       ],
-      "declarations": 10
+      "declarations": 10,
+      "scope": "Keep usage, attribution and old rows. Replace the active batch lease fixture."
     },
     {
       "path": "backend.Tests/GateShardVerdictPolicyTests.cs",
@@ -3129,7 +3188,7 @@
       "kind": "test",
       "lines": 499,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGateBaseCheckSources",
@@ -3142,7 +3201,7 @@
       "kind": "test",
       "lines": 126,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGateState",
@@ -3156,7 +3215,7 @@
       "kind": "test",
       "lines": 432,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGateStore",
@@ -3169,7 +3228,7 @@
       "kind": "test",
       "lines": 1278,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "batch-gate"
@@ -3230,7 +3289,7 @@
       "kind": "test",
       "lines": 297,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGateStore"
@@ -3242,7 +3301,7 @@
       "kind": "test",
       "lines": 216,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGateStore"
@@ -3267,7 +3326,7 @@
       "kind": "test",
       "lines": 342,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGatePilotService",
@@ -3292,7 +3351,7 @@
       "kind": "test",
       "lines": 310,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGateAssembler",
@@ -3347,7 +3406,7 @@
       "kind": "test",
       "lines": 520,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGateOwnership",
@@ -3463,7 +3522,7 @@
       "kind": "test",
       "lines": 627,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGateManifest",
@@ -3498,7 +3557,7 @@
       "kind": "test",
       "lines": 824,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "ActiveBatchMemberGuard",
@@ -3522,7 +3581,7 @@
       "kind": "test",
       "lines": 409,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "Batch gate"
@@ -3590,7 +3649,7 @@
       "kind": "test",
       "lines": 343,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchFlightClaim",
@@ -3610,7 +3669,7 @@
       "kind": "test",
       "lines": 356,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGateManifest",
@@ -3644,7 +3703,7 @@
       "kind": "test",
       "lines": 429,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "batch-gate"
@@ -3705,7 +3764,7 @@
       "kind": "test",
       "lines": 1801,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGatePilotRecoveryTests"
@@ -3821,7 +3880,7 @@
       "kind": "test",
       "lines": 782,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGateCycleEvidence",
@@ -3895,7 +3954,7 @@
       "kind": "test",
       "lines": 439,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "DeferredToBatch"
@@ -3907,7 +3966,7 @@
       "kind": "test",
       "lines": 1648,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "DeferredToBatch"
@@ -3931,7 +3990,7 @@
       "kind": "test",
       "lines": 605,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGateMemberRecord",
@@ -3944,7 +4003,7 @@
       "kind": "test",
       "lines": 298,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGate"
@@ -3992,7 +4051,7 @@
       "kind": "test",
       "lines": 520,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "batch-gate"
@@ -4004,7 +4063,7 @@
       "kind": "test",
       "lines": 307,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "batch-gate"
@@ -4016,7 +4075,7 @@
       "kind": "test",
       "lines": 254,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "batch-gate"
@@ -4065,7 +4124,7 @@
       "kind": "test",
       "lines": 521,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGatePendingRecord",
@@ -4104,7 +4163,7 @@
       "kind": "test",
       "lines": 313,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGateManifest",
@@ -4216,32 +4275,34 @@
       "kind": "test",
       "lines": 111,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "BatchGatePilotService",
         "BatchGatePilotServiceTests"
       ],
-      "declarations": 3
+      "declarations": 3,
+      "scope": "Keep transitions, cancellation and integration. Replace batch handoff with per-card strict."
     },
     {
       "path": "backend.Tests/TestingStrategyTests.cs",
       "kind": "test",
       "lines": 405,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "batch gate"
       ],
-      "declarations": 14
+      "declarations": 14,
+      "scope": "Keep testing modes and defaults. Replace strict batch selection with the per-card suite."
     },
     {
       "path": "backend.Tests/TransitionDecisionGoldenTests.cs",
       "kind": "test",
       "lines": 225,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "other consumers",
       "matches": [
         "DeferredToBatch"
@@ -9283,8 +9344,8 @@
       "path": "backend/Features/Runner/EngineBatchAdmission.cs",
       "kind": "product",
       "lines": 244,
-      "group": "strict",
-      "action": "retire feature",
+      "group": "shared",
+      "action": "keep/split",
       "area": "other consumers",
       "matches": [
         "BatchGateOwnership",
@@ -9301,8 +9362,7 @@
         "backend/Features/Runner/MonolithOrchestrationEndpoints.cs:134 (EngineBatchAdmission)",
         "backend/Features/Runner/RunnerRegistration.cs:15 (EngineBatchAdmission)"
       ],
-      "uses": "backend/Features/Runner/EngineBatchAdmission.cs:187 (BatchGateOwnership)",
-      "review": "Remove only the batch branch at every listed boundary. Keep the host."
+      "uses": "backend/Features/Runner/EngineBatchAdmission.cs:187 (BatchGateOwnership)"
     },
     {
       "path": "backend/Features/Runner/EngineDeliveryIntegration.cs",
@@ -12657,7 +12717,7 @@
     {
       "path": "docs/system/domains/runner.md",
       "kind": "doc",
-      "lines": 4788,
+      "lines": 4790,
       "group": "shared",
       "action": "update",
       "area": "other consumers",
@@ -12728,13 +12788,14 @@
       "path": "frontend/e2e/batch-gate/batch-detail-visibility.spec.ts",
       "kind": "test",
       "lines": 176,
-      "group": "strict",
-      "action": "retire",
+      "group": "shared",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "batch-gate"
       ],
-      "declarations": 3
+      "declarations": 3,
+      "scope": "Keep dependency holds, lane selection, execution badge and title on ordinary tasks. Remove membership and panel checks."
     },
     {
       "path": "frontend/e2e/batch-gate/batch-flight-queue.spec.ts",
@@ -12746,55 +12807,60 @@
       "matches": [
         "batch-gate"
       ],
-      "declarations": 1
+      "declarations": 1,
+      "scope": "Positions in the retired batch panel."
     },
     {
       "path": "frontend/e2e/batch-gate/batch-gate.spec.ts",
       "kind": "test",
       "lines": 980,
-      "group": "strict",
-      "action": "retire",
+      "group": "shared",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "batch-gate"
       ],
-      "declarations": 16
+      "declarations": 16,
+      "scope": "Keep task wait, suite refusal, focus return and evidence navigation. Remove batch panel, badges and settings."
     },
     {
       "path": "frontend/e2e/batch-gate/batch-interrupted-real-backend.spec.ts",
       "kind": "test",
       "lines": 121,
-      "group": "strict",
-      "action": "retire",
+      "group": "shared",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "batch-gate"
       ],
-      "declarations": 1
+      "declarations": 1,
+      "scope": "Keep interrupted evidence on task history. Remove live isolation panel and seeding."
     },
     {
       "path": "frontend/e2e/batch-gate/batch-isolation.spec.ts",
       "kind": "test",
       "lines": 278,
-      "group": "strict",
-      "action": "retire",
+      "group": "shared",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "batch-gate"
       ],
-      "declarations": 3
+      "declarations": 3,
+      "scope": "Keep card failure evidence and innocent-card checks. Remove isolation lane, panel and batch-specific labels."
     },
     {
       "path": "frontend/e2e/batch-gate/batch-record-quarantine.spec.ts",
       "kind": "test",
       "lines": 144,
-      "group": "strict",
-      "action": "retire",
+      "group": "shared",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "batch-gate"
       ],
-      "declarations": 1
+      "declarations": 1,
+      "scope": "Keep one actionable notice per unreadable record. Remove the panel action."
     },
     {
       "path": "frontend/e2e/batch-gate/owner-day-real-backend.spec.ts",
@@ -12806,7 +12872,8 @@
       "matches": [
         "batch-gate"
       ],
-      "declarations": 2
+      "declarations": 2,
+      "scope": "Keep service worker bypass for evidence text. Remove the live panel walkthrough."
     },
     {
       "path": "frontend/e2e/board/archive-all-async.spec.ts",
@@ -12824,20 +12891,21 @@
       "path": "frontend/e2e/board/batch-withdraw-confirm.spec.ts",
       "kind": "test",
       "lines": 56,
-      "group": "strict",
-      "action": "retire",
+      "group": "shared",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "batch-withdraw"
       ],
-      "declarations": 1
+      "declarations": 1,
+      "scope": "Keep confirmation and single submission on a refused move. Remove the batch withdrawal flag."
     },
     {
       "path": "frontend/e2e/board/large-board.fixture.ts",
       "kind": "test",
       "lines": 167,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "batch-gate"
@@ -12849,7 +12917,7 @@
       "kind": "test",
       "lines": 190,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "batch-gate"
@@ -12861,7 +12929,7 @@
       "kind": "test",
       "lines": 138,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "batch-gate"
@@ -12873,7 +12941,7 @@
       "kind": "test",
       "lines": 501,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "BATCH_GATE"
@@ -12909,7 +12977,7 @@
       "kind": "test",
       "lines": 426,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "batch-gate"
@@ -12921,7 +12989,7 @@
       "kind": "test",
       "lines": 179,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "batch-gate"
@@ -13029,7 +13097,7 @@
       "kind": "test",
       "lines": 475,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "batch-gate"
@@ -13041,7 +13109,7 @@
       "kind": "test",
       "lines": 1147,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "batch-gate"
@@ -13053,7 +13121,7 @@
       "kind": "test",
       "lines": 458,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "batchGate"
@@ -13077,7 +13145,7 @@
       "kind": "test",
       "lines": 1006,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "batch-gate"
@@ -13089,7 +13157,7 @@
       "kind": "test",
       "lines": 173,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "BatchGate"
@@ -13101,7 +13169,7 @@
       "kind": "test",
       "lines": 276,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "batch-gate"
@@ -13175,7 +13243,7 @@
       "kind": "test",
       "lines": 48,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "batch-gate"
@@ -13241,13 +13309,14 @@
       "kind": "test",
       "lines": 999,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "BatchGateService",
         "BatchGateState"
       ],
-      "declarations": 35
+      "declarations": 35,
+      "scope": "Keep queue position, host and running status with and without live data. Remove paused batch wording."
     },
     {
       "path": "frontend/src/app/components/task-live-status/task-live-status.component.ts",
@@ -13349,15 +13418,16 @@
       "path": "frontend/src/app/features/batch-gate/batch-detail/batch-detail.spec.ts",
       "kind": "test",
       "lines": 174,
-      "group": "strict",
-      "action": "retire",
+      "group": "shared",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "BatchDetailComponent",
         "BatchGateService",
         "BatchGateState"
       ],
-      "declarations": 15
+      "declarations": 15,
+      "scope": "Keep task wait and evidence after release. Remove live membership and phase detail."
     },
     {
       "path": "frontend/src/app/features/batch-gate/batch-detail/batch-detail.ts",
@@ -13413,13 +13483,14 @@
       "path": "frontend/src/app/features/batch-gate/batch-isolation/batch-isolation.spec.ts",
       "kind": "test",
       "lines": 26,
-      "group": "strict",
-      "action": "retire",
+      "group": "shared",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "BatchIsolationComponent"
       ],
-      "declarations": 1
+      "declarations": 1,
+      "scope": "Keep card failure evidence and innocent-card checks. Remove isolation lane, panel and batch-specific labels."
     },
     {
       "path": "frontend/src/app/features/batch-gate/batch-isolation/batch-isolation.ts",
@@ -13445,51 +13516,50 @@
       "path": "frontend/src/app/features/batch-gate/batch-lane-admission/batch-lane-admission.html",
       "kind": "product",
       "lines": 18,
-      "group": "strict",
-      "action": "retire feature",
+      "group": "shared",
+      "action": "keep/split",
       "area": "web",
       "matches": [
         "batch-gate"
       ],
       "caller": "frontend/src/app/features/batch-gate/batch-lane-admission/batch-lane-admission.ts:12 (component asset)",
       "callers": [],
-      "uses": null,
-      "review": "Check implicit wiring before retirement"
+      "uses": null
     },
     {
       "path": "frontend/src/app/features/batch-gate/batch-lane-admission/batch-lane-admission.scss",
       "kind": "product",
       "lines": 5,
-      "group": "strict",
-      "action": "retire feature",
+      "group": "shared",
+      "action": "keep/split",
       "area": "web",
       "matches": [
         "batch-gate"
       ],
       "caller": "frontend/src/app/features/batch-gate/batch-lane-admission/batch-lane-admission.ts:13 (component asset)",
       "callers": [],
-      "uses": null,
-      "review": "Check implicit wiring before retirement"
+      "uses": null
     },
     {
       "path": "frontend/src/app/features/batch-gate/batch-lane-admission/batch-lane-admission.spec.ts",
       "kind": "test",
       "lines": 31,
-      "group": "strict",
-      "action": "retire",
+      "group": "shared",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "BatchGateState",
         "BatchLaneAdmissionComponent"
       ],
-      "declarations": 2
+      "declarations": 2,
+      "scope": "Keep per-card refusal and wait reasons. Remove batch slot calculations."
     },
     {
       "path": "frontend/src/app/features/batch-gate/batch-lane-admission/batch-lane-admission.ts",
       "kind": "product",
       "lines": 24,
-      "group": "strict",
-      "action": "retire feature",
+      "group": "shared",
+      "action": "keep/split",
       "area": "web",
       "matches": [
         "BatchGateState",
@@ -13499,8 +13569,7 @@
       "callers": [
         "frontend/src/app/features/batch-gate/batch-panel/batch-panel.ts:19 (BatchLaneAdmissionComponent)"
       ],
-      "uses": "frontend/src/app/features/batch-gate/batch-lane-admission/batch-lane-admission.ts:2 (BatchGateState)",
-      "review": "Internal references only"
+      "uses": "frontend/src/app/features/batch-gate/batch-lane-admission/batch-lane-admission.ts:2 (BatchGateState)"
     },
     {
       "path": "frontend/src/app/features/batch-gate/batch-lane-indicator/batch-lane-indicator.html",
@@ -13536,15 +13605,16 @@
       "path": "frontend/src/app/features/batch-gate/batch-lane-indicator/batch-lane-indicator.spec.ts",
       "kind": "test",
       "lines": 131,
-      "group": "strict",
-      "action": "retire",
+      "group": "shared",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "BatchGateService",
         "BatchGateState",
         "BatchLaneIndicatorComponent"
       ],
-      "declarations": 5
+      "declarations": 5,
+      "scope": "Keep per-task queued and running counts. Remove batch lane totals."
     },
     {
       "path": "frontend/src/app/features/batch-gate/batch-lane-indicator/batch-lane-indicator.ts",
@@ -13601,14 +13671,15 @@
       "path": "frontend/src/app/features/batch-gate/batch-member/batch-member.spec.ts",
       "kind": "test",
       "lines": 184,
-      "group": "strict",
-      "action": "retire",
+      "group": "shared",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "BatchGateService",
         "BatchMemberComponent"
       ],
-      "declarations": 9
+      "declarations": 9,
+      "scope": "Keep review fix and per-task waiting reasons. Remove batch badges."
     },
     {
       "path": "frontend/src/app/features/batch-gate/batch-member/batch-member.ts",
@@ -13698,14 +13769,15 @@
       "path": "frontend/src/app/features/batch-gate/batch-panel/batch-panel.spec.ts",
       "kind": "test",
       "lines": 604,
-      "group": "strict",
-      "action": "retire",
+      "group": "shared",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "BatchGateService",
         "BatchPanelComponent"
       ],
-      "declarations": 17
+      "declarations": 17,
+      "scope": "Keep issue creation, evidence links and per-task queue behavior. Remove panel actions and ranking."
     },
     {
       "path": "frontend/src/app/features/batch-gate/batch-panel/batch-panel.ts",
@@ -13746,51 +13818,50 @@
       "path": "frontend/src/app/features/batch-gate/batch-per-task-gates/batch-per-task-gates.html",
       "kind": "product",
       "lines": 19,
-      "group": "strict",
-      "action": "retire feature",
+      "group": "shared",
+      "action": "keep/split",
       "area": "web",
       "matches": [
         "batch-gate"
       ],
       "caller": "frontend/src/app/features/batch-gate/batch-per-task-gates/batch-per-task-gates.ts:10 (component asset)",
       "callers": [],
-      "uses": null,
-      "review": "Check implicit wiring before retirement"
+      "uses": null
     },
     {
       "path": "frontend/src/app/features/batch-gate/batch-per-task-gates/batch-per-task-gates.scss",
       "kind": "product",
       "lines": 6,
-      "group": "strict",
-      "action": "retire feature",
+      "group": "shared",
+      "action": "keep/split",
       "area": "web",
       "matches": [
         "batch-gate"
       ],
       "caller": "frontend/src/app/features/batch-gate/batch-per-task-gates/batch-per-task-gates.ts:11 (component asset)",
       "callers": [],
-      "uses": null,
-      "review": "Check implicit wiring before retirement"
+      "uses": null
     },
     {
       "path": "frontend/src/app/features/batch-gate/batch-per-task-gates/batch-per-task-gates.spec.ts",
       "kind": "test",
       "lines": 29,
-      "group": "strict",
-      "action": "retire",
+      "group": "shared",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "BatchGateState",
         "BatchPerTaskGatesComponent"
       ],
-      "declarations": 2
+      "declarations": 2,
+      "scope": "Keep queue position and unavailable estimate in task status. Remove the panel fixture."
     },
     {
       "path": "frontend/src/app/features/batch-gate/batch-per-task-gates/batch-per-task-gates.ts",
       "kind": "product",
       "lines": 17,
-      "group": "strict",
-      "action": "retire feature",
+      "group": "shared",
+      "action": "keep/split",
       "area": "web",
       "matches": [
         "BatchGateState",
@@ -13800,8 +13871,7 @@
       "callers": [
         "frontend/src/app/features/batch-gate/batch-panel/batch-panel.ts:20 (BatchPerTaskGatesComponent)"
       ],
-      "uses": "frontend/src/app/features/batch-gate/batch-per-task-gates/batch-per-task-gates.ts:3 (BatchGateState)",
-      "review": "Internal references only"
+      "uses": "frontend/src/app/features/batch-gate/batch-per-task-gates/batch-per-task-gates.ts:3 (BatchGateState)"
     },
     {
       "path": "frontend/src/app/features/batch-gate/batch-phase-metrics/batch-phase-metrics.html",
@@ -13892,13 +13962,14 @@
       "path": "frontend/src/app/features/batch-gate/batch-proven-red/batch-proven-red.spec.ts",
       "kind": "test",
       "lines": 45,
-      "group": "strict",
-      "action": "retire",
+      "group": "shared",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "BatchProvenRedComponent"
       ],
-      "declarations": 4
+      "declarations": 4,
+      "scope": "Keep evidence path privacy and missing artifacts. Remove batch component bindings."
     },
     {
       "path": "frontend/src/app/features/batch-gate/batch-proven-red/batch-proven-red.ts",
@@ -13961,7 +14032,8 @@
         "BatchQuarantineComponent",
         "BatchQuarantinedRecord"
       ],
-      "declarations": 2
+      "declarations": 2,
+      "scope": "Quarantine list in the batch panel."
     },
     {
       "path": "frontend/src/app/features/batch-gate/batch-quarantine/batch-quarantine.ts",
@@ -14021,7 +14093,8 @@
       "matches": [
         "BatchSettingsComponent"
       ],
-      "declarations": 8
+      "declarations": 8,
+      "scope": "Batch configuration form, advisor, scope and calibration."
     },
     {
       "path": "frontend/src/app/features/batch-gate/batch-settings/batch-settings.ts",
@@ -14178,7 +14251,7 @@
       "kind": "test",
       "lines": 116,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "batch-gate"
@@ -14560,7 +14633,7 @@
       "kind": "test",
       "lines": 320,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "BatchGateService"
@@ -14614,7 +14687,7 @@
       "kind": "test",
       "lines": 761,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "BatchGateService"
@@ -14694,7 +14767,7 @@
       "kind": "test",
       "lines": 58,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "batch-gate"
@@ -14734,7 +14807,7 @@
       "kind": "test",
       "lines": 2392,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "batch gate"
@@ -14883,14 +14956,15 @@
       "path": "frontend/src/app/models/batch-gate.model.spec.ts",
       "kind": "test",
       "lines": 149,
-      "group": "strict",
-      "action": "retire",
+      "group": "shared",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "BatchFlakySuspect",
         "BatchGateState"
       ],
-      "declarations": 18
+      "declarations": 18,
+      "scope": "Keep archive attribution, UTC formatting and evidence links. Remove live batch phase derivation."
     },
     {
       "path": "frontend/src/app/models/batch-gate.model.ts",
@@ -14962,7 +15036,8 @@
       "matches": [
         "batch-isolation"
       ],
-      "declarations": 2
+      "declarations": 2,
+      "scope": "Member hold during a batch isolation flight."
     },
     {
       "path": "frontend/src/app/models/batch-isolation-hold.ts",
@@ -15001,13 +15076,14 @@
       "path": "frontend/src/app/services/batch-gate.service.spec.ts",
       "kind": "test",
       "lines": 156,
-      "group": "strict",
-      "action": "retire",
+      "group": "shared",
+      "action": "rewrite",
       "area": "web",
       "matches": [
         "BatchGateService"
       ],
-      "declarations": 11
+      "declarations": 11,
+      "scope": "Keep history decoding, malformed responses and evidence. Remove state polling and batch writes."
     },
     {
       "path": "frontend/src/app/services/batch-gate.service.ts",
@@ -15491,8 +15567,8 @@
       "path": "orchestrator-engine.Tests/BatchPlanParityTests.cs",
       "kind": "test",
       "lines": 160,
-      "group": "strict",
-      "action": "retire",
+      "group": "shared",
+      "action": "rewrite",
       "area": "decisions and wire",
       "matches": [
         "BatchAdvisorReply",
@@ -15510,7 +15586,8 @@
         "BatchPlanUpcoming",
         "IBatchAdvisorModel"
       ],
-      "declarations": 3
+      "declarations": 3,
+      "scope": "Keep requested provider and model fidelity in Engine tests. Remove batch decision snapshots and advisor calls."
     },
     {
       "path": "orchestrator-engine.Tests/DiskProbeBootstrap.cs",
@@ -15779,7 +15856,7 @@
       "kind": "test",
       "lines": 608,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "operations",
       "matches": [
         "batch-gate"
@@ -15861,12 +15938,13 @@
       "kind": "test",
       "lines": 86,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "decisions and wire",
       "matches": [
         "batch-gate"
       ],
-      "declarations": 5
+      "declarations": 5,
+      "scope": "Keep ordinary wire kinds and old evidence decoding. Retire new batch dispatch."
     },
     {
       "path": "task-server.Tests/GateVerificationAuthorityTests.cs",
@@ -16175,7 +16253,7 @@
       "kind": "test",
       "lines": 224,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "operations",
       "matches": [
         "batchId"
@@ -16199,7 +16277,7 @@
       "kind": "test",
       "lines": 879,
       "group": "shared",
-      "action": "keep",
+      "action": "rewrite",
       "area": "operations",
       "matches": [
         "batchId"

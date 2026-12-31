@@ -1,11 +1,11 @@
 {
-  "develop": "ab51d1164fd0a1fa80189edec4287e7d3a53dae2",
-  "command": "python3 -I docs/batch-gate-removal/scripts/inventory.py ab51d1164fd0a1fa80189edec4287e7d3a53dae2",
+  "develop": "73ffcc3c88e831518435d8fddd25041a2a25acce",
+  "command": "python3 -I docs/batch-gate-removal/scripts/inventory.py 73ffcc3c88e831518435d8fddd25041a2a25acce",
   "totals": {
     "product": {
       "shared": {
-        "files": 305,
-        "lines": 163207,
+        "files": 312,
+        "lines": 163540,
         "declarations": 0
       },
       "history": {
@@ -14,16 +14,16 @@
         "declarations": 0
       },
       "strict": {
-        "files": 61,
-        "lines": 6221,
+        "files": 54,
+        "lines": 5888,
         "declarations": 0
       }
     },
     "test": {
       "shared": {
-        "files": 266,
-        "lines": 121992,
-        "declarations": 2959
+        "files": 298,
+        "lines": 130203,
+        "declarations": 3179
       },
       "history": {
         "files": 3,
@@ -31,15 +31,15 @@
         "declarations": 66
       },
       "strict": {
-        "files": 69,
-        "lines": 16106,
-        "declarations": 454
+        "files": 37,
+        "lines": 7895,
+        "declarations": 234
       }
     },
     "doc": {
       "shared": {
         "files": 166,
-        "lines": 180009,
+        "lines": 180011,
         "declarations": 0
       },
       "history": {
@@ -74,14 +74,25 @@
   "options": {
     "all": {
       "product": {
-        "files": 61,
-        "lines": 6221,
+        "files": 54,
+        "lines": 5888,
         "declarations": 0
       },
       "test": {
-        "files": 40,
-        "lines": 8294,
-        "declarations": 258
+        "files": 12,
+        "lines": 1785,
+        "declarations": 75
+      },
+      "backend": {
+        "files": 8,
+        "lines": 1364,
+        "declarations": 62,
+        "cases": 130
+      },
+      "web": {
+        "files": 4,
+        "lines": 421,
+        "declarations": 13
       }
     },
     "planner": {
@@ -91,9 +102,20 @@
         "declarations": 0
       },
       "test": {
-        "files": 12,
-        "lines": 3066,
-        "declarations": 107
+        "files": 7,
+        "lines": 1090,
+        "declarations": 57
+      },
+      "backend": {
+        "files": 7,
+        "lines": 1090,
+        "declarations": 57,
+        "cases": 113
+      },
+      "web": {
+        "files": 0,
+        "lines": 0,
+        "declarations": 0
       }
     }
   },
@@ -149,19 +171,19 @@
   },
   "testActions": {
     "retire": {
-      "files": 40,
-      "lines": 8294,
-      "declarations": 258
+      "files": 12,
+      "lines": 1785,
+      "declarations": 75
     },
     "rewrite": {
-      "files": 85,
-      "lines": 22600,
-      "declarations": 600
+      "files": 193,
+      "lines": 72890,
+      "declarations": 1668
     },
     "keep": {
-      "files": 213,
-      "lines": 109035,
-      "declarations": 2621
+      "files": 133,
+      "lines": 65254,
+      "declarations": 1736
     }
   },
   "areas": {

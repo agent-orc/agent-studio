@@ -214,16 +214,77 @@ dedicated = re.compile(r"BatchGate|batch-gate|BatchPlan|BatchFlight|BatchFormati
                        r"BatchBaseRed|BatchPreCheck|BatchIsolation|BatchPhase|BatchStacking|"
                        r"BatchReplay|ActiveBatchMember|EngineBatchAdmission|batch-isolation|"
                        r"operator-batch-gate|batch-withdraw|batch-plan|batch-policy|BatchTriage")
-rewrite = re.compile(r"Strategy|Admission|Fallback|PilotServiceTests(?:\.cs|\.(?:Recovery|Release|Orphan|"
-                     r"Fault|Shutdown|Base|Scenario|Eligibility|Infrastructure|Merged|Operator))|"
-                     r"Publication|Storage|Host|Stall|Isolation|Shutdown|Recovery|Cancellation|"
-                     r"Engine|BaseCheck|ActiveBatch|BatchGateStore|Replay|Triage|Guard|Carry|"
-                     r"BatchGatePilotReport|BatchGateReview|PhaseTransition|PreCheck|Lease|"
-                     r"Isolation|GateSubject|BatchLane|Integration|Claimed|BatchGatePolicy")
+# Only reviewed, dedicated files enter the savings estimate. Unknown files
+# keep their coverage until the actions below have been reviewed again.
+retire = {
+    "BatchFlightClaimPolicyTests.cs": "Batch flight expiry, heartbeat and retry decisions.",
+    "BatchFormationPlannerDecisionTests.cs": "Look-ahead, formation thresholds and member replay selection.",
+    "BatchFormationPolicyTests.cs": "Cohort selection, repacking and intent recovery.",
+    "BatchGateFormationIntentTests.cs": "Durable repacking and exclusive batch generation ownership.",
+    "BatchGatePilotServiceTests.FlightQueue.cs": "Formed batch order and pilot queue positions.",
+    "BatchGatePilotServiceTests.Stacking.cs": "Speculative successors and ordered batch publication.",
+    "BatchStackingPolicyTests.cs": "Eligibility and predecessor receipts for stacking.",
+    "EmpiricalBatchPolicyTests.cs": "Calibration of batch size and admission risk.",
+    "batch-flight-queue.spec.ts": "Positions in the retired batch panel.",
+    "batch-settings.spec.ts": "Batch configuration form, advisor, scope and calibration.",
+    "batch-isolation-hold.spec.ts": "Member hold during a batch isolation flight.",
+    "batch-quarantine.spec.ts": "Quarantine list in the batch panel.",
+}
+# Move protected assertions in BGR-2 before BGR-4 removes the obsolete paths.
+split = {
+    "BatchGateReviewPlanTests.cs": "Keep merge-base sizing, test discovery, no-change and docs-only review. Replace strict deferral with per-card checks.",
+    "BatchGatePilotServiceTests.IsolationRetry.cs": "Keep parsed red, red tip, missing report and infrastructure outcomes in per-card checks. Remove isolation flights.",
+    "BatchGatePilotServiceTests.BaseCheck.cs": "Keep guard, targeted repeat and red baseline fallback. Remove reuse of a batch tip for new work.",
+    "BatchGatePilotServiceTests.ReleaseAttribution.cs": "Keep imported integration repair and receipt checks. Remove formation and pilot release.",
+    "BatchGateEngineAdmissionTests.cs": "Keep per-card wait, retry and deduplication. Retire batch ownership writes.",
+    "BatchGatePilotServiceTests.TickReads.cs": "Keep Unchanged_accepted_integration_backstop_poll and its poll counters. Remove pilot, manifest, isolation and restart polling.",
+    "BatchGateBaseCheckTests.cs": "Move GateNarrowCheckPlanTests and GateNarrowCheckRunnerTests. Replace batch baseline carry with exact-commit coverage.",
+    "BatchGatePilotServiceTests.Formation.cs": "Keep per-card suite scope, tested SHA, machine slots and conflict handoff. Remove batch formation and paused ownership.",
+    "BatchGatePilotServiceTests.Planning.cs": "Keep verification accounting, fetched diffs and stale-base safeguards. Remove look-ahead and deferred admission.",
+    "BatchGatePilotServiceTests.FlightProgress.cs": "Keep diagnostic helpers through the last flight migration. Remove them with the last caller.",
+    "BatchGatePilotServiceTests.FlightClaims.cs": "Keep per-task reservation identity and exclusion. Remove flight expiry and takeover.",
+    "BatchGatePilotServiceTests.LaneIdle.cs": "Keep per-task reservation release and historical intervals. Remove pilot idle causes.",
+    "BatchGatePilotServiceTests.Quarantine.cs": "Keep isolation of damaged records and restored reads. Remove pilot restart and panel state.",
+    "BatchGateMalformedStateRouteTests.cs": "Keep corrupt manifest isolation in the reader. Remove the live state route.",
+    "BatchGatePilotServiceTests.FlakySuspect.cs": "Keep repeat evidence, ledger and per-card rerun outcomes. Remove cohort isolation and regating.",
+    "BatchGatePilotServiceTests.Eject.cs": "Keep recorded actor, reason and release fencing on restored data. Remove active ejection.",
+    "BatchGateWaitingBatchTests.cs": "Keep the per-task handoff and status. Retire the wait for batch partners.",
+    "BatchPlanParityTests.cs": "Keep requested provider and model fidelity in Engine tests. Remove batch decision snapshots and advisor calls.",
+    "batch-detail-visibility.spec.ts": "Keep dependency holds, lane selection, execution badge and title on ordinary tasks. Remove membership and panel checks.",
+    "batch-gate.spec.ts": "Keep task wait, suite refusal, focus return and evidence navigation. Remove batch panel, badges and settings.",
+    "batch-interrupted-real-backend.spec.ts": "Keep interrupted evidence on task history. Remove live isolation panel and seeding.",
+    "batch-isolation.spec.ts": "Keep card failure evidence and innocent-card checks. Remove isolation lane, panel and batch-specific labels.",
+    "batch-record-quarantine.spec.ts": "Keep one actionable notice per unreadable record. Remove the panel action.",
+    "batch-withdraw-confirm.spec.ts": "Keep confirmation and single submission on a refused move. Remove the batch withdrawal flag.",
+    "batch-detail.spec.ts": "Keep task wait and evidence after release. Remove live membership and phase detail.",
+    "batch-lane-admission.spec.ts": "Keep per-card refusal and wait reasons. Remove batch slot calculations.",
+    "batch-lane-indicator.spec.ts": "Keep per-task queued and running counts. Remove batch lane totals.",
+    "batch-member.spec.ts": "Keep review fix and per-task waiting reasons. Remove batch badges.",
+    "batch-panel.spec.ts": "Keep issue creation, evidence links and per-task queue behavior. Remove panel actions and ranking.",
+    "batch-per-task-gates.spec.ts": "Keep queue position and unavailable estimate in task status. Remove the panel fixture.",
+    "batch-proven-red.spec.ts": "Keep evidence path privacy and missing artifacts. Remove batch component bindings.",
+    "batch-gate.model.spec.ts": "Keep archive attribution, UTC formatting and evidence links. Remove live batch phase derivation.",
+    "batch-gate.service.spec.ts": "Keep history decoding, malformed responses and evidence. Remove state polling and batch writes.",
+    "task-live-status.component.spec.ts": "Keep queue position, host and running status with and without live data. Remove paused batch wording.",
+    "owner-day-real-backend.spec.ts": "Keep service worker bypass for evidence text. Remove the live panel walkthrough.",
+    "GateResultApplierContractTests.cs": "Keep non-batch decisions in a neutral host. Remove only batch result effects.",
+    "GateResultShadowObservationTests.cs": "Keep ordinary shadow comparisons. Replace the pilot fixture and remove batch rows.",
+    "FleetPipelineScenarioTests.cs": "Keep ordinary pipeline completion. Replace the pending batch check with per-card verification.",
+    "GateRunLedgerTests.cs": "Keep usage, attribution and old rows. Replace the active batch lease fixture.",
+    "TestingStrategySettingHandoffTests.cs": "Keep transitions, cancellation and integration. Replace batch handoff with per-card strict.",
+    "TestingStrategyTests.cs": "Keep testing modes and defaults. Replace strict batch selection with the per-card suite.",
+    "GateSubjectKindRulesTests.cs": "Keep ordinary wire kinds and old evidence decoding. Retire new batch dispatch.",
+}
+protected = {"BatchGateProbeClassifierTests.cs", "GateShardVerdictPolicyTests.cs"}
 
 
 def disposition(p):
     name = Path(p).name
+    if name in retire:
+        return "strict"
+    if (name in split or name in protected or name == "EngineBatchAdmission.cs"
+            or "/batch-per-task-gates/" in p or "/batch-lane-admission/" in p):
+        return "shared"
     if name in shared or re.search(
             r"Fallback|PerTask|GateSubject|HostStorageRetention|RefMutationLease|"
             r"BatchGateProbeClassifier|GateRunLedger|BatchIntegrationReservation|BatchLaneAdmission|"
@@ -245,12 +306,16 @@ def action(p, k, group):
     if k in ("doc", "skill"):
         return "archive" if group == "strict" else "update"
     if k == "test":
-        if "ProbeClassifier" in p or "GateRunLedger" in p:
-            return "keep"
-        if (group == "strict" and not rewrite.search(Path(p).name)
-                and not p.endswith(("States.cs", "fixtures.ts"))):
+        name = Path(p).name
+        if name in retire:
             return "retire"
-        return "rewrite" if group == "history" or dedicated.search(p) or "Batch" in p else "keep"
+        if name in protected:
+            return "keep"
+        if (name in split or group != "shared" or dedicated.search(p) or "Batch" in p
+                or re.search(r"BatchGatePilotServiceTests|[Bb]uildTestDeferredToBatch|/batch-gate/|"
+                             r"BatchGateStore|[Bb]atchGate[.:]|[Bb]atchGateService|BatchPhase", files[p])):
+            return "rewrite"
+        return "keep"
     return {"shared": "keep/split", "strict": "retire feature", "history": "extract reader"}[group]
 
 
@@ -338,10 +403,30 @@ def row(p):
     if k == "test":
         result["declarations"] = len(re.findall(r"^\s*\[(?:Fact|Theory)\b" if p.endswith(".cs")
                                                 else r"^\s*(?:it|test)\s*\(", body, re.M))
+        name = Path(p).name
+        if name in split or name in retire:
+            result["scope"] = split.get(name) or retire[name]
+        if result["action"] == "retire" and p.endswith(".cs"):
+            facts = body.count("[Fact]")
+            inline = body.count("[InlineData(")
+            member = 0
+            if "[MemberData" in body:
+                # The sole data source yields one row per durable write.
+                assert name == "BatchGateFormationIntentTests.cs"
+                member = int(re.search(r"const int RepackWrites = (\d+)", body)[1])
+            assert body.count("[Theory]") == len(re.findall(
+                r"\[Theory\]\s*\[(?:InlineData|MemberData)", body))
+            result["cases"] = facts + inline + member
     return result
 
 
 rows = [row(p) for p in sorted(hits)]
+
+
+assert {Path(r["path"]).name for r in rows if r["action"] == "retire"} == set(retire)
+assert all(r["scope"] for r in rows if r["action"] == "retire")
+assert len([r for r in rows if r["action"] == "retire"]) == len(retire)
+assert {Path(r["path"]).name for r in rows if r["action"] == "rewrite"} >= set(split)
 
 
 def total(selected):
@@ -370,6 +455,10 @@ for name, select in (("all", lambda p: True), ("planner", lambda p: planner.sear
         k: total([r for r in rows if r["kind"] == k and r["group"] == "strict"
                   and select(r["path"]) and (k == "product" or r["action"] == "retire")])
         for k in ("product", "test")}
+    candidates = [r for r in rows if r["action"] == "retire" and select(r["path"])]
+    summary["options"][name]["backend"] = total([r for r in candidates if r["path"].endswith(".cs")])
+    summary["options"][name]["backend"]["cases"] = sum(r.get("cases", 0) for r in candidates)
+    summary["options"][name]["web"] = total([r for r in candidates if r["path"].endswith(".ts")])
 summary["testActions"] = {a: total([r for r in rows if r["action"] == a])
                           for a in ("retire", "rewrite", "keep")}
 summary["areas"] = {a: total([r for r in rows if r["area"] == a and r["kind"] == "product"])
