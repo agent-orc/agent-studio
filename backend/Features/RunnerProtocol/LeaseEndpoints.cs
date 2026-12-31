@@ -10,6 +10,7 @@ using ClaudeCliRelease = AgentStudio.TaskServer.Contracts.ClaudeCliRelease;
 using InstalledCliVersionPolicy = AgentStudio.TaskServer.Contracts.InstalledCliVersionPolicy;
 using ModelProviderAuthentication = AgentStudio.TaskServer.Contracts.ModelProviderAuthentication;
 using ProjectDefinitionIssueText = AgentStudio.TaskServer.Contracts.ProjectDefinitionIssueText;
+using SelectionRoute = AgentStudio.TaskServer.Contracts.SelectionRoute;
 
 namespace AgentStudio.RunnerProtocol;
 
@@ -960,7 +961,7 @@ public static partial class LeaseEndpoints
                 if (!string.IsNullOrWhiteSpace(requestedClaimKey))
                 {
                     var replay = leases.TryReplayAcquire(
-                        req.RunnerId.Trim(), requestedClaimKey);
+                        req.RunnerId.Trim(), requestedClaimKey, out var admittedRoute);
                     if (replay is not null)
                     {
                         if (!replay.Granted || replay.Lease is null)
@@ -1094,7 +1095,9 @@ public static partial class LeaseEndpoints
                                     prompts,
                                     timeline,
                                     dossierMaintenance,
-                                    ReadPersistedQuotaPlan(replayedTask, replayIntent, replay.Lease.AttemptId), decisionReceipts, orchestratorDefaults),
+                                    admittedRoute ?? ResolveRunRoute(replayedTask,
+                                        ReadPersistedQuotaPlan(replayedTask, replayIntent, replay.Lease.AttemptId)),
+                                    decisionReceipts, orchestratorDefaults),
                                 replayedTask, replay.Lease.AttemptId),
                             replayIntent,
                             replay.Lease.AttemptId);
@@ -1521,27 +1524,33 @@ public static partial class LeaseEndpoints
                         }
                         if (quotaPlan.IsDeferred)
                         {
-                            var provider = quotaPlan.CliType;
-                            var cliKey = CapabilityProtocol.CliExecution(provider);
-                            var authKey = UsesProviderFederation(task.ProjectName, provider)
-                                ? ModelProviderAuthentication.Capability
-                                : CapabilityProtocol.ProviderAuthentication(provider);
-                            V1ReviewExecutorRegistry.CodingCapabilityAdmission ProviderAdmission()
-                                => capabilityRegistry.EvaluateCodingAdmission(
+                            var waitingForHost = quotaPlan.Selection is { Outcome: AgentStudio.TaskServer.Contracts.SelectionOutcome.Wait,
+                                Rule: AgentStudio.TaskServer.Contracts.SelectionRules.HostCapability };
+                            var key = CapabilityProtocol.RouteCapability(quotaPlan.CliType, quotaPlan.Model);
+                            // A fresh pick can give a blank card a concrete model. Report the missing
+                            // prerequisite even while the host is checking that model.
+                            if ((waitingForHost || quotaPlan.Outcome == QuotaAdmissionOutcome.HostCapabilityMissing)
+                                && (string.IsNullOrWhiteSpace(quotaPlan.Model) || coding.Qualification is { CatalogueSource: not "card" }))
+                            {
+                                var provider = quotaPlan.CliType;
+                                var cliKey = CapabilityProtocol.CliExecution(provider);
+                                var authKey = UsesProviderFederation(task.ProjectName, provider)
+                                    ? ModelProviderAuthentication.Capability
+                                    : CapabilityProtocol.ProviderAuthentication(provider);
+                                var host = capabilityRegistry.EvaluateCodingAdmission(
                                     req.RunnerId.Trim(), req.CapabilityInstanceId, [cliKey, authKey]);
-
-                            if (quotaPlan.Selection is { Outcome: AgentStudio.TaskServer.Contracts.SelectionOutcome.Wait,
-                                Rule: AgentStudio.TaskServer.Contracts.SelectionRules.HostCapability })
+                                if (!host.Eligible)
+                                {
+                                    key = host.Capability ?? cliKey;
+                                    capabilityMismatch ??= host.Message;
+                                }
+                            }
+                            if (waitingForHost)
                             {
                                 QuotaWaitMarker.Clear(task.FolderPath);
                                 quotaAdmissionRecorder.EmitAdmissionDecision(task, quotaPlan, source: "remote-claim", host: req.RunnerId);
-                                if (capabilityMismatch is null)
-                                {
-                                    var host = ProviderAdmission();
-                                    capabilityMismatch = host.Eligible ? quotaPlan.Reason : $"{quotaPlan.Reason} {host.Message}";
-                                }
-                                RecordRejection(task, "host-capability-missing", quotaPlan.Reason,
-                                    CapabilityProtocol.RouteCapability(quotaPlan.CliType, quotaPlan.Model));
+                                capabilityMismatch ??= quotaPlan.Reason;
+                                RecordRejection(task, "host-capability-missing", quotaPlan.Reason, key);
                                 continue;
                             }
                             if (quotaPlan.Outcome == QuotaAdmissionOutcome.HostCapabilityMissing)
@@ -1568,18 +1577,6 @@ public static partial class LeaseEndpoints
                                 {
                                     RecordRejection(task, RemoteDispatchRejection.QuotaEvidenceMissingCode, quotaPlan.Reason);
                                     continue;
-                                }
-                                // A fresh pick gives a previously blank card a concrete model.
-                                // Name the missing prerequisite before asking the host to probe that model.
-                                var key = CapabilityProtocol.RouteCapability(quotaPlan.CliType, quotaPlan.Model);
-                                if (string.IsNullOrWhiteSpace(quotaPlan.Model) || coding.Qualification?.Dial is not null)
-                                {
-                                    var host = ProviderAdmission();
-                                    if (!host.Eligible)
-                                    {
-                                        key = hostCli is null ? cliKey : authKey;
-                                        capabilityMismatch ??= host.Message;
-                                    }
                                 }
                                 var reason = AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmissionPolicy.Refusal(
                                     req.RunnerName, key, modelDecision);
@@ -1941,7 +1938,7 @@ public static partial class LeaseEndpoints
                         return Results.Ok(WithCapacity(new RunnerClaimResponse(RunnerClaimStatus.Empty,
                             Message: "Card routing changed during admission. Retry the claim.")));
                     var runSpec = BuildRunSpec(candidate, settings, prompts, timeline, dossierMaintenance,
-                        candidateQuotaPlan, decisionReceipts, orchestratorDefaults);
+                        ResolveRunRoute(candidate, candidateQuotaPlan), decisionReceipts, orchestratorDefaults);
                     runSpec = AgentStudio.Runner.MechanicalFreshRunRoutePolicy.Qualify(
                         runSpec, candidate,
                         // A route change does not replace the floor of a pending mechanical round.
@@ -2042,7 +2039,8 @@ public static partial class LeaseEndpoints
                         BriefVersion = briefVersion,
                         SignInPool = runSpec.FederatedProviderAuth
                             ? RunLeaseAcquireRequest.FederatedSignInPool : CliTypes.Normalize(runSpec.CliType),
-                    }, req.Inventory, HostSignInUse(candidate.ProjectName, runSpec.CliType))), out var start);
+                    }, req.Inventory, HostSignInUse(candidate.ProjectName, runSpec.CliType),
+                        new SelectionRoute(runSpec.CliType!, runSpec.Model, runSpec.ThinkingLevel))), out var start);
                     if (acquire is null)
                         return Results.Ok(WithCapacity(new RunnerClaimResponse(
                             RunnerClaimStatus.Empty, Message: start.Detail), start.ReasonCode));
@@ -4349,14 +4347,8 @@ public static partial class LeaseEndpoints
     ///
     /// <para>
     /// The local launch and remote claim share the fresh coding selection.
-    /// A replay uses the route captured at the start of this attempt.
-    /// </para>
-    ///
-    /// <para>
-    /// <paramref name="admissionPlan"/> is the quota-admission decision the
-    /// claim candidate loop already computed for this exact task (AGT-2751):
-    /// The admitted provider, model and level travel together on a quota fallback.
-    /// Older attempts can replay a durable fallback marker or their configured card route.
+    /// A replay uses the final route persisted with the lease. Older attempts use
+    /// the start event, durable fallback marker or configured card route.
     /// </para>
     /// </summary>
     private static RunSpecDto BuildRunSpec(
@@ -4365,27 +4357,11 @@ public static partial class LeaseEndpoints
         AgentStudio.Prompts.RuntimePromptService prompts,
         TimelineLog timeline,
         DossierMaintenanceService? dossierMaintenance,
-        QuotaAdmissionPlan? admissionPlan = null,
+        SelectionRoute route,
         OrchestratorDecisionStore? decisionReceipts = null,
         AgentStudio.Registry.OrchestratorDefaultsProvider? orchestratorDefaults = null)
     {
-        var cliType = CliTypes.Normalize(admissionPlan?.CliType ?? task.CliType);
         var projectSettings = settings.Get(task.ProjectName);
-        var pendingFallback = admissionPlan is null ? CodingSelectionCalls.PendingRoute(task) : null;
-        var model = pendingFallback?.To ?? admissionPlan?.Model ?? task.Model;
-        var thinkingLevel = admissionPlan is not null ? admissionPlan.ThinkingLevel
-            : pendingFallback?.ThinkingLevel ?? task.ThinkingLevel;
-
-        if (!string.IsNullOrWhiteSpace(pendingFallback?.CliType))
-            cliType = CliTypes.Normalize(pendingFallback.CliType);
-
-        model = string.IsNullOrWhiteSpace(model) ? null : model.Trim();
-        // Resolve the requested rung against what this CLI + model can actually
-        // select. An unsupported value would otherwise reach the CLI verbatim and
-        // fail the spawn; the registry-aware resolver falls back to the supported default.
-        thinkingLevel = string.IsNullOrWhiteSpace(thinkingLevel)
-            ? null
-            : ModelMetadataRegistry.ResolveThinkingLevel(cliType, model, thinkingLevel);
 
         var modeFraming = InterruptedRunWork.AppendSection(
             DeliveryFailureEvidence.Append(task.FolderPath,
@@ -4396,11 +4372,11 @@ public static partial class LeaseEndpoints
             ?? (AgentStudio.TaskServer.Contracts.CodingEmergencyLimit.DefaultSeconds, "platform");
         var operatorLimit = decisionReceipts?.AppliedRunLimitSeconds(task.Id, task.ProjectName);
         return new RunSpecDto(
-            cliType,
-            model,
-            thinkingLevel,
-            settings.ResolveCliMode(task.ProjectName, cliType).Mode,
-            settings.ResolveContextMode(task.ProjectName, cliType, task.ContextMode).Mode,
+            route.CliType,
+            route.Model,
+            route.ThinkingLevel,
+            settings.ResolveCliMode(task.ProjectName, route.CliType).Mode,
+            settings.ResolveContextMode(task.ProjectName, route.CliType, task.ContextMode).Mode,
             modeFraming,
             RunTimeoutSeconds: operatorLimit ?? emergency.Item1,
             RunTimeoutSource: operatorLimit is null ? emergency.Item2 : "operator",
@@ -4409,6 +4385,19 @@ public static partial class LeaseEndpoints
             StatusCommandIntervalSeconds: projectSettings.StatusCommandIntervalSeconds,
             TaskSummary: task.Summary,
             CommitCoAuthor: AgentStudio.TaskServer.Contracts.CommitCoAuthor.Normalize(projectSettings.CommitCoAuthor));
+    }
+
+    private static SelectionRoute ResolveRunRoute(TaskInfo task, QuotaAdmissionPlan? admissionPlan)
+    {
+        var pending = admissionPlan is null ? CodingSelectionCalls.PendingRoute(task) : null;
+        var cli = CliTypes.Normalize(!string.IsNullOrWhiteSpace(pending?.CliType)
+            ? pending.CliType : admissionPlan?.CliType ?? task.CliType);
+        var model = pending?.To ?? admissionPlan?.Model ?? task.Model;
+        model = string.IsNullOrWhiteSpace(model) ? null : model.Trim();
+        var thinking = admissionPlan is not null ? admissionPlan.ThinkingLevel
+            : pending?.ThinkingLevel ?? task.ThinkingLevel;
+        return new SelectionRoute(cli, model, string.IsNullOrWhiteSpace(thinking)
+            ? null : ModelMetadataRegistry.ResolveThinkingLevel(cli, model, thinking));
     }
 
     internal static string? BuildModeFraming(

@@ -21,6 +21,11 @@ internal static class CodingRoutePolicy
     internal static ModelFallbackInfo? PendingFallback(TaskInfo info)
         => IsPinned(info) ? null : info.PendingIntent?.ModelFallback;
 
+    internal static bool HasActivePreference(TaskInfo info, DateTime nowUtc, bool awaitingSession)
+        => !awaitingSession && !IsPinned(info) && PendingFallback(info) is null
+            && info.PreferenceExpiresAt > nowUtc
+            && (info.PreferenceModel is not null || info.PreferenceThinkingLevel is not null);
+
     internal static (string? Cli, string? Model, string? Thinking) RequestedRoute(
         string? cli, string? model, string? thinking, ModelFallbackInfo? pending)
         => (pending?.CliType ?? cli, pending?.To ?? model, pending?.ThinkingLevel ?? thinking);
@@ -31,7 +36,7 @@ internal static class CodingRoutePolicy
         var pending = PendingFallback(info);
         var (cli, model, thinking) = RequestedRoute(info.CliType, info.Model, info.ThinkingLevel, pending);
         var hardPin = HasHardPin(info);
-        var preference = pending is null && !IsPinned(info) && !awaitingSession && info.PreferenceExpiresAt > nowUtc;
+        var preference = HasActivePreference(info, nowUtc, awaitingSession);
         return new SelectionRequest
         {
             Consumer = SelectionConsumers.Coding,

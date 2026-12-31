@@ -351,7 +351,7 @@ public sealed class LegacyRunnerCompletionContractTests : IDisposable
                     new(Contract.CapabilityProtocol.Disk, "foundation"),
                     new(Contract.CapabilityProtocol.TaskServerConnectivity, "foundation"),
                     new(Contract.CapabilityProtocol.CliExecution("claude"), "cli-execution", "ready",
-                        Version: Contract.ClaudeCliRelease.Release56MinimumVersion),
+                        Version: Contract.ClaudeCliRelease.MinimumVersionForModel(Contract.ClaudeCliRelease.Opus56)),
                     new(Contract.CapabilityProtocol.ProviderAuthentication("claude"), "provider-auth", "ready"),
                     new(Contract.CapabilityProtocol.ModelAcceptance("claude", Contract.ClaudeCliRelease.Opus56),
                         "model-acceptance", "ready"),

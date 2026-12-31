@@ -174,6 +174,55 @@ public class LogShipperCapTests
         Assert.Single(outbox.Items, item => item.PayloadJson.Contains("transport reconnected", StringComparison.Ordinal));
     }
 
+    [Fact]
+    public async Task Replay_pauses_between_items_when_renewal_loses_connectivity()
+    {
+        using var temp = new TempWorkspace("log-shipper");
+        var outbox = DurableRunOutbox.Open(
+            temp.Path, new RunOutboxAuthority("run-1", "AGT-1", "runner-under-test", "instance-1", "lease-1", 1));
+        var lease = new RunLeaseInfoDto(
+            "AGT-1", "runner-under-test", "runner", "host", 1, "backend",
+            "lease-1", 1, DateTime.UnixEpoch, DateTime.UnixEpoch.AddMinutes(2));
+        var authority = DurableLeaseAuthority.Open(temp.Path, lease.ExpiresAt, TimeSpan.FromSeconds(10), true, () => DateTime.UnixEpoch);
+        var sends = 0;
+        using var http = new HttpClient(new OutboxHandler(_ =>
+        {
+            if (++sends == 1) authority.MarkUncertain("renewal connection lost");
+            return Task.CompletedTask;
+        })) { BaseAddress = new Uri("http://task-server") };
+        using var client = new TaskServerClient(http, "runner-under-test");
+        var shipper = new LogShipper(client, lease.TaskKey, lease, _ => { }, outbox, authority);
+        shipper.Add("stdout", "first");
+        shipper.Add("stdout", "second");
+
+        Assert.False(await shipper.FlushAsync(default));
+        Assert.Equal(1, sends);
+        Assert.Equal(2, Assert.Single(outbox.Pending).Sequence);
+        authority.Confirm(lease.ExpiresAt, "renewed");
+        Assert.True(await shipper.FlushAsync(default));
+        Assert.Equal(2, sends);
+        Assert.Empty(outbox.Pending);
+    }
+
+    [Fact]
+    public async Task Shutdown_delivers_the_tail_of_a_multi_batch_log()
+    {
+        var handler = new RecordingHandler();
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("http://task-server") };
+        using var client = new TaskServerClient(http, "runner-under-test");
+        var lease = new RunLeaseInfoDto(
+            "AGT-1", "runner-under-test", "runner", "host", 1, "backend",
+            "lease-1", 1, DateTime.UnixEpoch, DateTime.UnixEpoch.AddMinutes(2));
+        var shipper = new LogShipper(client, lease.TaskKey, lease, _ => { });
+        for (var i = 0; i < 40; i++) shipper.Add("stdout", new string('x', 60_000));
+        shipper.Add("stdout", "last line");
+
+        await shipper.RunAsync(TimeSpan.FromSeconds(5), new CancellationToken(canceled: true));
+
+        Assert.Equal(0, shipper.PendingCount);
+        Assert.Equal("last line", Assert.IsType<LogIngestRequest>(handler.Request).Lines.Last().Text);
+    }
+
     private sealed class OutboxHandler(Func<string, Task> onSend) : HttpMessageHandler
     {
         protected override async Task<HttpResponseMessage> SendAsync(

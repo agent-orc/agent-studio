@@ -128,6 +128,17 @@ describe('token analysis aggregations', () => {
     expect(dominant(cards[1], 'host')).toEqual({ value: 'local', extra: 1 });
   });
 
+  it('keeps a single reading and empty UTC days across the new year', () => {
+    // fixed-date: UTC chart fixture crossing a year boundary.
+    const from = '2026-12-31T00:00:00Z';
+    const to = '2027-01-03T00:00:00Z';
+    expect(timeChart([], from, to).totals).toEqual([0, 0, 0]);
+    const one = card('single', [slice({ day: '2027-01-01', input: 1, output: 0 })]);
+    expect(timeChart([one], from, to).totals).toEqual([0, 1, 0]);
+    const later = card('later', [slice({ day: '2027-01-03', input: 2, output: 0 })]);
+    expect(timeChart([one, later], from, '2027-01-05T00:00:00Z').totals).toEqual([0, 1, 0, 2, 0]);
+  });
+
   it('buckets tokens per day by model and level and marks incomplete days', () => {
     const chart = timeChart(cards, '2026-10-19T00:00:00Z', '2026-10-21T10:00:00Z');
     expect(chart.days).toEqual(['2026-10-19', '2026-10-20', '2026-10-21']);

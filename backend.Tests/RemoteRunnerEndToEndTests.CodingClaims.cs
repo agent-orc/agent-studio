@@ -100,6 +100,40 @@ public sealed partial class RemoteRunnerEndToEndTests
         Assert.Equal(rung.Id, row.Dial.RungId);
         Assert.Equal(spec.Model, row.To?.Model);
         Assert.Equal(receipt["reason"]!.GetValue<string>(), row.Reason);
+
+        // Simulate an interrupted claim with a durable lease but no session start event.
+        var events = AgentStudio.Shared.TaskPaths.SessionEventsLog(Path.GetDirectoryName(log)!);
+        Assert.True(File.Exists(events));
+        File.Delete(events);
+        var retry = await client.ClaimAsync(request, CancellationToken.None);
+        Assert.Equal(claim.Lease!.AttemptId, retry.Lease?.AttemptId);
+        Assert.Equal((spec.CliType, spec.Model, spec.ThinkingLevel),
+            (retry.RunSpec?.CliType, retry.RunSpec?.Model, retry.RunSpec?.ThinkingLevel));
+    }
+
+    [Fact]
+    public async Task Remote_catalogue_claim_admits_and_records_the_new_model()
+    {
+        SeedTask(TaskStates.Ready, TaskKey, "Catalogue", "Prompt.", cliType: CliTypes.Gemini);
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId, options: RunnerOptions(CliTypes.Gemini));
+        await RegisterCodingRunnerAsync(client, http, cliStatuses: new Dictionary<string, string>
+        {
+            [CliTypes.Gemini] = "ready",
+        });
+        await AssignRemoteAsync(http);
+        await AddRepositoryUrlAsync(http, "https://example.invalid/agent-studio.git");
+        var request = new RClaim(RunnerId, ProjectName, "coding-host", 4242, CliTypes.Gemini,
+            IdempotencyKey: "catalogue-claim", EnforcesWebAccess: true,
+            CapabilityInstanceId: $"{Environment.MachineName}:{Environment.ProcessId}");
+        var claim = await ClaimWithSuccessfulPreflightAsync(client, request);
+        Assert.True(claim.Status == RClaimStatus.Claimed, $"{claim.Status}: {claim.Message}");
+        Assert.Equal((CliTypes.Gemini, ModelIds.Gemini25Flash), (claim.RunSpec?.CliType, claim.RunSpec?.Model));
+        var log = Path.Combine(_watchPath, TaskStates.Progress, TaskKey, ModelQualificationService.LogFileName);
+        var receipt = JsonNode.Parse(Assert.Single(File.ReadAllLines(log)))!;
+        Assert.Equal("policy", receipt["selectionSource"]!.GetValue<string>());
+        Assert.Equal(claim.RunSpec!.Model, receipt["selectedModel"]!.GetValue<string>());
     }
 
     [Fact]

@@ -100,13 +100,18 @@ public sealed class ModelRoutingPolicyRegistry
         };
     }
 
+    // Keep the retired Copilot id on the catalogue path when reading older cards.
+    // The execution router defaults unknown ids to Claude.
+    internal static string CardProvider(string? provider)
+        => string.Equals(provider, "copilot", StringComparison.OrdinalIgnoreCase) ? "copilot" : CliTypes.Normalize(provider);
+
     public static bool UsesDial(string? provider)
-        => CliTypes.Normalize(provider) is CliTypes.Codex or CliTypes.Claude;
+        => CardProvider(provider) is CliTypes.Codex or CliTypes.Claude;
 
     public ModelRoutingRecommendation RecommendCard(TaskInfo card, string prompt, bool economyMode,
         CliModelCatalog? catalogue = null)
     {
-        var cli = CliTypes.Normalize(card.CliType);
+        var cli = CardProvider(card.CliType);
         var size = EstimatedSize(card);
         if (!UsesDial(cli))
             return Recommend(card.TaskType, catalogue ?? throw new ArgumentNullException(nameof(catalogue)),
@@ -357,6 +362,9 @@ public sealed class ModelRoutingPolicyRegistry
     public bool RouteMeetsFloor(string model, string? thinkingLevel, ModelRoutingTier? floor)
         => ModelSelectionPlanner.RouteMeetsFloor(
             Policy.Tiers, model, thinkingLevel, floor, ModelMetadataRegistry.NormalizeId);
+
+    internal bool EffortMeetsFloor(string cli, ModelRoutingRecommendation pick, string? thinkingLevel)
+        => pick.CorrectnessFloorTier is not { } tier || DialMeetsFloor(cli, pick.Model, thinkingLevel, Tier(tier));
 
     /// <summary>
     /// Whether a dial pick clears the card's correctness floor. The ladder

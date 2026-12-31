@@ -1,18 +1,23 @@
 {
   "schemaVersion": 1,
   "id": "demo-hosting",
-  "title": "Internal demo hosting and AGT-DEV team rehearsals",
-  "summary": "Host static card previews in a dedicated KORI k3s namespace with private ZeroTier access. Keep the pilot preview available across integration for a bounded trial, and reuse the AGT-DEV team template catalog for matched rehearsals. This concept records the develop baseline, Owner decisions and bounded follow-up cards.",
+  "title": "Preview links and saved demos",
+  "summary": "A green delivery gives the Owner and team a temporary preview. The Owner can keep a checked version, choose who can open its link and block access immediately. This Dossier models sharing, weekly maintenance, single pages and removal using invented content.",
   "entrypoint": "index.html",
   "status": "decision-pending",
   "kind": "plan",
   "phase": "decision-ready",
   "pattern": "concept",
-  "updatedAt": "2026-12-14T22:00:00Z",
+  "updatedAt": "2026-12-31T18:00:00Z",
   "sourceTaskKeys": [
+    "AGT-5778",
     "AGT-5048"
   ],
   "relatedTaskKeys": [
+    "AGT-5172",
+    "AGT-5601",
+    "AGT-5047",
+    "AGT-5596",
     "AGT-3229",
     "AGT-4962",
     "AGT-4964",
@@ -25,247 +30,187 @@
   ],
   "openDecisions": [
     {
-      "id": "DH-D1",
-      "decisionId": "placement",
-      "title": "Placement",
-      "question": "Where does the demo run zone belong?",
+      "id": "O1",
+      "decisionId": "output",
+      "title": "Public output",
+      "question": "Which preview outputs can the Owner keep?",
       "options": {
-        "A": "Dedicated KORI k3s namespace",
-        "B": "runner-01 run target",
-        "C": "AGT-DEV namespace only"
+        "A": "Static snapshots first",
+        "B": "Allow isolated synthetic containers too"
       },
       "recommended": "A",
-      "recommendation": "A. Dedicated KORI k3s namespace",
-      "rationale": "A isolates demo workloads while reusing the planned DEV control plane. Both alternatives still need an IPreviewRunZone adapter. See E1, E3, E5 and E6.",
+      "recommendation": "A. Static snapshots first",
+      "rationale": "A bounded snapshot makes the exact bytes available to the secret check and keeps runtime state out of the public path.",
       "status": "open"
     },
     {
-      "id": "DH-D2",
-      "decisionId": "access",
-      "title": "URL and access",
-      "question": "Which audience may open an internal preview URL?",
+      "id": "O2",
+      "decisionId": "mailbox",
+      "title": "Mailbox proof",
+      "question": "How should a named visitor receive the code?",
       "options": {
-        "A": "Private ZeroTier access",
-        "B": "Access proxy with an email allowlist",
-        "C": "Studio login with project access"
+        "A": "Email code",
+        "B": "Code through the host"
       },
       "recommended": "A",
-      "recommendation": "A. Private ZeroTier access",
-      "rationale": "A fits the Owner and team pilot with synthetic data. ZeroTier membership and the private ingress supply admission without an additional identity provider. See E2 and E5.",
+      "recommendation": "A. Email code",
+      "rationale": "Email proves control of a listed mailbox without a Studio account and avoids handing the code to a second person.",
       "status": "open"
     },
     {
-      "id": "DH-D3",
-      "decisionId": "artifact",
-      "title": "Demo artifact",
-      "question": "What does a website card deliver?",
+      "id": "O3",
+      "decisionId": "health",
+      "title": "Health threshold",
+      "question": "When should an unanswered page appear in the round?",
       "options": {
-        "A": "Static site bundle",
-        "B": "Container artifact",
-        "C": "Static by default with a container exception"
+        "A": "Two misses",
+        "B": "One miss"
       },
       "recommended": "A",
-      "recommendation": "A. Static site bundle",
-      "rationale": "A covers the three trial briefs with synthetic fixtures and keeps runtime state and secrets out of the platform path. See E1, E2 and E4.",
-      "status": "open"
-    },
-    {
-      "id": "DH-D4",
-      "decisionId": "lifetime",
-      "title": "Lifetime and limits",
-      "question": "When does a demo retire, and how much capacity does it get?",
-      "options": {
-        "A": "Keep demo previews through integration",
-        "B": "Retire on integration",
-        "C": "Add a separate accepted-release URL"
-      },
-      "recommended": "A",
-      "recommendation": "A. Keep demo previews through integration",
-      "rationale": "A keeps one link per card and gives the Owner time to test it after integration, including deliveries the sweep sees only after integration. It reuses the fenced retirement queue and changes timing only for explicitly selected DEV projects. See E2, E3 and E11.",
-      "status": "open"
-    },
-    {
-      "id": "DH-D5",
-      "decisionId": "portfolio",
-      "title": "Pilot sites and repositories",
-      "question": "Which examples should the Owner try first, and where should they live?",
-      "options": {
-        "A": "Three examples in one private DEV repository",
-        "B": "A private repository for each example",
-        "C": "Examples in the Studio repository"
-      },
-      "recommended": "A",
-      "recommendation": "A. Three examples in one private DEV repository",
-      "rationale": "A keeps demo changes inside one DEV project and keeps site work small. The separate team rehearsal projects supply independent team versions. See E4\u2013E6 and E8.",
-      "status": "open"
-    },
-    {
-      "id": "DH-D6",
-      "decisionId": "team-types",
-      "title": "Team types and placement",
-      "question": "Which team types should AGT-DEV offer?",
-      "options": {
-        "A": "Four reusable project team templates",
-        "B": "Minimal and Standard only",
-        "C": "Edit one team between runs"
-      },
-      "recommended": "A",
-      "recommendation": "A. Four reusable project team templates",
-      "rationale": "A covers the Owner\u0027s different team types with versioned project placements and a common baseline. Bundled role definitions support all four profiles. See E7 and E8.",
-      "status": "open"
-    },
-    {
-      "id": "DH-D7",
-      "decisionId": "comparison",
-      "title": "Comparison method",
-      "question": "How should the Owner compare the team types?",
-      "options": {
-        "A": "Matched seven-day rehearsal",
-        "B": "Compare existing aggregate project history",
-        "C": "Use team-version figures alone"
-      },
-      "recommended": "A",
-      "recommendation": "A. Matched seven-day rehearsal",
-      "rationale": "A gives each profile the same work and uses existing measurements. It shows when a missing verdict or cost makes a comparison incomplete. See E8\u2013E10.",
+      "recommendation": "A. Two misses",
+      "rationale": "Two misses filter isolated timeouts while still raising persistent failures the same day.",
       "status": "open"
     }
   ],
   "implementationTasks": [
     {
-      "id": "run-zone",
-      "title": "Implement IPreviewRunZone for the recommended demo zone",
-      "summary": "Implement the missing deploy-host adapter for static previews in the dedicated KORI preview namespace. It gives the card queue an exact-revision build, health check, PNG and removal path. Prove the adapter on an isolated fixture. The routing card enables the team-facing address.",
-      "promptMarkdown": "## Goal\n\nMake the existing deploy-host and deploy-loop entry points execute static preview and preview-remove jobs through an explicitly configured IPreviewRunZone for the dedicated KORI k3s pilot.\n\n## Why\n\nOn 14 December 2026, AGT-5048 measured that runner/DeployHostCommand.cs passes previewZone: null and AGT-5015 records a missing preview host. The queue already sends a source ref and SHA and accepts a healthy result with PNG evidence.\n\n## Do\n\n1. Use the working choice specified here unless the recorded AGT-5048 Dossier decision selects another option. Record the implemented option in the delivery evidence.\n2. Implement DeployAsync and RemoveAsync from runner/PreviewRunZone.cs. Wire runner/Program.cs and runner/DeployHostCommand.cs through the normal entry points via an explicit DEV-only configuration that is off by default. Keep the existing deploy claim, lease and report flow.\n3. On a preview claim, verify the fetched immutable ref resolves to SourceCommit. Build the first static .agent-studio/project.yml artifact in a sandboxed Kubernetes Job with a disposable workspace and no deploy, cluster or Studio credentials. Restrict source fetch to the authorized DEV repository, pass materialized source to the build sandbox, allow one build at a time with a 5-minute deadline, and enforce a 10 MiB expanded bundle limit including safe path and link validation. Refuse container jobs and any SecretRefs in the pilot.\n4. Use a trusted publisher to hand the content digest to a pinned, unprivileged static server with read-only files, using DEV-only transport with scoped access. Bind resources to the canonical project and card and fence updates/removals with current job authority. Probe the candidate over a private fixture route for the expected host and revision. Capture the page in an isolated browser after health and verify valid PNG evidence within the backend limits of 2,000,000 bytes and 4,096 pixels per axis. Promote only after health and capture. Preserve the last healthy revision on a failed update.\n5. Make removal idempotent and clear the owned route/binding, workload and bundle on removal. Test cancelled, overlapping and retried work with the existing lease path. Keep AGT-DEV routing installation in the card to be created titled Publish private KORI preview routes.\n\n## Not in this card\n\n- Live ZeroTier, DNS, TLS and Traefik provisioning belongs to the card to be created titled Publish private KORI preview routes.\n- Container applications, persistent data, PROD, and changes to the task acceptance or review gate are outside the pilot.\n\n## Acceptance\n\n- An isolated fixture drives a real runner preview dispatch for a known static commit, verifies the served revision and records a backend-valid PNG. An unhealthy candidate or failed capture never reports ready.\n- A fixture proves failure on ref/SHA mismatch, oversized or escaping artifacts, container jobs and nonempty SecretRefs. Prove a normal deploy still follows the existing executor path.\n- Two updates and retried removal converge to the current card revision or an absent route with no leaked owned resources. A stale claim cannot switch the route or remove a newer publication.",
+      "id": "keep",
+      "title": "Keep a demo, share its link and block it",
+      "summary": "The Owner can keep one ready static delivery and send a link to a visitor without a Studio account. The link pins the checked copy while the preview changes or retires. This first slice covers open links for 30 days and immediate blocking. Other terms and recovery follow in a separate card.",
+      "promptMarkdown": "## Goal\n\nLet the project Owner save a checked static snapshot, copy an independent visitor address and stop every read through it.\n\n## Why\n\nOn 31 December 2026 the Owner confirmed the two stages in AGT-5778, revising AGT-5048. AGT-5172 already builds previews in RunTargetPreviewZone. Integration can remove the source. AGT-5601 supplies a hosting entrance. The Owner still needs a revocable guest link.\n\n## Do\n1. Apply the working recommendations below unless the recorded Owner decision selects another option. Record the implemented option in delivery evidence.\n2. Use the existing ready preview contract in backend/Features/Deploy/Previews and runner/RunTargets. Add Keep as demo on the project card with name, audience note and invented-data confirmation. Default to fixed version, anyone with link and 30 days. Use installation service storage outside project data. Use O1 static snapshots first. Require a static export for a container preview and explain when the export is missing. Document the required synthetic fixture and the public content boundary.\n3. Implement Owner-only POST /api/projects/{project}/demos and POST /{id}/link and /block under that collection. Validate project, exact SHA, lease and ready output. Privately stage a read-only static copy up to 10 MiB without secret references or escaping paths. Scan all final bytes for secrets and require invented fixtures before publishing. Reject missing or failed checks. Leave previews independent.\n4. Use a configured isolated test entrance, a random host with at least 128 bits of entropy on a separate site from Studio, TLS and a limited unprivileged static origin. Serve GET and HEAD only after checking host, generation, block and UTC expiry on every file. Sandbox sibling scripts, deny network and Studio access, strip cookies and credentials, redact URLs, deny indexing and caching and enforce byte and request budgets. Fail closed without isolation. Apply a sandboxed opaque-origin frame, deny top navigation and service workers, require a separate registrable domain, rate-limit reads and send no-referrer, private no-store and noindex headers.\n5. Return the copyable URL only to the Owner. Audit creation, denied publication, copy and block by opaque ID. Serialize retry and revocation. Show 410 with “This demo is no longer available” at expiry or block. Hold expired bytes privately for 30 days then purge with a restart-safe timer. Provide focused service, edge and Playwright fixtures using invented data.\n6. Add the Owner controls under frontend/src/app/features/task-detail and the demo handlers next to backend/Features/Deploy/Previews. Keep a distinct service-owned record with project, source SHA, manifest digest, audience note, mode, Owner, sealed URL, generation, expiry, blocked time and purge deadline. Reject stale generations and caller-supplied project overrides.\n\n## Not in this card\n\nNamed recipients belong to the card to be created “Restrict a demo to named mailboxes”. Other terms and restore belong to the card to be created “Extend, restore and retire demos”. Use isolated fixtures for hosting.\n\n## Acceptance\n\n- The Owner keeps a known static SHA, copies the link and a clean visitor opens that exact output after preview cleanup. A second project and team reader cannot share or reveal it.\n- Failed scan, synthetic secret marker, oversized bundle and missing attestation leave zero public routes. Sibling, cookie, search, guessing and load checks cover HTML and assets.\n- After block, fresh and previously opened clients get 410 on the next request, including direct files. At day 30 an unblocked link expires. At day 60 the sweep removes its stored bytes even after restart. Audit entries contain no address or secret.",
       "dependsOn": [],
       "acceptanceScope": {
         "deliveryMode": "bounded-slice",
-        "slice": "DH-1 \u00B7 Implement IPreviewRunZone for the recommended demo zone",
+        "slice": "Demo keep · Keep a demo, share its link and block it",
         "criteria": [
-          "An isolated fixture drives a real runner preview dispatch for a known static commit, verifies the served revision and records a backend-valid PNG. An unhealthy candidate or failed capture never reports ready.",
-          "A fixture proves failure on ref/SHA mismatch, oversized or escaping artifacts, container jobs and nonempty SecretRefs. Prove a normal deploy still follows the existing executor path.",
-          "Two updates and retried removal converge to the current card revision or an absent route with no leaked owned resources. A stale claim cannot switch the route or remove a newer publication."
+          "The Owner keeps a known static SHA, copies the link and a clean visitor opens that exact output after preview cleanup. A second project and team reader cannot share or reveal it.",
+          "Failed scan, synthetic secret marker, oversized bundle and missing attestation leave zero public routes. Sibling, cookie, search, guessing and load checks cover HTML and assets.",
+          "After block, fresh and previously opened clients get 410 on the next request, including direct files. At day 30 an unblocked link expires. At day 60 the sweep removes its stored bytes even after restart. Audit entries contain no address or secret."
         ]
       }
     },
     {
-      "id": "routing",
-      "title": "Publish private KORI preview routes",
-      "summary": "Connect the KORI run zone to the internal URL the Owner and team will use. This adds a private DEV ingress path, DNS and TLS with device-level access. Production routing stays outside the change. The lifecycle card verifies access across integration and retirement through this edge.",
-      "promptMarkdown": "## Goal\n\nPublish AGT-DEV card previews from studio-dev-previews at https://\u003Ccard\u003E.\u003Cproject\u003E.preview.kori.internal for approved Owner and team ZeroTier devices.\n\n## Why\n\nAGT-5030 and AGT-5033 describe KORI k3s and the planned Traefik and TLS setup. On 14 December 2026, AGT-5048 reported no ingress controller yet and confirmed the production edge placement separately.\n\n## Do\n\n1. Use the working choice specified here unless the recorded AGT-5048 Dossier decision selects another option. Record the implemented option in the delivery evidence.\n2. Use AGT-5033\u0027s DEV installation and check-dev-isolation path. Verify cluster version, sandbox RuntimeClass, ingress, capacity, identity separation and interface reachability before enabling demos.\n3. Add DEV-only namespace-scoped RBAC, network policy and resource quotas in the k3s package/environment repository path. Allow only the dedicated ingress to talk to serving workloads and keep build and serve workloads off Studio, PROD, cluster credentials and broad private networks. Use the existing dev deploy host grant for preview only.\n4. Set Preview:BaseDomain to preview.kori.internal and use the proposed studio-dev-preview host ID after confirming it is unique and non-PROD. Provide private DNS, TLS, a per-project wildcard certificate or exact host certificates, and an ingress path restricted to an allowed ZeroTier device group. Require even on-LAN callers to use it. Route current card revisions and deny unknown hostnames. Keep preview content on its own origin without forwarding Studio credentials.\n5. Document the DEV owner runbook for certificate renewal, group revocation and route teardown. Finish with a synthetic smoke test and preserve a health/PNG report plus positive and negative network checks.\n\n## Not in this card\n\n- The adapter implementation belongs to the card to be created titled Implement IPreviewRunZone for the recommended demo zone.\n- The card to be created titled Keep DEV demo previews through integration and verify retirement covers the end-to-end retirement matrix. No public exposure or PROD edge changes.\n\n## Acceptance\n\n- An allowed ZeroTier device and the trusted capture worker can reach the pilot host with valid TLS. An off-network or revoked device, LAN-only client and unknown host cannot receive demo content.\n- DEV-only deployment evidence includes namespace and RBAC scope, bounds, accepted PNG, and successful DEV isolation checks. Tests verify workspace and cluster credential separation and forbidden cross-namespace traffic.\n- Certificate issuance and renewal checks cover the full card and project host shape. Backout removes the private route or disables admission without a PROD change.",
+      "id": "terms",
+      "title": "Extend, restore and retire demos",
+      "summary": "The Owner can choose how long a link works and recover an expired demo in one click. The link closes at the deadline even if a cleanup job runs late. This slice adds the controls and clocks to saved demos. Hosting will surface due reviews in the weekly round.",
+      "promptMarkdown": "## Goal\n\nProvide all four terms, quarterly confirmation and one-click recovery through the existing demo service.\n\n## Why\n\nOn 31 December 2026 the Owner confirmed the two stages in AGT-5778, revising AGT-5048. The Owner needs a bounded recovery period and an explicit review of indefinite grants. AGT-5172 governs temporary previews separately.\n\n## Do\n1. Apply the working recommendations below unless the recorded Owner decision selects another option. Record the implemented option in delivery evidence.\n2. Extend the keep form and demo details with 7, 30 (default), 90 days or no expiry. Add Owner POST /{id}/extend, /restore, /review and confirmed DELETE /{id} under /api/projects/{project}/demos. Persist UTC deadlines, next review, block flag and revision. Treat existing fixed 30-day records as such.\n3. At expiry enforce a neutral 410 page and quarantine for exactly 30 days. Restore in one click before deletion for 30 days from now with unchanged audience and link after checks. Explicit blocks survive. Serialize restore against the deletion sweep, make deadline equality terminal, retry failed removals and erase pictures, cached content, backup keys and sessions.\n4. Schedule an Owner review every three calendar months without expiry, record answers and report missed checks. Log deadline, review, restore and deletion events with opaque IDs.\n\n## Not in this card\n\nThe card to be created “Run the weekly demo round” owns the member proposal list. Keep the timer independent of that list.\n\n## Acceptance\n\n- A controlled clock covers every term, extension, month-end review and a missed reminder. Default creation yields 30 days.\n- One click restores at deadline plus 29 days. At plus 30 days content is gone. A concurrent delete, duplicate retry and explicit block cannot revive an unauthorized address.\n- Playwright covers the Owner controls and exact visitor message at 390 and 1440 in both themes.",
       "dependsOn": [
-        "run-zone"
+        "keep"
       ],
       "acceptanceScope": {
         "deliveryMode": "bounded-slice",
-        "slice": "DH-2 \u00B7 Publish private KORI preview routes",
+        "slice": "Demo terms · Extend, restore and retire demos",
         "criteria": [
-          "An allowed ZeroTier device and the trusted capture worker can reach the pilot host with valid TLS. An off-network or revoked device, LAN-only client and unknown host cannot receive demo content.",
-          "DEV-only deployment evidence includes namespace and RBAC scope, bounds, accepted PNG, and successful DEV isolation checks. Tests verify workspace and cluster credential separation and forbidden cross-namespace traffic.",
-          "Certificate issuance and renewal checks cover the full card and project host shape. Backout removes the private route or disables admission without a PROD change."
+          "A controlled clock covers every term, extension, month-end review and a missed reminder. Default creation yields 30 days.",
+          "One click restores at deadline plus 29 days. At plus 30 days content is gone. A concurrent delete, duplicate retry and explicit block cannot revive an unauthorized address.",
+          "Playwright covers the Owner controls and exact visitor message at 390 and 1440 in both themes."
         ]
       }
     },
     {
-      "id": "retirement",
-      "title": "Keep DEV demo previews through integration and verify retirement",
-      "summary": "Provide a bounded trial even when a demo card integrates before the tester opens it. Enable the lifetime exception only for explicitly enrolled DEV demo projects. Reuse the existing cleanup and capacity contracts. The starter and example sites use this operating policy.",
-      "promptMarkdown": "## Goal\n\nKeep the exact reviewed artifact available across integration and acceptance for allowlisted AGT-DEV demo projects, with verified expiry and removal.\n\n## Why\n\nAGT-5048 found seven-day preview expiry and a default ceiling of 20 on 14 December 2026. Coding acceptance requires integration in the current pipeline. CardPreviewPolicy removes on integration and skips a delivery already integrated before the preview sweep.\n\n## Do\n\n1. Use the working choice specified here unless the recorded AGT-5048 Dossier decision selects another option. Record the implemented option in the delivery evidence.\n2. Configure the dedicated DEV pilot for three active previews with Preview:MaxActive and verify the Hosting:MaxEnvironments precedence in backend/Features/Deploy/Previews/CardPreviewService.cs. Verify the one-build limit and finite cluster budget. Leave capacity for one candidate and disallow reusable persistent volumes.\n3. Add an explicit installation-level DEV allowlist keyed by stable project ID. For opted-in projects allow creation and retention across integration or acceptance for the same green delivery. Preserve expiry seven days after the revision queue timestamp and archive removal, even after acceptance. Default projects must keep the original policy. Keep the decision in the owning preview lifecycle policy and reuse the sweep, fenced reports and tombstones.\n4. Test concurrency and restarts through the queue and reports. Write the operator procedure for a trial on a green delivery before or after normal acceptance, including how to archive a trial early and clear owned orphan resources and stale bundle revisions. If an allowlist entry is withdrawn, reconcile back to the default lifecycle.\n\n## Not in this card\n\n- A separate long-lived accepted-release URL needs its own publication and revocation scope. No acceptance or integration workflow changes and no new project data field.\n- Example websites belong to the card to be created titled Rehearse the three demo websites.\n\n## Acceptance\n\n- Controlled-time tests cover integration occurring before and after the first sweep, including normal acceptance while an opted-in preview stays reachable. Standard projects still remove at integration. Archive, expiry and restart settle through fenced removal and an allowed client receives 404 or 410 after cleanup.\n- The slot, screenshot, served workload, route and bundle binding are absent after retirement. The tombstone suppresses the same SHA, and a new green SHA can make an expired card eligible again.\n- Three active preview jobs fill the pilot limit. A fourth stays pending until capacity returns and an update fits within the namespace budget.",
+      "id": "audience",
+      "title": "Restrict a demo to named mailboxes",
+      "summary": "The Owner can limit a saved link to named recipients. Guests prove they control a listed mailbox without Studio credentials. This slice also replaces leaked links. The Demos list will show the resulting policy.",
+      "promptMarkdown": "## Goal\n\nAdd named guest admission and immediate link replacement to the demo gateway.\n\n## Why\n\nOn 31 December 2026 the Owner confirmed the two stages in AGT-5778, revising AGT-5048. AGT-5601 provides routing but a forwarded open link can reach the wrong person. The named mode requires a one-time code.\n\n## Do\n1. Apply the working recommendations below unless the recorded Owner decision selects another option. Record the implemented option in delivery evidence.\n2. Implement Owner PUT /{id}/access and POST /{id}/rotate under /api/projects/{project}/demos. Store encrypted normalized recipients, policy revision and generation. Confirm changes of audience. Recheck content before widening.\n3. At the demo host reserve POST /_access/code and /_access/verify. Use O2 email proof with uniform responses, five attempts, ten minutes, single consumption and one-hour host-only Secure HttpOnly SameSite Strict sessions. Limit sends per address and host. Bind grants to demo and generation.\n4. Revoke removed addresses and all superseded sessions across routes and assets. Redact codes, addresses and links from events. Audit changes and denials. Use an isolated mail sink for tests.\n\n## Not in this card\n\nAutomatic version changes belong to the card to be created “Update demo versions and manage their assets”.\n\n## Acceptance\n\n- A listed mailbox opens a page once verified. An unlisted mailbox receives no code and sees the same acknowledgement. Expired and replayed codes fail.\n- Rotation denies the old URL. Removal, block and expiry revoke active sessions. A sibling site cannot use the cookie. A smoke test exercises the access editor on phone and desktop.",
       "dependsOn": [
-        "routing"
+        "terms"
       ],
       "acceptanceScope": {
         "deliveryMode": "bounded-slice",
-        "slice": "DH-3 \u00B7 Keep DEV demo previews through integration and verify retirement",
+        "slice": "Demo audience · Restrict a demo to named mailboxes",
         "criteria": [
-          "Controlled-time tests cover integration occurring before and after the first sweep, including normal acceptance while an opted-in preview stays reachable. Standard projects still remove at integration. Archive, expiry and restart settle through fenced removal and an allowed client receives 404 or 410 after cleanup.",
-          "The slot, screenshot, served workload, route and bundle binding are absent after retirement. The tombstone suppresses the same SHA, and a new green SHA can make an expired card eligible again.",
-          "Three active preview jobs fill the pilot limit. A fourth stays pending until capacity returns and an update fits within the namespace budget."
+          "A listed mailbox opens a page once verified. An unlisted mailbox receives no code and sees the same acknowledgement. Expired and replayed codes fail.",
+          "Rotation denies the old URL. Removal, block and expiry revoke active sessions. A sibling site cannot use the cookie. A smoke test exercises the access editor on phone and desktop."
         ]
       }
     },
     {
-      "id": "demo-template",
-      "title": "Create the static demo project template",
-      "summary": "Deliver a minimal repository starter for DEV demo website cards. It exercises the existing schema 2 build and preview configuration without product schema changes. The starter is tested on synthetic content. The three showcase websites are a separate rollout slice.",
-      "promptMarkdown": "## Goal\n\nSupply a reusable static demo starter and card brief that produce a reviewed dist/ bundle from the exact delivery SHA.\n\n## Why\n\nOn 14 December 2026, AGT-5048 found that CardPreviewService reads schema 2 project.yml artifacts at the immutable result SHA, but ProjectEnvironmentService.DeclarationsAtCommit applies release validation that requires deploy steps. A preview-only project needs its own declaration read before the starter is usable.\n\n## Do\n\n1. Use the working choice specified here unless the recorded AGT-5048 Dossier decision selects another option. Record the implemented option in the delivery evidence.\n2. Build the starter around .agent-studio/project.yml schemaVersion 2 and one static artifact at dist/. Use a deterministic dependency-pinned or dependency-free build, a matching review build/test command and existing test-suite conventions. Build a root index that links to the sites in the current revision.\n3. Add a narrow preview-only reader in ProjectEnvironmentService using the existing immutable file lookup and declaration validation. Call it from CardPreviewService.Specification. Keep reading Stage and Production declaration secret references for overlap checks wherever the existing preview path supported them, and preserve the ordinary release reader\u0027s validation. Include a docs/deployments/environments/ example with kind preview, template static, the approved studio-dev-preview target and an empty secret list. Validate it against docs/app/schemas/project-environment.schema.json. Keep release deploy steps and Stage and Production hosts out of the starter.\n4. Document how to register a DEV-only private project through the existing project onboarding flow and run a coding card, verify the delivery/PNG, collect feedback during the trial, use normal acceptance, and retire on expiry or archive. Scope changes to the preview read path and starter and use a disposable repository fixture for proof.\n\n## Not in this card\n\n- Creation of the proposed shared private pilot repository and site cards belongs to the card to be created titled Rehearse the three demo websites.\n- No new project data field, product UI, installer or deployment policy.\n\n## Acceptance\n\n- An isolated schema 2 fixture with no release deploy steps validates both schemas, builds deterministic bytes into dist/, passes its review check and publishes through the DEV preview queue with a PNG. A release fixture still requires its deploy steps and a declaration with overlapping protected secrets is refused.\n- The starter contains a sample synthetic site, instructions with a card-level trial and acceptance sequence, and proof the resulting request has only a preview target and an empty SecretRefs list.",
+      "id": "versions",
+      "title": "Update demo versions and manage their assets",
+      "summary": "The Owner can pin one revision or follow the latest accepted delivery. A failed replacement leaves a working example online. The assets view tracks each checked bundle and picture. The list card will surface the current choice.",
+      "promptMarkdown": "## Goal\n\nSwitch a saved demo safely between verified revisions while preserving the link, rights and clock.\n\n## Why\n\nOn 31 December 2026 the Owner confirmed the two stages in AGT-5778, revising AGT-5048. AGT-5172 can replace previews on green deliveries. The Owner needs fixed examples and an explicit way to follow acceptance.\n\n## Do\n1. Apply the working recommendations below unless the recorded Owner decision selects another option. Record the implemented option in delivery evidence.\n2. Extend the demo version store with immutable digest, manifest, checked thumbnail and source sequence. Show files, sizes and checks. Add Owner POST /{id}/versions and /update and PATCH /{id} for policy under /api/projects/{project}/demos.\n3. For latest accepted, observe the existing acceptance result on the same lineage. Keep fixed copies until confirmation. Apply O1 static snapshots, invented fixtures, sandbox bounds, expanded file validation and scans before every switch.\n4. Probe and capture a staged revision. Compare generation and accepted sequence under lock. Promote atomically, roll back on failure, release unused assets and audit results. Preserve permissions, audience, term and block.\n\n## Not in this card\n\nSingle uploads belong to the card to be created “Share a single HTML page as a demo”. Detailed visitor counting belongs to AGT-5596.\n\n## Acceptance\n\n- Two out-of-order acceptances converge to the latest safe revision on a following demo. A fixed copy stays pinned until confirmed. A green unaccepted build never advances a track.\n- A failed scan or probe retains the previous healthy version. An overlapping block wins. The assets view and audit identify the active digest and obsolete files disappear.",
       "dependsOn": [
-        "retirement"
+        "terms"
       ],
       "acceptanceScope": {
         "deliveryMode": "bounded-slice",
-        "slice": "DH-4 \u00B7 Create the static demo project template",
+        "slice": "Demo versions · Update demo versions and manage their assets",
         "criteria": [
-          "An isolated schema 2 fixture with no release deploy steps validates both schemas, builds deterministic bytes into dist/, passes its review check and publishes through the DEV preview queue with a PNG. A release fixture still requires its deploy steps and a declaration with overlapping protected secrets is refused.",
-          "The starter contains a sample synthetic site, instructions with a card-level trial and acceptance sequence, and proof the resulting request has only a preview target and an empty SecretRefs list."
+          "Two out-of-order acceptances converge to the latest safe revision on a following demo. A fixed copy stays pinned until confirmed. A green unaccepted build never advances a track.",
+          "A failed scan or probe retains the previous healthy version. An overlapping block wins. The assets view and audit identify the active digest and obsolete files disappear."
         ]
       }
     },
     {
-      "id": "example-sites",
-      "title": "Rehearse the three demo websites",
-      "summary": "Run the Owner\u0027s demo workflow on three independently reviewed small website cards. The examples cover visual feedback, deterministic interaction and revision cleanup. Use one private DEV repository and synthetic data. Record the three internal URLs and retirement receipts.",
-      "promptMarkdown": "## Goal\n\nUse the approved DEV demo project starter to deliver three end-to-end examples that the Owner and team can open during the preview window.\n\n## Why\n\nThe 14 December 2026 Owner request on AGT-5048 asks for example websites built by agents as cards and given internal links for testing.\n\n## Do\n\n1. Use the working choice specified here unless the recorded AGT-5048 Dossier decision selects another option. Record the implemented option in the delivery evidence.\n2. Use the Owner-authorized private agent-orc/agt-dev-demo-sites repository and register it as demo-sites in DEV using the application. Record its project identity and use the DEV GitHub App scope. If the owner selects a different repo placement, use the recorded placement without expanding the audience.\n3. Use three separate coding cards. Card to be created Cafe menu demo builds sites/cafe-menu/ with responsive navigation and a copy fix. Card to be created Event programme demo builds sites/event-programme/ with a deterministic filter and keyboard navigation. Card to be created Service status demo builds sites/service-status/ with synthetic incidents, a visible version marker and a replacement delivery. Keep the briefs and acceptance checks for these cards focused on their named behaviour.\n4. Trial each reviewed card URL on an allowed device within the preview window, including at least one test after normal integration and acceptance. Capture evidence with delivery SHA and UTC timestamps, then record an allowed-device retest after retirement. Use sequential project pickup.\n\n## Not in this card\n\n- A public example rollout and persistent deployment are outside the pilot.\n- The team experiment belongs to the cards to be created titled Publish AGT-DEV project team templates and Run the matched AGT-DEV team rehearsal.\n\n## Acceptance\n\n- Each example has an independent DEV card and exact reviewed SHA, a healthy URL and PNG for the active revision, and recorded feedback or a smoke-test receipt during the preview window. At least one receipt proves access after integration and acceptance.\n- The menu copy fix, event filter and keyboard operation, and status revision replacement each have a reproducible check.\n- Each card has a lifecycle record ending with working retirement. A post-retirement probe on an allowed device receives 404 or 410.",
+      "id": "list",
+      "title": "Show Demos on the project, card and goal",
+      "summary": "The Owner can see which demos need a decision and act from the list. Card and goal show the same status and proposal. This slice uses only visit count and last visit. The weekly round will reuse the same findings.",
+      "promptMarkdown": "## Goal\n\nDeliver the Demos page, card and goal links and one shared freshness rule.\n\n## Why\n\nOn 31 December 2026 the Owner confirmed the two stages in AGT-5778, revising AGT-5048. AGT-5596 covers visit accounting. The Owner needs a proposed action even when the only evidence is a missing response.\n\n## Do\n1. Apply the working recommendations below unless the recorded Owner decision selects another option. Record the implemented option in delivery evidence.\n2. Add project GET /api/projects/{project}/demos with goal and card filters, plus a shared state projection. Use only count and last successful visit from AGT-5596. Exclude probes. Expose picture, name, track, version, audience mode, expiry, visits and Owner note without leaking links.\n3. Check explicit block first, then expiry (Restore), archived or discarded card or goal (Block), two consecutive hourly five-second probe failures under O3 (Check), newer accepted source (Update) and no opens for 30 days since last visit or creation (Block). Keep all reasons but return one word and one proposal. Use a scoped health service and hide diagnostic content from guests.\n4. Bind Demos and card and goal summaries to that projection. Add copy link, update, extend, restore and immediate block with confirmation, pending feedback and safe retry. Disable sharing while closed. Use Studio tokens and the UI verification rule. Use frontend/src/app/features/project-detail, task-detail and goals for the three entry points. Add a five-row weekly fixture and the Current baseline.\n\n## Not in this card\n\nDetailed visitor reporting belongs to AGT-5596. The card to be created “Run the weekly demo round” owns weekly execution.\n\n## Acceptance\n\n- Clock and probe fixtures exercise all five signals separately, simultaneous reasons, 29 and 30 idle days, recovery and an old active page with no signal.\n- Playwright verifies the same status on Demos, card and goal after update and block, each control and both access modes at 1440 and 390 in both themes. A project reader cannot mutate or reveal the link.",
       "dependsOn": [
-        "demo-template"
+        "audience",
+        "versions"
       ],
       "acceptanceScope": {
         "deliveryMode": "bounded-slice",
-        "slice": "DH-5 \u00B7 Rehearse the three demo websites",
+        "slice": "Demo list · Show Demos on the project, card and goal",
         "criteria": [
-          "Each example has an independent DEV card and exact reviewed SHA, a healthy URL and PNG for the active revision, and recorded feedback or a smoke-test receipt during the preview window. At least one receipt proves access after integration and acceptance.",
-          "The menu copy fix, event filter and keyboard operation, and status revision replacement each have a reproducible check.",
-          "Each card has a lifecycle record ending with working retirement. A post-retirement probe on an allowed device receives 404 or 410."
+          "Clock and probe fixtures exercise all five signals separately, simultaneous reasons, 29 and 30 idle days, recovery and an old active page with no signal.",
+          "Playwright verifies the same status on Demos, card and goal after update and block, each control and both access modes at 1440 and 390 in both themes. A project reader cannot mutate or reveal the link."
         ]
       }
     },
     {
-      "id": "team-templates",
-      "title": "Publish AGT-DEV project team templates",
-      "summary": "Publish four reusable project team types in AGT-DEV. The Owner can place a versioned team on an eligible rehearsal or demo project. This reuses the team editor and template catalog with the Owner retaining all decision rights. The comparison cards use the recorded versions.",
-      "promptMarkdown": "## Goal\n\nPrepare and prove four project-placeable AGT-DEV team templates using the existing catalog and project team files.\n\n## Why\n\nAGT-5048 asked on 14 December 2026 to try different teams in the test instance. The AGT-4962 team definitions and AGT-4964 template workflow already implement versions, validation and placement.\n\n## Do\n\n1. Use the working choice specified here unless the recorded AGT-5048 Dossier decision selects another option. Record the implemented option in the delivery evidence.\n2. Confirm the AGT-5033 DEV isolation check and inspect GET /api/workspaces/{id}/team-members and the instances inventory. Use role definitions in backend/Policies/team-members and scope instances to each destination project.\n3. Publish Minimal with review-lead, Standard with review-lead and quality-lead, Design-heavy with Standard plus design-lead, and Operations-heavy with Standard plus reliability-engineer and cost-controller. Use reproducible starting settings, within workspace allowance, with Owner-only rights and the same escalation target. Keep review and acceptance requirements equivalent across projects. Keep deployment-hosting outside the variable membership.\n4. Save and exercise immutable team template versions via backend/Features/TeamMembers/TeamTemplateEndpoints.cs and TeamDefinitionEditorEndpoints.cs. Use place with template, projectId and placementId for fresh projects and the editor load/check/publish flow for an existing team. Record role version IDs, template reference, destination IDs and published team version.\n\n## Not in this card\n\n- The future deployment-hosting role is owned by the card to be created titled Deployment and hosting team member for the AGT team: owns deploys, environments and demo previews.\n- Metric projection and live rehearsal are the cards to be created titled Produce the AGT-DEV team comparison report and Run the matched AGT-DEV team rehearsal. No PROD placement or new template storage.\n\n## Acceptance\n\n- DEV catalog lists all four immutable template versions. Four empty DEV fixture projects receive the expected, project-scoped members and valid team files with template origin.\n- Repeat placement ID is idempotent, a different placement on an occupied project is refused, and the checked editor flow can publish to its intended existing-team fixture with step-up when required.\n- A sanitized placement receipt includes profile, version, project, member roles and team version and demonstrates the same approval authority across all profiles.",
-      "dependsOn": [],
-      "acceptanceScope": {
-        "deliveryMode": "bounded-slice",
-        "slice": "DH-6 \u00B7 Publish AGT-DEV project team templates",
-        "criteria": [
-          "DEV catalog lists all four immutable template versions. Four empty DEV fixture projects receive the expected, project-scoped members and valid team files with template origin.",
-          "Repeat placement ID is idempotent, a different placement on an occupied project is refused, and the checked editor flow can publish to its intended existing-team fixture with step-up when required.",
-          "A sanitized placement receipt includes profile, version, project, member roles and team version and demonstrates the same approval authority across all profiles."
-        ]
-      }
-    },
-    {
-      "id": "comparison",
-      "title": "Produce the AGT-DEV team comparison report",
-      "summary": "Build a reproducible, read-only team rehearsal report on existing Studio statistics. It compares throughput, card-attributed model cost per accepted card and first Remote Review pass rate with their denominators. Use fixtures to prove missing-data behaviour. The live test run is a separate slice.",
-      "promptMarkdown": "## Goal\n\nProduce one on-demand AGT-DEV comparison report for a fixed cohort manifest and UTC window using Studio\u0027s current completion, cost and review sources.\n\n## Why\n\nAGT-5048 on 14 December 2026 identified ProjectThroughputService, Token Analysis and archive-inclusive review attempts as inputs. Existing template comparison shows structural changes and decision figures, which do not supply these three card measures.\n\n## Do\n\n1. Use the working choice specified here unless the recorded AGT-5048 Dossier decision selects another option. Record the implemented option in the delivery evidence.\n2. Accept a bounded manifest of project IDs, card keys, template and team versions, start and exclusive cutoff on UTC day boundaries. Produce a read-only table or export from existing readers. Use ProjectThroughputService completion anchors on the frozen interval, TokenAnalysisService / CardDetail UTC-day price slices, and AttemptAuthorityService.GetTaskProjection(taskKey, includeArchived: true).ReviewAttempts. Respect existing project read authority. Keep comparison data out of project.yml.\n3. Count unique real completed cards and divide by the elapsed UTC days. Include later-archived completions and exclude rejected archives and re-acceptance artefacts. Sum in-window card-attributed USD across every manifest card including rework and unaccepted cards, and divide by the same completion count. Withhold the full-cost figure when missing prices, receipts or a zero denominator make it undefined. Show known subtotal and coverage.\n4. Count first substantive Remote Review outcomes on the cards across delivery SHAs in the cohort. Earliest by creation time among Pass or ProductFailure completed by cutoff, with deterministic tie-break, defines the observation. Report passed over observed and count other outcomes, pending and missing evidence separately. Include Standard, all bases and fixed settings in the output, with team decision spend or Q figures as optional context only.\n\n## Not in this card\n\n- Collecting live results belongs to the card to be created titled Run the matched AGT-DEV team rehearsal.\n- No new tracking pipeline, automatic ranking, broad analytics UI or change to the review policy.\n\n## Acceptance\n\n- Fixture cases distinguish completed-then-archived from rejected archives, deduplicate re-acceptance, include rework and unaccepted costs, and withhold the full metric when any price is unknown.\n- Fixture review sequences cover failure then pass, infrastructure then pass, superseded-only, pending and no history. Rates and exclusion counts match the declared cohort.\n- The report reproduces exact denominators and missing-data counts for a frozen manifest and identifies each template and team version without reading other projects.",
+      "id": "page",
+      "title": "Share a single HTML page as a demo",
+      "summary": "The Owner can send an explanation without opening a coding card. A single HTML file uses the same controls and list as a saved build. This slice supports self-contained pages and private staging. The weekly round will include them automatically.",
+      "promptMarkdown": "## Goal\n\nPublish one invented HTML explanation using the saved demo record and gateway.\n\n## Why\n\nOn 31 December 2026 the Owner confirmed the two stages in AGT-5778, revising AGT-5048. The Owner wants short explanations with the same expiry and access protection as a card delivery.\n\n## Do\n1. Apply the working recommendations below unless the recorded Owner decision selects another option. Record the implemented option in delivery evidence.\n2. Add an Owner upload to the project Demos entry and POST /api/projects/{project}/demos/pages. Validate a single self-contained HTML file, optional card or goal binding and private project ownership. Reject archives, network dependencies, active embeds, unsafe paths and more than 10 MiB expanded.\n3. Stage inline assets and HTML through the static asset inventory, invented-data check, secret check and probe. On confirmation call the same keep path with a page ID. Reuse link, named access, fixed or latest Owner-approved revision, visits, audit and recovery.\n4. Offer a checked replacement and remove abandoned staging files. Show a page picture and source label in the list.\n\n## Not in this card\n\nServer code and external storage connections fall outside the static output decision O1.\n\n## Acceptance\n\n- One invented explanation opens with the selected access, appears once and can be extended, blocked and restored. A second accepted upload follows only the latest policy.\n- A hidden synthetic secret, malformed input, external call and oversized inline file fail before publication. A denied reader cannot obtain an asset.",
       "dependsOn": [
-        "team-templates"
+        "versions",
+        "audience",
+        "list"
       ],
       "acceptanceScope": {
         "deliveryMode": "bounded-slice",
-        "slice": "DH-7 \u00B7 Produce the AGT-DEV team comparison report",
+        "slice": "Demo page · Share a single HTML page as a demo",
         "criteria": [
-          "Fixture cases distinguish completed-then-archived from rejected archives, deduplicate re-acceptance, include rework and unaccepted costs, and withhold the full metric when any price is unknown.",
-          "Fixture review sequences cover failure then pass, infrastructure then pass, superseded-only, pending and no history. Rates and exclusion counts match the declared cohort.",
-          "The report reproduces exact denominators and missing-data counts for a frozen manifest and identifies each template and team version without reading other projects."
+          "One invented explanation opens with the selected access, appears once and can be extended, blocked and restored. A second accepted upload follows only the latest policy.",
+          "A hidden synthetic secret, malformed input, external call and oversized inline file fail before publication. A denied reader cannot obtain an asset."
         ]
       }
     },
     {
-      "id": "team-rehearsal",
-      "title": "Run the matched AGT-DEV team rehearsal",
-      "summary": "Execute one matched sample with the four project team types in AGT-DEV. Use the same frozen briefs, review policy and runner conditions to compare the profiles. Preserve evidence and list differences that affect interpretation. Return the measured results to the Owner.",
-      "promptMarkdown": "## Goal\n\nDeliver an export of the first four-profile AGT-DEV rehearsal and document any differences in operating conditions.\n\n## Why\n\nThe Owner asked on 14 December 2026 in AGT-5048 to try different team types. The AGT-5033 DEV isolation inventory and AGT-5034 rehearsal plan establish the test-instance boundary.\n\n## Do\n\n1. Use the working choice specified here unless the recorded AGT-5048 Dossier decision selects another option. Record the implemented option in the delivery evidence.\n2. Start only in the isolated DEV installation after checking its runner, spend and project scope. Use fresh projects from the same synthetic starting revision and place the four published team templates. Keep each team version fixed during the run.\n3. Create the same six frozen briefs per project and record stable keys, the initial project revision, template and team versions, UTC window and review settings. Use a seven-day UTC interval and alternate the profile order between brief groups on the same runner capacity. Keep routing, review requirements, quotas, model/effort settings and Owner review slots equivalent. Record budget exhaustion, slot contention, setup deviations and missing observations.\n4. Use the matched comparison report at cutoff. Preserve the export and a concise Owner readout, including throughput, cost per accepted card, first review pass rate, metric bases, exclusions and uncertainties, with Standard as baseline. Release temporary test resources through supported DEV operations and preserve archived evidence.\n\n## Not in this card\n\n- No PROD team membership changes, no decision on a permanent team, and no new statistics endpoints.\n- A repeat with another workload, if needed, belongs to a card to be created titled Repeat the AGT-DEV team comparison on a second workload.\n\n## Acceptance\n\n- The sanitized manifest shows four distinct team versions, six matched card briefs per profile and the exact fixed UTC window. The report can be regenerated from that manifest with the cutoff.\n- The export shows all three requested measures with counts, pricing coverage and exclusions. Incomplete metrics show the reason and the trial records every identified condition change.",
+      "id": "round",
+      "title": "Run the weekly demo round",
+      "summary": "Deployment and hosting gives the Owner a weekly list of demos worth checking. Only items beyond recovery qualify for automatic deletion. Every other change stays with the Owner. The round includes standalone pages and three-month reviews.",
+      "promptMarkdown": "## Goal\n\nRun an auditable weekly review over all project demos with narrowly scoped cleanup and proposals.\n\n## Why\n\nOn 31 December 2026 the Owner confirmed the two stages in AGT-5778, revising AGT-5048. AGT-5047 supplies the Deployment and hosting member. Its current grants cover observation and reporting. The Owner assigned it weekly cleanup and proposals.\n\n## Do\n1. Apply the working recommendations below unless the recorded Owner decision selects another option. Record the implemented option in delivery evidence.\n2. Extend backend/Policies/team-members/deployment-hosting.team-member.json and its versioned grants with project demo inventory, proposal and due-only cleanup through a scoped service. Keep infrastructure and deploy rights separate.\n3. Once per UTC week reconcile demos and pages with the list projection and independent expiry worker. Use POST /api/projects/{project}/demos/proposals/{id}/reply for Owner decisions. Group by demo, week and revision. Recheck every condition before applying. Retry missed rounds idempotently and log minimal deletion receipts.\n4. Show the weekly queue, proposed action, deletion results, quarterly confirmations and overdue responses. Require Owner authority for every operation except due deletion. Return deferred findings next week. Surface failed sweeps to the Owner.\n\n## Not in this card\n\nAGT-5596 supplies aggregate usage. Team performance comparisons remain in the AGT-5048 rehearsal record.\n\n## Acceptance\n\n- A seeded week includes the five signals, a due indefinite page, a deferred proposal, one recoverable demo and one past recovery. Only the last qualifies for deletion.\n- Duplicate jobs and a concurrent restore produce one result. Expiry still denies access during a missed run. A member cannot block a live demo, issue a grant or start a deployment.\n- Desktop and phone checks cover both themes, Owner response and a second round. The log shows deletion evidence without private data.",
       "dependsOn": [
-        "comparison"
+        "list",
+        "page"
       ],
       "acceptanceScope": {
         "deliveryMode": "bounded-slice",
-        "slice": "DH-8 \u00B7 Run the matched AGT-DEV team rehearsal",
+        "slice": "Demo round · Run the weekly demo round",
         "criteria": [
-          "The sanitized manifest shows four distinct team versions, six matched card briefs per profile and the exact fixed UTC window. The report can be regenerated from that manifest with the cutoff.",
-          "The export shows all three requested measures with counts, pricing coverage and exclusions. Incomplete metrics show the reason and the trial records every identified condition change."
+          "A seeded week includes the five signals, a due indefinite page, a deferred proposal, one recoverable demo and one past recovery. Only the last qualifies for deletion.",
+          "Duplicate jobs and a concurrent restore produce one result. Expiry still denies access during a missed run. A member cannot block a live demo, issue a grant or start a deployment.",
+          "Desktop and phone checks cover both themes, Owner response and a second round. The log shows deletion evidence without private data."
+        ]
+      }
+    },
+    {
+      "id": "preview",
+      "title": "Preserve seven days of team access after integration",
+      "summary": "The Owner and team can open a ready revision through integration for its full preview window. A later delivery receives its own temporary address. This change concerns private previews only. Saved demos keep their independent rights and clocks.",
+      "promptMarkdown": "## Goal\n\nMake a passing delivery with valid preview inputs available automatically to the authorized project team for seven days from queue time.\n\n## Why\n\nOn 31 December 2026 the Owner confirmed the two stages in AGT-5778, revising AGT-5048. AGT-5172 supplies the run target. CardPreviewPolicy currently removes integrated deliveries and can skip the first sweep. A shared card address can also displace a prior revision.\n\n## Do\n1. Apply the working recommendations below unless the recorded Owner decision selects another option. Record the implemented option in delivery evidence.\n2. In backend/Features/Deploy/Previews, extend CardPreviewStore and CardPreviewPolicy to track immutable revision identity and window. Read old single records safely, support a ready delivery integrated before or after the first sweep and retain rejection, archive, capacity and safety cleanup.\n3. Use a revision host under Preview:BaseDomain and bind the runner/RunTargets lease, build, probe, screenshot and removal key to project, card and revision. Enforce Owner or project team admission at the private gateway for pages and assets. Keep the latest pointer and support earlier live revisions.\n4. Respect build and test policy and project configuration. Explain unsupported builds, queue pressure and rejected candidates. Preserve saved snapshot leases. Keep integration and acceptance authority in existing services.\n\n## Not in this card\n\nThe card to be created “Keep a demo, share its link and block it” owns the visitor gateway. This slice covers private preview admission and lifetime only.\n\n## Acceptance\n\n- Controlled fixtures cover integration before and after the sweep, two ready revisions, cancellation, retry, archive, capacity and seven-day expiry with distinct routes. A stale cleanup cannot remove a newer revision or demo.\n- Team devices can read the ready preview. A link visitor and unrelated project cannot. Failed gates never publish and unsupported builds report the reason.",
+      "dependsOn": [
+        "keep"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "Demo preview · Preserve seven days of team access after integration",
+        "criteria": [
+          "Controlled fixtures cover integration before and after the sweep, two ready revisions, cancellation, retry, archive, capacity and seven-day expiry with distinct routes. A stale cleanup cannot remove a newer revision or demo.",
+          "Team devices can read the ready preview. A link visitor and unrelated project cannot. Failed gates never publish and unsupported builds report the reason."
         ]
       }
     }

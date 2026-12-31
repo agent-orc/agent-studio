@@ -348,9 +348,9 @@ public sealed partial class PostMergeIncidentServiceTests
             ["WatchPaths:0:Path"] = project.StorageLocation,
             ["WatchPaths:0:RootPath"] = project.StorageLocation,
         }).Build();
-        var service = new PostMergeIncidentService(store, mutations, scanner, states, clock,
-            NullLogger<PostMergeIncidentService>.Instance, history: history);
         var authority = new AttemptAuthorityService(config, NullLogger<AttemptAuthorityService>.Instance);
+        var service = new PostMergeIncidentService(store, mutations, scanner, states, clock,
+            NullLogger<PostMergeIncidentService>.Instance, attempts: authority, history: history);
         var projector = new RemotePipelineReviewEvidenceProjector(TokenTestServices.Pricing(),
             new PipelineExecutionLog(TokenTestServices.Pricing(), NullLogger<PipelineExecutionLog>.Instance),
             new TimelineLog(NullLogger<TimelineLog>.Instance),

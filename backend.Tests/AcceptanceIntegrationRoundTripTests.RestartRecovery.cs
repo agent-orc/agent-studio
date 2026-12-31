@@ -156,6 +156,69 @@ public sealed partial class AcceptanceIntegrationRoundTripTests
             step => step.StepId == PipelineCatalogue.MergeIntoDevelopPushStepId).Status);
     }
 
+    // Real Git repositories preserve the distinction between the lane, tracking ref and origin.
+    [Fact, Trait("Category", "MachineBound")]
+    public async Task LostPushReply_AfterLaneReset_RecoversExactPublicationFromOrigin()
+    {
+        var delivery = PublishDelivery("lost-reply.txt", "published before restart\n");
+        var root = Path.Combine(_tempDir, "pending-pushes");
+        var deps = Build(delivery, pushQueue: new IntegrationPushQueue(),
+            initialState: TaskStates.AutoReview, reservations: new BatchIntegrationReservationService(root));
+        var folder = deps.Scanner.FindJob(Slug, _watchPath)!.FolderPath;
+        var before = Git(_repo, "rev-parse", "origin/develop").Out.Trim();
+        var merge = await deps.Merge.RunAsync(Project, Slug, folder, _watchPath,
+            "develop", CancellationToken.None, IntegrationStrategies.DirectMerge, PipelineTypes.Task);
+        Assert.Equal(MergeIntoIntegrationOutcome.Merged, merge.Outcome);
+
+        // Origin accepted the push before the worker could persist its reply.
+        RunGit(_repo, "push", "-q", "origin", $"{merge.MergedSha}:refs/heads/develop");
+        RunGit(_repo, "update-ref", GitService.IntegrationLaneRef("develop"), before);
+        RunGit(_repo, "update-ref", "refs/remotes/origin/develop", before);
+        var restarted = new BatchIntegrationReservationService(root);
+        Assert.Equal(merge.MergedSha, restarted.GetWait(Project)?.ApprovedSha);
+        var backstop = new IntegrationPushBackstopHostedService(deps.Scanner, deps.Settings,
+            deps.Pipeline, deps.Merge, deps.Configuration, NullLogger<IntegrationPushBackstopHostedService>.Instance,
+            reservations: restarted);
+
+        Assert.Equal(1, await backstop.RunOnceAsync());
+        var push = deps.Pipeline.Read(folder)!.Steps.Single(
+            step => step.StepId == PipelineCatalogue.MergeIntoDevelopPushStepId);
+        Assert.Equal(PipelineStepStatus.Passed, push.Status);
+        Assert.Equal("already-remote", push.Verdict);
+        Assert.Null(restarted.GetWait(Project));
+        Assert.Equal(0, await backstop.RunOnceAsync());
+        Assert.Equal(merge.MergedSha, Git(_origin, "-c", "safe.bareRepository=all", "rev-parse", "develop").Out.Trim());
+    }
+
+    [Theory, Trait("Category", "MachineBound")]
+    [InlineData(PipelineStepStatus.Passed)]
+    [InlineData(PipelineStepStatus.Skipped)]
+    public async Task RestartAfterNewMerge_OlderPushOutcomeDoesNotHideTheNewApproval(PipelineStepStatus status)
+    {
+        var deps = Build(PublishDelivery("new-approval.txt", "new delivery\n"));
+        var folder = deps.Scanner.FindJob(Slug, _watchPath)!.FolderPath;
+        var earlier = VerificationFixtureAtUtc;
+        deps.Pipeline.RecordStep(folder, new PipelineStepExecution
+        {
+            StepId = PipelineCatalogue.MergeIntoDevelopPushStepId,
+            Kind = StepKind.Tool,
+            Status = status,
+            StartedAt = earlier,
+            CompletedAt = earlier,
+            Verdict = status == PipelineStepStatus.Passed ? "pushed" : "superseded",
+        });
+        var merge = await deps.Merge.RunAsync(Project, Slug, folder, _watchPath,
+            "develop", CancellationToken.None, IntegrationStrategies.DirectMerge, PipelineTypes.Task);
+        Assert.Equal(MergeIntoIntegrationOutcome.Merged, merge.Outcome);
+        Assert.Equal(MoveJobStatus.Success, deps.States.MoveJob(Slug, TaskStates.Completed, _watchPath).Status);
+        var backstop = new IntegrationPushBackstopHostedService(deps.Scanner, deps.Settings,
+            deps.Pipeline, deps.Merge, deps.Configuration, NullLogger<IntegrationPushBackstopHostedService>.Instance);
+
+        Assert.Equal(1, await backstop.RunOnceAsync());
+        Assert.Equal(merge.MergedSha, Git(_origin, "-c", "safe.bareRepository=all", "rev-parse", "develop").Out.Trim());
+        Assert.Equal(0, await backstop.RunOnceAsync());
+    }
+
     [Fact]
     public async Task IntegrationPushQueue_DroppedByRestart_IsRecoveredFromDurablePipelineFacts()
     {
@@ -234,6 +297,33 @@ public sealed partial class AcceptanceIntegrationRoundTripTests
             step => step.StepId == PipelineCatalogue.MergeIntoDevelopPushStepId);
         Assert.Equal(PipelineStepStatus.Passed, pushStep.Status);
         Assert.Equal("pushed", pushStep.Verdict);
+    }
+
+    [Fact, Trait("Category", "MachineBound")]
+    public async Task SupersededPush_StaleTrackingRefCannotProvePublicationAfterOriginMoved()
+    {
+        var delivery = PublishDelivery("moved-origin.txt", "operator reverted the branch\n");
+        var deps = Build(delivery);
+        var folder = deps.Scanner.FindJob(Slug, _watchPath)!.FolderPath;
+        var before = Git(_repo, "rev-parse", "origin/develop").Out.Trim();
+        var merge = await deps.Merge.RunAsync(Project, Slug, folder, _watchPath,
+            "develop", CancellationToken.None, IntegrationStrategies.DirectMerge, PipelineTypes.Task);
+        Assert.Equal(MergeIntoIntegrationOutcome.Merged, merge.Outcome);
+        Assert.Equal(MoveJobStatus.Success, deps.States.MoveJob(Slug, TaskStates.Completed, _watchPath).Status);
+        RunGit(_repo, "update-ref", GitService.IntegrationLaneRef("develop"), before);
+        RunGit(_repo, "push", "-q", "origin", $"{delivery}:refs/heads/develop");
+        RunGit(_origin, "-c", "safe.bareRepository=all", "update-ref", "refs/heads/develop", before);
+        Assert.Equal(delivery, Git(_repo, "rev-parse", "origin/develop").Out.Trim());
+        var backstop = new IntegrationPushBackstopHostedService(deps.Scanner, deps.Settings,
+            deps.Pipeline, deps.Merge, deps.Configuration, NullLogger<IntegrationPushBackstopHostedService>.Instance,
+            new GitService(NullLogger<GitService>.Instance, deps.Scanner, deps.Configuration));
+
+        Assert.Equal(0, await backstop.RunOnceAsync());
+        var completed = deps.Scanner.FindJob(Slug, _watchPath)!;
+        var push = deps.Pipeline.Read(completed.FolderPath)!.Steps.Single(
+            step => step.StepId == PipelineCatalogue.MergeIntoDevelopPushStepId);
+        Assert.Equal(PipelineStepStatus.Failed, push.Status);
+        Assert.Equal(before, Git(_origin, "-c", "safe.bareRepository=all", "rev-parse", "develop").Out.Trim());
     }
 
     /// <summary>

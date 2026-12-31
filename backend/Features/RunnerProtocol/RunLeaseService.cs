@@ -1,5 +1,6 @@
 using AgentStudio.Pipeline;
 using RunnerProcessInventory = AgentStudio.TaskServer.Contracts.RunnerProcessInventory;
+using SelectionRoute = AgentStudio.TaskServer.Contracts.SelectionRoute;
 
 namespace AgentStudio.RunnerProtocol;
 
@@ -91,8 +92,9 @@ public sealed class RunLeaseService
     /// The CLI and sign-in the run uses, counted against <see cref="ClaudeParallelCap"/>.
     /// Null for a run that does not use a host sign-in.
     /// </param>
+    /// <param name="admittedRoute">The final coding route to replay with this attempt.</param>
     internal RunLeaseResponse TryAcquire(RunLeaseAcquireRequest request, RunnerProcessInventory? inventory,
-        ProviderLeaseUse? providerUse = null)
+        ProviderLeaseUse? providerUse = null, SelectionRoute? admittedRoute = null)
     {
         if (Blank(request.TaskKey) || Blank(request.RunnerId))
             return new RunLeaseResponse("Invalid", false, null, "TaskKey and RunnerId are required.");
@@ -113,7 +115,8 @@ public sealed class RunLeaseService
             request.BriefVersion,
             inventory,
             request.SignInPool,
-            providerUse);
+            providerUse,
+            admittedRoute);
 
         return result.Status switch
         {
@@ -129,7 +132,7 @@ public sealed class RunLeaseService
     }
 
     /// <summary>
-    /// Read before a claim prepares a card. <see cref="TryAcquire(RunLeaseAcquireRequest, RunnerProcessInventory?, ProviderLeaseUse?)"/>
+    /// Read before a claim prepares a card. <see cref="TryAcquire(RunLeaseAcquireRequest, RunnerProcessInventory?, ProviderLeaseUse?, SelectionRoute?)"/>
     /// repeats the check in the same step that takes the lease.
     /// </summary>
     internal bool HasClaudeRoom(ProviderLeaseUse use) => _authority.HasClaudeRoom(use);
@@ -143,8 +146,11 @@ public sealed class RunLeaseService
     /// non-null result is authoritative and must not fall through to selection.
     /// </summary>
     public RunLeaseResponse? TryReplayAcquire(string runnerId, string idempotencyKey)
+        => TryReplayAcquire(runnerId, idempotencyKey, out _);
+
+    internal RunLeaseResponse? TryReplayAcquire(string runnerId, string idempotencyKey, out SelectionRoute? admittedRoute)
     {
-        var result = _authority.ReplayRunAcquire(runnerId, idempotencyKey);
+        var result = _authority.ReplayRunAcquire(runnerId, idempotencyKey, out admittedRoute);
         if (result.Status == AttemptWriteStatus.NotFound) return null;
         return result.Status switch
         {

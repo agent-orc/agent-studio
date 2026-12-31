@@ -15,6 +15,24 @@ namespace AgentStudio.Tests;
 public sealed partial class AttemptAuthorityServiceTests
 {
     [Fact]
+    public void ClaimRouteSurvivesRestartBeforeTheSessionStartIsLogged()
+    {
+        var service = NewService();
+        var route = new AgentStudio.TaskServer.Contracts.SelectionRoute("claude", ModelIds.ClaudeOpus56, null);
+        var acquired = service.AcquireRun("AGT-1", "PROJ-1", null, "runner", "host", 60, "claim",
+            admittedRoute: route);
+        Assert.Equal(AttemptWriteStatus.Accepted, acquired.Status);
+
+        var restarted = NewService();
+        var replay = restarted.ReplayRunAcquire("runner", "claim", out var recovered);
+        Assert.Equal(AttemptWriteStatus.Duplicate, replay.Status);
+        Assert.Equal(acquired.AttemptId, replay.AttemptId);
+        Assert.Equal(route, recovered);
+        Assert.Equal(AttemptWriteStatus.NotFound, restarted.ReplayRunAcquire("other", "claim", out var other).Status);
+        Assert.Null(other);
+    }
+
+    [Fact]
     public void No_op_persist_writes_no_journal_entry_and_renewal_patches_one_record()
     {
         var now = new DateTime(2026, 10, 16, 8, 0, 0, DateTimeKind.Utc);
