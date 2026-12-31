@@ -578,6 +578,25 @@ public sealed class ProjectRunnerPickupAtomicityTests : IAsyncLifetime
         Assert.Equal(rung.ModelId, record.RootElement.GetProperty("selectedModel").GetString());
     }
 
+    [Fact, Trait("Category", "MachineBound")]
+    public async Task Local_catalogue_start_admits_and_records_the_new_model()
+    {
+        const string slug = "catalogue";
+        WriteJob(TaskStates.Ready, slug, cliType: CliTypes.Gemini, model: ModelIds.Gemini25Pro);
+        var host = new FailingCliService { CliType = CliTypes.Gemini };
+        var qualification = new ModelQualificationService(new ModelRoutingPolicyRegistry(), new FixedRoutingMode(),
+            new JsonlAppender(), NullLogger<ModelQualificationService>.Instance);
+        var runner = BuildRunner(host, modelSelection: new FloorInspectingSelection(), modelQualification: qualification);
+        var attempt = await runner.StartJobManualAsync(slug, CancellationToken.None);
+
+        Assert.True(host.StartCalled, $"{attempt.Rejection?.Reason}: {attempt.Rejection?.Message}");
+        Assert.Equal(ModelIds.Gemini25Flash, host.LaunchRoute.Model);
+        var receipt = Directory.EnumerateFiles(_watchPath, ModelQualificationService.LogFileName, SearchOption.AllDirectories);
+        using var record = JsonDocument.Parse(Assert.Single(File.ReadAllLines(Assert.Single(receipt))));
+        Assert.Equal("policy", record.RootElement.GetProperty("selectionSource").GetString());
+        Assert.Equal(host.LaunchRoute.Model, record.RootElement.GetProperty("selectedModel").GetString());
+    }
+
     [Fact]
     public void Local_fallback_selection_receives_the_cards_hard_correctness_floor()
     {

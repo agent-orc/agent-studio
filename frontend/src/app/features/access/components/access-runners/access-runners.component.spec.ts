@@ -59,6 +59,16 @@ describe('AccessRunnersComponent', () => {
     expect(element.querySelector<HTMLElement>('[data-testid="access-runner-runner_1"] [data-testid="access-runner-status"]')?.dataset['tone']).toBe('success');
   });
 
+  it('drops write access at expiry while a separate read credential is still valid', () => {
+    access.runners.set([{ ...access.runners()[0], credentials: [
+      { id: 'cred_write', scopes: ['repository.write'], expiresAt: '2026-10-20T09:00:00Z' },
+      { id: 'cred_read', scopes: ['repository.read'], expiresAt: '2026-10-21T09:00:00Z' },
+    ] }]);
+    const { text } = mount();
+    expect(text('access-runner-runner_1')).toContain('Read repositories');
+    expect(text('access-runner-runner_1')).not.toContain('push');
+  });
+
   it('shows an error state when the runner lists could not be loaded, and says what belongs in the empty grids', () => {
     access.runners.set([]);
     access.enrollments.set([]);

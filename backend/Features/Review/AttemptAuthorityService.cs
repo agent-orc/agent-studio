@@ -2,6 +2,7 @@ using AgentStudio.OrchestrationDecisions;
 using ExecutionAttemptLease = AgentStudio.TaskServer.Contracts.ExecutionAttemptLease;
 using ExecutionLeaseObservation = AgentStudio.TaskServer.Contracts.ExecutionLeaseObservation;
 using RunnerProcessInventory = AgentStudio.TaskServer.Contracts.RunnerProcessInventory;
+using SelectionRoute = AgentStudio.TaskServer.Contracts.SelectionRoute;
 using System.Collections.Immutable;
 using System.Security.Cryptography;
 using System.Text;
@@ -553,7 +554,8 @@ public sealed partial class AttemptAuthorityService
         string? briefVersion = null,
         RunnerProcessInventory? inventory = null,
         string? signInPool = null,
-        ProviderLeaseUse? providerUse = null)
+        ProviderLeaseUse? providerUse = null,
+        SelectionRoute? admittedRoute = null)
     {
         if (Blank(taskKey) || Blank(repositoryId) || Blank(executorId) || Blank(hostId) || Blank(idempotencyKey))
             return InvalidRun("TaskKey, RepositoryId, ExecutorId, HostId, and IdempotencyKey are required.");
@@ -609,6 +611,7 @@ public sealed partial class AttemptAuthorityService
                 LastFence = fence,
                 AuthorityEpoch = _state.AuthorityEpoch,
                 BriefVersion = NormalizeNull(briefVersion),
+                AdmittedRoute = admittedRoute,
                 CreatedAt = now,
                 Lease = NewLease(executorId, hostId, fence, requestedTtlSeconds, now,
                     executorDisplayName, backendName, processId, clientId, leaseInstanceId, inventory,
@@ -635,7 +638,12 @@ public sealed partial class AttemptAuthorityService
     /// in Progress by then. This is read-only and can never mint authority.
     /// </summary>
     public AttemptWriteResult ReplayRunAcquire(string executorId, string idempotencyKey)
+        => ReplayRunAcquire(executorId, idempotencyKey, out _);
+
+    internal AttemptWriteResult ReplayRunAcquire(string executorId, string idempotencyKey,
+        out SelectionRoute? admittedRoute)
     {
+        admittedRoute = null;
         if (Blank(executorId) || Blank(idempotencyKey))
             return InvalidRun("ExecutorId and IdempotencyKey are required.");
 
@@ -652,7 +660,10 @@ public sealed partial class AttemptAuthorityService
             if (matches.Count > 1)
                 return InvalidRun("The acquire idempotency key is ambiguous for this executor.");
 
-            return ClassifyRunAcquireReplay(matches[0], executorId);
+            var replay = ClassifyRunAcquireReplay(matches[0], executorId);
+            if (replay.Status == AttemptWriteStatus.Duplicate)
+                admittedRoute = matches[0].AdmittedRoute;
+            return replay;
         }
     }
 
@@ -1228,6 +1239,9 @@ public sealed partial class AttemptAuthorityService
         if (review.IdempotencyKeys.Contains(deliveryKey))
         {
             var replay = ClassifyReviewLeaseReplay(review, executorId, claimDeliveryKey: deliveryKey);
+            if (replay.Status == AttemptWriteStatus.Duplicate && review.Lease is { } lease
+                && (!Same(lease.HostId, Normalize(hostId)) || !Same(lease.ClientId, NormalizeNull(instanceId))))
+                return replay with { Status = AttemptWriteStatus.StaleFence };
             // A crash-restarted executor re-claims with the same identity and
             // therefore the same delivery key. Once the recorded lease is dead
             // there is no surviving authority to replay - this is a takeover
@@ -1275,9 +1289,9 @@ public sealed partial class AttemptAuthorityService
         SetReviewLeaseIsolation(review, fence);
         review.CurrentClaimDeliveryKey = deliveryKey;
         review.IdempotencyKeys.Add(deliveryKey);
+        PersistLocked();
         SettleReviewClaimsLocked();
         _deferrableReviewClaims[(review.AttemptId, fence)] = now;
-        PersistLocked();
         return new AttemptWriteResult(AttemptWriteStatus.Accepted, review.AttemptId, ReviewAttempt: ToDto(review));
     }
 
@@ -2330,9 +2344,8 @@ public sealed partial class AttemptAuthorityService
             var deliveryKey = DeliveryKey("settle", request.Write.IdempotencyKey);
             if (review.IdempotencyKeys.Contains(deliveryKey))
             {
-                var delivered = review.Reports.LastOrDefault(report => Same(
-                    report.IdempotencyKey,
-                    request.Write.IdempotencyKey));
+                var delivered = review.Reports.LastOrDefault(report =>
+                    DeliveryKey("settle", report.IdempotencyKey) == deliveryKey);
                 if (delivered is not null
                     && (!Same(delivered.MaterializedResultSha, request.MaterializedResultSha)
                         || delivered.Outcome != request.Outcome
@@ -2354,6 +2367,10 @@ public sealed partial class AttemptAuthorityService
                         : request.Write.Fence != review.LastFence
                             ? AttemptWriteStatus.StaleFence
                             : AttemptWriteStatus.Duplicate;
+                if (replayStatus == AttemptWriteStatus.Duplicate
+                    && delivered?.AuthorityStatus == AttemptWriteStatus.SubjectMismatch)
+                    return new AttemptWriteResult(AttemptWriteStatus.SubjectMismatch, review.AttemptId,
+                        review.TerminalReason, ReviewAttempt: ToDto(review));
                 return new AttemptWriteResult(replayStatus, review.AttemptId, ReviewAttempt: ToDto(review));
             }
             var validation = ValidateReviewWriteLocked(request.Write, "settle");
@@ -5189,6 +5206,9 @@ public sealed partial class AttemptAuthorityService
         public RemoteRunCompletionResponse? CompletionReceipt { get; set; }
         public ReviewPlanFailure? PlanFailure { get; set; }
         public string? BriefVersion { get; set; }
+        // Persist the final route with the fence, before the card moves or its start event is written.
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public SelectionRoute? AdmittedRoute { get; set; }
         public string AttemptId { get; set; } = string.Empty;
         public string TaskKey { get; set; } = string.Empty;
         public string RepositoryId { get; set; } = string.Empty;

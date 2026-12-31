@@ -24,6 +24,31 @@ public sealed class DurableRunOutboxTests
     }
 
     [Fact]
+    public async Task Failed_ack_replace_keeps_the_delivered_item_pending_until_a_durable_retry()
+    {
+        using var temp = new TempDirectory();
+        var outbox = DurableRunOutbox.Open(temp.Path, Authority());
+        var item = outbox.Enqueue("status", """{"phase":"running"}""");
+        var sent = new List<string>();
+        Task Send(RunOutboxItem entry, CancellationToken _)
+        {
+            sent.Add(entry.IdempotencyKey);
+            return Task.CompletedTask;
+        }
+
+        var path = Path.Combine(outbox.DirectoryPath, "ack.json");
+        Directory.CreateDirectory(path);
+        await Assert.ThrowsAnyAsync<IOException>(() => outbox.ReplayAsync(Send, default));
+        Directory.Delete(path);
+
+        Assert.Equal(item, Assert.Single(outbox.Pending));
+        Assert.Equal(outbox.Snapshot, DurableRunOutbox.Open(temp.Path, Authority()).Snapshot);
+        await outbox.ReplayAsync(Send, default);
+        Assert.Equal([item.IdempotencyKey, item.IdempotencyKey], sent);
+        Assert.Empty(DurableRunOutbox.Open(temp.Path, Authority()).Pending);
+    }
+
+    [Fact]
     public void Server_handoff_acknowledgement_survives_process_restart()
     {
         using var temp = new TempDirectory();

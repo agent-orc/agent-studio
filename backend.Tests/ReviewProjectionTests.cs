@@ -231,6 +231,30 @@ public sealed class ReviewProjectionTests : IDisposable
     }
 
     [Fact]
+    public void Read_ResolvedReviewNoLongerRequestsTheOldDecision()
+    {
+        var task = Job("AGT-5", CreateJobFolder("resolved-review"));
+        var timeline = new AgentStudio.Tasks.TimelineLog(NullLogger<AgentStudio.Tasks.TimelineLog>.Instance);
+        var service = new ReviewProjectionService(timeline);
+        timeline.Append(task.FolderPath, AgentStudio.Shared.TimelineEventKinds.OrchestratorEscalated,
+            "orchestrator", "First delivery needs a decision.");
+        timeline.Append(task.FolderPath, AgentStudio.Shared.TimelineEventKinds.LaneChanged,
+            "system", "Moved for review.", details: new() { ["to"] = TaskStates.HumanReview });
+        timeline.Append(task.FolderPath, AgentStudio.Shared.TimelineEventKinds.HumanReviewDecided,
+            "human:reviewer", "Sent back.", details: new() { ["decision"] = "send-back" });
+
+        Assert.False(service.Read(task).DecisionRequired.Required);
+
+        timeline.Append(task.FolderPath, AgentStudio.Shared.TimelineEventKinds.LaneChanged,
+            "system", "Replacement delivery.", details: new() { ["to"] = TaskStates.HumanReview });
+        Assert.Equal("lane-change", service.Read(task).DecisionRequired.Source);
+
+        timeline.Append(task.FolderPath, AgentStudio.Shared.TimelineEventKinds.OperatorRequeued,
+            "human:reviewer", "Requested a new assessment.");
+        Assert.False(service.Read(task).DecisionRequired.Required);
+    }
+
+    [Fact]
     public void Read_FallsBackToTheNewestEscalationEvent_WhenNoParkedBlockerExists()
     {
         var folder = CreateJobFolder("escalated-no-park");

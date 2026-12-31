@@ -300,17 +300,21 @@ internal sealed partial class GitRepositoryReader
         return ReadStatusAtRoot(root);
     }
 
-    /// <summary>Path to two-letter status code, from <c>status --porcelain=v1</c>.</summary>
+    /// <summary>Path to two-letter status code, from <c>status --porcelain=v1 -z</c>.</summary>
     internal static Dictionary<string, string> ParsePorcelainStatus(string statusOut)
     {
         var statusByPath = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var line in statusOut.Split('\n'))
+        var fields = statusOut.Split('\0');
+        for (var index = 0; index < fields.Length; index++)
         {
-            if (string.IsNullOrEmpty(line) || line.Length < 3) continue;
+            var line = fields[index];
+            if (line.Length < 4) continue;
             var code = line[..2];
-            var path = line[3..].TrimEnd('\r', '\n').Trim();
-            if (path.StartsWith("\"") && path.EndsWith("\"") && path.Length >= 2)
-                path = path[1..^1]; // strip git's quoting for non-ASCII
+            var path = line[3..];
+            // With -z Git writes the destination first. Preserve the rename
+            // format consumed by RepositoryStatusPathPolicy.
+            if ((code.Contains('R') || code.Contains('C')) && index + 1 < fields.Length)
+                path = $"{fields[++index]} -> {path}";
             statusByPath[path] = code;
         }
         return statusByPath;
@@ -328,7 +332,7 @@ internal sealed partial class GitRepositoryReader
         if (string.IsNullOrWhiteSpace(repoRoot) || !Directory.Exists(repoRoot)) return (false, []);
         var root = ResolveGitToplevel(repoRoot);
         if (root == null) return (false, []);
-        var (statusOut, _, statusCode) = RunGitReadonly(root, "status --porcelain=v1");
+        var (statusOut, _, statusCode) = RunGitReadonly(root, "status --porcelain=v1 -z");
         if (statusCode != 0) return (true, []);
         return (true, ParsePorcelainStatus(statusOut).Keys.OrderBy(path => path, StringComparer.OrdinalIgnoreCase).ToList());
     }
@@ -341,10 +345,10 @@ internal sealed partial class GitRepositoryReader
         // concurrently turns a serial ~500ms into roughly one spawn's wall-time
         // (AGT-2007). Parsing below is unchanged - only the fetch is parallel.
         var reads = RunGitParallel(
-            () => RunGitReadonly(root, "status --porcelain=v1"),
+            () => RunGitReadonly(root, "status --porcelain=v1 -z"),
             () => RunGitReadonly(root, "rev-parse --abbrev-ref HEAD"),
-            () => RunGitReadonly(root, "diff --numstat HEAD"),
-            () => RunGitReadonly(root, "diff --numstat"));
+            () => RunGitReadonly(root, "diff --numstat -z HEAD"),
+            () => RunGitReadonly(root, "diff --numstat -z"));
 
         var (statusOut, statusErr, statusCode) = reads[0];
         if (statusCode != 0)
@@ -362,14 +366,9 @@ internal sealed partial class GitRepositoryReader
         foreach (var (numOut, _, numCode) in new[] { reads[2], reads[3] })
         {
             if (numCode != 0) continue;
-            foreach (var line in numOut.Split('\n'))
+            foreach (var change in ParseNumstat(numOut))
             {
-                if (string.IsNullOrWhiteSpace(line)) continue;
-                var parts = line.Split('\t');
-                if (parts.Length < 3) continue;
-                var added   = int.TryParse(parts[0], out var a) ? a : 0;
-                var removed = int.TryParse(parts[1], out var r) ? r : 0;
-                var path    = parts[2].Trim();
+                var (path, added, removed) = (change.Path, change.Added ?? 0, change.Removed ?? 0);
                 // Take the larger of the two diffs so a staged + unstaged
                 // change isn't double-counted.
                 if (numstat.TryGetValue(path, out var prev))

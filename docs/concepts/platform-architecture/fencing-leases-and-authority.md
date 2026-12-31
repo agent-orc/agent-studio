@@ -342,10 +342,15 @@ high-water mark are rejected as `stale-outbox-sequence`. A replayed handoff
 must match run id, sequence, envelope digest, runner, instance, lease and
 fence, otherwise it is an `idempotency-conflict`.
 
-Two rules keep replay from becoming a second execution path:
+Three rules keep replay from becoming a second execution path:
 
 - **Replay is read-only and can never mint authority.** An ambiguous key that
   matches more than one attempt is `Invalid`, not a guess.
+- **Remote coding claims keep the admitted route.** The server saves the CLI,
+  model and thinking level in the run attempt when it acquires the lease. A
+  retry with the same runner and claim key uses those values even if the server
+  stopped before recording the session start. Older attempts without
+  `admittedRoute` still use the matching start event, fallback marker or card route.
 - **Claim replay is lane-gated.** A durable claim may only be replayed when
   card and attempt converge on Progress: `Progress` is `AlreadyConverged`,
   `Ready` is `RepairToProgress`, everything else including a missing lane is

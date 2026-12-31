@@ -46,6 +46,11 @@ internal sealed class RunnerModelAcceptanceProbe
         @"^[A-Za-z0-9](?:[A-Za-z0-9._\-\[\]]{0,79})$",
         RegexOptions.CultureInvariant | RegexOptions.Compiled);
 
+    internal long Sequence
+    {
+        get { lock (_sync) return _sequence; }
+    }
+
     /// <summary>Models currently reachable through configured routes or review plans.</summary>
     internal IReadOnlyList<(string Provider, string Model)> ConfiguredModels
     {
