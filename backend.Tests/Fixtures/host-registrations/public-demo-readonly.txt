@@ -490,6 +490,7 @@ AgentStudio.Operator.ServerBackupSource | Singleton | AgentStudio.Operator.Serve
 AgentStudio.Operator.ServerHistoryCollector | Singleton | AgentStudio.Operator.ServerHistoryCollector
 AgentStudio.Operator.ServerHistoryStore | Singleton | AgentStudio.Operator.ServerHistoryStore
 AgentStudio.Operator.ServersBriefReader | Singleton | AgentStudio.Operator.ServersBriefReader
+AgentStudio.Operator.SubAppReviews | Singleton | AgentStudio.Operator.SubAppReviews
 AgentStudio.Operator.VapidKeyStore | Singleton | AgentStudio.Operator.VapidKeyStore
 AgentStudio.Operator.WatcherLeaseService | Singleton | factory -> AgentStudio.Operator.WatcherLeaseService
 AgentStudio.Operator.WebPushSender | Singleton | AgentStudio.Operator.WebPushSender

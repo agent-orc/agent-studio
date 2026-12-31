@@ -17,8 +17,9 @@ describe('SubAppRootComponent', () => {
   let fixture: ComponentFixture<SubAppRootComponent>;
 
   const find = (id: string) => document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
-  async function open(): Promise<void> {
+  async function open(dates: Record<string, string | null> = {}): Promise<void> {
     fixture = TestBed.createComponent(SubAppRootComponent);
+    TestBed.inject(HttpTestingController).expectOne('/api/operator/sub-apps/reviews').flush(dates);
     await fixture.whenStable();
   }
   /** The page of the sub-app reads its projects; there is none here. */
@@ -54,6 +55,15 @@ describe('SubAppRootComponent', () => {
     await fixture.whenStable();
     expect(window.location.hash).toBe('');
     expect(find('sub-app-root')).toBeNull();
+  });
+
+  it('shows the installation date even when the phone hides the Experiment label', async () => {
+    await open({ 'morning-round': '2027-02-21' });
+    await shows('morning-round-empty');
+    find('sub-app-studio-options')!.click();
+    await fixture.whenStable();
+    expect(document.body.textContent).toContain('Review on 21 February 2027');
+    expect(document.body.textContent).not.toContain('24 January 2027');
   });
 
   it('sets and clears the start choice in the menu of the control', async () => {
