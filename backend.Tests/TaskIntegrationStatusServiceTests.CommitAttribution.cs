@@ -379,6 +379,73 @@ public sealed partial class TaskIntegrationStatusServiceTests
         Assert.Equal(CommitIntegrationRules.Missing, status.Repositories[0].Commits[1].IntegrationRule);
     }
 
+    [Theory]
+    [Trait("Category", "MachineBound")]
+    [InlineData(true, IntegrationStatuses.Partial)]
+    [InlineData(false, IntegrationStatuses.Pending)]
+    public void BuildLookup_ReviewedPrimaryDoesNotHideUnpublishedSecondRepository(bool primaryAttributed, string expected)
+    {
+        var studio = SeedDevelopMainRepo();
+        var primary = RunGit(studio, "rev-parse develop").Out.Trim();
+        var runner = SeedDevelopMainRepo();
+        RunGit(runner, "checkout -q -b task/pending main");
+        File.WriteAllText(Path.Combine(runner, "runner.txt"), "pending");
+        Commit(runner, "feat: runner delivery");
+        var pending = RunGit(runner, "rev-parse HEAD").Out.Trim();
+        var (service, project, log) = BuildMultiRepositoryService(studio, runner);
+        var reviewed = Commit(primary) with { Repository = "agent-studio", RunAttemptId = "reviewed", DeliveryGeneration = 2 };
+        var secondary = Commit(pending) with { Repository = "runner", DeliveryGeneration = 2 };
+        var job = Job("reviewed-multi", "AGT-5760", project, studio, log, commits: primaryAttributed
+            ? [reviewed, secondary]
+            : [secondary with { RunAttemptId = "reviewed" }]);
+        ReviewSubjectStore.Write(job.FolderPath, new ReviewSubjectRecord
+        {
+            TaskKey = job.Key!, Project = project, Repository = studio,
+            RunAttemptId = "reviewed", ResultSha = primary, AttemptChainId = "chain",
+        });
+
+        var status = service.BuildLookup([job])[job.TaskKey];
+
+        Assert.Equal(expected, status.Status);
+        var repository = Assert.Single(status.Repositories, repo => repo.Repository == "runner");
+        Assert.False(repository.OnIntegrationBranch);
+        Assert.Equal(pending, Assert.Single(repository.Commits).Sha);
+
+        RunGit(runner, $"branch -f main {pending}");
+        Assert.Equal(IntegrationStatuses.Integrated, service.BuildLookup([job])[job.TaskKey].Status);
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public void BuildLookup_ReplacedLegacyReviewCannotProveItsPendingSuccessor()
+    {
+        var repo = SeedDevelopMainRepo();
+        var previous = RunGit(repo, "rev-parse develop").Out.Trim();
+        RunGit(repo, "checkout -q -b task/replacement develop");
+        File.WriteAllText(Path.Combine(repo, "replacement.txt"), "new delivery");
+        Commit(repo, "feat: replacement");
+        var replacement = RunGit(repo, "rev-parse HEAD").Out.Trim();
+        var service = BuildService(repo, out var project, out var log);
+        var job = Job("replaced-subject", "AGT-5760", project, repo, log, commits:
+        [
+            Commit(previous) with { RunAttemptId = "old", SupersededByAttempt = "new", SupersededBySha = replacement },
+            Commit(replacement) with { RunAttemptId = "new" },
+        ]);
+        ReviewSubjectStore.Write(job.FolderPath, new ReviewSubjectRecord
+        {
+            TaskKey = job.Key!, Project = project, Repository = repo,
+            RunAttemptId = "old", ResultSha = previous, AttemptChainId = "chain",
+        });
+
+        var status = service.BuildLookup([job])[job.TaskKey];
+
+        Assert.Equal(IntegrationStatuses.Pending, status.Status);
+        Assert.Equal(CommitIntegrationRules.Missing, Assert.Single(status.Repositories).Commits.Last().IntegrationRule);
+
+        RunGit(repo, $"branch -f develop {replacement}");
+        Assert.Equal(IntegrationStatuses.Integrated, service.BuildLookup([job])[job.TaskKey].Status);
+    }
+
     [Fact]
     public void BuildLookup_Agt2307StyleRepositories_AreEvaluatedInTheirOwnGraphs()
     {

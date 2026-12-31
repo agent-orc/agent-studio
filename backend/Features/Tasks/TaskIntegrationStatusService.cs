@@ -1040,6 +1040,14 @@ public sealed partial class TaskIntegrationStatusService
         return record;
     }
 
+    private static bool IsPrimaryDelivery(RepositoryCommitGroup group, RepoBranchKey? primary, ReviewSubjectRecord subject)
+    {
+        if (group.Key is not null) return group.Key == primary;
+        // Remote runners can name the reviewed checkout by an opaque repository ID.
+        return !string.IsNullOrWhiteSpace(subject.Repository) && group.Commits.Any(commit =>
+            string.Equals(commit.Repository, subject.Repository, StringComparison.OrdinalIgnoreCase));
+    }
+
     /// <summary>
     /// The verdict for one card given its repo's cached integration facts. A
     /// verdict is derived entirely from the target-branch ancestry of the card's attributed
@@ -1062,7 +1070,7 @@ public sealed partial class TaskIntegrationStatusService
         // failed merge attempt cannot override reachability on the published
         // target ref; an older attributed commit cannot prove this epoch.
         if (subject is not null && ReviewSubjectStore.IsValidResultSha(subject.ResultSha)
-            && groups.Count <= 1)
+            && (groups.Count == 0 || groups.Count == 1 && IsPrimaryDelivery(groups[0], card.PrimaryKey, subject)))
         {
             var subjectKey = card.PrimaryKey;
             if (subjectKey is not null && reaches.TryGetValue(subjectKey, out var subjectReach))
@@ -1399,14 +1407,14 @@ public sealed partial class TaskIntegrationStatusService
         var latestGeneration = attributed.Where(commit => commit.DeliveryGeneration.HasValue)
             .Select(commit => commit.DeliveryGeneration!.Value)
             .DefaultIfEmpty(0).Max();
-        if (latestGeneration == 0) return subject;
         var matching = attributed.Where(commit =>
             string.Equals(commit.RunAttemptId, subject.RunAttemptId, StringComparison.OrdinalIgnoreCase)
             || string.Equals(commit.ResultSha, subject.ResultSha, StringComparison.OrdinalIgnoreCase)).ToArray();
         // A retained earlier envelope is history once a newer attributed
         // generation exists. It cannot prove the current delivery.
         return matching.Length > 0 && matching.All(commit =>
-            (commit.DeliveryGeneration ?? 0) < latestGeneration) ? null : subject;
+            TaskCommitSupersession.IsReplaced(commit)
+            || (commit.DeliveryGeneration ?? 0) < latestGeneration) ? null : subject;
     }
 
     private List<RepositoryCommitGroup> BuildRepositoryGroups(
@@ -1414,16 +1422,19 @@ public sealed partial class TaskIntegrationStatusService
         string primaryBranch, RepositoryLookup repositories, Func<string, string> branchFor)
     {
         var commits = AttributedCommitRecords(job, includeSuperseded: true);
+        if (commits.Count == 0) return [];
+
         var subject = CurrentReviewSubject(job);
-        if (subject is not null && !string.IsNullOrWhiteSpace(subject.RunAttemptId))
+        List<TaskCommitInfo> RepositoryDelivery(IEnumerable<TaskCommitInfo> group)
         {
-            var epochCommits = commits.Where(commit =>
+            // A review in one repository cannot retire a different repository's delivery.
+            if (subject is null || string.IsNullOrWhiteSpace(subject.RunAttemptId)) return group.ToList();
+            var epochCommits = group.Where(commit =>
                 string.Equals(commit.RunAttemptId, subject.RunAttemptId, StringComparison.OrdinalIgnoreCase)
                 || string.Equals(commit.ResultSha, subject.ResultSha, StringComparison.OrdinalIgnoreCase))
                 .ToList();
-            if (epochCommits.Count > 0) commits = epochCommits;
+            return epochCommits.Count > 0 ? epochCommits : group.ToList();
         }
-        if (commits.Count == 0) return [];
 
         string? primaryOrigin = null;
         if (!string.IsNullOrWhiteSpace(primaryRoot)
@@ -1435,7 +1446,7 @@ public sealed partial class TaskIntegrationStatusService
         return commits
             .GroupBy(commit => repositories.Canonical(RepositoryIdentity(commit, primaryOrigin)),
                 StringComparer.OrdinalIgnoreCase)
-            .Select(group => ResolveRepositoryGroup(group.Key, group.ToList(), primaryRoot, primaryOrigin,
+            .Select(group => ResolveRepositoryGroup(group.Key, RepositoryDelivery(group), primaryRoot, primaryOrigin,
                 primaryBranch, repositories, branchFor))
             .ToList();
     }
