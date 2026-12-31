@@ -93,6 +93,23 @@ public class GitServiceShaRangeCacheTests : IDisposable
         Assert.Contains(new GitFileChange(" M", path, 1, 0), status.Files);
     }
 
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public void GetCommitFilesAtRoot_AnnotatedTagObjectReturnsTaggedCommitFiles()
+    {
+        var (root, start, head) = BuildTwoCommitRepo();
+        RunGit(root, $"tag -a release -m release {start}");
+        var tag = RevParse(root, "refs/tags/release");
+        Assert.NotEmpty(tag);
+        Assert.NotEqual(start, tag);
+        Assert.NotEqual(head, tag);
+        var git = BuildGitService(("Repo", root));
+
+        var file = Assert.Single(git.GetCommitFilesAtRoot(root, tag));
+
+        Assert.Equal(("A", "seed.txt", 1, 0), (file.Status, file.Path, file.Added, file.Removed));
+    }
+
     [Theory]
     [Trait("Category", "MachineBound")]
     [InlineData(true)]
@@ -357,12 +374,14 @@ public class GitServiceShaRangeCacheTests : IDisposable
         File.WriteAllText(full, content);
     }
 
-    private static string CurrentSha(string repoRoot)
+    private static string CurrentSha(string repoRoot) => RevParse(repoRoot, "HEAD");
+
+    private static string RevParse(string repoRoot, string revision)
     {
         var psi = new ProcessStartInfo
         {
             FileName = "git",
-            Arguments = "rev-parse HEAD",
+            Arguments = $"rev-parse --verify {revision}",
             WorkingDirectory = repoRoot,
             RedirectStandardOutput = true,
             RedirectStandardError = true,

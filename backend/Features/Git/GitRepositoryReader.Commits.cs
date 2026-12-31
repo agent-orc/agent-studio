@@ -31,7 +31,8 @@ internal sealed partial class GitRepositoryReader
     internal List<GitFileChange> GetCommitFilesAtRoot(string root, string sha)
     {
         if (string.IsNullOrWhiteSpace(sha) || !IsLikelyShaOrRef(sha)) return [];
-        var (output, _, code) = RunGitArgs(root, "show", "--raw", "--numstat", "-z", "--pretty=format:", sha);
+        // Peel annotated tags so their header and message cannot precede the raw diff.
+        var (output, _, code) = RunGitArgs(root, "show", "--raw", "--numstat", "-z", "--pretty=format:", sha + "^{commit}");
         return code == 0 ? FileChanges(output) : [];
     }
 
