@@ -267,16 +267,18 @@ unreadable result never enters the baseline cache. An unsuccessful or incomplete
 candidate retry keeps the infrastructure outcome. Required test controls retain
 their report requirements.
 
-For a completed mixed test run, a candidate-only assertion shared with the clean
-repeat receives at most three exact-test control pairs per command. Each pair
-uses fresh candidate and merge-base checkouts with their own pinned declarations.
-A matching assertion fingerprint and an observed passing same-filter base test
-supply the existing product-failure decision, even when other tests fail on the
-base. The settled command retains the assertion identity, fingerprints and both
-control measurements. An aborted host, changed assertion, absent base test or
-unavailable control remains explicit incomplete evidence. Shared base failures
-keep their existing disposition. Parameterized cases that cannot be identified
-by an exact method filter also remain incomplete.
+For a completed mixed test run, review checks up to three candidate-only
+assertions shared with the clean repeat. Each check uses fresh candidate and
+merge-base checkouts with their own pinned declarations. For ordinary
+`dotnet test` commands, the filter selects the method. Theory rows can share
+that pair of runs. Each row needs its own full name, including argument values,
+a matching assertion fingerprint on the candidate repeat and an observed pass
+on the base. A sibling row proves nothing about the selected row. The settled
+command retains the assertion identity, fingerprints and both measurements.
+Incomplete evidence identifies the missing test name, first-run fingerprint,
+candidate repeat or base control. Shared base failures keep their existing
+disposition.
+
 Assertion fingerprints require the exact test heading, a complete diagnostic
 block and an assertion source location. They retain message whitespace, asserted
 paths, console-like message text and stack locations, including source line
@@ -2311,6 +2313,8 @@ that verdict.
 | Evidence | Diagnosis | Card charge |
 |---|---|---|
 | Baseline green, candidate and clean repeat both have ordinary nonzero exits | `product` | yes |
+| Mixed run with a candidate-only theory row that fails again with the same assertion fingerprint and passes on the base under the same method filter | `product` | yes |
+| Mixed run with no complete assertion proof because the selected row passes on repeat, only a sibling fails, the fingerprint changes or the base control fails to show that row passing | `unclassified-first-occurrence` with the missing evidence | no |
 | Baseline test result red, clean repeat has only failures named on the baseline | `IntegrationBranchDefect` with the pre-existing names | no |
 | Backend baseline test result red with a different candidate failure set | `environment` with the varying names | no |
 | Backend test red with no changed file under `backend/` | `environment` with the diff attribution reason | no |

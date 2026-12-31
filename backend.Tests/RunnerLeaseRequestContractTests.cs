@@ -47,14 +47,14 @@ public sealed class RunnerLeaseRequestContractTests
             CapabilityInstanceId: "instance-1",
             RequiredCapabilities: ["coding-executor"],
             RepositoryCredentialGeneration: "generation-1",
-            EnforcesWebAccess: true);
+            EnforcesWebAccess: true, CodexResultsWrite: new(false, "Sandbox unavailable."));
 
         var sent = AssertReadsAllFields(request, typeof(RunnerClaimRequest));
         AssertPropertyNames(sent, """
             runnerId runnerName hostname pid backendName requestedTtlSeconds telemetry availableSlots activeSlots
             idempotencyKey activeTaskKeys inventory projectPreflight effectiveMaxParallelism
             effectiveMaxParallelismAppliedAt bootstrapMaxParallelism capabilityInstanceId requiredCapabilities
-            repositoryCredentialGeneration enforcesWebAccess
+            repositoryCredentialGeneration enforcesWebAccess codexResultsWrite
             """);
     }
 

@@ -45,6 +45,7 @@ export function postProcessingWait(task: TaskInfo, queue: TaskLiveStatus['queue'
   if (autoReview && queue?.state === 'stalled') return { kind: 'stalled', action: 'Operator decision' };
   if (batch) return { kind: 'batch', action: batch };
   if (!autoReview) return null;
+  if (queue?.state === 'integration') return { kind: 'workflow', action: 'Delivery integration' };
   const workflow = postProcessingAction(queue?.reason);
   return workflow ? { kind: 'workflow', action: workflow } : { kind: 'review', action: 'Review' };
 }

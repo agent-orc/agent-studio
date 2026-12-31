@@ -15,6 +15,11 @@ describe('postProcessingWait', () => {
     expect(postProcessingWait(task(TaskState.Ready), queue('stalled'), null)).toBeNull();
   });
 
+  it('uses the integration state even when the held test is the whole reason', () => {
+    expect(postProcessingWait(task(TaskState.AutoReview), queue('integration', 'A held test covers Runner.'), null))
+      .toEqual({ kind: 'workflow', action: 'Delivery integration' });
+  });
+
   it('prefers the batch action over the queue reason', () => {
     expect(postProcessingWait(task(TaskState.AutoReview), queue('waiting', 'waiting for operator action'), 'Batch verdict'))
       .toEqual({ kind: 'batch', action: 'Batch verdict' });

@@ -3604,10 +3604,27 @@ public sealed partial class RemoteReviewWorkspace
         ICollection<ReviewArtifactEvidenceDto> artifacts, CancellationToken ct)
     {
         var proofs = new List<ReviewAssertionEvidenceDto>();
+        var required = command.RequiredTests is not null;
+        var measurements = new Dictionary<(string Filter, bool Baseline), (CommandExecution Execution,
+            bool BlockedByBuild, ReviewCommandEvidenceDto? Evidence)>();
+
+        async Task<(CommandExecution Execution, bool BlockedByBuild, ReviewCommandEvidenceDto? Evidence)> MeasureAsync(
+            ReviewCommandDto narrowed, string filter, string role, bool baseline)
+        {
+            // Sibling rows share the method invocation, but each row needs its own proof.
+            if (!required && measurements.TryGetValue((filter, baseline), out var prior)) return prior;
+            var sha = baseline ? comparison.BaselineSha : _subject.ExpectedResultSha;
+            var workspaceRole = baseline ? "baseline-" + role + "-control" : role + "-candidate";
+            var local = new List<ReviewCommandEvidenceDto>();
+            var run = await RunCleanBaselineAsync(narrowed, sha, local, artifacts, ct, workspaceRole);
+            var result = (run.Execution, run.BlockedByBuild, local.LastOrDefault(item => item.StepId == command.StepId));
+            if (!required) measurements[(filter, baseline)] = result;
+            return result;
+        }
+
         foreach (var test in tests.Take(ReviewRepeatFilterPolicy.MaximumAssertionControls))
         {
-            var required = command.RequiredTests is not null;
-            var filter = ReviewRepeatFilterPolicy.ExactTestFilter(test, allowTheoryRows: required);
+            var filter = ReviewRepeatFilterPolicy.ExactTestFilter(test, allowTheoryRows: true);
             var fingerprint = ReviewTestFailureAttribution.AssertionFingerprint(AttemptRoot, command.StepId, test, first.Process);
             ReviewCommandEvidenceDto? repeat = null, control = null;
             string? repeatFingerprint = null;
@@ -3621,23 +3638,23 @@ public sealed partial class RemoteReviewWorkspace
                 reason = "mixed run did not complete normally";
             else if (!required && ReviewTestFailureAttribution.IsBackendTestCommand(command) && backendChanged != true)
                 reason = "backend diff does not establish a changed backend";
-            else if (filter is null || fingerprint is null)
-                reason = "exact test identity or assertion fingerprint unavailable";
+            else if (filter is null)
+                reason = "test name unavailable or unsafe for an exact method filter";
+            else if (fingerprint is null)
+                reason = "first run has no unambiguous assertion fingerprint";
             else
             {
                 var narrowed = ReviewTargetedRerunPolicy.Select(command, [test], exactTest: true);
                 if (ReferenceEquals(narrowed, command))
-                    reason = "command cannot safely select an exact test";
+                    reason = "candidate exact-test repeat cannot safely select the test name";
                 else
                 {
                     narrowed = ReviewTargetedRerunPolicy.WithPassedTestNames(narrowed);
                     try
                     {
-                        var local = new List<ReviewCommandEvidenceDto>();
                         var role = $"assertion-{SafeSegment(command.StepId)}-{proofs.Count + 1}";
-                        var measured = await RunCleanBaselineAsync(narrowed, _subject.ExpectedResultSha,
-                            local, artifacts, ct, role + "-candidate");
-                        repeat = local.LastOrDefault(item => item.StepId == command.StepId);
+                        var measured = await MeasureAsync(narrowed, filter, role, baseline: false);
+                        repeat = measured.Evidence;
                         repeatFingerprint = ReviewTestFailureAttribution.AssertionFingerprint(
                             AttemptRoot, command.StepId, test, measured.Execution.Process);
                         if (ReviewTestFailureAttribution.TryObserveExactCandidateRepeat(
@@ -3646,32 +3663,28 @@ public sealed partial class RemoteReviewWorkspace
                         {
                             // Like the class repeat, retain the frozen arguments and record the narrowing separately.
                             repeat = repeat with { RepeatFilter = filter, Arguments = command.Arguments };
-                            local.Clear();
-                            var baseline = await RunCleanBaselineAsync(narrowed, comparison.BaselineSha,
-                                local, artifacts, ct, "baseline-" + role + "-control");
-                            control = local.LastOrDefault(item => item.StepId == command.StepId);
-                            // Class repeats accept method-level observations; an exact control must preserve the case.
-                            var exactOutput = string.Join('\n', baseline.Execution.Process.StdOut.Split('\n')
-                                .Where(line => !line.Contains(test + "(", StringComparison.Ordinal)));
-                            var observed = required && control is not null
-                                ? ReviewRequiredTestPolicy.ObservedExactCase(control, test, "Passed") ? [test] : Array.Empty<string>()
-                                : ReviewTargetedRerunPolicy.ObservedPassingFailures(exactOutput, [test]);
+                            var baseline = await MeasureAsync(narrowed, filter, role, baseline: true);
+                            control = baseline.Evidence;
+                            var passed = required
+                                ? control is not null && ReviewRequiredTestPolicy.ObservedExactCase(control, test, "Passed")
+                                : ReviewTestFailureAttribution.ObservedExactPass(baseline.Execution.Process.StdOut, test);
                             if (control is not null)
                                 control = control with
                                 {
-                                    RepeatFilter = filter, RepeatObservedTests = observed, Arguments = command.Arguments,
+                                    RepeatFilter = filter, RepeatObservedTests = passed ? [test] : [], Arguments = command.Arguments,
                                 };
                             if (ReviewTestFailureAttribution.TestHostAborted(baseline.Execution.Process.StdOut + baseline.Execution.Process.StdErr))
                                 reason = "base exact-test control aborted its test host";
                             else if (baseline.BlockedByBuild || control is null || baseline.Execution.Signal is not null
                                 || !baseline.Execution.Process.Success
-                                || observed.Count != 1)
+                                || !passed)
                                 reason = "base exact-test control unavailable, failed, or did not observe the selected test passing";
                         }
                     }
                     catch (ReviewInfrastructureException exception) when (exception.Classification != "ProjectPreparationFailed")
                     {
-                        reason = $"exact-test control unavailable: {exception.Classification}: {exception.Message}";
+                        var stage = repeat is null ? "candidate exact-test repeat" : "base exact-test control";
+                        reason = $"{stage} unavailable: {exception.Classification}: {exception.Message}";
                     }
                 }
             }

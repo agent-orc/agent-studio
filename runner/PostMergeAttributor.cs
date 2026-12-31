@@ -17,6 +17,9 @@ public static partial class PostMergeAttributor
     private static partial Regex IntegrationTaskId();
 
     public static IReadOnlyList<string> FailedTests(string output)
+        => AllFailedTests(output).Take(PostMergeFailedTests.MaximumTests).ToArray();
+
+    internal static IReadOnlyList<string> AllFailedTests(string output)
     {
         var clean = Regex.Replace(output, @"\x1B\[[0-?]*[ -/]*[@-~]", "");
         var tests = FailedDotNetTest().Matches(clean).Concat(FailedOtherTest().Matches(clean))
@@ -24,7 +27,7 @@ public static partial class PostMergeAttributor
         var python = FailedUnittest().Matches(clean)
             .Select(match => $"{match.Groups["class"].Value}.{match.Groups["method"].Value}");
         return tests.Concat(python).Where(name => name.Length <= 256)
-            .Distinct(StringComparer.Ordinal).Take(64).ToArray();
+            .Distinct(StringComparer.Ordinal).ToArray();
     }
 
     public static string? TaskIdFromMergeMessage(string message)

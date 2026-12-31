@@ -75,6 +75,28 @@ public static class ReviewRepeatFilterPolicy
 
     public const int MaximumAssertionControls = 3;
 
+    // A method filter runs all theory rows. Only the selected row can supply
+    // the proof, and a failure outside the selected method invalidates the run.
+    public static bool ObservedSelectedFailure(string test, IReadOnlyList<string>? failures)
+    {
+        if (string.IsNullOrWhiteSpace(test) || failures is null || failures.Count(name => name == test) != 1)
+            return false;
+        var method = WithoutParameters(test);
+        if (method == test) return failures.Count == 1;
+        var prefix = method + "(";
+        return failures.All(name => name is not null && name.StartsWith(prefix, StringComparison.Ordinal)
+            && name.EndsWith(')'));
+    }
+
+    private static bool IsDotNetTest(ReviewCommandEvidenceDto candidate)
+    {
+        var invocation = (candidate.FileName + " " + string.Join(' ', candidate.Arguments)).Replace('\\', '/');
+        var tool = Path.GetFileNameWithoutExtension(candidate.FileName.Replace('\\', '/'));
+        return (tool.Equals("dotnet", StringComparison.OrdinalIgnoreCase)
+            && candidate.Arguments.FirstOrDefault() == "test")
+            || invocation.Contains("dotnet test", StringComparison.OrdinalIgnoreCase);
+    }
+
     internal static IEnumerable<string> CandidateOnlyFailures(ReviewCommandEvidenceDto candidate)
         => (candidate.InitialFailures ?? candidate.NewFailures ?? [])
             .Except(candidate.PreExistingFailures ?? [], StringComparer.Ordinal);
@@ -92,11 +114,7 @@ public static class ReviewRepeatFilterPolicy
             .Concat(candidate.PreExistingFailures ?? []).ToArray())
             .Distinct(StringComparer.Ordinal).ToArray();
         var repeated = repeat.InitialFailures;
-        var invocation = (candidate.FileName + " " + string.Join(' ', candidate.Arguments)).Replace('\\', '/');
-        var tool = Path.GetFileNameWithoutExtension(candidate.FileName.Replace('\\', '/'));
-        var dotnetTest = (tool.Equals("dotnet", StringComparison.OrdinalIgnoreCase)
-            && candidate.Arguments.FirstOrDefault() == "test")
-            || invocation.Contains("dotnet test", StringComparison.OrdinalIgnoreCase);
+        var dotnetTest = IsDotNetTest(candidate);
         // A product claim based on a repeat-only failure still needs proof of
         // an original assertion before it can charge the delivery.
         if (dotnetTest && candidate.Diagnosis?.ChargesCard == true
@@ -116,7 +134,8 @@ public static class ReviewRepeatFilterPolicy
     {
         if (proof.IncompleteReason is not null || string.IsNullOrWhiteSpace(proof.Fingerprint)
             || proof.Fingerprint != proof.RepeatFingerprint
-            || proof.Filter is null || proof.Filter != ExactTestFilter(proof.Test, candidate.TestRun is not null)
+            || proof.Filter is null
+            || proof.Filter != ExactTestFilter(proof.Test, candidate.TestRun is not null || IsDotNetTest(candidate))
             || candidate.InitialFailures?.Contains(proof.Test, StringComparer.Ordinal) != true
             || candidate.NewFailures?.Contains(proof.Test, StringComparer.Ordinal) != true
             || candidate.PreExistingFailures?.Contains(proof.Test, StringComparer.Ordinal) == true
@@ -143,7 +162,7 @@ public static class ReviewRepeatFilterPolicy
             && !repeat.DependencyCacheHit && !control.DependencyCacheHit
             && (candidate.TestRun is not null
                 ? HasExactTestReceipts(proof, candidate, repeat, control)
-                : repeat.InitialFailures is { Count: 1 } && repeat.InitialFailures[0] == proof.Test)
+                : ObservedSelectedFailure(proof.Test, repeat.InitialFailures))
             && control.RepeatObservedTests?.SequenceEqual([proof.Test], StringComparer.Ordinal) == true
             && repeat.RepeatFilter == proof.Filter && control.RepeatFilter == proof.Filter
             && repeat.AssertionEvidence.Count == 0 && control.AssertionEvidence.Count == 0

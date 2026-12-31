@@ -210,7 +210,7 @@ public sealed partial class RemoteReviewWorkspaceAttributionTests : RemoteReview
     [InlineData("extra-failure", IncompleteCandidateRepeat)]
     [InlineData("wrong-row", IncompleteCandidateRepeat)]
     [InlineData("different-fingerprint", "candidate exact-test repeat has a different assertion fingerprint")]
-    [InlineData("missing-fingerprint", "candidate exact-test repeat has a different assertion fingerprint")]
+    [InlineData("missing-fingerprint", "candidate exact-test repeat has no unambiguous assertion fingerprint")]
     public void Exact_candidate_observation_preserves_refusal_precedence(string scenario, string? expectedReason)
     {
         const string testClass = "Product.Tests";
@@ -505,16 +505,159 @@ public sealed partial class RemoteReviewWorkspaceAttributionTests : RemoteReview
 
     [Theory]
     [InlineData("Product.Tests.A", "FullyQualifiedName=Product.Tests.A")]
-    [InlineData("Product.Tests.A(value: 1)", null)]
+    [InlineData("Product.Tests.A(value: 1)", "FullyQualifiedName=Product.Tests.A")]
     [InlineData("Product.Tests.A|FullyQualifiedName~Other", null)]
     public void Exact_test_filter_preserves_the_original_envelope_filter(string test, string? expected)
     {
-        Assert.Equal(expected, ReviewRepeatFilterPolicy.ExactTestFilter(test));
+        Assert.Equal(expected, ReviewRepeatFilterPolicy.ExactTestFilter(test, allowTheoryRows: true));
         var command = new ReviewCommandDto("verify", "build-tests", "dotnet",
             ["test", "runner.Tests/Synthetic.csproj", "--filter", "Category!=MachineBound"]);
         var exact = ReviewTargetedRerunPolicy.Select(command, [test], exactTest: true);
         if (expected is null) Assert.Same(command, exact);
         else Assert.Equal("(Category!=MachineBound)&(" + expected + ")", exact.Arguments[^1]);
+    }
+
+    private const string Intake = "CreateTaskByProjectHandleTests.Creation_and_intake_route_from_the_same_registered_tags";
+    private const string Small = Intake + "(registered: False, expectedSize: \"small\", expectedThinking: \"medium\")";
+    private const string Large = Intake + "(registered: True, expectedSize: \"large\", expectedThinking: \"high\")";
+    private const string Explicit = "ModelQualificationTests.ExplicitRouteWinsOverPendingSwitch(pinMode: \"preference\", modelExplicit: True)";
+
+    [Fact]
+    public void Method_filter_requires_the_selected_row_and_only_complete_siblings()
+    {
+        Assert.True(ReviewRepeatFilterPolicy.ObservedSelectedFailure(Small, [Small]));
+        Assert.True(ReviewRepeatFilterPolicy.ObservedSelectedFailure(Small, [Large, Small]));
+        Assert.False(ReviewRepeatFilterPolicy.ObservedSelectedFailure(Small, null));
+        Assert.False(ReviewRepeatFilterPolicy.ObservedSelectedFailure(Small, []));
+        Assert.False(ReviewRepeatFilterPolicy.ObservedSelectedFailure(Small, [Large]));
+        Assert.False(ReviewRepeatFilterPolicy.ObservedSelectedFailure(Small, [Small, Explicit]));
+        Assert.False(ReviewRepeatFilterPolicy.ObservedSelectedFailure(Small, [Small, Small]));
+        Assert.False(ReviewRepeatFilterPolicy.ObservedSelectedFailure(Small, [Small, null!]));
+        Assert.False(ReviewRepeatFilterPolicy.ObservedSelectedFailure(Small, [Small, Large[..^1]]));
+        Assert.False(ReviewRepeatFilterPolicy.ObservedSelectedFailure(Intake, [Intake, Small]));
+        Assert.False(ReviewRepeatFilterPolicy.ObservedSelectedFailure("", [""]));
+    }
+
+    [Fact]
+    public void Exact_base_pass_requires_one_uncaptured_result_for_the_selected_row()
+    {
+        var selected = $"  Passed {Small} [1 ms]\n";
+        var sibling = $"  Passed {Large} [2 ms]\n";
+        Assert.True(ReviewTestFailureAttribution.ObservedExactPass(sibling + selected, Small));
+        Assert.False(ReviewTestFailureAttribution.ObservedExactPass(sibling, Small));
+        Assert.False(ReviewTestFailureAttribution.ObservedExactPass(selected + selected, Small));
+        Assert.False(ReviewTestFailureAttribution.ObservedExactPass(
+            sibling + "  Standard Output Messages:\n " + selected, Small));
+    }
+
+    [Fact]
+    public void Mixed_theory_diagnostics_identify_each_row_independently_of_console_colours()
+    {
+        static string Diagnostic(string row, string colour = "", string reset = "") => $"""
+            {colour}  Failed {row} [1 ms]{reset}
+              Error Message:
+               Assert.Equal() Failure: Values differ
+            Expected: 1
+            Actual:   2
+              Stack Trace:
+               at {row.Split('(')[0]}() in /review/repository/test.cs:line 10
+            """;
+        static string? Fingerprint(string row, string output) => ReviewTestFailureAttribution.AssertionFingerprint(
+            "/review", "verify-11", row, new ProcessResult(1, output, ""));
+        var combined = string.Join('\n', Diagnostic(Small), Diagnostic(Large, "\u001b[31m", "\u001b[0m"),
+            Diagnostic(Explicit, "\u001b[31m", "\u001b[0m"));
+        foreach (var row in new[] { Small, Large, Explicit })
+        {
+            var fingerprint = Fingerprint(row, combined);
+            Assert.NotNull(fingerprint);
+            Assert.Equal(Fingerprint(row, Diagnostic(row)), fingerprint);
+            Assert.Null(Fingerprint(row, combined + "\n" + Diagnostic(row)));
+        }
+    }
+
+    [Theory]
+    [InlineData("matching", "ProductFailure", null)]
+    [InlineData("passing-repeat", "ReviewInfra", "candidate exact-test repeat")]
+    [InlineData("sibling-repeat", "ReviewInfra", "candidate exact-test repeat")]
+    [InlineData("changed-repeat", "ReviewInfra", "different assertion fingerprint")]
+    [InlineData("failed-base", "ReviewInfra", "base exact-test control")]
+    [InlineData("sibling-base", "ReviewInfra", "base exact-test control")]
+    [InlineData("missing-source", "ReviewInfra", "first run")]
+    [InlineData("invalid-name", "ReviewInfra", "test name")]
+    public async Task Ordinary_dotnet_assertions_require_the_same_theory_row_on_both_checkouts(
+        string scenario, string expected, string? missing)
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var (_, sha) = await SeedSubjectBranchAsync();
+        var tool = Path.Combine(_root, "dotnet");
+        ExecutableScript.Write(tool, $$"""
+            #!/bin/sh
+            fail() {
+              printf '  Failed %s [1 ms]\n  Error Message:\n   Assert.Equal() Failure: Values differ\nExpected: 1\nActual:   %s\n' "$1" "$actual"
+              printf '  Stack Trace:\n   at %s() in %s/test.cs:line 10\n' "${1%%(*}" "$PWD"
+            }
+            actual=2
+            selected=class
+            case "$*" in
+              *FullyQualifiedName=ModelQualificationTests.*) selected=model;;
+              *FullyQualifiedName=CreateTaskByProjectHandleTests.*) selected=intake;;
+            esac
+            if ! grep -q subject product.txt; then
+              [ "$selected" = class ] && { fail Product.Tests.Unrelated; exit 1; }
+              [ '{{scenario}}' = failed-base ] && { fail '{{Small}}'; exit 1; }
+              [ '{{scenario}}' = sibling-base ] && { printf '  Passed %s [1 ms]\n' '{{Large}}'; exit 0; }
+              if [ "$selected" = model ]; then
+                printf '  Passed %s [1 ms]\n' '{{Explicit}}'
+              else
+                printf '  Passed %s [1 ms]\n' '{{Small}}' '{{Large}}'
+              fi
+              exit 0
+            fi
+            if [ "$selected" = intake ]; then
+              [ '{{scenario}}' = passing-repeat ] && { printf '  Passed %s [1 ms]\n' '{{Small}}'; exit 0; }
+              [ '{{scenario}}' = sibling-repeat ] && { fail '{{Large}}'; exit 1; }
+              [ '{{scenario}}' = changed-repeat ] && actual=3
+            fi
+            case '{{scenario}}' in
+              invalid-name) fail Product.Tests.Unsafe-Name;;
+              missing-source) printf '  Failed %s [1 ms]\n  Error Message:\n   Assert.Equal() Failure: Values differ\n' '{{Small}}';;
+              matching)
+                if [ "$selected" != model ]; then fail '{{Small}}'; fail '{{Large}}'; fi
+                if [ "$selected" != intake ]; then fail '{{Explicit}}'; fi
+                ;;
+              *) fail '{{Small}}';;
+            esac
+            exit 1
+            """);
+        var command = new ReviewCommandDto("verify-11", "build-tests", tool,
+            ["test", "runner.Tests/Synthetic.csproj", "--filter", "Category!=MachineBound"], CompareToBaseline: true);
+        var (workspace, subject) = Workspace("rows-" + scenario, sha, [command], 26400,
+            resultRef: "refs/heads/task/new-failure", integrationRef: "refs/heads/main");
+        await workspace.PrepareAsync(null!, default);
+        var evidence = await workspace.ExecutePlanAsync(default);
+        var candidate = CandidateVerification(evidence);
+        Assert.Equal(expected, evidence.Outcome);
+        Assert.Equal(expected, AgentStudio.OrchestrationDecisions.ReviewMeasurementPolicy.NormalizeReport(
+            Report(evidence, workspace), subject.Plan).Outcome);
+        if (missing is not null)
+        {
+            var incomplete = Assert.Single(candidate.AssertionEvidence);
+            Assert.Contains(missing, incomplete.IncompleteReason);
+            Assert.Contains(missing, Assert.Single(evidence.Verdicts).Summary);
+            Assert.False(candidate.Diagnosis!.ChargesCard);
+            return;
+        }
+        Assert.True(candidate.Diagnosis!.ChargesCard);
+        Assert.Equal([Small, Large, Explicit], candidate.AssertionEvidence.Select(item => item.Test));
+        Assert.Equal(2, candidate.AssertionEvidence.Select(item => item.Repeat!.WorkspaceRole).Distinct().Count());
+        Assert.Equal(2, candidate.AssertionEvidence.Select(item => item.Control!.WorkspaceRole).Distinct().Count());
+        foreach (var proof in candidate.AssertionEvidence)
+        {
+            Assert.Equal("FullyQualifiedName=" + proof.Test.Split('(')[0], proof.Filter);
+            Assert.NotNull(proof.Fingerprint);
+            Assert.Equal(proof.Fingerprint, proof.RepeatFingerprint);
+            Assert.True(ReviewRepeatFilterPolicy.HasCompleteAssertionProof(proof, candidate, evidence.Commands));
+        }
     }
 
     [Theory]

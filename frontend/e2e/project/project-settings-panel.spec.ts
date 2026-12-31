@@ -262,7 +262,7 @@ test('Owner changes the deploy class, hold, quick changes with their limits and 
   }
 });
 
-test('Owner changes the automatic acceptance setting and daily cap', async ({ page }) => {
+test('Owner changes the automatic acceptance setting', async ({ page }) => {
   const pageErrors: string[] = [];
   const consoleErrors: string[] = [];
   page.on('pageerror', error => pageErrors.push(error.message));
@@ -274,7 +274,7 @@ test('Owner changes the automatic acceptance setting and daily cap', async ({ pa
   await page.route('**/api/integrations/quality-studio/status**', route => route.fulfill({ json: {
     state: 'unreachable', configured: false, owner: false, repositoryId: null,
   } }));
-  let settings = { enabled: false, dailyCap: 10, canEdit: true };
+  let settings = { enabled: false, canEdit: true };
   let releaseSave: () => void = () => {};
   const waitForSave = new Promise<void>(resolve => { releaseSave = resolve; });
   await page.route(/\/api\/projects\/[^/]+\/acceptance-rail$/, async route => {
@@ -284,14 +284,14 @@ test('Owner changes the automatic acceptance setting and daily cap', async ({ pa
     }
     await route.fulfill({ json: settings });
   });
-  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`/#/projects/${slug}/settings/review`);
   const section = page.getByTestId('acceptance-rail-settings');
   const save = section.getByTestId('acceptance-rail-save');
-  await expect(section.getByRole('switch')).not.toBeChecked();
-  await expect(section.getByLabel('Daily cap (UTC)')).toHaveValue('10');
-  await section.getByRole('switch').check();
-  await section.getByLabel('Daily cap (UTC)').fill('5');
+  const toggle = section.getByRole('switch', { name: 'Accept finished cards automatically' });
+  await expect(toggle).not.toBeChecked();
+  await expect(section.getByRole('spinbutton')).toHaveCount(0);
+  await toggle.check();
   const dir = process.env.JOB_RESULTS_DIR ?? results;
   fs.mkdirSync(dir, { recursive: true });
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -308,15 +308,15 @@ test('Owner changes the automatic acceptance setting and daily cap', async ({ pa
   }
   await expect(section.getByRole('status')).toHaveText('Acceptance rail settings saved.');
   await expect(save).toBeEnabled();
-  expect(settings).toEqual({ enabled: true, dailyCap: 5, canEdit: true });
-  for (const [width, height] of [[1280, 900], [390, 844]]) {
+  expect(settings).toEqual({ enabled: true, canEdit: true });
+  for (const [width, height] of [[1440, 900], [390, 844]]) {
     await page.setViewportSize({ width, height });
     for (const theme of ['light', 'dark'] as const) {
       await setTheme(page, theme);
       expect(await section.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
       const box = await section.boundingBox();
       expect(box!.x + box!.width).toBeLessThanOrEqual(width + 1);
-      await section.screenshot({ path: path.join(dir, `acceptance-rail-settings-${width}-${theme}.png`), animations: 'disabled' });
+      await section.screenshot({ path: path.join(dir, `acceptance-rail/after-${width}-${theme}.png`), animations: 'disabled' });
     }
   }
   settings = { ...settings, canEdit: false };

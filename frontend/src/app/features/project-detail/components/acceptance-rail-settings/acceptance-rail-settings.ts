@@ -7,7 +7,6 @@ import { PendingButtonDirective } from '@studio/ui/components/async-feedback/ind
 
 interface AcceptanceRailSettings {
   enabled: boolean;
-  dailyCap: number;
   canEdit: boolean;
 }
 
@@ -25,7 +24,6 @@ export class AcceptanceRailSettingsComponent {
   readonly projectName = input.required<string>();
   readonly settings = signal<(AcceptanceRailSettings & { project: string }) | null>(null);
   readonly draftEnabled = signal(false);
-  readonly draftDailyCap = signal('');
   readonly saving = signal(false);
   readonly message = signal('');
   readonly error = signal('');
@@ -35,7 +33,6 @@ export class AcceptanceRailSettingsComponent {
       const project = this.projectName();
       this.settings.set(null);
       this.draftEnabled.set(false);
-      this.draftDailyCap.set('');
       this.saving.set(false);
       this.message.set('');
       this.error.set('');
@@ -52,15 +49,10 @@ export class AcceptanceRailSettingsComponent {
     const project = this.projectName();
     if (!current?.canEdit || current.project !== project || this.saving()) return;
     const enabled = this.draftEnabled();
-    const dailyCap = Number(this.draftDailyCap());
-    if (!Number.isSafeInteger(dailyCap) || dailyCap < 1 || dailyCap > 2147483647) {
-      this.error.set('Enter a positive whole number for the daily cap.');
-      return;
-    }
     this.saving.set(true);
     this.error.set('');
     this.message.set('');
-    this.http.put<AcceptanceRailSettings>(this.url(project), { enabled, dailyCap })
+    this.http.put<AcceptanceRailSettings>(this.url(project), { enabled })
       .pipe(takeUntilDestroyed(this.destroy)).subscribe({
         next: value => {
           if (this.projectName() !== project || this.settings() !== current) return;
@@ -79,7 +71,6 @@ export class AcceptanceRailSettingsComponent {
   private applySettings(project: string, value: AcceptanceRailSettings): void {
     this.settings.set({ ...value, project });
     this.draftEnabled.set(value.enabled);
-    this.draftDailyCap.set(String(value.dailyCap));
   }
 
   private url(project: string): string {

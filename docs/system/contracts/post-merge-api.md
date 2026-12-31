@@ -29,7 +29,7 @@ Use the returned stable `projectId` as `{project}`.
 | `POST /{project}/claim` | `runner.claim` | Send `{repositoryUrl, branch, readTip, occupiedSlots, loadPerCore, recoveryOwner?, placementOnly?, maxLoadPerCore?, dedicated?}`. The locator and branch must match discovery, `readTip` is the 40-hex commit from a successful authenticated branch probe, `occupiedSlots` is a nonnegative integer counting the claiming runner's own coding slots (AGT-5344), and `loadPerCore` is a nonnegative number or null. Supply `recoveryOwner` only when resuming a local receipt journal. The optional boolean `placementOnly` defaults to false. The optional `maxLoadPerCore` is the claiming host's own load limit from 0.1 to 4.0 and defaults to 0.5; a value outside the range is refused. The optional boolean `dedicated` defaults to false, see [Dedicated host](#dedicated-host-and-load-limit). `200` returns `{id, expiresAtUtc, placementOnly}`. `204` means no grant, including contention or failed admission. `404` means the project is unavailable to the caller or has no eligible target. |
 | `POST /{project}/grant` | `runner.lease` | No body. `200` returns the same grant ID and permissions with a renewed expiry. A stale or missing grant, stale registration or an unavailable envelope returns `409`. The owner retries other failures as described below the table. |
 | `POST /{project}/grant?release=true` | `runner.lease` | No body. `204` releases the current grant or acknowledges a stale or repeated release without affecting its successor. |
-| `GET /{project}` | `runner.claim` | `200` returns `PostMergeProjectState`, including pending window, active and historical receipts, test selection, quarantines and holds. `quarantineCheckRequests` lists the fresh runs Studio requested for held quarantines (`{tipSha, requestedAtUtc, reason, quarantineIds}`, the last 16), and `quarantineChecks` lists the check each held quarantine waits for (`{quarantineId, awaitedCheck, repairTips}`, where `awaitedCheck` is 1, 2 or null when both passed). Each entry of `holds` has the text `awaitedCheck`, and a hold refusal ends with it; `quarantines` does not repeat it, because review plans and gate requests copy and digest those entries (AGT-5683). While the live version of the project is below its goal, `windowMaxMerges` is 1 and `windowSuites` is `routine` (AGT-5585). A coding instance without current custody receives `409`. |
+| `GET /{project}` | `runner.claim` | `200` returns `PostMergeProjectState`, including pending window, active and historical receipts, test selection, quarantines and holds. `quarantineCheckRequests` lists the fresh runs Studio requested for held quarantines (`{tipSha, requestedAtUtc, reason, quarantineIds, nightlySuiteIds}`, the last 16), and `quarantineChecks` lists the check each held quarantine waits for (`{quarantineId, awaitedCheck, repairTips, nightlySuiteId}`, where `awaitedCheck` is 1, 2 or null when both passed). Each entry of `holds` has the text `awaitedCheck`, and a hold refusal ends with it; `quarantines` does not repeat it, because review plans and gate requests copy and digest those entries (AGT-5683). While the live version of the project is below its goal, `windowMaxMerges` is 1 and `windowSuites` is `routine` (AGT-5585). A coding instance without current custody receives `409`. |
 
 Studio validates the probe fields against the registered target. The coding host
 performs the authenticated Git probe with its own repository credentials. After
@@ -95,6 +95,18 @@ run. When placement returns `run`, a placement-only holder
 releases the grant and defers execution to a later claim with execution
 permission. Older stored grants without `placementOnly` load with their
 original execution permissions.
+
+For `GET /{project}`, `quarantineCheckRequests[].nightlySuiteIds` lists the distinct
+nightly suite IDs from the failed tests of the named holds. An absent list
+defaults to `[]`. The host matches `freshRun` by both `tipSha` and `requestedAtUtc`.
+Only that request adds suites to a `window`. The host runs the matching declared
+nightly commands under normal window admission and reports them in
+`suiteSelection.selectedSuites`, `suiteSelection.attemptedSuites` and the command
+verdicts. A missing declaration leaves the request pending with an admission
+reason. The window does not advance `lastNightlyResultAtUtc` or clear
+`nightlyOverdue`. The optional `quarantineChecks[].nightlySuiteId` defaults to
+null. When present, the held card's `awaitedCheck` includes the ID and any
+host admission or closure reason while it waits.
 
 ## Dedicated host and load limit
 

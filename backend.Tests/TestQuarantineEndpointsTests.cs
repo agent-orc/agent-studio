@@ -90,10 +90,15 @@ public sealed class TestQuarantineEndpointsTests : IDisposable
             Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         using (var response = await client.PostAsJsonAsync($"{allowed}/{entry.Id}/lift", new LiftTestQuarantineRequest(["second"])))
             Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        // A reason does not replace the evidence of the last two covering runs.
+        using (var response = await client.PostAsJsonAsync($"{allowed}/{entry.Id}/lift", new { reason = "The repair is integrated." }))
+            Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         Assert.Null(Assert.Single(store.Read(one.Id).Entries).LiftedAtUtc);
         using (var response = await client.PostAsJsonAsync($"{allowed}/{entry.Id}/lift", lift))
             response.EnsureSuccessStatusCode();
-        Assert.Equal(lift.EvidenceRunIds, Assert.Single(store.Read(one.Id).Entries).LiftEvidence);
+        var lifted = Assert.Single(store.Read(one.Id).Entries);
+        Assert.Equal(lift.EvidenceRunIds, lifted.LiftEvidence);
+        Assert.Null(lifted.LiftReason);
 
         void UseRunner(string name, string[] scopes)
         {
@@ -255,6 +260,76 @@ public sealed class TestQuarantineEndpointsTests : IDisposable
         var reportOnlyRelease = factory.Services.GetRequiredService<DeployService>().CreateRelease("demo", "image", new string('a', 40), "owner");
         Assert.NotEqual("test-quarantine-held", reportOnlyRelease.Reason);
         Assert.NotEqual("develop-red", reportOnlyRelease.Reason);
+    }
+
+    [Fact]
+    public async Task Owner_sees_the_waiting_cards_and_ends_the_hold_with_a_stored_reason()
+    {
+        using var factory = new TestHostFactory().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Test");
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            { ["TaskRepository"] = _root, ["Security:Profile"] = "local", ["AllowedHosts"] = "*" }));
+            builder.ConfigureTestServices(services =>
+            {
+                TestHostFactory.RemoveBackgroundHostedServices(services);
+                services.Replace(ServiceDescriptor.Singleton(new PostMergeRunStore(Path.Combine(_root, "post-merge"))));
+                services.Replace(ServiceDescriptor.Singleton<TimeProvider>(_clock));
+            });
+        });
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+        var tasks = Path.Combine(_root, "tasks");
+        Directory.CreateDirectory(tasks);
+        var project = factory.Services.GetRequiredService<ProjectRegistry>()
+            .EnsureProjectForStorage(tasks, "demo", DefaultWorkspace.Id, _clock);
+        var mutations = factory.Services.GetRequiredService<TaskMutationService>();
+        string Create(string title, string lane) => mutations.CreateJob(new AgentStudio.Shared.CreateTaskRequest
+            { Project = project.Id, Title = title, TargetState = lane })!;
+        var repair = Create("Repair", TaskStates.Preparation);
+        var blocked = Create("Blocked by the hold", TaskStates.Backlog);
+        var pathless = Create("Paths unavailable", TaskStates.Backlog);
+        var foreign = Create("Blocked by another hold", TaskStates.Backlog);
+        var now = _clock.GetUtcNow();
+        var store = factory.Services.GetRequiredService<TestQuarantineStore>();
+        var hold = store.Start(project.Id, new("hold-1", "Tests.Nightly", repair, DateOnly.FromDateTime(now.AddDays(1).UtcDateTime),
+            null, null, "held", "system", now, now.AddDays(1), "fingerprint", [], ["backend/Features/Gates"]), []);
+        string Block(ProjectTestQuarantine entry) => AgentStudio.OrchestrationDecisions.HoldScopePolicy.IntegrationBlock(
+            ["backend/Features/Gates/Changed.cs"], AgentStudio.OrchestrationDecisions.HoldScopePolicy.ActiveHolds([entry], now), "card")!;
+        factory.Services.GetRequiredService<AgentStudio.Integration.DeliveryIntegrationQueueBoard>().Publish("demo",
+        [
+            new(blocked, "waiting", now) { WaitReason = Block(hold) },
+            new(pathless, "waiting", now) { WaitReason = "Active quarantine hold: delivery merge-base paths are unavailable. "
+                + $"Waiting for Tests.Other repair other, Tests.Nightly repair {repair}." },
+            new(foreign, "waiting", now) { WaitReason = Block(hold with { Id = "hold-12", Test = "Tests.NightlyOther" }) },
+            new("unheld", "waiting", now),
+        ]);
+
+        var scanner = factory.Services.GetRequiredService<TaskScannerService>();
+        string Key(string id) => scanner.FindJob(id, tasks)!.Key ?? id;
+        var listed = Assert.Single((await client.GetFromJsonAsync<System.Text.Json.JsonElement[]>("/api/projects/demo/test-quarantines"))!);
+        Assert.Equal("Tests.Nightly", listed.GetProperty("test").GetString());
+        Assert.Equal(Key(repair), listed.GetProperty("repairCard").GetProperty("key").GetString());
+        Assert.Equal(TaskStates.Preparation, listed.GetProperty("repairCard").GetProperty("lane").GetString());
+        Assert.Equal([Key(blocked), Key(pathless)],
+            listed.GetProperty("waitingCards").EnumerateArray().Select(card => card.GetProperty("key").GetString()));
+
+        var lift = $"/api/projects/demo/test-quarantines/{hold.Id}/lift";
+        using (var refused = await client.PostAsJsonAsync(lift, new { reason = new string('x', 281) }))
+            Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Null(Assert.Single(store.Read(project.Id).Entries).LiftedAtUtc);
+
+        _clock.Advance(TimeSpan.FromMinutes(5));
+        (await client.PostAsJsonAsync(lift, new { reason = " The repair is integrated. " })).EnsureSuccessStatusCode();
+        var state = new TestQuarantineStore(Path.Combine(_root, "test-quarantines")).Read(project.Id);
+        foreach (var stored in new[] { Assert.Single(state.Entries), state.Audit.Last().After })
+        {
+            Assert.Equal("The repair is integrated.", stored.LiftReason);
+            Assert.Equal("owner", stored.LiftedBy);
+            Assert.Equal(_clock.GetUtcNow(), stored.LiftedAtUtc);
+        }
+        listed = Assert.Single((await client.GetFromJsonAsync<System.Text.Json.JsonElement[]>("/api/projects/demo/test-quarantines"))!);
+        Assert.Empty(listed.GetProperty("waitingCards").EnumerateArray());
     }
 
     [Fact]
