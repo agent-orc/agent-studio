@@ -221,7 +221,7 @@ public static class TeamMemberDescriptorDigest
 public static partial class TeamMemberDescriptorValidator
 {
     public const int MaxCharterLength = 600;
-    public const int MaxTokensPerWeek = 1_200_000;
+    public const int MaxTokensPerWeek = 5_000_000;
 
     private static readonly string[] Aspects =
     [

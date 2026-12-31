@@ -616,7 +616,7 @@ public sealed class TeamMemberActivationStoreTests : IDisposable
             new(new TeamMemberAttributesOverrideV1(Focus: new Dictionary<string, int> { ["weather"] = 100 })),
             new(new TeamMemberAttributesOverrideV1(Focus: new Dictionary<string, int> { ["backups"] = 50, ["credentials"] = 40 })),
             new(new TeamMemberAttributesOverrideV1(Thoroughness: 6)),
-            new(Allowance: new TeamMemberAllowanceOverrideV1(TokensPerWeek: 2_000_000)),
+            new(Allowance: new TeamMemberAllowanceOverrideV1(TokensPerWeek: TeamMemberDescriptorValidator.MaxTokensPerWeek + 1)),
             new(Allowance: new TeamMemberAllowanceOverrideV1(MinutesPerSession: 30)),
             new(Scope: new TeamMemberScopeNarrowingV1(Areas: ["frontend.visual"])),
             new(Scope: new TeamMemberScopeNarrowingV1(Areas: [])),

@@ -34,12 +34,11 @@ public sealed class RoundOccurrenceRunTests : TeamMemberEndpointsTests
     public RoundOccurrenceRunTests() => Clock.SetUtcNow(Start.AddMinutes(-30));
 
     [Fact]
-    public async Task The_schedule_writes_one_text_per_member_and_day_and_leaves_the_weekly_allowance_alone()
+    public async Task The_schedule_writes_one_text_per_member_and_day_and_charges_weekly_tokens_only()
     {
         using var factory = BuildFactory();
         using var round = await RoundAsync(factory, "quality-lead", "chief-of-staff");
         await round.Put(new { enabled = true, days = "working", start = "07:00" });
-        var allowances = await round.Allowances();
 
         At(Start.AddSeconds(-10));
         await round.Runs.StepAsync(default);
@@ -80,7 +79,10 @@ public sealed class RoundOccurrenceRunTests : TeamMemberEndpointsTests
         Assert.Equal(("Der Morgen", "Guten Morgen."), (stored.GetProperty("report").GetProperty("title").GetString(), stored.GetProperty("spoken")[0].GetString()));
 
         // The same day starts no second session, the next working day does.
-        Assert.Equal(allowances, await round.Allowances());
+        var balances = await round.Allowances();
+        Assert.Equal(3 * 1_200L, balances.GetProperty(round.Member("quality-lead")).GetProperty("usedTokens").GetInt64());
+        Assert.Equal(2 * 1_200L, balances.GetProperty(round.Member("chief-of-staff")).GetProperty("usedTokens").GetInt64());
+        Assert.All(balances.EnumerateObject(), row => Assert.Equal(0, row.Value.GetProperty("usedSessions").GetInt32()));
         At(Start.AddHours(4));
         await round.Runs.StepAsync(default);
         Assert.Equal(5, round.Sessions().Count);
@@ -124,9 +126,8 @@ public sealed class RoundOccurrenceRunTests : TeamMemberEndpointsTests
         using var factory = BuildFactory();
         using var round = await RoundAsync(factory, "quality-lead");
         var settings = await ReadOk(round.Owner.GetAsync(round.Url + "/settings"));
-        Assert.Equal((false, "working", "07:00", 120_000L, 0L, JsonValueKind.Null), (settings.GetProperty("enabled").GetBoolean(),
-            settings.GetProperty("days").GetString(), settings.GetProperty("start").GetString(), settings.GetProperty("tokenLimit").GetInt64(),
-            settings.GetProperty("tokensUsedToday").GetInt64(), settings.GetProperty("nextRunUtc").ValueKind));
+        Assert.Equal((false, "working", "07:00", 600_000L, JsonValueKind.Null), (settings.GetProperty("enabled").GetBoolean(),
+            settings.GetProperty("days").GetString(), settings.GetProperty("start").GetString(), settings.GetProperty("memberBudgets")[0].GetProperty("tokensLeft").GetInt64(), settings.GetProperty("nextRunUtc").ValueKind));
         At(Start);
         await round.Runs.StepAsync(default);
         await Refused(round, new { scope = "all" }, HttpStatusCode.Conflict, "switched-off");
@@ -228,22 +229,48 @@ public sealed class RoundOccurrenceRunTests : TeamMemberEndpointsTests
     }
 
     [Fact]
-    public async Task A_used_up_day_refuses_a_run_that_does_not_allow_more()
+    public async Task The_next_schedule_skips_only_the_member_with_too_few_weekly_tokens()
+    {
+        using var factory = BuildFactory();
+        using var round = await RoundAsync(factory, "quality-lead", "chief-of-staff");
+        await WriteTexts(round, 489_000);
+        await NobodyObjects(round);
+
+        At(Start.AddDays(1));
+        await round.Runs.StepAsync(default);
+        await round.Runs.StepAsync(default);
+        await round.Complete(await round.Claim(), Answer("Alles ist ruhig."));
+        await round.Runs.StepAsync(default);
+        // The Owner session from the previous day has expired.
+        using var today = round with { Owner = await OwnerClientAsync(factory) };
+        var members = (await today.List())[0].GetProperty("members");
+        var absent = members.EnumerateArray().Single(member => member.GetProperty("roleId").GetString() == "chief-of-staff");
+        Assert.Equal("weekly-budget-used-up", absent.GetProperty("reason").GetString());
+        Assert.Equal("failed", absent.GetProperty("state").GetString());
+        Assert.Contains(members.EnumerateArray(), member => member.GetProperty("state").GetString() == "written");
+    }
+
+    [Fact]
+    public async Task A_manual_run_needs_confirmation_and_charges_the_member_even_when_confirmed()
     {
         using var factory = BuildFactory();
         using var round = await RoundAsync(factory, "quality-lead");
         await round.Put(new { enabled = true, days = "working", start = "07:00" });
         At(Start);
         await round.Runs.StepAsync(default);
-        await round.Complete(await round.Claim(), Answer("Alles ist ruhig."), 119_000);
+        await round.Complete(await round.Claim(), Answer("Alles ist ruhig."), 599_000);
         await round.Runs.StepAsync(default);
         At(Start.AddMinutes(5));
 
         var plan = await ReadOk(round.Owner.PostAsJsonAsync(round.Url + "/runs/plan", new { scope = "all" }));
-        Assert.Equal((119_200L, 800L), (plan.GetProperty("estimatedTokens").GetInt64(), plan.GetProperty("tokensLeft").GetInt64()));
+        Assert.Equal((13_500L, 800L), (plan.GetProperty("estimatedTokens").GetInt64(), plan.GetProperty("tokensLeft").GetInt64()));
+        Assert.True(plan.GetProperty("requiresConfirmation").GetBoolean());
+        var balance = plan.GetProperty("memberBudgets")[0];
+        Assert.Equal(round.Member("quality-lead"), balance.GetProperty("instanceId").GetString());
+        Assert.Equal(800L, balance.GetProperty("tokensLeft").GetInt64());
         Assert.Equal([round.Member("quality-lead")], plan.GetProperty("instanceIds").EnumerateArray().Select(id => id.GetString()));
         await Refused(round, new { scope = "all" }, HttpStatusCode.Conflict, "over-limit",
-            body => Assert.Equal((119_200L, 800L), (body.GetProperty("estimatedTokens").GetInt64(), body.GetProperty("tokensLeft").GetInt64())));
+            body => Assert.Equal((13_500L, 800L), (body.GetProperty("estimatedTokens").GetInt64(), body.GetProperty("tokensLeft").GetInt64())));
         Assert.Single(await round.List());
 
         // Allowed once, the run starts; its session is a new one of the same day.
@@ -253,7 +280,8 @@ public sealed class RoundOccurrenceRunTests : TeamMemberEndpointsTests
         await round.Runs.StepAsync(default);
         Assert.Equal("Alles bleibt ruhig.", Assert.Single(await round.Day()).GetProperty("text").GetProperty("say").GetString());
         var settings = await ReadOk(round.Owner.GetAsync(round.Url + "/settings"));
-        Assert.Equal((120_400L, Start.AddDays(1)), (settings.GetProperty("tokensUsedToday").GetInt64(), settings.GetProperty("nextRunUtc").GetDateTime()));
+        Assert.Equal(600_400L, (await round.Allowances()).GetProperty(round.Member("quality-lead")).GetProperty("usedTokens").GetInt64());
+        Assert.Equal((0L, Start.AddDays(1)), (settings.GetProperty("memberBudgets")[0].GetProperty("tokensLeft").GetInt64(), settings.GetProperty("nextRunUtc").GetDateTime()));
     }
 
     [Fact]
@@ -304,7 +332,6 @@ public sealed class RoundOccurrenceRunTests : TeamMemberEndpointsTests
         Assert.NotEqual(JsonValueKind.Null, run.GetProperty("finishedAtUtc").ValueKind);
         Assert.Equal((4 * 1_200L, "raised"), (run.GetProperty("tokens").GetInt64(), run.GetProperty("objections").GetProperty("state").GetString()));
         Assert.Equal(["none", "objected"], Outcomes(run).Order());
-        Assert.Equal(4 * 1_200L, (await ReadOk(round.Owner.GetAsync(round.Url + "/settings"))).GetProperty("tokensUsedToday").GetInt64());
         var stored = (await round.Day()).Single(member => member.GetProperty("roleId").GetString() == "quality-lead").GetProperty("text").GetProperty("objection");
         Assert.Equal((round.Member("chief-of-staff"), "bugs", "bugs.open"), (stored.GetProperty("toInstanceId").GetString(),
             stored.GetProperty("sources")[0].GetProperty("ref").GetString(), stored.GetProperty("facts")[0].GetProperty("id").GetString()));
@@ -364,14 +391,13 @@ public sealed class RoundOccurrenceRunTests : TeamMemberEndpointsTests
         Assert.Equal(before, await Texts(round));
     }
 
-    [Theory]
-    [InlineData(115_000, 2, RoundOccurrence.LimitReason)]
-    [InlineData(1_000, 35, RoundOccurrence.TimeOver)]
-    public async Task Without_tokens_or_time_nobody_is_asked_and_the_reason_is_stored(long tokens, int minutes, string reason)
+    [Fact]
+    public async Task Without_time_nobody_is_asked_and_the_reason_is_stored()
     {
         using var factory = BuildFactory();
         using var round = await RoundAsync(factory, "quality-lead", "chief-of-staff");
-        await WriteTexts(round, tokens, minutes);
+        await WriteTexts(round, minutes: 35);
+        const string reason = RoundOccurrence.TimeOver;
         Assert.Equal(("skipped", reason), (await round.Objections("state"), await round.Objections("reason")));
         Assert.DoesNotContain(round.Sessions(), IsObjection);
         Assert.NotEqual(JsonValueKind.Null, (await round.List())[0].GetProperty("finishedAtUtc").ValueKind);
@@ -613,8 +639,8 @@ public sealed class RoundOccurrenceRunTests : TeamMemberEndpointsTests
                 ? objections.GetProperty(field).GetString() : null;
 
         /// <summary>The weekly figures of each member as the budget route shows them.</summary>
-        internal async Task<string> Allowances() => (await ReadOk(Owner.GetAsync($"/api/workspaces/{Project.WorkspaceId}/team-members/budget")))
-            .GetProperty("instances").GetRawText();
+        internal async Task<JsonElement> Allowances() => (await ReadOk(Owner.GetAsync($"/api/workspaces/{Project.WorkspaceId}/team-members/budget")))
+            .GetProperty("instances");
 
         public void Dispose() => Owner.Dispose();
     }

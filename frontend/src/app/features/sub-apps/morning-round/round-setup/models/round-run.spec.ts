@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { barOf, durationText, reportsText, runOfToday, scaleOf, tokenBudget, tokenText, writes, type RoundRun, type RoundRunMember } from './round-run';
+import { barOf, durationText, reportsText, runOfToday, scaleOf, tokenText, writes, type RoundRun, type RoundRunMember } from './round-run';
 
 const BASE = new Date(2026, 11, 28, 7, 0).getTime();
 const at = (minutes: number) => new Date(BASE + minutes * 60_000).toISOString();
@@ -53,9 +53,4 @@ describe('the run of today', () => {
     expect(reportsText(daily)).toBe('2 of 3');
   });
 
-  it('measures the day against its limit', () => {
-    expect(tokenBudget(50_000, 200_000)).toEqual({ percent: 25, over: false, words: '150k left for another run' });
-    expect(tokenBudget(230_000, 200_000)).toEqual({ percent: 100, over: true, words: '30k above the limit' });
-    expect(tokenBudget(0, 0).percent).toBe(0);
-  });
 });

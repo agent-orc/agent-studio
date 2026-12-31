@@ -292,7 +292,7 @@ public static class TeamMemberEndpoints
                 var activations = store.Instances(id)
                     .Where(a => a.State is TeamMemberStates.Active or TeamMemberStates.Shadow).ToArray();
                 var snapshot = quota.Snapshot(id);
-                var defaultPool = snapshot.Limits?.ModelTokensPerWeek is { } limit ? limit / 10 : 1_200_000;
+                var defaultPool = TeamMemberSchedulingService.DefaultPool(snapshot.Limits?.ModelTokensPerWeek);
                 try
                 {
                     if (request.PoolTokensPerWeek is null && activations.Sum(a => (long)a.Allowance.TokensPerWeek) > defaultPool)

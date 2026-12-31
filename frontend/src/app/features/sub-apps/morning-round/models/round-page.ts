@@ -50,7 +50,8 @@ export function entryOf(answer: RoundAnswer | null, instanceId: string): RoundEn
 }
 
 const REASONS: Readonly<Record<string, string>> = {
-  'over-limit': 'The tokens of the morning round are used up for the day.',
+  'weekly-budget-used-up': 'Weekly budget used up.',
+  'over-limit': 'The round exceeded its former budget.',
   'no-host': 'No host could take the session in time.',
   'round-switched-off': 'The morning round was switched off.',
   'round-text-refused': 'The text did not pass the check.',

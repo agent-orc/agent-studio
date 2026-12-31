@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "product-manager",
-  "revision": "2026.12.6",
+  "revision": "2026.12.7",
   "places": ["workspace", "project"],
   "title": "Product manager",
   "aspect": "product",
@@ -54,7 +54,7 @@
     "dossier.status-changed"
   ],
   "budget": {
-    "tokensPerWeek": 100000,
+    "tokensPerWeek": 500000,
     "sessionsPerWeek": 2,
     "proposalsPerWeek": 3,
     "draftCardsPerWeek": 1,

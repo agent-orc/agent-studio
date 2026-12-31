@@ -51,7 +51,8 @@ function speech(state: RoundSpeech['state'] = 'ready', silent: readonly number[]
     parts: [member.says, 'Nothing else needs you today.'].map((text, part) => ({ text, seconds: 5, levels: [40, 100, 60], url: `/api/speech/sounds/TMI-${index + 1}-${part + 1}` })),
   }]) };
 }
-const settings = { enabled: true, days: 'working', start: '07:00', tokenLimit: 300_000, tokensUsedToday: 180_000, nextRunUtc: '2026-12-29T06:00:00Z' };
+const budgets = TEAM.map((person, i) => ({ instanceId: `TMI-${i + 1}`, roleId: person.role, tokensLeft: i === 1 ? 5000 : 64_000 }));
+const settings = { enabled: true, days: 'working', start: '07:00', memberBudgets: budgets, nextRunUtc: '2026-12-29T06:00:00Z' };
 
 function run(states: readonly RunState[], finishedAtUtc: string | null = null) {
   return {
@@ -75,8 +76,8 @@ async function mockBoard(page: Page, change: Partial<Server> = {}): Promise<Serv
   const server: Server = {
     day: { date: TODAY, members: TEAM.map((_, index) => written(index)) }, runs: [],
     plans: {
-      changed: { status: 200, body: { instanceIds: ['TMI-5', 'TMI-6'], estimatedTokens: 28_000, tokensLeft: 120_000 } },
-      all: { status: 200, body: { instanceIds: TEAM.map((_, index) => `TMI-${index + 1}`), estimatedTokens: 144_000, tokensLeft: 120_000 } },
+      changed: { status: 200, body: { instanceIds: ['TMI-5', 'TMI-6'], estimatedTokens: 27_000, tokensLeft: 128_000, memberBudgets: budgets.slice(4), requiresConfirmation: false } },
+      all: { status: 200, body: { instanceIds: TEAM.map((_, index) => `TMI-${index + 1}`), estimatedTokens: 102_000, tokensLeft: 325_000, memberBudgets: budgets, requiresConfirmation: true } },
     },
     start: { status: 202, body: { runId: 'RUN-2' } }, started: [], speech: speech(), sound: 20, ...change,
   };
@@ -358,14 +359,34 @@ test.describe('listening', () => {
 test.describe('"Run again"', () => {
   test.use(DESKTOP);
 
+  test('a short screen scrolls the balances with the keyboard and returns focus on Escape', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 480 });
+    const traffic = await mockRound(page);
+    await mockBoard(page);
+    await openRound(page);
+    const trigger = page.getByTestId('round-run');
+    const menu = page.getByTestId('round-run-menu');
+    await trigger.click();
+    await expect(page.getByTestId('round-run-all')).toContainText('Confirm this run');
+    await expect(menu).toBeFocused();
+    await page.keyboard.press('End');
+    await expect.poll(() => menu.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+    await page.keyboard.press('Home');
+    await expect.poll(() => menu.evaluate(el => el.scrollTop)).toBe(0);
+    await page.keyboard.press('Escape');
+    await expect(trigger).toBeFocused();
+    expect(traffic.errors).toEqual([]);
+  });
+
   test('"Only new figures" names who writes, and the tiles follow the run', async ({ page }) => {
     const traffic = await mockRound(page);
     const server = await mockBoard(page);
     await openRound(page);
     await page.getByTestId('round-run').click();
     const changed = page.getByTestId('round-run-changed');
-    await expect(changed).toContainText('Their figures changed since the last report: Riley (Review), Quinn (Cost controller).');
-    await expect(changed).toContainText('28k tokens. 120k of 300k are left today.');
+    await expect(changed).toContainText('Riley');
+    await expect(changed).toContainText('Quinn');
+    await expect(changed).toContainText('About 13,500 tokens each');
     expect(server.started).toEqual([]);
     await page.keyboard.press('Escape');
     await expect(page.getByTestId('round-run-menu')).toHaveCount(0);
@@ -393,34 +414,40 @@ test.describe('"Run again"', () => {
     expect(traffic.errors).toEqual([]);
   });
 
-  test('"All six" above the limit says so, and the click allows it once', async ({ page }) => {
+  test('"All six" asks for confirmation when one member has too few weekly tokens', async ({ page }) => {
     await mockRound(page);
     const server = await mockBoard(page);
     server.plans.changed = { status: 409, body: { errorCode: 'nothing-to-run', error: 'Nothing changed.' } };
     await openRound(page);
     await page.getByTestId('round-run').click();
     await expect(page.getByTestId('round-run-none-changed')).toHaveText('No figures changed since the last reports.');
-    await expect(page.getByTestId('round-run-all')).toContainText("144k tokens. That is 24k above today's limit. Your click allows it once.");
-    await capture(page, 'over-limit-1440--light');
+    const all = page.getByTestId('round-run-all');
+    await expect(all).toContainText('About 17,000 tokens each');
+    await expect(all).toContainText('Confirm this run');
+    await expect(all).toContainText('Casey needs 12,000 more');
+    await expect(all).toContainText('5,000');
+    expect(server.started).toEqual([]);
+    await capture(page, 'budget-1440--light');
     await page.getByTestId('round-run-all').click();
     await expect(page.getByTestId('round-run')).toHaveText('Running');
-    expect(server.started).toEqual([{ scope: 'all', allowOverLimit: true }]);
+    expect(server.started).toEqual([{ scope: 'members', instanceIds: budgets.map(row => row.instanceId), allowOverLimit: true }]);
   });
 
   test('a limit reached meanwhile asks again, and a refusal stands beside the button', async ({ page }) => {
     await mockRound(page);
-    const server = await mockBoard(page, { start: { status: 409, body: { errorCode: 'over-limit', estimatedTokens: 28_000, tokensLeft: 8_000 } } });
+    const server = await mockBoard(page, { start: { status: 409, body: { errorCode: 'over-limit', estimatedTokens: 27_000, tokensLeft: 72_000,
+      instanceIds: ['TMI-5', 'TMI-6'], memberBudgets: [{ ...budgets[4], tokensLeft: 8_000 }, budgets[5]], requiresConfirmation: true } } });
     await openRound(page);
     await page.getByTestId('round-run').click();
     await page.getByTestId('round-run-changed').click();
-    await expect(page.getByTestId('round-run-changed')).toContainText("That is 20k above today's limit.");
-    await expect(page.getByTestId('round-run-changed')).toContainText('Riley (Review)');
+    await expect(page.getByTestId('round-run-changed')).toContainText('Confirm this run');
+    await expect(page.getByTestId('round-run-changed')).toContainText('Riley needs 5,500 more');
     server.start = { status: 503, body: { errorCode: 'studio-starting', error: 'Studio is still starting. Try again in a minute.' } };
     await page.getByTestId('round-run-changed').click();
     await expect(page.getByTestId('round-run-message')).toHaveText('Studio is still starting. Try again in a minute.');
     await expect(page.getByTestId('round-run-menu')).toHaveCount(0);
     await expect(page.getByTestId('round-run')).toHaveText('Run again');
-    expect(server.started).toEqual([{ scope: 'changed' }, { scope: 'changed', allowOverLimit: true }]);
+    expect(server.started).toEqual([{ scope: 'changed' }, { scope: 'members', instanceIds: ['TMI-5', 'TMI-6'], allowOverLimit: true }]);
 
     const off = { status: 409, body: { errorCode: 'switched-off', error: 'The morning round is switched off.' } };
     server.plans = { changed: off, all: off };
@@ -528,9 +555,14 @@ for (const [width, options] of [[1440, DESKTOP], [390, PHONE]] as const) {
         await tile(page, 3).getByTestId('member-stop').click();
         await page.setViewportSize(options.viewport);
         await page.getByTestId('round-run').click();
-        await expect(page.getByTestId('round-run-all')).toContainText('above');
+        await expect(page.getByTestId('round-run-all')).toContainText('Confirm this run');
+        await expect(page.getByTestId('round-run-all')).toBeInViewport({ ratio: 1 });
+        await expect(page.getByTestId('round-run-menu')).toBeFocused();
         await expectNoHorizontalOverflow(page, `menu ${width} px`);
+        expect((await page.consoleMessages()).filter(message => message.type() === 'error')).toEqual([]);
         await capture(page, `menu-${width}--${theme}`);
+        await page.keyboard.press('Escape');
+        await expect(page.getByTestId('round-run')).toBeFocused();
         // The phone opens the phone view first; the overview stands behind "Open the full Studio".
         await page.evaluate(key => sessionStorage.setItem(key, '1'), FULL_STUDIO_KEY);
         await load(page, OVERVIEW);

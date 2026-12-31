@@ -14,6 +14,7 @@ internal sealed class MorningRoundRuns(RoundRunStore store, MorningRoundService 
     RoundSkills skills, TeamMemberActivationStore activations, TeamMemberSchedulingService scheduling, TeamMemberSweepCoordinator sweeps,
     TeamMemberOccurrenceService occurrences, ITeamMemberPresentations presentations, ProjectRegistry projects, TimeProvider clock, ILogger<MorningRoundRuns> logger)
 {
+    internal const string OverLimit = "over-limit";
     internal const string InvalidScope = "invalid-scope";
     internal const string UnknownMember = "unknown-member";
     internal const string RunActive = "run-active";
@@ -53,7 +54,7 @@ internal sealed class MorningRoundRuns(RoundRunStore store, MorningRoundService 
     internal async Task<RoundStart> PlanAsync(ProjectRecord project, RoundRunRequest? request, CancellationToken ct)
     {
         var (members, refusal) = await SelectAsync(project, request, ct);
-        return refusal is not null ? new(null, refusal) : new(null, null, Plan(project, members));
+        return refusal is not null ? new(null, refusal) : new(null, null, RoundRunPolicy.Plan(Balances(project, members)));
     }
 
     internal async Task<RoundStart> StartAsync(ProjectRecord project, RoundRunRequest? request, string person, CancellationToken ct)
@@ -67,9 +68,9 @@ internal sealed class MorningRoundRuns(RoundRunStore store, MorningRoundService 
             var (members, refusal) = await SelectAsync(project, request, ct);
             if (refusal is not null) return new(null, refusal);
             if (members.Count == 0) return new(null, NothingToRun);
-            var plan = Plan(project, members);
+            var plan = RoundRunPolicy.Plan(Balances(project, members));
             var overLimit = request!.AllowOverLimit == true;
-            if (plan.EstimatedTokens > plan.TokensLeft && !overLimit) return new(null, RoundOccurrence.LimitReason, plan);
+            if (plan.RequiresConfirmation && !overLimit) return new(null, OverLimit, plan);
             var run = RoundRunPolicy.New("manual-" + Guid.NewGuid().ToString("N")[..12], today, Now, RoundStartedBy.Person(person), overLimit, members);
             store.Save(project, run, today);
             _started.Writer.TryWrite(true);
@@ -144,7 +145,7 @@ internal sealed class MorningRoundRuns(RoundRunStore store, MorningRoundService 
         run = WithSessions(project, run);
         if (!run.Sessions.Any(member => member.IsOpen))
             run = RoundRunPolicy.WithObjections(run, new(settings.Enabled,
-                Texts(project, run.Date).Select(member => member.InstanceId!).ToArray(), UsedOn(project, run.Date)), Now);
+                Texts(project, run.Date).Select(member => member.InstanceId!).ToArray()), Now);
         if (RoundRunPolicy.IsDone(run))
         {
             if (run.Objections is { } objections) rounds.WriteObjections(project, run.Date, objections);
@@ -221,18 +222,19 @@ internal sealed class MorningRoundRuns(RoundRunStore store, MorningRoundService 
         }
     }
 
-    private RoundRunPlan Plan(ProjectRecord project, IReadOnlyList<TeamMemberActivationV1> members)
-        => new(members.Select(RoundTeam.InstanceOf).ToArray(), RoundRunPolicy.Estimate(members.Count,
-                members.Any(member => RoundTeam.RoleOf(member) == RoundTeam.ChiefOfStaff), store.Runs(project, rounds.Today(project))),
-            Math.Max(0, RoundOccurrence.TokensPerDay - UsedToday(project)));
-
-    private long UsedToday(ProjectRecord project) => UsedOn(project, rounds.Today(project));
-
-    private long UsedOn(ProjectRecord project, DateOnly date)
-        => RoundOccurrence.TokensUsed(project.Id, date, scheduling.Receipts(project.WorkspaceId));
+    private RoundMemberBudget[] Balances(ProjectRecord project, IReadOnlyList<TeamMemberActivationV1> members)
+    {
+        var week = scheduling.Budget(project.WorkspaceId, Now, null, members);
+        return members.Select(member =>
+        {
+            var id = RoundTeam.InstanceOf(member);
+            return new RoundMemberBudget(id, RoundTeam.RoleOf(member), week.TeamMembers[id].TokensLeft);
+        }).ToArray();
+    }
 
     private RoundSettings View(ProjectRecord project, StoredRoundSettings settings) => new(settings.Enabled, settings.Days, settings.Start,
-        RoundOccurrence.TokensPerDay, UsedToday(project), RoundRunPolicy.NextStart(settings, Now, rounds.Zone(project)));
+        Balances(project, RoundTeam.Members(project.Id, activations.Instances(project.WorkspaceId))),
+        RoundRunPolicy.NextStart(settings, Now, rounds.Zone(project)));
 
     private StoredRoundRun WithSessions(ProjectRecord project, StoredRoundRun run) => !run.IsOpen ? run : run with
     {

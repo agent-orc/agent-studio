@@ -795,6 +795,10 @@ conversation (below) starts lookups. "Schedule and skills" saves at once.
   a project link to it from the card "Team" (`team-settings-card`).
 - That page is for the Owner (`AuthSessionState.owner`). Anybody else gets a sentence, and
   `MorningRoundService.open` stays false, so no round route is requested. The server decides as well.
+- Schedule shows weekly balances from `memberBudgets`. Run again uses the selected
+  balances and `requiresConfirmation` from the plan. A conflict updates that
+  choice before the Owner can allow it once. Confirmation uses `members` with
+  the returned instance ids. See [Weekly balances and confirmation](../contracts/filesystem.md#weekly-balances-and-confirmation-agt-5774).
 - `RoundSetupService` reads `settings`, `runs`, `skills` and `board` below
   `/api/projects/{project}/morning-round/` on their own; a 404 shows "Not available in
   this version" in that card only. While members write it reads runs and settings
