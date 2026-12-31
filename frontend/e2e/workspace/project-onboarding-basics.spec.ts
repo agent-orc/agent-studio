@@ -186,10 +186,17 @@ async function mockBootApis(page: Page, currentProject: () => ProjectFixture): P
   }));
   await page.route('**/api/projects/*/acceptance-rail', route => {
     if (route.request().method() !== 'GET') return route.continue();
-    return fulfillJson(route, { enabled: false, dailyCap: 10, canEdit: true });
+    return fulfillJson(route, { enabled: false, canEdit: true });
   });
   await page.route('**/api/projects/*/green-deploy-release', route => fulfillJson(route, { enabled: false, canEdit: true }));
   await page.route('**/api/projects/*/voice-conversation', route => fulfillJson(route, { enabled: false, keyStored: false, canEdit: true }));
+  await page.route('**/api/projects/*/daily-update/setting', route => fulfillJson(route, { enabled: false, canEdit: true }));
+  await page.route('**/api/projects/*/morning-round/settings', route => fulfillJson(route, {
+    enabled: false, days: 'working', start: '07:00', tokenLimit: 120000, tokensUsedToday: 0, nextRunUtc: null,
+  }));
+  await page.route('**/api/projects/*/morning-round', route => fulfillJson(route, {
+    projectId: currentProject().id, date: null, members: [],
+  }));
   await page.route('**/api/projects/*/morning-round/speech/setting', route => fulfillJson(route, { enabled: false, canEdit: false }));
   await page.route('**/api/projects/*/workload-identity/targets', route => fulfillJson(route, []));
   await page.route('**/api/projects/*/cli-modes', (route) => fulfillJson(route, {

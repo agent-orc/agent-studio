@@ -1,3 +1,4 @@
+using AgentStudio.RunnerProtocol;
 using System.Text.Json;
 using AgentStudio.DecisionRecords;
 using AgentStudio.Operator;
@@ -31,10 +32,10 @@ public sealed partial class AcceptanceIntegrationRoundTripTests
             RemoteDeliveryParkReason.CompletedReviewPark, VerificationFixtureAtUtc,
             LaneChangeCauses.ReviewVerdict, "Pass")!);
         deps.Scanner.InvalidateCache();
-        deps.Settings.SetAcceptanceRail("Other project", true, 10);
+        deps.Settings.SetAcceptanceRail("Other project", true);
 
         Assert.Equal(1, (await rail.RunOnceAsync()).Held);
-        deps.Settings.SetAcceptanceRail(Project, true, 10);
+        deps.Settings.SetAcceptanceRail(Project, true);
         var ownerQuestion = records.Create("owner-question", Project, "Decide the product scope", [],
             new StudioDecisionPlaces { CardKeys = [TaskKey] },
             new StudioDecisionStep("requested", VerificationFixtureAtUtc, StudioDecisionStatuses.Open, null, null, []))!;
@@ -110,18 +111,17 @@ public sealed partial class AcceptanceIntegrationRoundTripTests
             });
         deps.Configuration["AcceptanceRail:HoldList:0"] = "hold-pilot";
         deps.Scanner.InvalidateCache();
-        deps.Settings.SetAcceptanceRail(Project, true, 10);
+        deps.Settings.SetAcceptanceRail(Project, true);
 
         var snapshot = await GuardedRail(deps).RunOnceAsync();
         Assert.Equal(0, snapshot.Accepted);
         if (scenario != "unverified") Assert.Equal(1, snapshot.Held);
         Assert.Equal(TaskStates.HumanReview, deps.Scanner.FindJob(Slug, _watchPath)!.State);
-        Assert.Equal(0, deps.Settings.Get(Project).AcceptanceRailUsedToday);
     }
 
     [Fact]
     [Trait("Category", "MachineBound")]
-    public async Task GuardedRail_DailyCapSurvivesRestartAndOptOutTakesEffectNextPass()
+    public async Task GuardedRail_AcceptsElevenEligibleCardsInOneProjectInOnePass()
     {
         var sha = PublishDelivery("feature.cs", "class Feature {}");
         RunGit(_repo, "push", "-q", "origin", $"{sha}:refs/heads/develop");
@@ -129,30 +129,50 @@ public sealed partial class AcceptanceIntegrationRoundTripTests
         Deps deps = null!;
         for (var index = 0; index < 11; index++)
         {
-            var slug = $"cap-{index:D2}";
+            var slug = $"eligible-{index:D2}";
             deps = Build(sha, guarded: true, slug: slug, taskKey: $"AGT-{9000 + index}",
                 reviewedPaths: ["feature.cs"]);
             WriteVerifiedTree(deps.Scanner.FindJob(slug, _watchPath)!.FolderPath, sha, sha);
         }
-        deps.Settings.SetAcceptanceRail(Project, true, 10);
+        deps.Settings.SetAcceptanceRail(Project, true);
         var logger = new RecordingLogger<AcceptanceRailHostedService>();
         var rail = GuardedRail(deps, logger: logger);
         var snapshot = await rail.RunOnceAsync();
-        Assert.True(snapshot.Accepted == 10, string.Join("\n", logger.Snapshot()));
-        Assert.Equal(1, snapshot.Held);
-        Assert.Contains(logger.Snapshot(), row => row.Message.Contains("Daily acceptance cap of 10 reached"));
-        var restartedSettings = new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, deps.Configuration);
-        var restarted = GuardedRail(deps, restartedSettings);
-        Assert.Equal(1, (await restarted.RunOnceAsync()).Held);
-        Assert.Equal(10, restartedSettings.Get(Project).AcceptanceRailUsedToday);
-
-        restartedSettings.SetAcceptanceRail(Project, false, 11);
-        Assert.Equal(1, (await restarted.RunOnceAsync()).Held);
-        restartedSettings.SetAcceptanceRail(Project, true, 11);
-        Assert.Equal(1, (await restarted.RunOnceAsync()).Accepted);
+        Assert.True(snapshot.Accepted == 11, string.Join("\n", logger.Snapshot()));
+        Assert.Equal(0, snapshot.Held);
+        for (var index = 0; index < 11; index++)
+            Assert.Equal(TaskStates.Completed, deps.Scanner.FindJob($"eligible-{index:D2}", _watchPath)!.State);
     }
 
-    private AcceptanceRailHostedService GuardedRail(Deps deps, ProjectSettingsService? settings = null,
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task GuardedRail_OptOutWhileWaitingForTheClaimGateStopsTheMove()
+    {
+        var sha = PublishDelivery("feature.cs", "class Feature {}");
+        RunGit(_repo, "push", "-q", "origin", $"{sha}:refs/heads/develop");
+        RunGit(_repo, "fetch", "-q", "origin", "develop");
+        var deps = Build(sha, guarded: true, reviewedPaths: ["feature.cs"]);
+        WriteVerifiedTree(deps.Scanner.FindJob(Slug, _watchPath)!.FolderPath, sha, sha);
+        deps.Settings.SetAcceptanceRail(Project, true);
+        var rail = GuardedRail(deps);
+        Task<AcceptanceRailSnapshot> pass;
+        Assert.True(await LeaseEndpoints.ClaimGate.WaitAsync(AsyncTestDeadline));
+        try
+        {
+            // The pass decides synchronously and waits at the gate before applying Accept.
+            pass = rail.RunOnceAsync();
+            Assert.False(pass.IsCompleted);
+            deps.Settings.SetAcceptanceRail(Project, false);
+        }
+        finally { LeaseEndpoints.ClaimGate.Release(); }
+
+        Assert.Equal(1, (await pass).Held);
+        Assert.Equal(TaskStates.HumanReview, deps.Scanner.FindJob(Slug, _watchPath)!.State);
+        deps.Settings.SetAcceptanceRail(Project, true);
+        Assert.Equal(1, (await rail.RunOnceAsync()).Accepted);
+    }
+
+    private AcceptanceRailHostedService GuardedRail(Deps deps,
         ILogger<AcceptanceRailHostedService>? logger = null, StudioDecisionStore? records = null)
         => new(deps.Scanner, deps.Integration, deps.Transitions,
             new TaskIntegrationRecoveryService(deps.Scanner, deps.Mutations, deps.States, deps.Timeline,
@@ -160,5 +180,5 @@ public sealed partial class AcceptanceIntegrationRoundTripTests
             new HumanReviewEscalation(deps.States, deps.Transitions, deps.Configuration,
                 NullLogger<HumanReviewEscalation>.Instance, deps.Scanner),
             deps.Timeline, deps.Configuration, logger ?? NullLogger<AcceptanceRailHostedService>.Instance,
-            attemptAuthority: deps.Authority, projectSettings: settings ?? deps.Settings, decisionRecords: records);
+            attemptAuthority: deps.Authority, projectSettings: deps.Settings, decisionRecords: records);
 }

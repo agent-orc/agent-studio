@@ -139,12 +139,13 @@ checking the lane and the frozen facts again. For a merged Human Review delivery
 in the guarded chain, the acceptance-rail payload includes optional
 `guardedAcceptance` facts (project opt-in, coding delivery, current Pass
 review, verified integration, owner hold, completion admission, review ID,
-integration SHA, cap, usage, and UTC date). The library returns
+integration SHA and docs-only evidence). The library returns
 `guarded-integrated-pass` for an eligible Accept effect. A guarded hold reason
-starts with `guarded-acceptance: `, including the daily cap when exhausted.
+starts with `guarded-acceptance: `.
 An older engine's legacy Accept reason cannot apply a guarded acceptance.
-The monolith rechecks the facts under the claim gate and reserves the daily
-slot before applying the existing completion transition. One active occurrence exists per
+The monolith rechecks the facts under the claim gate and reads the project
+switch again immediately before the completion move. Automatic acceptance
+has no daily limit. One active occurrence exists per
 card and decider; a periodic decider keys each period bucket, an event-triggered
 one keys its subject, and the residual deciders key a hash of their facts. The
 inventory of every hosted service and its owner is
