@@ -86,66 +86,42 @@ public static class ConceptWorkbenchContract
             : containment;
     }
 
-    /// <summary>
-    /// The containment half of <see cref="ReviewChangedFiles"/>: a concept
-    /// delivery may change exactly one <c>docs/&lt;topic&gt;/</c> directory and
-    /// nothing else. A contained delivery returns that directory as
-    /// <see cref="ConceptWorkbenchReview.RepoRelativeDirectory"/> with no
-    /// findings; it is not yet a content review.
-    /// </summary>
-    public static ConceptWorkbenchReview ReviewContainment(IReadOnlyList<string> changedFiles)
+    /// <summary>Paths alone cannot establish the index exception.</summary>
+    public static ConceptWorkbenchReview ReviewContainment(IReadOnlyList<string> changedFiles, string? indexDiff = null)
     {
-        var normalized = changedFiles
-            .Where(path => !string.IsNullOrWhiteSpace(path))
-            .Select(NormalizeRepoPath)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        var paths = changedFiles.Where(path => !string.IsNullOrWhiteSpace(path))
+            .Select(NormalizeRepoPath).Distinct(StringComparer.Ordinal).ToList();
+        var dossierFiles = paths.Where(path => path != ConceptIndex.Path).ToList();
+        var topics = dossierFiles.Select(TopicRoot).OfType<string>().Distinct(StringComparer.Ordinal).ToList();
         var findings = new List<string>();
-        if (normalized.Count == 0)
+        if (paths.Count == 0)
             findings.Add("The concept run produced no Dossier files.");
 
-        var outside = normalized.Where(path =>
-            !path.StartsWith(DossierPrefix, StringComparison.OrdinalIgnoreCase)).ToList();
+        var outside = dossierFiles.Where(path => TopicRoot(path) is null).ToList();
         if (outside.Count > 0)
-            findings.Add("Concept runs may change only docs/<topic>/: " + string.Join(", ", outside));
+            findings.Add("Concept runs may change only docs/<topic>/ and its index rows: " + string.Join(", ", outside));
+        if (topics.Count != 1)
+            findings.Add($"Exactly one concept Dossier is required; found {topics.Count} topic directories. "
+                + "Changed files: " + string.Join(", ", paths));
+        else if (paths.Contains(ConceptIndex.Path) && !ConceptIndex.AddsOnlyOwnRows(indexDiff, topics[0]))
+            findings.Add($"In {ConceptIndex.Path}, add only table rows linking to {topics[0]}/.");
 
-        var topicRoots = normalized
-            .Select(TopicRoot)
-            .Where(root => root is not null)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Cast<string>()
-            .ToList();
-        if (topicRoots.Count != 1)
-            findings.Add($"Exactly one concept Dossier is required; found {topicRoots.Count} topic directories.");
-
-        if (findings.Count > 0)
-            return new ConceptWorkbenchReview(false, null, null, null, findings);
-
-        return new ConceptWorkbenchReview(false, null, topicRoots[0], null, []);
+        return findings.Count > 0
+            ? new ConceptWorkbenchReview(false, null, null, null, findings)
+            : new ConceptWorkbenchReview(false, null, topics[0], null, []);
     }
 
-    /// <summary>
-    /// The one <c>docs/&lt;topic&gt;</c> directory that holds every changed
-    /// path, or null when a path lies outside it, the paths span several
-    /// topics, or the diff is unknown or empty (AGT-3698).
-    /// </summary>
-    public static string? SingleDossierDirectory(IReadOnlyList<string>? changedFiles)
-    {
-        var roots = (changedFiles ?? [])
-            .Where(path => !string.IsNullOrWhiteSpace(path))
-            .Select(path => TopicRoot(NormalizeRepoPath(path)))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-        return roots is [{ } root] ? root : null;
-    }
+    public static string? SingleDossierDirectory(IReadOnlyList<string>? changedFiles, string? indexDiff = null)
+        => changedFiles is null ? null : ReviewContainment(changedFiles, indexDiff).RepoRelativeDirectory;
 
     private static string? TopicRoot(string normalizedPath)
     {
-        if (!normalizedPath.StartsWith(DossierPrefix, StringComparison.OrdinalIgnoreCase))
+        if (!normalizedPath.StartsWith(DossierPrefix, StringComparison.Ordinal))
             return null;
         var remainder = normalizedPath[DossierPrefix.Length..];
         var slash = remainder.IndexOf('/');
-        return slash <= 0 ? null : DossierPrefix + remainder[..slash];
+        if (slash <= 0 || remainder.Split('/').Any(part => part is "." or ".." or "")) return null;
+        return DossierPrefix + remainder[..slash];
     }
 
     public static ConceptWorkbenchReview ReviewDirectory(

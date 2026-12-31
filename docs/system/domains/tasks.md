@@ -551,7 +551,9 @@ diagnostic; it does not make Git or scanner work permissible on a core read.
   linked from that HTML. See the
   [Research task delivery convention](../../operations/research-deliverables/index.html).
 - `concept` is document-first. It uses an isolated worktree but may change only
-  one `docs/<slug>/` dossier. The repository dossier is canonical; a copy under
+  one `docs/<slug>/` dossier and add table rows to `docs/start/README.md`
+  linking only to that Dossier, such as `[Dossier](../<slug>/index.html)`.
+  The repository dossier is canonical; a copy under
   task `results/` is optional. `workbench.json` names the source card in
   `sourceTaskKeys` and remains `status=decision-pending` until sight review.
   The published document, not `status.md`, is the promotion source.

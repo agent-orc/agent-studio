@@ -19,6 +19,42 @@ public sealed class ConceptPipelineTests : IDisposable
         try { Directory.Delete(_root, recursive: true); } catch { /* best effort */ }
     }
 
+    [Theory]
+    [InlineData("+| Topic | [Dossier](../topic/index.html) |", true)]
+    [InlineData("+| [Topic](../topic/) | Description |", true)]
+    [InlineData("+| Topic | [Dossier](../topic/index.html) |\n-| Old | Row |", false)]
+    [InlineData("+| Other | [Dossier](../topic-other/index.html) |", false)]
+    [InlineData("+| Topic | [Dossier](../topic/%2e%2e/other/index.html) |", false)]
+    [InlineData("+| Topic | [Dossier](../topic/index.html) [Other](../other/) |", false)]
+    [InlineData("+| Topic | `[Dossier](../topic/index.html)` |", false)]
+    [InlineData("+| Topic | [Dossier](../topic/index.html) |\n+More text", false)]
+    [InlineData("+| Topic | No link |", false)]
+    [InlineData(" \n+| Topic | [Dossier](../topic/index.html) |", false)]
+    public void Index_exception_requires_an_additive_table_diff_for_the_delivered_topic(string lines, bool allowed)
+    {
+        const string index = "docs/start/README.md";
+        string[] paths = ["docs/topic/index.html", index];
+        var diff = $"""
+            diff --git a/{index} b/{index}
+            index 1234567..abcdef0 100644
+            --- a/{index}
+            +++ b/{index}
+            @@ -2,1 +2,2 @@
+             | Existing | Row |
+            {lines}
+            """;
+
+        Assert.Null(ConceptWorkbenchContract.SingleDossierDirectory(paths));
+        var review = ConceptWorkbenchContract.ReviewContainment(paths, diff);
+        if (allowed)
+            Assert.Equal("docs/topic", review.RepoRelativeDirectory);
+        else
+        {
+            Assert.Null(review.RepoRelativeDirectory);
+            Assert.Contains(index, review.Summary);
+        }
+    }
+
     [Fact]
     public void Scaffold_ProducesReviewableWorkbenchDocument()
     {
