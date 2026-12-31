@@ -33,6 +33,23 @@ describe('AccessBindingListComponent', () => {
     expect(inherited.querySelector('app-inline-confirm')).toBeNull();
   });
 
+  it('keeps the same role through a group after the direct binding is removed', async () => {
+    const { access, fixture, element } = await render('user', 'usr_dev');
+    const overview = access.overview()!;
+    const direct = overview.bindings.find(binding => binding.id === 'rb_dev')!;
+    const inherited = { ...direct, id: 'rb_inherited', principalKind: 'group' as const, principalId: 'grp_web' };
+    access.overview.set({ ...overview, bindings: [direct, inherited] });
+    fixture.detectChanges();
+    expect(element.querySelectorAll('app-chip')).toHaveLength(2);
+    expect(element.querySelector('[data-testid="access-binding-remove-rb_inherited"]')).toBeNull();
+
+    access.overview.set({ ...overview, bindings: [inherited] });
+    fixture.detectChanges();
+    expect(element.querySelectorAll('app-chip')).toHaveLength(1);
+    expect(element.textContent).toContain('Through the group Team Website');
+    expect(element.querySelector('app-inline-confirm')).toBeNull();
+  });
+
   it('removes a role only after the confirmation in place', async () => {
     const { access, fixture, element } = await render('user', 'usr_dev');
     click(element, 'access-binding-remove-rb_dev');
