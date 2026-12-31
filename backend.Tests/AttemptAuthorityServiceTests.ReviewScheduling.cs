@@ -158,6 +158,25 @@ public sealed partial class AttemptAuthorityServiceTests
     }
 
     [Fact]
+    public void Failed_claim_write_does_not_restart_the_review_stagnation_clock()
+    {
+        var now = new DateTime(2026, 12, 31, 10, 0, 0, DateTimeKind.Utc);
+        var writer = new BoardSnapshotWriter();
+        var service = NewService(() => now, writer: writer);
+        CreateReviewForLeaseRecovery(service);
+        now = now.AddMinutes(10);
+        writer.Fail = true;
+        Assert.Throws<IOException>(() => service.ClaimNextReview("reviewer", "host", "instance", 60));
+        var activity = service.ReadReviewClaimActivity();
+        Assert.Equal(1, activity.PendingAttempts);
+        Assert.Null(activity.LastClaimAt);
+
+        writer.Fail = false;
+        Assert.Equal(AttemptWriteStatus.Accepted, service.ClaimNextReview("reviewer", "host", "instance", 60).Status);
+        Assert.Equal(now, service.ReadReviewClaimActivity().LastClaimAt);
+    }
+
+    [Fact]
     public void ClaimNextReview_failed_recovery_write_keeps_old_lease_until_retry_commits()
     {
         var now = new DateTime(2026, 11, 29, 10, 0, 0, DateTimeKind.Utc);
