@@ -21,7 +21,7 @@ describe('RoundAskComponent', () => {
   const readOnly = signal(false);
   const originalHash = window.location.hash;
   const tasks = {
-    previewOrchestratorChatRecipient: vi.fn(), listOrchestratorChatFollowUps: vi.fn(), sendOrchestratorChatByContext: vi.fn(),
+    morningTeamQuestion: vi.fn(), previewOrchestratorChatRecipient: vi.fn(), listOrchestratorChatFollowUps: vi.fn(), sendOrchestratorChatByContext: vi.fn(),
     getOrchestratorChatByContext: vi.fn(), getReferenceStatuses: vi.fn(),
   };
   const sessions = { requestOpen: vi.fn() };
@@ -118,41 +118,74 @@ describe('RoundAskComponent', () => {
 
   describe('on the start page', () => {
     const rowan = teamAsked({ id: 'TMI-1', name: 'Rowan' });
-    const sent = () => tasks.sendOrchestratorChatByContext.mock.calls.map(call => call[1]);
-    const from = (id: string, name: string, to: string) => ({
-      text: 'So.', memberInstanceId: id, memberName: name,
-      handover: { fromInstanceId: id, toInstanceId: `TMI-${to}`, fromHandle: `@${name}`, toHandle: `@${to}`, toName: to, reason: 'Knows more.', summary: '' },
+    const sent = () => tasks.morningTeamQuestion.mock.calls.map(call => call[1]).filter(Boolean);
+    beforeEach(() => {
+      tasks.morningTeamQuestion.mockImplementation((_chat, body) => of({ question: body
+        ? { id: 'q1', text: body.text, running: true, answers: [{ member: null, status: 'running' }] } : null }));
     });
 
-    it('goes on to two colleagues at most, and only on the tap', async () => {
+    it('asks the team once with the excerpt and lets the server run the answers', async () => {
       await open(rowan, 'Rowan: All is well.');
-      expect(fixture.nativeElement.querySelector('h2').textContent).toBe('Ask the team');
       await ask();
-      await answer(from('TMI-1', 'Rowan', 'Casey'));
-      expect(text('ask-by')).toBe('Answered by Rowan');
-      for (const [id, name, next] of [['TMI-Casey', 'Casey', 'Riley'], ['TMI-Riley', 'Riley', 'Sam']]) {
-        expect(text('ask-continue')).toBe(`Ask ${name}`);
-        const before = sent().length;
-        find('ask-continue')!.click();
-        await settle();
-        expect(sent()).toHaveLength(before + 1);
-        expect(sent().at(-1)).toMatchObject({ handover: { turnId: 'r1' }, recipient: undefined, navigationContext: { pageRef: 'apps/morning-round/my-project/all' } });
-        await answer(from(id, name, next));
-      }
-      expect(find('ask-continue')).toBeNull();
-      await ask('And now?');
-      expect(sent().at(-1)).toMatchObject({ text: 'And now?', recipient: { instanceId: 'TMI-1' } });
-      await answer(from('TMI-1', 'Rowan', 'Casey'));
-      expect(text('ask-continue'), 'a new question starts over').toBe('Ask Casey');
+      expect(sent()).toEqual([{ text: 'Why?', navigationContext: {
+        pageRef: 'apps/morning-round/my-project/all', pageTitle: 'Morning round: the whole team', pageExcerpt: 'Rowan: All is well.',
+      } }]);
+      expect(find('ask-send')?.hasAttribute('disabled')).toBe(true);
+      expect(tasks.sendOrchestratorChatByContext).not.toHaveBeenCalled();
     });
 
-    it.each([['nobody holds the role', null], ['the chief of staff is paused', { id: 'TMI-9', name: 'Rowan' }]])('asks the Studio chat while %s', async (_, chief) => {
-      await open(teamAsked(chief), '');
-      expect(text('ask')).toContain('No chief of staff is active in My project. Your question goes to the Studio chat.');
+    it('shows feedback only while asking and keeps edits made during the send', async () => {
+      await open(rowan);
+      const response = new Subject<object>();
+      tasks.morningTeamQuestion.mockReturnValueOnce(response);
       await ask();
-      expect(sent()).toMatchObject([{ recipient: { instanceId: null } }]);
-      await answer({ text: 'So.' });
-      expect(text('ask-by')).toBe('Answered by the Studio chat');
+      const send = find('ask-send') as HTMLButtonElement;
+      expect(send.disabled).toBe(true);
+      expect(send.getAttribute('aria-busy')).toBe('true');
+      const draft = find('ask-text') as HTMLTextAreaElement;
+      draft.value = 'What next?';
+      draft.dispatchEvent(new Event('input'));
+      response.next({ question: { id: 'q1', text: 'Why?', running: false, answers: [] } });
+      await settle();
+      expect(draft.value).toBe('What next?');
+      expect(send.disabled).toBe(false);
+      expect(send.getAttribute('aria-busy')).toBeNull();
+    });
+
+    it('discards a delayed snapshot when the user changes projects', async () => {
+      const firstRead = new Subject<object>();
+      tasks.morningTeamQuestion.mockReturnValueOnce(firstRead);
+      await open(rowan);
+      expect(find('ask')?.querySelector('sui-loading-surface')).toBeTruthy();
+      fixture.componentRef.setInput('project', { ...project, id: 'other', name: 'Other project' });
+      await settle();
+      firstRead.next({ question: { id: 'late', text: 'Earlier project?', running: true, answers: [] } });
+      await settle();
+      expect(text('ask')).not.toContain('Earlier project?');
+      expect(find('ask')?.querySelector('sui-loading-surface')).toBeNull();
+    });
+
+    it('keeps the typed question after a refusal', async () => {
+      await open(rowan);
+      tasks.morningTeamQuestion.mockReturnValue(throwError(() => new Error('Offline')));
+      await ask();
+      expect((find('ask-text') as HTMLTextAreaElement).value).toBe('Why?');
+      expect(find('ask')?.querySelector('[role=alert]')).toBeTruthy();
+    });
+
+    it('restores a completed Studio answer and asks a skipped member by the question id', async () => {
+      tasks.morningTeamQuestion.mockReturnValue(of({ question: { id: 'q1', text: 'Where?', running: false, answers: [
+        { member: null, status: 'completed', text: 'Here.' },
+        { member: { instanceId: 'TMI-4', name: 'Jordan' }, status: 'skipped', reason: 'No tests changed.' },
+      ] } }));
+      await open(teamAsked(null), '');
+      expect(text('ask')).toContain('Studio chat');
+      expect(text('ask')).toContain('No tests changed.');
+      const button = Array.from(fixture.nativeElement.querySelectorAll('button') as NodeListOf<HTMLButtonElement>)
+        .find(action => action.textContent.trim() === 'Ask Jordan too');
+      button!.click();
+      await settle();
+      expect(sent()).toEqual([{ questionId: 'q1', askInstanceId: 'TMI-4' }]);
     });
 
     it('sends nothing before the round is read', async () => {

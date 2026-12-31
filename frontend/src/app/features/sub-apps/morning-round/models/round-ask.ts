@@ -8,9 +8,6 @@ import { ready, type Part, type RoundSeat } from './round-seat';
 /** Characters of `pageExcerpt` a member reads (backend `ChatRoundTurn.MaxPageExcerptLength`). */
 export const EXCERPT_LIMIT = 4_000;
 
-/** Colleagues the Owner can ask one after the other about one question to the team. */
-const COLLEAGUES = 2;
-
 /** Who a question goes to, with the page it is asked on. */
 export interface AskedMember {
   /** Null for the Studio chat. */
@@ -128,12 +125,6 @@ export interface RoundAsk {
 
 export function isOpen(ask: RoundAsk): boolean {
   return ask.state === 'sending' || ask.state === 'waiting' || ask.state === 'running';
-}
-
-/** Whether the Owner can go on from the last answer to one more colleague: two for each question typed on the start page. */
-export function mayAskColleague(asks: readonly RoundAsk[]): boolean {
-  const typed = asks.map(ask => !ask.body.handover).lastIndexOf(true);
-  return asks.slice(typed + 1).filter(ask => ask.state === 'answered').length < COLLEAGUES;
 }
 
 /** The text a turn has so far: its finished messages and the one being written. */

@@ -534,6 +534,7 @@ public abstract partial class TeamMemberEndpointsTests
     {
         public string Prompt { get; private set; } = "";
         public string Reply { get; set; } = "Here is my answer.";
+        public Func<string, string>? Answer { get; set; }
         public ModelInvocationContext? Invocation { get; private set; }
 
         // The chat default runs on Claude since CH-10; answer it the same way as a Codex turn.
@@ -545,6 +546,7 @@ public abstract partial class TeamMemberEndpointsTests
             string? thinkingLevel, string workingDirectory, CancellationToken ct = default,
             string? projectName = null, string? watchPath = null)
         {
+            if (Answer is not null) Reply = Answer(prompt);
             Prompt = prompt;
             Invocation = ModelInvocationPublisher.Current;
             if (OrchestratorChatTurnStream.Current is { } stream)
