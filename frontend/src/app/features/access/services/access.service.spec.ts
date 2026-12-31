@@ -68,6 +68,13 @@ describe('AccessService', () => {
     expect(service.error()).toBe('Your account cannot view access settings.');
   });
 
+  function refuseLoad(status: number): void {
+    http.expectOne('/api/auth/iam').flush({ message: 'Denied Access' }, { status, statusText: 'Denied Access' });
+    http.expectOne('/api/projects').flush([]);
+    http.expectOne('/api/auth/runner-enrollments').flush([]);
+    http.expectOne('/api/auth/runners').flush([]);
+  }
+
   it.each([401, 403])('clears cached access data when a reload is denied with %i', async status => {
     const initial = service.load();
     await flushLoad();
@@ -75,10 +82,7 @@ describe('AccessService', () => {
     expect(service.overview()).not.toBeNull();
 
     const reloading = service.load();
-    http.expectOne('/api/auth/iam').flush({ message: 'Denied Access' }, { status, statusText: 'Denied Access' });
-    http.expectOne('/api/projects').flush([]);
-    http.expectOne('/api/auth/runner-enrollments').flush([]);
-    http.expectOne('/api/auth/runners').flush([]);
+    refuseLoad(status);
     await reloading;
 
     expect(service.state()).toBe('denied');
@@ -86,6 +90,91 @@ describe('AccessService', () => {
     expect(service.projects()).toEqual([]);
     expect(service.enrollments()).toEqual([]);
     expect(service.runners()).toEqual([]);
+  });
+
+  it('keeps a newer denial when an older overview finishes last', async () => {
+    const older = service.load();
+    const overview = http.expectOne('/api/auth/iam');
+    const projects = http.expectOne('/api/projects');
+    const enrollments = http.expectOne('/api/auth/runner-enrollments');
+    const runners = http.expectOne('/api/auth/runners');
+    const newer = service.load();
+    refuseLoad(403);
+    await newer;
+
+    overview.flush(accessOverview());
+    projects.flush([]);
+    enrollments.flush([]);
+    runners.flush([]);
+    await older;
+    expect(service.state()).toBe('denied');
+    expect(service.overview()).toBeNull();
+  });
+
+  it('keeps the refreshed roles when a previous overview fails late', async () => {
+    const older = service.load();
+    const overview = http.expectOne('/api/auth/iam');
+    http.expectOne('/api/projects').flush([]);
+    http.expectOne('/api/auth/runner-enrollments').flush([]);
+    http.expectOne('/api/auth/runners').flush([]);
+    const newer = service.load();
+    await flushLoad();
+    await newer;
+
+    overview.flush({}, { status: 401, statusText: 'Unauthorized' });
+    await older;
+    expect(service.state()).toBe('ready');
+    expect(service.overview()).toEqual(accessOverview());
+    expect(service.error()).toBeNull();
+  });
+
+  it('drops delayed project and runner errors after a refused change', async () => {
+    const loading = service.load();
+    http.expectOne('/api/auth/iam').flush(accessOverview());
+    const removing = service.removeBinding('rb_dev');
+    http.expectOne('/api/auth/iam/bindings/rb_dev').flush({ message: 'Access revoked.' }, { status: 403, statusText: 'Forbidden' });
+    await removing;
+
+    const unavailable = { status: 503, statusText: 'Unavailable' };
+    http.expectOne('/api/projects').flush({ message: 'Website offline.' }, unavailable);
+    http.expectOne('/api/auth/runner-enrollments').flush([]);
+    http.expectOne('/api/auth/runners').flush({ message: 'Host offline.' }, unavailable);
+    await loading;
+    expect(service.projectsError()).toBeNull();
+    expect(service.runnersError()).toBeNull();
+    expect(service.error()).toBe('Access revoked.');
+    expect(service.state()).toBe('denied');
+    expect(service.overview()).toBeNull();
+  });
+
+  it('withholds the one-time password when the refresh after reset is denied', async () => {
+    const resetting = service.resetPassword('usr_dev');
+    http.expectOne('/api/auth/users/usr_dev/reset-password').flush({ temporaryPassword: ['Tmp', 'once'].join('-') });
+    await new Promise(resolve => setTimeout(resolve));
+    refuseLoad(401);
+    expect(await resetting).toBeNull();
+    expect(service.state()).toBe('denied');
+    expect(service.busy()).toBe(false);
+  });
+
+  it('discards a late runner credential even if access has since been restored', async () => {
+    const loading = service.load();
+    await flushLoad();
+    await loading;
+    const issuing = service.issueRunnerCredential('runner_1');
+    const request = http.expectOne('/api/auth/runners/runner_1/credentials');
+    const denied = service.load();
+    refuseLoad(403);
+    await denied;
+    const restored = service.load();
+    await flushLoad();
+    await restored;
+
+    request.flush({ runnerId: 'runner_1', credentialId: 'cred_old', scopes: ['repository.write'],
+      secret: ['old', 'one-time-value'].join('.') });
+    expect(await issuing).toBeNull();
+    expect(service.runners()[0].credentials).toEqual([]);
+    expect(service.state()).toBe('ready');
   });
 
   it('invites through the existing invitation route with explicit bindings and reloads', async () => {

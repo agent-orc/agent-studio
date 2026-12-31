@@ -1,5 +1,5 @@
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import { Injectable, computed, inject, signal, type WritableSignal } from '@angular/core';
+import { Injectable, computed, inject, signal } from '@angular/core';
 import { firstValueFrom, forkJoin, type Observable } from 'rxjs';
 import type {
   AccessGroup,
@@ -34,6 +34,8 @@ interface Confirmation { readonly action: StepUpAction; readonly sentence: strin
 export class AccessService {
   private readonly http = inject(HttpClient);
   private readonly stepUp = inject(StepUpRequestsService);
+  private loadVersion = 0;
+  private accessVersion = 0;
 
   readonly overview = signal<AccessOverview | null>(null);
   readonly projects = signal<readonly AccessProject[]>([]);
@@ -53,25 +55,31 @@ export class AccessService {
   });
 
   async load(): Promise<void> {
+    const version = ++this.loadVersion;
     this.state.set('loading');
     this.error.set(null);
     try {
-      const [overview, projects, [enrollments, runners]] = await Promise.all([
+      const [overview, projects, hosts] = await Promise.all([
         firstValueFrom(this.http.get<AccessOverview>(IAM)),
-        this.secondary(this.http.get<AccessProject[]>('/api/projects'), this.projectsError,
+        this.secondary(this.http.get<AccessProject[]>('/api/projects'),
           'Projects could not be loaded, so project and environment scopes cannot be chosen.', [] as AccessProject[]),
         this.secondary(forkJoin([
           this.http.get<RunnerEnrollment[]>('/api/auth/runner-enrollments'),
           this.http.get<EnrolledRunner[]>('/api/auth/runners'),
-        ]), this.runnersError, 'Runner enrollments and runners could not be loaded.',
+        ]), 'Runner enrollments and runners could not be loaded.',
         [[], []] as [RunnerEnrollment[], EnrolledRunner[]]),
       ]);
+      if (version !== this.loadVersion) return;
       this.overview.set(overview);
-      this.projects.set(projects.map(project => ({ id: project.id, displayName: project.displayName })));
+      this.projectsError.set(projects.error);
+      this.runnersError.set(hosts.error);
+      this.projects.set(projects.data.map(project => ({ id: project.id, displayName: project.displayName })));
+      const [enrollments, runners] = hosts.data;
       this.enrollments.set(enrollments);
       this.runners.set(runners);
       this.state.set('ready');
     } catch (error: unknown) {
+      if (version !== this.loadVersion) return;
       const status = error instanceof HttpErrorResponse ? error.status : 0;
       if (status === 401 || status === 403) this.clearProtectedState();
       this.state.set(status === 401 || status === 403 ? 'denied' : 'error');
@@ -197,19 +205,12 @@ export class AccessService {
     return this.mutate(this.http.delete(`/api/auth/runners/${encodeURIComponent(id)}`));
   }
 
-  /**
-   * Loads a list the area can show without: on failure the list is empty and
-   * its error signal names the failure, so the section shows an error state
-   * instead of an empty table.
-   */
-  private async secondary<T>(request: Observable<T>, error: WritableSignal<string | null>, fallback: string, empty: T): Promise<T> {
+  /** Publish optional lists and their errors only with the overview they belong to. */
+  private async secondary<T>(request: Observable<T>, fallback: string, empty: T): Promise<{ data: T; error: string | null }> {
     try {
-      const value = await firstValueFrom(request);
-      error.set(null);
-      return value;
+      return { data: await firstValueFrom(request), error: null };
     } catch (failure: unknown) {
-      error.set(accessErrorMessage(failure, fallback));
-      return empty;
+      return { data: empty, error: accessErrorMessage(failure, fallback) };
     }
   }
 
@@ -242,17 +243,19 @@ export class AccessService {
    * confirms; closing that dialog ends it without an error.
    */
   private async mutate<T>(request: Observable<T>, confirmation?: Confirmation, update?: (result: T) => void): Promise<T | null> {
+    const accessVersion = this.accessVersion;
     this.busy.set(true);
     this.error.set(null);
     try {
       const sent = confirmation ? await this.stepUp.send(request, confirmation.action, confirmation.sentence)
         : { value: await firstValueFrom(request) };
-      if (!sent) return null;
+      if (!sent || accessVersion !== this.accessVersion) return null;
       const result = sent.value;
       if (update) update(result);
       else await this.load();
-      return result;
+      return accessVersion === this.accessVersion ? result : null;
     } catch (error: unknown) {
+      if (accessVersion !== this.accessVersion) return null;
       if (!needsStepUp(error) && error instanceof HttpErrorResponse && (error.status === 401 || error.status === 403)) {
         this.clearProtectedState();
         this.state.set('denied');
@@ -265,8 +268,13 @@ export class AccessService {
   }
 
   private clearProtectedState(): void {
+    // Invalidate pending reads and writes even if the Owner signs back in before they finish.
+    this.loadVersion++;
+    this.accessVersion++;
     this.overview.set(null);
     this.projects.set([]);
+    this.projectsError.set(null);
+    this.runnersError.set(null);
     this.enrollments.set([]);
     this.runners.set([]);
   }
