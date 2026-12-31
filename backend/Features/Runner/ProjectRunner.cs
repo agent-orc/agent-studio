@@ -248,7 +248,7 @@ public partial class ProjectRunner
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _localAuthorityTaskKeys =
         new(StringComparer.OrdinalIgnoreCase);
     private readonly IntegrationLeaseService? _integrationLeases;
-    private string? _activePickupLockFolder;
+    private readonly object _slotClaimGate = new();
     // Deferred mode: when SetMode(manual|paused) arrives while a job is
     // active, store the requested mode here, leave _mode at its auto-* value,
     // and apply on the next active-job clear. Lets the operator say "stop
@@ -1008,22 +1008,19 @@ public partial class ProjectRunner
     /// </summary>
     private QuotaAdmissionPlan PlanQuotaAdmission(TaskInfo info)
     {
-        var pending = CodingRoutePolicy.PendingFallback(info);
-        var (cli, model, thinking) = CodingRoutePolicy.RequestedRoute(
-            info.CliType, info.Model, info.ThinkingLevel, pending);
-        var plan = _modelSelection?.Select(CodingSelectionCalls.For(
-               info, ProjectName, _activeRuns.Count, DateTime.UtcNow,
-               _modelQualification is null ? null : () =>
-                   _modelQualification.CorrectnessFloor(info,
-                       ReadPromptText(Path.Combine(info.FolderPath, "prompt.md"))))).Admission
+        var call = CodingSelectionCalls.For(info, ProjectName, _activeRuns.Count, DateTime.UtcNow, _modelQualification);
+        var pins = call.Request.Pins;
+        var plan = _modelSelection?.Select(call).Admission
            ?? QuotaAdmissionPlanner.Plan(
-               cli, model, thinking,
+               pins.CliType, pins.Model, pins.ThinkingLevel,
                _quotaFallback, _quotaCaps,
                c => string.IsNullOrWhiteSpace(c) ? null : _quotaService.GetCachedFor(c!),
                DateTime.UtcNow,
                _activeRuns.Count,
                _quotaWaitPolicy?.Resolve(_projectSettings.Get(ConfiguredName)));
-        var route = ApplyPendingModelRoute(plan, pending);
+        if (plan.Qualification is null && call.Qualification is { } qualification)
+            plan = plan with { Qualification = qualification.ForLaunch(plan.CliType, plan.Model, plan.ThinkingLevel) };
+        var route = ApplyPendingModelRoute(plan, CodingSelectionCalls.PendingRoute(info));
         return route.ShouldLaunch && _localRunClaims?.ClaudeRefusal(route.CliType) is { } refusal
             ? ClaudeParallelCap.Hold(route, refusal) : route;
     }
@@ -1621,7 +1618,7 @@ public partial class ProjectRunner
                 followupPrompt: null,
                 reissueAttempt: 0,
                 mode: null,
-                ct);
+                ct, pickupState: nextJob.State);
             if (outcome.Rejection is not null)
                 rejectedThisTick.Add(nextJob.Id);
             var graceRunsRemaining = _projectSettings.ConsumeBuildProfileRevalidationGraceRun(ConfiguredName);
@@ -1729,7 +1726,7 @@ public partial class ProjectRunner
             // switch/throttle/wait decision is emitted (de-duplicated per job) so
             // the load-steering is never silent.
             var providerLimit = ActiveProviderLimit(
-                CodingRoutePolicy.PendingFallback(candidate.Info)?.CliType ?? candidate.Info.CliType,
+                CodingSelectionCalls.PendingRoute(candidate.Info)?.CliType ?? candidate.Info.CliType,
                 DateTime.UtcNow);
             if (providerLimit is not null)
             {
@@ -2824,7 +2821,7 @@ public partial class ProjectRunner
 
     private async Task<RunOutcome> RunCliAsync(
         string jobId, RunIntent intent, string? followupPrompt, int reissueAttempt, string? mode, CancellationToken ct,
-        RunTriggerMetadata? triggerMetadata = null, bool continuingCurrentCard = false)
+        RunTriggerMetadata? triggerMetadata = null, bool continuingCurrentCard = false, string? pickupState = null)
     {
         using var configuration = UseConfiguration(jobId, admitWhilePending: continuingCurrentCard);
         if (configuration is null)
@@ -2835,21 +2832,29 @@ public partial class ProjectRunner
             return RunOutcome.Reject(new RunRejection(RunRejectReason.ProjectBusy,
                 "The project has no available working directory."));
 
-        if (!_activeRuns.HasFreeSlot(SlotMax()) || _activeRuns.Contains(jobId))
+        RunOutcome BusyRunner()
         {
+            var activeId = _activeJobId;
             if (intent == RunIntent.ManualStart)
-                _logger.LogWarning("Runner '{Project}' has no free slot / job already active {JobId}", ProjectName, _activeJobId);
+                _logger.LogWarning("Runner '{Project}' has no free slot / job already active {JobId}", ProjectName, activeId);
             // Look up the active job's title for the queued response so the
             // TaskRunnerService can shape a friendly meta message without
             // re-scanning. Best-effort; null title is fine.
             string? activeTitle = null;
-            try { activeTitle = _scanner.FindJob(_activeJobId!, Entry.Path)?.Title; } catch (Exception __ex) { SilentCatch.Note(__ex, "ProjectRunner:1628"); }
+            if (activeId is not null)
+            {
+                try { activeTitle = _scanner.FindJob(activeId, Entry.Path)?.Title; }
+                catch (Exception ex) { SilentCatch.Note(ex, "ProjectRunner: busy job title"); }
+            }
             return RunOutcome.Reject(new RunRejection(
                 Reason: RunRejectReason.ProjectBusy,
-                Message: $"Runner '{ProjectName}' is already executing job '{_activeJobId}'",
-                BusyJobId: _activeJobId,
+                Message: $"Runner '{ProjectName}' is already executing job '{activeId}'",
+                BusyJobId: activeId,
                 BusyJobTitle: activeTitle));
         }
+
+        if (!_activeRuns.HasFreeSlot(SlotMax()) || _activeRuns.Contains(jobId))
+            return BusyRunner();
 
         _processing = true;
         TaskInfo? admissionInfo = null;
@@ -2872,6 +2877,9 @@ public partial class ProjectRunner
                 return RunOutcome.Reject(new RunRejection(RunRejectReason.ProjectBusy, "Card admission is busy."));
             info = _scanner.FindJob(jobId, Entry.Path);
             if (info is null) return RunOutcome.Reject(new RunRejection(RunRejectReason.TaskNotFound, "Job not found"));
+            if (pickupState is not null && info.State != pickupState)
+                return RunOutcome.Reject(new RunRejection(RunRejectReason.ProjectBusy,
+                    $"Job '{jobId}' changed lanes during pickup."));
             info = info with { ProjectName = ProjectName };
             var location = ProjectExecutionPolicy.ResolveExecutionLocation(_projectSettings.Get(ConfiguredName));
             if (_networked && location != ExecutionLocations.Local)
@@ -2973,7 +2981,7 @@ public partial class ProjectRunner
             var modelAdmission = await EvaluateModelPinAdmissionAsync(
                 cli,
                 route?.Model ?? info.Model,
-                info.ModelExplicit || route?.IsFallback == true,
+                CodingSelectionCalls.IsPinned(info) || route?.IsFallback == true,
                 ct);
             if (!modelAdmission.IsAllowed)
             {
@@ -2995,6 +3003,9 @@ public partial class ProjectRunner
                     modelAdmission.Reason));
             }
             _dispatchRejections?.Clear(info);
+
+            // Model discovery may have yielded while another card took the last slot.
+            if (!_activeRuns.HasFreeSlot(SlotMax())) return BusyRunner();
 
             // Auto-pickup consumes a saved pending-intent if there is one,
             // turning what would have been a fresh-start run into a
@@ -3083,6 +3094,12 @@ public partial class ProjectRunner
                     return RunOutcome.Reject(new RunRejection(RunRejectReason.ProjectBusy, dispatchAdmission.Reason));
             }
 
+            void RollbackUnclaimedPickup()
+            {
+                if (consumedIntent is not null) _mutations.RollbackStashedPendingIntent(info.FolderPath);
+                if (movedToProgressThisCall) RevertFailedStartFromProgress(jobId, info, intent);
+            }
+
             // Pick<->Start atomicity (ASS-1655): remember whether THIS call is the
             // one that moved the task into 3-progress. Every early return between
             // here and a confirmed CLI start must roll that move back to 2-ready,
@@ -3093,9 +3110,11 @@ public partial class ProjectRunner
             {
                 var move = _states.MoveJob(
                     jobId, TaskStates.Progress, Entry.Path,
-                    transitionCause: LaneChangeCauses.Claimed, transitionDetail: "local-pickup");
+                    transitionCause: LaneChangeCauses.Claimed, transitionDetail: "local-pickup",
+                    expectedSourceState: pickupState);
                 if (move.Status != MoveJobStatus.Success)
                 {
+                    RollbackUnclaimedPickup();
                     _logger.LogWarning(
                         "[taskboard] refusing to start job {JobId} on {Project}: could not move to 3-progress before spawn ({Status} {Message})",
                         jobId, ProjectName, move.Status, move.Message);
@@ -3130,13 +3149,13 @@ public partial class ProjectRunner
             ModelQualificationDecision? qualification = null;
             if (_modelQualification != null)
             {
-                // Qualification is the input choice for the card's primary
-                // CLI. Quota fallback remains a separate admission concern
-                // and may still replace this selection for the one run below.
-                qualification = await QualifyModelAsync(info, promptPath, GetCliFor(info), ct);
+                // Record the same admitted route the CLI receives, including a provider fallback.
+                qualification = await QualifyModelAsync(info, promptPath, GetCliFor(info), admissionPlan, ct);
             }
             var runModel = route?.Model ?? qualification?.SelectedModel ?? info.Model;
-            var runThinkingLevel = route?.ThinkingLevel ?? qualification?.SelectedThinkingLevel ?? info.ThinkingLevel;
+            var runThinkingLevel = route is not null
+                ? route.ThinkingLevel
+                : qualification?.SelectedThinkingLevel ?? info.ThinkingLevel;
             // Resolve prompt-shaping pre-steps before acquiring the pickup lock
             // or the in-memory run claim. The enrichment report is the durable
             // admission record for the exact prompt that will be dispatched.
@@ -3182,15 +3201,13 @@ public partial class ProjectRunner
                         foreign?.Pid ?? -1,
                         foreign?.Hostname ?? "<unknown>",
                         foreign?.Role ?? "<unknown>");
-                    if (movedToProgressThisCall)
-                        RevertFailedStartFromProgress(jobId, info, intent);
+                    RollbackUnclaimedPickup();
                     return RunOutcome.Reject(new RunRejection(
                         Reason: RunRejectReason.ProjectBusy,
                         Message: $"Job '{jobId}' is being processed by backend '{foreign?.BackendName ?? "<unknown>"}' (pid={foreign?.Pid ?? -1}); refusing duplicate pickup.",
                         BusyJobId: jobId,
                         BusyJobTitle: info.Title));
                 }
-                _activePickupLockFolder = jobFolder;
                 acquiredPickupLockFolder = jobFolder;
             }
 
@@ -3209,8 +3226,7 @@ public partial class ProjectRunner
                 {
                     if (acquiredPickupLockFolder is not null)
                         ReleasePickupLockIfHeld(acquiredPickupLockFolder);
-                    if (movedToProgressThisCall)
-                        RevertFailedStartFromProgress(jobId, info, intent);
+                    RollbackUnclaimedPickup();
                     if (claim.Outcome == ClaudeParallelCap.Code)
                         return RunOutcome.Reject(new RunRejection(
                             RunRejectReason.QuotaCapExceeded, claim.Message ?? claim.Outcome));
@@ -3243,7 +3259,7 @@ public partial class ProjectRunner
             if (isUiIterationPipeline)
                 UiIterationGate.PrepareIterationDirectory(info.FolderPath, uiIteration);
 
-            claimedRunThisCall = _activeRuns.TryClaim(new ActiveRun
+            var incomingRun = new ActiveRun
             {
                 JobId = jobId,
                 SelectionEventId = admissionPlan.SelectionEventId,
@@ -3260,9 +3276,11 @@ public partial class ProjectRunner
                 UiIteration = uiIteration,
                 UiMaxIterations = AgentStudio.Pipeline.PipelineStepConfigResolver.ResolveUiMaxIterations(
                     uiProjectSettings),
-                PickupLockFolder = _activePickupLockFolder,
-            });
-            _activePickupLockFolder = null;
+                PickupLockFolder = acquiredPickupLockFolder,
+            };
+            // Card admission serializes one id. Different ids compete for the same project slots.
+            lock (_slotClaimGate)
+                claimedRunThisCall = _activeRuns.HasFreeSlot(SlotMax()) && _activeRuns.TryClaim(incomingRun);
             if (!claimedRunThisCall)
             {
                 if (localAuthorityAcquired && localAuthorityTaskKey is not null)
@@ -3270,19 +3288,13 @@ public partial class ProjectRunner
                     _localAuthorityTaskKeys.TryRemove(jobId, out _);
                     _localRunClaims?.Release(localAuthorityTaskKey);
                 }
-                if (_pickupLock != null && _pickupLockOwner != null && acquiredPickupLockFolder != null)
-                {
-                    var owner = _pickupLockOwner with { ProjectName = ProjectName, JobId = jobId };
-                    _pickupLock.Release(acquiredPickupLockFolder, owner);
-                }
-                if (movedToProgressThisCall)
-                    RevertFailedStartFromProgress(jobId, info, intent);
+                if (acquiredPickupLockFolder is not null)
+                    ReleasePickupLockIfHeld(acquiredPickupLockFolder);
+                RollbackUnclaimedPickup();
                 _logger.LogWarning(
                     "run_admission_duplicate_prevented jobId={JobId} project={Project} reason=active-run-claim-lost",
                     jobId, ProjectName);
-                return RunOutcome.Reject(new RunRejection(
-                    RunRejectReason.ProjectBusy,
-                    $"Job '{jobId}' was claimed by another launch before admission completed."));
+                return BusyRunner();
             }
             if (preparedPromptEnrichment?.Skills is { } skills)
             {
@@ -3817,9 +3829,6 @@ public partial class ProjectRunner
                 // so the budget decision sees this attempt.
                 if (movedToProgressThisCall)
                     RevertFailedStartFromProgress(jobId, info, intent);
-                // Spawn failure is the terminal end of this run's lifecycle;
-                // ReleaseRun above already dropped its per-run pickup lock.
-                ApplyPendingModeIfAny(jobId);
                 return RunOutcome.Reject(new RunRejection(
                     Reason: RunRejectReason.CliUnavailable,
                     Message: cliError ?? $"Failed to start {cli.CliType} CLI process"));
@@ -4041,6 +4050,8 @@ public partial class ProjectRunner
             if (processStartConfirmed)
                 _activeRuns.Get(jobId)?.CompleteStartHandshake();
             _processing = false;
+            if (claimedRunThisCall && !processStartConfirmed)
+                ApplyPendingModeIfAny(jobId);
         }
     }
 
@@ -5590,7 +5601,7 @@ public partial class ProjectRunner
     /// </summary>
     private TaskInfo ApplyAutoModelMigration(TaskInfo info)
     {
-        if (_modelMigrationCatalog == null || info.PinMode is "hard" or "strict"
+        if (_modelMigrationCatalog == null || CodingSelectionCalls.HasHardPin(info)
             || CodexRoutingPolicy.IsSupersededSolPreference(info.Model)) return info;
 
         var autoApplyEnabled = _orchestratorDefaults?.WorkspaceForProject(ProjectName).AutoApplyModelMigrations ?? true;
@@ -5623,20 +5634,21 @@ public partial class ProjectRunner
         TaskInfo info,
         string promptPath,
         ICliExecutionService cli,
+        QuotaAdmissionPlan admission,
         CancellationToken ct)
     {
         if (_modelQualification == null) return null;
         var startedAt = DateTime.UtcNow;
         try
         {
-            var prompt = File.Exists(promptPath)
-                ? await File.ReadAllTextAsync(promptPath, ct)
-                : string.Empty;
-            var catalogue = await cli.GetModelCatalogAsync(false, ct);
-            var history = _scanner.ScanAllAutomationJobs()
-                .Where(task => string.Equals(task.ProjectName, info.ProjectName, StringComparison.OrdinalIgnoreCase))
-                .ToList();
-            var decision = _modelQualification.Qualify(info, prompt, catalogue, history, startedAt);
+            var decision = admission.Qualification;
+            if (decision is null)
+            {
+                var catalogue = ModelRoutingPolicyRegistry.UsesDial(info.CliType)
+                    ? null : await cli.GetModelCatalogAsync(false, ct);
+                decision = _modelQualification.Qualify(info, ReadPromptText(promptPath), catalogue, [], startedAt)
+                    .ForLaunch(admission.CliType, admission.Model, admission.ThinkingLevel);
+            }
 
             if (_pipelineLog != null)
             {
@@ -8109,14 +8121,11 @@ public partial class ProjectRunner
     /// still owns the lock - foreign or stale locks are left in place so a
     /// late retry from the real holder cannot be silently clobbered.
     /// </summary>
-    private void ReleasePickupLockIfHeld(string? runFolder = null)
+    private void ReleasePickupLockIfHeld(string runFolder)
     {
         if (_pickupLock == null || _pickupLockOwner == null) return;
-        var folder = runFolder ?? _activePickupLockFolder;
-        if (runFolder == null) _activePickupLockFolder = null;
-        if (string.IsNullOrEmpty(folder)) return;
-        try { _pickupLock.Release(folder, _pickupLockOwner); }
-        catch (Exception ex) { _logger.LogDebug(ex, "Pickup lock release failed for '{Folder}'", folder); }
+        try { _pickupLock.Release(runFolder, _pickupLockOwner); }
+        catch (Exception ex) { _logger.LogDebug(ex, "Pickup lock release failed for '{Folder}'", runFolder); }
     }
 
     private ActiveRun? ReleaseRun(string jobId, bool releasePickupLock = true)

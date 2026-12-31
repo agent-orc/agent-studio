@@ -172,6 +172,8 @@ public record SessionEvent
     /// session log a second authority.
     /// </summary>
     public string? RunAttemptId { get; init; }
+    /// <summary>The admitted CLI for a remote claim whose execution host is recorded as remote-runner.</summary>
+    public string? ExecutionCli { get; init; }
     /// <summary>
     /// SHA-256 of the claimed follow-up prompt that the worker actually started
     /// with. Null means the run did not carry a queued follow-up or predates

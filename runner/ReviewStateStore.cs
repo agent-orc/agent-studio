@@ -96,20 +96,32 @@ public sealed class ReviewStateStore
         var temporary = path + $".{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
         lock (_gate)
         {
-            using (var stream = new FileStream(
-                       temporary,
-                       FileMode.CreateNew,
-                       FileAccess.Write,
-                       FileShare.None,
-                       4096,
-                       FileOptions.WriteThrough))
-            using (var writer = new StreamWriter(stream))
+            try
             {
-                writer.Write(JsonSerializer.Serialize(slot, Json));
-                writer.Flush();
-                stream.Flush(flushToDisk: true);
+                using (var stream = new FileStream(
+                           temporary,
+                           FileMode.CreateNew,
+                           FileAccess.Write,
+                           FileShare.None,
+                           4096,
+                           FileOptions.WriteThrough))
+                using (var writer = new StreamWriter(stream))
+                {
+                    writer.Write(JsonSerializer.Serialize(slot, Json));
+                    writer.Flush();
+                    stream.Flush(flushToDisk: true);
+                }
+                File.Move(temporary, path, overwrite: true);
             }
-            File.Move(temporary, path, overwrite: true);
+            catch
+            {
+                try { File.Delete(temporary); }
+                catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException)
+                {
+                    // Preserve the original write error for disk pressure handling.
+                }
+                throw;
+            }
         }
         return slot;
     }

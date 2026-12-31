@@ -1,4 +1,6 @@
-import { DestroyRef, Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
+import { DestroyRef, Injectable, computed, effect, inject, signal, untracked, type WritableSignal } from '@angular/core';
+import type { HttpResponse } from '@angular/common/http';
+import { map, type Observable } from 'rxjs';
 import { setVisibleInterval, clearVisibleInterval, VisibleIntervalHandle } from '../../../utils/visible-interval';
 import type { CliType } from '../../../models/task.model';
 import { cliTypeIcon } from '../../../services/format.util';
@@ -183,62 +185,57 @@ export class CliUsageStore {
 
   // ---- Data fetches ----
 
-  fetchQuota(): void {
-    this.quotaApi.getQuotaReport().subscribe({
-      next: (r) => this.report.set(r),
-      error: () => { /* keep last value */ },
+  private readSequence = 0;
+  private readonly lastSuccess = new Map<object, { sequence: number; cached: boolean }>();
+
+  /** Live data takes precedence. Within each source, the newest successful request wins. */
+  private read<T>(target: WritableSignal<T>, request: Observable<T | null>, cached = false): void {
+    const sequence = ++this.readSequence;
+    request.subscribe({
+      next: value => {
+        if (value == null) return;
+        const previous = this.lastSuccess.get(target);
+        if (previous && cached && !previous.cached) return;
+        if (previous?.cached === cached && sequence < previous.sequence) return;
+        this.lastSuccess.set(target, { sequence, cached });
+        target.set(value);
+      },
+      error: () => { /* keep the last successful value for this metric */ },
     });
+  }
+
+  private readCached<T>(target: WritableSignal<T>, request: Observable<HttpResponse<T>>): void {
+    this.read(target, request.pipe(map(response => response.status === 200 ? response.body : null)), true);
+  }
+
+  fetchQuota(): void {
+    this.read(this.report, this.quotaApi.getQuotaReport());
   }
 
   private fetchTokensCached(): void {
-    this.tokensApi.getTokenSummaryAggregateCached().subscribe({
-      next: (resp) => { if (resp.status === 200 && resp.body) this.tokens.set(resp.body); },
-      error: () => { /* tolerated */ },
-    });
+    this.readCached(this.tokens, this.tokensApi.getTokenSummaryAggregateCached());
   }
 
   private fetchTokensFresh(): void {
-    this.tokensApi.getTokenSummaryAggregate().subscribe({
-      next: (a) => this.tokens.set(a),
-      error: () => { /* keep last value */ },
-    });
+    this.read(this.tokens, this.tokensApi.getTokenSummaryAggregate());
   }
 
   private fetchAdHoc(): void {
-    this.tokensApi.getAdHocUsage().subscribe({
-      next: (a) => this.adhoc.set(a),
-      error: () => { /* keep last value */ },
-    });
+    this.read(this.adhoc, this.tokensApi.getAdHocUsage());
   }
 
   private fetchDetail(): void {
-    this.tokensApi.getWorkspaceTokensTimeline(24, 60).subscribe({
-      next: (t) => this.timeline24h.set(t),
-      error: () => { /* keep last value */ },
-    });
-    this.tokensApi.getWorkspaceTokensTimeline(168, 60).subscribe({
-      next: (t) => this.timeline7d.set(t),
-      error: () => { /* keep last value */ },
-    });
-    this.tokensApi.getWorkspaceExpensiveJobs(8).subscribe({
-      next: (r) => this.expensiveJobs.set(r.jobs ?? []),
-      error: () => { /* keep last value */ },
-    });
+    this.read(this.timeline24h, this.tokensApi.getWorkspaceTokensTimeline(24, 60));
+    this.read(this.timeline7d, this.tokensApi.getWorkspaceTokensTimeline(168, 60));
+    this.read(this.expensiveJobs, this.tokensApi.getWorkspaceExpensiveJobs(8).pipe(map(result => result.jobs ?? [])));
   }
 
   private fetchDetailCached(): void {
-    this.tokensApi.getWorkspaceTokensTimelineCached(24, 60).subscribe({
-      next: (resp) => { if (resp.status === 200 && resp.body) this.timeline24h.set(resp.body); },
-      error: () => { /* tolerated */ },
-    });
-    this.tokensApi.getWorkspaceTokensTimelineCached(168, 60).subscribe({
-      next: (resp) => { if (resp.status === 200 && resp.body) this.timeline7d.set(resp.body); },
-      error: () => { /* tolerated */ },
-    });
-    this.tokensApi.getWorkspaceExpensiveJobsCached().subscribe({
-      next: (resp) => { if (resp.status === 200 && resp.body) this.expensiveJobs.set(resp.body.jobs ?? []); },
-      error: () => { /* tolerated */ },
-    });
+    this.readCached(this.timeline24h, this.tokensApi.getWorkspaceTokensTimelineCached(24, 60));
+    this.readCached(this.timeline7d, this.tokensApi.getWorkspaceTokensTimelineCached(168, 60));
+    this.read(this.expensiveJobs, this.tokensApi.getWorkspaceExpensiveJobsCached().pipe(
+      map(response => response.status === 200 && response.body ? response.body.jobs ?? [] : null),
+    ), true);
   }
 
   private clearDetailTimers(): void {

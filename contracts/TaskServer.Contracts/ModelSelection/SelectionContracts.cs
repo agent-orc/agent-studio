@@ -245,6 +245,13 @@ public static class SelectionLedgerKinds
     public const string Returned = "returned";
 }
 
+/// <summary>Token Economy evidence for an automatic coding-card route.</summary>
+public sealed record DialSelection(string LibraryVersion, string WorkClass, int Position, string RungId)
+{
+    public string Explain(string cli, string? model, string? thinking)
+        => $"Token Economy {LibraryVersion} used {WorkClass} at position {Position} (rung {RungId}) and Studio selected {cli}/{model} at {thinking ?? "default"} effort.";
+}
+
 public sealed record EffortDialEvidence(string LibraryVersion, string WorkClass, int Position, string Rung);
 
 /// <summary>
@@ -274,6 +281,7 @@ public sealed record SelectionLedgerEntry(
     DateTime? RetryAt,
     DateTime? ReturnToPrimaryAt)
 {
+    public DialSelection? Dial { get; init; }
     public string? ClosesId { get; init; }
     public EffortDialEvidence? EffortDial { get; init; }
     public string? DistributionMoveId { get; init; }

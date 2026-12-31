@@ -93,7 +93,7 @@ public sealed class CodingSelectionContinuationTests
     {
         var card = new TaskInfo
         {
-            CliType = "codex", Model = "requested", ThinkingLevel = "medium",
+            CliType = "codex", Model = "requested", ThinkingLevel = "medium", ModelExplicit = false,
             PendingIntent = new PendingIntent { ModelFallback = new ModelFallbackInfo("requested", "actual", code) },
         };
         var detail = CodingRoutePolicy.RouteChange(card, "claude", "actual", "high", null);
@@ -147,7 +147,11 @@ public sealed class CodingSelectionContinuationTests
             SessionContinuationLedgerStore.Append(folder, later with { AttemptId = "empty", CapturedSessionId = null });
             Assert.Null(Launch(card).Continuation);
             var fallback = new ModelFallbackInfo(card.Model!, "claude-opus-5-6", "quota", "claude", "medium");
-            var pending = card with { PendingIntent = new PendingIntent { ModelFallback = fallback } };
+            var pending = card with { ModelExplicit = false, PendingIntent = new PendingIntent { ModelFallback = fallback } };
+            var explicitChoice = Launch(pending with { ModelExplicit = true });
+            Assert.Equal((card.CliType, card.Model, card.ThinkingLevel),
+                (explicitChoice.Pins.CliType, explicitChoice.Pins.Model, explicitChoice.Pins.ThinkingLevel));
+            Assert.Null(explicitChoice.Continuation);
             Assert.Equal(("claude", fallback.To, "medium"),
                 (Launch(pending).Pins.CliType, Launch(pending).Pins.Model, Launch(pending).Pins.ThinkingLevel));
             Assert.Null(Launch(pending).Continuation);
@@ -195,7 +199,7 @@ public sealed class CodingSelectionContinuationTests
                 Ts = DateTime.UnixEpoch, Cli = "codex", Model = "gpt-6-sol", ThinkingLevel = "medium",
                 CapturedSessionId = "fixture-session",
             }, new JsonSerializerOptions(JsonSerializerDefaults.Web)) + "\n");
-            var info = new TaskInfo { FolderPath = folder, SessionName = "fixture-session",
+            var info = new TaskInfo { FolderPath = folder, SessionName = "fixture-session", ModelExplicit = false,
                 CliType = "claude", Model = "claude-sonnet-5", ThinkingLevel = "high",
                 PinMode = hardPin ? "hard" : "preference" };
             var continuation = CodingSelectionCalls.ContinuationFor(info);

@@ -156,6 +156,18 @@ describe('budget crossed', () => {
     expect(buildCostChipView(cost(50, 200, budgets), NOW).ariaLabel).toContain('Within budget.');
   });
 
+  it('ends the Berlin day and week at local midnight on New Year Monday', () => {
+    // fixed-date: Berlin midnight ending both the Sunday and the year.
+    const end = '2023-12-31T23:00:00Z';
+    const projection = cost(60, 250, { ...budgets, calendar: {
+      timeZone: ZONE, weekStart: 1,
+      dayStartUtc: '2023-12-30T23:00:00Z', dayEndUtc: end,
+      weekStartUtc: '2023-12-24T23:00:00Z', weekEndUtc: end,
+    } });
+    expect(budgetKinds(projection, Date.parse(end) - 1)).toEqual(['daily', 'weekly']);
+    expect(budgetKinds(projection, Date.parse(end))).toEqual([]);
+  });
+
   it('warns on a daily overrun and on a weekly overrun independently', () => {
     expect(budgetKinds(cost(50.01, 120, budgets))).toEqual(['daily']);
     expect(budgetKinds(cost(12, 200.5, budgets))).toEqual(['weekly']);
@@ -234,6 +246,30 @@ describe('transitions and announcements', () => {
   const T = (minutes: number) => NOW + minutes * 60_000;
   const fresh = (weekly: number, at: number, extra: Partial<UsageCli> = {}) =>
     cli(weekly, 20, { fetchedAt: new Date(at).toISOString(), availability: { status: 'complete', observedAt: new Date(at).toISOString(), ttlSeconds: 600 }, ...extra });
+
+  it('keeps a stale subscription warning through a healthy reading from the same provider', () => {
+    const work = fresh(91, T(0), { subscriptionKey: 'Work' });
+    const personal = fresh(10, T(1), { subscriptionKey: 'work' });
+    const { state, spoken } = run([
+      [snapshot([work]), T(0)],
+      [snapshot([{ ...work, ...STALE }, personal]), T(1)],
+    ]);
+    expect(Object.values(state.active).map(alarm => alarm.label)).toEqual(['Weekly 91% used']);
+    expect(spoken.map(messages => messages.length)).toEqual([1, 0]);
+    const recovered = run([[snapshot([personal, fresh(15, T(2), { subscriptionKey: 'Work' })]), T(2)]], state);
+    expect(recovered.state.active).toEqual({});
+  });
+
+  it('announces each subscription cycle once across reordered samples', () => {
+    const first = fresh(85, T(0), { subscriptionKey: 'work' });
+    const second = fresh(90, T(0), { subscriptionKey: 'personal' });
+    const { state, spoken } = run([
+      [snapshot([first, second]), T(0)],
+      [snapshot([second, first]), T(1)],
+    ]);
+    expect(Object.values(state.active).map(alarm => alarm.label).sort()).toEqual(['Weekly 85% used', 'Weekly 90% used']);
+    expect(spoken.map(messages => messages.length)).toEqual([2, 0]);
+  });
 
   it('announces a warning once, not on every refresh or numeric tick', () => {
     const { state, spoken } = run([

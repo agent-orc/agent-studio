@@ -66,7 +66,8 @@ public static partial class PostMergeShards
             if (index < count - 1 && selection.Length == 0) continue;
             var filter = string.IsNullOrWhiteSpace(baseFilter) ? selection
                 : selection.Length == 0 ? baseFilter : $"({baseFilter})&({selection})";
-            var settingsPath = Path.Combine(settingsRoot, $"shard-{index}.runsettings");
+            // Studio checks each index against the number of commands we actually send.
+            var settingsPath = Path.Combine(settingsRoot, $"shard-{commands.Count}.runsettings");
             new XDocument(new XElement("RunSettings", new XElement("RunConfiguration",
                 new XElement("TestCaseFilter", filter)))).Save(settingsPath);
             commands.Add($"{bare} --settings '{settingsPath.Replace("'", "'\\''", StringComparison.Ordinal)}'");

@@ -9,6 +9,26 @@ namespace AgentStudio.Tests;
 
 public partial class ReviewDecisionOrchestratorTests
 {
+    [Fact]
+    public async Task StaleWithVerdict_LateAcceptCannotUndoNewerEscalation()
+    {
+        const string slug = "late-accept";
+        SeedResolvedReviewCardPastGrace(slug);
+        var escalation = new ReviewDecisionRecord(DateTime.UnixEpoch.AddMinutes(1), slug, Project,
+            ReviewDecisionKind.Escalate, "Current blocker", "", "", "");
+        ReviewDecisionLog.Append(_workspace, escalation);
+        ReviewDecisionLog.Append(_workspace, escalation with
+        {
+            CreatedAt = escalation.CreatedAt.AddMinutes(-1),
+            Kind = ReviewDecisionKind.AcceptAsDone,
+            Reason = "Earlier assessment",
+        });
+
+        await BuildOrchestrator(cliResponse: "").TickOnceAsync(_workspace, CancellationToken.None);
+
+        Assert.True(Directory.Exists(Path.Combine(_watchPath, TaskStates.Escalated, slug)));
+    }
+
     [Theory]
     [InlineData(ReviewDecisionKind.Reissue, TaskStates.Ready)]
     [InlineData(ReviewDecisionKind.Escalate, TaskStates.Escalated)]

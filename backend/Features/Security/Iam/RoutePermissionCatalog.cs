@@ -566,6 +566,7 @@ public static class RoutePermissionCatalog
         Add("W", IamPermissions.ProjectChatWrite,
             "/api/runner/{}/orchestrator-chat/**", "/api/runner/project:{}/orchestrator-chat",
             "/api/runner/task:{}/{}/orchestrator-chat", "/api/runner/workbench:{}/{}/orchestrator-chat",
+            "/api/runner/project:{}/orchestrator-chat/team-question",
             "/api/runner/project:{}/orchestrator-chat/turns/**", "/api/runner/task:{}/{}/orchestrator-chat/turns/**",
             "/api/runner/workbench:{}/{}/orchestrator-chat/turns/**",
             "/api/runner/project:{}/orchestrator-chat/follow-ups/**", "/api/runner/task:{}/{}/orchestrator-chat/follow-ups/**",

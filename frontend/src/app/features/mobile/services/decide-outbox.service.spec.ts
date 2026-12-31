@@ -4,6 +4,7 @@ import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { DecideListService, DecideQuestionService, type DecideItem, type DecideQuestion } from '../../decide';
+import { DecideQuestionComponent } from '../pages/decide/decide-question/decide-question';
 import { DecideOutboxService } from './decide-outbox.service';
 import { FakeDeviceCopy } from './device-copy.fake';
 import { DeviceCopyStore } from './device-copy.store';
@@ -88,6 +89,28 @@ describe('DecideOutboxService', () => {
     await vi.waitFor(() => expect(outbox.unsent()).toHaveLength(1));
     TestBed.tick();
     expect(outbox.unsent()).toHaveLength(1);
+  });
+
+  it('does not restore a draft when the same question starts waiting again without a revision', () => {
+    const { outbox } = start();
+    const draft = { selected: ['approve'], words: 'Yes, but later.', comment: null };
+    outbox.keepDraft(question, draft);
+    expect(outbox.draftOf({ ...question, item: { ...item, waitingSince: '2026-12-29T10:00:00Z' } })).toBeNull();
+  });
+
+  it('removes a failed answer when the detail confirms another person answered despite a stale list', async () => {
+    const { outbox, questions, load } = start();
+    await load([item]);
+    vi.spyOn(questions, 'send').mockResolvedValue({ kind: 'failed', message: 'Connection lost.' });
+    await outbox.send(question, reply);
+    expect(outbox.find(item.occurrenceId)?.repeatable).toBe(true);
+    vi.spyOn(questions, 'load').mockResolvedValue(null);
+    const fixture = TestBed.createComponent(DecideQuestionComponent);
+    fixture.componentRef.setInput('occurrenceId', item.occurrenceId);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(questions.load).toHaveBeenCalledWith(item);
+    expect(outbox.find(item.occurrenceId)).toBeNull();
   });
 
   it('keeps an entered answer until the question changes', () => {

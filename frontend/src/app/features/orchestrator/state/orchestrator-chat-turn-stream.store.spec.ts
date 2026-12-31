@@ -132,6 +132,30 @@ describe('OrchestratorChatTurnStreamStore', () => {
     expect(activity.pendingContextKeys().has(CONTEXT)).toBe(false);
   });
 
+  it('replays a long answer once after a failed reconnect and a repeated delta', () => {
+    const text = 'Transcript line\n'.repeat(16_384);
+    begin([event(1, 'text.delta', { text: 'Start' })]);
+    hub.reconnect();
+    http.expectOne(request => request.url === EVENTS_URL).flush(null, { status: 503, statusText: 'Offline' });
+    hub.reconnect();
+    const replay = http.expectOne(request => request.url === EVENTS_URL);
+    expect(replay.request.params.get('after')).toBe('1');
+    replay.flush(page([
+      event(1, 'text.delta', { text: 'Start' }),
+      event(2, 'text.completed', { text }),
+      event(3, 'turn.finished', { status: 'completed', replyTurnId: 'reply-1' }),
+    ], 'completed'));
+    expect(ended).toHaveLength(1);
+    expect(ended[0].messages).toEqual([text]);
+    expect(ended[0].draft).toBe('');
+  });
+
+  it('releases the composer when stopped before the first answer text', () => {
+    begin([event(1, 'turn.stopped', { status: 'stopped' })]);
+    expect(ended).toEqual([expect.objectContaining({ status: 'stopped', messages: [], draft: '' })]);
+    expect(activity.pendingContextKeys().has(CONTEXT)).toBe(false);
+  });
+
   it('stops through the stop route and ends on the stopped terminal event', () => {
     begin([event(1, 'text.completed', { text: 'Partial' })]);
 

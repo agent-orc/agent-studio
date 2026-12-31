@@ -13,10 +13,18 @@ internal static class CodingRoutePolicy
         => info.Key ?? (string.IsNullOrEmpty(info.TaskKey) ? info.Id : info.TaskKey);
 
     internal static bool HasHardPin(TaskInfo info)
-        => info.PinMode == "hard" || info.PendingIntent?.UseCardRoute == true;
+        => info.PinMode is "hard" or "strict" || info.PendingIntent?.UseCardRoute == true;
+
+    internal static bool IsPinned(TaskInfo info)
+        => HasHardPin(info) || info.ModelExplicit && !string.IsNullOrWhiteSpace(info.Model);
 
     internal static ModelFallbackInfo? PendingFallback(TaskInfo info)
-        => HasHardPin(info) ? null : info.PendingIntent?.ModelFallback;
+        => IsPinned(info) ? null : info.PendingIntent?.ModelFallback;
+
+    internal static bool HasActivePreference(TaskInfo info, DateTime nowUtc, bool awaitingSession)
+        => !awaitingSession && !IsPinned(info) && PendingFallback(info) is null
+            && info.PreferenceExpiresAt > nowUtc
+            && (info.PreferenceModel is not null || info.PreferenceThinkingLevel is not null);
 
     internal static (string? Cli, string? Model, string? Thinking) RequestedRoute(
         string? cli, string? model, string? thinking, ModelFallbackInfo? pending)
@@ -28,7 +36,7 @@ internal static class CodingRoutePolicy
         var pending = PendingFallback(info);
         var (cli, model, thinking) = RequestedRoute(info.CliType, info.Model, info.ThinkingLevel, pending);
         var hardPin = HasHardPin(info);
-        var preference = pending is null && !hardPin && !awaitingSession && info.PreferenceExpiresAt > nowUtc;
+        var preference = HasActivePreference(info, nowUtc, awaitingSession);
         return new SelectionRequest
         {
             Consumer = SelectionConsumers.Coding,
@@ -42,7 +50,7 @@ internal static class CodingRoutePolicy
                 preference ? info.PreferenceModel ?? model : model,
                 preference ? info.PreferenceThinkingLevel ?? thinking : thinking,
                 hardPin ? SelectionPinMode.Hard : SelectionPinMode.Preference),
-            IsExplicitPin = info.ModelExplicit || awaitingSession || pending is not null,
+            IsExplicitPin = info.ModelExplicit || (awaitingSession && info.PinMode != "auto") || pending is not null,
             Continuation = Continuation(info, lastSession, awaitingSession, startFresh),
             TaskType = info.TaskType,
         };

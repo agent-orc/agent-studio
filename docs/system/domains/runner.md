@@ -1312,6 +1312,8 @@ The quota lease shares fresh readings with other polling daemons on that
 subscription. A changed reset time or lower used share releases the quota
 wait and schedules temporary model refusals for the next probe refresh. The daemon starts
 the probe after receiving server routes in its first capability response.
+The coding daemon publishes new model verdicts on the next claim poll.
+These updates keep the regular probe schedule and the same host acceptance checks.
 A completed host device login invalidates that provider's cached model verdicts
 before the next advertisement; an in-flight probe from the old login cannot
 restore them.
@@ -4130,12 +4132,14 @@ queue write fails. A retry can publish the prompt with that route.
    requested route for admission and lease redelivery. A new explicit follow-up
    clears the previous quota marker after saving its prompt. During cleanup,
    replay reads the stashed intent and ignores that marker.
-2. A pending provider-refusal or quota fallback selects the next attempt's
-   route. Quota and host admission may also switch an eligible preference
-   for one launch. A fallback leaves the card's round choice intact.
+2. An explicit card model takes priority over a queued provider-refusal or
+   quota fallback. For an automatic card, the queued fallback selects the
+   next attempt's route. Quota and host admission may also switch an eligible
+   preference for one launch. A fallback leaves the card's round choice intact.
 3. Until a session is captured on the chosen route at or after the recorded
    time, the card's route takes priority over an older session and temporary
-   preferences. A worker start consumes the prompt only. Worker loss, timeout
+   preferences. With `pinMode: "auto"`, the dial supplies the model and level
+   for that fresh start. A worker start consumes the prompt only. Worker loss, timeout
    with salvage, revocation, a move to Ready and a backend restart all retry
    the same choice. A claim or a ledger row without a session id cannot
    satisfy it. The CLI, model and thinking level must match the saved choice.

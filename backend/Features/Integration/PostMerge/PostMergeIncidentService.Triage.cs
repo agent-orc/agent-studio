@@ -800,9 +800,24 @@ public sealed partial class PostMergeIncidentService
     {
         if (_containsRepair is not null) return _containsRepair(project, cardId, tip);
         var card = _scanner.FindJob(cardId, project.StorageLocation);
-        var integration = card is null ? null : IntegrationVerificationStore.Read(card.FolderPath);
-        return integration is { Sha: { } sha } && Repository(project) is { } root
-            && _git?.IsAncestor(root, sha, tip) == true;
+        if (card is null) return false;
+        var integration = IntegrationVerificationStore.Read(card.FolderPath);
+        var sha = integration is null ? PassedRepairDelivery(card) : integration.Sha;
+        if (sha is null) return false;
+        if (_history is not null) return Contains(project, tip, sha);
+        return Repository(project) is { } root && _git?.IsAncestor(root, sha, tip) == true;
+    }
+
+    // A repair already on develop can reach Human Review without an integration commit.
+    private string? PassedRepairDelivery(TaskInfo card)
+    {
+        if (_attempts is null || card.State is not (TaskStates.HumanReview or TaskStates.Completed or TaskStates.Archive))
+            return null;
+        var attempts = _attempts.GetTaskProjection(TaskIdentity.AuthorityKey(card));
+        var review = AutoReviewStrandingWatchdog.ReviewForCurrentDelivery(
+            attempts.CurrentReviewAttempt, attempts.CurrentRunAttempt);
+        return review is { State: AttemptLifecycleState.Completed, Outcome: ReviewTerminalOutcome.Pass }
+            ? review.TestedResultSha : null;
     }
 
     private static bool EnvelopeMatches(PostMergeRunRecord run, PostMergeRunRecord? reference)
