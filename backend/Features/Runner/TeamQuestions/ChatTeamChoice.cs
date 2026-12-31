@@ -70,8 +70,9 @@ internal static partial class ChatTeamChoice
             return (clean, choices.Count == candidates.Count && candidates.All(c => choices.ContainsKey(c.Member.InstanceId))
                 ? choices : null);
         }
-        catch (JsonException)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
+            // Reading a property name or string with an unpaired surrogate throws InvalidOperationException.
             return (clean, null);
         }
     }
