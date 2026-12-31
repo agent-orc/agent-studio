@@ -1314,6 +1314,50 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
         Assert.Equal(recovers ? null : "routine", receipt.Failure?.SuiteId);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ARestoredCommandNamesTheFailedTestsOfItsReport(bool interrupted)
+    {
+        const string command = "dotnet test a.csproj --no-build";
+        const string test = "Product.Tests.Early.Breaks";
+        var fixture = DurableFixture(routine: command);
+        using var http = fixture.Http;
+        var calls = new List<string>();
+        Task<(int, bool, string)> Execute(string executed, CancellationToken _)
+        {
+            calls.Add(executed);
+            return Task.FromResult((executed == command ? 1 : 0, false, ""));
+        }
+        var worker = DurableWorker(http, calls, executor: Execute,
+            afterCheckpoint: _ => calls.Count == 3 ? throw new InjectedRestart() : Task.CompletedTask,
+            report: executed => executed == command
+                ? FullCheckReport.Pack("a", [new("Product.Tests.Early", test + "(value: 1)", "failed", 1, "Early error")]) : null);
+        await Assert.ThrowsAsync<InjectedRestart>(() => worker.ExecuteJournalAsync(fixture.Journal, default));
+        Assert.Equal(["build", command, command + $" --filter \"FullyQualifiedName~{test}\""], calls);
+        var saved = worker.ReadJournal().Checkpoint!;
+        if (interrupted)
+        {
+            // The process ended after the command result was saved and before its verdict was.
+            var path = Path.Combine(_root, "durable", ".post-merge-journal.json");
+            var document = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(path))!;
+            document["inFlight"] = true;
+            document["checkpoint"] = null;
+            File.WriteAllText(path, document.ToJsonString());
+        }
+
+        await DurableWorker(http, calls, executor: Execute).ExecuteJournalAsync(null, default);
+
+        Assert.Equal(3, calls.Count);
+        var receipt = Assert.Single(new PostMergeRunStore(fixture.StoreRoot).Read("PROJ-002").Runs);
+        var verdict = Assert.Single(receipt.Verdicts, verdict => verdict.Command == command);
+        Assert.Equal("Early error", verdict.FailureMessages![test]);
+        Assert.Equal([test], interrupted ? verdict.FailedTests : verdict.FlakyTests);
+        Assert.Equal(interrupted ? "inconclusive" : "green", receipt.Status);
+        if (!interrupted)
+            Assert.Equal(JsonSerializer.Serialize(saved.TestVerdicts), JsonSerializer.Serialize(receipt.TestVerdicts));
+    }
+
     [Fact]
     public async Task InterruptedRunWithShardsDeliversTheResultsOfItsFinishedCommands()
     {
@@ -1573,11 +1617,11 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
         Func<CancellationToken, Task>? afterCheckpoint = null, Func<CancellationToken, Task>? afterTerminal = null,
         Func<string, CancellationToken, Task<(int ExitCode, bool TimedOut, string Output)>>? executor = null,
         TimeProvider? clock = null, TextWriter? output = null, Action<string, CancellationToken>? beforeDigestEntry = null,
-        Func<string, TestMemoryEvidence?>? memory = null)
+        Func<string, TestMemoryEvidence?>? memory = null, Func<string, FullCheckReport?>? report = null)
         => new(new("demo", Path.Combine(_root, "durable"), "http://test/", "develop", "origin", "unused",
             "window", 1, TimeSpan.Zero, 1, [], false), output ?? TextWriter.Null, clock ?? new FixedClock(), http, () => new(0, 0))
         {
-            CommandMemoryProbe = memory,
+            CommandMemoryProbe = memory, CommandReportProbe = report,
             CommandExecutor = executor ?? ((command, _) => { executed.Add(command); return Task.FromResult((0, false, "")); }),
             AfterCheckpoint = afterCheckpoint, AfterTerminalPrepared = afterTerminal, BeforeDigestEntry = beforeDigestEntry,
             ReceiptDelay = (_, _) => Task.CompletedTask,

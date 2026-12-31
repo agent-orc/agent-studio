@@ -1112,6 +1112,15 @@ method names without theory display arguments and a focused filter that retains
 the original exclusions. Each failed method repeats once; a method that recovers
 is flaky and a method that fails twice remains red. Other suite kinds, or output
 that cannot form a safe focused filter, repeat the original suite command once.
+The runner keeps only the last 2 MB of a command's output, so an early failure
+can be missing there. It therefore combines the names found in the output with
+the failed tests of the command's TRX report (AGT-5721), as class name plus
+method name, and takes the first error from the report when the output has no
+failure block for the test. The original command is repeated when neither source
+names a test, when more than 64 tests failed, or when the report has a failed
+test whose custom display name hides the method. The run log then says why
+in one line that starts with `post-merge repeats the whole command:`. The report
+is part of the command checkpoint, so a restarted run uses the same names.
 Build and prepare failures remain blocking. Active test quarantines retain their
 existing exemption.
 
@@ -1121,7 +1130,7 @@ Recovered tests do not make develop red, including when other tests stay red.
 `/api/develop-states` exposes the latest terminal run's `flakyCount` and
 `mostFlakyTests14Days`, ordered by the number of distinct runs per test. Flaky
 occurrences are persisted for 14 days independently of the 512-receipt limit.
-Names are available for recognized .NET and Vitest console failures; an unnamed
+Names are available for recognized .NET failures and Vitest console failures; an unnamed
 suite recovery is reported in the receipt reason without inventing a test name.
 Receipts also record the admission sample as `startLoadPerCore` and
 `startOccupiedSlots`, including on a red result. This is a start snapshot, not
