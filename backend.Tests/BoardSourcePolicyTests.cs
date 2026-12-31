@@ -254,6 +254,30 @@ public sealed class BoardSourcePolicyTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Overlapping_missing_response_clears_the_live_board_only_if_requested_later(bool missingRequestedLast)
+    {
+        var handler = new StubHandler();
+        var reader = Reader(handler, new FakeTimeProvider(Start));
+        var live = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var missing = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        handler.Pending = missingRequestedLast ? live.Task : missing.Task;
+        var first = reader.ReadAsync("P", default);
+        handler.Pending = missingRequestedLast ? missing.Task : live.Task;
+        var second = reader.ReadAsync("P", default);
+
+        live.SetResult(Answer(Model(0, ServerCard("A-1", TaskStates.Ready))));
+        var published = await (missingRequestedLast ? first : second);
+        Assert.NotNull(published);
+        missing.SetResult(new HttpResponseMessage(System.Net.HttpStatusCode.NotFound));
+
+        var result = await (missingRequestedLast ? second : first);
+        Assert.Same(missingRequestedLast ? null : published, result);
+        Assert.Same(result, reader.Cached("P"));
+    }
+
+    [Theory]
     [InlineData("{")]
     [InlineData("{}")]
     [InlineData("""{"lanes":[{"cards":null}]}""")]

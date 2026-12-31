@@ -269,6 +269,8 @@ public sealed class TaskServerBoardReader(TaskServerBoardClient client, TimeProv
     {
         public BoardReadModelResponse? Model;
         public long Revision;
+        public long LastStartedRequest;
+        public long LastPublishedRequest;
     }
 
     private readonly ConcurrentDictionary<string, ProjectBoard> _models = new(StringComparer.OrdinalIgnoreCase);
@@ -311,10 +313,12 @@ public sealed class TaskServerBoardReader(TaskServerBoardClient client, TimeProv
         var board = _models.GetOrAdd(project, static _ => new ProjectBoard());
         BoardReadModelResponse? cached;
         long revision;
+        long request;
         lock (board)
         {
             cached = board.Model;
             revision = board.Revision;
+            request = ++board.LastStartedRequest;
         }
         var read = await client.GetBoardAsync(project, cached?.ETag, ct);
         if (read.Status == TaskServerBoardReadStatus.NotModified && cached is null)
@@ -327,13 +331,17 @@ public sealed class TaskServerBoardReader(TaskServerBoardClient client, TimeProv
             // project. A later independent read can follow a server restore.
             if (board.Revision != revision)
             {
-                var newer = read.Model is { } incoming && board.Model is { } current
-                    && incoming.ProjectId == current.ProjectId && incoming.Generation > current.Generation;
+                // A 404 has no generation. Only a later request can clear a published board.
+                var newer = read.Status == TaskServerBoardReadStatus.ProjectMissing
+                    ? request > board.LastPublishedRequest
+                    : read.Model is { } incoming && board.Model is { } current
+                        && incoming.ProjectId == current.ProjectId && incoming.Generation > current.Generation;
                 if (!newer) return board.Model;
             }
 
             board.Model = read.Model;
             board.Revision++;
+            board.LastPublishedRequest = Math.Max(board.LastPublishedRequest, request);
             return board.Model;
         }
     }
