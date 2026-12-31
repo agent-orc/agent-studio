@@ -558,6 +558,9 @@ public sealed class RemoteRunnerDaemon
         await _resultsWrite.RefreshIfDueAsync(AdmissionClock, shutdown);
         _resultsWrite.Changed();
         CheckCodingCapacity(OccupiedCodingSlots(), lastLoadDecision?.Throttle == true);
+        // Read before taking the snapshot so a verdict arriving during the send
+        // still triggers a fresh advertisement on the next claim poll.
+        var advertisedModelSequence = RunnerModelAcceptanceProbe.Shared.Sequence;
         await CapabilityAdvertisementRecovery.ExecuteAsync(
             "capability advertisement",
             async ct =>
@@ -803,9 +806,13 @@ public sealed class RemoteRunnerDaemon
                 await _resultsWrite.RefreshIfDueAsync(AdmissionClock, shutdown);
                 if (_resultsWrite.Changed())
                     nextCapabilityAdvertisement = DateTime.MinValue;
-                if (DateTime.UtcNow >= nextCapabilityAdvertisement)
+                var modelSequence = RunnerModelAcceptanceProbe.Shared.Sequence;
+                var refreshDue = DateTime.UtcNow >= nextCapabilityAdvertisement;
+                if (refreshDue || modelSequence != advertisedModelSequence)
                 {
-                    await RunnerCapabilityProbe.RefreshDueCanariesAsync(_options, _client, _log, shutdown);
+                    // Publishing new evidence must not start another round of paid probes.
+                    if (refreshDue)
+                        await RunnerCapabilityProbe.RefreshDueCanariesAsync(_options, _client, _log, shutdown);
                     var capabilityTelemetry = TakeTelemetry();
                     var generation = ++capabilityGeneration;
                     await CapabilityAdvertisementRecovery.ExecuteAsync(
@@ -836,8 +843,12 @@ public sealed class RemoteRunnerDaemon
                         TimeSpan.FromSeconds(_options.ServerRequestTimeoutSeconds),
                         _log,
                         shutdown);
-                    if (_options.Role == "coding") modelProbes.Start();
-                    nextCapabilityAdvertisement = DateTime.UtcNow.AddMinutes(1);
+                    advertisedModelSequence = modelSequence;
+                    if (refreshDue)
+                    {
+                        if (_options.Role == "coding") modelProbes.Start();
+                        nextCapabilityAdvertisement = DateTime.UtcNow.AddMinutes(1);
+                    }
                 }
                 // Record the attempt before entering any claim-path HTTP call.
                 // A request which never returns must still count as the last

@@ -809,11 +809,11 @@ public sealed partial class ScenarioContext : IDisposable
         // "<fixture>/claude" as the provider's configuration directory.
         var path = Path.Combine(directory, "bin", "claude");
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        await File.WriteAllTextAsync(path, """
+        await File.WriteAllTextAsync(path, $$$$"""
             #!/bin/sh
             set -eu
             if [ "${1:-}" = "--version" ]; then
-              printf 'scenario-coding-agent 1.0.0\n'
+              printf '{{{{ClaudeCliRelease.Release56MinimumVersion}}}} (Claude Code)\n'
               exit 0
             fi
             if [ "${1:-}" = "auth" ]; then
@@ -822,7 +822,12 @@ public sealed partial class ScenarioContext : IDisposable
             fi
             # The daemon also sends short requests to check the sign-in and each configured model.
             case "${JOB_RESULTS_DIR:-}" in
-              ""|*/.provider-real-probe/*|*/.model-acceptance-probe/*) printf 'OK\n'; exit 0 ;;
+              */.model-acceptance-probe/*)
+                # Version-gated Claude routes require observed usage for the requested model.
+                while [ "$#" -gt 0 ] && [ "$1" != "--model" ]; do shift; done
+                printf '{"type":"result","result":"OK","modelUsage":{"%s":{"inputTokens":1,"outputTokens":1}}}\n' "$2"
+                exit 0 ;;
+              ""|*/.provider-real-probe/*) printf 'OK\n'; exit 0 ;;
             esac
             while [ ! -f "$(dirname "$0")/../release" ]; do
               sleep 0.05
