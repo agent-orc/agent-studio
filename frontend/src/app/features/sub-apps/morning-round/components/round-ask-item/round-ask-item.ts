@@ -29,8 +29,6 @@ export class RoundAskItemComponent {
   readonly ask = input.required<RoundAsk>();
   /** A proposed handover can still be taken. */
   readonly open = input.required<boolean>();
-  /** Asked on the start page, for the whole team. */
-  readonly team = input.required<boolean>();
   readonly context = input.required<SourceContext>();
   readonly goOn = output<Continued>();
 
@@ -58,11 +56,6 @@ export class RoundAskItemComponent {
     const { reply, state } = this.ask();
     return reply && state === 'answered' && this.open() ? handoverOfferEvent(reply, [], { source: reply.id, start: 1, end: 1 }) : null;
   });
-  protected readonly offerLabel = computed(() => {
-    const to = this.ask().reply?.handover;
-    return this.team() ? `Ask ${to?.toName ?? to?.toHandle ?? 'the colleague'}` : this.offer()?.options[0].label;
-  });
-
   protected takeOffer(): void {
     const offer = this.offer();
     const reply = this.ask().reply;
