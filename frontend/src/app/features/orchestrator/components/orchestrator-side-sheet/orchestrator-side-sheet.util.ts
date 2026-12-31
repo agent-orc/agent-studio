@@ -29,7 +29,7 @@ import type { StatusTone } from '@studio/ui/components/status-indicator/status-i
  * the browser image cache. Without this dedup, the user would see the
  * bubble briefly duplicate during that pre-decode window.
  *
- * Match strategy: walk local user turns newest-to-oldest and pair each
+ * Only match rows appended after the send. Pair each local turn, newest first,
  * with the newest unmatched server user turn that has the same text and
  * the same number of attachments. Pairing is greedy and one-shot so
  * sending the same message twice in a row only suppresses one copy per
@@ -37,16 +37,17 @@ import type { StatusTone } from '@studio/ui/components/status-indicator/status-i
  */
 export function suppressLocalDuplicates(
   server: readonly OrchestratorChatTurn[],
-  local: readonly (OrchestratorChatTurn & { localAttachments?: { alt: string; previewUrl: string }[] })[]
+  local: readonly OptimisticOrchestratorChatTurn[]
 ): OrchestratorChatTurn[] {
   if (local.length === 0) return [...server];
-  const localUsers = local.filter((t) => t.role === 'user');
+  const localUsers = local.filter(t => t.role === 'user' && (!t.errorMessage || t.streamId));
   if (localUsers.length === 0) return [...server];
   const suppress = new Set<string>();
-  for (const lt of localUsers) {
+  for (const lt of localUsers.reverse()) {
     const ltAttCount = lt.localAttachments?.length ?? lt.attachments?.length ?? 0;
     for (let i = server.length - 1; i >= 0; i--) {
       const st = server[i];
+      if (st.id === lt.afterTurnId) break;
       if (suppress.has(st.id)) continue;
       if (st.role !== 'user') continue;
       if ((st.text ?? '') !== (lt.text ?? '')) continue;
@@ -61,6 +62,9 @@ export function suppressLocalDuplicates(
 
 export type OptimisticOrchestratorChatTurn = OrchestratorChatTurn & {
   pending?: boolean;
+  afterTurnId?: string;
+  streamId?: string;
+  storedReplyId?: string;
   localAttachments?: { alt: string; previewUrl: string }[];
 };
 
@@ -299,18 +303,19 @@ export function buildOrchestratorConversationEvents(
 }
 
 /**
- * Local turns once a streamed turn ended and the history was read again. The
- * stored transcript now holds the exchange, so they go; a turn that failed
- * without a stored reply keeps the question with its error instead.
+ * Only settle the question accepted for this stream. Keep it until a history
+ * read contains the stored reply, even across a disconnect or a thread switch.
  */
 export function settleLocalTurns(
   turn: LiveChatTurn,
   localTurns: readonly OptimisticOrchestratorChatTurn[],
 ): OptimisticOrchestratorChatTurn[] {
-  if (turn.status !== 'failed' || turn.replyTurnId) return [];
-  const message = turn.error?.trim() || 'The chat turn failed.';
-  return localTurns.map(local => local.role === 'user' && !local.errorMessage
-    ? { ...local, pending: false, errorMessage: message } : local);
+  return localTurns.flatMap(local => {
+    if (local.streamId !== turn.turnId) return [local];
+    if (turn.replyTurnId) return [{ ...local, pending: false, storedReplyId: turn.replyTurnId }];
+    if (turn.status !== 'failed') return [];
+    return [{ ...local, pending: false, errorMessage: turn.error?.trim() || 'The chat turn failed.' }];
+  });
 }
 
 /**
