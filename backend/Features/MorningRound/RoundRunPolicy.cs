@@ -160,11 +160,11 @@ internal static class RoundRunPolicy
         => last is null || current.Count != last.Values.Count
             || current.Any(entry => !last.Values.TryGetValue(entry.Key, out var before) || before != entry.Value);
 
-    /// <summary>Each author may also be asked for an objection when the chief of staff participates.</summary>
-    internal static RoundRunPlan Plan(IReadOnlyList<RoundMemberBudget> members)
+    /// <summary>An objection needs the chief of staff in the run and another author that day.</summary>
+    internal static RoundRunPlan Plan(IReadOnlyList<RoundMemberBudget> members, bool hasOtherAuthor = false)
     {
         var perMember = RoundOccurrence.SessionTokens;
-        if (members.Any(member => member.RoleId == RoundTeam.ChiefOfStaff))
+        if ((members.Count >= 2 || hasOtherAuthor) && members.Any(member => member.RoleId == RoundTeam.ChiefOfStaff))
             perMember += RoundOccurrence.ObjectionTokens;
         return new(members.Select(member => member.InstanceId).ToArray(), members.Count * perMember,
             members.Sum(member => member.TokensLeft), members, members.Any(member => member.TokensLeft < perMember));

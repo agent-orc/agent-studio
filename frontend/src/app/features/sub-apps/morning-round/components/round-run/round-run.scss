@@ -61,24 +61,47 @@
   grid-template-columns: minmax(0, 1fr);
   gap: var(--studio-spacing-1);
   padding: var(--studio-spacing-3);
-  border: 1px solid var(--studio-border);
-  border-radius: var(--studio-mobile-radius);
-  background: var(--studio-bg-surface);
   color: var(--studio-fg);
   font-variant-numeric: tabular-nums;
   font-family: inherit;
   font-size: var(--studio-font-size-md);
   line-height: 1.4;
   text-align: start;
-  cursor: pointer;
 
-  &:hover:not(:disabled) {
+  .btn {
+    margin-block-start: var(--studio-spacing-1);
+    white-space: normal;
+    line-height: 1.4;
+  }
+}
+
+.choice--action {
+  position: relative;
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-mobile-radius);
+  background: var(--studio-bg-surface);
+
+  &:has(:focus-visible) { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
+  &:hover:has(:enabled) {
     border-color: var(--studio-accent);
     background: var(--studio-bg-hover);
   }
+}
 
-  &:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: 2px; }
-  &:disabled { cursor: default; }
+.choice__start {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  text-align: start;
+
+  // Only an ordinary start extends over the balances.
+  &:enabled::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    cursor: pointer;
+  }
 }
 
 .choice__name {

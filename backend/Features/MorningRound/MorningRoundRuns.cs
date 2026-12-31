@@ -54,7 +54,7 @@ internal sealed class MorningRoundRuns(RoundRunStore store, MorningRoundService 
     internal async Task<RoundStart> PlanAsync(ProjectRecord project, RoundRunRequest? request, CancellationToken ct)
     {
         var (members, refusal) = await SelectAsync(project, request, ct);
-        return refusal is not null ? new(null, refusal) : new(null, null, RoundRunPolicy.Plan(Balances(project, members)));
+        return refusal is not null ? new(null, refusal) : new(null, null, Plan(project, members, rounds.Today(project)));
     }
 
     internal async Task<RoundStart> StartAsync(ProjectRecord project, RoundRunRequest? request, string person, CancellationToken ct)
@@ -68,7 +68,7 @@ internal sealed class MorningRoundRuns(RoundRunStore store, MorningRoundService 
             var (members, refusal) = await SelectAsync(project, request, ct);
             if (refusal is not null) return new(null, refusal);
             if (members.Count == 0) return new(null, NothingToRun);
-            var plan = RoundRunPolicy.Plan(Balances(project, members));
+            var plan = Plan(project, members, today);
             var overLimit = request!.AllowOverLimit == true;
             if (plan.RequiresConfirmation && !overLimit) return new(null, OverLimit, plan);
             var run = RoundRunPolicy.New("manual-" + Guid.NewGuid().ToString("N")[..12], today, Now, RoundStartedBy.Person(person), overLimit, members);
@@ -220,6 +220,14 @@ internal sealed class MorningRoundRuns(RoundRunStore store, MorningRoundService 
             default:
                 return ([], InvalidScope);
         }
+    }
+
+    private RoundRunPlan Plan(ProjectRecord project, IReadOnlyList<TeamMemberActivationV1> members, DateOnly day)
+    {
+        var balances = Balances(project, members);
+        var hasOtherAuthor = balances is [{ RoleId: RoundTeam.ChiefOfStaff } chief]
+            && Texts(project, day).Any(author => author.InstanceId != chief.InstanceId);
+        return RoundRunPolicy.Plan(balances, hasOtherAuthor);
     }
 
     private RoundMemberBudget[] Balances(ProjectRecord project, IReadOnlyList<TeamMemberActivationV1> members)

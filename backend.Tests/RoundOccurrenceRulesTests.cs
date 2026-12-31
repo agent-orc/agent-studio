@@ -173,6 +173,18 @@ public sealed class RoundOccurrenceRulesTests
         static StoredRoundRun Ask(RoundObjectionFacts facts, int minutes = 33) => RoundRunPolicy.WithObjections(Texts(), facts, SevenInBerlin.AddMinutes(minutes));
     }
 
+    [Theory]
+    [InlineData(13_499, true)]
+    [InlineData(13_500, false)]
+    [InlineData(16_999, false)]
+    public void The_chief_alone_needs_only_a_report_when_there_is_no_other_text(long left, bool confirm)
+    {
+        var chief = new RoundMemberBudget("c", RoundTeam.ChiefOfStaff, left);
+        var plan = RoundRunPolicy.Plan([chief]);
+        Assert.Equal(13_500, plan.EstimatedTokens);
+        Assert.Equal(confirm, plan.RequiresConfirmation);
+    }
+
     [Fact]
     public void A_run_with_the_chief_of_staff_is_expected_to_ask_for_objections()
     {

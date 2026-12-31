@@ -9,27 +9,39 @@
       @if (choice.entry === 'nothing') {
         <p class="menu__none" [attr.data-testid]="'round-run-none-' + choice.scope">{{ choice.scope === 'changed' ? 'No figures changed since the last reports.' : 'No member can write a report now.' }}</p>
       } @else {
-        <button type="button" class="choice" [attr.data-testid]="'round-run-' + choice.scope" [disabled]="!isChoice(choice.entry) || !!starting()"
-                [appPendingButton]="starting() === choice.scope" pendingLabel="Starting" (click)="isChoice(choice.entry) && start(choice.entry)">
-          <b class="choice__name">{{ choice.scope === 'changed' ? 'Only new figures' : 'All six' }}</b>
-          @if (isChoice(choice.entry)) {
-            <small class="choice__cost">About {{ choice.entry.estimate.toLocaleString('en-US') }} tokens each</small>
-            <span class="balances">
+        @let title = choice.scope === 'changed' ? 'Only new figures' : 'All six';
+        @let plan = isChoice(choice.entry) ? choice.entry : null;
+        <div class="choice" [class.choice--action]="!plan?.overLimit" [attr.data-testid]="'round-run-' + choice.scope">
+          @if (plan?.overLimit) {
+            <b class="choice__name">{{ title }}</b>
+          } @else {
+            <button type="button" class="choice__start" [attr.data-testid]="'round-run-start-' + choice.scope" [disabled]="!plan || !!starting()"
+                    [attr.aria-describedby]="plan ? 'round-balances-' + choice.scope : null"
+                    [appPendingButton]="starting() === choice.scope" pendingLabel="Starting" (click)="plan && start(plan)">
+              <b class="choice__name">{{ title }}</b>
+            </button>
+          }
+          @if (plan) {
+            <small class="choice__cost">About {{ plan.estimate.toLocaleString('en-US') }} tokens each</small>
+            <span class="balances" [id]="'round-balances-' + choice.scope">
               <span class="balances__heading">Weekly tokens left</span>
               @for (member of choice.balances; track member.id) {
-                <span class="balance" [class.low]="member.missing">
+                <span class="balance" [attr.data-testid]="'round-run-balance-' + choice.scope + '-' + member.id" [class.low]="member.missing">
                   <span>{{ member.name }}@if (member.missing) { needs {{ member.missing }} more}</span>
                   <span>{{ member.left }}</span>
                 </span>
               }
             </span>
-            @if (choice.entry.overLimit) {
-              <strong class="low">Confirm this run to exceed the weekly budget once.</strong>
+            @if (plan.overLimit) {
+              <button type="button" class="btn" [attr.data-testid]="'round-run-confirm-' + choice.scope" [disabled]="!!starting()"
+                      [appPendingButton]="starting() === choice.scope" pendingLabel="Starting" (click)="start(plan)">
+                Exceed weekly budget once for {{ choice.scope === 'changed' ? 'new figures' : 'all six' }}
+              </button>
             }
           } @else {
             <small class="choice__cost">Counting the tokens</small>
           }
-        </button>
+        </div>
       }
     }
   </div>

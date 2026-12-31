@@ -316,7 +316,7 @@ test.describe('listening', () => {
     await listen(page, 0).click();
     await expect.poll(() => sounding(page)).toBe(1);
     await page.getByTestId('round-run').click();
-    await page.getByTestId('round-run-changed').click();
+    await page.getByTestId('round-run-start-changed').click();
     await expect(page.getByTestId('round-player')).toHaveCount(0);
     await expect(page.getByTestId('member-play')).toHaveCount(0);
     expect(await sounding(page)).toBe(0);
@@ -333,7 +333,7 @@ test.describe('listening', () => {
     const reads = () => traffic.sent.filter(request => request.path.endsWith('/morning-round/speech')).length;
     expect(reads()).toBe(1);
     await page.getByTestId('round-run').click();
-    await page.getByTestId('round-run-changed').click();
+    await page.getByTestId('round-run-start-changed').click();
     await expect(page.getByTestId('round-player')).toHaveCount(0);
     server.runs = [run(['written', 'written', 'written', 'failed', 'running', 'waiting'])];
     await expect(page.getByTestId('round-board-times')).toHaveText('Writing, 4 of 6 done', { timeout: 10_000 });
@@ -362,15 +362,23 @@ test.describe('"Run again"', () => {
   test('a short screen scrolls the balances with the keyboard and returns focus on Escape', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 480 });
     const traffic = await mockRound(page);
-    await mockBoard(page);
+    const server = await mockBoard(page);
     await openRound(page);
     const trigger = page.getByTestId('round-run');
     const menu = page.getByTestId('round-run-menu');
     await trigger.click();
-    await expect(page.getByTestId('round-run-all')).toContainText('Confirm this run');
+    const all = page.getByTestId('round-run-all');
+    await expect(all).toContainText('Casey needs 12,000 more');
     await expect(menu).toBeFocused();
+    const confirm = page.getByTestId('round-run-confirm-all');
+    await all.getByText('All six', { exact: true }).click();
+    await expect(confirm).not.toBeInViewport();
+    await page.getByTestId('round-run-balance-all-TMI-2').click();
+    expect(server.started).toEqual([]);
+    await menu.focus();
     await page.keyboard.press('End');
     await expect.poll(() => menu.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+    await expect(confirm).toBeInViewport({ ratio: 1 });
     await page.keyboard.press('Home');
     await expect.poll(() => menu.evaluate(el => el.scrollTop)).toBe(0);
     await page.keyboard.press('Escape');
@@ -397,7 +405,7 @@ test.describe('"Run again"', () => {
     await expect(page.getByTestId('round-run-menu')).toHaveCount(0);
 
     await page.getByTestId('round-run').click();
-    await changed.click();
+    await page.getByTestId('round-run-start-changed').click();
     await expect(page.getByTestId('round-run')).toHaveText('Running');
     expect(server.started).toEqual([{ scope: 'changed' }]);
     await expect(page.getByTestId('round-board-times')).toHaveText('Writing, 0 of 6 done');
@@ -423,12 +431,12 @@ test.describe('"Run again"', () => {
     await expect(page.getByTestId('round-run-none-changed')).toHaveText('No figures changed since the last reports.');
     const all = page.getByTestId('round-run-all');
     await expect(all).toContainText('About 17,000 tokens each');
-    await expect(all).toContainText('Confirm this run');
+    await expect(page.getByTestId('round-run-confirm-all')).toHaveAccessibleName('Exceed weekly budget once for all six');
     await expect(all).toContainText('Casey needs 12,000 more');
     await expect(all).toContainText('5,000');
     expect(server.started).toEqual([]);
     await capture(page, 'budget-1440--light');
-    await page.getByTestId('round-run-all').click();
+    await page.getByTestId('round-run-confirm-all').click();
     await expect(page.getByTestId('round-run')).toHaveText('Running');
     expect(server.started).toEqual([{ scope: 'members', instanceIds: budgets.map(row => row.instanceId), allowOverLimit: true }]);
   });
@@ -439,11 +447,12 @@ test.describe('"Run again"', () => {
       instanceIds: ['TMI-5', 'TMI-6'], memberBudgets: [{ ...budgets[4], tokensLeft: 8_000 }, budgets[5]], requiresConfirmation: true } } });
     await openRound(page);
     await page.getByTestId('round-run').click();
-    await page.getByTestId('round-run-changed').click();
-    await expect(page.getByTestId('round-run-changed')).toContainText('Confirm this run');
+    await page.getByTestId('round-run-start-changed').click();
+    await expect(page.getByTestId('round-run-confirm-changed')).toHaveAccessibleName('Exceed weekly budget once for new figures');
+    await expect(page.getByTestId('round-run-menu')).toBeFocused();
     await expect(page.getByTestId('round-run-changed')).toContainText('Riley needs 5,500 more');
     server.start = { status: 503, body: { errorCode: 'studio-starting', error: 'Studio is still starting. Try again in a minute.' } };
-    await page.getByTestId('round-run-changed').click();
+    await page.getByTestId('round-run-confirm-changed').click();
     await expect(page.getByTestId('round-run-message')).toHaveText('Studio is still starting. Try again in a minute.');
     await expect(page.getByTestId('round-run-menu')).toHaveCount(0);
     await expect(page.getByTestId('round-run')).toHaveText('Run again');
@@ -555,7 +564,7 @@ for (const [width, options] of [[1440, DESKTOP], [390, PHONE]] as const) {
         await tile(page, 3).getByTestId('member-stop').click();
         await page.setViewportSize(options.viewport);
         await page.getByTestId('round-run').click();
-        await expect(page.getByTestId('round-run-all')).toContainText('Confirm this run');
+        await expect(page.getByTestId('round-run-confirm-all')).toHaveAccessibleName('Exceed weekly budget once for all six');
         await expect(page.getByTestId('round-run-all')).toBeInViewport({ ratio: 1 });
         await expect(page.getByTestId('round-run-menu')).toBeFocused();
         await expectNoHorizontalOverflow(page, `menu ${width} px`);

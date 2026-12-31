@@ -22,11 +22,11 @@ function plan(left: number): RoundPlan {
 }
 
 describe('RoundRunComponent', () => {
-  function render() {
-    const start = vi.fn().mockResolvedValueOnce({ kind: 'over-limit', plan: plan(5000) }).mockResolvedValue({ kind: 'done' });
+  function render(initial = plan(14_000), revised = plan(5000)) {
+    const start = vi.fn().mockResolvedValueOnce({ kind: 'over-limit', plan: revised }).mockResolvedValue({ kind: 'done' });
     const project = signal('first');
     const board = {
-      plan: async (scope: RoundScope) => scope === 'all' ? { kind: 'done', value: plan(14_000) } : { kind: 'nothing' },
+      plan: async (scope: RoundScope) => scope === 'all' ? { kind: 'done', value: initial } : { kind: 'nothing' },
       start, run: signal(null),
     };
     TestBed.configureTestingModule({ providers: [
@@ -35,39 +35,59 @@ describe('RoundRunComponent', () => {
     const fixture = TestBed.createComponent(RoundRunComponent);
     fixture.componentRef.setInput('seats', [seat]);
     fixture.detectChanges();
-    const button = (id: string) => fixture.nativeElement.querySelector(`[data-testid="round-run${id}"]`) as HTMLButtonElement;
+    const element = (id: string) => fixture.nativeElement.querySelector(`[data-testid="round-run${id}"]`) as HTMLElement;
     const press = async (id: string) => {
-      button(id).click();
+      element(id).click();
       await fixture.whenStable();
     };
-    return { fixture, button, press, project, start };
+    return { fixture, element, press, project, start };
   }
 
   it('updates the balance in place after a refusal and confirms only the names shown', async () => {
-    const { button, press, start } = render();
+    const { element, press, start } = render();
     await press('');
-    const all = button('-all');
-    const balance = all.querySelector('.balance');
-    expect(balance?.textContent).toContain('14,000');
-    await press('-all');
+    const balance = element('-balance-all-m1');
+    expect(balance.textContent).toContain('14,000');
+    await press('-start-all');
     expect(start).toHaveBeenCalledWith('all', null);
-    expect(button('-all').querySelector('.balance')).toBe(balance);
-    expect(balance?.textContent).toContain('Casey needs 8,500 more');
-    expect(all.textContent).toContain('Confirm this run');
-    await press('-all');
+    expect(element('-balance-all-m1')).toBe(balance);
+    expect(balance.textContent).toContain('Casey needs 8,500 more');
+    balance.click();
+    expect(start).toHaveBeenCalledTimes(1);
+    await press('-confirm-all');
     expect(start).toHaveBeenLastCalledWith('all', ['m1']);
-    expect(button('-all')).toBeNull();
+    expect(element('-all')).toBeNull();
+  });
+
+  it('moves each existing balance with its member when the revised plan changes the order', async () => {
+    const other = { instanceId: 'm2', roleId: ROUND_ROLES[2].id, tokensLeft: 21_000 };
+    const initial = plan(14_000);
+    const revised = plan(5000);
+    const { element, press } = render(
+      { ...initial, instanceIds: ['m1', 'm2'], memberBudgets: [...initial.memberBudgets, other], estimatedTokens: 27_000, tokensLeft: 35_000 },
+      { ...revised, instanceIds: ['m2', 'm1'], memberBudgets: [other, ...revised.memberBudgets], estimatedTokens: 27_000, tokensLeft: 26_000 },
+    );
+    await press('');
+    const first = element('-balance-all-m1');
+    const second = element('-balance-all-m2');
+    expect(first.nextElementSibling).toBe(second);
+    await press('-start-all');
+    expect(element('-balance-all-m2')).toBe(second);
+    expect(second.nextElementSibling).toBe(first);
+    expect(first.textContent).toContain('Casey needs 8,500 more');
   });
 
   it('does not show a new occupant as the writer of an earlier plan', async () => {
-    const { fixture, button, press, project } = render();
+    const { fixture, element, press, project } = render();
     await press('');
+    const balance = element('-balance-all-m1');
     fixture.componentRef.setInput('seats', [{ ...seat, member: { state: 'ready', value: { id: 'm2', name: 'Alex' } } }]);
     await fixture.whenStable();
-    expect(button('-all').textContent).toContain(role.title);
-    expect(button('-all').textContent).not.toContain('Alex');
+    expect(element('-balance-all-m1')).toBe(balance);
+    expect(balance.textContent).toContain(role.title);
+    expect(element('-all').textContent).not.toContain('Alex');
     project.set('second');
     await fixture.whenStable();
-    expect(button('-all')).toBeNull();
+    expect(element('-all')).toBeNull();
   });
 });

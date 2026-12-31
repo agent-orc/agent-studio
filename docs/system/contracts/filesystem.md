@@ -495,7 +495,9 @@ member keeps its own objection until it is asked again.
 settings and each selected member in a plan. The balance uses the member's saved weekly
 allowance minus this week's usage, floored at zero. The plan's `tokensLeft`
 sums those balances. `estimatedTokens` includes 13,500 per report plus 3,500 per
-author when the chief of staff participates. `requiresConfirmation` is true if
+author when the chief of staff participates and at least two members would have
+reports today. A report already on file from another current member counts.
+`requiresConfirmation` is true if
 any individual balance falls short, even when the sum covers the run. These
 fields replace `tokenLimit` and `tokensUsedToday` in clients that displayed them.
 
@@ -514,7 +516,7 @@ project answers 404 `not-found` and an unreadable file 500 `round-unreadable`.
 |---|---|
 | `GET /settings` | `{enabled, days, start, memberBudgets, nextRunUtc}` |
 | `PUT /settings` with `{enabled, days, start}` | The settings as above; 400 `invalid-settings` when a field is missing or unknown. Switching off ends the sessions that have not started with `round-switched-off` |
-| `POST /runs/plan` with `{scope, instanceIds?}` | `{instanceIds, estimatedTokens, tokensLeft, memberBudgets, requiresConfirmation}`; it starts nothing. With the chief of staff the estimate includes the objections |
+| `POST /runs/plan` with `{scope, instanceIds?}` | `{instanceIds, estimatedTokens, tokensLeft, memberBudgets, requiresConfirmation}`; it starts nothing. The estimate includes possible objections as described under weekly balances |
 | `POST /runs` with `{scope, instanceIds?, allowOverLimit?}` | 202 `{runId}` |
 | `GET /runs?limit=20` | The runs, newest first; `limit` is 1 to 100. `tokens` counts all sessions. `objectionSessions` lists those after the texts like `members`, with `step` (`objection` or `proof`) and the state `waiting`, `running`, `objected`, `none` or `failed`; `objections` is their result. Both are absent in a run that asked nobody |
 | `GET /skills` | The seven skills, the shared one first. `changedAtUtc` and `changedBy` are null when Studio has no Git history of the file |

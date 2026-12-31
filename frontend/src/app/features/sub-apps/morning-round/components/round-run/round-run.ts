@@ -89,7 +89,8 @@ export class RoundRunComponent {
       return;
     }
     if (outcome.kind !== 'done') this.show(choice.scope, outcome);
-    if (outcome.kind !== 'over-limit' && outcome.kind !== 'nothing') this.closeToTrigger();
+    if (outcome.kind === 'over-limit') this.focus(() => this.menu());
+    else if (outcome.kind !== 'nothing') this.closeToTrigger();
   }
 
   protected isChoice(entry: Entry): entry is RoundChoice {

@@ -251,6 +251,37 @@ public sealed class RoundOccurrenceRunTests : TeamMemberEndpointsTests
     }
 
     [Fact]
+    public async Task The_chief_can_repeat_a_lone_report_at_the_exact_weekly_balance()
+    {
+        using var factory = BuildFactory();
+        using var round = await RoundAsync(factory, "chief-of-staff");
+        await round.Put(new { enabled = true, days = "working", start = "07:00" });
+        At(Start);
+        await round.Runs.StepAsync(default);
+        await round.Complete(await round.Claim(), Answer("Alles ist ruhig."), 486_300);
+        await round.Runs.StepAsync(default);
+
+        var plan = await ReadOk(round.Owner.PostAsJsonAsync(round.Url + "/runs/plan", new { scope = "all" }));
+        Assert.Equal(13_500L, plan.GetProperty("tokensLeft").GetInt64());
+        Assert.Equal(13_500L, plan.GetProperty("estimatedTokens").GetInt64());
+        Assert.False(plan.GetProperty("requiresConfirmation").GetBoolean());
+        await ReadOk(round.Owner.PostAsJsonAsync(round.Url + "/runs", new { scope = "all" }));
+    }
+
+    [Fact]
+    public async Task The_chief_can_object_to_another_members_earlier_report_of_the_day()
+    {
+        using var factory = BuildFactory();
+        using var round = await RoundAsync(factory, "quality-lead", "chief-of-staff");
+        await WriteTexts(round);
+        await NobodyObjects(round);
+
+        var request = new { scope = "members", instanceIds = new[] { round.Member("chief-of-staff") } };
+        var plan = await ReadOk(round.Owner.PostAsJsonAsync(round.Url + "/runs/plan", request));
+        Assert.Equal(17_000L, plan.GetProperty("estimatedTokens").GetInt64());
+    }
+
+    [Fact]
     public async Task A_manual_run_needs_confirmation_and_charges_the_member_even_when_confirmed()
     {
         using var factory = BuildFactory();
