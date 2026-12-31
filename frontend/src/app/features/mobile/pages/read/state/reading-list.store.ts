@@ -78,8 +78,10 @@ export class ReadingListStore {
   refresh(extras = true): void {
     this.running?.unsubscribe();
     if (this.documents() === null) this.failure.set(null);
+    const running = new Subscription();
+    this.running = running;
     let answered = false;
-    const copied = this.documents() === null ? this.showCopy() : Promise.resolve();
+    const copied = this.documents() === null ? this.showCopy(running) : Promise.resolve();
     // The copy must not appear after the failure.
     const fail = (failure: Exclude<ReadingListState, 'loading' | 'ready'>) => void copied.then(() => {
       if (this.running !== running) return;
@@ -89,8 +91,6 @@ export class ReadingListStore {
       }
       this.failure.set(failure);
     });
-    const running = new Subscription();
-    this.running = running;
     running.add(this.docs.getWorkbenchBrief().pipe(
       switchMap(brief => {
         answered = true;
@@ -133,9 +133,9 @@ export class ReadingListStore {
       this.readAt() ?? Date.now());
   }
 
-  private async showCopy(): Promise<void> {
+  private async showCopy(running: Subscription): Promise<void> {
     const copy = await this.copy.read<CopiedList>('workbenches');
-    if (!copy || this.documents() !== null) return;
+    if (!copy || this.running !== running || this.documents() !== null) return;
     this.extras.set(copy.value.extras);
     this.documents.set(copy.value.documents);
     this.readAt.set(copy.at);

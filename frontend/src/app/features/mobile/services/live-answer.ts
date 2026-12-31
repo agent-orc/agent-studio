@@ -36,7 +36,7 @@ export abstract class LiveAnswer<T> {
   private readonly receivedAt = signal<number | null>(null);
   private readonly copyState = signal(false);
   private request: Subscription | null = null;
-  /** Counts the changes of the source, so what belongs to an earlier one is dropped. */
+  /** Only the latest refresh may finish a pending device read or report a failure. */
   private turn = 0;
 
   readonly response = this.responseState.asReadonly();
@@ -88,7 +88,7 @@ export abstract class LiveAnswer<T> {
 
   /** Ask now. A request that is still open belongs to an earlier look and is dropped. */
   refresh(): void {
-    const { turn } = this;
+    const turn = ++this.turn;
     const source = this.source();
     this.clockState.set(Date.now());
     this.request?.unsubscribe();

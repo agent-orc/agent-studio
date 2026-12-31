@@ -233,7 +233,8 @@ export class DecideQuestionComponent {
       if (read !== this.reads || this.destroyRef.destroyed) return;
       if (item && !question) this.list.hide(item);
       const unsent = this.outbox.find(id);
-      if (!question && unsent && !unsent.repeatable) this.outbox.drop(unsent.question.item);
+      // A missing detail confirms the answer even when the list is stale. An incomplete list alone cannot.
+      if (!question && unsent && (item || !unsent.repeatable)) this.outbox.drop(unsent.question.item);
       if (!question && this.route.openedOutside()) {
         // A list with unread documents may only miss the question, and says that itself.
         this.list.openedAnswered.set(!!item || this.list.unread() === 0);
