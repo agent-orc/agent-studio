@@ -71,7 +71,6 @@ Use this page as the first stop when you need the right document quickly.
 | [studio-route-ownership/](../studio-route-ownership/index.html) | Route ownership and migration inventory for Studio, its local connector and the Task Server. |
 | [style-rule-delivery/](../style-rule-delivery/index.html) | Selecting and delivering applicable style rules to coding cards. |
 | [task-server-bus/](../task-server-bus/index.html) | Authority between the orchestration engine, Task Server and runner hosts. |
-| [team-budgets/](../team-budgets/index.html) | Team member budgets in dollars, tokens and subscription shares, with an editable example and Owner decisions. |
 
 ## Code-Vertrag (`app/`)
 
