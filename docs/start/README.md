@@ -189,6 +189,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Completion contract: what a card must prove to claim "delivered", containment over stored records, the `next-attempt` placeholder, and the delivery-claim sweep (AGT-2817) | [concepts/task-integration-and-merge-workflow.md#the-completion-contract-agt-2817](../concepts/task-integration-and-merge-workflow.md#the-completion-contract-agt-2817) |
 | Stale-branch sweep: all-namespace classification, reports, report-only vs reclaim, operator reclamation (AGT-2794) | [concepts/task-integration-and-merge-workflow.md#stale-branch-sweep-agt-2794](../concepts/task-integration-and-merge-workflow.md#stale-branch-sweep-agt-2794) |
 | Tasks | [domains/tasks.md](../system/domains/tasks.md) |
+| Installation standards, project overrides, migration and the settings API | [domains/setting-standards.md](../system/domains/setting-standards.md) |
 | Decision cards: lifecycle, fields, decider, apply step, reminders, API, and migration | [operations/decision-cards.md](../operations/decision-cards.md) |
 | Goals: Outcomes and Guardrails, Team member instance ownership, Draft proposals and Owner decisions, rank, thresholds, Dossier links, API and `studio-op goal` (AGT-4768, AGT-4910) | [operations/goals.md](../operations/goals.md); goal files in [goals/](../goals/) |
 | Studio board lane totals, paging, and delivery card lookups (AGT-5078) | [Studio board contract](../system/contracts/studio-board.md) |

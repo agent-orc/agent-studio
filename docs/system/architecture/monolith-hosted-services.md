@@ -171,6 +171,7 @@ Registration abbreviations: `!PD` means not the PublicDemo execution profile;
 | BriefCheckService | !PD, `BriefCheck:Enabled` | decide, operator | AI Operator decider `brief-check-routing` (`BriefCheckRoutingPolicy`, AGT-4727): a brief check with findings returns its card from Ready to Preparation; a pass or a failed check leaves it claimable. Runs one model call per pending check. Effect: `BriefCheckRoutingEffect`. |
 | GitInventoryRefreshHostedService | !PD | infra | Authority host |
 | ServerCheckoutFollower | !PD | infra | Networked authority host. Follows the published project branch and supplies checkout warnings. |
+| SettingEffectRetry | !PD | apply-recover | Retries outstanding runtime actions saved with published project settings. |
 | ProjectRepositoryVisibilitySync | always | infra | Authority host. Copies project visibility settings to registered Task Server repositories. |
 | ServerReadinessMonitor | always | report | Authority host. Computes the server readiness report (AGT-3412) after start, every five minutes and on recheck; no lane move. |
 | QualityStudioRegistrationReconciler | always | infra | Authority host. Retries Quality Studio repository registration and archives mappings for archived projects. |

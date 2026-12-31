@@ -128,6 +128,7 @@ public static class ProjectSettingsEndpoints
 
     public static void MapProjectSettingsEndpoints(this WebApplication app)
     {
+        app.MapSettingStandards();
         app.MapGet("/api/projects/{projectName}/acceptance-rail", (HttpContext context, string projectName,
             ProjectSettingsService settings, TaskScannerService scanner) =>
         {
