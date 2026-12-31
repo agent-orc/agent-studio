@@ -189,7 +189,8 @@ public static class AspectVerdictParsing
             var status = ParseStatusToken(token);
             if (status != null)
             {
-                var summary = ExtractFallbackSummary(cleaned);
+                // A revised verdict supersedes the earlier finding as well as its status.
+                var summary = ExtractFallbackSummary(fallback.Count == 1 ? cleaned : cleaned[fallback[^1].Index..]);
                 return (status.Value, summary);
             }
         }

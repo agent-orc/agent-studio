@@ -1239,6 +1239,9 @@ public sealed partial class AttemptAuthorityService
         if (review.IdempotencyKeys.Contains(deliveryKey))
         {
             var replay = ClassifyReviewLeaseReplay(review, executorId, claimDeliveryKey: deliveryKey);
+            if (replay.Status == AttemptWriteStatus.Duplicate && review.Lease is { } lease
+                && (!Same(lease.HostId, Normalize(hostId)) || !Same(lease.ClientId, NormalizeNull(instanceId))))
+                return replay with { Status = AttemptWriteStatus.StaleFence };
             // A crash-restarted executor re-claims with the same identity and
             // therefore the same delivery key. Once the recorded lease is dead
             // there is no surviving authority to replay - this is a takeover
@@ -1286,9 +1289,9 @@ public sealed partial class AttemptAuthorityService
         SetReviewLeaseIsolation(review, fence);
         review.CurrentClaimDeliveryKey = deliveryKey;
         review.IdempotencyKeys.Add(deliveryKey);
+        PersistLocked();
         SettleReviewClaimsLocked();
         _deferrableReviewClaims[(review.AttemptId, fence)] = now;
-        PersistLocked();
         return new AttemptWriteResult(AttemptWriteStatus.Accepted, review.AttemptId, ReviewAttempt: ToDto(review));
     }
 
@@ -2341,9 +2344,8 @@ public sealed partial class AttemptAuthorityService
             var deliveryKey = DeliveryKey("settle", request.Write.IdempotencyKey);
             if (review.IdempotencyKeys.Contains(deliveryKey))
             {
-                var delivered = review.Reports.LastOrDefault(report => Same(
-                    report.IdempotencyKey,
-                    request.Write.IdempotencyKey));
+                var delivered = review.Reports.LastOrDefault(report =>
+                    DeliveryKey("settle", report.IdempotencyKey) == deliveryKey);
                 if (delivered is not null
                     && (!Same(delivered.MaterializedResultSha, request.MaterializedResultSha)
                         || delivered.Outcome != request.Outcome
@@ -2365,6 +2367,10 @@ public sealed partial class AttemptAuthorityService
                         : request.Write.Fence != review.LastFence
                             ? AttemptWriteStatus.StaleFence
                             : AttemptWriteStatus.Duplicate;
+                if (replayStatus == AttemptWriteStatus.Duplicate
+                    && delivered?.AuthorityStatus == AttemptWriteStatus.SubjectMismatch)
+                    return new AttemptWriteResult(AttemptWriteStatus.SubjectMismatch, review.AttemptId,
+                        review.TerminalReason, ReviewAttempt: ToDto(review));
                 return new AttemptWriteResult(replayStatus, review.AttemptId, ReviewAttempt: ToDto(review));
             }
             var validation = ValidateReviewWriteLocked(request.Write, "settle");

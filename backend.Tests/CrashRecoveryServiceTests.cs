@@ -66,6 +66,57 @@ public sealed class CrashRecoveryServiceTests : IDisposable
     // fixture no longer has to walk the tree itself.
     public void Dispose() => TestTempRoot.TryDelete(_tempDir);
 
+    [Fact, Trait("Category", "MachineBound")]
+    public async Task RecoverAsync_CompletionMarkerWithLiveOwner_WaitsForRelease()
+    {
+        const string slug = "finishing";
+        WriteJob(TaskStates.Progress, slug);
+        var folder = Path.Combine(_watchPath, TaskStates.Progress, slug);
+        var pickup = new PickupLockFile(NullLogger<PickupLockFile>.Instance);
+        var owner = new PickupLockOwner
+        {
+            Pid = 42,
+            Hostname = "remote-owner",
+            Role = RunnerRoles.TestSubject,
+            BackendName = "dev"
+        };
+        Assert.Equal(LockAcquireOutcome.Acquired, pickup.TryAcquire(folder, owner, out _));
+        CompletionMarker.Write(folder, new CompletionMarker { TargetState = TaskStates.AutoReview });
+
+        var (recovery, _) = BuildRecovery();
+        await recovery.RecoverAsync();
+
+        Assert.NotNull(CompletionMarker.TryRead(folder));
+        Assert.True(File.Exists(Path.Combine(folder, PickupLockFile.LockFileName)));
+        pickup.Release(folder, owner);
+        var recovered = Assert.Single(await recovery.RecoverAsync());
+        Assert.Equal(RecoveryDecisionKinds.TransitionCompleted, recovered.Kind);
+    }
+
+    [Fact, Trait("Category", "MachineBound")]
+    public async Task RecoverAsync_EngineWaitWithStaleLock_LeavesDecisionToEngine()
+    {
+        const string slug = "pending-engine";
+        WriteJob(TaskStates.Progress, slug);
+        var folder = Path.Combine(_watchPath, TaskStates.Progress, slug);
+        EngineDecisionWaitMarker.Write(folder, "pending-run");
+        WriteRawLock(folder, new PickupLockInfo
+        {
+            Pid = 42,
+            Hostname = "expired-owner",
+            Role = RunnerRoles.Orchestrator,
+            BackendName = "stable",
+            AcquiredAt = DateTime.UnixEpoch,
+            ExpiresAt = DateTime.UnixEpoch.AddMinutes(2)
+        });
+
+        var (recovery, _) = BuildRecovery();
+        await recovery.RecoverAsync();
+
+        Assert.Equal("pending-run", EngineDecisionWaitMarker.Read(folder));
+        Assert.True(File.Exists(Path.Combine(folder, PickupLockFile.LockFileName)));
+    }
+
     [Fact]
     public async Task RecoverAsync_SurvivingCompletionMarker_FinishesProgressToReviewTransition()
     {
