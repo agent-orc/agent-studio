@@ -44,12 +44,7 @@ public sealed class DurableRunOutbox
     private readonly string _ackPath;
     private readonly List<RunOutboxItem> _items;
     private long _lastSequence;
-    private long _lastAcknowledgedSequence;
-    private string _finalHandoffState = "collecting";
-    private string? _envelopeDigest;
-    private ResultHandoffAck? _handoffAcknowledgement;
-    private ArtifactTransferReportRequest? _pendingArtifactReport;
-    private DurableCompletionPayload? _completionDraft;
+    private RunOutboxAckState _ack;
 
     private DurableRunOutbox(
         string directory,
@@ -63,43 +58,34 @@ public sealed class DurableRunOutbox
         Authority = authority;
         _items = items;
         _lastSequence = items.Count == 0 ? 0 : items.Max(item => item.Sequence);
-        if (ack is not null)
-        {
-            _lastAcknowledgedSequence = ack.LastAcknowledgedSequence;
-            _finalHandoffState = ack.FinalHandoffState;
-            _envelopeDigest = ack.EnvelopeDigest;
-            _handoffAcknowledgement = ack.HandoffAcknowledgement;
-            _pendingArtifactReport = ack.PendingArtifactReport;
-            _completionDraft = ack.CompletionDraft;
-        }
+        _ack = ack ?? new RunOutboxAckState(0, "collecting", null, null, default);
     }
 
     public RunOutboxAuthority Authority { get; }
     public string DirectoryPath => _directory;
     public long LastSequence { get { lock (_gate) return _lastSequence; } }
-    public long LastAcknowledgedSequence { get { lock (_gate) return _lastAcknowledgedSequence; } }
+    public long LastAcknowledgedSequence { get { lock (_gate) return _ack.LastAcknowledgedSequence; } }
     public ResultHandoffAck? HandoffAcknowledgement
     {
         get
         {
-            lock (_gate) return _handoffAcknowledgement;
+            lock (_gate) return _ack.HandoffAcknowledgement;
         }
     }
     public ArtifactTransferReportRequest? PendingArtifactReport
     {
-        get { lock (_gate) return _pendingArtifactReport; }
+        get { lock (_gate) return _ack.PendingArtifactReport; }
     }
     public DurableCompletionPayload? CompletionDraft
     {
-        get { lock (_gate) return _completionDraft; }
+        get { lock (_gate) return _ack.CompletionDraft; }
     }
 
     public void RecordCompletionDraft(DurableCompletionPayload draft)
     {
         lock (_gate)
         {
-            _completionDraft = draft;
-            PersistAck();
+            PersistAck(_ack with { CompletionDraft = draft });
         }
     }
 
@@ -108,7 +94,7 @@ public sealed class DurableRunOutbox
         get
         {
             lock (_gate)
-                return _items.FirstOrDefault(item => item.Sequence > _lastAcknowledgedSequence)?.Sequence;
+                return _items.FirstOrDefault(item => item.Sequence > _ack.LastAcknowledgedSequence)?.Sequence;
         }
     }
 
@@ -117,7 +103,7 @@ public sealed class DurableRunOutbox
         get
         {
             lock (_gate)
-                return _items.Where(item => item.Sequence > _lastAcknowledgedSequence).ToArray();
+                return _items.Where(item => item.Sequence > _ack.LastAcknowledgedSequence).ToArray();
         }
     }
 
@@ -135,14 +121,14 @@ public sealed class DurableRunOutbox
         {
             lock (_gate)
             {
-                var pending = _items.Where(item => item.Sequence > _lastAcknowledgedSequence).ToArray();
+                var pending = _items.Where(item => item.Sequence > _ack.LastAcknowledgedSequence).ToArray();
                 return new RunOutboxSnapshot(
                     _lastSequence,
-                    _lastAcknowledgedSequence,
+                    _ack.LastAcknowledgedSequence,
                     pending.Length,
                     pending.FirstOrDefault()?.Sequence,
-                    _finalHandoffState,
-                    _envelopeDigest);
+                    _ack.FinalHandoffState,
+                    _ack.EnvelopeDigest);
             }
         }
     }
@@ -264,11 +250,10 @@ public sealed class DurableRunOutbox
     {
         lock (_gate)
         {
-            if (sequence <= _lastAcknowledgedSequence) return;
+            if (sequence <= _ack.LastAcknowledgedSequence) return;
             if (sequence > _lastSequence)
                 throw new InvalidOperationException($"Cannot acknowledge outbox sequence {sequence}; last sequence is {_lastSequence}.");
-            _lastAcknowledgedSequence = sequence;
-            PersistAck();
+            PersistAck(_ack with { LastAcknowledgedSequence = sequence });
         }
     }
 
@@ -277,9 +262,11 @@ public sealed class DurableRunOutbox
         ArgumentException.ThrowIfNullOrWhiteSpace(state);
         lock (_gate)
         {
-            _finalHandoffState = state.Trim();
-            _envelopeDigest = envelopeDigest ?? _envelopeDigest;
-            PersistAck();
+            PersistAck(_ack with
+            {
+                FinalHandoffState = state.Trim(),
+                EnvelopeDigest = envelopeDigest ?? _ack.EnvelopeDigest,
+            });
         }
     }
 
@@ -287,9 +274,7 @@ public sealed class DurableRunOutbox
     {
         lock (_gate)
         {
-            _pendingArtifactReport = report;
-            _finalHandoffState = "artifact-replay";
-            PersistAck();
+            PersistAck(_ack with { PendingArtifactReport = report, FinalHandoffState = "artifact-replay" });
         }
     }
 
@@ -297,8 +282,7 @@ public sealed class DurableRunOutbox
     {
         lock (_gate)
         {
-            _pendingArtifactReport = null;
-            PersistAck();
+            PersistAck(_ack with { PendingArtifactReport = null });
         }
     }
 
@@ -338,39 +322,42 @@ public sealed class DurableRunOutbox
                 throw new InvalidOperationException(
                     "Handoff acknowledgement digest does not match the journaled final result.");
             }
-            _handoffAcknowledgement = acknowledgement;
-            _lastAcknowledgedSequence = Math.Max(
-                _lastAcknowledgedSequence,
-                acknowledgement.AcknowledgedSequence);
-            _finalHandoffState = acknowledgement.State;
-            _envelopeDigest = acknowledgement.EnvelopeDigest;
-            PersistAck();
+            PersistAck(_ack with
+            {
+                HandoffAcknowledgement = acknowledgement,
+                LastAcknowledgedSequence = Math.Max(_ack.LastAcknowledgedSequence, acknowledgement.AcknowledgedSequence),
+                FinalHandoffState = acknowledgement.State,
+                EnvelopeDigest = acknowledgement.EnvelopeDigest,
+            });
         }
     }
 
-    public async Task ReplayAsync(
+    public Task ReplayAsync(
         Func<RunOutboxItem, CancellationToken, Task> sender,
+        CancellationToken ct)
+        => ReplayWhileAsync(sender, () => true, ct);
+
+    internal async Task<bool> ReplayWhileAsync(
+        Func<RunOutboxItem, CancellationToken, Task> sender,
+        Func<bool> canSend,
         CancellationToken ct)
     {
         foreach (var item in Pending)
         {
             ct.ThrowIfCancellationRequested();
+            if (!canSend()) return false;
             await sender(item, ct);
             Acknowledge(item.Sequence);
         }
+        return true;
     }
 
-    private void PersistAck()
-        => WriteAtomic(_ackPath, JsonSerializer.Serialize(
-            new RunOutboxAckState(
-                _lastAcknowledgedSequence,
-                _finalHandoffState,
-                _envelopeDigest,
-                _handoffAcknowledgement,
-                DateTime.UtcNow,
-                _pendingArtifactReport,
-                _completionDraft),
-            Json));
+    private void PersistAck(RunOutboxAckState next)
+    {
+        next = next with { PersistedAt = DateTime.UtcNow };
+        WriteAtomic(_ackPath, JsonSerializer.Serialize(next, Json));
+        _ack = next;
+    }
 
     private static void AppendAndFlush(string path, string text)
     {
@@ -384,12 +371,21 @@ public sealed class DurableRunOutbox
     {
         var temporary = path + $".{Guid.NewGuid():N}.tmp";
         var bytes = System.Text.Encoding.UTF8.GetBytes(text);
-        using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+        try
         {
-            stream.Write(bytes);
-            stream.Flush(flushToDisk: true);
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                stream.Write(bytes);
+                stream.Flush(flushToDisk: true);
+            }
+            File.Move(temporary, path, overwrite: true);
         }
-        File.Move(temporary, path, overwrite: true);
+        catch
+        {
+            try { File.Delete(temporary); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            throw;
+        }
     }
 
     private static void RepairTornJournalTail(string path)

@@ -36,6 +36,16 @@ describe('AccessPeopleComponent', () => {
     expect(developer.querySelector('td[data-role="meta"]')!.textContent!.trim()).toBe('None');
   });
 
+  it('shows no access after the last direct role goes and the group has no role', async () => {
+    const overview = accessOverview({ invitations: [] });
+    const { access, element, fixture } = await render(fakeAccessService(overview));
+    const status = element.querySelector('[data-testid="access-user-status-dev.user"]')!;
+    expect(status.textContent!.trim()).toBe('Active');
+    access.overview.set({ ...overview, bindings: overview.bindings.filter(binding => binding.role === 'owner') });
+    fixture.detectChanges();
+    expect(status.textContent!.trim()).toBe('No access');
+  });
+
   it('opens the detail of a person from the row', async () => {
     const { element, fixture, selection } = await render();
     element.querySelector<HTMLButtonElement>('[data-testid="access-user-dev.user"] .grid__open')!.click();

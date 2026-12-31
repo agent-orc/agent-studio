@@ -634,6 +634,18 @@ public class AspectRunnerTests : IDisposable
         Assert.Equal("review:unparseable", verdict.ConcernTagId);
     }
 
+    [Fact]
+    public void ParseVerdict_FinalFallbackStatusUsesItsOwnSummary()
+    {
+        const string finding = "Retry loses \"Ω\" | [details] #42.";
+        var parsed = AspectVerdictParsing.ParseVerdict(
+            $"Status: pass\nSummary: All clear.\n\nStatus: block\nSummary: {finding}");
+
+        Assert.NotNull(parsed);
+        Assert.Equal(AspectStatus.Block, parsed.Value.Status);
+        Assert.Equal(finding, parsed.Value.Summary);
+    }
+
     [Theory]
     [InlineData("Looks fine.\n\nStatus: pass", AspectStatus.Pass)]
     [InlineData("**Status:** concerns\n\nNeeds review.", AspectStatus.Concerns)]
