@@ -36,6 +36,7 @@ public sealed record ModelSelectionEvent
     [JsonPropertyName("to")] public ModelSelectionRoute? To { get; init; }
     public string Rule { get; init; } = "";
     public string Reason { get; init; } = "";
+    public DialSelection? Dial { get; init; }
     public ModelSelectionEvidence? Evidence { get; init; }
     public ModelSelectionQuota? Quota { get; init; }
     public ModelSelectionEquivalence? Equivalence { get; init; }
@@ -217,6 +218,7 @@ public sealed class ModelSelectionLedger
                 Id = "started:" + selected.Id, ExecutionId = selected.Id, Kind = "started", Consumer = selected.Consumer,
                 At = new(DateTime.SpecifyKind(startedAt, DateTimeKind.Utc)), Project = selected.Project, TaskKey = selected.TaskKey,
                 From = selected.From, To = selected.To, ExecutionProvider = provider,
+                Dial = selected.Dial, Reason = selected.Reason,
                 Quota = selected.Quota, AccountQuota = selected.AccountQuota,
             });
         }

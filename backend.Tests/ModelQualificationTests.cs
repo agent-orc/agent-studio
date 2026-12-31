@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
+using AgentStudio.Runner;
 
 namespace AgentStudio.Tests;
 
@@ -8,7 +9,7 @@ public sealed class ModelQualificationTests
     private static readonly CliModelCatalog Catalogue = new()
     {
         Source = "test-live-catalogue",
-        FetchedAt = DateTime.UtcNow,
+        FetchedAt = DateTime.UnixEpoch,
         Models =
         [
             Model("gpt-6-sol", "low", "medium", "high", "xhigh", "max", "ultra"),
@@ -91,9 +92,9 @@ public sealed class ModelQualificationTests
     }
 
     [Theory]
-    [InlineData("Add a bounded settings panel.", ModelIds.ClaudeSonnet56, "medium")]
+    [InlineData("Add a bounded settings panel.", ModelIds.ClaudeOpus56, "medium")]
     [InlineData("Prevent a stale-write data-loss race.", ModelIds.ClaudeOpus56, "high")]
-    public void ClaudeFeatureCardIsRecommendedA56ModelAtTheUnchangedEffort(string prompt, string model, string effort)
+    public void ClaudeFeatureCardUsesTheDialAndCorrectnessFloor(string prompt, string model, string effort)
     {
         var task = Task("claude-feature", TaskTypes.Feature, modelExplicit: false, thinkingExplicit: false) with
         { CliType = CliTypes.Claude, Model = null, ThinkingLevel = null };
@@ -104,7 +105,7 @@ public sealed class ModelQualificationTests
         Assert.Equal(model, result.RecommendedModel);
         Assert.Equal(effort, result.RecommendedThinkingLevel);
         Assert.Equal(model, result.SelectedModel);
-        Assert.Equal("policy", result.SelectionSource);
+        Assert.Equal("effort-dial", result.SelectionSource);
     }
 
     [Fact]
@@ -120,36 +121,32 @@ public sealed class ModelQualificationTests
     }
 
     [Fact]
-    public void NewFeatureWithoutExplicitSelectionGetsPolicyTier()
+    public void NewFeatureWithoutExplicitSelectionGetsDialEvidence()
     {
         var service = Service(economyMode: false);
         var task = Task("feature-default", TaskTypes.Feature, modelExplicit: false, thinkingExplicit: false);
 
         var result = service.Qualify(task, "Add a bounded settings panel.", Catalogue, []);
 
-        Assert.Equal("2026-12-21", result.PolicyVersion);
-        Assert.Equal("sol-medium", result.PolicyTier);
+        Assert.Equal(50, result.Dial?.Position);
+        Assert.Equal("feature-logic", result.Dial?.WorkClass);
         Assert.Equal(ModelIds.Gpt62Sol, result.RecommendedModel);
         Assert.Equal("medium", result.RecommendedThinkingLevel);
         Assert.Equal(result.RecommendedModel, result.SelectedModel);
-        Assert.Equal("policy", result.SelectionSource);
-        Assert.Contains("feature defaults to sol-medium", result.Reason);
+        Assert.Equal("effort-dial", result.SelectionSource);
+        Assert.Contains(result.Dial!.RungId, result.Reason);
+        Assert.Contains(result.Dial.LibraryVersion, result.Reason);
     }
 
     [Fact]
-    public void EconomyModeLowersEligibleFeatureOneTier()
+    public void EconomyModeUsesPosition25()
     {
-        var service = Service(economyMode: true);
-        var task = Task("feature-economy", TaskTypes.Feature, modelExplicit: false, thinkingExplicit: false);
-
-        var result = service.Qualify(task, "Add a bounded settings panel.", Catalogue, []);
-
+        var card = Task("feature-economy", TaskTypes.Feature, modelExplicit: false, thinkingExplicit: false);
+        var result = Service(true).Qualify(card, "Add a bounded settings panel.", Catalogue, []);
         Assert.True(result.EconomyMode);
-        Assert.True(result.EconomyDowngraded);
-        // AGT-2903: Sol/medium lowers one step to Terra/medium, above the sonnet-low economy floor.
-        Assert.Equal("terra-medium", result.PolicyTier);
+        Assert.Equal(25, result.Dial?.Position);
         Assert.Equal(ModelIds.Gpt62Sol, result.SelectedModel);
-        Assert.Equal("policy-economy", result.SelectionSource);
+        Assert.Equal("effort-dial", result.SelectionSource);
     }
 
     [Fact]
@@ -160,10 +157,9 @@ public sealed class ModelQualificationTests
 
         var result = service.Qualify(task, "Investigate an intermittent rendering failure.", Catalogue, []);
 
-        // AGT-2903: the bug default is Sol/medium; economy mode stops at the Terra floor.
-        Assert.True(result.EconomyDowngraded);
-        Assert.Equal("terra-medium", result.PolicyTier);
-        Assert.Equal("terra-medium", result.CorrectnessFloorTier);
+        Assert.Equal(25, result.Dial?.Position);
+        Assert.Equal("feature-logic", result.Dial?.WorkClass);
+
         Assert.Equal(ModelIds.Gpt62Sol, result.SelectedModel);
     }
 
@@ -180,7 +176,7 @@ public sealed class ModelQualificationTests
             []);
 
         Assert.False(result.EconomyDowngraded);
-        Assert.Equal("sol-high", result.PolicyTier);
+        Assert.Equal("hard", result.Dial?.WorkClass);
         Assert.Equal("sol-high", result.CorrectnessFloorTier);
         Assert.Equal(ModelIds.Gpt62Sol, result.SelectedModel);
         Assert.Equal("high", result.SelectedThinkingLevel);
@@ -211,7 +207,7 @@ public sealed class ModelQualificationTests
         var large = Task("large-feature", TaskTypes.Feature, modelExplicit: false, thinkingExplicit: false) with
         { EstimatedSize = ModelRoutingPolicyRegistry.LargeEstimate };
         var routed = Service(economyMode: false).Qualify(large, "Add a bounded settings panel.", Catalogue, []);
-        Assert.Equal("sol-high", routed.PolicyTier);
+        Assert.Equal("feature-logic", routed.Dial?.WorkClass);
         Assert.Equal(ModelIds.Gpt62Sol, routed.SelectedModel);
         Assert.Equal("high", routed.SelectedThinkingLevel);
 
@@ -221,6 +217,104 @@ public sealed class ModelQualificationTests
         Assert.Equal(ModelIds.Gpt62Astra, owner.SelectedModel);
         Assert.Equal("high", owner.SelectedThinkingLevel);
         Assert.Equal("task-override", owner.SelectionSource);
+    }
+
+    public static TheoryData<string, string, string, string, string, string, bool> FreshCards
+    {
+        get
+        {
+            var rows = new TheoryData<string, string, string, string, string, string, bool>();
+            foreach (var cli in new[] { CliTypes.Codex, CliTypes.Claude })
+            {
+                rows.Add(cli, TaskTypes.Chore, TaskModes.Coding, "Adjust a script", "mechanical", "code-change", false);
+                rows.Add(cli, TaskTypes.Chore, TaskModes.Coding, "Documentation only", "mechanical", "", false);
+                rows.Add(cli, TaskTypes.Bug, TaskModes.Coding, "Fix footer", "feature-logic", "", false);
+                rows.Add(cli, TaskTypes.Feature, TaskModes.Coding, "Add date picker", "feature-logic", "", false);
+                rows.Add(cli, TaskTypes.Feature, TaskModes.Coding, "Add date picker", "feature-logic", "", true);
+                rows.Add(cli, TaskTypes.Chore, TaskModes.Coding, "Update tools", "feature-logic", "code-change", true);
+                rows.Add(cli, TaskTypes.Feature, TaskModes.Coding, "Prevent data loss", "hard", "correctness-critical", false);
+                rows.Add(cli, TaskTypes.Chore, TaskModes.Research, "Compare storage options", "research", "", false);
+                rows.Add(cli, TaskTypes.Feature, TaskModes.Concept, "Plan settings", "research", "", false);
+            }
+            return rows;
+        }
+    }
+
+    [Theory]
+    [InlineData(TaskTypes.Chore, "docs")]
+    [InlineData(TaskTypes.Chore, "documentation")]
+    [InlineData(TaskTypes.Chore, "docs-only")]
+    [InlineData("documentation", null)]
+    public void DocumentationChoreUsesTheUnrestrictedMechanicalRung(string type, string? tag)
+    {
+        var card = Task("Refresh the handbook", type, false, false) with { Tags = tag is null ? [] : [tag] };
+        // The current library can return the same rung with and without the condition.
+        Assert.Empty(ModelRoutingPolicyRegistry.DialConditions(card, "Correct the examples.", "mechanical", false));
+        var pick = TokenEconomy.EffortDial.Default.Pick(50, "mechanical", TokenEconomy.DialCli.Codex);
+        var decision = Service(false).ForStart(card, "Correct the examples.")!;
+        Assert.Equal(pick.Rung.Id, decision.Dial?.RungId);
+        Assert.Equal(pick.Rung.ModelId, decision.SelectedModel);
+    }
+
+    [Fact]
+    public void CodeChoreKeepsTheCodeChangeCondition()
+    {
+        var card = Task("Adjust a script", TaskTypes.Chore, false, false) with { Tags = ["quality"] };
+        Assert.Equal(["code-change"], ModelRoutingPolicyRegistry.DialConditions(card, "", "mechanical", false));
+    }
+
+    [Theory]
+    [InlineData("hard", false)]
+    [InlineData("preference", true)]
+    public void ExplicitRouteWinsOverPendingSwitch(string pinMode, bool modelExplicit)
+    {
+        var card = Task("fixed", TaskTypes.Feature, modelExplicit, true) with
+        {
+            PinMode = pinMode, Model = ModelIds.Gpt62Astra, ThinkingLevel = "high",
+            PendingIntent = new PendingIntent
+            {
+                ModelFallback = new ModelFallbackInfo(ModelIds.Gpt62Astra, ModelIds.ClaudeOpus56,
+                    "model-capacity-equivalent", CliTypes.Claude, "medium"),
+            },
+        };
+        var call = CodingSelectionCalls.For(card, "demo", 0, DateTime.UnixEpoch, Service(false));
+        Assert.Equal((card.CliType, card.Model, card.ThinkingLevel),
+            (call.Request.Pins.CliType, call.Request.Pins.Model, call.Request.Pins.ThinkingLevel));
+        Assert.Null(CodingSelectionCalls.PendingRoute(card));
+        Assert.Null(call.Request.Continuation);
+        Assert.Equal("task-override", call.Qualification?.SelectionSource);
+        Assert.Null(call.Qualification?.Dial);
+    }
+
+    [Theory]
+    [InlineData(CliTypes.Codex)]
+    [InlineData(CliTypes.Claude)]
+    public void DialRecomputesAtTheNextFreshStart(string cli)
+    {
+        var waiting = Task("waiting", TaskTypes.Chore, false, false) with { CliType = cli };
+        var first = Service(false).ForStart(waiting, "Adjust a script.")!;
+        var preview = waiting with { Model = first.SelectedModel, ThinkingLevel = first.SelectedThinkingLevel };
+        var launch = CodingSelectionCalls.For(preview, "demo", 0, DateTime.UnixEpoch, Service(true));
+        Assert.Equal(50, first.Dial?.Position);
+        Assert.Equal(25, launch.Qualification?.Dial?.Position);
+    }
+
+    [Fact]
+    public void QueuedSwitchWinsBeforeTheDial()
+    {
+        var card = Task("queued", TaskTypes.Chore, false, false) with
+        {
+            PendingIntent = new PendingIntent
+            {
+                ModelFallback = new ModelFallbackInfo(ModelIds.Gpt62Sol, ModelIds.ClaudeSonnet5,
+                    "model-capacity-equivalent", CliTypes.Claude, "high"),
+            },
+        };
+        var call = CodingSelectionCalls.For(card, "demo", 0, DateTime.UnixEpoch, Service(false));
+        Assert.Equal((CliTypes.Claude, ModelIds.ClaudeSonnet5, "high"),
+            (call.Request.Pins.CliType, call.Request.Pins.Model, call.Request.Pins.ThinkingLevel));
+        Assert.Equal("pending-switch", call.Qualification?.SelectionSource);
+        Assert.Null(call.Qualification?.Dial);
     }
 
     private static ModelQualificationService Service(bool economyMode) => new(

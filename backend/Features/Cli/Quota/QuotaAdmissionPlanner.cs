@@ -47,6 +47,7 @@ public sealed record QuotaAdmissionPlan(
 
     /// <summary>The durable planner receipt, reused by legacy admission emitters.</summary>
     public string? SelectionEventId { get; init; }
+    public ModelQualificationDecision? Qualification { get; init; }
     public SelectionResult? Selection { get; init; }
     internal bool ContinuesSession { get; init; }
 

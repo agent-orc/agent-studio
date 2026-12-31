@@ -243,15 +243,15 @@ public sealed partial class LeasePlacementEndpointsTests
         using var http = factory.CreateClient();
         using var client = new RClient(http, RunnerId);
         await PrepareSignInHostAsync(client, http, factory);
-        await AdvertiseHostAsync(http, client, RunnerId, [], ["ok"], placesInUse: 2, placeLimit: 3);
+        await AdvertiseHostAsync(http, client, RunnerId, CurrentCodingRoutes(), ["ok"], placesInUse: 2, placeLimit: 3);
         var rejected = await Assert.ThrowsAsync<HttpRequestException>(() =>
-            AdvertiseHostAsync(http, client, RunnerId, [], ["busy"], placesInUse: 1, placeLimit: 3));
+            AdvertiseHostAsync(http, client, RunnerId, CurrentCodingRoutes(), ["busy"], placesInUse: 1, placeLimit: 3));
         Assert.Equal(System.Net.HttpStatusCode.BadRequest, rejected.StatusCode);
         Assert.Equal("LP-X-1", KeyOf(await ClaimWithSuccessfulPreflightAsync(client, Claim("x1"))));
         Assert.Equal(RClaimStatus.Empty, (await client.ClaimAsync(Claim("full"), CancellationToken.None)).Status);
         Assert.Equal(AllInUse, (string?)(await TaskAsync(http, "LP-X-2"))["waitingReason"]);
 
-        await AdvertiseHostAsync(http, client, RunnerId, [], ["ok"], placesInUse: 1, placeLimit: 3);
+        await AdvertiseHostAsync(http, client, RunnerId, CurrentCodingRoutes(), ["ok"], placesInUse: 1, placeLimit: 3);
         Assert.Equal("LP-X-2", KeyOf(await client.ClaimAsync(Claim("x2"), CancellationToken.None)));
     }
 
@@ -494,10 +494,17 @@ public sealed partial class LeasePlacementEndpointsTests
 
     /// <summary>One Codex sign-in entry per signal; no signal is a runner that does not report its sign-ins.</summary>
     private Task AdvertiseSignInsAsync(HttpClient http, RClient client, string runnerId, params string[] signals)
-        => AdvertiseHostAsync(http, client, runnerId, [], signals);
+        => AdvertiseHostAsync(http, client, runnerId,
+        [
+            .. CurrentCodingRoutes(),
+            new(Contract.CapabilityProtocol.ModelAcceptance(CliTypes.Codex, ModelIds.Gpt6Sol), "model-acceptance", "ready"),
+            new(Contract.CapabilityProtocol.ModelAcceptance(CliTypes.Claude, ModelIds.ClaudeSonnet5), "model-acceptance", "ready"),
+        ], signals);
 
     private Task AdvertiseRoundHostAsync(HttpClient http, RClient client, string signal)
-        => AdvertiseHostAsync(http, client, RunnerId,
+        => AdvertiseHostAsync(http, client, RunnerId, CurrentCodingRoutes(), [signal]);
+
+    private static Contract.AdvertisedCapabilityDto[] CurrentCodingRoutes() =>
         [
             new(Contract.CapabilityProtocol.CliExecution(CliTypes.Claude), "cli-execution", "ready",
                 Version: Contract.ClaudeCliRelease.MinimumVersionForModel(ModelIds.ClaudeOpus56)),
@@ -505,7 +512,7 @@ public sealed partial class LeasePlacementEndpointsTests
                 Version: Contract.CodexCliRelease.Gpt62MinimumVersion),
             new(Contract.CapabilityProtocol.ModelAcceptance(CliTypes.Claude, ModelIds.ClaudeOpus56), "model-acceptance", "ready"),
             new(Contract.CapabilityProtocol.ModelAcceptance(CliTypes.Codex, ModelIds.Gpt62Sol), "model-acceptance", "ready"),
-        ], [signal]);
+        ];
 
     private async Task AdvertiseHostAsync(HttpClient http, RClient client, string runnerId,
         Contract.AdvertisedCapabilityDto[] capabilities, string[] signals, int? placesInUse = null, int? placeLimit = null)
