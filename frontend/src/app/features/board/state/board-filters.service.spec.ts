@@ -7,6 +7,8 @@ import { Subject } from 'rxjs';
 import { withStorageValues } from '../../../../testing/browser-storage';
 import { BoardFiltersService } from './board-filters.service';
 import { TaskService } from '../../../services/task.service';
+import { JobsHubClient } from '../../../services/jobs-hub-client.service';
+import { ShellAccessService } from '../../../services/shell-access.service';
 import type { GroupedJobs, TaskInfo } from '../../../models/task.model';
 import { CardDeploymentService } from '../../deployments/services/card-deployment.service';
 import { WorkspaceScopeService } from '../../../services/workspace-scope.service';
@@ -689,6 +691,7 @@ describe('BoardFiltersService full-board loading', () => {
         provideZonelessChangeDetection(),
         provideHttpClient(),
         provideHttpClientTesting(),
+        { provide: ShellAccessService, useValue: { operator: signal(false) } },
         { provide: WorkspaceScopeService, useValue: { projectNames: workspaceProjects } },
       ],
     });
@@ -717,6 +720,56 @@ describe('BoardFiltersService full-board loading', () => {
     read.complete();
     TestBed.tick();
   }
+
+  it('recovers off-page matches on reconnect after losing the first full read', () => {
+    const hub = TestBed.inject(JobsHubClient);
+    const start = vi.spyOn(hub, 'start').mockImplementation(() => undefined);
+    const http = TestBed.inject(HttpTestingController);
+    jobs.startLiveUpdates();
+    try {
+      const handlers = start.mock.calls[0][0];
+      handlers.reconnected?.();
+      fullBoardReads[0].error(new Error('offline'));
+      TestBed.tick();
+      expect(svc.filterLoadFailed()).toBe(true);
+
+      handlers.reconnected?.();
+      http.expectOne(request => request.url === '/api/v1/studio/board').flush(windowed([ready, recent]));
+      TestBed.tick();
+      expect(getFullBoard).toHaveBeenCalledTimes(2);
+      answerLastRead();
+      expect(svc.filterLoadFailed()).toBe(false);
+      expect(svc.filteredGrouped().completed).toEqual([recent, hidden]);
+    } finally {
+      jobs.stopLiveUpdates();
+      http.verify();
+    }
+  });
+
+  it('ignores a late response from the previous project while the next project loads', () => {
+    svc.setSoleProject('Beta');
+    TestBed.tick();
+    const beta = makeJob('beta', 'Beta', '6-completed');
+    answerLastRead(makeGrouped([hidden, beta]));
+    fullBoardReads[0].next(fullBoard());
+    TestBed.tick();
+    expect(svc.filteredGrouped().completed).toEqual([beta]);
+    expect(svc.loadingFilterMatches()).toBe(false);
+  });
+
+  it('keeps a removed card out when an older full read answers after a filter change', () => {
+    answerLastRead();
+    svc.setSearchQuery('done');
+    TestBed.tick();
+    expect(getFullBoard).toHaveBeenCalledTimes(2);
+    const replacement = makeJob('done-new', 'Alpha', '6-completed');
+    jobs.grouped.set(windowed([ready, replacement]));
+    TestBed.tick();
+    expect(svc.filteredGrouped().completed).toEqual([replacement, hidden]);
+
+    answerLastRead();
+    expect(svc.filteredGrouped().completed).toEqual([replacement, hidden]);
+  });
 
   it('(a) reads the full board at most once for ten unchanged snapshots within 30 seconds', () => {
     answerLastRead();

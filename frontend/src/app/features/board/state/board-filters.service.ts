@@ -1,4 +1,5 @@
 import { DestroyRef, Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import type { Subscription } from 'rxjs';
 import { GroupedJobsResponse, GroupedJobs, TaskInfo, taskDependencyKey } from '../../../models/task.model';
 import type { IconName } from '../../../models/icon-name';
@@ -58,6 +59,13 @@ export class BoardFiltersService {
   private readonly workspaceScope = inject(WorkspaceScopeService);
   constructor() {
     this.destroyRef.onDestroy(() => this.stopFullBoardRead());
+    this.jobService.taskEvents.pipe(takeUntilDestroyed()).subscribe(event => {
+      // Reconnecting reloads only the page. A failed initial filter read has
+      // no held board to refresh when that page arrives.
+      if (event.kind === 'reconnected' && this.boardActive() && this.filterLoadFailed()) {
+        this.retryFilterMatches();
+      }
+    });
     if (typeof window === 'undefined') return;
     const syncHashFilters = () => this.readFilterHash();
     window.addEventListener('hashchange', syncHashFilters);
@@ -249,10 +257,14 @@ export class BoardFiltersService {
     if (first) this.loadingFilterMatches.set(true);
     this.filterLoadFailed.set(false);
     this.lastFullBoardReadAt = Date.now();
+    const windowAtStart = this.jobService.grouped();
     const request = this.jobService.getFullBoard().subscribe({
       next: full => {
         this.fullBoardRequest = null;
-        this.heldBoard.set({ key, board: mergeBoardWindow(full, null, this.jobService.grouped()) });
+        const current = this.jobService.grouped();
+        // A live removal during the read also applies to the incoming snapshot.
+        const previous = current === windowAtStart ? null : windowAtStart;
+        this.heldBoard.set({ key, board: mergeBoardWindow(full, previous, current) });
         this.loadingFilterMatches.set(false);
       },
       error: () => {

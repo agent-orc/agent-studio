@@ -235,6 +235,14 @@ export interface IntegrationRetryResponse {
 
 type LaneKey = keyof GroupedJobs;
 
+interface OptimisticMove {
+  fromLane: LaneKey;
+  toLane: LaneKey;
+  original: TaskInfo;
+  index: number;
+  movedCard: TaskInfo;
+}
+
 /**
  * A per-task change for resource caches. Row events (`upserted`, a pushed
  * `deleted`, `snapshot`) are published after the board store has applied
@@ -938,7 +946,7 @@ export class TaskService {
     watchPath: string,
     targetState: string,
     insertAt?: number,
-  ): { fromLane: LaneKey; before: TaskInfo[]; toLane: LaneKey; toBefore: TaskInfo[] } | null {
+  ): OptimisticMove | null {
     const toLane = STATE_TO_LANE[targetState];
     if (!toLane) return null;
     const current = this.grouped();
@@ -976,7 +984,7 @@ export class TaskService {
     this.grouped.set(next);
     this.mutationVersion++;
     this.pendingGroupedSuppressUntil = Date.now() + TaskService.OPTIMISTIC_GRACE_MS;
-    return { fromLane, before: fromBefore, toLane, toBefore };
+    return { fromLane, toLane, original: moving, index: fromBefore.indexOf(moving), movedCard };
   }
 
   /** Roll back a failed optimistic reorder to the captured snapshot. */
@@ -989,18 +997,14 @@ export class TaskService {
     this.pendingGroupedSuppressUntil = 0;
   }
 
-  /** Roll back a failed optimistic cross-lane move. */
-  revertOptimisticMove(snapshot: {
-    fromLane: LaneKey;
-    before: TaskInfo[];
-    toLane: LaneKey;
-    toBefore: TaskInfo[];
-  }): void {
+  /** Undo only this move. A push or a later move may have replaced the card. */
+  revertOptimisticMove(snapshot: OptimisticMove): void {
+    const { fromLane, toLane, original, index, movedCard } = snapshot;
     const current = this.grouped();
-    const next: GroupedJobs = { ...current };
-    next[snapshot.fromLane] = snapshot.before;
-    if (snapshot.toLane !== snapshot.fromLane) next[snapshot.toLane] = snapshot.toBefore;
-    this.grouped.set(next);
+    if (!current[toLane].includes(movedCard)) return;
+    const source = [...current[fromLane]];
+    source.splice(index, 0, original);
+    this.grouped.set({ ...current, [fromLane]: source, [toLane]: current[toLane].filter(card => card !== movedCard) });
     this.mutationVersion++;
     this.pendingGroupedSuppressUntil = 0;
   }
