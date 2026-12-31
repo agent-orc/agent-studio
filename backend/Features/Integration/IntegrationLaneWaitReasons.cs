@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Integration;
 
@@ -89,6 +90,18 @@ public static class IntegrationLaneWaitReasons
             QuarantineTest: match.Success ? match.Groups["test"].Value : null,
             RepairCardId: match.Success ? match.Groups["repair"].Value : null,
             Detail: Trim(text));
+    }
+
+    /// <summary>
+    /// Whether a published wait reason names this hold: by its id, or in the list of holds that
+    /// block a delivery whose changed paths are unavailable.
+    /// </summary>
+    public static bool NamesHold(string waitReason, ProjectTestQuarantine hold)
+    {
+        if (waitReason.StartsWith($"Quarantine {hold.Id}:", StringComparison.Ordinal)) return true;
+        var named = $" {hold.Test} repair {hold.Card}";
+        return waitReason.StartsWith("Active quarantine hold:", StringComparison.Ordinal)
+            && (waitReason.Contains(named + ",", StringComparison.Ordinal) || waitReason.Contains(named + ".", StringComparison.Ordinal));
     }
 
     /// <summary>

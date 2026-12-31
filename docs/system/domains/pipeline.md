@@ -1346,7 +1346,11 @@ Resolved entries and audit are retained. The store never writes the repository
 file or creates a platform commit.
 
 `GET /api/projects/{name}/test-quarantines` lists server entries, including
-resolved entries, and active repository-file entries. The runner state route
+resolved entries, and active repository-file entries. Each row has `waitingCards`
+(`[{key, lane}]`), and an active held row has `repairCard` (`{key, lane}`; `lane` is
+null for an unknown card). `waitingCards` comes from the wait reasons that the
+delivery queue published. A card that several holds block appears under the hold
+that its reason names, or under every hold while its changed paths are unavailable. The runner state route
 `GET /api/runner/post-merge/projects/{project}` exposes their active union as
 `quarantines`. File entries are owner report-only entries. Their `expiresOn`
 remains inclusive of the entire UTC day; server entries use exact UTC expiry.
@@ -1372,7 +1376,10 @@ invent lift evidence, or lift without it. Owner mutations require
 `workspace.administer`; reads require `project.read`. A start names the test,
 fix card, kind, incident fingerprint, covering folders and optionally the suite
 and evidence run. Lift evidence names the last two covering receipts. The
-server checks the actual receipts and repair integration ancestry. Only the
+server checks the actual receipts and repair integration ancestry. A lift also
+accepts an optional `reason` of up to 280 characters after trimming; a longer one
+returns 400. The entry stores it as `liftReason` beside `liftedBy` and
+`liftedAtUtc`. A reason never replaces the evidence of a non-Owner. Only the
 owner may lift without evidence or renew report-only entries. A held entry
 lasts 24 hours, renews once while its repair is in Progress or Auto Review
 (including integration wait), and never exceeds 48 hours. Report-only lasts
