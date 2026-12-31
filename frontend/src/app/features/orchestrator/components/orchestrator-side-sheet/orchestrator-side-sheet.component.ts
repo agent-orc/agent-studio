@@ -477,6 +477,7 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
   protected readonly composer = viewChild(ChatComponent);
   private readonly composerDrafts = new Map<string, string>();
   private transcriptRevision = 0;
+  private appliedTranscriptRevision = 0;
   private readonly turnEnded = this.turnStream.ended.subscribe(turn => this.onTurnEnded(turn));
   private readonly followUpQuestionStored = this.followUps.questionStored.subscribe(contextKey => {
     if (this.contextKey() === contextKey) this.refreshChat(true, false);
@@ -562,7 +563,7 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
       const key = this.contextKey();
       untracked(() => this.contextDigestState.selectContext(key));
       const open = this.open();
-      this.transcriptRevision++;
+      this.appliedTranscriptRevision = ++this.transcriptRevision;
       if (open && key) {
         this.turns.set([]);
         this.executionContext.set(null);
@@ -891,23 +892,22 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
     this.refreshChat(silent, true);
   }
 
-  private refreshChat(silent: boolean, reconcileMissingSession: boolean, settled?: () => void): void {
-    const proj = this.effectiveProject();
-    if (!proj) return;
+  private refreshChat(silent: boolean, reconcileMissingSession: boolean): void {
+    if (!this.effectiveProject()) return;
     const key = this.contextKey();
     if (!key) {
       this.errorMsg.set('This chat context is unavailable. Return to a project or task, then try again.');
       return;
     }
-    const revision = this.transcriptRevision;
+    const revision = ++this.transcriptRevision;
+    const stale = () => this.contextKey() !== key || revision < this.appliedTranscriptRevision;
     if (!silent) this.loading.set(true);
     this.readChat(key).subscribe({
       next: (resp) => {
-        if (this.contextKey() !== key || this.transcriptRevision !== revision) {
-          settled?.();
-          return;
-        }
+        if (stale()) return;
+        this.appliedTranscriptRevision = revision;
         this.turns.set(resp.turns ?? []);
+        this.timeline.reconcile(key, resp.turns ?? []);
         this.opinionGroups.set(resp.opinionGroups ?? []);
         this.executionContext.set(resp.executionContext ?? null);
         this.executionReadiness.set(resp.executionReadiness ?? null);
@@ -916,17 +916,16 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
           && !this.contextSessions().some((session) => session.contextKey === key)) {
           this.refreshContextSessions();
         }
-        if (!silent) this.loading.set(false);
-        settled?.();
+        this.loading.set(false);
       },
       error: (err) => {
-        settled?.();
-        if (this.contextKey() !== key || this.transcriptRevision !== revision) return;
+        if (stale()) return;
+        this.appliedTranscriptRevision = revision;
         const message = orchestratorContextErrorMessage(err, 'Failed to load orchestrator chat');
         this.errorMsg.set(message);
         this.executionReadiness.set({ ready: false, code: 'readiness-unavailable',
           reason: 'Chat readiness could not be checked. Refresh to try again.' });
-        if (!silent) this.loading.set(false);
+        this.loading.set(false);
       }
     });
   }
@@ -970,9 +969,10 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
     // Render the user's turn immediately so the chat doesn't sit silent
     // until the first step arrives: 20 turns measured on 6-7 December 2026 (studio-chat-claude-code-parity,
     // Measurements) answered after a median 9.1 s (3.3 to 35.7 s, up to 26.2 s of it queue; run median 6.3 s).
-    const localId = `local:${Date.now()}`;
-    const localTurn: OptimisticOrchestratorChatTurn = { id: localId, ts: new Date().toISOString(), role: 'user', text,
-      pending: true, localAttachments: images.map(({ alt, previewUrl }) => ({ alt, previewUrl })) };
+    const localTurn: OptimisticOrchestratorChatTurn = {
+      id: `local:${Date.now()}`, ts: new Date().toISOString(), role: 'user', text,
+      pending: true, afterTurnId: this.turns().at(-1)?.id,
+      localAttachments: images.map(({ alt, previewUrl }) => ({ alt, previewUrl })) };
     const send = this.composeSend(contextKey, text, choice, images);
     this.timeline.updateTurns(contextKey, current => [...current, localTurn]);
     this.chatActivity.start(contextKey);
@@ -981,9 +981,8 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
       this.refreshContextSessions();
       const message = orchestratorContextErrorMessage(err, fallback);
       this.timeline.updateTurns(contextKey, turns =>
-        turns.map(turn => turn.id === localId ? { ...turn, pending: false, errorMessage: message } : turn));
+        turns.map(turn => turn === localTurn ? { ...turn, pending: false, errorMessage: message } : turn));
     };
-    // CH-11: a failed image upload fails the turn before anything is sent.
     const sent = await send.catch((err: unknown) => fail(err, 'Failed to attach the images'));
     if (!sent) return;
     const request: Observable<{ turnId?: string | null }> = withOpinion
@@ -991,11 +990,14 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
     request.subscribe({
       next: ({ turnId }) => {
         sent.accepted();
-        if (turnId) this.turnStream.begin(contextKey, turnId);
-        else {
+        if (turnId) {
+          this.timeline.updateTurns(contextKey, turns =>
+            turns.map(turn => turn === localTurn ? { ...turn, streamId: turnId } : turn));
+          this.turnStream.begin(contextKey, turnId);
+        } else {
           // AGT-5103: no giver, so no turn started. The chat shows why.
           this.chatActivity.finish(contextKey);
-          this.timeline.updateTurns(contextKey, turns => turns.filter(turn => turn.id !== localId));
+          this.timeline.updateTurns(contextKey, turns => turns.filter(turn => turn !== localTurn));
           if (this.contextKey() === contextKey) this.opinions()?.notStarted(text);
         }
       },
@@ -1066,9 +1068,8 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
   /** A streamed turn ended: its stored reply replaces the streamed text (CH-3). */
   private onTurnEnded(turn: LiveChatTurn): void {
     this.refreshContextSessions();
-    const settle = () => this.timeline.updateTurns(turn.contextKey, local => settleLocalTurns(turn, local));
-    if (this.contextKey() === turn.contextKey) this.refreshChat(true, false, settle);
-    else settle();
+    this.timeline.updateTurns(turn.contextKey, local => settleLocalTurns(turn, local));
+    if (this.contextKey() === turn.contextKey) this.refreshChat(true, false);
   }
 
   /**
