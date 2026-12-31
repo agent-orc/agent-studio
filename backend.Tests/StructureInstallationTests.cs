@@ -80,6 +80,26 @@ public sealed class StructureInstallationTests
     }
 
     [Theory]
+    [InlineData(true, false)]
+    [InlineData(null, false)]
+    [InlineData(null, true)]
+    public void Virtual_runner_does_not_duplicate_a_possible_backing_disk(bool? mounted, bool hasMountSample)
+    {
+        var capture = JsonSerializer.Deserialize<Capture>(File.ReadAllText(Path.Combine(Fixture, "observations.json")), Json)!;
+        var host = capture.Hosts.Single(h => h.RunnerId == "coding-runner");
+        var telemetry = host.Telemetry!;
+        var work = new HostFilesystemUsageDto("runner work", "/data/jobs", 50, 100);
+        var disk = new HostBlockDevice("vdb", 1L << 30, null, [],
+            hasMountSample ? [work with { Purpose = "runner state", Path = "/data" }] : []) { Mounted = mounted };
+        var report = host with { HostId = "guest", Telemetry = telemetry with {
+            Placement = new(HostPlacementKinds.Vm), Filesystems = [work],
+            Structure = telemetry.Structure! with { Devices = [disk] } } };
+        var result = ObservedStructureProjection.Apply(capture.Declared, [report], [], [], [], null,
+            "not-required", capture.At, context: capture.Context);
+        Assert.Equal("vdb", Assert.Single(result.Nodes, n => n.Kind == "disk" && n.ParentId == "machine:guest").Label);
+    }
+
+    [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
     [InlineData(true, false)]

@@ -73,7 +73,11 @@ internal sealed class LinuxStructureCollector(string proc, string sys, string do
     {
         var mountInfo = (ReadFile(Path.Combine(proc, "self/mountinfo")) ?? "").Split('\n')
             .Select(line => line.Split(' ')).Where(fields => fields.Length > 6)
-            .Select(row => (Number: row[2], Path: row[4].Replace(@"\040", " "))).ToArray();
+            .Select(row => (Number: row[2], Path: row[4].Replace(@"\040", " ")))
+            .OrderByDescending(row => row.Path.Length).ToArray();
+        // Resolve once across all mounts so a parent disk cannot claim a nested filesystem.
+        var usage = mounts.Select(sample => (Sample: sample, Number: mountInfo
+            .FirstOrDefault(row => HostStorage.ContainsPath(row.Path, sample.Path)).Number)).ToArray();
         var result = new List<HostBlockDevice>();
         foreach (var dir in Dirs(Path.Combine(sys, "block"), "*"))
         {
@@ -84,16 +88,15 @@ internal sealed class LinuxStructureCollector(string proc, string sys, string do
                 || sectors is not > 0) continue;
             var numbers = Dirs(dir, "*").Select(child => ReadFile(Path.Combine(child, "dev"))?.Trim())
                 .Append(number).OfType<string>().ToHashSet();
-            var paths = mountInfo.Where(row => numbers.Contains(row.Number)).Select(row => row.Path).ToHashSet();
+            var mounted = mountInfo.Any(row => numbers.Contains(row.Number));
             var disk = new HostBlockDevice(Path.GetFileName(dir), sectors * 512,
                 ReadFile(Path.Combine(dir, "md/level"))?.Trim(), Dirs(Path.Combine(dir, "slaves"), "*").Select(Path.GetFileName).OfType<string>().ToArray(),
-                mounts.Where(m => paths.Contains(m.Path)).ToArray()) { Mounted = paths.Count > 0 };
+                usage.Where(m => numbers.Contains(m.Number)).Select(m => m.Sample).ToArray()) { Mounted = mounted };
             if (HostStorage.IsDataDevice(disk)) result.Add(disk);
         }
         // A shared filesystem such as virtiofs has a mount but no entry in /sys/block.
-        if (HostStorage.WorkFilesystem(result, mounts) is { } work &&
-            mountInfo.Any(row => row.Path == work.Filesystems[0].Path && row.Number.StartsWith("0:", StringComparison.Ordinal)))
-            result.Add(work);
+        var shared = usage.Where(m => m.Number?.StartsWith("0:", StringComparison.Ordinal) == true).Select(m => m.Sample);
+        if (HostStorage.WorkFilesystem(shared) is { } work) result.Add(work);
         return result.ToArray();
     }
 

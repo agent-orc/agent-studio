@@ -49,12 +49,30 @@ public static class HostStorage
         name.StartsWith(prefix, StringComparison.Ordinal) && name.Length > prefix.Length
         && !name.AsSpan(prefix.Length).ContainsAnyExceptInRange('0', '9');
 
+    // Both paths come from the Linux guest, regardless of the server's operating system.
+    public static bool ContainsPath(string mount, string path) =>
+        !string.IsNullOrEmpty(mount) && !string.IsNullOrEmpty(path) && path.StartsWith(mount, StringComparison.Ordinal)
+        && (path.Length == mount.Length || mount.EndsWith('/') || path[mount.Length] == '/');
+
+    public static HostBlockDevice? WorkFilesystem(IEnumerable<HostFilesystemUsageDto>? mounts)
+    {
+        var work = mounts?.FirstOrDefault(m => m.Purpose == "runner work" && m.TotalBytes > 0);
+        return work is null ? null : new("Runner work", work.TotalBytes, null, [], [work]) { Mounted = true };
+    }
+
     public static HostBlockDevice? WorkFilesystem(IEnumerable<HostBlockDevice> devices,
         IReadOnlyList<HostFilesystemUsageDto>? mounts)
     {
-        var work = mounts?.FirstOrDefault(m => m.Purpose == "runner work" && m.TotalBytes > 0);
-        if (work is null || devices.Any(d => d.Filesystems.Any(m => m.Path == work.Path))) return null;
-        return new("Runner work", work.TotalBytes, null, [], [work]) { Mounted = true };
+        if (WorkFilesystem(mounts) is not { } work) return null;
+        // Mount-aware collectors report shared storage directly. For older reports,
+        // an unsampled data disk or a containing filesystem could own the work path.
+        var path = work.Filesystems[0].Path;
+        foreach (var disk in devices.Where(IsDataDevice))
+        {
+            if (disk.Mounted == true || (disk.Mounted is null && disk.Filesystems.Count == 0)
+                || disk.Filesystems.Any(m => ContainsPath(m.Path, path))) return null;
+        }
+        return work;
     }
 }
 
