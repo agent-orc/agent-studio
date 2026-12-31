@@ -11,6 +11,26 @@ public sealed class ReviewSlotReconcilerTests : IDisposable
         $"review-slot-reconciler-tests-{Guid.NewGuid():N}");
 
     [Fact]
+    public void Failed_slot_publish_removes_the_temporary_file_and_allows_retry()
+    {
+        var now = DateTime.UnixEpoch;
+        var state = new ReviewStateStore(_root);
+        var slot = state.Create(Claim("review-write", now, now.AddHours(1)), Workspace("review-write"));
+        var path = Assert.Single(Directory.GetFiles(state.Root, "*.review-slot.json"));
+        // Force the final move to fail after the temporary file has been flushed.
+        File.Delete(path);
+        Directory.CreateDirectory(path);
+        var update = slot with { Phase = "running" };
+        var error = Record.Exception(() => state.Save(update));
+        Assert.True(error is IOException or UnauthorizedAccessException);
+        Assert.Empty(Directory.GetFiles(state.Root, "*.tmp"));
+
+        Directory.Delete(path);
+        state.Save(update);
+        Assert.Equal("running", Assert.Single(new ReviewStateStore(_root).LoadAll()).Phase);
+    }
+
+    [Fact]
     public async Task Restart_with_mixed_live_and_stale_records_counts_only_the_live_worker()
     {
         var now = DateTime.UtcNow;
