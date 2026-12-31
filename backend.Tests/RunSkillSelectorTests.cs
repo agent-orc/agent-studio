@@ -15,6 +15,19 @@ public sealed class RunSkillSelectorTests : IDisposable
 {
     private readonly string _folder = Directory.CreateTempSubdirectory("run-skill-selector-").FullName;
 
+    [Fact]
+    public void Session_only_sidecars_are_excluded_by_mode_on_cards()
+    {
+        var package = SkillCatalogueRelationTests.Package("studio/dotnet");
+        var sidecar = package.Sidecar! with { SchemaVersion = 2, Triggers = new([], [], ["report"]) };
+        Assert.Empty(SkillSidecarValidator.Validate(sidecar));
+        var selection = RunSkillSelector.Select("T-1", "coding", null, ["backend/App.cs"],
+            [package with { Sidecar = sidecar }]);
+
+        Assert.Equal("excluded-mode", Assert.Single(selection.Receipt.Candidates).Reason);
+        Assert.Empty(selection.PromptText);
+    }
+
     [Theory]
     [InlineData("coding", "frontend/src/app/x.component.scss|backend/Features/Tasks/Y.cs", "studio/dotnet|studio/angular|studio/design")]
     [InlineData("coding", "backend/Features/Tasks/Y.cs|Root.cs", "studio/dotnet")]
