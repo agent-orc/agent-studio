@@ -1,0 +1,1303 @@
+<!doctype html>
+<html lang="en" data-document-pattern="concept">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Team budgets | Dossier</title>
+  <style data-article-template="v3">
+    /* Dossier document style v3 (AGT-4770, decision E9). Copy this block
+       verbatim; add page-specific CSS in a second <style> block after it.
+       Every component is shown in article-document-v3-example.html. */
+    :root {
+      color-scheme: light dark;
+      --article-paper: light-dark(#ffffff, #0b1430);
+      --article-band-soft: light-dark(#e8edfb, #16214a);
+      --article-surface: light-dark(#f4f6fd, #111b3d);
+      --article-surface-strong: light-dark(#dce3f7, #22305f);
+      --article-ink: light-dark(#14161c, #eef1fa);
+      --article-muted: light-dark(#4a5068, #b8c1dd);
+      --article-faint: light-dark(#555b73, #a3acca);
+      --article-line: light-dark(#c9d1ea, #2c3a6b);
+      --article-link: light-dark(#2546b8, #a9bcff);
+      --article-link-soft: light-dark(#dfe6fb, #1c2a5e);
+      --article-good: light-dark(#18753a, #6fcf8a);
+      --article-good-soft: light-dark(#e3f3e8, #12301f);
+      --article-warn: light-dark(#8b5a00, #f0c060);
+      --article-warn-soft: light-dark(#fbf0d9, #33290f);
+      --article-bad: light-dark(#b72f2f, #ff8f8f);
+      --article-bad-soft: light-dark(#fbe7e7, #3a1a22);
+      /* Header band: solid royal blue in both themes, white text only. */
+      --article-band: #2c50d0;
+      --article-on-band: #ffffff;
+      --article-on-band-muted: #dfe6fb;
+      /* Categorical colours. One meaning per colour per page; the caption
+         or legend names it. --cat-N-ink is the text colour inside a fill. */
+      --cat-1: #257de0; --cat-1-ink: #000000;
+      --cat-2: #f47230; --cat-2-ink: #14161c;
+      --cat-3: #00b894; --cat-3-ink: #14161c;
+      --cat-4: #f2a600; --cat-4-ink: #14161c;
+      --cat-5: #ee7fac; --cat-5-ink: #14161c;
+      --cat-6: #008a17; --cat-6-ink: #ffffff;
+      --cat-7: #7b5cd6; --cat-7-ink: #ffffff;
+      --cat-8: #8a93a5; --cat-8-ink: #14161c;
+      --article-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+      --article-mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
+      --article-wide: 1120px;
+      --article-measure: 72ch;
+      --article-gutter: max(20px, calc((100% - var(--article-wide)) / 2));
+    }
+
+    * { box-sizing: border-box; }
+    html { background: var(--article-paper); scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 16.5px/1.65 var(--article-sans);
+      text-rendering: optimizeLegibility;
+    }
+    a { color: var(--article-link); text-underline-offset: 0.16em; }
+    :focus-visible { outline: 2px solid var(--article-link); outline-offset: 3px; border-radius: 3px; }
+    code {
+      padding: 0.08em 0.34em;
+      border-radius: 4px;
+      background: var(--article-surface-strong);
+      font: 0.86em/1.5 var(--article-mono);
+      overflow-wrap: anywhere;
+    }
+    pre {
+      overflow-x: auto;
+      margin: 20px 0;
+      padding: 14px 16px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-surface);
+    }
+    pre code { padding: 0; background: transparent; }
+
+    /* Header band: finding, proposal, date and sources, key figures, jump bar. */
+    .doc-band {
+      padding: 52px var(--article-gutter) 22px;
+      background: var(--article-band);
+      color: var(--article-on-band);
+      print-color-adjust: exact;
+    }
+    .doc-band :focus-visible { outline-color: var(--article-on-band); }
+    .doc-band a { color: var(--article-on-band); }
+    .doc-band h1 {
+      max-width: 34ch;
+      margin: 0 0 16px;
+      font-size: clamp(1.75rem, 4vw, 2.75rem);
+      font-weight: 750;
+      line-height: 1.14;
+      letter-spacing: -0.02em;
+      text-wrap: balance;
+    }
+    .doc-band .lede { max-width: 74ch; margin: 0 0 14px; font-size: 1.1rem; line-height: 1.6; }
+    .doc-band .meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 20px;
+      margin: 0;
+      color: var(--article-on-band-muted);
+      font-size: 0.85rem;
+    }
+    .doc-band .meta b { color: var(--article-on-band); font-weight: 650; }
+    .figures {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+      gap: 18px 28px;
+      margin: 34px 0 30px;
+      padding: 0;
+      list-style: none;
+    }
+    .figure { margin: 0; padding-top: 10px; border-top: 1px solid var(--article-on-band); }
+    .figure b {
+      display: block;
+      font-size: clamp(1.9rem, 3.4vw, 2.6rem);
+      font-weight: 750;
+      line-height: 1.1;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.01em;
+    }
+    .figure span { display: block; margin-top: 6px; color: var(--article-on-band-muted); font-size: 0.85rem; line-height: 1.4; }
+    .jump {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding-top: 16px;
+      border-top: 1px solid color-mix(in srgb, var(--article-on-band) 30%, var(--article-band));
+    }
+    .jump a {
+      padding: 5px 13px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--article-on-band) 10%, var(--article-band));
+      font-size: 0.85rem;
+      font-weight: 600;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .jump a:hover { background: color-mix(in srgb, var(--article-on-band) 16%, var(--article-band)); text-decoration: underline; }
+
+    /* Sections run full width and alternate white and light blue. Prose keeps
+       a bounded measure; tables, charts, and figures use the wide column. */
+    main > section { padding: 52px var(--article-gutter) 56px; scroll-margin-top: 8px; }
+    main > section:nth-of-type(even) { background: var(--article-band-soft); }
+    main > section > :is(p, ul, ol, h2, h3, h4, blockquote, dl, .callout, .box) { max-width: var(--article-measure); }
+    h2, h3, h4 { text-wrap: balance; }
+    h2 { margin: 0 0 12px; font-size: 1.6rem; line-height: 1.25; letter-spacing: -0.01em; }
+    h3 { margin: 30px 0 8px; font-size: 1.12rem; line-height: 1.35; }
+    h4 { margin: 0 0 6px; font-size: 0.96rem; }
+    p { margin: 0 0 16px; }
+    p:last-child { margin-bottom: 0; }
+    ul, ol { margin: 0 0 16px; padding-left: 22px; }
+    li + li { margin-top: 5px; }
+    .section-lede { color: var(--article-muted); font-size: 1.06rem; }
+    .dim { color: var(--article-muted); }
+    figure { margin: 26px 0; }
+    figcaption { margin-top: 10px; color: var(--article-muted); font-size: 0.84rem; line-height: 1.5; max-width: var(--article-measure); }
+    figcaption b { color: var(--article-ink); }
+
+    /* Tables: right-aligned tabular numbers, an ID column, stacked on phones. */
+    table {
+      width: 100%;
+      margin: 20px 0 8px;
+      border-collapse: collapse;
+      background: var(--article-paper);
+      font-size: 0.9rem;
+      line-height: 1.45;
+    }
+    th, td { padding: 9px 12px; border-bottom: 1px solid var(--article-line); text-align: left; vertical-align: top; }
+    thead th { background: var(--article-surface-strong); font-size: 0.8rem; font-weight: 700; white-space: nowrap; }
+    tbody th { font-weight: 650; }
+    tbody tr:hover > :not(.heat) { background: var(--article-surface); }
+    caption { padding: 0 0 8px; color: var(--article-muted); font-size: 0.84rem; text-align: left; caption-side: top; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .id { width: 1%; color: var(--article-faint); font: 0.8rem/1.6 var(--article-mono); white-space: nowrap; }
+    tfoot td, tfoot th { border-bottom: 0; border-top: 2px solid var(--article-line); font-weight: 700; }
+
+    /* Categorical colour classes, shared by bars, legends, diagram nodes. */
+    .c1 { --c: var(--cat-1); --c-ink: var(--cat-1-ink); }
+    .c2 { --c: var(--cat-2); --c-ink: var(--cat-2-ink); }
+    .c3 { --c: var(--cat-3); --c-ink: var(--cat-3-ink); }
+    .c4 { --c: var(--cat-4); --c-ink: var(--cat-4-ink); }
+    .c5 { --c: var(--cat-5); --c-ink: var(--cat-5-ink); }
+    .c6 { --c: var(--cat-6); --c-ink: var(--cat-6-ink); }
+    .c7 { --c: var(--cat-7); --c-ink: var(--cat-7-ink); }
+    .c8 { --c: var(--cat-8); --c-ink: var(--cat-8-ink); }
+    .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 14px; padding: 0; list-style: none; font-size: 0.86rem; }
+    .legend li { margin: 0; transition: opacity 0.15s; }
+    .legend li::before {
+      content: "";
+      display: inline-block;
+      width: 12px;
+      height: 12px;
+      margin-right: 7px;
+      border-radius: 3px;
+      background: var(--c);
+      vertical-align: -1px;
+    }
+
+    /* Stacked bars: one row per subject, one flex segment per category. */
+    .chart { margin: 26px 0; }
+    .stack-rows { display: grid; gap: 8px; }
+    .stack-row {
+      display: grid;
+      grid-template-columns: minmax(5.5rem, 10rem) minmax(0, 1fr) 3.5rem;
+      gap: 12px;
+      align-items: center;
+    }
+    .stack-label { color: var(--article-muted); font-size: 0.86rem; line-height: 1.3; }
+    .stack-total { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+    .stack { display: flex; gap: 2px; height: 30px; overflow: hidden; border-radius: 5px; }
+    .seg {
+      display: flex;
+      flex: var(--n, 1) 1 0;
+      align-items: center;
+      justify-content: center;
+      min-width: 3px;
+      overflow: hidden;
+      background: var(--c);
+      color: var(--c-ink);
+      font-size: 0.8rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      transition: opacity 0.15s;
+    }
+    .chart:has(.c1:hover) :is(.seg, .legend li):not(.c1),
+    .chart:has(.c2:hover) :is(.seg, .legend li):not(.c2),
+    .chart:has(.c3:hover) :is(.seg, .legend li):not(.c3),
+    .chart:has(.c4:hover) :is(.seg, .legend li):not(.c4),
+    .chart:has(.c5:hover) :is(.seg, .legend li):not(.c5),
+    .chart:has(.c6:hover) :is(.seg, .legend li):not(.c6),
+    .chart:has(.c7:hover) :is(.seg, .legend li):not(.c7),
+    .chart:has(.c8:hover) :is(.seg, .legend li):not(.c8) { opacity: 0.28; }
+
+    /* Matrix tables: cell background is a colour-mix by value (--v: 0% to 100%). */
+    .matrix { --matrix-hue: var(--cat-1); }
+    .matrix td.heat { background: color-mix(in srgb, var(--matrix-hue) calc(var(--v, 0%) * 0.5), var(--article-paper)); font-weight: 600; }
+    .matrix tbody tr:hover > * { box-shadow: inset 0 -2px 0 var(--article-link); }
+    .ramp { display: flex; align-items: center; gap: 8px; color: var(--article-muted); font-size: 0.8rem; }
+    .ramp i {
+      display: block;
+      width: 120px;
+      height: 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 3px;
+      background: linear-gradient(to right, var(--article-paper), color-mix(in srgb, var(--matrix-hue, var(--cat-1)) 50%, var(--article-paper)));
+    }
+
+    /* Inline SVG diagrams: boxes, labelled arrows, hover highlighting. */
+    .diagram-wrap {
+      margin: 26px 0 0;
+      padding: 14px;
+      overflow-x: auto;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    svg.diagram { display: block; width: 100%; min-width: 600px; height: auto; font-family: var(--article-sans); }
+    /* An uncoloured node is neutral; a .cN class gives it a categorical meaning. */
+    .diagram .node rect { fill: color-mix(in srgb, var(--c, var(--article-faint)) 14%, var(--article-paper)); stroke: var(--c, var(--article-faint)); stroke-width: 1.5; }
+    .diagram .node text { fill: var(--article-ink); font-size: 14px; font-weight: 650; }
+    .diagram .node text.sub { fill: var(--article-muted); font-size: 12px; font-weight: 400; }
+    .diagram .edge path { fill: none; stroke: var(--article-faint); stroke-width: 1.6; }
+    .diagram .edge text { fill: var(--article-muted); font-size: 12px; paint-order: stroke; stroke: var(--article-paper); stroke-width: 4px; stroke-linejoin: round; }
+    .diagram .arrowhead { fill: var(--article-faint); }
+    .diagram :is(.node, .edge) { transition: opacity 0.15s; }
+    .diagram .node { cursor: default; outline: none; }
+    .diagram .node:is(:hover, :focus-visible) rect { stroke-width: 3; }
+    .diagram[data-focus] :is(.node, .edge):not(.is-lit) { opacity: 0.22; }
+    .diagram .edge.is-lit path { stroke: var(--article-ink); }
+
+    /* Callouts and boxes: tinted surfaces, never a coloured left edge. */
+    .box,
+    .callout {
+      margin: 22px 0;
+      padding: 18px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-surface);
+    }
+    .callout > h3:first-child, .box > h3:first-child { margin-top: 0; }
+    .box.accent,
+    .callout[data-tone="accent"] { border-color: color-mix(in srgb, var(--article-link) 35%, var(--article-line)); background: var(--article-link-soft); }
+    .box.good,
+    .callout[data-tone="good"] { border-color: color-mix(in srgb, var(--article-good) 35%, var(--article-line)); background: var(--article-good-soft); }
+    .box.warn,
+    .callout[data-tone="warn"] { border-color: color-mix(in srgb, var(--article-warn) 35%, var(--article-line)); background: var(--article-warn-soft); }
+    .box.bad,
+    .callout[data-tone="bad"] { border-color: color-mix(in srgb, var(--article-bad) 35%, var(--article-line)); background: var(--article-bad-soft); }
+    .badge {
+      display: inline-block;
+      padding: 1px 9px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.74rem;
+      font-weight: 700;
+      line-height: 1.6;
+      vertical-align: 0.1em;
+      white-space: nowrap;
+    }
+    .badge.good { background: var(--article-good-soft); color: var(--article-good); }
+    .badge.warn { background: var(--article-warn-soft); color: var(--article-warn); }
+    .badge.bad { background: var(--article-bad-soft); color: var(--article-bad); }
+    .badge.accent { background: var(--article-link-soft); color: var(--article-link); }
+
+    /* Alternatives and evidence, shared with the v2 contracts. */
+    .variant-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 14px; margin: 22px 0; }
+    .variant {
+      min-width: 0;
+      padding: 18px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    .variant h3 { margin: 0 0 8px; }
+    .variant img,
+    .variant svg { display: block; width: 100%; height: auto; margin-top: 12px; }
+    [data-document-pattern="ui"] .variant-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .evidence-list { display: grid; gap: 10px; margin: 22px 0; max-width: 860px; }
+    .evidence {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 10px 14px;
+      align-items: start;
+      padding: 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      text-decoration: none;
+    }
+    a.evidence:hover { border-color: var(--article-link); background: var(--article-link-soft); }
+    .evidence-class {
+      display: inline-flex;
+      align-items: center;
+      min-height: 22px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.72rem;
+      font-weight: 750;
+      white-space: nowrap;
+    }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="observed"] { background: var(--article-good-soft); color: var(--article-good); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="inferred"] { background: var(--article-warn-soft); color: var(--article-warn); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="proposed"] { background: var(--article-link-soft); color: var(--article-link); }
+    .evidence b { display: block; margin-bottom: 2px; font-size: 0.92rem; }
+    .evidence small { display: block; color: var(--article-muted); font-size: 0.82rem; line-height: 1.45; }
+
+    /* Screenshot evidence figures (contract: article-document-authoring.md). */
+    .breakout,
+    .media-breakout { width: 100%; }
+    .evidence-figure { margin: 32px 0; }
+    .evidence-captures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 12px; }
+    .evidence-capture {
+      position: relative;
+      min-width: 0;
+      overflow: hidden;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+    }
+    .evidence-capture > img { display: block; width: 100%; height: auto; }
+    .capture-theme,
+    .figure-annotation {
+      position: absolute;
+      z-index: 1;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-surface);
+      color: var(--article-muted);
+      font-size: 0.7rem;
+      font-weight: 750;
+      line-height: 1.35;
+    }
+    .capture-theme { top: 10px; left: 10px; padding: 3px 8px; }
+    .figure-annotation {
+      right: 12px;
+      bottom: 12px;
+      max-width: min(28ch, calc(100% - 24px));
+      padding: 5px 10px;
+      border-color: color-mix(in srgb, var(--article-link) 45%, var(--article-line));
+      background: var(--article-link-soft);
+      color: var(--article-link);
+    }
+    .figure-claim { display: block; color: var(--article-ink); font-size: 0.86rem; }
+    .figure-as-of { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 6px; color: var(--article-faint); font-size: 0.76rem; }
+
+    /* Decision points: the Studio viewer enhances data-decision-* markup. */
+    .decision {
+      max-width: 880px;
+      margin: 22px 0;
+      padding: 20px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    .decision > h3 { margin: 0 0 6px; }
+    .decision label[data-option-id] {
+      display: flex;
+      gap: 12px;
+      align-items: flex-start;
+      margin-top: 10px;
+      padding: 12px 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      cursor: pointer;
+    }
+    .decision label[data-option-id]:has(input:checked) {
+      border-color: color-mix(in srgb, var(--article-link) 55%, var(--article-line));
+      background: var(--article-link-soft);
+    }
+    .decision label[data-option-id] input { margin-top: 0.3em; accent-color: var(--article-band); }
+    .decision .d { display: block; color: var(--article-muted); font-size: 0.9rem; }
+    .decision [data-comment] { margin-top: 12px; }
+    .decision textarea {
+      width: 100%;
+      min-height: 3.2em;
+      padding: 8px 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 8px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: inherit;
+      font-size: 0.9rem;
+    }
+    .decision .decision-record { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--article-line); font-size: 0.92rem; }
+
+    .implementation-log { max-width: var(--article-measure); }
+    .implementation-log li span { display: block; color: var(--article-muted); font-size: 0.92rem; }
+
+    /* Optional clickable references: blocks with data-ref and a selection bar. */
+    [data-ref] { position: relative; border-radius: 10px; }
+    [data-ref].is-ref-selected { outline: 2px solid var(--article-link); outline-offset: 8px; }
+    .ref-toggle {
+      position: absolute;
+      top: 0;
+      right: 0;
+      z-index: 2;
+      padding: 2px 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-paper);
+      color: var(--article-muted);
+      font: 650 0.74rem/1.6 var(--article-sans);
+      cursor: pointer;
+      opacity: 0;
+      transition: opacity 0.15s;
+    }
+    [data-ref]:is(:hover, :focus-within) > .ref-toggle,
+    .ref-toggle[aria-pressed="true"] { opacity: 1; }
+    .ref-toggle[aria-pressed="true"] { border-color: var(--article-link); background: var(--article-link-soft); color: var(--article-link); }
+    .ref-bar {
+      position: fixed;
+      bottom: 14px;
+      left: 50%;
+      z-index: 10;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 12px;
+      align-items: center;
+      width: max-content;
+      max-width: calc(100% - 24px);
+      padding: 8px 10px 8px 16px;
+      border-radius: 16px;
+      background: var(--article-ink);
+      color: var(--article-paper);
+      box-shadow: 0 8px 28px rgb(0 0 0 / 0.28);
+      font-size: 0.86rem;
+      transform: translateX(-50%);
+    }
+    .ref-bar[hidden] { display: none; }
+    .ref-bar output { min-width: 0; max-width: 60ch; overflow-wrap: anywhere; user-select: all; }
+    .ref-bar button {
+      padding: 4px 12px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 650 0.8rem/1.5 var(--article-sans);
+      cursor: pointer;
+    }
+
+    @media (hover: none) {
+      .ref-toggle { opacity: 1; }
+    }
+
+    @media (max-width: 640px) {
+      body { font-size: 16px; }
+      .doc-band { padding-top: 34px; }
+      main > section { padding-top: 38px; padding-bottom: 42px; }
+      h2 { font-size: 1.4rem; }
+      .stack-row { grid-template-columns: minmax(0, 1fr) 3rem; }
+      .stack-label { grid-column: 1 / -1; }
+      .evidence { grid-template-columns: 1fr; }
+      .evidence-captures,
+      [data-document-pattern="ui"] .variant-grid { grid-template-columns: 1fr; }
+      /* Phone tables: each row becomes a block, labels come from the header. */
+      table:not(.keep-grid),
+      table:not(.keep-grid) :is(caption, thead, tbody, tfoot, tr, th, td) { display: block; }
+      table:not(.keep-grid) { background: transparent; }
+      table:not(.keep-grid) thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+      table:not(.keep-grid) tr { margin: 0 0 10px; padding: 6px 0; border: 1px solid var(--article-line); border-radius: 10px; background: var(--article-paper); }
+      table:not(.keep-grid) :is(td, th) { border: 0; padding: 4px 14px; text-align: left; white-space: normal; width: auto; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id) { display: grid; grid-template-columns: minmax(7em, 42%) minmax(0, 1fr); gap: 12px; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id)::before { content: attr(data-label); color: var(--article-faint); font: 600 0.8rem/1.6 var(--article-sans); }
+      table:not(.keep-grid) th[scope="row"] { padding-top: 6px; font-size: 0.98rem; }
+      table:not(.keep-grid) .num { text-align: right; }
+      table:not(.keep-grid) td.id { display: block; padding-bottom: 0; }
+      table:not(.keep-grid) td.id::before { content: none; }
+      table:not(.keep-grid) td.id:empty { display: none; }
+      table:not(.keep-grid) .num::before { text-align: left; }
+      table.keep-grid { display: block; overflow-x: auto; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *,
+      *::before,
+      *::after { scroll-behavior: auto !important; transition-duration: 0s !important; animation-duration: 0s !important; }
+    }
+
+    @media print {
+      .jump, .ref-toggle, .ref-bar { display: none !important; }
+      main > section { break-inside: avoid-page; }
+    }
+  </style>
+<style>
+#demo {
+  --studio-bg-editor: light-dark(#f8f8f9, #0f0f1a);
+  --studio-bg-elevated: light-dark(#f3f4f6, #1e1e2e);
+  --studio-bg-surface: light-dark(#ffffff, #181825);
+  --studio-bg-hover: light-dark(rgba(15, 23, 42, 0.045), rgba(205, 214, 244, 0.055));
+  --studio-bg-selected: light-dark(rgba(182, 95, 68, 0.11), rgba(217, 119, 87, 0.16));
+  --studio-bg-muted: light-dark(#eceef2, #252537);
+  --studio-border: light-dark(#e4e6ec, #2a2b3d);
+  --studio-border-strong: light-dark(#d1d5df, #3b3d54);
+  --studio-fg: light-dark(#2c3444, #cdd6f4);
+  --studio-fg-strong: light-dark(#111827, #f1f5f9);
+  --studio-fg-dim: light-dark(#5e687a, #9aa3bd);
+  --studio-accent: light-dark(#b65f44, #e08263);
+  --studio-accent-strong: light-dark(#9b4b33, #ed9b7f);
+  --studio-accent-3: light-dark(#2e59c7, #89b4fa);
+  --studio-accent-6: light-dark(#c6362b, #f38ba8);
+  --studio-accent-warn-strong: light-dark(#b05c0d, #fab387);
+  --studio-font-size-sm: 12px;
+  --studio-font-size-md: 13px;
+  --studio-font-size-lg: 14px;
+  --studio-font-size-xl: 18px;
+  --studio-font-size-2xl: 20px;
+  --studio-spacing-0: 0;
+  --studio-spacing-1: 4px;
+  --studio-spacing-2: 8px;
+  --studio-spacing-3: 12px;
+  --studio-spacing-4: 16px;
+  --studio-spacing-5: 24px;
+  --studio-spacing-6: 32px;
+  --studio-radius-sm: 0;
+}
+#demo{--s:var(--studio-spacing-2);--m:var(--studio-spacing-3);--l:var(--studio-spacing-4);--gap:var(--studio-spacing-5);--bg:var(--studio-bg-elevated);--fg:var(--studio-fg-strong);--muted:var(--studio-fg-dim);--line:var(--studio-border);--action:var(--studio-accent-strong);font:var(--studio-font-size-lg)/1.45 var(--article-sans);background:var(--studio-bg-editor);color:var(--fg);font-variant-numeric:tabular-nums;container-type:inline-size;border:1px solid var(--line);margin:24px 0;scroll-margin:12px}
+#demo :is(button,input,select){border-radius:var(--studio-radius-sm);color:var(--fg);font:inherit;font-weight:550;min-height:36px;border:1px solid var(--studio-border-strong);padding:var(--studio-spacing-1) var(--m);background:var(--studio-bg-surface);cursor:pointer}
+#demo :is(input,select){width:100%;margin-top:var(--studio-spacing-1);cursor:auto;background:var(--studio-bg-editor)}
+#demo select{cursor:pointer}
+#demo button:hover{background:var(--studio-bg-hover);color:var(--action)}
+#demo button:active{background:var(--studio-bg-selected)}
+#demo :focus-visible{outline:2px solid var(--action);outline-offset:2px}
+#demo button:disabled{opacity:.52;cursor:default}
+#demo button.primary{background:var(--action);border-color:var(--action);color:var(--studio-bg-surface)}
+#demo button.primary:hover{background:var(--fg)}
+#demo .line,#demo .unit,#demo .key,#demo .switch,#demo .tabs{display:flex;align-items:center;justify-content:space-between;gap:var(--s);flex-wrap:wrap}
+#demo .line{padding:var(--m) var(--l)}
+#demo .top{background:var(--studio-bg-surface);border-bottom:1px solid var(--line);padding:var(--l) var(--gap)}
+#demo .top b{font-size:var(--studio-font-size-2xl)}
+#demo small,#demo label,#demo .key,#demo .foot,#demo .heads,#demo .unit{color:var(--muted);font-size:var(--studio-font-size-md)}
+#demo small{display:block}
+#demo .toolbar{padding:var(--l) var(--gap);gap:var(--m)}
+#demo .tabs,#demo .switch{gap:0;justify-content:flex-start}
+#demo .tabs button,#demo .link{border:0;background:transparent;padding-inline:var(--s)}
+#demo button.link{font-weight:700;color:var(--studio-accent-3);padding:0;text-align:left;min-height:24px}
+#demo .tabs button[aria-pressed=true]{color:var(--action);box-shadow:inset 0 -2px var(--studio-accent)}
+#demo .switch button[aria-pressed=true]{color:var(--action);border-color:var(--studio-accent);background:var(--studio-bg-selected)}
+#demo .body{padding:0 var(--gap) var(--l)}
+#demo .panel{border:1px solid var(--line);background:var(--studio-bg-surface)}
+#demo .panel>*+*:is(.line,.fields,.ledger,.purpose,.reason){border-top:1px solid var(--line)}
+#demo .bar,#demo .foot{padding:var(--l) 0}
+#demo .numbers{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:var(--m);padding:0 var(--l) var(--l)}
+#demo .numbers b{font-size:var(--studio-font-size-2xl);letter-spacing:-.02em}
+#demo .track{display:flex;background:var(--studio-bg-muted);height:var(--s);margin:0 var(--l);overflow:hidden}
+#demo .track i,#demo .key span:before{background:var(--studio-accent-3)}
+#demo .track i+i,#demo .key span:nth-child(2):before{background:var(--studio-fg-dim)}
+#demo .key span:last-child:before{background:var(--studio-bg-muted);border:1px solid var(--studio-border-strong)}
+#demo .key span:before{content:"";display:inline-block;width:var(--s);height:var(--s);margin-right:var(--s)}
+#demo .key{justify-content:flex-start;gap:var(--l);padding:var(--m) var(--l) var(--l)}
+#demo .ledger{display:grid;grid-template-columns:1.35fr 1fr 1fr 1fr 1.1fr 1fr;gap:var(--m);padding:var(--m) var(--l);align-items:center;text-align:right}
+#demo .ledger>:is(:first-child,:last-child){text-align:left}
+#demo .ledger>:last-child{padding-left:var(--m)}
+#demo .heads{background:var(--bg)}
+#demo .ledger>div:not(:first-child,:last-child)>small:first-child{display:none}
+#demo .ledger .track{margin:var(--studio-spacing-1) 0 0 auto;max-width:90px;height:var(--studio-spacing-1)}
+#demo .ledger:hover{background:var(--studio-bg-hover)}
+#demo .warn{color:var(--studio-accent-warn-strong)}
+#demo .stop{color:var(--studio-accent-6)}
+#demo .purpose{display:grid;align-items:center;grid-template-columns:1fr 3fr 1fr;padding:var(--l)}
+#demo .purpose b{text-align:right}
+#demo .fields{display:grid;grid-template-columns:1.3fr 1fr 1fr 1fr;align-items:center;gap:var(--l);padding:var(--m) var(--l)}
+#demo .reason{display:block;padding:var(--l)}
+#demo .hint{padding:var(--m);margin-bottom:var(--m);background:var(--studio-bg-selected)}
+#demo .line span{overflow-wrap:anywhere;max-width:100%}
+#demo button{transition:background .14s,color .14s}
+@media(prefers-reduced-motion:reduce){#demo button{transition:none}}
+@container(max-width:820px){
+ #demo .ledger{grid-template-columns:repeat(4,1fr);gap:var(--s);text-align:left}
+ #demo .ledger>div:first-child{grid-column:1/3}
+ #demo .ledger>div:last-child{grid-column:3/5;grid-row:1;text-align:right}
+ #demo .ledger>div:not(:first-child,:last-child)>small:first-child{display:block}
+ #demo .heads{display:none}
+ #demo .ledger .track{margin-left:0}
+ #demo .fields{grid-template-columns:1fr 1fr;gap:var(--s)}
+ #demo .fields>b{grid-column:1/-1}
+ #demo .fields div{grid-column:1/-1;display:flex;gap:var(--s)}
+ #demo :is(button,input,select),#demo button.link{min-height:44px}
+ #demo .foot{gap:var(--l)}
+}
+@container(max-width:540px){
+ #demo .line.top,#demo .line.toolbar,#demo .body{padding:var(--m)}
+ #demo .body{padding-top:0}
+ #demo .unit{width:100%}
+ #demo .numbers{grid-template-columns:1fr 1fr;padding:0 var(--m) var(--m)}
+ #demo .numbers b{font-size:var(--studio-font-size-xl)}
+ #demo .key{gap:var(--s);padding:var(--m)}
+ #demo .key span{width:100%}
+ #demo .ledger{grid-template-columns:1fr 1fr;padding:var(--m)}
+ #demo .ledger>div:last-child{grid-column:2;padding-left:0}
+ #demo .ledger>div:first-child{grid-column:1}
+ #demo .ledger>div:nth-child(odd){text-align:right}
+ #demo .ledger .track{margin-left:auto}
+ #demo .purpose{grid-template-columns:1fr 1fr;gap:var(--s)}
+ #demo .purpose .track{grid-row:2;grid-column:1/-1;margin:0}
+ #demo .fields{padding:var(--m)}
+ #demo .switch{display:grid;grid-template-columns:auto auto auto;width:100%}
+ #demo :is(input,select){min-width:0;font-size:var(--studio-font-size-lg)}
+ #demo .line:not(.top,.bar,.toolbar,.foot){padding:var(--m)}
+}
+@container(max-width:325px){#demo .switch button{padding-inline:var(--studio-spacing-1)}}
+main table:not(.rates){table-layout:fixed}
+main table:not(.rates) th{white-space:normal}
+main table:not(.rates) :is(td,th):first-child{width:3.4rem}
+main .rates{font-size:.77rem}
+.rates :is(td,th){padding:6px;overflow-wrap:anywhere}
+.rates td.num{font-family:var(--article-mono)}
+.rates .id{white-space:nowrap}
+.evidence-capture{height:fit-content}
+.evidence-captures{align-items:start}
+.evidence-captures.pair{grid-template-columns:minmax(0,3fr) minmax(0,1.05fr)}
+.evidence-capture .mobile{max-height:740px;object-fit:contain;object-position:top}
+.evidence-figure figcaption{max-width:none}
+.gallery{display:flex;gap:14px;flex-wrap:wrap}
+.gallery label{display:grid;min-width:0;gap:5px;font-weight:650}
+.gallery select{font:inherit;font-weight:450;background:var(--article-paper);color:var(--article-ink);padding:8px;min-height:44px;border:1px solid var(--article-line);max-width:100%}
+details summary {cursor:pointer;padding:12px 0;color:var(--article-link);font-weight:650}
+details a{display:inline-block;min-height:44px;padding-block:8px}
+.decision textarea{width:100%}
+
+#demo :is(b,strong,.link,.primary){font-weight:680}
+#demo :is(input,select){border-color:var(--studio-fg-dim)}
+#demo .numbers>div:last-child b{color:var(--action)}
+#demo .ledger:has(.stop){background:color-mix(in srgb,var(--studio-accent-6) 6%,var(--studio-bg-surface))}
+#demo .ledger .link{text-decoration:underline;text-underline-offset:.2em;min-height:44px;display:block}
+#demo .ledger>div:first-child small{margin-top:calc(-1 * var(--s))}
+#demo .tabs button:first-child{padding-left:0}
+#demo .line small{color:var(--muted)}
+#demo input[type=number]{appearance:textfield}
+#demo :focus-visible{outline:2px solid var(--action);outline-offset:1px}
+#demo .ledger .link:hover{color:var(--action)}
+@media(min-width:741px){main table:not(.rates) th[scope=row]{width:22%}}
+#evidence .evidence-capture img[src*="member-"]{max-width:365px;margin:auto}
+#evidence .evidence-capture:has(img[src*="member-"]){justify-self:center}
+main tr .heat{background:color-mix(in srgb,var(--cat-1) calc(var(--v)*.45),var(--article-paper))}
+.doc-band .figures{grid-template-columns:repeat(4,1fr)}
+@media(max-width:740px){
+ .doc-band .figures{grid-template-columns:repeat(2,1fr)}
+ .evidence-captures.pair{grid-template-columns:100%}
+ .rates .num{white-space:normal}
+ .jump a{white-space:normal;min-height:44px;display:inline-flex;align-items:center}
+ .diagram-wrap svg.diagram{min-width:580px}
+ .matrix tfoot td:empty{display:none}
+}
+@media(min-width:641px) and (max-width:1040px){.rates{display:block;overflow:auto}}
+@container(max-width:540px){
+ #demo .ledger>div:nth-child(2) small:last-child{display:none}
+ #demo .ledger>div:nth-child(2):before{content:attr(data-basis);display:block;font-size:var(--studio-font-size-md);color:var(--muted)}
+ #demo .ledger>div:nth-child(2) small:first-child{display:none}
+ #demo .ledger>div:first-child{text-align:left}
+ #demo .ledger .link{font-size:var(--studio-font-size-lg)}
+ #demo .unit{gap:var(--studio-spacing-1)}
+ #demo .numbers{gap:var(--s)}
+ #demo .line.toolbar{gap:var(--studio-spacing-1)}
+}
+#demo :is(button,input,select){min-height:44px}
+#demo .ledger button.link{min-height:44px}
+#demo .foot{font-size:var(--studio-font-size-md)}
+#demo .line.foot{padding:var(--m) 0}
+#demo .line.bar b{font-size:var(--studio-font-size-xl)}
+#demo .fields label{min-width:0}
+
+@media(max-width:740px){
+ main table:not(.rates) th[scope=row]{width:100%}
+ main tr,main tr td,main tr th{min-width:0}
+ main table:not(.rates){max-width:100%;overflow-wrap:anywhere}
+ main table:not(.rates) td.id{width:auto}
+}
+</style>
+</head>
+<body>
+<header class="doc-band" id="top">
+<h1>Studio checks tokens after the Owner sets a hiring budget in dollars.</h1>
+<p class="lede">The Owner can set each weekly limit in USD, tokens or estimated subscription share. A separate display switch lets the Owner compare members, find held work and release reserve without rewriting limits.</p>
+<p class="meta"><span><b>31 December 2026</b> · AGT-5777</span><span>Studio 66a40a8457 · Token Economy 0.6.0 · Team fixtures</span><span>Owner decision pending · Decision-ready</span></p>
+<ul class="figures" aria-label="Key figures"><li class="figure"><b>3</b><span>weekly rules for pool tokens, member tokens and hiring USD</span></li><li class="figure"><b>2</b><span>session families outside member totals</span></li><li class="figure"><b>4</b><span>token counters per receipt</span></li><li class="figure"><b>54</b><span>model IDs in Studio’s catalogue</span></li></ul>
+<nav class="jump" aria-label="Sections"><a href="#demo">Try Budgets</a><a href="#alternatives">Alternatives</a><a href="#recommendation">Recommendation</a><a href="#evidence">Evidence</a><a href="#units">Units</a><a href="#catalog">Prices</a><a href="#open-decisions">Open decisions</a><a href="#implementation">Delivery</a></nav>
+</header>
+<main>
+<section id="example"><h2>Budgets</h2>
+<p class="section-lede">Select the held member and open the editor. Change the limit unit to USD or subscription share, review the reserve and apply. Switch the display and check History. Reset restores the invented week.</p>
+<div id="demo" aria-label="Interactive budget example" tabindex="-1"></div>
+<p class="dim">All figures in the example and its captures are illustrative. Dollar estimates use the GPT-6.1 Sol rates in the <a href="#catalog">catalogue</a>. <a href="#captures">Compare desktop and phone</a></p></section>
+<section id="alternatives" data-document-section="alternatives" data-concept-section="alternatives">
+<h2>Alternatives</h2>
+<p class="section-lede">A display switch answers “how much did we use?” An editable limit answers “what can start next?” The two operations need different permissions and different arithmetic.</p>
+<table><thead><tr><th>ID</th><th>Design</th><th>What the Owner gets</th><th>Cost</th></tr></thead><tbody>
+<tr><td class="id">A</td><th scope="row">Three displays, one token cap</th><td>Reuse the present scheduler and hiring conversion.</td><td>After a model change, the dollars or subscription share the Owner chose can drift immediately.</td></tr>
+<tr><td class="id">B</td><th scope="row">Three simultaneous caps</th><td>Stop at the first exhausted meter.</td><td>An old reading can strand a member even when its selected limit still has room. Every edit needs three explanations.</td></tr>
+<tr><td class="id">C</td><th scope="row">One native limit per scope</th><td>Keep the entered unit. Price each call once. Compare in any unit and show which limit held a call.</td><td>Studio must keep price history, estimate capacity and test both member and pool before a call.</td></tr>
+</tbody></table>
+</section>
+<section id="recommendation" data-document-section="recommendation" data-concept-section="recommendation">
+<h2>Recommendation</h2>
+<div class="callout" data-tone="accent"><h3>One team pool and one weekly limit per member</h3><p>Choose C. Keep the existing token limits on upgrade. The Owner can change the total, allocate a reserve and edit members together. Keep the chief of staff in a proposal role. A saved subscription share needs enough evidence to support a hold.</p></div>
+<h3>Display and limits</h3>
+<p>On the phone, tap the member’s name for detail. On desktop, select a row’s name to open the same view. An 80% warning, a forecast above the limit, a hold for the next question and a missing reading all have text labels. A save above the next call’s maximum can release a held question while the member still shows a forecast warning.</p>
+<p>Choose Display to switch totals, balances, forecasts, detail, history and the preview. In an edit, Limit unit controls what the system will enforce. The keyboard and phone editor retain the typed value when the display changes. Saving a different unit keeps the same current equivalent unless the Owner changes the amount. Preview both values, remaining reserve, held work and effective period before confirming.</p>
+<p>The three entry points are a single member’s Edit budget, Edit budgets for several people and Edit total for the workspace. An invalid edit stays open. It names the deficit or the amount already used. History records the reason, actor, old and new terms. A project view shows only permitted members. Holding the last USD in two browser tabs still requires an atomic server check in production.</p>
+<p>Preview the shortfall against both the pool and the member. For example, a 200,000-token increase would let a waiting 50,000-token question start, leave 150,000 for the member after settlement at that amount and reduce the unallocated reserve by 200,000. The estimate uses the model mix in Example A.</p>
+<h3>Weekly allocation</h3>
+<p>Example from the overview. At Thursday close, Ivo has used his allowance while the team still has room. Open Ivo, choose Edit budget, then Apply changes. The example offers an increase from reserve. A second edit can move money between two members.</p>
+<figure class="chart"><ul class="legend"><li class="c1">Used</li><li class="c7">Allocated and available</li><li class="c8">Reserve</li></ul>
+<div class="stack-rows"><div class="stack-row"><span class="stack-label">Before · M tokens</span><div class="stack"><span class="seg c1" style="--n:270">2.7</span><span class="seg c7" style="--n:90">0.9</span><span class="seg c8" style="--n:40">0.4</span></div><b class="stack-total">4.0</b></div><div class="stack-row"><span class="stack-label">After · M tokens</span><div class="stack"><span class="seg c1" style="--n:270">2.7</span><span class="seg c7" style="--n:110">1.1</span><span class="seg c8" style="--n:20">0.2</span></div><b class="stack-total">4.0</b></div></div><figcaption><b>Example.</b> At Thursday close, 2.7 million of 4 million tokens have gone to member work. An increase of 200,000 tokens takes the reserve from 400,000 to 200,000. The same change is $0.64 or approximately 2% of full weekly capacity. Ivo can resume if the next call fits.</figcaption></figure>
+<p>Use a single workspace pool. A project can filter receipts, without duplicating a member’s weekly limit across projects. The invented pool assumes a 40 million workspace token ceiling and a matching 10% default. Each example member stays within today’s role maximum. Existing installations retain their numerical ceilings. Reserve here means unassigned capacity. Reduce a donor and increase a recipient in one save to protect the reserve. An example transfer of 100,000 tokens keeps the total unchanged.</p>
+<h3>Admission and settlement</h3>
+<figure class="diagram-wrap"><svg class="diagram" viewBox="0 0 890 159" role="img" aria-label="Policy and call bounds feed both balance checks, then a single receipt settles both reservations.">
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path class="arrowhead" d="M0 0 L8 4 L0 8Z"/></marker></defs>
+<g class="edge" data-edge="call hold"><path d="M220 80 H335" marker-end="url(#arrow)"/><text x="278" y="67" text-anchor="middle">reserve</text></g>
+<g class="edge" data-edge="hold settle"><path d="M548 80 H663" marker-end="url(#arrow)"/><text x="605" y="67" text-anchor="middle">meter</text></g>
+<g class="node" data-node="call" tabindex="0"><rect x="7" y="34" width="213" height="90" rx="8"/><text x="113" y="71" text-anchor="middle">Member + purpose</text><text x="113" y="94" class="sub" text-anchor="middle">Route and maximum request</text></g>
+<g class="node c7" data-node="hold" tabindex="0"><rect x="336" y="34" width="212" height="90" rx="8"/><text x="442" y="71" text-anchor="middle">Member + pool</text><text class="sub" x="442" y="94" text-anchor="middle">Check both in one transaction</text></g>
+<g class="node c1" data-node="settle" tabindex="0"><rect x="664" y="34" width="219" height="90" rx="8"/><text x="773" y="71" text-anchor="middle">One usage receipt</text><text class="sub" x="773" y="94" text-anchor="middle">Post use and free the balance</text></g>
+</svg><figcaption>Proposed call path. Purple denotes assigned capacity, blue denotes measured use. A failed check records the reason before any model starts.</figcaption></figure>
+<p>Persist a versioned weekly rule per workspace and member instance. Store the entered decimal and unit, effective time, week boundary, notification policy, actor, reason and revision. Keep a fixed-point USD amount, integer tokens or percentage in basis points. A display change is a personal preference. Only an explicit limit edit replaces a rule.</p>
+<p>Keep immutable call records with occurrence, attempt, speaker, team, project, purpose, UTC times, route, model, disjoint token counts, meter quality, price basis and subscription window. Separate fresh reports, investigations, round steps, goals and each chat speaker. Give a shared call one accountable member and show others as participants. Put unassigned costs on their own row. Deduplicate receipts across session, runner and usage feeds.</p>
+<p>Before dispatch, reserve the bounded request against both native balances under a lock. Respect every stricter workspace, role, day, session and provider restriction. Release a no-call reservation. Retain the upper bound until missing usage is reconciled. Settle once per attempt, include retries that incurred use and record any excess. A late reply corrects its start week, with an audit entry. Freeze new starts on an overrun.</p>
+<p>For a mixed pool, project each member’s full commitment into the pool unit with the week’s stored rate mix and capacity. Reserve equals the pool less commitments, including any shared work. Show spent, in-flight reservations and remaining allocations separately. Check actual pool value at every start. If drift leaves a shortfall, show the gap, freeze increases and hold calls that cannot fit. Never silently shrink a member’s native limit.</p>
+<h3>Controls and recovery</h3>
+<p>Check each native limit against its own committed amount. Count recorded spend plus outstanding holds. A day with no work still counts as a day in the forecast. The forecast shows projected demand before any cap. Use a straight-line forecast only after one complete day, and use the newer actual spend as a floor. A hold names the first blocking rule, any further blockers and the next eligible start.</p>
+<table><thead><tr><th>ID</th><th>Condition</th><th>Work</th><th>People and action</th></tr></thead><tbody>
+<tr><td class="id">R1</td><th scope="row">Forecast above limit or 80% committed</th><td>Warn once per threshold and week. Forecast = measured use through the last full day ÷ full days × 7. Today’s partial use is a floor. After a full day, show the pace in the native unit. Earlier, show “Too early”.</td><td>Tell the Owner and responsible lead in Budgets and the activity feed. Show the largest purpose and estimated date of exhaustion.</td></tr>
+<tr><td class="id">R2</td><th scope="row">Member at 100% or next reservation too large</th><td>Hold new model calls. Let reserved work settle. Keep reading, drafting a response by hand and prior reports available.</td><td>Show Held, last successful call, queued purpose, amount needed and reset time in the first row and member link. Alert Owner and chief once. Give the requester a wait or ask action.</td></tr>
+<tr><td class="id">R3</td><th scope="row">Pool empty, unknown price or stale capacity</th><td>Hold all work that depends on that balance. Show the first blocking rule, missing evidence and age. Recheck on fresh readings, a grant or reset.</td><td>Owner gets an actionable request to refresh, move reserve or change the limit. A member can request an amount with a reason. Keep a link to the request until resolved.</td></tr>
+<tr><td class="id">R4</td><th scope="row">Approval or reset</th><td>Cover spent and reserved amounts first. Resume only eligible pending work once. Expire obsolete reports and rounds. Reset weekly at Monday 00:00 UTC without carry.</td><td>Tell the requester when work resumes. Keep timed overrides separate from recurring edits. Record time, reason, before and after, actor, revision and expiry. Undo creates a checked inverse change.</td></tr>
+</tbody></table>
+<p>Only the Owner sets the total, reserve releases, units, standing allowances, exceptions and delegation. The chief may submit a balanced proposal with a reason. The budget steward uses the same approval path for new transfers after migration. Keep the existing manager controls until the replacement is active. Members read their own usage. A lead sees only authorised reports. The Owner sees all member totals. Project scope and operator permission still govern receipt and account details.</p>
+<h3>Navigation</h3>
+<p>Put Budgets next to People and Manage in Team, with direct links to a member and week. Replace the Team pool, Manage budget row, roster allowance and goal line, and profile’s weekly meter with links to Budgets. Keep a visible held reason and restart time next to a blocked member. Replace the team editor’s duplicate spending field with a link after migration. Hiring quotes and the approval threshold keep their hiring labels. Weekly issues and member performance keep historical analysis. Installation, workspace quota and Capacity retain their own controls.</p>
+<p>Phone rows show the same limit, use, balance, forecast and reason with labels. Tap the member for purpose totals. A batch editor stacks the inputs above a single preview. Production starts edits from saved values and requires a reason. The example preloads a suggested increase so the Owner can test a release in one pass. Production also requires a revision check and authority on save.</p>
+<p><b>Coding and review.</b> Both can consume the workspace ceiling and the same subscription windows. Use their receipts to explain lost headroom and exclude their traffic from calibration. The member pool charges only the member’s own planning or answer, once. Execution and review of a resulting card retain their existing accounting and have no delivery slice here.</p>
+</section>
+<section id="evidence" data-document-section="evidence" data-concept-section="evidence">
+<h2>Evidence</h2>
+<div class="evidence-list"><a class="evidence" href="#inventory"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>Admission and receipts</b><small>Checkout 66a40a8457 · 31 December 2026 · TeamMemberSchedulingService.Refusal and BudgetLocked</small></span></a>
+<a class="evidence" href="#units"><span class="evidence-class" data-evidence-class="inferred">Inferred</span><span><b>Subscription capacity</b><small>Quota snapshots expose windows. The example derives a token range.</small></span></a>
+<a class="evidence" href="#demo"><span class="evidence-class" data-evidence-class="proposed">Proposed</span><span><b>One weekly rule per member</b><small>Local example using the Studio semantic tokens for both themes.</small></span></a></div>
+<h3>Current controls</h3><p>The Team page fixtures use demo identities. The two claims below are pinned to the checked-out Angular templates. All proposed controls in Budgets use illustrative data.</p>
+<figure class="evidence-figure media-breakout"><div class="evidence-captures"><div class="evidence-capture"><img src="assets/manage-light.png" alt="Light Team manage fixture. Manage shows weekly pool use and allocations with a meter. The Budget row has no edit action." loading="lazy"></div><div class="evidence-capture"><img src="assets/manage-dark.png" alt="Dark Team manage fixture. Manage shows weekly pool use and allocations with a meter. The Budget row has no edit action." loading="lazy"></div></div><figcaption><span class="figure-claim"><b>Manage shows weekly pool use and allocations with a meter. The Budget row has no edit action.</b></span><span class="figure-as-of"><span>Light · 31 December 2026 · Studio 66a40a8457 · team-page.spec.ts Manage · Playwright fixture, invented values</span><span>Dark · 31 December 2026 · Studio 66a40a8457 · team-page.spec.ts Manage · Playwright fixture, invented values</span></span></figcaption></figure><figure class="evidence-figure media-breakout"><div class="evidence-captures"><div class="evidence-capture"><img src="assets/member-light.png" alt="Light Team member fixture. The member’s weekly token allowance and her goal sessions occupy separate rows." loading="lazy"></div><div class="evidence-capture"><img src="assets/member-dark.png" alt="Dark Team member fixture. The member’s weekly token allowance and her goal sessions occupy separate rows." loading="lazy"></div></div><figcaption><span class="figure-claim"><b>The member’s weekly token allowance and her goal sessions occupy separate rows.</b></span><span class="figure-as-of"><span>Light · 31 December 2026 · Studio 66a40a8457 · team-page.spec.ts goal lead · Playwright fixture, invented values</span><span>Dark · 31 December 2026 · Studio 66a40a8457 · team-page.spec.ts goal lead · Playwright fixture, invented values</span></span></figcaption></figure>
+
+<h3 id="inventory">Current limits and uses</h3>
+<p>The Team budget has an Owner write route. Hiring and approved reviews already change allowances, and a granted steward can transfer tokens. The code review found no single editor for the running weekly rules. The numeric limits below come from the named types and methods. Fixed policy means a code change sets the value. Readouts name the record, API or screen that exposes the result.</p>
+
+<table class=""><caption>Observed in 66a40a8457. Source names refer to backend/Features/TeamMembers unless qualified.</caption><thead><tr><th scope="col" class="">ID</th><th scope="col" class="">Use and source</th><th scope="col" class="">Unit and period</th><th scope="col" class="">Authority and evidence</th><th scope="col" class="">At the limit</th></tr></thead><tbody><tr><td class="id">01</td><th scope="row">Workspace headroom · <code>Quota/WorkspaceQuotaPolicy</code>, TeamMemberSweepCoordinator</th><td>Weekly USD, model tokens (cache reads optional) and compute core hours. Monday 00:00 UTC. Hosting slots are separate.</td><td>Workspace quota administrator. Quota snapshot and scheduler reasons. Workspace totals can include non-member calls.</td><td>Warning starts at 80%, blocking at 100%. Scheduled sessions already wait on non-OK status or incomplete metering. Full hosting capacity has its own status.</td></tr>
+<tr><td class="id">02</td><th scope="row">Workspace team pool · TeamMemberEndpoints:285, TeamMemberSchedulingService:310,856</th><td>Weekly tokens. Explicit override, else one tenth of the workspace token cap, else 1,200,000. Concurrent openings default to 2, valid range 1 to 4.</td><td>Human Team Owner via GET and PUT /api/workspaces/{id}/team-members/budget. Manage totals and Team pool. PUT checks active and shadow allocations.</td><td>Reject a negative or underfunded pool. Ordinary admission checks the balance before starting, so a last call may run over. The next waits. One open call per member and a workspace slot must fit.</td></tr>
+<tr><td class="id">03</td><th scope="row">Member allowance · TeamMemberDescriptor:97,354, TeamMemberActivationStore.ApplyBudget and ValidatePool</th><td>Monday UTC week. Per role maxima of 1,200,000 tokens, 50 sessions plus at most 1 investigation, 20 proposals and 10 draft cards. Session duration 1 to 15 minutes.</td><td>Role author supplies defaults. Owner overrides on activation, settings API or fork within the pool. Team receipts and allowance, role preview. Inactive and retired instances have zero allowance.</td><td>Wait at either token or session cap, or if summed allocations exceed pool. Combined session cap is the sum of active allowances. Waiting and empty pre-call failures use no session. Reject excess proposals or drafts after the call. Time limits end the lease.</td></tr>
+<tr><td class="id">04</td><th scope="row">Hiring and review · Hiring/PeoplePartner, TeamHiring:84,113,162,174 and TeamMemberActivationStore.Hiring</th><td>USD per week above zero to $1,000. Divide by the highest input, output or cache rate per million and floor to tokens, capped by role. Sessions also follow rhythm, investigations start at zero.</td><td>Owner or authorised hirer supplies terms. Shortlist and hire record carry estimates. An approved terms adjustment recomputes the allowance.</td><td>Refuse an over-budget candidate or unpriced conversion. Future rate changes leave the weekly token amount in force. No weekly dollar debit here.</td></tr>
+<tr><td class="id">05</td><th scope="row">TeamDefinition.WeeklyBudgetUsd · TeamDefinitionValidator and TeamHiring:96</th><td>Optional nonnegative USD per week per team. Compare estimated weekly hiring costs.</td><td>Owner publishes team definition. Hiring authority may operate within grants. Editor and approval record.</td><td>An absent or exceeded total sends a new delegated hire for approval. Running sessions continue under their own allowances.</td></tr>
+<tr><td class="id">06</td><th scope="row">Steward transfers · TeamMemberManagerPolicy:35,61, TeamMemberManagerService:384 and TeamMemberActivationStore:555</th><td>Positive weekly token movements. Cumulative outbound and inbound amounts each capped at 25% of the respective reconstructed allowance, rounded down.</td><td>Granted budget steward. Management receipts and Owner undo. Both management roles are excluded as endpoints.</td><td>Refuse a move above the cap or outside the grant. Persist both token allowances and restart the movement count next week.</td></tr>
+<tr><td class="id">07</td><th scope="row">Reports, investigations, daily lead, manager decisions, alarms, self wakes, manual runs, planning and design walks · TeamMemberSchedulingService.Wakes, RunRequests, TeamMemberOccurrence:906, contracts/TaskServer.Contracts/TeamMemberLeaseProtocol</th><td>Ordinary receipts use 02 and 03. Session instructions and output envelopes of 24,000 and 2,500 tokens, card planning up to 48,000 and 8,000 where selected.</td><td>Owner configures the member. Code sets envelope. See occurrence cause, run log and receipt. Manual Run now uses the scheduler.</td><td>Wait for a grant, route, quota, slot or allowance. Oversize instructions can refuse a session. Account for metered attempts even if the answer fails.</td></tr>
+<tr><td class="id">08</td><th scope="row">Goals · GoalOccurrence:34 and TeamMemberSchedulingService:832,864</th><td>Per goal in its local day, 1 daily and 4 event sessions sharing 80,000 tokens. Also pool tokens and aggregate session admission.</td><td>Code policy. Goal lead and trigger select the goal. Budget API Goals and member goal line.</td><td>Refuse the next session at either daily threshold. Excluded from individual weekly use and session count. Pool token sum includes it.</td></tr>
+<tr><td class="id">09</td><th scope="row">Morning round texts, embedded questions, objections and proof · RoundOccurrence, MorningRound/MorningRoundRuns, RoundRunPolicy</th><td>120,000 tokens per project and local day. Estimate 13,500 per main session and 3,500 per follow-up. Workspace pool applies.</td><td>Code policy. Manual over-limit flag can bypass the daily check. Round settings and run plan expose daily use.</td><td>Over-limit plan or step waits for a decision or reset. Round bypasses member and aggregate session counts and allocation-sum check. Pool exhaustion still stops it. AGT-5774 owns member charging.</td></tr>
+<tr><td class="id">10</td><th scope="row">Questions and second opinions · Runner/OrchestratorChat.RecordChatUsageAsync, ChatOpinions/ChatOpinionService, TeamDecisionCoordinator.ChatOpinions</th><td>Chat turns and follow-up verdicts, including model context. Preview uses a recent sample or 8,000 input and 800 output tokens per turn as an estimate.</td><td>Questioner chooses recipients within access. Chat history, preview and ad hoc usage. Runner quota and routing apply.</td><td>A missing participant or unavailable route can stop a turn. Chat usage alone creates no weekly scheduler receipt. Count each speaker in the proposal.</td></tr>
+<tr><td class="id">11</td><th scope="row">Packer text for a card split · Dispatch/DispatchRecutDrafting and ReserveRecut:279</th><td>16,000 tokens reserved per text call against member, sessions and pool. This path supplies a null workspace limit to BudgetLocked.</td><td>Dispatch selects the eligible Packer. Code sets envelope. Receipt uses dispatch.recut.text.</td><td>Refuse if the envelope does not fit. Fall back to source text. Preserve interrupted reservation and deduplicate by key.</td></tr>
+<tr><td class="id">12</td><th scope="row">Fleet operator · FleetOperatorPolicy and TeamMemberSchedulingService:517</th><td>60,000 tokens per UTC week. One routine run per UTC day up to 7 or the lower session allowance. One strong investigation per week. Routine reserves 6,000 + 1,000, strong 8,000 + 2,000 input and output.</td><td>Policy and activated role. Fleet receipts and refusal reasons. Routine up to 5 minutes, strong 15.</td><td>Hold on role, member, session or pool ceiling. Reserve the envelope before starting. Include failed calls with use. Strong work needs an investigation slot.</td></tr>
+<tr><td class="id">13</td><th scope="row">Installation research and assignments · InstallationResearch.Balances, InstallationAssignments.Limits, InstallationModelWatch</th><td>Trailing 7 days, tokens and USD together. Installation 460,000 / $17. Cost, quality, operations and chief respectively 180,000 / $6, 100,000 / $4, 100,000 / $4, 80,000 / $3. Lower activation wins for tokens.</td><td>Installation authority sets assignments and cost caps. Code sets ceilings. Installation team and reservation ledger. Fact-only duties and model observations record zero model cost.</td><td>Hold on unreconciled use or missing price. Reserve against every applicable balance. Keep installation totals in their own scope.</td></tr>
+<tr><td class="id">14</td><th scope="row">Installation duties and occurrence · InstallationResearch, InstallationAssignmentRunner, InstallationAssignments:19</th><td>Within 13, research 50,000 / $1.50 for cost or 75,000 / $3 for others. Assignment by role in row order 30,000 / $1, 25,000 / $1, 20,000 / $1, 20,000 / $0.75. Each occurrence 25,000 / $1.</td><td>The author can choose a lower positive assignment cost cap (InstallationAssignment:34). Minimum of remaining duty, role, installation, occurrence and requested USD. Reserve 10,000 input and 2,000 to 15,000 output.</td><td>Reduce output, then hold below minimum. Outstanding reservations reduce availability. Reconcile execution against its own reservation.</td></tr>
+<tr><td class="id">15</td><th scope="row">Hiring trials and presentation samples · Hiring/HiringTrials, PeoplePartner and PresentationSamples</th><td>Trial per candidate up to 4,000 input and 1,200 output, confirmed USD estimate, 2 minutes. Voice style comparison has a 60 second timeout and Claude output cap of 8,000 per call.</td><td>Hirer confirms trial quote. Author requests comparison. Trial result and ad hoc tone-sample usage.</td><td>Reject a changed quote or over-bound trial result. Sample failure leaves an unavailable answer. Attribute pre-hire use to hiring and a named member’s samples to that member.</td></tr>
+<tr><td class="id">16</td><th scope="row">Subscription routes · Operator/Capacity/OperatorCapacityEndpoints and contracts/TaskServer.Contracts/ModelSelection/QuotaSnapshotContracts</th><td>Percentage used per subscription and window, fetch time, reset and freshness. Some providers supply count and limit. No universal token denominator.</td><td>Provider controls windows. Operator configures routes and caps. GET /api/operator/capacity, subject to workspace permissions.</td><td>Admission can throttle, wait or fall back. Shared readings include other activity. A reset of one account leaves the other windows intact.</td></tr>
+<tr><td class="id">17</td><th scope="row">Morning voice and installation observations · MorningRound/Voice/VoiceSessionService, TeamMemberSchedulingService.RecordModelWatch and RecordInstallationDuty</th><td>A live voice session uses a provider credential. Fact-only snapshots record no model call. Neither receipt category establishes per-speaker text spend.</td><td>Project voice settings and installation activation. See voice session and installation records.</td><td>Absent credentials block voice. Leave unattributed audio in a separate line until a provider receipt identifies the speaker. Never charge for replaying prepared text.</td></tr>
+</tbody></table>
+<p>Token counters enter <code>TeamMemberOccurrenceReceipt.BudgetTokens</code> as measured usage or, when explicitly unmetered, the larger of measured usage and the reservation. Pool use sums the week’s receipt rows. Project accounting reads completed calls plus metered failed fleet and card-planning attempts through <code>TokenReceipts</code>. Reconcile by receipt key before comparing those totals.</p>
+<p>The Owner’s initial report used revision 66a40a8457. The inventory and captures use the checkout named above. Source file stems identify C# files. The price adapter now lives in the Task Server. The workspace week begins Monday UTC. Local goal and round days use their own zone. The proposed editor changes only the spend dimension.</p>
+<p>Scope includes workspace and installation Team roles. Attribute each model receipt by instance and cause. Scheduled questions use the ordinary ledger, chat replies use the chat path and embedded round questions share the main text call. Triggering a question does not by itself prove a second paid request. Administrative previews belong in a separate subtotal until attached to a member.</p>
+<p>AGT-5774 owns the round change and any increase in present ceilings. After rollout, use the admission result and receipt version to identify member charges once. Keep the per-goal protection. For goals, show the lead and the goal key under pool-only work until the Owner chooses D5. Imported history keeps its original scope. Keep session, time and publishing safeguards independent of the selected spend unit.</p>
+</section>
+<section id="units">
+<h2>Units</h2>
+<p class="section-lede">Store what the Owner entered. Charge actual use in that unit, and give every conversion a date and a range where appropriate. All usage, mix, changes, error ranges, dates of example sessions and account readings below are invented examples. Rows in the catalogue are repository observations.</p>
+<h3>One week in three units</h3>
+<p>In this proposal, Studio compares each saved native allowance with its own spend. For share limits Studio charges estimated reference points, pinned to a dated calibration. For USD it charges each call at the rate in force. For tokens it charges measured counters. Display conversions never feed back into the stored rule.</p>
+<p>The Subscription readings example uses two invented account snapshots and a proposed five-minute expiry. The last fresh values are two minutes old. Simulating a stale West reading makes it 25 minutes old. The proposed service uses the server’s actual expiry when available.</p>
+<p>Start with the held member’s weekly token limit. The example uses standard short GPT-6.1 Sol calls. Across many calls the mix is 400,000 fresh input, 250,000 cache reads, 150,000 cache writes and 200,000 output. The catalogue rates from the Sol row produce the following amounts.</p>
+<table class="matrix"><caption>Example A · USD per million by kind, standard short calls. Blue intensity measures the share of the largest counter.</caption><thead><tr><th>ID</th><th>Kind</th><th class="num">Tokens</th><th class="num">Rate</th><th class="num">USD</th></tr></thead><tbody>
+<tr><td class="id">A1</td><th scope="row">Fresh input</th><td class="num heat" style="--v:100%">400,000</td><td class="num">2.00</td><td class="num">0.800</td></tr>
+<tr><td class="id">A2</td><th scope="row">Cache read</th><td class="num heat" style="--v:62.5%">250,000</td><td class="num">0.10</td><td class="num">0.025</td></tr>
+<tr><td class="id">A3</td><th scope="row">Cache write · 30 min</th><td class="num heat" style="--v:37.5%">150,000</td><td class="num">2.50</td><td class="num">0.375</td></tr>
+<tr><td class="id">A4</td><th scope="row">Output</th><td class="num heat" style="--v:50%">200,000</td><td class="num">10.00</td><td class="num">2.000</td></tr>
+</tbody><tfoot><tr><td></td><th scope="row">Week</th><td class="num">1,000,000</td><td class="num">3.20 blended</td><td class="num">3.200</td></tr></tfoot></table>
+<p><b>Tokens.</b> Use the four nonnegative counters in <code>WorkspaceQuotaPolicy.ModelTokens</code>. Count every cached read and write once at full weight. Remove cache subsets from inclusive prompt input before summing. The example prompt total is 800,000. Output includes reported reasoning inside the output total once. Keep missing splits as incomplete. A workspace can exclude reads for its outer quota while this team ledger includes them.</p>
+<p><b>Money.</b> Divide each disjoint count by one million, multiply by that call’s rate and add in decimal USD. Use actual route, canonical model, request time, prompt tier, retention, service class and recorded provider revision. Preserve historical rates. Label this “list-price equivalent”. A flat subscription pays its plan fee independently. Show “included in subscription” beside the estimate. A missing model, unconfirmed price, unsupported cache policy or incomplete receipt displays “USD unavailable” with the known subtotal and coverage. Hold new calls under a dependent USD rule until priced or explicitly changed. Keep other known counters.</p>
+<p><b>Back to tokens.</b> In the example, 1,000,000 tokens → $3.20 → approximately 10% of a 10,000,000 token week → 1,000,000 tokens at the central estimate. Arithmetic loss is zero at this mix. If the denominator is 9 to 11 million, that same share can fund 900,000 to 1,100,000 tokens, an error of ±100,000. The measured million then represents 9.09% to 11.11%. Displaying two decimals can lose up to 0.005 percentage points, or 500 tokens here. Keep unrounded receipts. Floor converted spendable tokens only once when making a reservation.</p>
+<p>The example uses one fixed mix, one rate and Monday’s full reference for every member. A calculation step in this example represents 10,000 tokens, $0.032 or 0.1 percentage points. For real receipts, translate each row from its own facts before summing. Use the recent member mix for prospective balances and show its sample size. If there is no history, preview a labelled role envelope. Show unknown where there is no defensible basis.</p>
+<h3>Subscription readings</h3><p>Keep two lines for a subscription without a per-token invoice. Show list-price equivalent when the model is priced, with the actual plan fee on the account. If a listing is missing, show “unpriced” and keep measured tokens. Zero would incorrectly imply that the work was free.</p>
+<p>Use active, authorised, routable plans. Key readings by provider, subscription key and window. Collapse duplicate sign-ins and machines for the same subscription. Exclude pay-as-you-go routes from the denominator. <code>QuotaSnapshotContracts.QuotaWindow</code> can also supply counters in provider units. Treat them as tokens only when the provider explicitly defines that unit and the counting convention matches.</p>
+<ol>
+<li><b>Pair receipts with readings.</b> Within one reset interval, divide matched total tokens by the increase in used percentage points. Match provider, account, model class, mix and window. Drop flat or negative changes, resets, overlapping probes, incomplete receipts, shared-account interference and outside activity. Use at least five independent pairs with changes of at least five points. These thresholds are proposed defaults.</li>
+<li><b>Estimate full capacity.</b> Use the median tokens per point and multiply by 100. Show the observed low and high and widen for gauge rounding. Refit after a plan or route change. Check held-out windows against observed percentage changes. Publish sample count, age and typical absolute percentage-point error. The observed range can miss future use.</li>
+<li><b>Compare different models.</b> Choose Monday’s reference mix. Divide each call’s measured tokens by its route’s tokens per point. Multiply by reference tokens per point on that account. Sum equivalent use across accounts and divide by the sum of reference capacities. This weights a point from a larger plan more heavily. A fresh, short window can restrict the next call independently.</li>
+<li><b>Fix the week.</b> Use a single weekly window per plan. For shorter windows, add only documented replenishments inside the week, prorating partial windows by overlap for the estimate. For longer windows prorate the full reference. For overlapping windows take the most restrictive sustainable weekly equivalent, then check every live window separately. Freeze allocations and rates of conversion on Monday UTC. Refresh actual route availability before each start.</li>
+</ol>
+<table><caption>Example B · invented sign-ins of the same provider. Each row represents a median training interval and a later account reading. The estimated range in A assumes ±10% capacity.</caption><thead><tr><th>ID</th><th>Account</th><th class="num">Matched tokens</th><th class="num">Change</th><th class="num">Full week</th><th class="num">Used now</th><th>Reset UTC</th></tr></thead><tbody>
+<tr><td class="id">B1</td><th scope="row">North</th><td class="num">600,000</td><td class="num">10 points</td><td class="num">6,000,000</td><td class="num">20%</td><td>Sun 09:00</td></tr>
+<tr><td class="id">B2</td><th scope="row">West</th><td class="num">400,000</td><td class="num">10 points</td><td class="num">4,000,000</td><td class="num">30%</td><td>Fri 18:00</td></tr>
+<tr><td class="id">B3</td><th scope="row">West on another host</th><td class="num">Duplicate</td><td class="num">·</td><td class="num">0 added</td><td class="num">30%</td><td>Fri 18:00</td></tr>
+</tbody></table>
+<p>North contributes 60,000 tokens per point and West 40,000. Their current free headroom is about 4.8 + 2.8 = 7.6 million. At West’s reset only its headroom returns, raising the example to 8.8 million if North stands still. Resetting a provider window leaves the member’s weekly use intact. Monday’s allocation still uses the full 10 million. The simplified ±10% sensitivity band in A omits gauge error. Two rounded endpoints each accurate to half a point give 9 to 11 points for North’s measured change. That alone puts North between 5.45 and 6.67 million. Account readings describe all traffic. The example’s weekly member use spans past and current windows.</p>
+<p>For a worked provider switch, suppose a member used 600,000 reference tokens on North. A second provider processes 20,000 tokens per point on a new model where its reference mix processes 40,000. A further 100,000 actual tokens there use 5 local points or 200,000 reference tokens. The ledger shows 700,000 raw tokens and 8% estimated share against the same 10 million reference if that route was already included. Recheck permission, price, windows and reservation before switching. Pin Monday’s denominator, retain earlier charges and exclude a newly added plan until next week.</p>
+<p>Display the reading’s age and next reset per account. A failed probe, missing identity, absent reset, old reading beyond the server TTL or a new window without a sample removes that route from admission. Hold dependent shares if the full reference cannot be established. Mark the last estimate with its timestamp during a gap. Allow fresh, independently covered routes under an existing reference. Refresh automatically and show a manual retry. Reconfirm after a change of plan or provider if the calibration no longer fits. Missing evidence always stays unknown.</p>
+<p>Guard against share estimates drifting low. Reserve the largest supported point estimate across the eligible routes for a call. At settlement debit measured tokens in token mode, historical list-price equivalent in USD mode and estimated reference share in quota mode. Share enforcement can limit Studio’s estimate only. A provider can still refuse work early. Include an error range on the display in every unit whenever its source is a share.</p>
+<h3>Changes during a week</h3><p>Use a weekly reset on Monday 00:00 UTC and retain each committed amount and its price basis. Rule changes apply to future reservations. For an explicit midweek unit change, replay existing receipts into the chosen unit using their original evidence. Block the change if the selected amount cannot cover used and outstanding reservations. Show a separate estimate for future work with the active model.</p>
+<table><caption>Example C · independent changes at the start of an unused week. The second model and the doubled tariff are scenario assumptions. All figures use A’s mix.</caption>
+<thead><tr><th>ID</th><th>Saved rule</th><th>Same model at $3.20/M</th><th>New model at $4/M</th><th>New price at $6.40/M</th><th>Capacity falls to 6M</th></tr></thead><tbody>
+<tr><td class="id">C1</td><th scope="row">$3.20</th><td>1M · ≈10%</td><td>800,000 · ≈8%</td><td>500,000 · ≈5%</td><td>1M · ≈16.67%</td></tr>
+<tr><td class="id">C2</td><th scope="row">1M tokens</th><td>$3.20 · ≈10%</td><td>$4 · ≈10%</td><td>$6.40 · ≈10%</td><td>$3.20 · ≈16.67%</td></tr>
+<tr><td class="id">C3</td><th scope="row">10% of capacity</th><td>≈1M · $3.20</td><td>≈1M · $4</td><td>≈1M · $6.40</td><td>≈600,000 · $1.92</td></tr>
+</tbody></table>
+<p>The model example assumes equal tokens per point. If a new model halves throughput per point, a 10% limit buys approximately 500,000 of its tokens. A midweek loss of West removes that route immediately. Use the 6 million reference at the next reset. Until then keep the saved share and mark reduced availability. A retired or uncalibrated route cannot supply spendable reserve.</p>
+<p>Example of a midweek price change. After 500,000 tokens at $3.20 per million, keep the $1.60 receipt. If the next price doubles, the $3.20 member can buy 250,000 more. The token member still has 500,000 left. The share member has roughly five points left if capacity and model efficiency hold. Keep the catalogue version with both receipts.</p>
+<h3 id="catalog">Price catalogue</h3>
+<p>Studio uses <code>TokenEconomyPriceProvider.Catalog</code> through <code>backend/Features/Tokens/TokenUsageServiceCollectionExtensions.cs</code>. The provider implementation lives in <code>task-server/Pricing/TokenEconomyPriceProvider.cs</code>. This table reads its compiled dictionary and version at revision 66a40a8457. Package TokenEconomy 0.6.0, runtime version <code>TokenEconomy/0.6.0.0+studio-call-v1-2026-12-01</code>. Resolve each history entry covering 31 December 2026 UTC. The adapter verifies its Sol overrides on 1 December. Later entries in the package take effect on their own dates.</p>
+<p>Use <code>EstimateCall</code> for complete standard requests. It selects published prompt tiers for GPT-6 and 6.1 Sol, so the appendix expands their base overrides with the corresponding published rows. Read and write mean cache read and default cache creation. Extra columns list retention-specific rates. A centred dot means the catalogue has no separate rate. Follow the provider’s fallback and price status. For example, a missing read tariff may inherit input. A charge without required evidence stays unknown. Never price a zero from an incomplete result.</p>
+<details id="rates"><summary>54 model IDs · 72 base and prompt-tier rows</summary>
+<p>The public dictionary contains two historical short-context overrides. The <code>EstimateCall</code> price path checks <code>TokenEconomy.ModelPriceCatalog.Default</code> for the explicit Sol request instead. The override base rates for GPT-6 Sol and GPT-6.1 Sol respectively are $2, $0.20, $2.50, $10 and $2, $0.10, $2.50, $10 per million in input, read, write, output order. These figures come from <code>CreateCatalog</code> at the revision above. The override release dates are 22 and 29 September 2026 respectively.</p>
+<table class="rates"><caption>Standard USD per million tokens. Prices as of 31 December 2026, grouped by minimum prompt length.</caption><thead><tr><th scope="col" class="">ID</th><th scope="col" class="">Model</th><th scope="col" class="">From UTC</th><th scope="col" class="num">Prompt ≥</th><th scope="col" class="num">Input</th><th scope="col" class="num">Read</th><th scope="col" class="num">Write</th><th scope="col" class="num">Output</th><th scope="col" class="num">Write 1h</th><th scope="col" class="num">Write 12h</th></tr></thead><tbody><tr><td class="id">P01</td><th scope="row">claude-fable-5</th><td>2026-06-09</td><td class="num">Base</td><td class="num">10</td><td class="num">1</td><td class="num">12.5</td><td class="num">50</td><td class="num">20</td><td class="num">·</td></tr>
+<tr><td class="id">P02</td><th scope="row">claude-fable-5-1</th><td>2026-09-01</td><td class="num">Base</td><td class="num">10</td><td class="num">0.25</td><td class="num">12.5</td><td class="num">50</td><td class="num">20</td><td class="num">·</td></tr>
+<tr><td class="id">P03</td><th scope="row">claude-fable-5-2</th><td>2026-11-09</td><td class="num">Base</td><td class="num">8</td><td class="num">0.2</td><td class="num">10</td><td class="num">40</td><td class="num">16</td><td class="num">·</td></tr>
+<tr><td class="id">P04</td><th scope="row">claude-haiku-4-5</th><td>2025-10-15</td><td class="num">Base</td><td class="num">1</td><td class="num">0.1</td><td class="num">1.25</td><td class="num">5</td><td class="num">2</td><td class="num">·</td></tr>
+<tr><td class="id">P05</td><th scope="row">claude-haiku-5-5</th><td>2026-10-07</td><td class="num">Base</td><td class="num">0.1</td><td class="num">0.01</td><td class="num">0.125</td><td class="num">0.5</td><td class="num">0.2</td><td class="num">·</td></tr>
+<tr><td class="id">P05</td><th scope="row">claude-haiku-5-5</th><td>2026-10-07</td><td class="num">100,001</td><td class="num">0.5</td><td class="num">0.05</td><td class="num">0.625</td><td class="num">2.5</td><td class="num">0.2</td><td class="num">·</td></tr>
+<tr><td class="id">P06</td><th scope="row">claude-mythos-5</th><td>2026-06-09</td><td class="num">Base</td><td class="num">10</td><td class="num">1</td><td class="num">12.5</td><td class="num">50</td><td class="num">20</td><td class="num">·</td></tr>
+<tr><td class="id">P07</td><th scope="row">claude-mythos-5-1</th><td>2026-09-01</td><td class="num">Base</td><td class="num">10</td><td class="num">0.25</td><td class="num">12.5</td><td class="num">50</td><td class="num">20</td><td class="num">·</td></tr>
+<tr><td class="id">P08</td><th scope="row">claude-mythos-5-2</th><td>2026-11-09</td><td class="num">Base</td><td class="num">8</td><td class="num">0.2</td><td class="num">10</td><td class="num">40</td><td class="num">16</td><td class="num">·</td></tr>
+<tr><td class="id">P09</td><th scope="row">claude-opus-4-1</th><td>2025-08-05</td><td class="num">Base</td><td class="num">15</td><td class="num">1.5</td><td class="num">18.75</td><td class="num">75</td><td class="num">30</td><td class="num">·</td></tr>
+<tr><td class="id">P10</td><th scope="row">claude-opus-4-5</th><td>2025-11-24</td><td class="num">Base</td><td class="num">5</td><td class="num">0.5</td><td class="num">6.25</td><td class="num">25</td><td class="num">10</td><td class="num">·</td></tr>
+<tr><td class="id">P11</td><th scope="row">claude-opus-4-6</th><td>2026-02-05</td><td class="num">Base</td><td class="num">5</td><td class="num">0.5</td><td class="num">6.25</td><td class="num">25</td><td class="num">10</td><td class="num">·</td></tr>
+<tr><td class="id">P12</td><th scope="row">claude-opus-4-7</th><td>2026-04-16</td><td class="num">Base</td><td class="num">5</td><td class="num">0.5</td><td class="num">6.25</td><td class="num">25</td><td class="num">10</td><td class="num">·</td></tr>
+<tr><td class="id">P13</td><th scope="row">claude-opus-4-8</th><td>2026-05-28</td><td class="num">Base</td><td class="num">5</td><td class="num">0.5</td><td class="num">6.25</td><td class="num">25</td><td class="num">10</td><td class="num">·</td></tr>
+<tr><td class="id">P14</td><th scope="row">claude-opus-5</th><td>2026-07-24</td><td class="num">Base</td><td class="num">5</td><td class="num">0.5</td><td class="num">6.25</td><td class="num">25</td><td class="num">10</td><td class="num">·</td></tr>
+<tr><td class="id">P15</td><th scope="row">claude-opus-5-5</th><td>2026-09-22</td><td class="num">Base</td><td class="num">4</td><td class="num">0.2</td><td class="num">5</td><td class="num">20</td><td class="num">8</td><td class="num">·</td></tr>
+<tr><td class="id">P16</td><th scope="row">claude-opus-5-6</th><td>2026-12-21</td><td class="num">Base</td><td class="num">4</td><td class="num">0.2</td><td class="num">5</td><td class="num">20</td><td class="num">8</td><td class="num">·</td></tr>
+<tr><td class="id">P17</td><th scope="row">claude-sonnet-4-5</th><td>2025-09-29</td><td class="num">Base</td><td class="num">3</td><td class="num">0.3</td><td class="num">3.75</td><td class="num">15</td><td class="num">6</td><td class="num">·</td></tr>
+<tr><td class="id">P18</td><th scope="row">claude-sonnet-4-6</th><td>2026-02-17</td><td class="num">Base</td><td class="num">3</td><td class="num">0.3</td><td class="num">3.75</td><td class="num">15</td><td class="num">6</td><td class="num">·</td></tr>
+<tr><td class="id">P19</td><th scope="row">claude-sonnet-5</th><td>2026-06-30</td><td class="num">Base</td><td class="num">2</td><td class="num">0.2</td><td class="num">2.5</td><td class="num">10</td><td class="num">4</td><td class="num">·</td></tr>
+<tr><td class="id">P20</td><th scope="row">claude-sonnet-5-5</th><td>2026-09-28</td><td class="num">Base</td><td class="num">2</td><td class="num">0.1</td><td class="num">2.5</td><td class="num">10</td><td class="num">4</td><td class="num">·</td></tr>
+<tr><td class="id">P21</td><th scope="row">claude-sonnet-5-6</th><td>2026-12-21</td><td class="num">Base</td><td class="num">2</td><td class="num">0.1</td><td class="num">2.5</td><td class="num">10</td><td class="num">4</td><td class="num">·</td></tr>
+<tr><td class="id">P22</td><th scope="row">gemini-3.1-pro-preview</th><td>2026-02-19</td><td class="num">Base</td><td class="num">2</td><td class="num">0.2</td><td class="num">·</td><td class="num">12</td><td class="num">·</td><td class="num">·</td></tr>
+<tr><td class="id">P22</td><th scope="row">gemini-3.1-pro-preview</th><td>2026-02-19</td><td class="num">200,001</td><td class="num">4</td><td class="num">0.4</td><td class="num">·</td><td class="num">18</td><td class="num">·</td><td class="num">·</td></tr>
+<tr><td class="id">P23</td><th scope="row">gemini-3.5-flash-lite</th><td>2026-07-21</td><td class="num">Base</td><td class="num">0.3</td><td class="num">0.03</td><td class="num">·</td><td class="num">2.5</td><td class="num">·</td><td class="num">·</td></tr>
+<tr><td class="id">P24</td><th scope="row">gemini-3.6-flash</th><td>2026-07-21</td><td class="num">Base</td><td class="num">0.75</td><td class="num">0.075</td><td class="num">·</td><td class="num">3.75</td><td class="num">·</td><td class="num">·</td></tr>
+<tr><td class="id">P25</td><th scope="row">gemini-3.8-flash</th><td>2026-09-02</td><td class="num">Base</td><td class="num">0.75</td><td class="num">0.075</td><td class="num">·</td><td class="num">3.75</td><td class="num">·</td><td class="num">·</td></tr>
+<tr><td class="id">P26</td><th scope="row">gemini-4-argon</th><td>2026-12-01</td><td class="num">Base</td><td class="num">4</td><td class="num">0.2</td><td class="num">·</td><td class="num">20</td><td class="num">·</td><td class="num">·</td></tr>
+<tr><td class="id">P27</td><th scope="row">gemini-4-carbon</th><td>2026-12-01</td><td class="num">Base</td><td class="num">4</td><td class="num">0.2</td><td class="num">·</td><td class="num">20</td><td class="num">·</td><td class="num">·</td></tr>
+<tr><td class="id">P28</td><th scope="row">gemini-4-hydrogen</th><td>2026-11-12</td><td class="num">Base</td><td class="num">1.5</td><td class="num">0.075</td><td class="num">·</td><td class="num">7.5</td><td class="num">·</td><td class="num">·</td></tr>
+<tr><td class="id">P29</td><th scope="row">gemini-4-neon</th><td>2026-11-18</td><td class="num">Base</td><td class="num">3</td><td class="num">0.15</td><td class="num">·</td><td class="num">15</td><td class="num">·</td><td class="num">·</td></tr>
+<tr><td class="id">P30</td><th scope="row">glm-5.4</th><td>2026-12-15</td><td class="num">Base</td><td class="num">1.4</td><td class="num">0.26</td><td class="num">·</td><td class="num">4.4</td><td class="num">·</td><td class="num">·</td></tr>
+<tr><td class="id">P31</td><th scope="row">gpt-5</th><td>2025-08-07</td><td class="num">Base</td><td class="num">1.25</td><td class="num">0.125</td><td class="num">·</td><td class="num">10</td><td class="num">·</td><td class="num">·</td></tr>
+<tr><td class="id">P32</td><th scope="row">gpt-5-codex</th><td>2025-09-23</td><td class="num">Base</td><td class="num">1.25</td><td class="num">0.125</td><td class="num">·</td><td class="num">10</td><td class="num">·</td><td class="num">·</td></tr>
+<tr><td class="id">P33</td><th scope="row">gpt-5.4-mini</th><td>2026-03-17</td><td class="num">Base</td><td class="num">0.75</td><td class="num">0.075</td><td class="num">·</td><td class="num">4.5</td><td class="num">·</td><td class="num">·</td></tr>
+<tr><td class="id">P34</td><th scope="row">gpt-5.5</th><td>2026-12-10</td><td class="num">Base</td><td class="num">5</td><td class="num">0.5</td><td class="num">·</td><td class="num">30</td><td class="num">·</td><td class="num">·</td></tr>
+<tr><td class="id">P34</td><th scope="row">gpt-5.5</th><td>2026-12-10</td><td class="num">272,001</td><td class="num">10</td><td class="num">1</td><td class="num">·</td><td class="num">45</td><td class="num">·</td><td class="num">·</td></tr>
+<tr><td class="id">P35</td><th scope="row">gpt-5.5-cyber-preview</th><td>2026-05-07</td><td class="num">Base</td><td class="num">12.5</td><td class="num">1.25</td><td class="num">·</td><td class="num">75</td><td class="num">·</td><td class="num">·</td></tr>
+<tr><td class="id">P36</td><th scope="row">gpt-5.5-pro</th><td>2026-12-10</td><td class="num">Base</td><td class="num">30</td><td class="num">·</td><td class="num">·</td><td class="num">180</td><td class="num">·</td><td class="num">·</td></tr>
+<tr><td class="id">P36</td><th scope="row">gpt-5.5-pro</th><td>2026-12-10</td><td class="num">272,001</td><td class="num">60</td><td class="num">·</td><td class="num">·</td><td class="num">270</td><td class="num">·</td><td class="num">·</td></tr>
+<tr><td class="id">P37</td><th scope="row">gpt-5.6-cyber</th><td>2026-10-20</td><td class="num">Base</td><td class="num">12.5</td><td class="num">1.25</td><td class="num">15.625</td><td class="num">75</td><td class="num">·</td><td class="num">31.25</td></tr>
+<tr><td class="id">P37</td><th scope="row">gpt-5.6-cyber</th><td>2026-10-20</td><td class="num">272,001</td><td class="num">25</td><td class="num">2.5</td><td class="num">31.25</td><td class="num">112.5</td><td class="num">·</td><td class="num">31.25</td></tr>
+<tr><td class="id">P38</td><th scope="row">gpt-5.6-luna</th><td>2026-12-10</td><td class="num">Base</td><td class="num">0.2</td><td class="num">0.02</td><td class="num">0.25</td><td class="num">1.2</td><td class="num">·</td><td class="num">0.5</td></tr>
+<tr><td class="id">P38</td><th scope="row">gpt-5.6-luna</th><td>2026-12-10</td><td class="num">272,001</td><td class="num">0.4</td><td class="num">0.04</td><td class="num">0.5</td><td class="num">1.8</td><td class="num">·</td><td class="num">0.5</td></tr>
+<tr><td class="id">P39</td><th scope="row">gpt-5.6-sol</th><td>2026-12-01</td><td class="num">Base</td><td class="num">5</td><td class="num">0.5</td><td class="num">6.25</td><td class="num">30</td><td class="num">·</td><td class="num">12.5</td></tr>
+<tr><td class="id">P39</td><th scope="row">gpt-5.6-sol</th><td>2026-12-01</td><td class="num">272,001</td><td class="num">10</td><td class="num">1</td><td class="num">12.5</td><td class="num">45</td><td class="num">·</td><td class="num">12.5</td></tr>
+<tr><td class="id">P40</td><th scope="row">gpt-5.6-terra</th><td>2026-12-10</td><td class="num">Base</td><td class="num">2</td><td class="num">0.2</td><td class="num">2.5</td><td class="num">12</td><td class="num">·</td><td class="num">5</td></tr>
+<tr><td class="id">P40</td><th scope="row">gpt-5.6-terra</th><td>2026-12-10</td><td class="num">272,001</td><td class="num">4</td><td class="num">0.4</td><td class="num">5</td><td class="num">18</td><td class="num">·</td><td class="num">5</td></tr>
+<tr><td class="id">P41</td><th scope="row">gpt-6-astra</th><td>2026-12-10</td><td class="num">Base</td><td class="num">10</td><td class="num">1</td><td class="num">12.5</td><td class="num">50</td><td class="num">·</td><td class="num">25</td></tr>
+<tr><td class="id">P41</td><th scope="row">gpt-6-astra</th><td>2026-12-10</td><td class="num">272,001</td><td class="num">20</td><td class="num">2</td><td class="num">25</td><td class="num">75</td><td class="num">·</td><td class="num">25</td></tr>
+<tr><td class="id">P42</td><th scope="row">gpt-6-cyber</th><td>2026-12-10</td><td class="num">Base</td><td class="num">20</td><td class="num">2</td><td class="num">25</td><td class="num">100</td><td class="num">·</td><td class="num">50</td></tr>
+<tr><td class="id">P42</td><th scope="row">gpt-6-cyber</th><td>2026-12-10</td><td class="num">272,001</td><td class="num">40</td><td class="num">4</td><td class="num">50</td><td class="num">150</td><td class="num">·</td><td class="num">50</td></tr>
+<tr><td class="id">P43</td><th scope="row">gpt-6-luna</th><td>2026-12-10</td><td class="num">Base</td><td class="num">0.1</td><td class="num">0.01</td><td class="num">0.125</td><td class="num">0.5</td><td class="num">·</td><td class="num">0.25</td></tr>
+<tr><td class="id">P43</td><th scope="row">gpt-6-luna</th><td>2026-12-10</td><td class="num">272,001</td><td class="num">0.2</td><td class="num">0.02</td><td class="num">0.25</td><td class="num">0.75</td><td class="num">·</td><td class="num">0.25</td></tr>
+<tr><td class="id">P44</td><th scope="row">gpt-6-rosalind</th><td>2026-12-10</td><td class="num">Base</td><td class="num">10</td><td class="num">1</td><td class="num">12.5</td><td class="num">50</td><td class="num">·</td><td class="num">25</td></tr>
+<tr><td class="id">P44</td><th scope="row">gpt-6-rosalind</th><td>2026-12-10</td><td class="num">272,001</td><td class="num">20</td><td class="num">2</td><td class="num">25</td><td class="num">75</td><td class="num">·</td><td class="num">25</td></tr>
+<tr><td class="id">P45</td><th scope="row">gpt-6-sol</th><td>2026-12-10</td><td class="num">Base</td><td class="num">2</td><td class="num">0.2</td><td class="num">2.5</td><td class="num">10</td><td class="num">·</td><td class="num">5</td></tr>
+<tr><td class="id">P45</td><th scope="row">gpt-6-sol</th><td>2026-12-10</td><td class="num">272,001</td><td class="num">4</td><td class="num">0.4</td><td class="num">5</td><td class="num">15</td><td class="num">·</td><td class="num">5</td></tr>
+<tr><td class="id">P46</td><th scope="row">gpt-6.1-sol</th><td>2026-10-20</td><td class="num">Base</td><td class="num">2</td><td class="num">0.1</td><td class="num">2.5</td><td class="num">10</td><td class="num">·</td><td class="num">5</td></tr>
+<tr><td class="id">P46</td><th scope="row">gpt-6.1-sol</th><td>2026-10-20</td><td class="num">272,001</td><td class="num">4</td><td class="num">0.2</td><td class="num">5</td><td class="num">15</td><td class="num">·</td><td class="num">5</td></tr>
+<tr><td class="id">P47</td><th scope="row">gpt-6.1-terra</th><td>2026-10-26</td><td class="num">Base</td><td class="num">1</td><td class="num">0.05</td><td class="num">1.25</td><td class="num">5</td><td class="num">·</td><td class="num">2.5</td></tr>
+<tr><td class="id">P47</td><th scope="row">gpt-6.1-terra</th><td>2026-10-26</td><td class="num">272,001</td><td class="num">2</td><td class="num">0.1</td><td class="num">2.5</td><td class="num">7.5</td><td class="num">·</td><td class="num">2.5</td></tr>
+<tr><td class="id">P48</td><th scope="row">gpt-6.2-astra</th><td>2026-11-17</td><td class="num">Base</td><td class="num">8</td><td class="num">0.4</td><td class="num">10</td><td class="num">40</td><td class="num">·</td><td class="num">20</td></tr>
+<tr><td class="id">P48</td><th scope="row">gpt-6.2-astra</th><td>2026-11-17</td><td class="num">272,001</td><td class="num">16</td><td class="num">0.8</td><td class="num">20</td><td class="num">60</td><td class="num">·</td><td class="num">20</td></tr>
+<tr><td class="id">P49</td><th scope="row">gpt-6.2-sol</th><td>2026-11-17</td><td class="num">Base</td><td class="num">2</td><td class="num">0.1</td><td class="num">2.5</td><td class="num">10</td><td class="num">·</td><td class="num">5</td></tr>
+<tr><td class="id">P49</td><th scope="row">gpt-6.2-sol</th><td>2026-11-17</td><td class="num">272,001</td><td class="num">4</td><td class="num">0.2</td><td class="num">5</td><td class="num">15</td><td class="num">·</td><td class="num">5</td></tr>
+<tr><td class="id">P50</td><th scope="row">gpt-6.3-astra</th><td>2026-12-11</td><td class="num">Base</td><td class="num">8</td><td class="num">0.4</td><td class="num">10</td><td class="num">40</td><td class="num">·</td><td class="num">20</td></tr>
+<tr><td class="id">P50</td><th scope="row">gpt-6.3-astra</th><td>2026-12-11</td><td class="num">272,001</td><td class="num">16</td><td class="num">0.8</td><td class="num">20</td><td class="num">60</td><td class="num">·</td><td class="num">20</td></tr>
+<tr><td class="id">P51</td><th scope="row">gpt-rosalind-discovery</th><td>2026-10-05</td><td class="num">Base</td><td class="num">5</td><td class="num">0.5</td><td class="num">·</td><td class="num">25</td><td class="num">·</td><td class="num">·</td></tr>
+<tr><td class="id">P52</td><th scope="row">gpt-rosalind-research</th><td>2026-10-05</td><td class="num">Base</td><td class="num">5</td><td class="num">0.5</td><td class="num">·</td><td class="num">25</td><td class="num">·</td><td class="num">·</td></tr>
+<tr><td class="id">P53</td><th scope="row">mimo-v2.6-flash</th><td>2026-12-15</td><td class="num">Base</td><td class="num">0.14</td><td class="num">0.0028</td><td class="num">0</td><td class="num">0.28</td><td class="num">·</td><td class="num">·</td></tr>
+<tr><td class="id">P54</td><th scope="row">mimo-v2.6-pro</th><td>2026-12-15</td><td class="num">Base</td><td class="num">0.435</td><td class="num">0.0036</td><td class="num">0</td><td class="num">0.87</td><td class="num">·</td><td class="num">·</td></tr>
+</tbody></table>
+</details>
+</section>
+
+<section id="captures"><h2>Desktop and phone</h2>
+<p class="section-lede">Inspect the same change at both widths. Select a state or theme. Use the original images to inspect the full phone page.</p>
+<div class="gallery"><label>State<select id="scene"></select></label><label>Theme<select id="theme"><option value="light">Light</option><option value="dark">Dark</option></select></label></div>
+<figure class="evidence-figure media-breakout">
+<div class="evidence-captures pair"><div class="evidence-capture"><img id="wideView" src="assets/overview-1440-light.png" alt="Weekly member grid"></div><div class="evidence-capture"><img id="phoneView" class="mobile" src="assets/overview-390-light.png" alt="Member list with labelled amounts"></div></div>
+<figcaption><span class="figure-claim" id="claim">The held question appears beside its member.</span><span class="figure-as-of" id="asof"></span></figcaption></figure>
+<details><summary>All original captures by state</summary><p>As of 31 December 2026 for every link. Source is the local Budgets example with invented values, Playwright Chromium, UTC, reduced motion, desktop 1440 × 900 or phone 390 × 844. Select the corresponding state above to compare themes or open one capture below at its original size.</p><ul><li><b>Weekly overview</b> · A held member, a forecast above the limit and the reserve appear together.<br><a href="assets/overview-1440-light.png">1440 light</a> · <a href="assets/overview-390-light.png">390 light</a> · <a href="assets/overview-1440-dark.png">1440 dark</a> · <a href="assets/overview-390-dark.png">390 dark</a></li><li><b>Dollar display</b> · The pool, allocations, reserve, forecast and every member amount use USD.<br><a href="assets/dollars-1440-light.png">1440 light</a> · <a href="assets/dollars-390-light.png">390 light</a> · <a href="assets/dollars-1440-dark.png">1440 dark</a> · <a href="assets/dollars-390-dark.png">390 dark</a></li><li><b>Share display</b> · Each converted amount carries the estimate mark.<br><a href="assets/share-1440-light.png">1440 light</a> · <a href="assets/share-390-light.png">390 light</a> · <a href="assets/share-1440-dark.png">1440 dark</a> · <a href="assets/share-390-dark.png">390 dark</a></li><li><b>Held question</b> · The member detail explains the held question and the next reset.<br><a href="assets/held-1440-light.png">1440 light</a> · <a href="assets/held-390-light.png">390 light</a> · <a href="assets/held-1440-dark.png">1440 dark</a> · <a href="assets/held-390-dark.png">390 dark</a></li><li><b>Member detail</b> · The four purposes reconcile to the member’s recorded use.<br><a href="assets/detail-1440-light.png">1440 light</a> · <a href="assets/detail-390-light.png">390 light</a> · <a href="assets/detail-1440-dark.png">1440 dark</a> · <a href="assets/detail-390-dark.png">390 dark</a></li><li><b>Pool preview</b> · The total change leaves all assigned limits in place and changes the reserve.<br><a href="assets/pool-1440-light.png">1440 light</a> · <a href="assets/pool-390-light.png">390 light</a> · <a href="assets/pool-1440-dark.png">1440 dark</a> · <a href="assets/pool-390-dark.png">390 dark</a></li><li><b>Batch preview</b> · Four editable limits share one reserve preview.<br><a href="assets/batch-1440-light.png">1440 light</a> · <a href="assets/batch-390-light.png">390 light</a> · <a href="assets/batch-1440-dark.png">1440 dark</a> · <a href="assets/batch-390-dark.png">390 dark</a></li><li><b>Dollar limit</b> · The editor shows a dollar input with a token preview.<br><a href="assets/money-limit-1440-light.png">1440 light</a> · <a href="assets/money-limit-390-light.png">390 light</a> · <a href="assets/money-limit-1440-dark.png">1440 dark</a> · <a href="assets/money-limit-390-dark.png">390 dark</a></li><li><b>Share limit</b> · The entered unit is share while the preview uses USD.<br><a href="assets/quota-limit-1440-light.png">1440 light</a> · <a href="assets/quota-limit-390-light.png">390 light</a> · <a href="assets/quota-limit-1440-dark.png">1440 dark</a> · <a href="assets/quota-limit-390-dark.png">390 dark</a></li><li><b>Excess allocation</b> · A shortfall disables the batch action and names the amount needed.<br><a href="assets/over-1440-light.png">1440 light</a> · <a href="assets/over-390-light.png">390 light</a> · <a href="assets/over-1440-dark.png">1440 dark</a> · <a href="assets/over-390-dark.png">390 dark</a></li><li><b>Below recorded use</b> · A limit below recorded use blocks the save.<br><a href="assets/below-1440-light.png">1440 light</a> · <a href="assets/below-390-light.png">390 light</a> · <a href="assets/below-1440-dark.png">1440 dark</a> · <a href="assets/below-390-dark.png">390 dark</a></li><li><b>Applied change</b> · The question can resume and the reserve decreases.<br><a href="assets/saved-1440-light.png">1440 light</a> · <a href="assets/saved-390-light.png">390 light</a> · <a href="assets/saved-1440-dark.png">1440 dark</a> · <a href="assets/saved-390-dark.png">390 dark</a></li><li><b>Two members</b> · Two changes take effect together while their net transfer preserves reserve.<br><a href="assets/transfer-1440-light.png">1440 light</a> · <a href="assets/transfer-390-light.png">390 light</a> · <a href="assets/transfer-1440-dark.png">1440 dark</a> · <a href="assets/transfer-390-dark.png">390 dark</a></li><li><b>History</b> · The Owner, date, old and new units, effect and reason appear in history.<br><a href="assets/history-1440-light.png">1440 light</a> · <a href="assets/history-390-light.png">390 light</a> · <a href="assets/history-1440-dark.png">1440 dark</a> · <a href="assets/history-390-dark.png">390 dark</a></li><li><b>Subscription readings</b> · Two sign-ins have distinct reset times and one weekly reference.<br><a href="assets/capacity-1440-light.png">1440 light</a> · <a href="assets/capacity-390-light.png">390 light</a> · <a href="assets/capacity-1440-dark.png">1440 dark</a> · <a href="assets/capacity-390-dark.png">390 dark</a></li><li><b>Old reading</b> · West needs a refresh while the reference stays fixed.<br><a href="assets/stale-1440-light.png">1440 light</a> · <a href="assets/stale-390-light.png">390 light</a> · <a href="assets/stale-1440-dark.png">1440 dark</a> · <a href="assets/stale-390-dark.png">390 dark</a></li><li><b>Share edit held</b> · A stale reading disables the proposed share limit.<br><a href="assets/unavailable-1440-light.png">1440 light</a> · <a href="assets/unavailable-390-light.png">390 light</a> · <a href="assets/unavailable-1440-dark.png">1440 dark</a> · <a href="assets/unavailable-390-dark.png">390 dark</a></li></ul></details>
+<p>Use member names for purpose detail, then Overview to return. A reset discards the demonstration history. The held question appears beside its member. Editing a 12% limit in the USD display previews the new maximum and reserve together.</p><p>As of 31 December 2026. Each image above comes from the embedded example in Chromium with invented data and Studio’s semantic colour, spacing and type values from <code>frontend/projects/studio-ui/src/styles/_tokens-semantic.scss</code>. Each capture covers the complete Budgets panel at the named viewport. The header and example instructions sit outside the panel.</p></section>
+
+<section id="boundaries"><h2>Ownership and rollout</h2>
+<p>Keep one policy per activation instance. The Owner sees all projects in the workspace and a separate installation subtotal. Preserve every tighter installation cap. The installation Owner can lower a role limit within its own scope. The role and workspace permissions still decide who can request a session.</p>
+<p>On first read, show the existing token pool and the effective token allowance, including past transfers. Keep the hire estimate and its team approval threshold as recruiting terms. Make the imported values read-only until reconciliation covers pool-only work. Read the stored fields on older hosts and deploy the reader to all hosts before enabling new writes. A restart can replay the import without spending twice.</p>
+<p>Work with one pending revision in an editor. Save pool and edits as a batch, reject an obsolete version with a fresh preview and require a reason. Proposed transfers can use only the donor’s unspent, unreserved amount. Record the accepted reason and the recipient’s native amount. Leaving the display or switching themes cannot commit changes.</p>
+<p>The production view adds warnings, retained change records and queue recovery. The example uses a fixed date, model mix and readings. It simulates a save in memory. Edit total changes the pool within the example reference. To try a transfer after the suggested release, change the held member’s share to 11% and the second member’s tokens to 1,100,000 in one batch. The reserve stays at 200,000 tokens.</p>
+</section>
+<section id="open-decisions" data-document-section="open-decisions" data-concept-section="open-decisions"><h2>Open decisions</h2><p>Each first option is a working recommendation. Record an alternative wherever its trade-off fits the team better.</p>
+<div class="decision" data-decision-id="measure" data-decision-kind="single" data-decision-label="What should a limit protect?"><h3>D1 · What should a limit protect?</h3>
+<label data-option-id="a" data-option-label="Keep the unit the Owner entered"><input type="radio" name="measure" value="a" checked><span><b>Keep the unit the Owner entered</b> <span class="badge accent">Recommended</span><span class="d">Price future calls at their own rates. Changing the display is safe. Maintaining price snapshots and mixed-unit reservations costs storage and engineering time.</span></span></label>
+<label data-option-id="b" data-option-label="Convert every edit to tokens once"><input type="radio" name="measure" value="b"><span><b>Convert every edit to tokens once</b><span class="d">The scheduler stays simple. A price or model change can defeat the Owner’s dollar intent.</span></span></label>
+<div data-comment="Note (optional)"><textarea aria-label="Note for measure" placeholder="Note (optional)"></textarea></div></div>
+<div class="decision" data-decision-id="allocation" data-decision-kind="single" data-decision-label="How should a subscription share work?"><h3>D2 · How should a subscription share work?</h3>
+<label data-option-id="a" data-option-label="Use the estimated full week"><input type="radio" name="allocation" value="a" checked><span><b>Use the estimated full week</b> <span class="badge accent">Recommended</span><span class="d">Freeze a calibrated reference, check all live windows and hold unsupported share work. Small samples and account changes can delay a member.</span></span></label>
+<label data-option-id="b" data-option-label="Keep quota informational"><input type="radio" name="allocation" value="b"><span><b>Keep quota informational</b><span class="d">The team can use a percentage view while gathering evidence. The Owner loses a share limit until calibration is available.</span></span></label>
+<div data-comment="Note (optional)"><textarea aria-label="Note for allocation" placeholder="Note (optional)"></textarea></div></div>
+<div class="decision" data-decision-id="control" data-decision-kind="single" data-decision-label="Who may move funds?"><h3>D3 · Who may move funds?</h3>
+<label data-option-id="a" data-option-label="Owner approves every change"><input type="radio" name="control" value="a" checked><span><b>Owner approves every change</b> <span class="badge accent">Recommended</span><span class="d">The chief can propose a balanced transfer. Move the budget steward to proposals with the same audit trail. Urgent changes can wait for the Owner.</span></span></label>
+<label data-option-id="b" data-option-label="Delegate capped transfers"><input type="radio" name="control" value="b"><span><b>Delegate capped transfers</b><span class="d">Let the chief transfer up to 10% of each original weekly allocation with an explicit grant. Exclude self, protected roles and all reserve. Faster recovery costs more oversight and can displace planned work.</span></span></label>
+<div data-comment="Note (optional)"><textarea aria-label="Note for control" placeholder="Note (optional)"></textarea></div></div>
+<div class="decision" data-decision-id="threshold" data-decision-kind="single" data-decision-label="What happens at the limit?"><h3>D4 · What happens at the limit?</h3>
+<label data-option-id="a" data-option-label="Warn at 80% and hold at the boundary"><input type="radio" name="threshold" value="a" checked><span><b>Warn at 80% and hold at the boundary</b> <span class="badge accent">Recommended</span><span class="d">Ask the Owner for a specific amount and reset time. The team may miss a morning update while waiting.</span></span></label>
+<label data-option-id="b" data-option-label="Warn and continue under the pool"><input type="radio" name="threshold" value="b"><span><b>Warn and continue under the pool</b><span class="d">More work finishes immediately. A member can spend a colleague’s allocation.</span></span></label>
+<div data-comment="Note (optional)"><textarea aria-label="Note for threshold" placeholder="Note (optional)"></textarea></div></div>
+<div class="decision" data-decision-id="scope" data-decision-kind="single" data-decision-label="Who pays for shared sessions?"><h3>D5 · Who pays for shared sessions?</h3>
+<label data-option-id="a" data-option-label="Charge the acting member"><input type="radio" name="scope" value="a" checked><span><b>Charge the acting member</b> <span class="badge accent">Recommended</span><span class="d">After AGT-5774, include round calls once. Charge goal leads and each answering speaker in addition to the pool check. Retain goal and round safeguards. Leads may exhaust their weekly limits earlier.</span></span></label>
+<label data-option-id="b" data-option-label="Keep a separate shared allocation"><input type="radio" name="scope" value="b"><span><b>Keep a separate shared allocation</b><span class="d">Goals and multi-member questions draw on a named pool line. The Owner has to maintain an extra allocation and personal totals omit that work.</span></span></label>
+<div data-comment="Note (optional)"><textarea aria-label="Note for scope" placeholder="Note (optional)"></textarea></div></div>
+<div class="decision" data-decision-id="migration" data-decision-kind="single" data-decision-label="What should happen to the hiring figures?"><h3>D6 · What should happen to the hiring figures?</h3>
+<label data-option-id="a" data-option-label="Keep recruiting approval separate"><input type="radio" name="migration" value="a" checked><span><b>Keep recruiting approval separate</b> <span class="badge accent">Recommended</span><span class="d">Import the effective token limits. Preserve written terms and the team USD approval rule. The Owner must review old quotes before choosing recurring USD.</span></span></label>
+<label data-option-id="b" data-option-label="Rebuild from the last USD terms"><input type="radio" name="migration" value="b"><span><b>Rebuild from the last USD terms</b><span class="d">Preserves the originally quoted dollars for hires. Earlier transfers can disappear and unpriced roles need manual review.</span></span></label>
+<div data-comment="Note (optional)"><textarea aria-label="Note for migration" placeholder="Note (optional)"></textarea></div></div></section>
+<!-- agent-studio:implementation-section:start -->
+<section id="implementation" data-document-section="implementation">
+<h2>Implementation</h2>
+<p>Proposed delivery order. The workbench carries the briefs, checks and dependencies. Each slice takes the recorded decision, falling back to the recommendation. Deploy readers everywhere before introducing a project-data field in a separate card if one becomes necessary. These slices use workspace policy records.</p>
+<ol><li><b>Reconcile weekly member receipts</b> · receipts · first</li><li><b>Price member receipts by call</b> · price · after receipts</li><li><b>Estimate subscription capacity by account</b> · windows · after receipts</li><li><b>Store weekly rules and calculate the reserve</b> · rules · after price, windows</li><li><b>Reserve a member call against both limits</b> · scheduler · after rules</li><li><b>Charge member answers once</b> · answers · after scheduler</li><li><b>Show the weekly pool and each member</b> · overview · after rules</li><li><b>Route transfer proposals to the Owner</b> · authority · after rules</li><li><b>Edit the pool and member budgets together</b> · editor · after overview, scheduler, authority, answers</li><li><b>Notify the Owner and resume held work</b> · alerts · after editor</li></ol>
+<h3>Implementation log</h3>
+<ol class="implementation-log">
+<!-- agent-studio:implementation-log:start -->
+<!-- agent-studio:implementation-log:end -->
+</ol>
+</section>
+<!-- agent-studio:implementation-section:end -->
+
+</main>
+
+<script data-article-template="v3">
+  // Dossier v3 behaviour. Inline only; it loads nothing and does nothing on a
+  // page without tables, diagrams, or data-ref blocks.
+  (function () {
+    var each = function (list, fn) { Array.prototype.forEach.call(list, fn); };
+
+    // Phone tables read their cell labels from the header row.
+    each(document.querySelectorAll('table'), function (table) {
+      var labels = [];
+      each(table.querySelectorAll('thead tr:last-child th'), function (th) {
+        for (var span = th.colSpan || 1; span > 0; span -= 1) labels.push(th.textContent.trim());
+      });
+      if (!labels.length) return;
+      each(table.querySelectorAll('tbody tr, tfoot tr'), function (row) {
+        var column = 0;
+        each(row.children, function (cell) {
+          if (!cell.hasAttribute('data-label') && labels[column]) cell.setAttribute('data-label', labels[column]);
+          column += cell.colSpan || 1;
+        });
+      });
+    });
+
+    // Diagrams light a hovered or focused node, its edges, and its neighbours.
+    each(document.querySelectorAll('svg.diagram'), function (svg) {
+      var nodes = svg.querySelectorAll('[data-node]');
+      var edges = svg.querySelectorAll('[data-edge]');
+      var clear = function () {
+        svg.removeAttribute('data-focus');
+        each(svg.querySelectorAll('.is-lit'), function (el) { el.classList.remove('is-lit'); });
+      };
+      var light = function (id) {
+        clear();
+        var lit = [id];
+        each(edges, function (edge) {
+          var ends = (edge.getAttribute('data-edge') || '').split(/\s+/);
+          if (ends.indexOf(id) < 0) return;
+          edge.classList.add('is-lit');
+          lit = lit.concat(ends);
+        });
+        each(nodes, function (node) {
+          if (lit.indexOf(node.getAttribute('data-node')) >= 0) node.classList.add('is-lit');
+        });
+        svg.setAttribute('data-focus', id);
+      };
+      each(nodes, function (node) {
+        var id = node.getAttribute('data-node');
+        node.addEventListener('pointerenter', function () { light(id); });
+        node.addEventListener('pointerleave', clear);
+        node.addEventListener('focus', function () { light(id); });
+        node.addEventListener('blur', clear);
+      });
+    });
+
+    // Optional references: select data-ref blocks, copy one reference line.
+    var refs = document.querySelectorAll('[data-ref]');
+    if (!refs.length) return;
+    var prefix = document.body.getAttribute('data-ref-prefix') || 'Regarding';
+    var documentName = document.title.split(' | ')[0];
+    var bar = document.createElement('div');
+    bar.className = 'ref-bar';
+    bar.setAttribute('role', 'region');
+    bar.setAttribute('aria-label', 'Selected references');
+    bar.hidden = true;
+    var text = document.createElement('output');
+    var copy = document.createElement('button');
+    var reset = document.createElement('button');
+    copy.type = reset.type = 'button';
+    copy.textContent = 'Copy';
+    reset.textContent = 'Clear';
+    bar.append(text, copy, reset);
+    document.body.append(bar);
+    var selected = [];
+    var render = function () {
+      bar.hidden = selected.length === 0;
+      text.value = prefix + ' ' + documentName + ': ' + selected.join('; ');
+      copy.textContent = 'Copy';
+    };
+    each(refs, function (block) {
+      var label = block.getAttribute('data-ref');
+      var toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'ref-toggle';
+      toggle.textContent = label.split(' ')[0];
+      toggle.setAttribute('aria-pressed', 'false');
+      toggle.setAttribute('aria-label', 'Select reference ' + label);
+      toggle.addEventListener('click', function () {
+        var on = selected.indexOf(label) < 0;
+        selected = on ? selected.concat([label]) : selected.filter(function (item) { return item !== label; });
+        toggle.setAttribute('aria-pressed', String(on));
+        block.classList.toggle('is-ref-selected', on);
+        render();
+      });
+      block.append(toggle);
+    });
+    var copied = function () { copy.textContent = 'Copied'; };
+    var fallback = function () {
+      var area = document.createElement('textarea');
+      area.value = text.value;
+      document.body.append(area);
+      area.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
+      area.remove();
+      if (ok) copied(); else copy.textContent = 'Select the text to copy';
+    };
+    copy.addEventListener('click', function () {
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text.value).then(copied, fallback);
+      else fallback();
+    });
+    reset.addEventListener('click', function () {
+      selected = [];
+      each(document.querySelectorAll('.ref-toggle'), function (toggle) { toggle.setAttribute('aria-pressed', 'false'); });
+      each(refs, function (block) { block.classList.remove('is-ref-selected'); });
+      render();
+    });
+  })();
+</script>
+<script>
+const demo = document.querySelector('#demo');
+const people = ['Ivo Park','Mira Chen','Ada Okafor','Lena Silva'];
+const roles = ['Support','Quality','Chief of staff','Security'];
+const purposes = ['Reports','Morning round','Goals','Questions'];
+const usage = [[30,10,20,40],[30,20,20,10],[25,10,15,10],[12,6,6,6]];
+const sum = list => list.reduce((total,x)=>total+x,0);
+const spent = usage.map(sum);
+const initial = [100,100,100,60,400];
+// Full precision equivalents for the fixed example mix and the frozen weekly reference.
+const value = [10000,.032,.1];
+const units = ['Tokens','USD','Quota share'];
+let limits, basis, log, view, draft, display, stale, notice, who;
+const fmt = (n,u=display,approx=true)=>{
+  const raw = Math.abs(n)<1e-8?0:n*value[u];
+  const v = raw.toLocaleString('en-US',{minimumFractionDigits:u===1?2:0,maximumFractionDigits:u===1?4:3});
+  return (approx && u===2?'≈ ':'')+['','$',''][u]+v+(u===2?'%':'');
+};
+function reset(){
+  limits=initial.slice();
+  basis=[0,0,0,0,0];
+  display=0;
+  stale=false;
+  view='overview';
+  who=0;
+  notice='';
+  log=[{who:1,from:90,to:100,old:0,unit:0,time:'Tue 09:15',reason:'Cover the release report',actor:'Owner'}];
+}
+const btn=(action,label,cl='')=>`<button type="button" class="${cl}" data-action="${action}">${label}</button>`;
+const group=(key,items,active)=>`<div class="switch" role="group" aria-label="${key}">${items.map((s,i)=>`<button data-action="${key}:${i}" aria-pressed="${active===i}">${s}</button>`).join('')}</div>`;
+const reserve = a=>a[4]-sum(a.slice(0,4));
+const status=(i,a=limits)=>stale && (basis[i]===2||basis[4]===2)?'Reading needed':spent[i]+1e-8>=a[i]?'Held':spent[i]*7/4>a[i]+1e-8?'At risk':'On track';
+const state=(s)=>`<strong class="${s==='Held'||s==='Reading needed'?'stop':s==='At risk'?'warn':''}">${s}</strong>`;
+const amount=(label,n)=>`<div><small>${label}</small><b>${fmt(n)}</b></div>`;
+function overview(){
+  const pool=limits[4], used=sum(spent), free=reserve(limits);
+  return `<div class="panel">
+  <div class="line"><b>Weekly pool · ${units[display]}</b>${btn('pool','Edit total')}</div>
+  <div class="numbers">${amount('Total',pool)}${amount('Used',used)}${amount('Left',pool-used)}${amount('Forecast',used*7/4)}${amount('Reserve',free)}</div>
+  <div class="track" aria-label="Pool allocation"><i style="width:${100*used/pool}%"></i><i style="width:${100*(pool-used-free)/pool}%"></i></div>
+  <div class="key"><span>Used ${fmt(used)}</span><span>Unspent allocation ${fmt(pool-used-free)}</span><span>Reserve ${fmt(free)}</span></div></div>
+  <div class="line bar"><b>Members</b>${btn('edit','Edit budgets','primary')}</div>
+  <div class="panel"><div class="ledger heads">${['Member','Limit','Used','Left','Forecast','Status'].map(x=>'<span>'+x+'</span>').join('')}</div>
+  ${people.map((p,i)=>`<div class="ledger">
+   <div><button class="link" data-action="member:${i}" title="Open weekly use by purpose">${p}</button><small>${roles[i]}</small></div>
+   <div data-basis="Limit · ${units[basis[i]]}"><small>Limit</small>${fmt(limits[i])}<small>${basis[i]===2?fmt(limits[i],2,false)+" saved":units[basis[i]]+" limit"}</small></div>
+   <div><small>Used</small>${fmt(spent[i])}<div class="track"><i style="width:${100*spent[i]/limits[i]}%"></i></div></div>
+   <div><small>Left</small>${fmt(limits[i]-spent[i])}</div>
+   <div><small>Forecast</small>${fmt(spent[i]*7/4)}</div>
+   <div>${state(status(i))}${status(i)==='Held'?'<small>'+(i?'Next report waiting':'Question held · Monday')+'</small>':''}</div>
+  </div>`).join('')}</div>
+  <div class="line foot"><span>Forecast uses four days. Limits reset Monday at 00:00 UTC.</span>${btn('capacity','Subscription readings')}</div>`
+}
+function detail(){
+ const s=spent[who], cap=limits[who];
+ return `<div class="line bar"><b>${people[who]} · ${roles[who]}</b>${btn('single','Edit budget','primary')}</div>
+ <div class="panel"><div class="numbers">${amount('Limit',cap)}${amount('Used',s)}${amount('Left',cap-s)}${amount('Forecast',s*7/4)}</div>
+ <div class="line">${state(status(who))}<span>${status(who)==='Held'?(who?'Report':'Question')+' on hold. Ask the Owner for reserve or wait until Monday.':status(who)==='Reading needed'?'Share limit paused. Refresh subscription readings.':status(who)==='At risk'?'Forecast exceeds the limit. Review the reserve.':'Weekly limit in '+units[basis[who]]}</span></div></div>
+ <div class="bar"><b>Use by purpose</b></div><div class="panel">${purposes.map((p,i)=>`<div class="purpose"><span>${p}</span><div class="track"><i style="width:${usage[who][i]*100/s}%"></i></div><b>${fmt(usage[who][i])}</b></div>`).join('')}</div>
+ <div class="foot">GPT-6.1 Sol · North and West · Standard requests</div>
+ <div class="bar"><b>Latest change</b></div><div class="panel"><div class="line"><span>${esc(log.find(row=>row.who===who)?.reason||'Initial allowance')}<small>Owner · effective this week</small></span>${btn('history','View history')}</div></div>`
+}
+const native=(v,u)=>Number((v*value[u]).toFixed(8));
+function fields(){
+ return draft.ids.map(i=>`<div class="fields"><b>${people[i]||'Workspace pool'}</b><label>Limit unit<select data-unit="${i}" aria-label="Limit unit for ${people[i]||'pool'}">${units.map((u,k)=>`<option value="${k}" ${k===draft.units[i]?'selected':''}>${u}</option>`).join('')}</select></label>
+ <label>Weekly limit<input data-val="${i}" aria-label="Weekly limit for ${people[i]||'pool'}" type="number" step="any" min="0" inputmode="decimal" value="${native(draft.limits[i],draft.units[i])}"></label>
+ <div><small>Current · ${units[basis[i]]}</small>${fmt(limits[i],basis[i],false)}</div></div>`).join('')
+}
+function editor(){
+ return `<div class="line bar"><b>${draft.ids[0]===4?'Workspace total':'Weekly limits'}</b>${btn('cancel','Cancel')}</div>
+ <div class="panel">${fields()}<label class="reason">Reason for this change<input id="reason" maxlength="160" value=""></label></div>
+ <div class="bar"><b>Effect this week · ${units[display]}</b></div><div class="panel" id="preview" aria-live="polite"></div>
+ <div class="line foot"><span>Effective now · repeats each Monday</span>${btn('apply','Apply changes','primary')}</div>`
+}
+const changed=()=>draft.ids.filter(i=>Math.abs(draft.limits[i]-limits[i])>1e-8||draft.units[i]!==basis[i]);
+function preview(){
+ const list=changed(), a=draft.limits, r=reserve(a);
+ const why=draft.ids.some(i=>!Number.isFinite(a[i])||a[i]<=0||a[i]>(i===4?1000:120)||Math.abs(a[i]*10000-Math.round(a[i]*10000))>1e-6)?'Use a positive whole-token equivalent within the pool and member ceilings.':
+ draft.ids.some(i=>a[i]+1e-8<(spent[i]??sum(spent)))?'The limit must cover use already recorded.':
+ stale&&(list.some(i=>draft.units[i]===2||basis[i]===2)||basis[4]===2)?'Refresh the reading before setting a quota limit.':
+ r< -1e-8?'Allocations exceed the pool by '+fmt(-r)+'. Reduce a limit or edit the total.':
+ !list.length?'Change a limit or its unit to see the effect.':!draft.reason.trim()?'Give a reason to save this change.':'';
+ document.querySelector('#preview').innerHTML= (list.some(i=>draft.units[i]===2||basis[i]===2)?'<div class="line">Estimated share · Monday capacity ±10%. Review at reset.</div>':'')+(why?`<div class="line warn">${why}</div>`:'')+
+ (a.every(v=>Number.isFinite(v)&&v>=0&&v<=1000)?list.map(i=>`<div class="line"><span>${people[i]||'Pool'} · ${units[draft.units[i]]}</span><b>${fmt(limits[i])} → ${fmt(a[i])}</b><span>${i===4?'Total':fmt(Math.max(0,a[i]-spent[i]))+' left · '+(a[i]>spent[i]+1e-8?(spent[i]*7/4>a[i]+1e-8?'At risk':'On track'):'Held')}</span></div>`).join('')+`<div class="line"><b>Reserve</b><b>${fmt(reserve(limits))} → ${fmt(Math.max(0,r))}</b></div>`:'');
+ demo.querySelector('[data-action="apply"]').disabled=!!why;
+}
+function history(){
+ return '<div class="bar"><b>Change history</b></div><div class="panel">'+log.map(x=>`<div class="line"><div><b>${people[x.who]||'Pool'}</b><small>${x.time} · ${x.actor}</small></div><div>${fmt(x.from)} → ${fmt(x.to)}<small>${units[x.old]} → ${units[x.unit]}</small><small>Saved · ${fmt(x.from,x.old,false)} → ${fmt(x.to,x.unit,false)}</small></div><span>${esc(x.reason)}</span></div>`).join('')+'</div>';
+}
+const esc=s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+function capacity(){
+ return `<div class="bar"><b>Weekly subscription capacity · estimated</b></div>
+ <div class="panel">${['North','West'].map((n,i)=>`<div class="line"><b>OpenAI · ${n}</b><div>${fmt(i?400:600)}<small>Full window</small></div><div>${i?'30%':'20%'} used by account<small>Resets ${i?'Friday 18:00':'Sunday 09:00'} UTC</small></div>${i&&stale?state('Reading needed'):'Fresh'}<small>${i&&stale?'25 minutes ago':'2 minutes ago'}</small></div>`).join('')}
+ <div class="line"><span>Weekly reference · ±10% example range</span><b>${fmt(1000)}</b></div></div>
+ <div class="line foot"><span>${stale?'West is stale. Refresh before setting a share limit. Saved estimates keep Monday’s reference.':'Each account contributes once. Shorter windows can still stop a call.'}</span>${btn('age',stale?'Refresh West':'Simulate stale reading')}</div>`
+}
+function render(){
+ demo.innerHTML=`<div class="line top"><div><b>Budgets</b><small>Team · 28 Dec to 3 Jan · UTC</small></div>${btn('reset','Reset example')}</div>
+ <div class="line toolbar"><div class="tabs">${['Overview','History'].map((x,i)=>`<button data-action="${i?'history':'overview'}" aria-pressed="${view===(i?'history':'overview')}">${x}</button>`).join('')}</div>
+ <div class="unit">Display ${group('display',units,display)}</div></div>
+ <div class="body">${display===2||basis.includes(2)?'<div class="hint">≈ Estimated share · weekly capacity ±10%'+(stale?' · West stale':'')+'</div>':''}${notice?'<div role="status" class="hint">'+notice+'</div>':''}
+ ${({overview,detail,history,editor,capacity})[view]()}</div>`;
+ if(view==='editor'){demo.querySelector('#reason').value=draft.reason;preview()}
+ demo.querySelectorAll('button.link').forEach(button=>button.setAttribute('aria-label',button.textContent+', weekly use by purpose'))
+ demo.querySelectorAll('.link').forEach(button=>button.setAttribute('aria-label',button.textContent+', weekly use by purpose'))
+}
+function edit(ids){
+ draft={ids,units:basis.slice(),limits:limits.slice(),reason:ids[0]===4?'Increase the weekly reserve':ids[0]===0?'Cover the next question':'Adjust the weekly forecast'};
+ if(limits[ids[0]]===initial[ids[0]])draft.limits[ids[0]]+=Math.min(ids[0]===4?50:20,Math.max(0,ids[0]===4?1000-limits[4]:reserve(limits)));
+ view='editor';
+}
+demo.oninput=e=>{
+ const el=e.target;
+ if(el.id==='reason')draft.reason=el.value;
+ else if(el.hasAttribute('data-val')){
+  const i=+el.dataset.val;
+  draft.limits[i]=el.valueAsNumber/value[draft.units[i]];
+ } else return;
+ preview();
+}
+demo.onchange=e=>{
+ if(!e.target.hasAttribute('data-unit'))return;
+ const i=+e.target.dataset.unit;
+ draft.units[i]=+e.target.value;
+ const input=demo.querySelector('[data-val="'+i+'"]');
+ input.value=Number.isFinite(draft.limits[i])?native(draft.limits[i],draft.units[i]):"";
+ preview();
+}
+demo.onclick=e=>{
+ const el=e.target.closest('button');
+ if(!el||el.disabled)return;
+ const [action,id]=el.dataset.action.split(':');
+ notice='';
+ switch(action){
+ case 'display':display=+id;break;
+ case 'overview':case 'history':case 'capacity':view=action;break;
+ case 'member':who=+id;view='detail';break;
+ case 'edit':edit([0,1,2,3]);break;
+ case 'pool':edit([4]);break;
+ case 'single':edit([who]);break;
+ case 'cancel':view='overview';break;
+ case 'age':stale=!stale;break;
+ case 'apply':
+  for(const i of changed())log.unshift({who:i,from:limits[i],to:draft.limits[i],old:basis[i],unit:draft.units[i],time:'Thu 23:59',actor:'Owner',reason:draft.reason.trim()});
+  notice=changed().length===1?'Saved one limit. See History for the reason.':'Saved the selected limits together. See History for the reason.';limits=draft.limits;basis=draft.units;view='overview';break;
+ case 'reset':reset();break;
+ }
+ render();
+ const next=demo.querySelector('[data-action="'+el.dataset.action+'"]');
+ if(next)next.focus({preventScroll:true});
+ else {demo.focus({preventScroll:true});demo.scrollIntoView({block:'start',behavior:'instant'})}
+}
+reset();
+render();
+
+const statesList = [
+ ['overview','Weekly overview','A held member, a forecast above the limit and the reserve appear together.'],
+ ['dollars','Dollar display','The pool, allocations, reserve, forecast and every member amount use USD.'],
+ ['share','Share display','Each converted amount carries the estimate mark.'],
+ ['held','Held question','The member detail explains the held question and the next reset.'],
+ ['detail','Member detail','The four purposes reconcile to the member’s recorded use.'],
+ ['pool','Pool preview','The total change leaves all assigned limits in place and changes the reserve.'],
+ ['batch','Batch preview','Four editable limits share one reserve preview.'],
+ ['money-limit','Dollar limit','The editor shows a dollar input with a token preview.'],
+ ['quota-limit','Share limit','The entered unit is share while the preview uses USD.'],
+ ['over','Excess allocation','A shortfall disables the batch action and names the amount needed.'],
+ ['below','Below recorded use','A limit below recorded use blocks the save.'],
+ ['saved','Applied change','The question can resume and the reserve decreases.'],
+ ['transfer','Two members','Two changes take effect together while their net transfer preserves reserve.'],
+ ['history','History','The Owner, date, old and new units, effect and reason appear in history.'],
+ ['capacity','Subscription readings','Two sign-ins have distinct reset times and one weekly reference.'],
+ ['stale','Old reading','West needs a refresh while the reference stays fixed.'],
+ ['unavailable','Share edit held','A stale reading disables the proposed share limit.']
+];
+const scenes=document.querySelector('#scene'), themes=document.querySelector('#theme');
+for(const [key,name] of statesList)scenes.add(new Option(name,key));
+function showCapture(){
+ const [key,name,claim]=statesList[scenes.selectedIndex];
+ const theme=themes.value;
+ for(const [id,width] of [['wideView',1440],['phoneView',390]]){
+  const pic=document.getElementById(id);
+  pic.src='assets/'+key+'-'+width+'-'+theme+'.png';
+  pic.alt=name+', '+theme+' at '+width+' pixels. '+claim;
+ }
+ document.querySelector('#claim').textContent=claim;
+ document.querySelector('#asof').innerHTML=['1440 × 900','390 × 844'].map(size=>'<span>31 December 2026 · Team budgets example · Playwright · '+size+' · '+theme+' · invented data</span>').join('');
+}
+themes.value=matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light';
+scenes.onchange=themes.onchange=showCapture;
+showCapture();
+
+</script>
+</body>
+</html>
