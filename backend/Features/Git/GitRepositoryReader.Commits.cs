@@ -7,7 +7,7 @@ internal sealed partial class GitRepositoryReader
 {
     /// <summary>
     /// Returns the file list (status + path + numstat) for an already-recorded
-    /// SHA via <c>git show --name-status</c> + <c>git show --numstat</c>. Used
+    /// SHA via <c>git show --raw --numstat -z</c>. Used
     /// by the detail view to show what a past auto-commit touched without
     /// re-deriving from the live working tree.
     /// </summary>
@@ -23,7 +23,7 @@ internal sealed partial class GitRepositoryReader
 
     /// <summary>
     /// Root-scoped core of <see cref="GetCommitFiles"/>: the <c>git show
-    /// --name-status</c> + <c>--numstat</c> parse against an already-resolved
+    /// --raw --numstat -z</c> parse against an already-resolved
     /// git toplevel. Shared by the job-scoped and project-scoped
     /// (<see cref="GetProjectCommitFiles"/>) entry points so both derive an
     /// identical file list. Assumes <paramref name="sha"/> is already validated.
@@ -31,43 +31,15 @@ internal sealed partial class GitRepositoryReader
     internal List<GitFileChange> GetCommitFilesAtRoot(string root, string sha)
     {
         if (string.IsNullOrWhiteSpace(sha) || !IsLikelyShaOrRef(sha)) return [];
-        var (statusOut, _, statusCode) = RunGitArgs(root, "show", "--name-status", "--pretty=format:", sha);
-        if (statusCode != 0) return [];
-
-        var statusByPath = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var line in statusOut.Split('\n'))
-        {
-            if (string.IsNullOrWhiteSpace(line)) continue;
-            var parts = line.Split('\t');
-            if (parts.Length < 2) continue;
-            // Renames look like "R100\told\tnew" - index by the new path.
-            statusByPath[parts[^1].Trim()] = parts[0].Trim();
-        }
-
-        var numstat = new Dictionary<string, (int Added, int Removed)>(StringComparer.Ordinal);
-        var (numOut, _, numCode) = RunGitArgs(root, "show", "--numstat", "--pretty=format:", sha);
-        if (numCode == 0)
-        {
-            foreach (var line in numOut.Split('\n'))
-            {
-                if (string.IsNullOrWhiteSpace(line)) continue;
-                var parts = line.Split('\t');
-                if (parts.Length < 3) continue;
-                var added = int.TryParse(parts[0], out var a) ? a : 0;
-                var removed = int.TryParse(parts[1], out var r) ? r : 0;
-                numstat[parts[^1].Trim()] = (added, removed);
-            }
-        }
-
-        return statusByPath
-            .Select(kv =>
-            {
-                var (added, removed) = numstat.TryGetValue(kv.Key, out var n) ? n : (0, 0);
-                return new GitFileChange(kv.Value, kv.Key, added, removed);
-            })
-            .OrderBy(f => f.Path, StringComparer.OrdinalIgnoreCase)
-            .ToList();
+        var (output, _, code) = RunGitArgs(root, "show", "--raw", "--numstat", "-z", "--pretty=format:", sha);
+        return code == 0 ? FileChanges(output) : [];
     }
+
+    private static List<GitFileChange> FileChanges(string output)
+        => GitCommitFactParser.ParseDiff(output)
+            .Select(file => new GitFileChange(file.Status, file.Path, file.Added, file.Removed))
+            .OrderBy(file => file.Path, StringComparer.OrdinalIgnoreCase)
+            .ToList();
 
     /// <summary>
     /// Real change stat (files / +added / -removed) for a single
@@ -336,8 +308,9 @@ internal sealed partial class GitRepositoryReader
         // crafted SHA argument.
         if (!IsLikelyShaOrRef(beforeSha!) || !IsLikelyShaOrRef(afterSha!)) return [];
 
+        var cacheable = IsFixedRange(beforeSha, afterSha);
         var cacheKey = $"commits|{root}|{beforeSha}|{afterSha}";
-        if (_cache.TryGetShaRange<List<GitCommitInfo>>(cacheKey, out var cached)) return cached;
+        if (cacheable && _cache.TryGetShaRange<List<GitCommitInfo>>(cacheKey, out var cached)) return cached;
 
         const char US = '';
         var fmt = "%H%x1f%h%x1f%aI%x1f%aN%x1f%s";
@@ -376,7 +349,7 @@ internal sealed partial class GitRepositoryReader
                 Added: added,
                 Removed: removed));
         }
-        _cache.StoreShaRange(cacheKey, list);
+        if (cacheable) _cache.StoreShaRange(cacheKey, list);
         return list;
     }
 
@@ -574,49 +547,17 @@ internal sealed partial class GitRepositoryReader
         if ((!IsLikelyShaOrRef(beforeSha) && !IsLikelyBranchName(beforeSha))
             || (!IsLikelyShaOrRef(afterSha) && !IsLikelyBranchName(afterSha))) return [];
 
+        var cacheable = IsFixedRange(beforeSha, afterSha);
         var cacheKey = $"files|{root}|{beforeSha}|{afterSha}";
-        if (_cache.TryGetShaRange<List<GitFileChange>>(cacheKey, out var cached)) return cached;
+        if (cacheable && _cache.TryGetShaRange<List<GitFileChange>>(cacheKey, out var cached)) return cached;
 
-        // git diff --name-status + --numstat over the range: one git
-        // call each, merged by path. --diff-filter avoids type-change
-        // noise; we keep adds, deletes, modifies, renames, and copies.
-        var statusByPath = new Dictionary<string, string>(StringComparer.Ordinal);
-        var (statusOut, _, statusCode) = RunGit(root, $"diff --name-status --diff-filter=ACDMR {beforeSha}..{afterSha}");
-        if (statusCode == 0)
-        {
-            foreach (var line in statusOut.Replace("\r\n", "\n").Split('\n'))
-            {
-                if (string.IsNullOrWhiteSpace(line)) continue;
-                var parts = line.Split('\t');
-                if (parts.Length < 2) continue;
-                statusByPath[parts[^1].Trim()] = parts[0].Trim();
-            }
-        }
+        // Read status and counts in one Git process so both see the same tips.
+        var (output, _, code) = RunGitArgs(root, "diff", "--raw", "--numstat", "-z", "--diff-filter=ACDMR",
+            $"{beforeSha}..{afterSha}", RevisionsOnly);
+        if (code != 0) return [];
 
-        var numstat = new Dictionary<string, (int Added, int Removed)>(StringComparer.Ordinal);
-        var (numOut, _, numCode) = RunGit(root, $"diff --numstat {beforeSha}..{afterSha}");
-        if (numCode == 0)
-        {
-            foreach (var line in numOut.Replace("\r\n", "\n").Split('\n'))
-            {
-                if (string.IsNullOrWhiteSpace(line)) continue;
-                var parts = line.Split('\t');
-                if (parts.Length < 3) continue;
-                var added = int.TryParse(parts[0], out var a) ? a : 0;
-                var removed = int.TryParse(parts[1], out var r) ? r : 0;
-                numstat[parts[^1].Trim()] = (added, removed);
-            }
-        }
-
-        var result = statusByPath
-            .Select(kv =>
-            {
-                var (added, removed) = numstat.TryGetValue(kv.Key, out var n) ? n : (0, 0);
-                return new GitFileChange(kv.Value, kv.Key, added, removed);
-            })
-            .OrderBy(f => f.Path, StringComparer.OrdinalIgnoreCase)
-            .ToList();
-        _cache.StoreShaRange(cacheKey, result);
+        var result = FileChanges(output);
+        if (cacheable) _cache.StoreShaRange(cacheKey, result);
         return result;
     }
 
@@ -635,8 +576,9 @@ internal sealed partial class GitRepositoryReader
         var root = ResolveGitToplevel(configured);
         if (root == null) return "";
 
+        var cacheable = IsFixedRange(beforeSha, afterSha);
         var cacheKey = $"diff|{root}|{beforeSha}|{afterSha}|{path ?? ""}";
-        if (_cache.TryGetShaRange<string>(cacheKey, out var cachedDiff)) return cachedDiff;
+        if (cacheable && _cache.TryGetShaRange<string>(cacheKey, out var cachedDiff)) return cachedDiff;
 
         var pathArg = string.IsNullOrWhiteSpace(path)
             ? ""
@@ -645,12 +587,16 @@ internal sealed partial class GitRepositoryReader
         var diff = code == 0 ? output : err;
         // Cache successful diffs only; an err payload is usually a transient
         // git error (lock contention, repo busy) we don't want to pin.
-        if (code == 0 && !string.IsNullOrEmpty(output))
+        if (cacheable && code == 0 && !string.IsNullOrEmpty(output))
         {
             _cache.StoreShaRange(cacheKey, diff);
         }
         return diff;
     }
+
+    // A branch or abbreviated object name can resolve differently on the next read.
+    private static bool IsFixedRange(string before, string after)
+        => before.Length == 40 && after.Length == 40 && LooksLikeImmutableSha(before) && LooksLikeImmutableSha(after);
 
     internal static bool IsLikelyShaOrRef(string s)
     {

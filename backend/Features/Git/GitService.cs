@@ -2048,7 +2048,9 @@ public partial class GitService : IApiBudgetedCache
             var destination = refPair[(separator + 1)..].Trim();
             if (destination.Length == 0) continue;
             var summary = parts.Length > 2 ? parts[2].Trim() : string.Empty;
-            map[destination] = (flag != "!", summary.Length == 0 ? "Delete rejected by remote." : summary);
+            // A later success at another push URL cannot clear an earlier rejection.
+            if (flag == "!" || !map.ContainsKey(destination))
+                map[destination] = (flag != "!", summary.Length == 0 ? "Delete rejected by remote." : summary);
         }
         return map;
     }
@@ -4491,7 +4493,7 @@ public partial class GitService : IApiBudgetedCache
         // worktree, which is reset before every attempt, so this is a safety
         // net rather than a refusal aimed at a person's working copy.
         var status = RunIntegrationGit(repoRoot,
-            ["--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=normal"], ct);
+            ["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=normal"], ct);
         if (!status.Success)
             return MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.Error, error: status.StandardError.Trim());
         if (ParsePorcelainStatus(status.StandardOutput) is { Count: > 0 } changed)
