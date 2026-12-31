@@ -104,6 +104,7 @@ public sealed partial class TeamMemberEndpointsOccurrenceTests : TeamMemberEndpo
                 runnerId, instanceId, CapabilityProtocol.CurrentSchemaVersion, due, 180, 1,
                 [
                     new(CapabilityProtocol.CliExecution("claude"), "cli-execution", Version: "2.1.293"),
+                    new(CapabilityProtocol.ProviderAuthentication("claude"), "provider-auth", "ready"),
                     new(CapabilityProtocol.ModelAcceptance("claude", ClaudeCliRelease.Haiku55),
                         "model-acceptance", "ready", CredentialGeneration: "login-1",
                         CredentialObservedAt: due, ProbeSequence: 1),
@@ -634,11 +635,13 @@ public sealed partial class TeamMemberEndpointsOccurrenceTests : TeamMemberEndpo
             [
                 new(TeamMemberLeaseProtocol.RoutedExecutor, "executor"),
                 new(CapabilityProtocol.CliExecution(CliTypes.Codex), "cli-execution", Version: CodexCliRelease.Gpt62MinimumVersion),
+                new(CapabilityProtocol.ProviderAuthentication(CliTypes.Codex), "provider-auth", "ready"),
                 new(CapabilityProtocol.ModelAcceptance(CliTypes.Codex, CodexCliRelease.Gpt62Astra), "model-acceptance", "ready",
                     CredentialGeneration: "login-1", CredentialObservedAt: now, ProbeSequence: 1),
                 new(CapabilityProtocol.ModelAcceptance(CliTypes.Codex, CodexCliRelease.Gpt62Sol), "model-acceptance", "ready",
                     CredentialGeneration: "login-1", CredentialObservedAt: now, ProbeSequence: 1),
                 new(CapabilityProtocol.CliExecution(CliTypes.Claude), "cli-execution", Version: "2.1.293"),
+                new(CapabilityProtocol.ProviderAuthentication(CliTypes.Claude), "provider-auth", "ready"),
                 new(CapabilityProtocol.ModelAcceptance(CliTypes.Claude, "claude-sonnet-5-5"), "model-acceptance", "ready",
                     CredentialGeneration: "login-1", CredentialObservedAt: now, ProbeSequence: 1),
             ]));
@@ -715,6 +718,7 @@ public sealed partial class TeamMemberEndpointsOccurrenceTests : TeamMemberEndpo
                 runnerId, instanceId, CapabilityProtocol.CurrentSchemaVersion, now, 180, generation,
                 [
                     new(CapabilityProtocol.CliExecution("claude"), "cli-execution", Version: version),
+                    new(CapabilityProtocol.ProviderAuthentication("claude"), "provider-auth", "ready"),
                     new(CapabilityProtocol.ModelAcceptance("claude", ClaudeCliRelease.Haiku55),
                         "model-acceptance", acceptance, CredentialGeneration: "login-1",
                         CredentialObservedAt: now, ProbeSequence: generation),

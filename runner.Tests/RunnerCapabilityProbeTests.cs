@@ -1,5 +1,7 @@
 using Microsoft.Extensions.Time.Testing;
 using AgentRunner;
+using AgentStudio.ModelRouting;
+using AgentStudio.Shared;
 using AgentStudio.TaskServer.Contracts;
 using Xunit;
 
@@ -320,6 +322,45 @@ public sealed class RunnerCapabilityProbeTests
             item => item.Key == CapabilityProtocol.CliExecution("claude"));
         Assert.Equal("2.1.269", claudeCapability.Version);
         Assert.Equal(claude, claudeCapability.Identity);
+    }
+
+    [Theory]
+    [InlineData(CliSelection.CodexCli, false)]
+    [InlineData(CliSelection.CodexCli, true)]
+    [InlineData(CliSelection.ClaudeCli, false)]
+    [InlineData(CliSelection.ClaudeCli, true)]
+    public void Coding_host_probes_automatic_card_models_even_with_unrelated_routes(string provider, bool economyMode)
+    {
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS()) return;
+        using var temp = new TempDirectory();
+        var options = new RunnerOptions
+        {
+            ServerUrl = "http://127.0.0.1:5031", RunnerId = "runner-test",
+            RunnerName = "runner-test", Hostname = "host-test", BackendName = "test",
+            Role = "coding", WorkDir = temp.Path, BaseBranch = "main",
+            ClaudeCliBin = Path.Combine(temp.Path, "claude"), CodexCliBin = Path.Combine(temp.Path, "codex"),
+        };
+        ExecutableScript.Write(options.ClaudeCliBin, $"#!/bin/sh\necho '{ClaudeCliRelease.Release56MinimumVersion} (Claude Code)'\n");
+        ExecutableScript.Write(options.CodexCliBin, $"#!/bin/sh\necho 'codex-cli {CodexCliRelease.Gpt62MinimumVersion}'\n");
+        var candidates = RunnerCapabilityProbe.ModelCandidates(options, [(provider, "review-only")]);
+
+        var policy = new ModelRoutingPolicyRegistry();
+        var card = new TaskInfo { CliType = provider, TaskType = TaskTypes.Chore, ModelExplicit = false };
+        TaskInfo[] cards =
+        [
+            card,
+            card with { Tags = ["docs"] },
+            card with { TaskType = TaskTypes.Feature },
+            card with { TaskType = TaskTypes.Feature, EstimatedSize = ModelRoutingPolicyRegistry.LargeEstimate },
+            card with { TaskType = TaskTypes.Bug },
+            card with { Title = "Prevent data loss" },
+            card with { Mode = TaskModes.Research },
+        ];
+        foreach (var input in cards)
+        {
+            var pick = policy.RecommendCard(input, "", economyMode);
+            Assert.Contains((provider, pick.Model), candidates);
+        }
     }
 
     [Theory]

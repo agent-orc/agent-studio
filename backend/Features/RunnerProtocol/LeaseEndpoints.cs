@@ -1549,6 +1549,7 @@ public static partial class LeaseEndpoints
                             {
                                 QuotaWaitMarker.Clear(task.FolderPath);
                                 quotaAdmissionRecorder.EmitAdmissionDecision(task, quotaPlan, source: "remote-claim", host: req.RunnerId);
+                                capabilityMismatch ??= quotaPlan.Reason;
                                 RecordRejection(task, "host-capability-missing", quotaPlan.Reason, key);
                                 continue;
                             }
@@ -1579,6 +1580,7 @@ public static partial class LeaseEndpoints
                                 }
                                 var reason = AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmissionPolicy.Refusal(
                                     req.RunnerName, key, modelDecision);
+                                capabilityMismatch ??= reason;
                                 RecordRejection(task,
                                     modelDecision == AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmission.Unavailable
                                         ? "host-model-unavailable" : "host-capability-missing", reason, key);

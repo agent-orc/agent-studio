@@ -16,6 +16,62 @@ namespace AgentStudio.Tests;
 
 public sealed partial class AttemptAuthorityServiceTests
 {
+    [Theory]
+    [InlineData("host-b", null, null)]
+    [InlineData("host-a", "one", "two")]
+    public void A_live_claim_replay_after_restart_requires_the_original_host_and_instance(
+        string otherHost, string? firstInstance, string? otherInstance)
+    {
+        var now = new DateTime(2026, 12, 31, 10, 0, 0, DateTimeKind.Utc);
+        var service = NewService(() => now);
+        var (_, review) = CompletedRunWithReview(service, "sha-a");
+        var first = service.ClaimReview(review.AttemptId, "reviewer", "host-a", 120, "shared-key", firstInstance);
+        Assert.Equal(AttemptWriteStatus.Accepted, first.Status);
+        service = NewService(() => now);
+
+        var other = service.ClaimReview(review.AttemptId, "reviewer", otherHost, 120, "shared-key", otherInstance);
+        Assert.Equal(AttemptWriteStatus.StaleFence, other.Status);
+        var replay = service.ClaimReview(review.AttemptId, "reviewer", "host-a", 120, "shared-key", firstInstance);
+        Assert.Equal(AttemptWriteStatus.Duplicate, replay.Status);
+        Assert.Equal(first.ReviewAttempt!.Lease!.LeaseId, replay.ReviewAttempt!.Lease!.LeaseId);
+    }
+
+    [Fact]
+    public void A_rejected_head_mismatch_stays_rejected_on_report_replay_after_restart()
+    {
+        var service = NewService();
+        var (_, review) = CompletedRunWithReview(service, "sha-a");
+        var claimed = service.ClaimReview(review.AttemptId, "reviewer", "host", 60, "claim").ReviewAttempt!;
+        var report = new SettleReviewAttemptRequest(
+            new AttemptWriteReference(claimed.AttemptId, claimed.LastFence, claimed.AuthorityEpoch, "report"),
+            "sha-b", ReviewTerminalOutcome.Pass);
+        Assert.Equal(AttemptWriteStatus.SubjectMismatch, service.SettleReview(report).Status);
+
+        var replay = NewService().SettleReview(report);
+        Assert.Equal(AttemptWriteStatus.SubjectMismatch, replay.Status);
+        Assert.Single(replay.ReviewAttempt!.Reports);
+        Assert.Equal(ReviewTerminalOutcome.InfrastructureFailure, replay.ReviewAttempt.Outcome);
+    }
+
+    [Fact]
+    public void Report_at_lease_expiry_after_restart_leaves_the_attempt_available_for_takeover()
+    {
+        var now = new DateTime(2026, 12, 31, 10, 0, 0, DateTimeKind.Utc);
+        var service = NewService(() => now);
+        var (_, review) = CompletedRunWithReview(service, "sha-a");
+        var claimed = service.ClaimReview(review.AttemptId, "reviewer", "host", 60, "claim").ReviewAttempt!;
+        service = NewService(() => now);
+        now = claimed.Lease!.ExpiresAt;
+        var report = new SettleReviewAttemptRequest(
+            new AttemptWriteReference(claimed.AttemptId, claimed.LastFence, claimed.AuthorityEpoch, "report"),
+            "sha-a", ReviewTerminalOutcome.Pass);
+        Assert.Equal(AttemptWriteStatus.LeaseExpired, service.SettleReview(report).Status);
+        Assert.Empty(service.GetReview(review.AttemptId)!.Reports);
+        var takeover = service.ClaimReview(review.AttemptId, "peer", "other", 60, "takeover");
+        Assert.Equal(AttemptWriteStatus.Accepted, takeover.Status);
+        Assert.Equal(AttemptWriteStatus.StaleFence, service.SettleReview(report).Status);
+    }
+
     [Fact]
     public void Infrastructure_retry_creates_new_review_attempt_for_same_subject_without_new_run()
     {

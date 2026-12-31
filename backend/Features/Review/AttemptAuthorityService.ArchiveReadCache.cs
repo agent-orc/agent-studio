@@ -86,7 +86,8 @@ public sealed partial class AttemptAuthorityService
     /// card still match; any change rebuilds it from the shards.
     /// </summary>
     private ArchivedTaskHistory ArchivedHistory(
-        string taskKey, IReadOnlyDictionary<string, ArchiveIndexEntry> index)
+        string taskKey, IReadOnlyDictionary<string, ArchiveIndexEntry> index,
+        Func<ArchiveIndexEntry, bool>? containsAttempt = null)
     {
         var version = Interlocked.Read(ref _archiveWritesVersion);
         _archiveShardCache.RemoveIdle(_utcNow().Subtract(ArchiveShardCacheIdleLifetime).Ticks);
@@ -99,6 +100,9 @@ public sealed partial class AttemptAuthorityService
         if (_archiveCardCache.TryGet(taskKey, cached => cached.BuiltFrom(stamps), out var hit))
             return hit;
 
+        // A single attempt can be read even if another shard of this card is damaged.
+        // Keep the ordinal order of duplicate copies and never cache a partial card.
+        var partial = containsAttempt is not null && stamps.RemoveAll(stamp => !containsAttempt(stamp.Index)) > 0;
         var runs = new List<RunAttemptDto>();
         var reviews = new List<ReviewAttemptDto>();
         foreach (var stamp in stamps)
@@ -111,6 +115,7 @@ public sealed partial class AttemptAuthorityService
                 if (Same(review.TaskKey, taskKey)) reviews.Add(ToDto(review));
         }
         var history = new ArchivedTaskHistory(stamps, runs, reviews);
+        if (partial) return history;
         var bytes = EstimateRetainedBytes(history);
         lock (_archiveShardLoadGate)
         {
@@ -158,7 +163,8 @@ public sealed partial class AttemptAuthorityService
     {
         var index = ArchiveIndex("attempt-read", waitForBuild: false);
         foreach (var taskKey in ArchivedAttemptTaskKeys(index, entry => entry.RunTaskKeys, attemptId))
-            if (ArchivedHistory(taskKey, index).Runs.FirstOrDefault(run => Same(run.AttemptId, attemptId)) is { } run)
+            if (ArchivedHistory(taskKey, index, entry => entry.RunTaskKeys.ContainsKey(attemptId))
+                .Runs.FirstOrDefault(run => Same(run.AttemptId, attemptId)) is { } run)
                 return run;
         return null;
     }
@@ -167,8 +173,8 @@ public sealed partial class AttemptAuthorityService
     {
         var index = ArchiveIndex("attempt-read", allowBuild: allowBuild, waitForBuild: false);
         foreach (var taskKey in ArchivedAttemptTaskKeys(index, entry => entry.ReviewTaskKeys, attemptId))
-            if (ArchivedHistory(taskKey, index).Reviews.FirstOrDefault(review => Same(review.AttemptId, attemptId))
-                is { } review)
+            if (ArchivedHistory(taskKey, index, entry => entry.ReviewTaskKeys.ContainsKey(attemptId))
+                .Reviews.FirstOrDefault(review => Same(review.AttemptId, attemptId)) is { } review)
                 return review;
         return null;
     }
